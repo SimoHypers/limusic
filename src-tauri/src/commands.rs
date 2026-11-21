@@ -212,7 +212,7 @@ pub async fn seek(state: St<'_>, position: f64) -> Result<(), String> {
 pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
     state.player.set_volume(volume).map_err(|e| e.to_string())?;
     if volume > 0 {
-        crate::hotkeys::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
+        crate::state::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
     }
     // There is one volume and there can be two windows (the mini player). Without this the one
     // that didn't move the slider keeps showing the old level and lies about what you're hearing.
@@ -441,7 +441,7 @@ pub async fn get_settings(state: St<'_>) -> Result<serde_json::Value, String> {
     // SPA's own rounding would leave transparent slivers inside DWM's curve (#504). Windows 10
     // rounds nothing, and square is its native corner anyway.
     map.insert("os_corners".into(), cfg!(target_os = "windows").to_string().into());
-    map.insert("native_video".into(), crate::state::native_video().to_string().into());
+    map.insert("native_video".into(), crate::native_video().to_string().into());
     if let Some(layout) = BUTTON_LAYOUT.get() {
         map.insert("button_layout".into(), layout.clone().into());
     }
@@ -859,9 +859,12 @@ pub async fn remove_google_account(state: St<'_>, id: String) -> Result<(), Stri
 /// opens Google's AddSession screen so a second account can be added even when the webview
 /// already holds a Google session.
 #[tauri::command]
-pub async fn login_webview(state: St<'_>, add_account: Option<bool>) -> Result<(), String> {
+pub async fn login_webview(
+    app: tauri::AppHandle,
+    state: St<'_>,
+    add_account: Option<bool>,
+) -> Result<(), String> {
     let state = state.inner().clone();
-    let app = state.app.clone();
     crate::session::open_login(app, state, add_account.unwrap_or(false));
     Ok(())
 }
@@ -1759,13 +1762,7 @@ fn editable_playlist<'a>(
 /// membership of this list is the only way a result can draw its heart filled. Not shown in the
 /// "saved in" chip, though: the thumbs-up already says it (the UI filters it out there).
 const LIKED_MUSIC_ID: &str = "VLLM";
-/// When the index was last crawled, as unix seconds. `_v2`: the key changed when Liked Music joined
-/// the index, so an install with a fresh stamp re-crawled once instead of showing hearts empty for
-/// another six hours.
-pub(crate) const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
-/// The library playlists the last crawl found this account can't edit (saved from someone else),
-/// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
-pub(crate) const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
+use crate::state::{PLAYLIST_INDEX_READONLY, PLAYLIST_INDEX_STAMP};
 /// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
 /// to someone else. A code, not a sentence: the UI words it in the user's language.
 const NOT_EDITABLE: &str = "not_editable";
@@ -2048,7 +2045,6 @@ pub async fn edit_playlist_details(
 /// changes once.
 #[tauri::command]
 pub async fn set_playlist_cover(
-    app: tauri::AppHandle,
     state: St<'_>,
     playlist_id: String,
     path: Option<String>,
@@ -2085,19 +2081,17 @@ pub async fn set_playlist_cover(
         }
         return Ok(CoverResult { cover: None, thumbnail });
     };
-    store_cover(&app, &state, &playlist_id, std::path::Path::new(&src))
+    store_cover(&state, &playlist_id, std::path::Path::new(&src))
 }
 
 /// Copy an image in as a playlist's artwork, answer the local copy, and send it on to YouTube
 /// Music in the background. The picker's half of [`set_playlist_cover`], and how a Spotify import
 /// carries the playlist's own cover over (#375).
 pub(crate) fn store_cover(
-    app: &tauri::AppHandle,
     state: &Arc<AppState>,
     playlist_id: &str,
     src: &std::path::Path,
 ) -> Result<CoverResult, String> {
-    use tauri::Manager;
     // What YouTube's uploader will take. WebP is not on the list: it answers 415 for one, and a
     // cover that only works on this machine is worse than one the picker never offered.
     const IMAGE_EXTS: [&str; 3] = ["jpg", "jpeg", "png"];
@@ -2115,7 +2109,7 @@ pub(crate) fn store_cover(
     if src.metadata().map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
         return Err("That image is over 8 MB. Pick a smaller one.".into());
     }
-    let dir = crate::local::covers_dir(app).join("playlists");
+    let dir = state.covers_dir().join("playlists");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Timestamped, so replacing a cover can't be served out of the webview's cache under the name
     // it already has. The id is filtered to filename characters rather than trusted: it arrives
@@ -2136,7 +2130,7 @@ pub(crate) fn store_cover(
     let dest = dest.to_string_lossy().to_string();
     // The covers directory is allowed recursively at startup, but the first cover on a fresh
     // install is written after that ran, so name this file explicitly too.
-    let _ = app.asset_protocol_scope().allow_file(&dest);
+    state.app.allow_file(std::path::Path::new(&dest));
     state.db.set_setting(&key, &dest);
     sync_cover(state, playlist_id, dest.clone());
     Ok(CoverResult { cover: Some(dest), thumbnail: None })
@@ -2555,8 +2549,8 @@ pub async fn remove_local_folder(
 /// Disk IO + tag parsing off the async runtime's worker threads.
 async fn scan_local(state: &Arc<AppState>) -> Result<crate::local::LocalLibrary, String> {
     let app = state.app.clone();
+    let covers = state.covers_dir();
     let state = state.clone();
-    let covers = crate::local::covers_dir(&state.app);
     let lib = tauri::async_runtime::spawn_blocking(move || crate::local::scan(&state.db, &covers))
         .await
         .map_err(|e| e.to_string())?;
@@ -3411,7 +3405,6 @@ pub async fn karaoke_model_status(
 pub async fn karaoke_model_download(
     state: State<'_, Arc<AppState>>,
     engine: State<'_, Arc<crate::karaoke::KaraokeEngine>>,
-    app: tauri::AppHandle,
     manager: State<'_, Arc<crate::karaoke_model::ModelManager>>,
     model: String,
 ) -> Result<(), String> {
@@ -3421,7 +3414,7 @@ pub async fn karaoke_model_download(
     let engine = engine.inner().clone();
     let state = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        if mgr.download(&app, id).await.is_ok() {
+        if mgr.download(&state.app, id).await.is_ok() {
             if engine.is_enabled() && engine.model() == id {
                 engine.wake();
                 state.karaoke_repush_wants().await;

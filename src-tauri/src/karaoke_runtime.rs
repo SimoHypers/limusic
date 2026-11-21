@@ -4,8 +4,9 @@
 //! On every platform the runtime is downloaded on first use together with the model (see
 //! karaoke_model.rs), verified (SHA-256) and loaded by full path; nothing is bundled.
 
+use crate::host::App;
+use crate::karaoke_model::ModelManager;
 use karaoke::runtime::{RuntimeReady, Unavailable};
-use tauri::AppHandle;
 
 /// Verifies the installed runtime package in the given directory.
 /// If the verification reveals corruption (`Unavailable::Corrupt(_)`), the entire directory
@@ -62,9 +63,8 @@ fn load_windows_runtime(
     Err(Unavailable::LoadFailed("windows runtime on a non-windows target".into()))
 }
 
-pub fn ensure(app: &AppHandle) -> Result<RuntimeReady, Unavailable> {
-    use std::sync::{Arc, OnceLock};
-    use tauri::Manager;
+pub fn ensure(app: &App, models: &ModelManager) -> Result<RuntimeReady, Unavailable> {
+    use std::sync::OnceLock;
 
     static LOADED: OnceLock<RuntimeReady> = OnceLock::new();
     if let Some(rt) = LOADED.get() {
@@ -74,13 +74,10 @@ pub fn ensure(app: &AppHandle) -> Result<RuntimeReady, Unavailable> {
     let pkg = karaoke::runtime_pkg::current()
         .ok_or_else(|| Unavailable::NotInstalled("ONNX Runtime for this platform".into()))?;
 
-    let dir = app.state::<Arc<crate::karaoke_model::ModelManager>>().runtime_dir().to_path_buf();
+    let dir = models.runtime_dir().to_path_buf();
 
     let started = std::time::Instant::now();
-    let vc_dir = {
-        use tauri::Manager;
-        app.path().resource_dir().ok().map(|d| d.join("vcruntime"))
-    };
+    let vc_dir = app.resource_dir().map(|d| d.join("vcruntime"));
     let rt = if cfg!(windows) {
         load_windows_runtime(&dir, vc_dir.as_deref())?
     } else {

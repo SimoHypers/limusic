@@ -5,21 +5,17 @@
 //! Limusic is minimized to the system tray or running in the background.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::db::Db;
-use crate::state::AppState;
+use crate::state::{AppState, LAST_NONZERO_VOLUME};
 
 pub const SETTINGS_KEY: &str = "global_hotkeys";
-
-/// The level mute-toggle returns to. The UI's `set_volume` writes it too, so muting in the app and
-/// unmuting with the hotkey (or the reverse) lands on the same level.
-pub(crate) static LAST_NONZERO_VOLUME: AtomicI64 = AtomicI64::new(100);
 
 /// Supported playback and application actions for global hotkeys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -189,9 +185,9 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
             HotkeyAction::PrevTrack => {
                 state.prev_in_queue().await;
             }
-            HotkeyAction::VolumeUp => change_volume(&state, &app, |v| v + 5),
-            HotkeyAction::VolumeDown => change_volume(&state, &app, |v| v - 5),
-            HotkeyAction::MuteToggle => change_volume(&state, &app, |v| {
+            HotkeyAction::VolumeUp => state.change_volume(|v| v + 5),
+            HotkeyAction::VolumeDown => state.change_volume(|v| v - 5),
+            HotkeyAction::MuteToggle => state.change_volume(|v| {
                 if v > 0 {
                     LAST_NONZERO_VOLUME.store(v, Ordering::Relaxed);
                     0
@@ -218,22 +214,6 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
             }
         }
     });
-}
-
-/// Read, change, set, persist and echo the volume, the same as a slider commit. Serialized: each
-/// press is its own task, so a held key would otherwise lose steps and two mutes could both mute.
-pub(crate) fn change_volume(state: &AppState, app: &AppHandle, f: impl FnOnce(i64) -> i64) {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _guard = LOCK.lock().unwrap();
-    let volume = f(state.player.volume()).clamp(0, 100);
-    if state.player.set_volume(volume).is_ok() {
-        if volume > 0 {
-            LAST_NONZERO_VOLUME.store(volume, Ordering::Relaxed);
-        }
-        state.db.set_setting("volume", &volume.to_string());
-        let _ = app.emit("volume", volume);
-        state.media_set_volume(volume);
-    }
 }
 
 pub fn load_config(db: &Db) -> HotkeysConfig {

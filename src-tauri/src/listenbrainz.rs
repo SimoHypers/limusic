@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::Emitter;
+use crate::host::App;
 
 use crate::lastfm::Resolved;
 use crate::state::AppState;
@@ -140,7 +140,7 @@ fn problem(status: reqwest::StatusCode, body: &str) -> Option<&'static str> {
 
 /// `listenbrainz-problem`: a [`problem`] code when ListenBrainz starts refusing listens, `null`
 /// once one goes through again.
-pub(crate) fn emit_problem(app: &tauri::AppHandle, problem: Option<&str>) {
+pub(crate) fn emit_problem(app: &App, problem: Option<&str>) {
     let _ = app.emit("listenbrainz-problem", problem);
 }
 
@@ -182,12 +182,7 @@ async fn validate(token: &str, root: &str) -> Result<String, String> {
         .ok_or_else(|| "ListenBrainz validated the token but named no user".to_string())
 }
 
-fn emit_state(
-    app: &tauri::AppHandle,
-    connected: bool,
-    username: Option<&str>,
-    error: Option<&str>,
-) {
+fn emit_state(app: &App, connected: bool, username: Option<&str>, error: Option<&str>) {
     let _ = app.emit(
         "listenbrainz-state",
         serde_json::json!({ "connected": connected, "username": username, "error": error }),

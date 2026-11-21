@@ -305,7 +305,7 @@ impl Orchestrator {
         let mut login_wanted = false;
         if let Some(r) = main_resp.as_ref().filter(|_| !main_ok) {
             login_wanted = r.playability_status.status == "LOGIN_REQUIRED";
-            crate::import::note_playability(r.playability_status.reason.as_deref());
+            note_playability(r.playability_status.reason.as_deref());
             tracing::debug!(
                 client = main_key,
                 status = %r.playability_status.status,
@@ -380,7 +380,7 @@ impl Orchestrator {
                     Ok(r) if r.playability_status.is_ok() => (key.to_owned(), r),
                     Ok(r) => {
                         login_wanted |= r.playability_status.status == "LOGIN_REQUIRED";
-                        crate::import::note_playability(r.playability_status.reason.as_deref());
+                        note_playability(r.playability_status.reason.as_deref());
                         tracing::debug!(
                             client = key,
                             status = %r.playability_status.status,
@@ -738,7 +738,7 @@ impl Orchestrator {
                 let resp =
                     self.it.player(client, video_id, None, sts, pot.as_deref()).await.ok()?;
                 if !resp.playability_status.is_ok() {
-                    crate::import::note_playability(resp.playability_status.reason.as_deref());
+                    note_playability(resp.playability_status.reason.as_deref());
                     tracing::debug!(video_id, status = %resp.playability_status.status, "video: WEB_REMIX not OK");
                     return None;
                 }
@@ -769,7 +769,7 @@ impl Orchestrator {
             }
         };
         if !resp.playability_status.is_ok() {
-            crate::import::note_playability(resp.playability_status.reason.as_deref());
+            note_playability(resp.playability_status.reason.as_deref());
             tracing::debug!(
                 video_id,
                 client = key,
@@ -1064,11 +1064,35 @@ fn best_thumbnail(resp: &PlayerResponse) -> Option<String> {
         .map(|t| t.url.clone())
 }
 
+/// Unix second of the last bot check the player saw, 0 for none.
+pub static BOT_CHECK_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Every playback YouTube refused passes its reason through here. A bot check means the IP is
+/// already on thin ice, whatever the Spotify import is doing (it reads [`BOT_CHECK_AT`]).
+///
+/// Matched on words because the status is a plain `LOGIN_REQUIRED`, which a region lock answers
+/// too. The reason comes in the app's language; these words cover English, German, Spanish,
+/// Italian, Dutch, French, Portuguese and Russian. The import's own 429/403 check is the guard
+/// that doesn't depend on wording.
+pub fn note_playability(reason: Option<&str>) {
+    if reason.is_some_and(is_bot_check) {
+        BOT_CHECK_AT.store(crate::db::now_secs(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn is_bot_check(reason: &str) -> bool {
+    reason
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| matches!(w, "bot" | "bots" | "robot" | "robô" | "робот"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        blacklist_blocks, blacklist_insert, claim_heal, content_length, is_youtube_stream,
-        nothing_played, stream_headers, with_pot, ResolveError, WEB_REMIX_BLACKLIST_TTL,
+        blacklist_blocks, blacklist_insert, claim_heal, content_length, is_bot_check,
+        is_youtube_stream, nothing_played, stream_headers, with_pot, ResolveError,
+        WEB_REMIX_BLACKLIST_TTL,
     };
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
@@ -1222,5 +1246,15 @@ mod tests {
             !claim_heal(),
             "a burst of identical probe failures must cost one heal, not one heal per track"
         );
+    }
+
+    #[test]
+    fn bot_checks() {
+        assert!(is_bot_check("Sign in to confirm you\u{2019}re not a bot"));
+        assert!(is_bot_check("Melde dich an, um zu best\u{e4}tigen, dass du kein Bot bist"));
+        assert!(is_bot_check("Connectez-vous pour confirmer que vous n'\u{ea}tes pas un robot"));
+        assert!(!is_bot_check("This video is not available in your country"));
+        // "both" has "bot" in it; only the word counts.
+        assert!(!is_bot_check("Not available on both"));
     }
 }

@@ -15,6 +15,8 @@ use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::{Accessor, ItemKey};
 
 use crate::db::{Db, LocalTrack};
+use crate::host::App;
+use crate::state::AppState;
 
 /// A local file's synthetic videoId: this prefix + the absolute path.
 pub const SONG_PREFIX: &str = "LOCAL:";
@@ -654,17 +656,15 @@ pub fn playback_data(video_id: &str, path: &str) -> Result<crate::orchestrator::
 /// could fetch. Both the stored path and its canonical form are allowed, because the scope check
 /// canonicalizes what it is asked about — without that, a music folder that is a symlink to an
 /// external drive gets its covers refused.
-pub fn allow_covers(app: &tauri::AppHandle, songs: &[SongItem]) {
-    use tauri::Manager;
-    let scope = app.asset_protocol_scope();
+pub fn allow_covers(app: &App, songs: &[SongItem]) {
     let mut seen: HashSet<&str> = HashSet::new();
     for cover in songs.iter().filter_map(|s| s.thumbnail.as_deref()) {
         if !seen.insert(cover) {
             continue;
         }
-        let _ = scope.allow_file(cover);
+        app.allow_file(Path::new(cover));
         if let Ok(real) = Path::new(cover).canonicalize() {
-            let _ = scope.allow_file(real);
+            app.allow_file(&real);
         }
     }
 }
@@ -672,22 +672,14 @@ pub fn allow_covers(app: &tauri::AppHandle, songs: &[SongItem]) {
 /// Allow the watched folders and the covers directory at startup, before the window loads. Without
 /// it, a restored queue whose current track is a local file asks for its artwork before the first
 /// scan has finished and gets a 403 it never retries.
-pub fn allow_music_paths(app: &tauri::AppHandle, db: &Db) {
-    use tauri::Manager;
-    let scope = app.asset_protocol_scope();
-    for dir in folders(db).into_iter().chain([covers_dir(app).to_string_lossy().to_string()]) {
-        let _ = scope.allow_directory(&dir, true);
+pub fn allow_music_paths(state: &AppState) {
+    let covers = state.covers_dir().to_string_lossy().to_string();
+    for dir in folders(&state.db).into_iter().chain([covers]) {
+        state.app.allow_dir(Path::new(&dir));
         if let Ok(real) = Path::new(&dir).canonicalize() {
-            let _ = scope.allow_directory(real, true);
+            state.app.allow_dir(&real);
         }
     }
-}
-
-/// The covers directory, alongside the SQLite file (not inside the audio cache — "Clear caches"
-/// must not wipe artwork that only a full re-tag would regenerate).
-pub fn covers_dir(app: &tauri::AppHandle) -> PathBuf {
-    use tauri::Manager;
-    app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("covers")
 }
 
 #[cfg(test)]

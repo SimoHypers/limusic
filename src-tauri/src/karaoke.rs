@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::host::App;
 use crate::karaoke_model::ModelManager;
 use karaoke::board::{isolate, JobBoard};
 use karaoke::cache::{InstrumentalCache, PinSlot};
@@ -23,7 +24,6 @@ use karaoke::models::ModelId;
 use karaoke::pipeline::StreamSink;
 use karaoke::runtime::RuntimeReady;
 use karaoke::stream::GrowingWav;
-use tauri::{AppHandle, Emitter, Manager};
 
 const IDLE_UNLOAD: Duration = Duration::from_secs(30);
 
@@ -87,7 +87,7 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Everything the worker and the off-thread helpers need, cheap to clone.
 #[derive(Clone)]
 struct Ctx {
-    app: AppHandle,
+    app: App,
     models: Arc<ModelManager>,
     cache: Arc<InstrumentalCache>,
     board: Arc<JobBoard>,
@@ -210,20 +210,20 @@ pub struct KaraokeEngine {
 
 #[allow(dead_code)]
 impl KaraokeEngine {
-    pub fn new(app: AppHandle, data_dir: &Path, models: Arc<ModelManager>) -> Arc<Self> {
+    pub fn new(app: App, data_dir: &Path, models: Arc<ModelManager>) -> Arc<Self> {
         let cache_dir = data_dir.join("karaoke-cache");
         let limit_mb = app
-            .try_state::<Arc<crate::state::AppState>>()
+            .try_state()
             .map(|st| crate::state::saved_karaoke_cache_limit_mb(&st.db))
             .unwrap_or(2048)
             .clamp(512, 20480);
         let max_bytes = limit_mb * 1024 * 1024;
         let model_id = app
-            .try_state::<Arc<crate::state::AppState>>()
+            .try_state()
             .map(|st| crate::state::saved_karaoke_model(&st.db))
             .unwrap_or(ModelId::DEFAULT);
         let device_pref = app
-            .try_state::<Arc<crate::state::AppState>>()
+            .try_state()
             .map(|st| crate::state::saved_karaoke_device(&st.db))
             .unwrap_or_else(DevicePref::platform_default);
         // No I/O here: the directory is created on first enable (`spawn_worker`).
@@ -366,8 +366,8 @@ impl KaraokeEngine {
     /// `Err((reason key, detail))`.
     fn spawn_worker(&self) -> Result<(), (&'static str, String)> {
         // ONNX Runtime first: on Windows nothing may touch `ort` before it is loaded by full path.
-        let rt =
-            crate::karaoke_runtime::ensure(&self.ctx.app).map_err(|e| (e.key(), e.to_string()))?;
+        let rt = crate::karaoke_runtime::ensure(&self.ctx.app, &self.ctx.models)
+            .map_err(|e| (e.key(), e.to_string()))?;
         self.ctx.cache.prepare().map_err(|e| ("load_failed", format!("cache directory: {e}")))?;
         let ctx = self.ctx.clone();
         let alive = self.worker_alive.clone();
@@ -654,10 +654,7 @@ impl StreamSink for KaraokeStream<'_> {
         // than the request); one prepared ahead starts at the top, where it will start playing.
         let playing_now = locked(&self.ctx.streams.current).as_deref() == Some(self.video_id);
         let pos = if playing_now {
-            self.ctx
-                .app
-                .try_state::<Arc<crate::state::AppState>>()
-                .map_or(0.0, |st| st.current_position())
+            self.ctx.app.try_state().map_or(0.0, |st| st.current_position())
         } else {
             0.0
         };

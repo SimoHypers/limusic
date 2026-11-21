@@ -3,19 +3,17 @@
 //! `souvlaki`'s `MediaControls` isn't `Send`, and on Windows/macOS its events arrive on the
 //! platform's own loop — so we give it a dedicated owner thread. The app talks to that thread over
 //! a channel ([`MediaHandle`]); OS control presses route back into [`AppState`] through the
-//! captured `AppHandle`. The two share the same commands the UI uses, so they never drift.
+//! captured [`App`]. The two share the same commands the UI uses, so they never drift.
 
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::host::App;
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
-use tauri::{AppHandle, Manager};
-
-use crate::state::AppState;
 
 /// Update messages: app → media-controls owner thread.
 enum MediaUpdate {
@@ -70,10 +68,12 @@ impl MediaHandle {
 
 /// Spawn the media-controls owner thread. Returns `None` if the platform controls can't be
 /// created (integration simply absent then — MPRIS-only fallback is blessed, context/16).
-pub fn spawn(app: AppHandle) -> Option<MediaHandle> {
+///
+/// `hwnd` is the main window's handle, which SMTC needs on Windows; Linux and macOS ignore it.
+pub fn spawn(app: App, hwnd: Option<usize>) -> Option<MediaHandle> {
     let (tx, rx) = channel::<MediaUpdate>();
     let spawned =
-        std::thread::Builder::new().name("media-controls".into()).spawn(move || run(app, rx));
+        std::thread::Builder::new().name("media-controls".into()).spawn(move || run(app, hwnd, rx));
     match spawned {
         Ok(_) => Some(MediaHandle { tx }),
         Err(e) => {
@@ -85,12 +85,12 @@ pub fn spawn(app: AppHandle) -> Option<MediaHandle> {
 
 // `duration` is reset per track in the Metadata arm; the lint can't see the loop's later reads.
 #[allow(unused_assignments)]
-fn run(app: AppHandle, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
+fn run(app: App, hwnd: Option<usize>, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
     // On Windows SMTC needs the main window handle; Linux/macOS ignore it.
     #[cfg(target_os = "windows")]
-    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| {
-        tracing::info!("Found main window HWND: {:?}", h.0);
-        h.0 as *mut std::ffi::c_void
+    let hwnd = hwnd.map(|h| {
+        tracing::info!("Found main window HWND: {:?}", h as *mut std::ffi::c_void);
+        h as *mut std::ffi::c_void
     });
     #[cfg(target_os = "windows")]
     if hwnd.is_none() {
@@ -100,7 +100,10 @@ fn run(app: AppHandle, rx: std::sync::mpsc::Receiver<MediaUpdate>) {
         return;
     }
     #[cfg(not(target_os = "windows"))]
-    let hwnd = None;
+    let hwnd = {
+        let _ = hwnd;
+        None
+    };
 
     let config = PlatformConfig { dbus_name: "limusic", display_name: "Limusic", hwnd };
     let mut controls = match MediaControls::new(config) {
@@ -206,20 +209,19 @@ pub(crate) fn cover_url(url: &str) -> String {
 }
 
 /// Route an OS control press into the same [`AppState`] methods the UI commands use. Runs the
-/// async work on the Tauri runtime (the callback fires on souvlaki's own thread, and on Windows
+/// async work on the shared runtime (the callback fires on souvlaki's own thread, and on Windows
 /// also on the UI thread via the taskbar toolbar).
-pub(crate) fn handle_event(app: &AppHandle, event: MediaControlEvent) {
+pub fn handle_event(app: &App, event: MediaControlEvent) {
     let app = app.clone();
     crate::rt::spawn(async move {
-        let Some(state) = app.try_state::<Arc<AppState>>() else { return };
-        let state = state.inner().clone();
+        let Some(state) = app.try_state() else { return };
         match event {
             MediaControlEvent::Play | MediaControlEvent::Toggle => state.resume_or_toggle().await,
             MediaControlEvent::Pause | MediaControlEvent::Stop => {
                 let _ = state.player.pause();
             }
             // GNOME's panel media widget calls MPRIS Raise when the entry itself is clicked.
-            MediaControlEvent::Raise => crate::tray::show_main(&app),
+            MediaControlEvent::Raise => app.raise(),
             MediaControlEvent::Next => state.next_in_queue().await,
             MediaControlEvent::Previous => state.prev_in_queue().await,
             MediaControlEvent::SetPosition(MediaPosition(pos)) => {
@@ -241,9 +243,7 @@ pub(crate) fn handle_event(app: &AppHandle, event: MediaControlEvent) {
             }
             // An MPRIS widget or KDE Connect (#220). Same path as a volume hotkey, which also
             // pushes the new level back: without that the widget snaps to the old one.
-            MediaControlEvent::SetVolume(v) => {
-                crate::hotkeys::change_volume(&state, &app, |_| (v * 100.0).round() as i64)
-            }
+            MediaControlEvent::SetVolume(v) => state.change_volume(|_| (v * 100.0).round() as i64),
             _ => {}
         }
     });

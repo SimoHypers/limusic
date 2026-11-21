@@ -10,6 +10,7 @@ mod db;
 mod devicelink;
 mod diagnostics;
 mod discord;
+mod host;
 mod hotkeys;
 mod http;
 mod import;
@@ -128,7 +129,7 @@ fn tune_webview(win: &tauri::WebviewWindow, media: bool) {
             // `proxy_url`: wry gives WebKit no bypass list, and WebKit then sends loopback through
             // the proxy too (unlike WebView2), so the dev server and the music-video proxy would
             // be out of reach of a remote one.
-            if let (Some(url), Some(dm)) = (http::webview_proxy(), ctx.website_data_manager()) {
+            if let (Some(url), Some(dm)) = (webview::webview_proxy(), ctx.website_data_manager()) {
                 let bypass = ["localhost", "127.0.0.0/8", "::1"];
                 let mut proxy = NetworkProxySettings::new(Some(url.as_str()), &bypass);
                 dm.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut proxy));
@@ -1014,7 +1015,7 @@ pub fn run() {
             // a proxy at creation and it isn't known until the database is open (#465).
             if let Some(config) = app.config().app.windows.first() {
                 let w =
-                    http::proxied(tauri::WebviewWindowBuilder::from_config(&handle, config)?)
+                    webview::proxied(tauri::WebviewWindowBuilder::from_config(&handle, config)?)
                         .build()?;
                 keep_on_screen(&w);
             }
@@ -1076,7 +1077,7 @@ pub fn run() {
             let _ = player.set_volume(volume);
             if volume > 0 {
                 // The level a mute hotkey returns to, when the app muted before any change.
-                hotkeys::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
+                state::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
             }
             player.set_crossfade(state::saved_crossfade(&db));
             let events = match player.take_events() {
@@ -1087,9 +1088,13 @@ pub fn run() {
                 ),
             };
 
+            // The engine's handle on this app's windows (host.rs).
+            let front = host::App::new(TauriFront(handle.clone()));
+
             // Phase 2 extraction stack: cipher + PoToken hidden webviews behind the orchestrator.
             let config = Arc::new(PlayerConfigStore::new(&data_dir));
-            let cipher = Arc::new(CipherDeobfuscator::new(handle.clone(), &data_dir, config));
+            let js = Arc::new(webview::WebviewJs(handle.clone()));
+            let cipher = Arc::new(CipherDeobfuscator::new(js, &data_dir, config));
             let potoken = Arc::new(PoTokenGenerator::new(db.clone()));
             let orchestrator = Arc::new(Orchestrator::new(
                 it.clone(),
@@ -1100,7 +1105,12 @@ pub fn run() {
 
             // OS media controls (MPRIS/SMTC/NowPlaying). Its callback resolves AppState lazily, so
             // it's fine to spawn before AppState is managed. context/16, D11.
-            let media = media::spawn(handle.clone());
+            #[cfg(target_os = "windows")]
+            let hwnd =
+                handle.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
+            #[cfg(not(target_os = "windows"))]
+            let hwnd = None;
+            let media = media::spawn(front.clone(), hwnd);
             // MPRIS starts at 1.0 and would show 100% until the first change.
             if let Some(m) = &media {
                 m.set_volume(volume);
@@ -1119,7 +1129,7 @@ pub fn run() {
             // Scrobbler — one task, one clock for Last.fm + ListenBrainz. Each half parks until
             // its own credential exists (session key via the titlebar flow, user token via settings).
             let lastfm = lastfm::spawn(
-                handle.clone(),
+                front.clone(),
                 db.get_setting("lastfm_session_key").filter(|s| !s.is_empty()),
                 db.get_setting("listenbrainz_token").filter(|s| !s.is_empty()).map(|t| {
                     (db.get_setting("listenbrainz_url").unwrap_or_default(), t)
@@ -1132,25 +1142,27 @@ pub fn run() {
             // Empty means the built-in default, which `LtSession` resolves when it connects. The
             // URL does not live here so that nothing ever has to hand it to the UI.
             let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
-            let (lt, lt_sync_rx) = listentogether::LtSession::new(handle.clone(), lt_url);
+            let (lt, lt_sync_rx) = listentogether::LtSession::new(front.clone(), lt_url);
             // Device link: opens a socket only once the user has linked a device.
-            let (link, link_rx) = devicelink::LinkSession::new(handle.clone(), db.clone());
+            let (link, link_rx) = devicelink::LinkSession::new(front.clone(), db.clone());
 
             let app_state = Arc::new(AppState::new(
                 it,
                 clients,
                 player,
                 db.clone(),
-                handle.clone(),
+                front.clone(),
                 orchestrator,
                 lt,
                 link,
                 cache_dir.clone(),
+                data_dir.clone(),
                 media,
                 discord,
                 lastfm,
             ));
             app.manage(app_state.clone());
+            front.manage(app_state.clone());
 
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
@@ -1170,7 +1182,7 @@ pub fn run() {
 
             // Local music artwork reaches the webview over the asset protocol, whose configured
             // scope is empty — the folders it may read are the ones the user picked (local.rs).
-            local::allow_music_paths(&handle, &app_state.db);
+            local::allow_music_paths(&app_state);
 
             // The login entry runs whichever binary last wrote it. A dev build that wrote it leaves
             // the login launch loading the vite server, which isn't running then: tray icon, no
@@ -1208,7 +1220,8 @@ pub fn run() {
             app.manage(karaoke_model_mgr.clone());
 
             // Karaoke engine
-            let karaoke_engine = karaoke::KaraokeEngine::new(handle.clone(), &data_dir, karaoke_model_mgr.clone());
+            let karaoke_engine = karaoke::KaraokeEngine::new(front.clone(), &data_dir, karaoke_model_mgr.clone());
+            let _ = app_state.karaoke.set(karaoke_engine.clone());
             app.manage(karaoke_engine);
             app_state.spawn_karaoke_listener();
 
@@ -1707,6 +1720,57 @@ fn only_ui<R: tauri::Runtime>(
         invoke.resolver.reject("not allowed from this webview");
         true
     }
+}
+
+/// The engine's view of this app (host.rs). Events go out through `emit_str`, so the UI gets the
+/// payload bytes `emit` would have sent.
+struct TauriFront(tauri::AppHandle);
+
+impl host::Frontend for TauriFront {
+    fn emit_json(&self, event: &str, json: String) {
+        let _ = self.0.emit_str(event, json);
+    }
+
+    fn raise(&self) {
+        tray::show_main(&self.0);
+    }
+
+    fn now_playing(&self, item: Option<&innertube::SongItem>) {
+        windowtitle::apply(&self.0, item);
+    }
+
+    fn notify_track(&self, title: &str, artists: &str, even_focused: bool) {
+        notify::track_changed(&self.0, title, artists, even_focused);
+    }
+
+    fn set_playing(&self, _playing: bool) {
+        #[cfg(target_os = "windows")]
+        taskbar::set_playing(&self.0, _playing);
+    }
+
+    fn native_video(&self) -> bool {
+        native_video()
+    }
+
+    fn allow_file(&self, path: &std::path::Path) {
+        let _ = self.0.asset_protocol_scope().allow_file(path);
+    }
+
+    fn allow_dir(&self, path: &std::path::Path) {
+        let _ = self.0.asset_protocol_scope().allow_directory(path, true);
+    }
+
+    fn resource_dir(&self) -> Option<std::path::PathBuf> {
+        self.0.path().resource_dir().ok()
+    }
+}
+
+/// This window draws music videos with mpv (nativevideo.rs) rather than a `<video>` element.
+pub fn native_video() -> bool {
+    #[cfg(any(target_os = "linux", windows))]
+    return nativevideo::available();
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
 }
 
 /// ✕ hides to tray unless the user explicitly set close_to_tray=false (unset → default on).

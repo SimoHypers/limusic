@@ -19,7 +19,6 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tauri::Emitter;
 
 use crate::lyrics::{LyricLine, Lyrics};
 use crate::state::AppState;

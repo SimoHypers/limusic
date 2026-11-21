@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::host::App;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
@@ -22,7 +23,6 @@ use listen_protocol::{
     Track, User,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -161,7 +161,7 @@ impl Inner {
 }
 
 pub struct LinkSession {
-    app: AppHandle,
+    app: App,
     db: Arc<Db>,
     inner: Mutex<Inner>,
     cmd_tx: mpsc::UnboundedSender<LinkCommand>,
@@ -171,7 +171,7 @@ pub struct LinkSession {
 }
 
 impl LinkSession {
-    pub fn new(app: AppHandle, db: Arc<Db>) -> (Arc<Self>, mpsc::UnboundedReceiver<LinkCommand>) {
+    pub fn new(app: App, db: Arc<Db>) -> (Arc<Self>, mpsc::UnboundedReceiver<LinkCommand>) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let config = db
             .get_setting(SETTING)

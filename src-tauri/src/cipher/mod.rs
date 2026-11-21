@@ -1,8 +1,8 @@
 //! `CipherDeobfuscator` (context/05) — the signature/`n`-transform runtime the orchestrator calls.
 //!
-//! Ties [`fetcher`] (player.js) + [`extractor`]/[`config`] (function names) + a hidden cipher
-//! webview ([`crate::webview`]) that runs YouTube's own code (its `_yt_player` harness global comes
-//! with the document — see `webview::HARNESS_HTML`). Every public method degrades
+//! Ties [`fetcher`] (player.js) + [`extractor`]/[`config`] (function names) + a [`JsEngine`] that
+//! runs YouTube's own code. The Tauri app's engine is a hidden webview whose harness document
+//! carries the `_yt_player` global (`webview::HARNESS_HTML` there). Every public method degrades
 //! gracefully: a webview or extraction failure yields `None` / the original URL, and the
 //! orchestrator falls through to the non-cipher fallback clients (context/06 §5).
 //!
@@ -20,12 +20,37 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::future::BoxFuture;
 use serde_json::Value;
-use tauri::AppHandle;
 use tokio::sync::Mutex;
 
-use crate::webview::Bridge;
 use fetcher::PlayerJsFetcher;
+
+/// Where player.js runs. Each context is a fresh document with the harness globals the cipher
+/// expects (`_yt_player`, `__jserr`, `__slots`).
+pub trait JsEngine: Send + Sync {
+    /// Build a context and wait until it round-trips JS. `label` names it, and a second context
+    /// under a label still in use replaces the first.
+    fn create<'a>(&'a self, label: &'a str) -> BoxFuture<'a, Result<Arc<dyn JsContext>, String>>;
+}
+
+/// One live context from a [`JsEngine`].
+pub trait JsContext: Send + Sync {
+    /// Whether the context still exists (a webview can be closed under us).
+    fn exists(&self) -> bool;
+    /// Run JS, not waiting for anything it returns.
+    fn eval(&self, js: &str) -> Result<(), String>;
+    /// The JSON of a **synchronous** expression's value, `Value::Null` for null/undefined.
+    fn eval_json(&self, js: String, timeout: Duration) -> BoxFuture<'_, Result<Value, String>>;
+    /// `await (expr)` and its resolved value.
+    fn call_async<'a>(
+        &'a self,
+        expr: &'a str,
+        timeout: Duration,
+    ) -> BoxFuture<'a, Result<Value, String>>;
+    /// Tear the context down. Idempotent.
+    fn destroy(&self) -> Result<(), String>;
+}
 
 const CIPHER_LABEL: &str = "limusic-cipher";
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -60,7 +85,7 @@ const DISCOVERY_JS: &str = r#"(function(){
 
 #[derive(Default)]
 struct Inner {
-    bridge: Option<Bridge>,
+    bridge: Option<Arc<dyn JsContext>>,
     sts: Option<i32>,
     built_epoch: u64,
     n_available: bool,
@@ -114,19 +139,19 @@ impl Inner {
 }
 
 pub struct CipherDeobfuscator {
-    app: AppHandle,
+    js: Arc<dyn JsEngine>,
     fetcher: PlayerJsFetcher,
     config: Arc<PlayerConfigStore>,
     inner: Mutex<Inner>,
 }
 
 impl CipherDeobfuscator {
-    pub fn new(app: AppHandle, app_data_dir: &Path, config: Arc<PlayerConfigStore>) -> Self {
+    pub fn new(js: Arc<dyn JsEngine>, app_data_dir: &Path, config: Arc<PlayerConfigStore>) -> Self {
         CipherDeobfuscator {
             fetcher: PlayerJsFetcher::new(app_data_dir),
             config,
             inner: Mutex::new(Inner::default()),
-            app,
+            js,
         }
     }
 
@@ -363,8 +388,8 @@ impl CipherDeobfuscator {
                 let _ = b.destroy();
             }
         }
-        let bridge = Bridge::create(&self.app, CIPHER_LABEL).await.map_err(|e| e.to_string())?;
-        if let Err(e) = Self::load_player(&bridge, &injected).await {
+        let bridge = self.js.create(CIPHER_LABEL).await?;
+        if let Err(e) = Self::load_player(&*bridge, &injected).await {
             let _ = bridge.destroy(); // don't orphan the hidden window on a failed load
             return Err(e);
         }
@@ -403,7 +428,7 @@ impl CipherDeobfuscator {
 
     /// Inject player.js + discovery into a freshly-built cipher `bridge` and wait for discovery to
     /// finish. Split out so `ensure_analyzed` can destroy the webview on any of these failures.
-    async fn load_player(bridge: &Bridge, injected: &str) -> Result<(), String> {
+    async fn load_player(bridge: &dyn JsContext, injected: &str) -> Result<(), String> {
         bridge.eval(injected).map_err(|e| e.to_string())?;
         bridge.eval(DISCOVERY_JS).map_err(|e| e.to_string())?;
         // Wait for discovery to finish, then the caller reads whether n/sig are usable.

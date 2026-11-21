@@ -28,10 +28,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::host::App;
 use innertube::models::metadata::ArtistRun;
 use innertube::SongItem;
 use md5::{Digest, Md5};
-use tauri::Emitter;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::state::AppState;
@@ -287,7 +287,7 @@ impl LastfmHandle {
 /// persisted ListenBrainz `(root, user token)`; `None` parks that half until the user connects. `app` is
 /// for telling the UI when ListenBrainz refuses listens (see [`Scrobbler::lb_sent`]).
 pub fn spawn(
-    app: tauri::AppHandle,
+    app: App,
     session_key: Option<String>,
     lb_token: Option<(String, String)>,
     cfg: ScrobbleConfig,
@@ -303,7 +303,7 @@ pub fn spawn(
 }
 
 struct Scrobbler {
-    app: tauri::AppHandle,
+    app: App,
     session: Option<String>,
     lb_token: Option<(String, String)>,
     /// What ListenBrainz last said is wrong with the token (`listenbrainz::problem`), so the UI
@@ -319,7 +319,7 @@ struct Scrobbler {
 
 impl Scrobbler {
     fn new(
-        app: tauri::AppHandle,
+        app: App,
         session: Option<String>,
         lb_token: Option<(String, String)>,
         cfg: ScrobbleConfig,
@@ -788,12 +788,7 @@ fn sign(params: &[(String, String)]) -> String {
 
 // --- auth flow (connect / disconnect / status) ----------------------------------------------
 
-fn emit_state(
-    app: &tauri::AppHandle,
-    connected: bool,
-    username: Option<&str>,
-    error: Option<&str>,
-) {
+fn emit_state(app: &App, connected: bool, username: Option<&str>, error: Option<&str>) {
     let _ = app.emit(
         "lastfm-state",
         serde_json::json!({ "connected": connected, "username": username, "error": error }),
@@ -959,8 +954,8 @@ pub(crate) fn open_browser(url: &str) -> Result<(), String> {
 
 /// Only http(s), and re-serialised: the parser percent-encodes quotes, spaces and angle brackets,
 /// so what reaches the OS is a plain URL whatever the caller passed in.
-fn web_url(url: &str) -> Result<tauri::Url, String> {
-    tauri::Url::parse(url)
+fn web_url(url: &str) -> Result<reqwest::Url, String> {
+    reqwest::Url::parse(url)
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https"))
         .ok_or_else(|| "only http(s) links".to_string())

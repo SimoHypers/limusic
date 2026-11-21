@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::host::App;
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
     ClientMessage, Playback, PlaybackKind, RoomState, ServerMessage, Suggestion, Track, User,
 };
-use tauri::{AppHandle, Emitter};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -168,7 +168,7 @@ impl Inner {
 }
 
 pub struct LtSession {
-    app: AppHandle,
+    app: App,
     inner: Arc<Mutex<Inner>>,
     sync_tx: mpsc::UnboundedSender<SyncCommand>,
     /// Bumped to cancel the running connection loop (leave / new connection).
@@ -177,10 +177,7 @@ pub struct LtSession {
 
 impl LtSession {
     /// Create the session. Returns the receiver the bridge task drains to drive guest playback.
-    pub fn new(
-        app: AppHandle,
-        server_url: String,
-    ) -> (Arc<Self>, mpsc::UnboundedReceiver<SyncCommand>) {
+    pub fn new(app: App, server_url: String) -> (Arc<Self>, mpsc::UnboundedReceiver<SyncCommand>) {
         // rustls needs a process-wide crypto provider before the first `wss://` handshake.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();

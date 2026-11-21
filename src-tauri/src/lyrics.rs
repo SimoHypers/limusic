@@ -33,13 +33,11 @@
 //! (#722).
 //! Everything is best-effort: a lyrics failure is never a user error.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::stream::{FuturesOrdered, StreamExt};
 use innertube::NextResult;
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager};
 
 use crate::db::Db;
 use crate::state::AppState;
@@ -412,7 +410,7 @@ fn refresh_stale(state: &AppState, req: &LyricsRequest, cached: &Lyrics, age_sec
         if let Err(e) = &answer {
             tracing::debug!(error = %e, "lyrics: Limusic recheck failed");
         }
-        let state = app.state::<Arc<AppState>>();
+        let Some(state) = app.try_state() else { return };
         if apply_recheck(&state.db, &id, kind, &old, answer, now_secs()) {
             tracing::debug!(video_id = %id, "lyrics: cached lyric replaced");
             let _ = app.emit("lyrics-updated", &id);

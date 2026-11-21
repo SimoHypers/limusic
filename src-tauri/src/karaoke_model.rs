@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::host::App;
 use karaoke::models::ModelId;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
 
 /// Where the download, and GitHub's redirects for it, may go. `release-assets.githubusercontent.com`
 /// is where release downloads land today (checked 2026-10-14); `objects.githubusercontent.com` is
@@ -196,7 +196,7 @@ impl ModelManager {
         Ok(())
     }
 
-    pub async fn download(&self, app: &AppHandle, id: ModelId) -> Result<(), String> {
+    pub async fn download(&self, app: &App, id: ModelId) -> Result<(), String> {
         let spec = id.spec();
         if self.is_installed(id) {
             let _ = app
@@ -537,13 +537,13 @@ fn error_code(e: &karaoke::download::Error) -> &'static str {
     }
 }
 
-fn emit_error(app: &AppHandle, key: &str, code: &str) -> String {
+fn emit_error(app: &App, key: &str, code: &str) -> String {
     let _ = app
         .emit("karaoke-model", serde_json::json!({ "model": key, "state": "error", "code": code }));
     code.to_string()
 }
 
-fn report_failure(app: &AppHandle, key: &str, e: karaoke::download::Error) -> String {
+fn report_failure(app: &App, key: &str, e: karaoke::download::Error) -> String {
     match e {
         karaoke::download::Error::Cancelled => {
             let _ = app

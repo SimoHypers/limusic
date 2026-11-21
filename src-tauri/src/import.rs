@@ -22,13 +22,12 @@
 //! Thanks to @Tomjerri1, who asked for this in #375 and wrote the first version of it in #378.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use innertube::{BrowseItem, SongItem};
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 use crate::db::{now_secs, ImportMatch};
@@ -252,7 +251,7 @@ fn metadata_client(state: &AppState) -> Result<&innertube::YouTubeClient, String
 // - a 15 to 25 s break after every 40 requests;
 // - at most 600 searches in any hour, counted across restarts; past that the import waits and
 //   says until when;
-// - a 429 or 403 from YouTube, or a bot check anywhere in the app (`note_playability`), stops the
+// - a 429 or 403 from YouTube, or a bot check anywhere in the app (`orchestrator::note_playability`), stops the
 //   import and keeps every import off YouTube for an hour, also across restarts;
 // - no bulk likes, follows or album saves. Mass engagement from one account is what YouTube's spam
 //   filters look for, and the playlists are the migration. Liked Songs comes over as a playlist.
@@ -295,29 +294,6 @@ fn reserve(p: &mut Pacer, now: Instant, gap: Duration) -> Instant {
     let at = p.last.map_or(now, |t| (t + gap).max(now));
     p.last = Some(at);
     at
-}
-
-/// Unix second of the last bot check the player saw, 0 for none.
-static BOT_CHECK_AT: AtomicI64 = AtomicI64::new(0);
-
-/// The orchestrator's hook: every playback YouTube refused passes its reason through here. A bot
-/// check means the IP is already on thin ice, whatever the import is doing.
-///
-/// Matched on words because the status is a plain `LOGIN_REQUIRED`, which a region lock answers
-/// too. The reason comes in the app's language; these words cover English, German, Spanish,
-/// Italian, Dutch, French, Portuguese and Russian. The import's own 429/403 check is the guard
-/// that doesn't depend on wording.
-pub fn note_playability(reason: Option<&str>) {
-    if reason.is_some_and(is_bot_check) {
-        BOT_CHECK_AT.store(now_secs(), Ordering::Relaxed);
-    }
-}
-
-fn is_bot_check(reason: &str) -> bool {
-    reason
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|w| matches!(w, "bot" | "bots" | "robot" | "robô" | "робот"))
 }
 
 /// Why a step stopped short.
@@ -371,7 +347,7 @@ fn start_cooldown(state: &AppState, from: i64) -> i64 {
 
 /// When the cooldown ends, if one is running.
 fn cooldown(state: &AppState) -> Option<i64> {
-    let seen = BOT_CHECK_AT.load(Ordering::Relaxed);
+    let seen = crate::orchestrator::BOT_CHECK_AT.load(Ordering::Relaxed);
     let until = if seen > 0 { start_cooldown(state, seen) } else { cooldown_setting(state) };
     (until > now_secs()).then_some(until)
 }
@@ -1285,7 +1261,7 @@ async fn set_cover(state: &Arc<AppState>, playlist_id: &str, url: &str) {
     };
     let tmp = std::env::temp_dir().join(format!("limusic-cover-{}.{ext}", rand::random::<u32>()));
     if std::fs::write(&tmp, &bytes).is_ok() {
-        if let Err(e) = crate::commands::store_cover(&state.app, state, playlist_id, &tmp) {
+        if let Err(e) = crate::commands::store_cover(state, playlist_id, &tmp) {
             tracing::warn!(error = %e, "import: cover not set");
         }
     }
@@ -2138,15 +2114,5 @@ mod tests {
         }
         let reversed: Vec<String> = from.iter().rev().cloned().collect();
         assert_eq!(moves(&from, &reversed).len(), from.len() - 1);
-    }
-
-    #[test]
-    fn bot_checks() {
-        assert!(is_bot_check("Sign in to confirm you\u{2019}re not a bot"));
-        assert!(is_bot_check("Melde dich an, um zu best\u{e4}tigen, dass du kein Bot bist"));
-        assert!(is_bot_check("Connectez-vous pour confirmer que vous n'\u{ea}tes pas un robot"));
-        assert!(!is_bot_check("This video is not available in your country"));
-        // "both" has "bot" in it; only the word counts.
-        assert!(!is_bot_check("Not available on both"));
     }
 }

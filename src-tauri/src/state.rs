@@ -15,12 +15,12 @@ use innertube::{
 use karaoke::cache::PinSlot;
 use listen_protocol::{Playback, PlaybackKind, RemoteAction, Track};
 use player::Player;
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 use crate::db::{now_secs, Db, StoredAccount};
 use crate::devicelink::{LinkCommand, LinkSession, Publish, RemoteView};
 use crate::discord::DiscordHandle;
+use crate::host::App;
 use crate::listentogether::{LtSession, SyncCommand};
 use crate::media::MediaHandle;
 use crate::orchestrator::{Orchestrator, PlaybackData, PlaybackPing, ResolveError};
@@ -42,6 +42,19 @@ pub const LOCAL_PLAYLIST_PREFIX: &str = "LOCALPLAYLIST:";
 pub fn is_local_playlist(id: &str) -> bool {
     id.starts_with(LOCAL_PLAYLIST_PREFIX)
 }
+
+/// When the index was last crawled, as unix seconds. `_v2`: the key changed when Liked Music joined
+/// the index, so an install with a fresh stamp re-crawled once instead of showing hearts empty for
+/// another six hours.
+pub const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
+/// The library playlists the last crawl found this account can't edit (saved from someone else),
+/// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
+pub const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
+
+/// The level mute-toggle returns to. The UI's `set_volume` writes it too, so muting in the app and
+/// unmuting with the hotkey (or the reverse) lands on the same level.
+pub static LAST_NONZERO_VOLUME: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(100);
 
 /// One play as it is being heard. See `AppState::hear`.
 #[derive(Default)]
@@ -67,7 +80,7 @@ pub struct AppState {
     pub clients: Clients,
     pub player: Player,
     pub db: Arc<Db>,
-    pub app: AppHandle,
+    pub app: App,
     pub orchestrator: Arc<Orchestrator>,
     /// Listen Together session (context/19). Drives host broadcasts + guest gating.
     pub lt: Arc<LtSession>,
@@ -77,6 +90,8 @@ pub struct AppState {
     pub link: Arc<LinkSession>,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
     cache_dir: std::path::PathBuf,
+    /// The app data dir, where the SQLite file lives.
+    data_dir: std::path::PathBuf,
     /// OS media integration (MPRIS/SMTC/NowPlaying). `None` if it failed to init. context/16.
     media: Option<MediaHandle>,
     /// Discord rich presence. Fed the same track/playback changes as `media`; gated on the
@@ -171,6 +186,8 @@ pub struct AppState {
     auth: tokio::sync::Mutex<()>,
     /// Serializes concurrent source reloads and lookahead priming.
     reload_mutex: tokio::sync::Mutex<()>,
+    /// Set once at startup, after this state exists (the engine is built from it).
+    pub karaoke: std::sync::OnceLock<Arc<crate::karaoke::KaraokeEngine>>,
 }
 
 /// Repeat mode for the queue. Serialized lowercase for the UI + `queue_json`.
@@ -549,11 +566,12 @@ impl AppState {
         clients: Clients,
         player: Player,
         db: Arc<Db>,
-        app: AppHandle,
+        app: App,
         orchestrator: Arc<Orchestrator>,
         lt: Arc<LtSession>,
         link: Arc<LinkSession>,
         cache_dir: std::path::PathBuf,
+        data_dir: std::path::PathBuf,
         media: Option<MediaHandle>,
         discord: Option<DiscordHandle>,
         lastfm: crate::lastfm::LastfmHandle,
@@ -568,6 +586,7 @@ impl AppState {
             lt,
             link,
             cache_dir,
+            data_dir,
             media,
             discord,
             lastfm,
@@ -597,7 +616,14 @@ impl AppState {
             last_media_state: std::sync::Mutex::new(None),
             last_queue_fingerprint: AtomicU64::new(0),
             last_persisted_fingerprint: AtomicU64::new(0),
+            karaoke: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The covers directory, alongside the SQLite file (not inside the audio cache: "Clear caches"
+    /// must not wipe artwork that only a full re-tag would regenerate).
+    pub fn covers_dir(&self) -> std::path::PathBuf {
+        self.data_dir.join("covers")
     }
 
     /// Remember where the loopback video proxy should fetch `id` from.
@@ -625,7 +651,7 @@ impl AppState {
     /// Detached: the resolve is a `/player` round trip, and the audio never waits on a picture.
     fn attach_video(self: &Arc<Self>, video_id: &str, is_video: bool, audio_url: &str) {
         if !is_video
-            || !native_video()
+            || !self.app.native_video()
             || crate::local::is_local_song(video_id)
             || self.db.get_setting("music_videos").as_deref() != Some("true")
         {
@@ -1029,8 +1055,8 @@ impl AppState {
     /// empties it. Its timestamp goes too, or the next sync would think it was still fresh.
     fn forget_playlist_index(&self) {
         self.db.clear_playlist_index();
-        self.db.delete_setting(crate::commands::PLAYLIST_INDEX_STAMP);
-        self.db.delete_setting(crate::commands::PLAYLIST_INDEX_READONLY);
+        self.db.delete_setting(PLAYLIST_INDEX_STAMP);
+        self.db.delete_setting(PLAYLIST_INDEX_READONLY);
     }
 
     fn restore_auth_transport(&self, cookie: Option<String>, data_sync_id: Option<String>) {
@@ -2768,7 +2794,7 @@ impl AppState {
     }
 
     fn karaoke_engine(&self) -> Option<Arc<crate::karaoke::KaraokeEngine>> {
-        self.app.try_state::<Arc<crate::karaoke::KaraokeEngine>>().map(|s| s.inner().clone())
+        self.karaoke.get().cloned()
     }
 
     fn karaoke_active(&self) -> bool {
@@ -3535,7 +3561,7 @@ impl AppState {
         // showing a linked device's song while the windows do.
         if !self.showing_remote() {
             self.media_show(item);
-            crate::windowtitle::apply(&self.app, Some(item));
+            self.app.now_playing(Some(item));
         }
         if let Some(d) = &self.discord {
             d.set_track(item);
@@ -3550,7 +3576,7 @@ impl AppState {
             // background-only.
             let even_focused = matches!(stream_client, "gapless" | "listen-together")
                 && self.db.get_setting("track_notifications_focused").as_deref() == Some("true");
-            crate::notify::track_changed(&self.app, &item.title, &item.artists, even_focused);
+            self.app.notify_track(&item.title, &item.artists, even_focused);
         }
         self.lastfm.set_track(item);
         // New track ⇒ let the next position tick through immediately instead of waiting out the
@@ -3585,6 +3611,22 @@ impl AppState {
         let mut v = Playback::new(PlaybackKind::SetVolume);
         v.volume = volume as f64 / 100.0;
         self.link.publish(v);
+    }
+
+    /// Read, change, set, persist and echo the volume, the same as a slider commit. Serialized: each
+    /// press is its own task, so a held key would otherwise lose steps and two mutes could both mute.
+    pub fn change_volume(&self, f: impl FnOnce(i64) -> i64) {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap();
+        let volume = f(self.player.volume()).clamp(0, 100);
+        if self.player.set_volume(volume).is_ok() {
+            if volume > 0 {
+                LAST_NONZERO_VOLUME.store(volume, Ordering::Relaxed);
+            }
+            self.db.set_setting("volume", &volume.to_string());
+            let _ = self.app.emit("volume", volume);
+            self.media_set_volume(volume);
+        }
     }
 
     pub async fn set_playback_params(
@@ -3664,8 +3706,7 @@ impl AppState {
             *self.last_media_state.lock().unwrap() = Some((playing, pos));
             m.set_playback(playing, pos, self.player.speed());
         }
-        #[cfg(target_os = "windows")]
-        crate::taskbar::set_playing(&self.app, playing);
+        self.app.set_playing(playing);
         #[cfg(target_os = "linux")]
         crate::inhibit::set_playing(playing);
         if let Some(d) = &self.discord {
@@ -4010,8 +4051,7 @@ impl AppState {
                     && engine.stream_ready_secs(&vid, pos) < 0.5
                     && engine.take_playing_stream(&vid)
                 {
-                    if let Some(me) = self.app.try_state::<std::sync::Arc<AppState>>() {
-                        let me = me.inner().clone();
+                    if let Some(me) = self.app.try_state() {
                         crate::rt::spawn(async move {
                             me.karaoke_stream_fallback(&vid).await;
                         });
@@ -4733,8 +4773,9 @@ impl AppState {
         if let Some(item) = self.current_item().await {
             self.emit_now_playing(&item, "listen-together", data.live);
             // `&self` here, and the attach outlives it: the managed Arc is the same state.
-            let st = tauri::Manager::state::<Arc<AppState>>(&self.app).inner().clone();
-            st.attach_video(&item.video_id, item.is_video, &stream_url);
+            if let Some(st) = self.app.try_state() {
+                st.attach_video(&item.video_id, item.is_video, &stream_url);
+            }
         }
         if !playing {
             self.emit_own("playback-state", "paused");
@@ -4756,8 +4797,7 @@ impl AppState {
         // Resolve the host's next track now, into the URL cache, so its ChangeTrack only has to
         // load it. A guest never primes (the host decides what is next), so without this every
         // track change waited on a full resolve, a gap of a second or more the host doesn't have.
-        if let Some(next) = upcoming.first() {
-            let st = tauri::Manager::state::<Arc<AppState>>(&self.app).inner().clone();
+        if let (Some(next), Some(st)) = (upcoming.first(), self.app.try_state()) {
             let (id, secs) = (next.id.clone(), next.duration_ms / 1000);
             crate::rt::spawn(async move {
                 if st.generation.load(Ordering::SeqCst) == gen {
@@ -5482,7 +5522,7 @@ impl AppState {
                 }
                 RemoteAction::SetVolume { volume } => {
                     let v = (volume.clamp(0.0, 1.0) * 100.0).round() as i64;
-                    crate::hotkeys::change_volume(self, &self.app, |_| v);
+                    self.change_volume(|_| v);
                 }
                 RemoteAction::PlayTrack { track } => {
                     if crate::listentogether::shareable(&track) {
@@ -5619,7 +5659,7 @@ impl AppState {
             }
             let now = Self::now_playing_json(&song, "remote", false);
             let _ = self.app.emit("now-playing", now);
-            crate::windowtitle::apply(&self.app, Some(&song));
+            self.app.now_playing(Some(&song));
             let duration = duration_ms as f64 / 1000.0;
             let _ = self.app.emit("duration", serde_json::json!({ "duration": duration }));
             // The OS widget too: its keys already reach the other device (`link_route`).
@@ -5655,7 +5695,7 @@ impl AppState {
         self.emit_queue().await;
         // And the OS widget its own track back.
         let current = self.current_item().await;
-        crate::windowtitle::apply(&self.app, current.as_ref());
+        self.app.now_playing(current.as_ref());
         if let Some(item) = &current {
             self.media_show(item);
         }
@@ -6587,14 +6627,6 @@ fn history_threshold(duration: f64) -> f64 {
 fn loudness_gain(loudness_db: Option<f64>) -> Option<f64> {
     let gain = (TARGET_LUFS - (loudness_db? - 14.0)).clamp(-24.0, MAX_BOOST_DB);
     (gain.abs() >= 0.05).then_some(gain)
-}
-
-/// This window draws music videos with mpv (nativevideo.rs) rather than a `<video>` element.
-pub fn native_video() -> bool {
-    #[cfg(any(target_os = "linux", windows))]
-    return crate::nativevideo::available();
-    #[cfg(not(any(target_os = "linux", windows)))]
-    false
 }
 
 /// The URL to hand mpv for one resolved track: the loopback chunked proxy when it is up, otherwise
