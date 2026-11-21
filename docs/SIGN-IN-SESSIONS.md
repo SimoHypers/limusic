@@ -11,7 +11,7 @@ Everything below is per-OS under Tauri's app-data dir for identifier `com.limusi
 
 ## 1. SQLite: `limusic.sqlite`
 
-The canonical store of your saved Google accounts and the active session. Schema: `src-tauri/src/db.rs`.
+The canonical store of your saved Google accounts and the active session. Schema: `crates/core/src/db.rs`.
 
 ### `accounts` table
 

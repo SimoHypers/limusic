@@ -1702,7 +1702,7 @@ export const onLtState = (cb: (s: LtState) => void): Promise<UnlistenFn> =>
 export const onLtNotice = (cb: (msg: string) => void): Promise<UnlistenFn> =>
 	listen<string>('lt-notice', (e) => cb(e.payload));
 
-// Device link: the phone as a remote, and Continue here (src-tauri/src/devicelink.rs).
+// Device link: the phone as a remote, and Continue here (crates/core/src/devicelink.rs).
 export interface LinkDevice {
 	id: string;
 	name: string;
