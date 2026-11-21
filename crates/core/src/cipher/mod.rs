@@ -34,7 +34,9 @@ pub trait JsEngine: Send + Sync {
     fn create<'a>(&'a self, label: &'a str) -> BoxFuture<'a, Result<Arc<dyn JsContext>, String>>;
 }
 
-/// One live context from a [`JsEngine`].
+/// One live context from a [`JsEngine`]. Calls run in the order they are made: what an `eval` ran
+/// is in place before any later call starts. `load_player` relies on it, sending player.js and the
+/// discovery script without waiting on either.
 pub trait JsContext: Send + Sync {
     /// Whether the context still exists (a webview can be closed under us).
     fn exists(&self) -> bool;
