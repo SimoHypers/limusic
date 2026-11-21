@@ -632,7 +632,7 @@ impl AppState {
             return;
         }
         let (st, id, audio) = (self.clone(), video_id.to_owned(), audio_url.to_owned());
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             let url = match st.video_url(&id) {
                 Some(u) => u,
                 None => {
@@ -2089,7 +2089,7 @@ impl AppState {
             // pausing here and un-pausing a second later would flicker every consumer (UI,
             // MPRIS, Discord).
             let me = self.clone();
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 let gen = me.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 if me.extend_queue_radio(gen).await > 0 {
                     {
@@ -2182,14 +2182,14 @@ impl AppState {
         tracing::info!("advanced to next track (gapless)");
         // Its instrumental may already be playable, made while the last song played.
         let me = self.clone();
-        tauri::async_runtime::spawn(async move { me.karaoke_check_current_stream().await });
+        crate::rt::spawn(async move { me.karaoke_check_current_stream().await });
         // Prime off the pump, not on it. `prime_lookahead` resolves the next stream over the
         // network, and this fn is awaited by the mpv event pump — blocking here stops mpv's events
         // being drained for the length of a round-trip, which delays the new track's `duration`
         // (its progress bar) and, worse, the *next* track-end. The generation guard inside already
         // makes a superseded resolve discard itself, so it's safe to detach.
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             me.prime_lookahead(gen).await;
             me.extend_queue_radio(gen).await; // autoplay early trigger (no-op unless tail is near)
         });
@@ -2469,7 +2469,7 @@ impl AppState {
             if !is_karaoke && self.karaoke_active() {
                 // Skipped to a track being prepared ahead: its stream may be far enough along.
                 let me = self.clone();
-                tauri::async_runtime::spawn(async move { me.karaoke_check_current_stream().await });
+                crate::rt::spawn(async move { me.karaoke_check_current_stream().await });
             }
             // Fresh play → fresh history state (context/01 §registerPlayback).
             q.playback_ping = data.playback_ping.clone();
@@ -2519,7 +2519,7 @@ impl AppState {
         // lookahead can prime into the continuation. The near-tail guard inside makes this a
         // no-op for almost every track start. Detached — never on the caller's path.
         let me = self.clone();
-        tauri::async_runtime::spawn(async move { me.extend_queue_radio(gen).await });
+        crate::rt::spawn(async move { me.extend_queue_radio(gen).await });
         true
     }
 
@@ -2943,7 +2943,7 @@ impl AppState {
         if on {
             // The first enable loads (and on Windows hashes) the runtime: off the async runtime.
             let preparing = engine.clone();
-            tauri::async_runtime::spawn_blocking(move || preparing.prepare())
+            crate::rt::spawn_blocking(move || preparing.prepare())
                 .await
                 .map_err(|e| e.to_string())??;
             engine.set_enabled(true)?;
@@ -3097,7 +3097,7 @@ impl AppState {
         };
         let me = self.clone();
         let mut streams = engine.subscribe_stream();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             loop {
                 match streams.recv().await {
                     Ok(crate::karaoke::StreamEvent::Progress { video_id, url, rate }) => {
@@ -3114,7 +3114,7 @@ impl AppState {
             }
         });
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             let mut rx = engine.subscribe_ready();
             loop {
                 match rx.recv().await {
@@ -3404,7 +3404,7 @@ impl AppState {
         self.refresh_playlist_twins(video_id);
         let me = self.clone();
         let video_id = video_id.to_owned();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             let Some(client) = me.clients.get(innertube::METADATA_CLIENT) else { return };
             let epoch = me.rate_epoch.load(Ordering::SeqCst);
             // No playlist id: the bare form is ~25x smaller than the radio one (4 KB vs 100 KB
@@ -3473,7 +3473,7 @@ impl AppState {
     fn refresh_playlist_twins(self: &std::sync::Arc<Self>, video_id: &str) {
         let me = self.clone();
         let video_id = video_id.to_owned();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             let (playlist, epoch) = {
                 let mut q = me.queue.lock().await;
                 let q = &mut *q;
@@ -3722,7 +3722,7 @@ impl AppState {
             return;
         }
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             tokio::time::sleep(if active { AUTO_PAUSE_DELAY } else { AUTO_RESUME_DELAY }).await;
             if me.auto_pause_gen.load(Ordering::SeqCst) != generation
                 || !me.auto_pause_enabled.load(Ordering::Relaxed)
@@ -4012,7 +4012,7 @@ impl AppState {
                 {
                     if let Some(me) = self.app.try_state::<std::sync::Arc<AppState>>() {
                         let me = me.inner().clone();
-                        tauri::async_runtime::spawn(async move {
+                        crate::rt::spawn(async move {
                             me.karaoke_stream_fallback(&vid).await;
                         });
                     }
@@ -4074,7 +4074,7 @@ impl AppState {
             return;
         };
         let it = self.it.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             match it.register_playback(&client, &ping.url, &cpn, None).await {
                 Ok(()) => tracing::debug!(client = %ping.client, "watch-history ping sent"),
                 Err(e) => tracing::warn!(error = %e, "watch-history ping failed"),
@@ -4745,7 +4745,7 @@ impl AppState {
         // flowing. Re-sync is seek-only for the loaded track, so there's no reload blip.
         if playing {
             let lt = self.lt.clone();
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
                 lt.request_sync().await;
             });
@@ -4759,7 +4759,7 @@ impl AppState {
         if let Some(next) = upcoming.first() {
             let st = tauri::Manager::state::<Arc<AppState>>(&self.app).inner().clone();
             let (id, secs) = (next.id.clone(), next.duration_ms / 1000);
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 if st.generation.load(Ordering::SeqCst) == gen {
                     let _ = st.resolve(&id, false, secs).await;
                 }
@@ -5591,7 +5591,7 @@ impl AppState {
     fn spawn_remote_ticker(self: &std::sync::Arc<Self>) {
         let gen = self.remote_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             while me.showing_remote() && me.remote_gen.load(Ordering::SeqCst) == gen {
                 let now = std::time::Instant::now();
                 let held = me.remote_hold.lock().unwrap().is_some_and(|t| t > now);

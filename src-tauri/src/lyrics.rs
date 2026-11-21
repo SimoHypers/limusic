@@ -406,7 +406,7 @@ fn refresh_stale(state: &AppState, req: &LyricsRequest, cached: &Lyrics, age_sec
         _ => (req.video_id.clone(), limusic_name(req)),
     };
     let (app, id, old) = (state.app.clone(), req.video_id.clone(), cached.clone());
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let known = old.revision.filter(|_| kind == Recheck::Revision);
         let answer = limusic_fetch(&ask_id, &name, known).await.map_err(|e| e.to_string());
         if let Err(e) = &answer {
@@ -1228,7 +1228,7 @@ fn send_hint(state: &AppState, req: &LyricsRequest, l: &Lyrics) {
         body["duration"] = d.into();
     }
     let url = format!("{}/v1/hints", limusic_root().trim_end_matches('/'));
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let sent = crate::http::client()
             .post(url)
             .header("User-Agent", LRCLIB_UA)

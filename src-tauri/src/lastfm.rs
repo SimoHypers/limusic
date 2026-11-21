@@ -293,7 +293,7 @@ pub fn spawn(
     cfg: ScrobbleConfig,
 ) -> LastfmHandle {
     let (tx, mut rx) = unbounded_channel::<Msg>();
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let mut s = Scrobbler::new(app, session_key, lb_token, cfg);
         while let Some(msg) = rx.recv().await {
             s.apply(msg).await;
@@ -820,7 +820,7 @@ pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
 
     open_browser(&format!("{AUTH_URL}?api_key={API_KEY}&token={token}"))?;
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         for _ in 0..AUTH_POLL_TRIES {
             tokio::time::sleep(AUTH_POLL_EVERY).await;
             if state.lastfm.gen() != gen {

@@ -164,7 +164,7 @@ impl Ctx {
     /// that must not touch the disk (playback, commands).
     fn refresh_in_background(&self, evict: bool) {
         let ctx = self.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::rt::spawn_blocking(move || {
             if evict {
                 ctx.evict();
             }
@@ -515,7 +515,7 @@ impl KaraokeEngine {
             // Give a quick skip-and-back a moment before throwing away work.
             let ctx = self.ctx.clone();
             tracing::debug!(target: "app_lib::karaoke", video_id = %running.video_id, "karaoke cancel deferred");
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 let cancel = ctx.board.with(|s| {
                     s.running.as_ref().is_some_and(|r| r.seq == running.seq)

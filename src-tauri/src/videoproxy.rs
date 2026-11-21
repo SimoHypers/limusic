@@ -64,7 +64,7 @@ pub fn start(state: Arc<AppState>) {
     }
     tracing::info!(port, "video proxy listening on loopback");
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
         loop {
             let (stream, _) = match listener.accept().await {
@@ -78,7 +78,7 @@ pub fn start(state: Arc<AppState>) {
                 }
             };
             let state = state.clone();
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 let svc = service_fn(move |req| serve(req, state.clone()));
                 // No connection cap: the three timeouts here remove the unbounded cases, and a
                 // semaphore is real book-keeping for a proxy that serves one <video> element.

@@ -308,15 +308,14 @@ impl ModelManager {
                                 let part_clone = part;
                                 let archive_path = runtime_archive.clone();
                                 let dest_dir = self.runtime_dir.clone();
-                                let extract_result =
-                                    tauri::async_runtime::spawn_blocking(move || {
-                                        karaoke::runtime_pkg::extract_part(
-                                            part_clone,
-                                            &archive_path,
-                                            &dest_dir,
-                                        )
-                                    })
-                                    .await;
+                                let extract_result = crate::rt::spawn_blocking(move || {
+                                    karaoke::runtime_pkg::extract_part(
+                                        part_clone,
+                                        &archive_path,
+                                        &dest_dir,
+                                    )
+                                })
+                                .await;
 
                                 let _ = std::fs::remove_file(&runtime_archive);
 
@@ -360,7 +359,7 @@ impl ModelManager {
                                         serde_json::json!({ "model": model_key_tail, "state": "downloading", "downloaded": downloaded, "total": total_bytes_tail }),       
                                     );
                                 };
-                                tauri::async_runtime::block_on(karaoke::download::fetch_tail(
+                                crate::rt::block_on(karaoke::download::fetch_tail(
                                     crate::http::client(),
                                     part_url,
                                     part_hosts,
@@ -403,7 +402,7 @@ impl ModelManager {
                                 let mut downloaded_bytes = tail_clone.len() as u64;
                                 let mut throttle = ProgressThrottle::new(Duration::from_millis(250));
                                 let mut fetch_closure = |start: u64, end_inclusive: u64| -> Result<Vec<u8>, karaoke::runtime::Unavailable> {
-                                    let res = tauri::async_runtime::block_on(karaoke::download::fetch_range(
+                                    let res = crate::rt::block_on(karaoke::download::fetch_range(
                                         crate::http::client(),
                                         part_clone.url,
                                         part_clone.hosts,

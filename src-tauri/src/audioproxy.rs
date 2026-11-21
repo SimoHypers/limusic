@@ -124,7 +124,7 @@ pub fn start() {
     let _ = REGISTRY.set(Mutex::new(Registry { map: HashMap::new(), order: VecDeque::new() }));
     tracing::info!(port, "audio proxy listening on loopback");
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
         loop {
             let (stream, _) = match listener.accept().await {
@@ -136,7 +136,7 @@ pub fn start() {
                     continue;
                 }
             };
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 let svc = service_fn(serve);
                 let _ = http1::Builder::new()
                     // hyper 1.x panics when it arms a timeout without a timer installed.
@@ -246,7 +246,7 @@ async fn serve_growing(
         Empty::<Bytes>::new().map_err(|e| match e {}).boxed()
     } else {
         let (tx, rx) = mpsc::channel::<Result<Bytes, io::Error>>(8);
-        tauri::async_runtime::spawn(async move { pump_growing(wav, start, end, tx).await });
+        crate::rt::spawn(async move { pump_growing(wav, start, end, tx).await });
         let stream = futures_util::stream::unfold(rx, |mut rx| async move {
             rx.recv().await.map(|item| (item.map(Frame::data), rx))
         });
@@ -367,7 +367,7 @@ async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCod
         // connection the receiver drops, the send fails, and the task stops fetching.
         let (tx, rx) = mpsc::channel::<Result<Bytes, io::Error>>(16);
         let pump = reg.clone();
-        tauri::async_runtime::spawn(async move { pump_chunks(pump, start, end, tx).await });
+        crate::rt::spawn(async move { pump_chunks(pump, start, end, tx).await });
         let stream = futures_util::stream::unfold(rx, |mut rx| async move {
             rx.recv().await.map(|item| (item.map(Frame::data), rx))
         });

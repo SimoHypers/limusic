@@ -36,6 +36,7 @@ mod notify;
 mod orchestrator;
 mod potoken;
 mod romanize;
+mod rt;
 mod session;
 mod spotify;
 mod state;
@@ -857,6 +858,10 @@ pub fn run() {
             relaunch_on_x11(launch_env);
         }
     }
+
+    // One runtime for the engine and Tauri's commands, as before the engine had its own (rt.rs).
+    // After the env writes above: building it starts the worker threads.
+    tauri::async_runtime::set(rt::handle().clone());
 
     let mut builder = tauri::Builder::default();
 

@@ -210,7 +210,7 @@ pub(crate) fn cover_url(url: &str) -> String {
 /// also on the UI thread via the taskbar toolbar).
 pub(crate) fn handle_event(app: &AppHandle, event: MediaControlEvent) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let Some(state) = app.try_state::<Arc<AppState>>() else { return };
         let state = state.inner().clone();
         match event {

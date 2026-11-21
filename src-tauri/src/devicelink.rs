@@ -352,7 +352,7 @@ impl LinkSession {
         // the deadline ends the attempt but not the socket, which keeps retrying for an existing
         // link.
         let me = self.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let silent = {
@@ -474,7 +474,7 @@ impl LinkSession {
     /// Look again once a grace period is over: nothing else changes when nothing comes back.
     fn recheck_after_grace(&self) {
         let tx = self.cmd_tx.clone();
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             tokio::time::sleep(RECONNECT_GRACE + Duration::from_millis(100)).await;
             let _ = tx.send(LinkCommand::Changed);
         });
@@ -508,7 +508,7 @@ impl LinkSession {
         let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.lock().connecting = true;
         let me = self.clone();
-        tauri::async_runtime::spawn(async move { me.run(gen).await });
+        crate::rt::spawn(async move { me.run(gen).await });
     }
 
     async fn run(self: Arc<Self>, gen: u64) {

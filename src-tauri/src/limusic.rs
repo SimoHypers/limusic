@@ -338,7 +338,7 @@ pub async fn sign_in(state: std::sync::Arc<AppState>, provider: String) -> Resul
     }
     crate::lastfm::open_browser(&url(&format!("/v1/auth/{provider}/start?challenge={challenge}")))?;
 
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         let started = std::time::Instant::now();
         while started.elapsed() < POLL_FOR {
             tokio::time::sleep(POLL_EVERY).await;
@@ -379,7 +379,7 @@ pub fn cancel() {
 pub fn sign_out(state: &AppState) {
     cancel();
     if let Some(t) = token(state) {
-        tauri::async_runtime::spawn(async move {
+        crate::rt::spawn(async move {
             send(crate::http::client().post(url("/v1/auth/logout")), Some(&t)).await;
         });
     }

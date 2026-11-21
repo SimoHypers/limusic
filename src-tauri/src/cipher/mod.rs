@@ -302,7 +302,7 @@ impl CipherDeobfuscator {
             // Unknown player hash: pull the registries off the hot path. This run cannot decipher,
             // and `UNKNOWN_PLAYER_RETRY` is what brings us back here once they have published one.
             let config = self.config.clone();
-            tauri::async_runtime::spawn(async move {
+            crate::rt::spawn(async move {
                 config.refresh_rate_limited().await;
             });
         }
