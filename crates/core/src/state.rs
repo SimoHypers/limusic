@@ -51,6 +51,11 @@ pub const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
 /// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
 pub const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
 
+/// Raised by the front-end once its UI has mounted (the Tauri app's `show_main`), whether it shows the window or stays in the
+/// tray. `play_on_start` waits for it: started off the setup timeline, the music began while the
+/// window was still coming up.
+pub static UI_MOUNTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 /// The level mute-toggle returns to. The UI's `set_volume` writes it too, so muting in the app and
 /// unmuting with the hotkey (or the reverse) lands on the same level.
 pub static LAST_NONZERO_VOLUME: std::sync::atomic::AtomicI64 =
@@ -333,14 +338,14 @@ fn auth_selection_pending(db: &Db) -> bool {
 }
 
 /// Startup compatibility: prefer the canonical model, then fall back to the pre-switcher setting.
-pub(crate) fn persisted_data_sync_id(db: &Db) -> Option<String> {
+pub fn persisted_data_sync_id(db: &Db) -> Option<String> {
     selected_identity_from_db(db)
         .and_then(|identity| identity.data_sync_id)
         .or_else(|| db.get_setting("data_sync_id").filter(|id| !id.is_empty()))
 }
 
 /// The selected brand channel's `(data_sync_id, pageId)`, for the transport's `Session` (#736).
-pub(crate) fn persisted_page_id(db: &Db) -> Option<(String, String)> {
+pub fn persisted_page_id(db: &Db) -> Option<(String, String)> {
     let selected = selected_identity_from_db(db)?;
     Some((selected.data_sync_id?, selected.page_id?))
 }
@@ -723,7 +728,7 @@ impl AppState {
 
     /// User-disabled stream clients — comma-separated setting. Also the force-fail lever for the
     /// rustypipe-solo acceptance test; `LIMUSIC_DISABLED_CLIENTS` env overrides for quick testing.
-    pub(crate) fn disabled_clients(&self) -> HashSet<String> {
+    pub fn disabled_clients(&self) -> HashSet<String> {
         let raw = std::env::var("LIMUSIC_DISABLED_CLIENTS")
             .ok()
             .or_else(|| self.db.get_setting("disabled_stream_clients"))
@@ -2786,7 +2791,7 @@ impl AppState {
 
     /// Retune what is already playing after the `normalize_volume` switch moved. The point of the
     /// setting is hearing the same track both ways, so it cannot wait for the next track change.
-    pub(crate) async fn reapply_gain(&self) {
+    pub async fn reapply_gain(&self) {
         let loudness = self.queue.lock().await.current_loudness_db;
         if let Err(e) = self.player.set_gain(self.track_gain(loudness)) {
             tracing::warn!(error = %e, "reapplying loudness gain failed");
@@ -2844,7 +2849,7 @@ impl AppState {
         }
     }
 
-    pub(crate) async fn karaoke_repush_wants(self: &std::sync::Arc<Self>) {
+    pub async fn karaoke_repush_wants(self: &std::sync::Arc<Self>) {
         let q = self.queue.lock().await;
         self.karaoke_push_wants(&q);
     }
@@ -3303,7 +3308,7 @@ impl AppState {
         }
     }
 
-    pub(crate) async fn karaoke_on_model_switch(self: &std::sync::Arc<Self>) {
+    pub async fn karaoke_on_model_switch(self: &std::sync::Arc<Self>) {
         if !self.karaoke_active() {
             return;
         }
@@ -4459,7 +4464,7 @@ impl AppState {
             return;
         }
         let Some(item) = self.current_item().await else { return };
-        crate::UI_MOUNTED.notified().await;
+        UI_MOUNTED.notified().await;
         // Login launches can run before Wi-Fi or DNS is ready (#483); a local file needs no
         // network. The other checks come after the wait: in that minute the user can start
         // something, join a room as a guest or turn this off.
@@ -5615,7 +5620,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn showing_remote(&self) -> bool {
+    pub fn showing_remote(&self) -> bool {
         self.remote_on.load(Ordering::SeqCst)
     }
 
@@ -5783,7 +5788,7 @@ impl AppState {
     }
 }
 
-pub(crate) fn song_to_track(s: &SongItem) -> Track {
+pub fn song_to_track(s: &SongItem) -> Track {
     Track {
         id: s.video_id.clone(),
         title: s.title.clone(),
@@ -6477,13 +6482,13 @@ fn twin_position(pos: f64, segments: &[innertube::Segment]) -> f64 {
 }
 
 /// Whether a row YouTube pairs with its other version should play the music video (#464).
-pub(crate) fn wants_video(db: &Db) -> bool {
+pub fn wants_video(db: &Db) -> bool {
     db.get_setting("music_videos").as_deref() == Some("true")
         && db.get_setting("videos_first").as_deref() != Some("false")
 }
 
 /// Put a row on the version [`wants_video`] picked. False when it is already there or has no other.
-pub(crate) fn prefer_version(item: &mut SongItem, video: bool) -> bool {
+pub fn prefer_version(item: &mut SongItem, video: bool) -> bool {
     item.is_video != video && swap_version(item)
 }
 

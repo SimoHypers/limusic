@@ -28,51 +28,24 @@ tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
-# Phase 2 extraction stack (cipher + PoToken). context/04, 05, 13.
-# BotGuard runs under deno_core + JSDOM, NOT in a hidden webview. Every token a real browser engine
-# mints is rejected by googlevideo; a minimal-DOM runtime is the only one that produces an accepted
-# one. Measured in `progress/active/webremix-stream-403.md`. This pulls in V8.
-rustypipe-botguard = "0.1.2"
-base64 = "0.22"
-gethostname = "1.1"
 regex = "1"
 urlencoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "stream"] }
-# Loopback HTTP server for the music-video proxy (videoproxy.rs). Already in the tree behind
-# reqwest, so this pins nothing new; WebKitGTK's media backend will only load http/https/blob.
-hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-http-body-util = "0.1"
 
+rusqlite = { version = "0.32", features = ["bundled"] }
+# The engine, everything below the window (crates/core).
+limusic-core = { path = "../crates/core" }
 innertube = { path = "../crates/innertube" }
 player = { path = "../crates/player" }
 karaoke = { path = "../crates/karaoke" }
+# Taskbar buttons hand their clicks to the engine as media-control events (taskbar.rs).
 souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
-# Listen Together: shared wire types + WebSocket client (wss via rustls). context/19.
 listen-protocol = { workspace = true }
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = { workspace = true }
 rand = { workspace = true }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
-discord-rich-presence = "1.1.0"
-# Last.fm API signature (api_sig is md5 of the sorted params + secret), and the stable
-# saved-account key (db.rs::account_key).
-md-5 = "0.10"
-sha2 = "0.10"
-lofty = "0.22.2"
 tauri-plugin-dialog = "2.7.2"
 tauri-plugin-window-state = "2.4.1"
 tauri-plugin-clipboard-manager = "2.3.2"
-# Romanized lyrics (#202, romanize.rs). lindera's build script downloads IPADIC (~12 MB, from
-# GitHub) once and embeds it uncompressed (~45 MB in the binary, borrowed in place, never copied to
-# the heap); rust-cache keeps it across CI runs. Held at 0.30: every lindera from 0.35 on needs
-# encoding_rs >= 0.8.35, and rustypipe-botguard's deno_web pins =0.8.33. 0.31 to 0.34 fetch
-# IPADIC from hosts that are gone. Move up when botguard does.
-lindera = { version = "=0.30.0", default-features = false, features = ["ipadic"] }
-wana_kana = { version = "5", default-features = false }
-pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
-any_ascii = "0.3"
 # Track-change notifications (notify.rs): D-Bus on Linux, WinRT toasts, NSUserNotification.
 notify-rust = "4"
 # Spotify import (#375, spotify.rs + import.rs). All four were in the lockfile already: zip under

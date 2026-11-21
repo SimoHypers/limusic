@@ -1132,7 +1132,7 @@ fn limusic_name(req: &LyricsRequest) -> Vec<(&'static str, String)> {
 
 /// The id Limusic files the song's lyric under (`Lyrics::limusic_id`), from the cached lyric, or the
 /// song's own. What votes, reports and the editor send, so they reach the lyric on screen.
-pub(crate) fn filed_id(state: &AppState, video_id: &str) -> String {
+pub fn filed_id(state: &AppState, video_id: &str) -> String {
     state
         .db
         .get_lyrics(video_id, now_secs(), MISS_TTL_SECS)

@@ -1,32 +1,12 @@
 //! Limusic Tauri app. Wires transport + player + db + orchestrator behind the command boundary.
 
 mod appicon;
-mod audioproxy;
 mod autopause;
-mod blocked;
-mod cipher;
 mod commands;
-mod db;
-mod devicelink;
 mod diagnostics;
-mod discord;
-mod host;
 mod hotkeys;
-mod http;
 mod import;
-#[cfg(target_os = "linux")]
-mod inhibit;
-mod karaoke;
-mod karaoke_model;
-mod karaoke_runtime;
-mod lastfm;
-mod limusic;
-mod listenbrainz;
-mod listentogether;
-mod local;
-mod lyrics;
 mod matugen;
-mod media;
 mod mini;
 #[cfg(target_os = "linux")]
 mod nativevideo;
@@ -34,20 +14,20 @@ mod nativevideo;
 #[path = "nativevideo_windows.rs"]
 mod nativevideo;
 mod notify;
-mod orchestrator;
-mod potoken;
-mod romanize;
-mod rt;
 mod session;
 mod spotify;
-mod state;
-mod stats;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod tray;
-mod videoproxy;
 mod webview;
 mod windowtitle;
+
+// The engine (crates/core), under the paths it had when it lived here.
+use limusic_core::{
+    audioproxy, blocked, cipher, db, devicelink, discord, host, http, karaoke, karaoke_model,
+    lastfm, limusic, listenbrainz, listentogether, local, lyrics, media, orchestrator, potoken,
+    romanize, rt, state, stats, videoproxy,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -497,8 +477,9 @@ fn init_logging(dir: &std::path::Path) {
     use tracing_subscriber::Layer;
 
     let filter = || {
-        tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "info,app_lib=debug,ort=warn,flacenc=warn".into())
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            "info,app_lib=debug,limusic_core=debug,ort=warn,flacenc=warn".into()
+        })
     };
     let path = dir.join("limusic.log");
     let _ = std::fs::rename(&path, dir.join("limusic.log.1"));
@@ -686,11 +667,6 @@ const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 /// already running reaches the single-instance callback instead, which emits `open-link`. Raw
 /// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
 pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Raised by `show_main` once the SPA has mounted, whether it shows the window or stays in the
-/// tray. `play_on_start` waits for it: started off the setup timeline, the music began while the
-/// window was still coming up.
-pub(crate) static UI_MOUNTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Stay in the tray instead of showing the window: launched at login with "Start minimized to
 /// tray" on, and a tray icon to come back from. Asked by the startup safety net and by

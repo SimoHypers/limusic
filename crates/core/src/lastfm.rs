@@ -917,7 +917,7 @@ fn parse_profile(body: &serde_json::Value) -> Option<Profile> {
 
 /// Open a URL in the user's default browser. No opener plugin in the app; three lines cover the
 /// three platforms.
-pub(crate) fn open_browser(url: &str) -> Result<(), String> {
+pub fn open_browser(url: &str) -> Result<(), String> {
     let url = web_url(url)?;
     let url = url.as_str();
     #[cfg(target_os = "linux")]
