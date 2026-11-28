@@ -662,7 +662,11 @@
 		if (lastPlaylistCollab.epoch === seenCollabEpoch) return;
 		seenCollabEpoch = lastPlaylistCollab.epoch;
 		if (!pl || lastPlaylistCollab.playlistId !== id) return;
-		pl = { ...pl, collaborative: lastPlaylistCollab.collaborative };
+		pl = {
+			...pl,
+			collaborative: lastPlaylistCollab.collaborative,
+			...(editable ? { owned: true } : {})
+		};
 		cacheCurrent();
 	});
 
@@ -1100,7 +1104,7 @@
 		thumbnail?: string;
 	}) {
 		if (!pl) return;
-		pl = { ...pl, ...patch };
+		pl = { ...pl, ...patch, ...(editable ? { owned: true } : {}) };
 		cacheCurrent();
 		if ('title' in patch || 'cover' in patch || 'thumbnail' in patch) {
 			// A row has to keep a name: a page whose header never gave us a title would otherwise

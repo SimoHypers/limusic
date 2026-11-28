@@ -1441,13 +1441,17 @@ pub async fn get_playlist(
     }
     let client = metadata_client(&state)?;
     let sort = sort.map(|s| (s, desc.unwrap_or(false)));
+    let gen_before = collab_gen(&id);
     let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
     // Alongside YouTube's own thumbnail, not over it: the dialog offers to drop the custom one.
     page.cover = custom_cover(&state, &id);
     // YouTube omits `PAplaylist_collaborate` from the facepile until another collaborator joins,
-    // so keep our own record when we turned collaboration on (and clear it if made private).
+    // so keep our own record when we turned collaboration on (and clear it if made private, unless
+    // a newer collaboration or privacy write ran while this read was in flight).
     if page.privacy.as_deref() == Some("PRIVATE") {
-        state.db.delete_setting(&collab_key(&id));
+        if collab_gen(&id) == gen_before {
+            state.db.delete_setting(&collab_key(&id));
+        }
     } else if !page.collaborative && state.db.get_setting(&collab_key(&id)).is_some() {
         page.collaborative = true;
     }
@@ -2052,14 +2056,40 @@ pub async fn set_playlist_collaboration(
                 .playlist_edit_details(client, &playlist_id, None, None, Some("UNLISTED"))
                 .await
                 .map_err(|e| e.to_string())?;
+            bump_collab_gen(&playlist_id);
         }
         let should_wait = switch_unlisted || wait_for_ready.unwrap_or(false);
-        let link = state
+        let link = match state
             .it
             .playlist_enable_collaboration(client, &playlist_id, should_wait)
             .await
-            .map_err(|e| e.to_string())?;
+        {
+            Ok(link) => link,
+            Err(e) => {
+                if switch_unlisted {
+                    match state
+                        .it
+                        .playlist_edit_details(client, &playlist_id, None, None, Some("PRIVATE"))
+                        .await
+                    {
+                        Ok(()) => bump_collab_gen(&playlist_id),
+                        Err(revert_err) => {
+                            tracing::warn!(
+                                playlist_id,
+                                error = %revert_err,
+                                "failed to restore PRIVATE privacy after collaboration enable failed"
+                            );
+                            return Err(format!(
+                                "{e} (The playlist was switched to unlisted and could not be reverted to private.)"
+                            ));
+                        }
+                    }
+                }
+                return Err(e.to_string());
+            }
+        };
         state.db.set_setting(&collab_key(&playlist_id), "1");
+        bump_collab_gen(&playlist_id);
         Ok(Some(link))
     } else {
         state
@@ -2068,6 +2098,7 @@ pub async fn set_playlist_collaboration(
             .await
             .map_err(|e| e.to_string())?;
         state.db.delete_setting(&collab_key(&playlist_id));
+        bump_collab_gen(&playlist_id);
         Ok(None)
     }
 }
@@ -2112,6 +2143,9 @@ pub async fn edit_playlist_details(
         .map_err(|e| e.to_string())?;
     if public == Some(false) {
         state.db.delete_setting(&collab_key(&playlist_id));
+    }
+    if public.is_some() {
+        bump_collab_gen(&playlist_id);
     }
     Ok(())
 }
@@ -2292,6 +2326,24 @@ fn collab_key(playlist_id: &str) -> String {
     format!("playlist_collab:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
 }
 
+fn collab_gens() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static GENS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    GENS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn collab_gen(playlist_id: &str) -> u64 {
+    let key = collab_key(playlist_id);
+    collab_gens().lock().unwrap_or_else(|p| p.into_inner()).get(&key).copied().unwrap_or(0)
+}
+
+fn bump_collab_gen(playlist_id: &str) {
+    let key = collab_key(playlist_id);
+    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
+    let next = map.get(&key).copied().unwrap_or(0).wrapping_add(1);
+    map.insert(key, next);
+}
+
 /// Set once a cover of ours has actually landed on the account, so a removal knows whether there
 /// is anything up there to warn about failing to clear.
 fn synced_key(playlist_id: &str) -> String {
@@ -2321,6 +2373,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
     state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
     state.db.forget_playlist(&playlist_id);
     state.db.delete_setting(&collab_key(&playlist_id));
+    bump_collab_gen(&playlist_id);
     crate::import::forget_source(&state, &playlist_id);
     Ok(())
 }
