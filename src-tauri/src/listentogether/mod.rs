@@ -208,9 +208,9 @@ struct Inner {
     users: Vec<User>,
     current_track: Option<Track>,
     queue: Vec<Track>,
-    /// Last queue snapshot we sent as host, keyed by video id. A base client that takes the room
-    /// over drops these manual-queue flags when it re-broadcasts the queue; keeping them here lets
-    /// a later promotion restore play-next order even after passing through such a host.
+    /// Manual-queue flags we last saw on a queue row, keyed by video id. A base client that takes
+    /// the room over drops these when it re-broadcasts, so rows learned as a guest are kept too:
+    /// a later promotion can restore play-next order after any host, not just after ourselves.
     own_queue_flags: HashMap<String, Track>,
     /// We were promoted to host and asked the previous one for its state. The first `SyncState`
     /// back is ours to adopt instead of ignoring it because we are no longer a guest.
@@ -1588,8 +1588,9 @@ impl LtSession {
     async fn handle(self: &Arc<Self>, mut sm: ServerMessage) -> bool {
         sanitize(&mut sm);
         {
-            let inner = self.inner.lock().await;
+            let mut inner = self.inner.lock().await;
             restore_queue_flags(&mut sm, &inner.own_queue_flags);
+            remember_queue_flags(&sm, &mut inner.own_queue_flags);
         }
         match sm {
             ServerMessage::Pong => return false,
@@ -1960,9 +1961,10 @@ pub(crate) fn stamp_shared_action(action: RemoteAction, by: Option<&str>) -> Rem
     }
 }
 
-/// Put the manual-queue flags we last sent as host back onto rows a base client stripped. Only
-/// rows with no placement of their own and the same requester are restored, so a fork host's own
-/// flags and a genuinely new add are left alone.
+/// Put the manual-queue flags we last saw back onto rows a base client stripped. Only rows with
+/// no placement of their own and the same requester are restored, so a fork host's own flags and a
+/// genuinely new add are left alone. The submitter is deliberately ignored: a new host re-stamps
+/// it with its own room name while the bot's `queued_by` survives.
 fn restore_queue_flags(sm: &mut ServerMessage, remembered: &HashMap<String, Track>) {
     if remembered.is_empty() {
         return;
@@ -1972,7 +1974,7 @@ fn restore_queue_flags(sm: &mut ServerMessage, remembered: &HashMap<String, Trac
             return;
         }
         let Some(old) = remembered.get(&t.id) else { return };
-        if old.queued_by != t.queued_by || old.submitted_by != t.submitted_by {
+        if old.queued_by != t.queued_by {
             return;
         }
         t.queued = old.queued;
@@ -1997,6 +1999,38 @@ fn restore_queue_flags(sm: &mut ServerMessage, remembered: &HashMap<String, Trac
             }
             if let Some(t) = p.track.as_mut() {
                 restore(t);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Remember flagged rows from every snapshot we receive, not just the ones we broadcast as host.
+/// A play-next add made while we were a guest must survive a later handoff through a host that
+/// drops the flags — otherwise the only recovery copy was lost when we stopped being host.
+fn remember_queue_flags(sm: &ServerMessage, remembered: &mut HashMap<String, Track>) {
+    fn keep(t: &Track, remembered: &mut HashMap<String, Track>) {
+        if t.queued || t.queued_end || t.autoplay {
+            remembered.insert(t.id.clone(), t.clone());
+        }
+    }
+    match sm {
+        ServerMessage::RoomCreated { state, .. }
+        | ServerMessage::JoinApproved { state, .. }
+        | ServerMessage::Reconnected { state, .. }
+        | ServerMessage::SyncState { state }
+        | ServerMessage::LinkJoined { state, .. } => {
+            state.queue.iter().for_each(|t| keep(t, remembered));
+            if let Some(t) = &state.current_track {
+                keep(t, remembered);
+            }
+        }
+        ServerMessage::SyncPlayback(p) => {
+            if let Some(q) = &p.queue {
+                q.iter().for_each(|t| keep(t, remembered));
+            }
+            if let Some(t) = &p.track {
+                keep(t, remembered);
             }
         }
         _ => {}
@@ -2169,8 +2203,11 @@ mod tests {
         fork_flagged.queued_by = Some("viewer".into());
         remembered.insert("c".into(), track("c"));
 
+        // A new host re-stamps the submitter but keeps the bot's requester. The flag still comes
+        // back; a different requester on the same video stays untouched.
         let mut plain = track("a");
         plain.queued_by = Some("viewer".into());
+        plain.submitted_by = Some("new_host".into());
         let mut p = Playback::new(PlaybackKind::SyncQueue);
         p.queue = Some(vec![plain, other_requester, fork_flagged]);
         let mut sm = ServerMessage::SyncPlayback(p);
@@ -2181,6 +2218,45 @@ mod tests {
         assert_eq!(queue[0].queued_from.as_deref(), Some("Play next"));
         assert!(!queue[1].queued && !queue[1].queued_end);
         assert!(queue[2].queued_end);
+    }
+
+    #[test]
+    fn play_next_seen_as_guest_survives_a_later_handoff() {
+        // The add happened while another host owned the room, so no host-side broadcast of ours
+        // ever carried it. Remembering guest snapshots is the only recovery copy.
+        let mut flagged = track("sr1");
+        flagged.queued = true;
+        flagged.queued_by = Some("viewer".into());
+        flagged.queued_from = Some("Play next".into());
+        let state = listen_protocol::RoomState {
+            room_code: "ABC123".into(),
+            host_id: "other".into(),
+            users: vec![],
+            current_track: None,
+            is_playing: false,
+            position_ms: 0,
+            last_update_ms: 0,
+            volume: 1.0,
+            queue: vec![flagged],
+            shared_control_capable: false,
+            shared_control: false,
+            host_shared_control_capable: false,
+            shuffle: None,
+            repeat: None,
+        };
+        let sm = ServerMessage::SyncState { state };
+        let mut remembered = HashMap::new();
+        remember_queue_flags(&sm, &mut remembered);
+
+        let mut stripped = track("sr1");
+        stripped.queued_by = Some("viewer".into());
+        stripped.submitted_by = Some("new_host".into());
+        let mut p = Playback::new(PlaybackKind::SyncQueue);
+        p.queue = Some(vec![stripped]);
+        let mut sm = ServerMessage::SyncPlayback(p);
+        restore_queue_flags(&mut sm, &remembered);
+        let ServerMessage::SyncPlayback(got) = sm else { unreachable!() };
+        assert!(got.queue.unwrap()[0].queued);
     }
 
     #[test]
