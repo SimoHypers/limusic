@@ -1507,17 +1507,29 @@ impl InnerTube {
                             "collaboration enable succeeded after propagation retries"
                         );
                     }
-                    return metadata::find_first_str(&value, "collaborationInviteLink")
+                    if let Some(url) = metadata::find_first_str(&value, "collaborationInviteLink")
                         .filter(|url| is_youtube_invite_url(url))
-                        .ok_or_else(|| {
+                    {
+                        return Ok(url);
+                    }
+                    tracing::warn!(
+                        has_link = metadata::find_first_str(&value, "collaborationInviteLink").is_some(),
+                        "YouTube Music turned collaboration on without a valid invite link; reverting"
+                    );
+                    return match self.playlist_disable_collaboration(client, playlist_id).await {
+                        Ok(()) => Err(Error::Other(
+                            "YouTube Music did not return an invite link, so collaboration was turned back off.".into(),
+                        )),
+                        Err(revert_err) => {
                             tracing::warn!(
-                                has_link = metadata::find_first_str(&value, "collaborationInviteLink").is_some(),
-                                "YouTube Music turned collaboration on without a valid invite link"
+                                error = %revert_err,
+                                "failed to revert collaboration after invalid invite link"
                             );
-                            Error::Other(
+                            Err(Error::Other(
                                 "YouTube Music turned collaboration on, but did not return an invite link.".into(),
-                            )
-                        });
+                            ))
+                        }
+                    };
                 }
                 Err(Error::Http(e)) if e.status() == Some(reqwest::StatusCode::BAD_REQUEST) => {
                     if !max_wait.is_zero() && tokio::time::Instant::now() + retry_every <= deadline
@@ -2694,6 +2706,13 @@ mod tests {
             assert!(
                 err.to_string().contains("did not return an invite link"),
                 "unexpected error for {reply}: {err}"
+            );
+            let sent = server.requests();
+            assert_eq!(sent.len(), 2, "invalid invite link should trigger rollback");
+            let rollback: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
+            assert_eq!(
+                rollback["actions"],
+                json!([{ "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS", "closedToContributions": true }])
             );
         }
     }

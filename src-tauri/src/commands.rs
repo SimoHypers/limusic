@@ -1449,10 +1449,8 @@ pub async fn get_playlist(
     // so keep our own record when we turned collaboration on (and clear it if made private, unless
     // a newer collaboration or privacy write ran while this read was in flight).
     if page.privacy.as_deref() == Some("PRIVATE") {
-        if collab_gen(&id) == gen_before {
-            state.db.delete_setting(&collab_key(&id));
-        }
-    } else if !page.collaborative && state.db.get_setting(&collab_key(&id)).is_some() {
+        clear_collab_marker_if_gen(&state, &id, gen_before);
+    } else if !page.collaborative && has_collab_marker(&state, &id) {
         page.collaborative = true;
     }
     Ok(page)
@@ -2088,8 +2086,7 @@ pub async fn set_playlist_collaboration(
                 return Err(e.to_string());
             }
         };
-        state.db.set_setting(&collab_key(&playlist_id), "1");
-        bump_collab_gen(&playlist_id);
+        set_collab_marker(&state, &playlist_id);
         Ok(Some(link))
     } else {
         state
@@ -2097,8 +2094,7 @@ pub async fn set_playlist_collaboration(
             .playlist_disable_collaboration(client, &playlist_id)
             .await
             .map_err(|e| e.to_string())?;
-        state.db.delete_setting(&collab_key(&playlist_id));
-        bump_collab_gen(&playlist_id);
+        clear_collab_marker(&state, &playlist_id);
         Ok(None)
     }
 }
@@ -2142,9 +2138,8 @@ pub async fn edit_playlist_details(
         .await
         .map_err(|e| e.to_string())?;
     if public == Some(false) {
-        state.db.delete_setting(&collab_key(&playlist_id));
-    }
-    if public.is_some() {
+        clear_collab_marker(&state, &playlist_id);
+    } else if public.is_some() {
         bump_collab_gen(&playlist_id);
     }
     Ok(())
@@ -2337,11 +2332,43 @@ fn collab_gen(playlist_id: &str) -> u64 {
     collab_gens().lock().unwrap_or_else(|p| p.into_inner()).get(&key).copied().unwrap_or(0)
 }
 
+fn bump_collab_gen_locked(map: &mut std::collections::HashMap<String, u64>, key: String) {
+    let next = map.get(&key).copied().unwrap_or(0).wrapping_add(1);
+    map.insert(key, next);
+}
+
 fn bump_collab_gen(playlist_id: &str) {
     let key = collab_key(playlist_id);
     let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    let next = map.get(&key).copied().unwrap_or(0).wrapping_add(1);
-    map.insert(key, next);
+    bump_collab_gen_locked(&mut map, key);
+}
+
+fn set_collab_marker(state: &Arc<AppState>, playlist_id: &str) {
+    let key = collab_key(playlist_id);
+    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
+    state.db.set_setting(&key, "1");
+    bump_collab_gen_locked(&mut map, key);
+}
+
+fn clear_collab_marker(state: &Arc<AppState>, playlist_id: &str) {
+    let key = collab_key(playlist_id);
+    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
+    state.db.delete_setting(&key);
+    bump_collab_gen_locked(&mut map, key);
+}
+
+fn clear_collab_marker_if_gen(state: &Arc<AppState>, playlist_id: &str, expected: u64) {
+    let key = collab_key(playlist_id);
+    let map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
+    if map.get(&key).copied().unwrap_or(0) == expected {
+        state.db.delete_setting(&key);
+    }
+}
+
+fn has_collab_marker(state: &Arc<AppState>, playlist_id: &str) -> bool {
+    let key = collab_key(playlist_id);
+    let _guard = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
+    state.db.get_setting(&key).is_some()
 }
 
 /// Set once a cover of ours has actually landed on the account, so a removal knows whether there
@@ -2372,8 +2399,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
     let client = editable_playlist(&state, &playlist_id)?;
     state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
     state.db.forget_playlist(&playlist_id);
-    state.db.delete_setting(&collab_key(&playlist_id));
-    bump_collab_gen(&playlist_id);
+    clear_collab_marker(&state, &playlist_id);
     crate::import::forget_source(&state, &playlist_id);
     Ok(())
 }
