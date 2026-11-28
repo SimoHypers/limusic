@@ -41,7 +41,9 @@ pub enum SyncCommand {
         track: Option<Track>,
         position_ms: i64,
         playing: bool,
+        history: Vec<Track>,
         queue: Vec<Track>,
+        play_next_len: Option<usize>,
     },
     Play {
         position_ms: i64,
@@ -54,7 +56,9 @@ pub enum SyncCommand {
     },
     /// Guest: mirror the host's upcoming queue (a guest added/the host removed a track).
     SyncQueue {
+        history: Vec<Track>,
         queue: Vec<Track>,
+        play_next_len: Option<usize>,
     },
     /// Host: a guest's track to insert at the guest boundary (auto-approved suggestion,
     /// `queued_by` already stamped with the guest's name).
@@ -1843,9 +1847,15 @@ impl LtSession {
                 track: p.track,
                 position_ms: p.position_ms,
                 playing: p.playing,
+                history: p.history.unwrap_or_default(),
                 queue: p.queue.unwrap_or_default(),
+                play_next_len: p.play_next_len,
             }),
-            PlaybackKind::SyncQueue => p.queue.map(|queue| SyncCommand::SyncQueue { queue }),
+            PlaybackKind::SyncQueue => p.queue.map(|queue| SyncCommand::SyncQueue {
+                history: p.history.unwrap_or_default(),
+                queue,
+                play_next_len: p.play_next_len,
+            }),
             PlaybackKind::SetVolume => None,
         };
         if let Some(cmd) = cmd {
@@ -1961,22 +1971,32 @@ pub(crate) fn stamp_shared_action(action: RemoteAction, by: Option<&str>) -> Rem
     }
 }
 
-/// Put the manual-queue flags we last saw back onto rows a base client stripped. Only rows with
-/// no placement of their own and the same requester are restored, so a fork host's own flags and a
-/// genuinely new add are left alone. The submitter is deliberately ignored: a new host re-stamps
-/// it with its own room name while the bot's `queued_by` survives.
+/// Put the manual-queue flags we last saw back onto rows a base client stripped. Placement of its
+/// own always wins, and only the first copy of a remembered id is restored so a duplicate can't
+/// inherit another row's flag. A new host may move the requester between `queued_by` and
+/// `submitted_by` when it re-stamps the room name, so either slot matching either remembered name
+/// counts — but a genuinely different requester on the same video is left alone.
 fn restore_queue_flags(sm: &mut ServerMessage, remembered: &HashMap<String, Track>) {
     if remembered.is_empty() {
         return;
     }
-    let restore = |t: &mut Track| {
+    let mut restored: HashMap<String, usize> = HashMap::new();
+    let mut restore = |t: &mut Track| {
         if t.queued || t.queued_end || t.autoplay {
             return;
         }
         let Some(old) = remembered.get(&t.id) else { return };
-        if old.queued_by != t.queued_by {
+        let same_requester = old.queued_by == t.queued_by
+            || old.queued_by.as_ref().is_some_and(|by| t.submitted_by.as_ref() == Some(by))
+            || old.submitted_by.as_ref().is_some_and(|by| t.queued_by.as_ref() == Some(by));
+        if !same_requester {
             return;
         }
+        let seen = restored.entry(t.id.clone()).or_insert(0);
+        if *seen > 0 {
+            return;
+        }
+        *seen += 1;
         t.queued = old.queued;
         t.queued_end = old.queued_end;
         t.queued_from = old.queued_from.clone();
@@ -1988,14 +2008,18 @@ fn restore_queue_flags(sm: &mut ServerMessage, remembered: &HashMap<String, Trac
         | ServerMessage::Reconnected { state, .. }
         | ServerMessage::SyncState { state }
         | ServerMessage::LinkJoined { state, .. } => {
-            state.queue.iter_mut().for_each(restore);
+            for t in state.queue.iter_mut() {
+                restore(t);
+            }
             if let Some(t) = state.current_track.as_mut() {
                 restore(t);
             }
         }
         ServerMessage::SyncPlayback(p) => {
             if let Some(q) = p.queue.as_mut() {
-                q.iter_mut().for_each(restore);
+                for t in q.iter_mut() {
+                    restore(t);
+                }
             }
             if let Some(t) = p.track.as_mut() {
                 restore(t);
@@ -2203,13 +2227,23 @@ mod tests {
         fork_flagged.queued_by = Some("viewer".into());
         remembered.insert("c".into(), track("c"));
 
+        let mut re_stamped = track("d");
+        re_stamped.queued = true;
+        re_stamped.queued_by = Some("viewer".into());
+        remembered.insert("d".into(), re_stamped);
+
         // A new host re-stamps the submitter but keeps the bot's requester. The flag still comes
         // back; a different requester on the same video stays untouched.
         let mut plain = track("a");
         plain.queued_by = Some("viewer".into());
         plain.submitted_by = Some("new_host".into());
+        // The reverse re-stamp is just as common: the host's name is now `queued_by` and the bot's
+        // requester moved into `submitted_by`.
+        let mut moved = track("d");
+        moved.queued_by = Some("new_host".into());
+        moved.submitted_by = Some("viewer".into());
         let mut p = Playback::new(PlaybackKind::SyncQueue);
-        p.queue = Some(vec![plain, other_requester, fork_flagged]);
+        p.queue = Some(vec![plain, other_requester, fork_flagged, moved]);
         let mut sm = ServerMessage::SyncPlayback(p);
         restore_queue_flags(&mut sm, &remembered);
         let ServerMessage::SyncPlayback(got) = sm else { unreachable!() };
@@ -2218,6 +2252,7 @@ mod tests {
         assert_eq!(queue[0].queued_from.as_deref(), Some("Play next"));
         assert!(!queue[1].queued && !queue[1].queued_end);
         assert!(queue[2].queued_end);
+        assert!(queue[3].queued);
     }
 
     #[test]
@@ -2238,6 +2273,8 @@ mod tests {
             last_update_ms: 0,
             volume: 1.0,
             queue: vec![flagged],
+            history: None,
+            play_next_len: None,
             shared_control_capable: false,
             shared_control: false,
             host_shared_control_capable: false,

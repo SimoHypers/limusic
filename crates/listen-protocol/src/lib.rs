@@ -67,6 +67,16 @@ pub struct RoomState {
     pub last_update_ms: i64,
     pub volume: f64,
     pub queue: Vec<Track>,
+    /// Bounded rows before the current one. Room snapshots otherwise carry only the current track
+    /// and what follows it, so a promoted host loses all history and can't tell where the play-next
+    /// block sat. `None` means an older host/relay that never sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<Track>>,
+    /// Number of contiguous play-next rows immediately after the current track. Explicit in the
+    /// snapshot so FIFO survives a host that strips the additive per-row flags. `None` means older
+    /// host; readers fall back to the flags they can see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_next_len: Option<usize>,
     /// The relay understands the shared-control envelopes. Older clients ignore the field.
     #[serde(default, skip_serializing_if = "is_false")]
     pub shared_control_capable: bool,
@@ -141,6 +151,14 @@ pub struct Playback {
     pub playing: bool,
     #[serde(default)]
     pub volume: f64,
+    /// Bounded history before the current track, paired with `play_next_len` below. Absent on older
+    /// hosts; the relay keeps the last known values until a new snapshot arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<Track>>,
+    /// How many rows right after current were added with "Play next". Additive so older clients
+    /// ignore it; it makes FIFO independent of per-row flags a new host might strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_next_len: Option<usize>,
     /// Host queue flags carried with every playback broadcast. `None` = older host; guests keep
     /// their current value rather than resetting flags on each play/pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,6 +178,8 @@ impl Playback {
             queue: None,
             playing: false,
             volume: 0.0,
+            history: None,
+            play_next_len: None,
             shuffle: None,
             repeat: None,
         }
@@ -598,6 +618,8 @@ mod tests {
             queue: Some(vec![]),
             playing: true,
             volume: 0.0,
+            history: None,
+            play_next_len: None,
             shuffle: Some(true),
             repeat: Some("all".into()),
         };

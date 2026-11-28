@@ -389,6 +389,9 @@ fn identity_snapshot(identity: &AccountIdentity, selected: bool) -> serde_json::
 struct QueueState {
     items: Vec<SongItem>,
     current: usize,
+    /// Absolute index just past the play-next block in the last room snapshot. `None` when there
+    /// was no room context; a floor for insert position even when a host stripped the row flags.
+    room_play_next_end: Option<usize>,
     /// Pre-shuffle order snapshot. `Some(..)` ⇔ shuffle is ON; restored on shuffle-off.
     shuffle_orig: Option<Vec<SongItem>>,
     repeat: RepeatMode,
@@ -5117,21 +5120,38 @@ impl AppState {
                 self.apply_crossfade().await;
                 self.lt_adopt_state(state).await
             }
-            SyncCommand::ChangeTrack { track: Some(track), position_ms, playing, queue } => {
-                self.lt_apply_change_track(track, position_ms, playing, queue).await
+            SyncCommand::ChangeTrack {
+                track: Some(track),
+                position_ms,
+                playing,
+                history,
+                queue,
+                play_next_len,
+            } => {
+                self.lt_apply_change_track(
+                    track,
+                    position_ms,
+                    playing,
+                    history,
+                    queue,
+                    play_next_len,
+                )
+                .await
             }
             // The host moved to something we can't play (a local file). Carrying on with the last
             // song would put us out of step with the room, so wait for the next one.
-            SyncCommand::ChangeTrack { track: None, queue, .. } => {
+            SyncCommand::ChangeTrack { track: None, history, queue, play_next_len, .. } => {
                 let _ = self.player.pause();
-                self.lt_mirror_queue(queue).await;
+                self.lt_mirror_queue(history, queue, play_next_len).await;
             }
             SyncCommand::Play { position_ms } => self.lt_apply_play(position_ms).await,
             SyncCommand::Pause { position_ms } => self.lt_apply_pause(position_ms).await,
             SyncCommand::Seek { position_ms } => {
                 let _ = self.player.seek(position_ms as f64 / 1000.0);
             }
-            SyncCommand::SyncQueue { queue } => self.lt_mirror_queue(queue).await,
+            SyncCommand::SyncQueue { history, queue, play_next_len } => {
+                self.lt_mirror_queue(history, queue, play_next_len).await
+            }
             SyncCommand::QueueOptions { shuffle, repeat } => {
                 self.apply_shared_control_flags(SharedControlFlags {
                     shuffle,
@@ -5184,10 +5204,22 @@ impl AppState {
             }
             // A re-sync/reconnect snapshot also carries the queue — mirror it so guest adds that
             // happened while we were away aren't missing until the next track change.
-            self.lt_mirror_queue(state.queue).await;
+            self.lt_mirror_queue(
+                state.history.unwrap_or_default(),
+                state.queue,
+                state.play_next_len,
+            )
+            .await;
         } else {
-            self.lt_apply_change_track(track, state.position_ms, state.is_playing, state.queue)
-                .await;
+            self.lt_apply_change_track(
+                track,
+                state.position_ms,
+                state.is_playing,
+                state.history.unwrap_or_default(),
+                state.queue,
+                state.play_next_len,
+            )
+            .await;
         }
     }
 
@@ -5203,7 +5235,12 @@ impl AppState {
         .await;
         let Some(track) = state.current_track else {
             let _ = self.player.pause();
-            self.lt_mirror_queue(state.queue).await;
+            self.lt_mirror_queue(
+                state.history.unwrap_or_default(),
+                state.queue,
+                state.play_next_len,
+            )
+            .await;
             return;
         };
         // The normal case: we were following this exact track, so only the queue needs replacing.
@@ -5213,13 +5250,26 @@ impl AppState {
             q.items.get(q.current).is_some_and(|i| i.video_id == track.id)
         };
         if !loaded {
-            self.lt_apply_change_track(track, state.position_ms, state.is_playing, state.queue)
-                .await;
+            self.lt_apply_change_track(
+                track,
+                state.position_ms,
+                state.is_playing,
+                state.history.unwrap_or_default(),
+                state.queue,
+                state.play_next_len,
+            )
+            .await;
             return;
         }
         {
             let mut q = self.queue.lock().await;
-            adopt_room_queue(&mut q, Some(&track), &state.queue);
+            adopt_room_queue(
+                &mut q,
+                Some(&track),
+                state.history.as_deref().unwrap_or(&[]),
+                &state.queue,
+                state.play_next_len,
+            );
         }
         let _ = if state.is_playing { self.player.play() } else { self.player.pause() };
         let gen = self.generation.load(Ordering::SeqCst);
@@ -5239,7 +5289,9 @@ impl AppState {
         track: Track,
         position_ms: i64,
         playing: bool,
+        history: Vec<Track>,
         upcoming: Vec<Track>,
+        play_next_len: Option<usize>,
     ) {
         // Timestamp entry: resolving + loading the stream takes ~1–2s, during which the host keeps
         // playing. We add that elapsed wall-time to the seek target so the guest lands on the host's
@@ -5249,11 +5301,14 @@ impl AppState {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut q = self.queue.lock().await;
-            let mut items = vec![track_to_song(&track)];
-            items.extend(upcoming.iter().map(track_to_song));
+            let rich = q.items.get(q.current).cloned();
+            let current = wire_current_song(&track, rich);
+            let (items, current_index, end) =
+                room_queue_items(Some(current), &history, &upcoming, play_next_len);
             q.items = items;
             q.epoch += 1;
-            q.current = 0;
+            q.current = current_index;
+            q.room_play_next_end = end;
             // Previous doesn't reach back past the session into a queue from before joining.
             q.prev_context = None;
             q.lookahead_loaded = None;
@@ -5416,6 +5471,9 @@ impl AppState {
         }
         p.track = Some(track);
         p.queue = Some(q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect());
+        let (history, play_next_len) = room_playback_context(&q);
+        p.history = Some(history);
+        p.play_next_len = Some(play_next_len);
         p.playing = playing;
         p.shuffle = flags.shuffle;
         p.repeat = flags.repeat;
@@ -5951,7 +6009,12 @@ impl AppState {
                     orig.retain(|i| kept.contains(&i.video_id));
                 }
             }
-            let at = if next { guest_insert_index(&q.items, q.current) } else { enqueue_at(&q) };
+            let at = if next {
+                guest_insert_index(&q.items, q.current, q.room_play_next_end)
+            } else {
+                enqueue_at(&q)
+            };
+            let added = items.len();
             // The snapshot takes the new tracks too, or turning shuffle off would delete them. It
             // takes them in their real order: that's what un-shuffle restores.
             if let Some(orig) = q.shuffle_orig.as_mut() {
@@ -5968,7 +6031,7 @@ impl AppState {
                 // Shuffling the whole queue: an add made while shuffled lands somewhere random in
                 // the mix, between the Play next tracks and autoplay, like the rest of it.
                 use rand::Rng;
-                let lo = guest_insert_index(&q.items, q.current);
+                let lo = guest_insert_index(&q.items, q.current, q.room_play_next_end);
                 let mut first = None;
                 for item in items {
                     let hi = enqueue_at(&q).max(lo);
@@ -5983,6 +6046,11 @@ impl AppState {
                 q.items.splice(at..at, items);
                 at
             };
+            if next {
+                // Keep the explicit boundary in step locally, so the next add stacks behind this
+                // one even before the host's next broadcast confirms it.
+                q.room_play_next_end = Some((index + added).max(q.current + 1));
+            }
             // Drop the primed lookahead when what plays next moved (an append past the tail
             // retargets a primed repeat-all wrap from index 0 to the new item) or when a different
             // song now sits in the primed slot — otherwise the gapless advance plays the wrong one.
@@ -6226,12 +6294,16 @@ impl AppState {
             return;
         }
         let flags = self.shared_control_flags().await;
-        let queue: Vec<Track> = {
+        let (queue, history, play_next_len) = {
             let q = self.queue.lock().await;
-            q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect()
+            let queue = q.items.iter().skip(q.current + 1).take(50).map(song_to_track).collect();
+            let (history, play_next_len) = room_playback_context(&q);
+            (queue, history, play_next_len)
         };
         let mut p = Playback::new(PlaybackKind::SyncQueue);
         p.queue = Some(queue);
+        p.history = Some(history);
+        p.play_next_len = Some(play_next_len);
         p.shuffle = flags.shuffle;
         p.repeat = flags.repeat;
         self.link.publish(p.clone());
@@ -6577,54 +6649,104 @@ impl AppState {
         }
     }
 
-    /// Guest: mirror the host's upcoming queue into the local one (everything after current), so
-    /// the up-next panel reflects adds/removes the moment they happen.
-    async fn lt_mirror_queue(&self, upcoming: Vec<Track>) {
+    /// Guest: mirror the host's queue into the local one, including the bounded history window and
+    /// the explicit play-next count, so a later promotion can keep the same ordering.
+    async fn lt_mirror_queue(
+        &self,
+        history: Vec<Track>,
+        upcoming: Vec<Track>,
+        play_next_len: Option<usize>,
+    ) {
         {
             let mut q = self.queue.lock().await;
-            let keep = q.current + 1;
-            q.items.truncate(keep);
-            q.items.extend(upcoming.iter().map(track_to_song));
+            let current = q.items.get(q.current).cloned();
+            let (items, current_index, end) =
+                room_queue_items(current, &history, &upcoming, play_next_len);
+            q.items = items;
+            q.current = current_index;
+            q.room_play_next_end = end;
         }
         self.emit_queue().await;
     }
 }
 
-/// Replace the local queue with the outgoing host's snapshot on promotion. The current wire row
-/// has no album/artist-run/video metadata, so keep what the guest already resolved for the track it
-/// is still playing. Everything after it comes from the host and keeps its play-next flags.
-fn adopt_room_queue(q: &mut QueueState, current: Option<&Track>, upcoming: &[Track]) {
-    let rich = q.items.get(q.current).cloned();
-    let mut items = Vec::with_capacity(upcoming.len() + usize::from(current.is_some()));
-    if let Some(track) = current {
-        let mut song = track_to_song(track);
-        if let Some(old) = rich.filter(|i| i.video_id == song.video_id) {
-            song.artist_id = old.artist_id;
-            song.artist_runs = old.artist_runs;
-            song.album = old.album;
-            song.album_id = old.album_id;
-            song.play_count = old.play_count;
-            song.set_video_id = old.set_video_id;
-            song.added_by = old.added_by;
-            song.added_by_avatars = old.added_by_avatars;
-            song.added_at = old.added_at;
-            song.rating = old.rating;
-            song.duration = song.duration.or(old.duration);
-            song.thumbnail = song.thumbnail.or(old.thumbnail);
-            song.is_video = old.is_video;
-            song.is_episode = old.is_episode;
-            song.counterpart = old.counterpart;
-            song.counterpart_thumbnail = old.counterpart_thumbnail;
-            song.counterpart_segments = old.counterpart_segments;
-            song.is_upload = old.is_upload;
-            song.explicit = old.explicit;
-            song.library = old.library;
-        }
+/// A wire row has no album/artist-run/video metadata, so keep what the local player already
+/// resolved for the track it is still playing. Used on promotion and on a fresh track load.
+fn wire_current_song(track: &Track, rich: Option<SongItem>) -> SongItem {
+    let mut song = track_to_song(track);
+    if let Some(old) = rich.filter(|i| i.video_id == song.video_id) {
+        song.artist_id = old.artist_id;
+        song.artist_runs = old.artist_runs;
+        song.album = old.album;
+        song.album_id = old.album_id;
+        song.play_count = old.play_count;
+        song.set_video_id = old.set_video_id;
+        song.added_by = old.added_by;
+        song.added_by_avatars = old.added_by_avatars;
+        song.added_at = old.added_at;
+        song.rating = old.rating;
+        song.duration = song.duration.or(old.duration);
+        song.thumbnail = song.thumbnail.or(old.thumbnail);
+        song.is_video = old.is_video;
+        song.is_episode = old.is_episode;
+        song.counterpart = old.counterpart;
+        song.counterpart_thumbnail = old.counterpart_thumbnail;
+        song.counterpart_segments = old.counterpart_segments;
+        song.is_upload = old.is_upload;
+        song.explicit = old.explicit;
+        song.library = old.library;
+    }
+    song
+}
+
+/// Build a room snapshot as a local queue: bounded history, the current row, then upcoming rows.
+/// `play_next_len` is the host's explicit count of the manual block after current; reapplying it
+/// here means a host that rewrites or drops the per-row flags cannot move a new play-next ahead of
+/// requests that are already queued. Returns the new current index and absolute block end.
+fn room_queue_items(
+    current: Option<SongItem>,
+    history: &[Track],
+    upcoming: &[Track],
+    play_next_len: Option<usize>,
+) -> (Vec<SongItem>, usize, Option<usize>) {
+    let mut items: Vec<SongItem> = history.iter().map(track_to_song).collect();
+    let current_index = items.len();
+    if let Some(song) = current {
         items.push(song);
     }
-    items.extend(upcoming.iter().map(track_to_song));
+    let upcoming_start = items.len();
+    let mut next: Vec<SongItem> = upcoming.iter().map(track_to_song).collect();
+    if let Some(n) = play_next_len {
+        let n = n.min(next.len());
+        for item in next.iter_mut().take(n) {
+            if !item.queued_end {
+                // A base host may have stripped both flags; the explicit count is authoritative.
+                item.queued = true;
+                item.autoplay = false;
+            }
+        }
+    }
+    let end = play_next_len.map(|n| upcoming_start + n.min(next.len()));
+    items.extend(next);
+    (items, current_index, end)
+}
+
+/// Replace the local queue with the outgoing host's snapshot on promotion. History and the
+/// explicit play-next count come from the room state, so the promoted host keeps the same ordering
+/// the outgoing host had instead of starting a fresh `current = 0` queue.
+fn adopt_room_queue(
+    q: &mut QueueState,
+    current: Option<&Track>,
+    history: &[Track],
+    upcoming: &[Track],
+    play_next_len: Option<usize>,
+) {
+    let rich = q.items.get(q.current).cloned();
+    let current = current.map(|t| wire_current_song(t, rich));
+    let (items, current_index, end) = room_queue_items(current, history, upcoming, play_next_len);
     q.items = items;
-    q.current = 0;
+    q.current = current_index;
+    q.room_play_next_end = end;
     q.epoch += 1;
     q.prev_context = None;
     q.lookahead_loaded = None;
@@ -6919,13 +7041,33 @@ fn retain_upcoming(q: &mut QueueState, keep: impl Fn(&SongItem) -> bool) -> bool
     true
 }
 
+/// How many rows behind current the host publishes as history. Enough for Previous and for a
+/// promoted host to keep its place, small enough that room state stays cheap on every broadcast.
+const ROOM_HISTORY: usize = 20;
+
+/// History plus the explicit play-next block length for a host playback broadcast.
+fn room_playback_context(q: &QueueState) -> (Vec<Track>, usize) {
+    let end = q.current.min(q.items.len());
+    let start = end.saturating_sub(ROOM_HISTORY);
+    let history = q.items[start..end].iter().map(song_to_track).collect();
+    let play_next_len =
+        q.items.iter().skip(q.current + 1).take_while(|i| i.queued && !i.queued_end).count();
+    (history, play_next_len)
+}
+
 /// Where a "Play next" track goes: right after the current song, behind any earlier "Play next"
-/// adds (`queued`, FIFO — includes solo adds, guest suggestions, and host adds), ahead of anything
-/// added with "Add to queue" (`queued_end`) and of the upcoming playlist.
-fn guest_insert_index(items: &[SongItem], current: usize) -> usize {
+/// adds (FIFO — includes solo adds, guest suggestions, and host adds), ahead of anything added with
+/// "Add to queue" (`queued_end`) and of the upcoming playlist. The room's explicit block end wins
+/// when a host stripped the per-row flags; the flag scan still handles local/solo queues.
+fn guest_insert_index(items: &[SongItem], current: usize, explicit_end: Option<usize>) -> usize {
     let mut at = (current + 1).min(items.len());
-    while items.get(at).map(|i| i.queued).unwrap_or(false) {
+    while items.get(at).map(|i| i.queued && !i.queued_end).unwrap_or(false) {
         at += 1;
+    }
+    if let Some(end) = explicit_end {
+        if end > current {
+            at = at.max(end.min(items.len()));
+        }
     }
     at
 }
@@ -8228,18 +8370,21 @@ mod tests {
         let solo = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
         // Host playlist [A*, B, C] (playing A): manual add goes right after current, not the end.
         let items = vec![song("a", None), song("b", None), song("c", None)];
-        assert_eq!(guest_insert_index(&items, 0), 1);
+        assert_eq!(guest_insert_index(&items, 0, None), 1);
         // A guest track already up next → the new one queues behind it (FIFO), before B.
         let items = vec![song("a", None), song("g1", Some("kim")), song("b", None)];
-        assert_eq!(guest_insert_index(&items, 0), 2);
+        assert_eq!(guest_insert_index(&items, 0, None), 2);
         // Solo adds (no name, `queued`) form the same FIFO block: the next add lands behind them.
         let items = vec![song("a", None), solo("s1"), song("b", None)];
-        assert_eq!(guest_insert_index(&items, 0), 2);
+        assert_eq!(guest_insert_index(&items, 0, None), 2);
         // Current is the last item → append.
         let items = vec![song("a", None)];
-        assert_eq!(guest_insert_index(&items, 0), 1);
+        assert_eq!(guest_insert_index(&items, 0, None), 1);
         // Empty queue (nothing playing yet) → index 0… clamped, no panic.
-        assert_eq!(guest_insert_index(&[], 0), 0);
+        assert_eq!(guest_insert_index(&[], 0, None), 0);
+        // A new host that stripped both row flags still has the room's explicit block end.
+        let items = vec![song("a", None), song("sr1", None), song("sr2", None), song("b", None)];
+        assert_eq!(guest_insert_index(&items, 0, Some(3)), 3);
     }
 
     #[test]
@@ -8256,7 +8401,7 @@ mod tests {
         assert_eq!(synced.queued_from.as_deref(), Some("twitch"));
 
         let items = vec![song("a", None), synced, song("b", None)];
-        assert_eq!(guest_insert_index(&items, 0), 2);
+        assert_eq!(guest_insert_index(&items, 0, None), 2);
     }
 
     #[test]
@@ -8276,12 +8421,33 @@ mod tests {
             .collect();
         let mut q =
             QueueState { items: vec![song("now", None)], current: 0, ..QueueState::default() };
-        adopt_room_queue(&mut q, Some(&current), &pending);
+        adopt_room_queue(&mut q, Some(&current), &[], &pending, Some(2));
 
         let ids: Vec<_> = q.items.iter().map(|i| i.video_id.as_str()).collect();
         assert_eq!(ids, ["now", "sr1", "sr2"]);
         assert!(q.items[1..].iter().all(|i| i.queued));
-        assert_eq!(guest_insert_index(&q.items, 0), 3);
+        assert_eq!(guest_insert_index(&q.items, q.current, q.room_play_next_end), 3);
+    }
+
+    #[test]
+    fn promotion_keeps_history_and_stripped_play_next_order() {
+        // The handoff snapshot carries history + an explicit count, but the new host rewrote both
+        // row flags. Promotion must keep the old current index and rebuild the FIFO block anyway.
+        let history: Vec<_> =
+            ["old1", "old2"].iter().map(|id| song_to_track(&song(id, None))).collect();
+        let current = song_to_track(&song("now", None));
+        // No per-row flags at all: only `play_next_len` says these two rows are play-next adds.
+        let pending: Vec<_> =
+            ["sr1", "sr2"].iter().map(|id| song_to_track(&song(id, None))).collect();
+        let mut q =
+            QueueState { items: vec![song("now", None)], current: 0, ..QueueState::default() };
+        adopt_room_queue(&mut q, Some(&current), &history, &pending, Some(2));
+
+        let ids: Vec<_> = q.items.iter().map(|i| i.video_id.as_str()).collect();
+        assert_eq!(ids, ["old1", "old2", "now", "sr1", "sr2"]);
+        assert_eq!(q.current, 2);
+        assert!(q.items[3..].iter().all(|i| i.queued && !i.queued_end));
+        assert_eq!(guest_insert_index(&q.items, q.current, q.room_play_next_end), 5);
     }
 
     // "Start radio" on the song that's already playing: the track keeps playing, the tail is
@@ -8530,7 +8696,7 @@ mod tests {
         let left: Vec<_> = items.iter().map(|i| i.video_id.as_str()).collect();
         assert_eq!(left, ["a", "b"]);
         assert_eq!(current, 0); // still playing "a"
-        assert_eq!(guest_insert_index(&items, current), 1); // the add lands right after it
+        assert_eq!(guest_insert_index(&items, current, None), 1); // the add lands right after it
 
         // The playing track is exempt: "play next" on the current song is a repeat gesture.
         let mut items = vec![song("a", None), song("b", None)];
