@@ -30,7 +30,7 @@
 		"top_results": "Principais resultados",
 		"results": "Resultados",
 		"searching": "Buscando...",
-		"shuffle": "Aleatório",
+		"shuffle": "Ordem aleatória",
 		"radio": "Rádio",
 		"search_prompt": "Busque por uma música, álbum, artista ou playlist.",
 		"no_results": "Nenhum resultado para “{query}”.",
@@ -97,7 +97,7 @@
 		"pause": "Pausar",
 		"next": "Próxima",
 		"previous": "Anterior",
-		"shuffle": "Aleatório",
+		"shuffle": "Ordem aleatória",
 		"repeat_off": "Repetição desativada",
 		"repeat_all": "Repetir tudo",
 		"repeat_one": "Repetir uma só",
@@ -506,8 +506,8 @@
 			"autoplay_hint": "Tocar faixas recomendadas continuamente quando a fila terminar.",
 			"prevent_duplicates": "Evitar músicas duplicadas na fila",
 			"prevent_duplicates_hint": "Evita adicionar músicas que já estão na fila atual.",
-			"sticky_shuffle": "Manter aleatório entre filas",
-			"sticky_shuffle_hint": "Desativado, o aleatório vale só para o que está tocando: ao abrir um álbum ou playlist depois, toca em ordem.",
+			"sticky_shuffle": "Manter ordem aleatória entre filas",
+			"sticky_shuffle_hint": "Quando ativado, a ordem aleatória será mantida em novas filas. Quando desativado, a ordem aleatória será aplicado somente à fila atual, e novos álbuns ou playlists serão reproduzidos em ordem.",
 			"play_history_hint": "Lembrar faixas tocadas recentemente para recomendações personalizadas.",
 			"music_videos": "Ativar videoclipes",
 			"music_videos_hint": "Mostrar stream de vídeo quando disponível em vez de apenas áudio.",
@@ -1819,7 +1819,9 @@
 		"rejected_title": "Um revisor rejeitou sua última versão",
 		"rejected_reason": "Motivo informado: \"{reason}\". Você pode corrigir e enviar novamente.",
 		"rejected_no_reason": "O revisor não informou um motivo. Você pode corrigir e enviar novamente.",
-		"rejected_open": "Abrir minha versão"
+		"rejected_open": "Abrir minha versão",
+		"singer_names": "Nomes",
+		"singer_names_hint": "Mostrado acima da parte de cada cantor na letra."
 	},
 	"limusic": {
 		"none_title": "Sem necessidade de conta",
@@ -1957,7 +1959,8 @@
 		"note_preset_timing": "Sincronização ajustada",
 		"note_preset_bg": "Vocais de apoio marcados",
 		"note_preset_spelling": "A grafia segue a letra oficial",
-		"note_preset_split": "Linhas longas divididas"
+		"note_preset_split": "Linhas longas divididas",
+		"change_renamed": "renomeado"
 	},
 	"team": {
 		"title": "Equipe de letras",
