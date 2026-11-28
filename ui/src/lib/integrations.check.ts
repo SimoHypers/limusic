@@ -395,7 +395,10 @@ for (const key of [
 	'capable_ui',
 	'capable_ui_hint',
 	'make_host_no_api_title',
-	'make_host_no_api_desc'
+	'make_host_no_api_desc',
+	'make_host_title',
+	'make_host_desc',
+	'make_host_queue_warning'
 ]) {
 	ok(
 		typeof en.dialogs.listen_together[key] === 'string',
@@ -505,9 +508,14 @@ ok(
 ok(
 	ltDialog.includes('AlertDialog.Root') &&
 		ltDialog.includes('capabilityOf(userId, false).api') &&
-		ltDialog.includes("t('dialogs.listen_together.make_host_no_api_title')") &&
+		ltDialog.includes("'dialogs.listen_together.make_host_no_api_title'") &&
+		ltDialog.includes("'dialogs.listen_together.make_host_title'") &&
 		!ltDialog.includes('confirm('),
-	'handing host to a non-API participant asks in an in-app confirm dialog'
+	'every host handoff asks in an in-app confirm dialog'
+);
+ok(
+	ltDialog.includes("t('dialogs.listen_together.make_host_queue_warning')"),
+	'the handoff confirm warns that Play next requests move to the back'
 );
 ok(
 	ltRust.includes('SharedControlEnvelope::ParticipantHello') &&

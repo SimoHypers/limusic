@@ -40,7 +40,7 @@
 	let busy = $state(false);
 	let sharedBusy = $state(false);
 	let copied = $state(false);
-	let pendingTransfer = $state<{ id: string; name: string } | null>(null);
+	let pendingTransfer = $state<{ id: string; name: string; noApi: boolean } | null>(null);
 	let transferConfirmOpen = $state(false);
 
 	// Seed inputs when the modal opens: remembered name + the persisted server URL. `serverUrl` is
@@ -107,13 +107,13 @@
 		return { api: peer?.apiEnabled ?? false, ui: peer?.uiControl ?? false, host: false };
 	}
 
-	/** A participant with no Control API badge can't run the bot or accept shared-control requests. */
+	/** Every handoff gets a confirmation: the queue-order caveat applies even to fork hosts. */
 	function askTransferHost(userId: string, username: string) {
-		if (capabilityOf(userId, false).api) {
-			void api.ltTransferHost(userId).catch((e) => toast.error(String(e)));
-			return;
-		}
-		pendingTransfer = { id: userId, name: username };
+		pendingTransfer = {
+			id: userId,
+			name: username,
+			noApi: !capabilityOf(userId, false).api
+		};
 		transferConfirmOpen = true;
 	}
 
@@ -689,12 +689,25 @@
 			<AlertDialog.Media class="text-amber-500">
 				<HugeiconsIcon icon={CrownIcon} />
 			</AlertDialog.Media>
-			<AlertDialog.Title>{t('dialogs.listen_together.make_host_no_api_title')}</AlertDialog.Title>
+			<AlertDialog.Title>
+				{t(
+					pendingTransfer?.noApi
+						? 'dialogs.listen_together.make_host_no_api_title'
+						: 'dialogs.listen_together.make_host_title',
+					{ name: pendingTransfer?.name ?? '' }
+				)}
+			</AlertDialog.Title>
 			<AlertDialog.Description>
-				{t('dialogs.listen_together.make_host_no_api_desc', {
-					name: pendingTransfer?.name ?? ''
-				})}
+				{t(
+					pendingTransfer?.noApi
+						? 'dialogs.listen_together.make_host_no_api_desc'
+						: 'dialogs.listen_together.make_host_desc',
+					{ name: pendingTransfer?.name ?? '' }
+				)}
 			</AlertDialog.Description>
+			<p class="px-4 pb-1 text-sm text-amber-600">
+				{t('dialogs.listen_together.make_host_queue_warning')}
+			</p>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>{t('common.cancel')}</AlertDialog.Cancel>
