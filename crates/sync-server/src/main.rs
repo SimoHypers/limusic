@@ -89,10 +89,6 @@ struct Room {
     last_update_ms: i64,
     volume: f64,
     queue: Vec<Track>,
-    /// Bounded history and the play-next block length from the host's last playback broadcast. Kept
-    /// verbatim so a promoted host can restore context even if it no longer sees the row flags.
-    history: Option<Vec<Track>>,
-    play_next_len: Option<usize>,
     /// A device link room: keyed by a secret, no approval step, host = the playing device.
     link: bool,
     /// Link rooms: since when no device has been connected (set by the sweep).
@@ -123,8 +119,6 @@ impl Room {
             last_update_ms: 0,
             volume: 1.0,
             queue: Vec::new(),
-            history: None,
-            play_next_len: None,
             link,
             idle_since: None,
             pair: None,
@@ -160,9 +154,6 @@ impl Room {
             last_update_ms: self.last_update_ms,
             volume: self.volume,
             queue: self.queue.clone(),
-            // Link rooms never carry Listen Together queue context.
-            history: if self.link { None } else { self.history.clone() },
-            play_next_len: if self.link { None } else { self.play_next_len },
             // The relay supports the envelopes in every room it owns, but shared control is only
             // offered in Listen Together rooms, never in device-link rooms.
             shared_control_capable: !self.link,
@@ -496,10 +487,6 @@ impl Server {
                 if let Some(q) = p.queue.as_mut() {
                     q.truncate(MAX_QUEUE);
                 }
-                // History is a bounded courtesy window, never an unbounded room record.
-                if let Some(h) = p.history.as_mut() {
-                    h.truncate(MAX_QUEUE);
-                }
                 let now = now_ms();
                 match p.kind {
                     PlaybackKind::Play => {
@@ -537,12 +524,6 @@ impl Server {
                 }
                 // Optional host queue facts: absent means an older host, so leave the last known
                 // values alone instead of resetting the room on every play/pause.
-                if p.history.is_some() {
-                    room.history = p.history.clone();
-                }
-                if p.play_next_len.is_some() {
-                    room.play_next_len = p.play_next_len;
-                }
                 if p.shuffle.is_some() {
                     room.shuffle = p.shuffle;
                 }
@@ -1227,7 +1208,6 @@ mod tests {
             duration_ms: 0,
             queued_by: None,
             submitted_by: None,
-            ..Default::default()
         };
         host.send(&server, ClientMessage::Suggest { track }).await;
         guest.drain();
@@ -1407,7 +1387,6 @@ mod tests {
             duration_ms: 0,
             queued_by: None,
             submitted_by: None,
-            ..Default::default()
         });
         p.playing = true;
         send(&mut host, ClientMessage::Playback(p)).await;
@@ -1602,7 +1581,6 @@ mod tests {
             duration_ms: 0,
             queued_by: None,
             submitted_by: None,
-            ..Default::default()
         });
         p.playing = true;
         ClientMessage::Playback(p)
