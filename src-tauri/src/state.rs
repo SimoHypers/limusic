@@ -1597,7 +1597,13 @@ impl AppState {
             return;
         }
         if self.lt.is_guest().await {
-            self.emit_guest_hint();
+            // A row click is a play-next suggestion, just like `play_song` — the fork UI does not
+            // take playback over when someone else hosts. Client control only gates the player
+            // buttons, so this works with the toggle either way.
+            if let Some(item) = start.and_then(|i| items.get(i)).or_else(|| items.first()).cloned()
+            {
+                self.lt.suggest(song_to_track(&item)).await;
+            }
             return;
         }
         // A mix has no "rest of the playlist" worth walking (see `is_mix`) — drop the token.
@@ -2145,6 +2151,28 @@ impl AppState {
     /// Jump to a specific queue index.
     pub async fn play_index(self: &std::sync::Arc<Self>, index: usize) {
         self.play_index_at(index, None).await;
+    }
+
+    /// A queue-row click from the UI. A guest suggests the row instead of trying to jump to it;
+    /// `play_index` itself stays host-driven so internal transport callers (Previous, retry) never
+    /// turn into a duplicate play-next add.
+    pub async fn play_index_from_ui(self: &std::sync::Arc<Self>, index: usize, start: Option<f64>) {
+        if self.lt.is_guest().await {
+            if self.link_route(|v| {
+                remote_row(v, index).map(|(index, id)| RemoteAction::PlayIndex { index, id })
+            }) {
+                return;
+            }
+            let item = {
+                let q = self.queue.lock().await;
+                (index > q.current).then(|| q.items.get(index).cloned()).flatten()
+            };
+            if let Some(item) = item {
+                self.lt.suggest(song_to_track(&item)).await;
+            }
+            return;
+        }
+        self.play_index_at(index, start).await;
     }
 
     /// [`Self::play_index`], opening the track `start` seconds in (a comment's timecode). Goes
