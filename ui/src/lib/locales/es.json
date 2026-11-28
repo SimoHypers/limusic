@@ -1819,7 +1819,10 @@
 		"rejected_title": "Un moderador rechazo tu ultima version",
 		"rejected_reason": "Su razón: \"{reason}\". Puedes arreglar y enviarla otra vez.",
 		"rejected_no_reason": "No dieron una razón. Puedes arreglarla y enviarla otra vez.",
-		"rejected_open": "Abrir mi versión"
+		"rejected_open": "Abrir mi versión",
+		"singer_names": "Nombres",
+		"singer_name_of": "Nombre para {singer}",
+		"singer_names_hint": "Mostrado encima de la parte de cada cantante en la letra."
 	},
 	"limusic": {
 		"none_title": "No requiere cuenta",
@@ -1957,7 +1960,9 @@
 		"note_preset_timing": "Desfase ajustado",
 		"note_preset_bg": "Voces de fondo marcadas",
 		"note_preset_spelling": "La ortografía coincide con la letra oficial",
-		"note_preset_split": "Lineas largas divididas"
+		"note_preset_split": "Lineas largas divididas",
+		"sum_renamed": "nombres de cantante cambiados",
+		"change_renamed": "renombrado"
 	},
 	"team": {
 		"title": "Equipo de letras",
