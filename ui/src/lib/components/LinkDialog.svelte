@@ -26,7 +26,7 @@
 	import { parseYtLink, type LinkTarget } from '$lib/ytlink';
 	import { invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
-	import { auth, loadLibrary, startRadio, toast, ui } from '$lib/player.svelte';
+	import { auth, library, loadLibrary, startRadio, toast, ui } from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { isSpotifyLink, openSpotifyLink } from '$lib/import.svelte';
 
@@ -85,12 +85,23 @@
 		joining = true;
 		try {
 			const joined = await joinPlaylistCollaboration(id, token);
-			invalidateCachedPrefix(`playlist:${id}`);
-			void loadLibrary(true);
+			if (joined) {
+				invalidateCachedPrefix(`playlist:${id}`);
+				void loadLibrary(true);
+			}
 			if (op !== joinSeq) return;
-			// Already in is no failure: the playlist opens all the same.
 			if (joined) toast.success(t('toasts.collab_joined'));
-			else toast(t('toasts.collab_already_joined'));
+			else {
+				// YouTube refused it the way it refuses a collaborator already in, but also an old
+				// link to a playlist others have joined. Joining saves it to the library, so the
+				// library tells which.
+				const bare = id.replace(/^VL/, '');
+				if (!library.items.some((i) => i.id.replace(/^VL/, '') === bare)) {
+					toast.error(t('toasts.collab_invite_invalid'));
+					return;
+				}
+				toast(t('toasts.collab_already_joined'));
+			}
 			closeInvite();
 			goto(hrefFor({ kind: 'playlist', id, title }));
 		} catch (e) {

@@ -1042,8 +1042,11 @@ export const createPlaylist = (title: string, local = false) =>
  *  `makeUnlisted`: it is private, which takes no collaborators, so it goes unlisted first. */
 export const setPlaylistCollaboration = (playlistId: string, enabled: boolean, makeUnlisted = false) =>
 	invoke<string | null>('set_playlist_collaboration', { playlistId, enabled, makeUnlisted });
-/** Join a collaborative playlist with the `jct` token from its invite link. `false`: this
- *  account was a collaborator already. */
+/** Another invite link for a playlist already open to collaborators. Never closes it. */
+export const getPlaylistInviteLink = (playlistId: string) =>
+	invoke<string>('playlist_invite_link', { playlistId });
+/** Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
+ *  refused it the way it refuses a collaborator already in, which only the library can confirm. */
 export const joinPlaylistCollaboration = (playlistId: string, token: string) =>
 	invoke<boolean>('join_playlist_collaboration', { playlistId, token });
 /** What the collaboration commands reject with, codes the UI words: YouTube wouldn't open the

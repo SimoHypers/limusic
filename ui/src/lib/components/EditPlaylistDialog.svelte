@@ -149,7 +149,7 @@
 		if (collabBusy) return;
 		collabBusy = true;
 		try {
-			inviteLink = await api.setPlaylistCollaboration(id, true);
+			inviteLink = await api.getPlaylistInviteLink(id);
 		} catch (e) {
 			toast.error(collabError(e));
 		} finally {
@@ -169,7 +169,8 @@
 	}
 
 	async function save() {
-		if (saving) return;
+		// Wait for collaboration to settle: Off picks unlisted or private by whether it is on.
+		if (saving || collabBusy) return;
 		const name = draftName.trim();
 		const changes: Parameters<typeof api.editPlaylistDetails>[1] = {};
 		if (name && name !== title) changes.name = name;
@@ -347,7 +348,7 @@
 			</p>
 			<Dialog.Footer>
 				<Button type="button" variant="outline" onclick={() => (open = false)}>{t('common.cancel')}</Button>
-				<Button type="submit" disabled={saving || !draftName.trim()}>
+				<Button type="submit" disabled={saving || collabBusy || !draftName.trim()}>
 					{saving ? t('common.loading') : t('dialogs.edit_playlist.save_btn')}
 				</Button>
 			</Dialog.Footer>

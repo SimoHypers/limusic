@@ -1880,7 +1880,7 @@
 		"playlist_updated": "Playlist updated",
 		"playlist_created": "Created \"{title}\"",
 		"collab_disabled": "Collaboration turned off",
-		"collab_refused": "YouTube Music wouldn't open this playlist to collaborators.",
+		"collab_refused": "YouTube Music didn't give an invite link for this playlist.",
 		"collab_left_unlisted": "Collaboration didn't turn on, and the playlist is now unlisted instead of private.",
 		"collab_joined": "Joined collaborative playlist",
 		"collab_already_joined": "You're already a collaborator on this playlist.",

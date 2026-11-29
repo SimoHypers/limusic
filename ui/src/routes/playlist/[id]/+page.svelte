@@ -1105,10 +1105,11 @@
 	// account may remove), and only YouTube knows that, so page 1 is read again. Not `load`: that
 	// closes the dialog the switch sits in, and keeps the rows on screen when page 1 looks the same.
 	async function rereadRows() {
-		const pid = id;
+		const [pid, askedSort, askedDesc, key] = [id, sort, desc, loadedKey];
 		try {
 			const fresh = await api.getPlaylist(pid, readSort(pid) ? fetchSort(sort) : undefined, desc);
-			if (pid !== id || !pl) return;
+			// A sort picked meanwhile has put its own rows up (`fetchSorted`); these are the old order.
+			if (pid !== id || sort !== askedSort || desc !== askedDesc || loadedKey !== key || !pl) return;
 			pl = { ...fresh, ...(editable ? { owned: true } : {}) };
 			// Every other order cached for it still holds the old rows.
 			invalidateCachedPrefix(`playlist:${pid}`);

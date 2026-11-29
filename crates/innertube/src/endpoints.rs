@@ -1457,14 +1457,13 @@ impl InnerTube {
         }
     }
 
-    /// Open a playlist you own to collaborators and answer its invite link. Every call mints a new
-    /// link: ytmusicapi documents a fresh `joinCollaborationToken` each time.
+    /// Open a playlist you own to collaborators and answer its invite link.
     ///
     /// `wait_for_privacy`: the playlist was `PRIVATE` a moment ago and has just been made
     /// `UNLISTED`. YouTube answers 400 until that change has spread, so keep asking for a while.
     ///
     /// A success with no usable link in it is closed again rather than left open with nothing to
-    /// share. Either refusal is [`Error::CollaborationRefused`].
+    /// share: this call is what opened it. Either refusal is [`Error::CollaborationRefused`].
     pub async fn playlist_enable_collaboration(
         &self,
         client: &YouTubeClient,
@@ -1472,22 +1471,41 @@ impl InnerTube {
         wait_for_privacy: bool,
     ) -> Result<String, Error> {
         let max_wait = if wait_for_privacy { COLLAB_UNLISTED_WAIT } else { Duration::ZERO };
-        self.playlist_enable_collaboration_with_retry(
-            client,
-            playlist_id,
-            max_wait,
-            COLLAB_UNLISTED_RETRY,
-        )
-        .await
+        let link =
+            self.request_invite_link(client, playlist_id, max_wait, COLLAB_UNLISTED_RETRY).await?;
+        if let Some(link) = link {
+            return Ok(link);
+        }
+        tracing::warn!("collaboration turned on without a usable invite link, closing it again");
+        if let Err(e) = self.playlist_disable_collaboration(client, playlist_id).await {
+            tracing::warn!(error = %e, "could not close the playlist to collaborators again");
+        }
+        Err(Error::CollaborationRefused)
     }
 
-    async fn playlist_enable_collaboration_with_retry(
+    /// Another invite link for a playlist already open to collaborators. Every call mints a new
+    /// one: ytmusicapi documents a fresh `joinCollaborationToken` each time. A reply without a
+    /// usable link is [`Error::CollaborationRefused`] and nothing more: closing here would drop
+    /// everyone who has joined.
+    pub async fn playlist_invite_link(
+        &self,
+        client: &YouTubeClient,
+        playlist_id: &str,
+    ) -> Result<String, Error> {
+        self.request_invite_link(client, playlist_id, Duration::ZERO, COLLAB_UNLISTED_RETRY)
+            .await?
+            .ok_or(Error::CollaborationRefused)
+    }
+
+    /// `ACTION_CREATE_COLLABORATION_INVITE_LINK`, asked again on a 400 until `max_wait` is up.
+    /// `None`: YouTube said yes but sent no usable link.
+    async fn request_invite_link(
         &self,
         client: &YouTubeClient,
         playlist_id: &str,
         max_wait: Duration,
         retry_every: Duration,
-    ) -> Result<String, Error> {
+    ) -> Result<Option<String>, Error> {
         let deadline = tokio::time::Instant::now() + max_wait;
         let mut attempts = 0usize;
         let value = loop {
@@ -1497,7 +1515,7 @@ impl InnerTube {
                 Ok(value) => break value,
                 Err(Error::Http(e)) if e.status() == Some(reqwest::StatusCode::BAD_REQUEST) => {
                     if tokio::time::Instant::now() + retry_every > deadline {
-                        tracing::warn!(attempts, "collaboration enable refused with HTTP 400");
+                        tracing::warn!(attempts, "invite link refused with HTTP 400");
                         return Err(Error::CollaborationRefused);
                     }
                     tokio::time::sleep(retry_every).await;
@@ -1506,21 +1524,10 @@ impl InnerTube {
             }
         };
         if attempts > 1 {
-            tracing::info!(
-                attempts,
-                "collaboration enable went through once the privacy change spread"
-            );
+            tracing::info!(attempts, "invite link came through once the privacy change spread");
         }
-        if let Some(url) = metadata::find_first_str(&value, "collaborationInviteLink")
-            .filter(|url| is_youtube_invite_url(url))
-        {
-            return Ok(url);
-        }
-        tracing::warn!("collaboration turned on without a usable invite link, closing it again");
-        if let Err(e) = self.playlist_disable_collaboration(client, playlist_id).await {
-            tracing::warn!(error = %e, "could not close the playlist to collaborators again");
-        }
-        Err(Error::CollaborationRefused)
+        Ok(metadata::find_first_str(&value, "collaborationInviteLink")
+            .filter(|url| is_youtube_invite_url(url)))
     }
 
     /// Close a playlist you own to collaborators. YouTube drops everyone who joined, and its
@@ -1547,15 +1554,16 @@ impl InnerTube {
     }
 
     /// Join a collaborative playlist with the `jct` token from its invite link, which also puts
-    /// it in the library. `Ok(false)`: this account is a collaborator already. A token YouTube
-    /// won't take is [`Error::InviteInvalid`]. Never wakes the healer, so a 401 can't pass for a
-    /// dead session.
+    /// it in the library. A token YouTube won't take is [`Error::InviteInvalid`]. Never wakes the
+    /// healer, so a 401 can't pass for a dead session.
     ///
     /// A 401 is ambiguous. ytmusicapi documents it for a collaborator already, but YouTube
     /// answers the same for a link whose playlist has been closed to collaborators since (seen
     /// 2026-11-29). Being a collaborator means two people are in, and that marks the page
-    /// collaborative; a closed playlist, or one nobody has joined, isn't marked. So the page
-    /// decides, for one more request on a path that is rare.
+    /// collaborative; a closed playlist, or one nobody has joined, isn't marked, so that is
+    /// [`Error::InviteInvalid`]. A marked one is `Ok(false)`: maybe a collaborator already, but
+    /// the mark is the playlist's, not this account's, so the caller confirms it (the library
+    /// holds every playlist this account has joined).
     pub async fn playlist_join_collaboration(
         &self,
         client: &YouTubeClient,
@@ -2718,16 +2726,21 @@ mod tests {
         });
         let it = it_against(&server, true);
         let link = it
-            .playlist_enable_collaboration_with_retry(
-                &web(),
-                "PL123",
-                Duration::from_secs(2),
-                Duration::from_millis(10),
-            )
+            .request_invite_link(&web(), "PL123", Duration::from_secs(2), Duration::from_millis(10))
             .await
             .unwrap();
-        assert_eq!(link, "https://www.youtube.com/playlist?list=PL123&jct=xyz");
+        assert_eq!(link.as_deref(), Some("https://www.youtube.com/playlist?list=PL123&jct=xyz"));
         assert_eq!(server.requests().len(), 3);
+    }
+
+    /// Another link for a playlist people may have joined: a reply without one must not close it.
+    #[tokio::test]
+    async fn invite_link_without_a_usable_link_leaves_collaboration_open() {
+        let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
+        let it = it_against(&server, true);
+        let err = it.playlist_invite_link(&web(), "PL123").await.unwrap_err();
+        assert!(matches!(err, Error::CollaborationRefused), "{err:?}");
+        assert_eq!(server.requests().len(), 1, "no close");
     }
 
     /// No privacy change to wait on: a 400 is the answer, asked once.

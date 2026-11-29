@@ -2082,8 +2082,20 @@ pub async fn set_playlist_collaboration(
     }
 }
 
-/// Join a collaborative playlist with the `jct` token from its invite link. Answers `false` when
-/// this account was a collaborator already.
+/// Another invite link for a playlist already open to collaborators. Never closes it, so a reply
+/// without a link leaves everyone who joined where they are.
+#[tauri::command]
+pub async fn playlist_invite_link(state: St<'_>, playlist_id: String) -> Result<String, String> {
+    let client = editable_playlist(&state, &playlist_id)?;
+    state.it.playlist_invite_link(client, &playlist_id).await.map_err(|e| match e {
+        innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
+        e => e.to_string(),
+    })
+}
+
+/// Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
+/// refused it in the way it refuses a collaborator already in (see
+/// `InnerTube::playlist_join_collaboration`), which the UI checks against the library.
 #[tauri::command]
 pub async fn join_playlist_collaboration(
     state: St<'_>,
@@ -2096,6 +2108,9 @@ pub async fn join_playlist_collaboration(
         Err(innertube::Error::InviteInvalid) => return Err(INVITE_INVALID.to_owned()),
         Err(e) => return Err(e.to_string()),
     };
+    if !joined {
+        return Ok(false);
+    }
     // Saved before as someone else's, the last crawl filed it as one the picker leaves out (#651).
     // It takes songs from this account now, so take it off that list rather than wait on a crawl.
     let bare = playlist_id.strip_prefix("VL").unwrap_or(&playlist_id);
@@ -2113,7 +2128,7 @@ pub async fn join_playlist_collaboration(
             );
         }
     }
-    Ok(joined)
+    Ok(true)
 }
 
 /// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.
