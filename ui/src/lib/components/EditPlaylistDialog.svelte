@@ -14,7 +14,8 @@
 		Delete02Icon,
 		Copy01Icon,
 		Tick02Icon,
-		Link04Icon
+		Link04Icon,
+		Loading03Icon
 	} from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -327,7 +328,10 @@
 										disabled={collabBusy}
 										onclick={getInviteLink}
 									>
-										<HugeiconsIcon icon={Link04Icon} class="h-3.5 w-3.5" />
+										<HugeiconsIcon
+											icon={collabBusy ? Loading03Icon : Link04Icon}
+											class="h-3.5 w-3.5 {collabBusy ? 'animate-spin' : ''}"
+										/>
 										{collabBusy ? t('common.loading') : t('dialogs.edit_playlist.get_invite_link')}
 									</Button>
 								</div>

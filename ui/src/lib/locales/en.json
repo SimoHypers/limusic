@@ -1186,7 +1186,6 @@
 			"invalid_link": "That is not a YouTube Music or Spotify link"
 		},
 		"collab_invite": {
-			"title": "Join collaborative playlist?",
 			"desc": "You’ve been invited to collaborate on this playlist. Joining lets you add songs and saves it to your library.",
 			"fallback_title": "Collaborative playlist",
 			"loading": "Loading playlist details…",

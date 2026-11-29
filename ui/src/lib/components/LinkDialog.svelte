@@ -4,7 +4,13 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { Link04Icon } from '@hugeicons/core-free-icons';
+	import {
+		Loading03Icon,
+		PlaylistIcon,
+		UserAdd01Icon,
+		UserGroupIcon,
+		ViewIcon
+	} from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -168,7 +174,7 @@
 	}}
 >
 	<Dialog.Content
-		class="sm:max-w-md"
+		class="sm:max-w-sm"
 		showCloseButton={!joining}
 		onInteractOutside={(e) => {
 			if (joining) e.preventDefault();
@@ -177,54 +183,48 @@
 			if (joining) e.preventDefault();
 		}}
 	>
-		<Dialog.Header>
-			<Dialog.Title>{t('dialogs.collab_invite.title')}</Dialog.Title>
-			<Dialog.Description>
-				{t('dialogs.collab_invite.desc')}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<div class="flex items-center gap-3 rounded-xl border border-border/60 bg-muted/40 p-3">
-			<div class="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
-				{#if previewArtwork}
-					<img src={previewArtwork} alt="" class="h-full w-full object-cover" />
-				{:else}
-					<HugeiconsIcon icon={Link04Icon} class="h-6 w-6 text-muted-foreground" />
-				{/if}
-			</div>
-			<div class="min-w-0 flex-1 space-y-1">
-				<div class="flex items-center gap-1.5">
-					<span
-						class="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary"
-					>
-						{t('library.collab')}
-					</span>
+		<div class="flex flex-col items-center gap-4 pt-2 text-center">
+			<!-- The badge says what kind of invite this is, so the title can be the playlist. -->
+			<div class="relative">
+				<div class="flex h-32 w-32 items-center justify-center overflow-hidden rounded-2xl bg-muted">
+					{#if previewArtwork}
+						<img src={previewArtwork} alt="" class="h-full w-full object-cover" />
+					{:else}
+						<HugeiconsIcon icon={PlaylistIcon} class="h-10 w-10 text-muted-foreground" />
+					{/if}
 				</div>
-				<p class="truncate text-sm font-semibold {previewLoading ? 'animate-pulse text-muted-foreground' : ''}">
-					{preview?.title || t('dialogs.collab_invite.fallback_title')}
-				</p>
-				{#if previewLoading}
-					<p class="truncate text-xs text-muted-foreground">{t('dialogs.collab_invite.loading')}</p>
-				{:else if preview?.subtitle}
-					<p class="truncate text-xs text-muted-foreground">{preview.subtitle}</p>
-				{/if}
+				<span
+					class="absolute -right-2 -bottom-2 flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground ring-4 ring-background"
+				>
+					<HugeiconsIcon icon={UserGroupIcon} class="h-4.5 w-4.5" />
+				</span>
 			</div>
+			<Dialog.Header class="w-full items-center gap-1.5">
+				<Dialog.Title class="line-clamp-2 text-lg leading-snug">
+					{preview?.title || t('dialogs.collab_invite.fallback_title')}
+				</Dialog.Title>
+				<p class="w-full truncate text-xs text-muted-foreground">
+					{previewLoading ? t('dialogs.collab_invite.loading') : (preview?.subtitle ?? '')}
+				</p>
+				<Dialog.Description class="pt-1.5">{t('dialogs.collab_invite.desc')}</Dialog.Description>
+			</Dialog.Header>
+			{#if !auth.account?.signedIn}
+				<p class="text-xs text-muted-foreground">{t('dialogs.collab_invite.sign_in_required')}</p>
+			{/if}
 		</div>
 
-		{#if !auth.account?.signedIn}
-			<p class="text-xs text-muted-foreground">{t('dialogs.collab_invite.sign_in_required')}</p>
-		{/if}
-
-		<Dialog.Footer class="gap-2 sm:gap-2">
-			<Button variant="ghost" disabled={joining} onclick={closeInvite}>
-				{t('common.cancel')}
-			</Button>
-			<Button variant="outline" disabled={joining} onclick={viewInvitePlaylist}>
+		<div class="grid grid-cols-2 gap-2">
+			<Button variant="outline" class="gap-1.5" disabled={joining} onclick={viewInvitePlaylist}>
+				<HugeiconsIcon icon={ViewIcon} class="h-4 w-4" />
 				{t('dialogs.collab_invite.view_only')}
 			</Button>
-			<Button disabled={joining || !auth.account?.signedIn} onclick={confirmJoin}>
+			<Button class="gap-1.5" disabled={joining || !auth.account?.signedIn} onclick={confirmJoin}>
+				<HugeiconsIcon
+					icon={joining ? Loading03Icon : UserAdd01Icon}
+					class="h-4 w-4 {joining ? 'animate-spin' : ''}"
+				/>
 				{joining ? t('dialogs.collab_invite.joining') : t('dialogs.collab_invite.join')}
 			</Button>
-		</Dialog.Footer>
+		</div>
 	</Dialog.Content>
 </Dialog.Root>

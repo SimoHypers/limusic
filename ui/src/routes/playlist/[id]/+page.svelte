@@ -1098,6 +1098,24 @@
 				thumbnail: pl.cover ?? pl.thumbnail
 			});
 		}
+		if ('collaborative' in patch) void rereadRows();
+	}
+
+	// Collaboration changes what the rows themselves carry (who added each one, which ones this
+	// account may remove), and only YouTube knows that, so page 1 is read again. Not `load`: that
+	// closes the dialog the switch sits in, and keeps the rows on screen when page 1 looks the same.
+	async function rereadRows() {
+		const pid = id;
+		try {
+			const fresh = await api.getPlaylist(pid, readSort(pid) ? fetchSort(sort) : undefined, desc);
+			if (pid !== id || !pl) return;
+			pl = { ...fresh, ...(editable ? { owned: true } : {}) };
+			// Every other order cached for it still holds the old rows.
+			invalidateCachedPrefix(`playlist:${pid}`);
+			cacheCurrent();
+		} catch {
+			// The switch itself went through; the rows catch up on the next visit.
+		}
 	}
 
 	// The liked-music auto-playlist can't be edited like a normal one — removing = un-liking.
