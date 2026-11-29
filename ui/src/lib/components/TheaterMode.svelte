@@ -236,6 +236,7 @@
 	});
 	const album = $derived(playback.now?.album ?? currentSong?.album);
 	const albumId = $derived(!local ? currentSong?.album_id : undefined);
+	const year = $derived(currentSong?.year);
 
 	// Lyrics and queue, each a sticky switch (lyrics on by default). Below lg there is no room for
 	// either beside a picture this size, so the spotlight is all there is and the switches hide.
@@ -667,7 +668,7 @@
 									class="text-foreground/75"
 								/>
 								{#if album}
-									<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">·</span>
+									<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
 									<!-- There is no page per song, so the album is where "more about this" goes. -->
 									{#if albumId}
 										<button
@@ -679,6 +680,10 @@
 										</button>
 									{:else}
 										<span class="min-w-0 truncate text-muted-foreground">{album}</span>
+									{/if}
+									{#if year}
+										<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
+										<span class="shrink-0 text-muted-foreground">{year}</span>
 									{/if}
 								{/if}
 							</p>

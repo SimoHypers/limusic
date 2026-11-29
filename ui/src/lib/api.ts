@@ -26,6 +26,8 @@ export interface SongItem {
 	album?: string;
 	/** The album's browseId (`MPRE…`), when linked — makes the album navigable. */
 	album_id?: string;
+	/** Release year ("2025"), off the queue byline or the album page header (#664). */
+	year?: string;
 	duration?: string;
 	/** Play count as YouTube abbreviates it ("53M"). Album, artist and search rows. */
 	play_count?: string;
