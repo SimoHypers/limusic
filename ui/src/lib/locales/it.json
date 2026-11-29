@@ -1264,7 +1264,18 @@
 			"model_best_desc": "Miglior qualità, ma più lento. Su un processore fa fatica a tenere il passo con la riproduzione, pensato per schede grafiche dedicate.",
 			"model_installed": "Installato ({size})",
 			"model_missing": "Non installato",
-			"cache_limit": "Limite dimensione cache"
+			"cache_limit": "Limite dimensione cache",
+			"title_hint": "Impostazioni rimozione voce",
+			"cache_limit_desc": "Le versioni karaoke preparate vengono salvate nella cache sul disco. Quando si supera il limite, vengono rimosse le più vecchie.",
+			"cache_custom": "Personalizzato {n} MB",
+			"cache_used": "Cache in uso",
+			"cache_used_desc": "Spazio occupato dalle versioni karaoke preparate."
+		},
+		"download_error": {
+			"network": "Download non riuscito. Controlla la connessione e riprova.",
+			"verify": "Il file scaricato non corrisponde a quello previsto. Riprova.",
+			"disk": "Impossibile salvare il file. Controlla lo spazio libero su disco e riprova.",
+			"failed": "Download non riuscito. Riprova."
 		}
 	}
 }
