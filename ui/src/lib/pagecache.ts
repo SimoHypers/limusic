@@ -17,6 +17,9 @@ export function getCached<T>(key: string): T | null {
 }
 
 export function putCached(key: string, data: unknown): void {
+	// Expired entries can never be served again, so don't hold their data until someone asks.
+	const now = Date.now();
+	for (const [k, e] of store) if (now - e.at > TTL_MS) store.delete(k);
 	if (store.size >= MAX_ENTRIES && !store.has(key)) {
 		// Map iterates in insertion order — evict the oldest entry.
 		const oldest = store.keys().next().value;

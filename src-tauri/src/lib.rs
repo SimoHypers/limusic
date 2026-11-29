@@ -69,18 +69,67 @@ use state::AppState;
 /// Measured against a running 0.3.2 build: `malloc_trim(0)` dropped it from 211 MiB to 160 MiB PSS
 /// and the slack came back at roughly 15 MiB per 15 minutes, so a periodic trim keeps it flat.
 ///
-/// ponytail: trim only. `mallopt(M_ARENA_MAX, 2)` would cap the sprawl at the source, but it
-/// serialises allocation across all those threads for a win the trim already gets. Reach for it
-/// only if RSS starts climbing between trims.
+/// This build trims every minute and also caps the arenas ([`tune_allocator`]).
 #[cfg(target_os = "linux")]
 fn spawn_heap_trimmer() {
     tauri::async_runtime::spawn(async {
         loop {
-            tokio::time::sleep(Duration::from_secs(180)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
             // Safe: no arguments, no allocation, glibc walks its own arenas.
             unsafe { libc::malloc_trim(0) };
         }
     });
+}
+
+/// Make glibc keep less freed memory, in this process and in the ones it starts.
+///
+/// Two arenas instead of up to eight per core, so freed blocks are reused rather than stranded in
+/// per-thread heaps. A fixed mmap threshold stops glibc raising it after the first large free, so
+/// big buffers go straight back to the OS. The price is some allocator contention under load.
+/// `MALLOC_ARENA_MAX` and `MALLOC_MMAP_THRESHOLD_`, if already set, win.
+///
+/// Call before any thread exists: it writes the environment.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    use std::ffi::c_int;
+    // From <malloc.h>.
+    const M_MMAP_THRESHOLD: c_int = -3;
+    const M_ARENA_MAX: c_int = -8;
+    extern "C" {
+        fn mallopt(param: c_int, value: c_int) -> c_int;
+    }
+
+    let arenas = std::env::var("MALLOC_ARENA_MAX")
+        .ok()
+        .and_then(|v| v.parse::<c_int>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| {
+            // Read by the web processes WebKit starts.
+            std::env::set_var("MALLOC_ARENA_MAX", "2");
+            2
+        });
+    // SAFETY: plain integers in, glibc validates them.
+    unsafe {
+        mallopt(M_ARENA_MAX, arenas);
+        if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+            mallopt(M_MMAP_THRESHOLD, 512 * 1024);
+        }
+    }
+}
+
+/// Give tauri a runtime with at most four workers, instead of one per core. Blocking tasks keep
+/// tokio's default pool, which shrinks by itself when idle.
+fn init_async_runtime() {
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 4);
+    match tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build() {
+        Ok(rt) => {
+            // Lives as long as the process, as tauri's own would.
+            let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(rt));
+            tauri::async_runtime::set(rt.handle().clone());
+        }
+        // Tauri builds its default one on first use.
+        Err(e) => eprintln!("limusic: could not build the async runtime ({e})"),
+    }
 }
 
 /// Pull WebKitGTK off its full-browser defaults, which wry never touches.
@@ -726,6 +775,10 @@ pub fn run() {
     }
     std::env::set_var(RESTARTED_ENV, "1");
 
+    // After `launch_env` is captured, and before the first thread.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tune_allocator();
+
     // Two separate NVIDIA/WebKitGTK failures, two separate variables. Neither substitutes for
     // the other, which is the mistake ee48c55 made.
     #[cfg(target_os = "linux")]
@@ -858,6 +911,10 @@ pub fn run() {
             relaunch_on_x11(launch_env);
         }
     }
+
+    // After every environment write above, since this starts threads, and before anything asks
+    // tauri for its runtime.
+    init_async_runtime();
 
     let mut builder = tauri::Builder::default();
 

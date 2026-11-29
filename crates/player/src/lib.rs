@@ -288,6 +288,25 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
             tracing::warn!(key, error = %e, "mpv refused a video option");
         }
     }
+    // mpv's built-in scripts each cost a thread and a script state, per deck. Nothing can reach
+    // them here: the app draws its own controls and forwards no input to mpv. Best-effort,
+    // because which of these exist depends on the mpv version.
+    for key in [
+        "load-scripts",
+        "osc",
+        "load-stats-overlay",
+        "load-osd-console",
+        "load-console",
+        "load-auto-profiles",
+        "load-select",
+        "load-positioning",
+        "load-commands",
+        "load-context-menu",
+    ] {
+        if let Err(e) = mpv.set_property(key, "no") {
+            tracing::debug!(key, error = %e, "mpv has no such script switch");
+        }
+    }
     // The app resolves every URL itself; mpv shelling out to youtube-dl is never right and buries
     // the real failure. A stream that 403s went "Stream ends prematurely" -> ytdl_hook ->
     // "youtube-dl failed: not found" -> "Failed to recognize file format", so the user was told
