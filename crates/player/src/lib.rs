@@ -2030,10 +2030,21 @@ mod tests {
             if let Some(position) = seek {
                 assert!((start - position - speed).abs() < 0.3, "seek landed at {start}");
             }
+            // The slope through a hundred reads, not the two at either end: one read can be off by
+            // a whole output chunk, and on a loaded CI runner two of them put a correct 1.2x at
+            // 1.25.
             let wall = Instant::now();
-            std::thread::sleep(Duration::from_secs(2));
-            let end = p.mpv().get_property::<f64>("time-pos").unwrap();
-            let rate = (end - start) / wall.elapsed().as_secs_f64();
+            let reads: Vec<(f64, f64)> = (0..100)
+                .map(|_| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    let pos = p.mpv().get_property::<f64>("time-pos").unwrap();
+                    (wall.elapsed().as_secs_f64(), pos)
+                })
+                .collect();
+            let n = reads.len() as f64;
+            let (mt, mp) = reads.iter().fold((0.0, 0.0), |(t, q), (a, b)| (t + a / n, q + b / n));
+            let rate = reads.iter().map(|(t, q)| (t - mt) * (q - mp)).sum::<f64>()
+                / reads.iter().map(|(t, _)| (t - mt) * (t - mt)).sum::<f64>();
             eprintln!("tempo {speed}, pitch {pitch}, room {room:?}: clock rate {rate:.4}");
             assert!((rate - speed).abs() < 0.05, "wrong playback rate {rate}, expected {speed}");
             assert_eq!(p.mpv().get_property::<f64>("speed").unwrap(), speed);
