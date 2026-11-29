@@ -33,7 +33,7 @@
 // Each draw repaints the track and the circle's room around it (16 px tall instead of the bar's
 // 4), whether or not the circle is showing; that has not been measured on WebKitGTK yet.
 import type { Attachment } from 'svelte/attachments';
-import { drawGap, frame, restart, sample, type Clock } from './seekfill';
+import { drawGap, frame, rerate, restart, sample, type Clock } from './seekfill';
 import { theme } from './theme.svelte';
 
 export type SeekFillParams = {
@@ -139,11 +139,18 @@ export function seekFill(get: () => SeekFillParams): Attachment<HTMLElement> {
 				stop();
 				lastDraw = 0;
 				schedule();
-			} else if (next.pct !== prev.pct) {
-				clock = sample(clock, next.pct, now, next.duration);
-				// A seek, a new track or a tick ahead of the fill shows at once; one that only agrees
-				// with it waits for the loop's next frame.
-				if (clock.shown === next.pct) write(clock.shown);
+			} else {
+				if (next.duration !== prev.duration) {
+					// A speed change: bank the coast at the old rate before the new one applies.
+					clock = frame(clock, now, prev.duration);
+					clock = rerate(clock, now, prev.duration, next.duration);
+				}
+				if (next.pct !== prev.pct) {
+					clock = sample(clock, next.pct, now, next.duration);
+					// A seek, a new track or a tick ahead of the fill shows at once; one that only
+					// agrees with it waits for the loop's next frame.
+					if (clock.shown === next.pct) write(clock.shown);
+				}
 			}
 		});
 

@@ -13,6 +13,7 @@ import {
 	frame,
 	MAX_COAST_MS,
 	MAX_GAP_MS,
+	rerate,
 	restart,
 	sample,
 	STEPS_PER_PX
@@ -101,6 +102,18 @@ const PER_SEC = 1 / DUR; // pct per second of playing
 	// Without the restart, the cap is what bounds the leap: it is the reason the cap exists.
 	const stale = restart(0.3, 0);
 	ok(frame(stale, 90_000, DUR).shown - 0.3 <= (MAX_COAST_MS / 1000) * PER_SEC + 1e-12, 'a stale tick leaps at most the cap');
+}
+
+// --- a speed change ---------------------------------------------------------------------------
+{
+	// 200 ms coasted at DUR, then the speed doubles (the shown duration halves) with no tick.
+	const c = frame(restart(0.5, 0), 200, DUR);
+	const r = rerate(c, 200, DUR, DUR / 2);
+	ok(near(coast(r, 200, DUR / 2), coast(c, 200, DUR)), 'the change itself moves nothing');
+	ok(near(coast(r, 400, DUR / 2) - coast(r, 200, DUR / 2), 0.2 / (DUR / 2)), 'then it runs at the new rate');
+	ok(r.at === c.at, 'the tick goes stale when it would have');
+	ok(rerate(c, 200, DUR, DUR) === c, 'same duration, same clock');
+	ok(rerate(c, 200, 0, DUR) === c, 'no old duration, nothing to rebase');
 }
 
 // --- frame ------------------------------------------------------------------------------------

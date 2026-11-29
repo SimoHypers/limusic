@@ -49,6 +49,16 @@ export function sample(c: Clock, pct: number, now: number, duration: number): Cl
 	return { shown: back ? pct : Math.max(c.shown, pct), pct, at: now };
 }
 
+/** The shown duration changed with no new tick (the playback speed changed). Time since the tick
+ *  played at the old rate, so the anchor moves to where that put playback, minus what the same
+ *  time is at the new rate: from here on the coast runs at the new rate, without re-counting the
+ *  past at it. `at` stays, so the tick goes stale exactly when it would have. */
+export function rerate(c: Clock, now: number, from: number, to: number): Clock {
+	if (!(from > 0) || !(to > 0) || from === to) return c;
+	const dt = Math.min(MAX_COAST_MS, Math.max(0, now - c.at));
+	return { ...c, pct: coast(c, now, from) - dt / (to * 1000) };
+}
+
 /** One redraw: advance the fill to the coast, never back. */
 export function frame(c: Clock, now: number, duration: number): Clock {
 	const shown = Math.max(c.shown, coast(c, now, duration));
