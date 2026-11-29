@@ -3660,8 +3660,14 @@ impl AppState {
                 let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                 let twins = adopt_playlist_twins(rows, &next.items);
                 // Playlist rows carry no year; this reply's rows do, for the window it covers (#664).
-                let by_id: std::collections::HashMap<_, _> =
+                // A row holding the video twin takes its song's year; its own id still wins.
+                let mut by_id: std::collections::HashMap<&str, &SongItem> =
                     next.items.iter().map(|i| (i.video_id.as_str(), i)).collect();
+                for i in &next.items {
+                    if let Some(twin) = &i.counterpart {
+                        by_id.entry(twin.as_str()).or_insert(i);
+                    }
+                }
                 let mut years = false;
                 for row in q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten()) {
                     if let Some(from) = by_id.get(row.video_id.as_str()) {
