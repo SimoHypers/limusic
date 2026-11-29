@@ -1184,6 +1184,16 @@
 			"open": "Open",
 			"invalid_link": "That is not a YouTube Music or Spotify link"
 		},
+		"collab_invite": {
+			"title": "Join collaborative playlist?",
+			"desc": "You’ve been invited to collaborate on this playlist. Joining lets you add songs and saves it to your library.",
+			"fallback_title": "Collaborative playlist",
+			"loading": "Loading playlist details…",
+			"sign_in_required": "Sign in to your YouTube Music account to join this playlist as a collaborator.",
+			"view_only": "View",
+			"join": "Join & collaborate",
+			"joining": "Joining…"
+		},
 		"listen_together": {
 			"title": "Listen Together",
 			"desc": "Synced listening session",
@@ -1875,6 +1885,7 @@
 		"playlist_created_collab_pending": "Created \"{title}\" — enabling collaboration…",
 		"collab_link_copied": "Collaboration invite link copied",
 		"collab_disabled": "Collaboration turned off",
+		"collab_joined": "Joined collaborative playlist",
 		"playlist_deleted": "Playlist deleted",
 		"already_in_library": "Already in your library",
 		"removed_from_library": "Removed from library",

@@ -1797,6 +1797,15 @@ pub(crate) const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
 /// The library playlists the last crawl found this account can't edit (saved from someone else),
 /// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
 pub(crate) const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
+/// Coordinates `PLAYLIST_INDEX_READONLY` updates between `sync_playlist_index` and
+/// `join_playlist_collaboration` so a stale crawl never overwrites a joined playlist's
+/// repaired permissions or writes a fresh TTL stamp.
+static PLAYLIST_READONLY_SYNC: std::sync::OnceLock<std::sync::Mutex<u64>> =
+    std::sync::OnceLock::new();
+
+fn playlist_readonly_sync() -> &'static std::sync::Mutex<u64> {
+    PLAYLIST_READONLY_SYNC.get_or_init(|| std::sync::Mutex::new(0))
+}
 /// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
 /// to someone else. A code, not a sentence: the UI words it in the user's language.
 const NOT_EDITABLE: &str = "not_editable";
@@ -1842,6 +1851,7 @@ pub async fn sync_playlist_index(
         return Ok(state.db.playlist_memberships());
     }
     let client = metadata_client(&state)?;
+    let crawl_gen = *playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
     let library = state.it.library_playlists(client).await.map_err(|e| e.to_string())?;
     // A degraded response that parses as an empty library would otherwise wipe every mark and
     // then call the wipe fresh for six hours. Nothing to index is nothing to trust: keep what is
@@ -1881,12 +1891,17 @@ pub async fn sync_playlist_index(
         state.db.set_playlist_tracks(&item.id, &video_ids);
         indexed.push(item.id);
     }
-    state.db.retain_playlists(&indexed);
-    state.db.set_setting(
-        PLAYLIST_INDEX_READONLY,
-        &serde_json::to_string(&readonly).unwrap_or_default(),
-    );
-    state.db.set_setting(PLAYLIST_INDEX_STAMP, &now_secs().to_string());
+    {
+        let gen_ = playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
+        if *gen_ == crawl_gen {
+            state.db.retain_playlists(&indexed);
+            state.db.set_setting(
+                PLAYLIST_INDEX_READONLY,
+                &serde_json::to_string(&readonly).unwrap_or_default(),
+            );
+            state.db.set_setting(PLAYLIST_INDEX_STAMP, &now_secs().to_string());
+        }
+    }
     Ok(state.db.playlist_memberships())
 }
 
@@ -2097,6 +2112,38 @@ pub async fn set_playlist_collaboration(
         clear_collab_marker(&state, &playlist_id);
         Ok(None)
     }
+}
+
+/// Join a collaborative playlist using the invite link's `jct` token.
+#[tauri::command]
+pub async fn join_playlist_collaboration(
+    state: St<'_>,
+    playlist_id: String,
+    token: String,
+) -> Result<(), String> {
+    let client = editable_playlist(&state, &playlist_id)?;
+    state
+        .it
+        .playlist_join_collaboration(client, &playlist_id, &token)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut gen_ = playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
+    *gen_ += 1;
+    state.db.delete_setting(PLAYLIST_INDEX_STAMP);
+    let bare = playlist_id.strip_prefix("VL").unwrap_or(&playlist_id);
+    if let Some(raw) = state.db.get_setting(PLAYLIST_INDEX_READONLY) {
+        if let Ok(mut readonly) = serde_json::from_str::<Vec<String>>(&raw) {
+            let with_vl = format!("VL{bare}");
+            let before = readonly.len();
+            readonly.retain(|id| id != bare && id != &with_vl && id != &playlist_id);
+            if readonly.len() != before {
+                if let Ok(updated) = serde_json::to_string(&readonly) {
+                    state.db.set_setting(PLAYLIST_INDEX_READONLY, &updated);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.

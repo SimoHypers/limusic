@@ -1055,6 +1055,9 @@ export const setPlaylistCollaboration = (
 		makeUnlisted,
 		waitForReady
 	});
+/** Join a collaborative playlist using the invite link's `jct` token. */
+export const joinPlaylistCollaboration = (playlistId: string, token: string) =>
+	invoke<void>('join_playlist_collaboration', { playlistId, token });
 /** Add whole songs to a playlist on this machine, in one write. Answers per song whether it went
  *  in: `false` means the playlist already had it. Local files are fine here. */
 export const addToLocalPlaylist = (playlistId: string, items: SongItem[]) =>

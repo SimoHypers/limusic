@@ -1580,6 +1580,56 @@ impl InnerTube {
         .await
     }
 
+    /// Join a collaborative playlist using the invite link's `jct` token.
+    /// Adds the playlist to the signed-in user's library as a collaborator.
+    pub async fn playlist_join_collaboration(
+        &self,
+        client: &YouTubeClient,
+        playlist_id: &str,
+        token: &str,
+    ) -> Result<(), Error> {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(Error::Other("Missing collaboration invite token.".into()));
+        }
+        let res = self
+            .edit_playlist_value(
+                client,
+                playlist_id,
+                vec![serde_json::json!({
+                    "action": "ACTION_JOIN_COLLABORATION",
+                    "joinCollaborationToken": token,
+                })],
+                false,
+            )
+            .await
+            .map(|_| ());
+        match res {
+            Ok(()) => Ok(()),
+            Err(Error::Http(e))
+                if matches!(
+                    e.status(),
+                    Some(reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::NOT_FOUND)
+                ) =>
+            {
+                Err(Error::Other(
+                    "This collaboration invite link is invalid or has expired.".into(),
+                ))
+            }
+            Err(Error::Http(e))
+                if matches!(
+                    e.status(),
+                    Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+                ) =>
+            {
+                Err(Error::Other(
+                    "YouTube Music refused this collaboration invite. You may already be a collaborator or the invite link may have been turned off.".into(),
+                ))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Create a private playlist; returns the new playlistId. context/01 `playlist/create`.
     pub async fn create_playlist(
         &self,
@@ -2760,5 +2810,60 @@ mod tests {
             body["actions"],
             json!([{ "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS", "closedToContributions": true }])
         );
+    }
+
+    #[tokio::test]
+    async fn join_collaboration_posts_action_and_strips_vl() {
+        let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
+        let it = it_against(&server, true);
+        it.playlist_join_collaboration(&web(), "VLPL123", "  tok123  ").await.unwrap();
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].path.starts_with("/youtubei/v1/browse/edit_playlist"));
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).unwrap();
+        assert_eq!(body["playlistId"], "PL123");
+        assert_eq!(
+            body["actions"],
+            json!([{ "action": "ACTION_JOIN_COLLABORATION", "joinCollaborationToken": "tok123" }])
+        );
+    }
+
+    #[tokio::test]
+    async fn join_collaboration_rejects_empty_token() {
+        let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
+        let it = it_against(&server, true);
+        let err = it.playlist_join_collaboration(&web(), "VLPL123", "   ").await.unwrap_err();
+        assert!(err.to_string().contains("Missing collaboration invite token"));
+        assert!(server.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn join_collaboration_maps_http_400_401_and_403() {
+        let bad_req = MockServer::start(|_: &Seen| {
+            (400, r#"{"error":{"code":400,"message":"Invalid token"}}"#.into())
+        });
+        let err_400 = it_against(&bad_req, true)
+            .playlist_join_collaboration(&web(), "PL123", "bad")
+            .await
+            .unwrap_err();
+        assert!(err_400.to_string().contains("invalid or has expired"));
+
+        let unauth = MockServer::start(|_: &Seen| {
+            (401, r#"{"error":{"code":401,"message":"Unauthorized"}}"#.into())
+        });
+        let err_401 = it_against(&unauth, true)
+            .playlist_join_collaboration(&web(), "PL123", "tok")
+            .await
+            .unwrap_err();
+        assert!(err_401.to_string().contains("refused this collaboration invite"));
+
+        let forbidden = MockServer::start(|_: &Seen| {
+            (403, r#"{"error":{"code":403,"message":"Forbidden"}}"#.into())
+        });
+        let err_403 = it_against(&forbidden, true)
+            .playlist_join_collaboration(&web(), "PL123", "tok")
+            .await
+            .unwrap_err();
+        assert!(err_403.to_string().contains("refused this collaboration invite"));
     }
 }

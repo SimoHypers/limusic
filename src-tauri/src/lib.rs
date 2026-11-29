@@ -1572,6 +1572,7 @@ pub fn run() {
             commands::create_playlist,
             commands::edit_playlist_details,
             commands::set_playlist_collaboration,
+            commands::join_playlist_collaboration,
             commands::set_playlist_cover,
             commands::set_playlist_sort,
             commands::delete_playlist,
