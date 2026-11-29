@@ -3809,7 +3809,7 @@ impl AppState {
         }
         #[cfg(target_os = "windows")]
         crate::taskbar::set_playing(&self.app, playing);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         crate::inhibit::set_playing(playing);
         if let Some(d) = &self.discord {
             d.set_playing(playing);

@@ -15,6 +15,9 @@ mod http;
 mod import;
 #[cfg(target_os = "linux")]
 mod inhibit;
+#[cfg(windows)]
+#[path = "inhibit_windows.rs"]
+mod inhibit;
 mod karaoke;
 mod karaoke_model;
 mod karaoke_runtime;
