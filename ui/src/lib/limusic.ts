@@ -27,24 +27,25 @@ export function submitMessage(o: LimusicSubmitted, mark = false): Message {
 	if (o.kind === 'published') return { title: `${E}.sent_published${M}_title`, key: `${E}.sent_published${M}`, kind: 'success', sent: true };
 	if (o.kind === 'pending') return { title: `${E}.sent_pending_title`, key: `${E}.sent_pending${M}`, kind: 'success', sent: true };
 	switch (o.code) {
+		// A mark has no draft, so its words never mention one.
 		case 'unauthorized':
-			return { title: `${E}.err_signed_out_title`, key: `${E}.err_signed_out`, kind: 'info' };
+			return { title: `${E}.err_signed_out_title`, key: `${E}.err_signed_out${M}`, kind: 'info' };
 		case 'banned':
-			return { title: `${E}.err_banned_title`, key: `${E}.err_banned`, kind: 'error' };
+			return { title: `${E}.err_banned_title`, key: `${E}.err_banned${M}`, kind: 'error' };
 		case 'invalid':
 			return o.detail
-				? { title: `${E}.err_invalid_title`, key: `${E}.err_invalid_detail`, params: { detail: o.detail }, kind: 'error' }
-				: { title: `${E}.err_invalid_title`, key: `${E}.err_invalid`, kind: 'error' };
+				? { title: `${E}.err_invalid${M}_title`, key: `${E}.err_invalid_detail${M}`, params: { detail: o.detail }, kind: 'error' }
+				: { title: `${E}.err_invalid${M}_title`, key: `${E}.err_invalid${M}`, kind: 'error' };
 		case 'stale':
-			return { title: `${E}.err_stale_title`, key: `${E}.err_stale`, kind: 'error', stale: true };
+			return { title: `${E}.err_stale${M}_title`, key: `${E}.err_stale${M}`, kind: 'error', stale: true };
 		case 'unchanged':
 			return o.detail
 				? { title: `${E}.err_unchanged_title`, key: `${E}.err_copied`, params: { source: o.detail }, kind: 'info' }
 				: { title: `${E}.err_unchanged_title`, key: `${E}.err_unchanged${M}`, kind: 'info' };
 		case 'rate_limited':
-			return { title: `${E}.err_rate_limited_title`, key: `${E}.err_rate_limited`, kind: 'error' };
+			return { title: `${E}.err_rate_limited_title`, key: `${E}.err_rate_limited${M}`, kind: 'error' };
 		default:
-			return { title: `${E}.err_unavailable_title`, key: `${E}.err_unavailable`, kind: 'error' };
+			return { title: `${E}.err_unavailable_title`, key: `${E}.err_unavailable${M}`, kind: 'error' };
 	}
 }
 

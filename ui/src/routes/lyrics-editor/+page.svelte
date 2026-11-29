@@ -1902,6 +1902,9 @@
 					>
 						{t('lyrics_editor.done')}
 					</Button>
+				{:else if result.stale && marking}
+					<Button variant="ghost" onclick={() => (sendOpen = false)}>{t('common.close')}</Button>
+					<Button disabled={submitting} onclick={keepMine}>{t('lyrics_editor.stale_keep_mark')}</Button>
 				{:else if result.stale}
 					<Button
 						variant="outline"
@@ -1915,7 +1918,7 @@
 					<Button disabled={submitting} onclick={keepMine}>{t('lyrics_editor.stale_keep')}</Button>
 				{:else}
 					<Button variant="ghost" onclick={() => (sendOpen = false)}>{t('common.close')}</Button>
-					{#if result.key === 'lyrics_editor.err_unavailable' || result.key === 'lyrics_editor.err_signed_out'}
+					{#if /^lyrics_editor\.err_(unavailable|signed_out)(_mark)?$/.test(result.key)}
 						<Button disabled={submitting} onclick={submit}>{t('common.retry')}</Button>
 					{/if}
 				{/if}
