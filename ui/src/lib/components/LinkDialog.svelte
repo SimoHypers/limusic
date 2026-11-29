@@ -174,7 +174,6 @@
 	}}
 >
 	<Dialog.Content
-		class="sm:max-w-sm"
 		showCloseButton={!joining}
 		onInteractOutside={(e) => {
 			if (joining) e.preventDefault();
@@ -213,17 +212,25 @@
 			{/if}
 		</div>
 
-		<div class="grid grid-cols-2 gap-2">
+		<!-- View keeps its own width and Join takes the rest: Join's label is the long one, and in some
+		     languages longer still, so it truncates inside the button rather than spill out of it. -->
+		<div class="flex gap-2">
 			<Button variant="outline" class="gap-1.5" disabled={joining} onclick={viewInvitePlaylist}>
 				<HugeiconsIcon icon={ViewIcon} class="h-4 w-4" />
 				{t('dialogs.collab_invite.view_only')}
 			</Button>
-			<Button class="gap-1.5" disabled={joining || !auth.account?.signedIn} onclick={confirmJoin}>
+			<Button
+				class="min-w-0 flex-1 shrink gap-1.5"
+				disabled={joining || !auth.account?.signedIn}
+				onclick={confirmJoin}
+			>
 				<HugeiconsIcon
 					icon={joining ? Loading03Icon : UserAdd01Icon}
 					class="h-4 w-4 {joining ? 'animate-spin' : ''}"
 				/>
-				{joining ? t('dialogs.collab_invite.joining') : t('dialogs.collab_invite.join')}
+				<span class="truncate">
+					{joining ? t('dialogs.collab_invite.joining') : t('dialogs.collab_invite.join')}
+				</span>
 			</Button>
 		</div>
 	</Dialog.Content>
