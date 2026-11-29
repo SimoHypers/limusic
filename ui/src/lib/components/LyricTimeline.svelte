@@ -117,7 +117,7 @@
 		}
 		// A track wider than its window follows the playhead, a windowful at a time, unless the
 		// pointer is on it: it must not move under a hand reaching for a grip.
-		if (scroller && stripW > scrollerW + 1 && !drag && !hovering && !isScrubbing) {
+		if (scroller && stripW > scrollerW + 1 && !drag && !hovering && !scrubbing) {
 			const px = (x / 100) * stripW;
 			if (px < scrollLeft || px > scrollLeft + scrollerW - 24) scroller.scrollLeft = Math.max(0, px - 48);
 		}
@@ -185,8 +185,10 @@
 	const PAN_THRESHOLD_PX = 4;
 	let sliding: { x: number; ms: number; button: number; moved: boolean } | null = null;
 	let grabbing = $state(false);
-	let scrubbing: { lastSentAt: number; lastMs: number } | null = null;
-	let isScrubbing = $state(false);
+	// $state: the follow-the-playhead scroll above must see it start and stop.
+	let scrubbing = $state(false);
+	let lastSentAt = 0;
+	let lastSentMs = 0;
 
 	function msAt(clientX: number): number | null {
 		if (!strip || !view) return null;
@@ -202,8 +204,11 @@
 		e.preventDefault();
 		e.stopPropagation();
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		isScrubbing = true;
-		scrubbing = { lastSentAt: performance.now(), lastMs: ms };
+		// Hold the window still: a seek can re-range the loop, and the ruler must not move under the pointer.
+		held = view;
+		scrubbing = true;
+		lastSentAt = performance.now();
+		lastSentMs = ms;
 		place(ms);
 		onseek(ms);
 	}
@@ -214,9 +219,9 @@
 		if (ms === null) return;
 		place(ms);
 		const now = performance.now();
-		if (now - scrubbing.lastSentAt >= 50 && ms !== scrubbing.lastMs) {
-			scrubbing.lastSentAt = now;
-			scrubbing.lastMs = ms;
+		if (now - lastSentAt >= 50 && ms !== lastSentMs) {
+			lastSentAt = now;
+			lastSentMs = ms;
 			onseek(ms);
 		}
 	}
@@ -224,12 +229,12 @@
 	function scrubEnd(e: PointerEvent) {
 		if (!scrubbing) return;
 		const ms = msAt(e.clientX);
-		if (ms !== null && ms !== scrubbing.lastMs) {
+		if (ms !== null && ms !== lastSentMs) {
 			place(ms);
 			onseek(ms);
 		}
-		scrubbing = null;
-		isScrubbing = false;
+		scrubbing = false;
+		held = null;
 	}
 
 	function slideFrom(e: PointerEvent) {
