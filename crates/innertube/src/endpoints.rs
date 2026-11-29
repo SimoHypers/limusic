@@ -1547,10 +1547,15 @@ impl InnerTube {
     }
 
     /// Join a collaborative playlist with the `jct` token from its invite link, which also puts
-    /// it in the library. `Ok(false)`: this account is a collaborator already, which YouTube
-    /// answers with a 401 (ytmusicapi documents it). Any other refusal of the token is
-    /// [`Error::InviteInvalid`]. Never wakes the healer, so that 401 can't pass for a dead
-    /// session.
+    /// it in the library. `Ok(false)`: this account is a collaborator already. A token YouTube
+    /// won't take is [`Error::InviteInvalid`]. Never wakes the healer, so a 401 can't pass for a
+    /// dead session.
+    ///
+    /// A 401 is ambiguous. ytmusicapi documents it for a collaborator already, but YouTube
+    /// answers the same for a link whose playlist has been closed to collaborators since (seen
+    /// 2026-11-29). Being a collaborator means two people are in, and that marks the page
+    /// collaborative; a closed playlist, or one nobody has joined, isn't marked. So the page
+    /// decides, for one more request on a path that is rare.
     pub async fn playlist_join_collaboration(
         &self,
         client: &YouTubeClient,
@@ -1568,7 +1573,14 @@ impl InnerTube {
         match self.edit_playlist_value(client, playlist_id, vec![action], false).await {
             Ok(_) => Ok(true),
             Err(Error::Http(e)) => match e.status().map(|s| s.as_u16()) {
-                Some(401) => Ok(false),
+                Some(401) => {
+                    let browse_id = format!("VL{}", strip_vl(playlist_id));
+                    if self.playlist(client, &browse_id, None).await?.collaborative {
+                        Ok(false)
+                    } else {
+                        Err(Error::InviteInvalid)
+                    }
+                }
                 Some(400 | 403 | 404) => Err(Error::InviteInvalid),
                 _ => Err(Error::Http(e)),
             },
@@ -2782,23 +2794,57 @@ mod tests {
         assert!(server.requests().is_empty());
     }
 
-    /// 401 is "a collaborator already", not a dead session; 400, 403 and 404 are a link that
-    /// no longer works.
+    /// 400, 403 and 404 are a link that no longer works, asked once.
     #[tokio::test]
     async fn join_collaboration_reads_the_refusals() {
-        let joined = |status: u16| async move {
+        for status in [400u16, 403, 404] {
             let server = MockServer::start(move |_: &Seen| {
                 (status, format!(r#"{{"error":{{"code":{status}}}}}"#))
             });
             let got =
                 it_against(&server, true).playlist_join_collaboration(&web(), "PL123", "tok").await;
+            assert!(matches!(got, Err(Error::InviteInvalid)), "{status}: {got:?}");
             assert_eq!(server.requests().len(), 1, "{status}: no heal, no retry");
-            got
+        }
+    }
+
+    /// A 401 answers both "a collaborator already" and "closed since the link was made", so the
+    /// page decides: only a playlist someone has joined is marked collaborative.
+    #[tokio::test]
+    async fn join_collaboration_takes_a_401_to_the_page() {
+        let header = |collab: bool| {
+            let facepile = if collab {
+                json!({ "avatarStackViewModel": { "rendererContext": { "commandContext": {
+                    "onTap": { "innertubeCommand": { "showEngagementPanelEndpoint": {
+                        "identifier": { "tag": "PAplaylist_collaborate" } } } } } } } })
+            } else {
+                json!({ "avatarStackViewModel": { "avatars": [{ "avatarViewModel": {} }] } })
+            };
+            json!({ "contents": { "sectionListRenderer": { "contents": [
+                { "musicResponsiveHeaderRenderer": { "facepile": facepile } }
+            ] } } })
+            .to_string()
         };
-        assert!(!joined(401).await.unwrap(), "already a collaborator");
-        for status in [400, 403, 404] {
-            let err = joined(status).await.unwrap_err();
-            assert!(matches!(err, Error::InviteInvalid), "{status}: {err:?}");
+        for collab in [true, false] {
+            let page = header(collab);
+            let server = MockServer::start(move |req: &Seen| {
+                if req.path.contains("edit_playlist") {
+                    (401, r#"{"error":{"code":401}}"#.into())
+                } else {
+                    (200, page.clone())
+                }
+            });
+            let got =
+                it_against(&server, true).playlist_join_collaboration(&web(), "PL123", "tok").await;
+            if collab {
+                assert!(!got.unwrap(), "marked collaborative: already in");
+            } else {
+                assert!(matches!(got, Err(Error::InviteInvalid)), "not marked: closed, {got:?}");
+            }
+            let sent = server.requests();
+            assert_eq!(sent.len(), 2, "the join, then the page");
+            let browse: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
+            assert_eq!(browse["browseId"], "VLPL123");
         }
     }
 }
