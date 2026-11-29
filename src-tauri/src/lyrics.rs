@@ -1315,6 +1315,9 @@ pub(crate) struct LimusicAnswer {
     /// Absent from a lyric that names no singer, and from a server from before names.
     #[serde(default)]
     pub singers: BTreeMap<String, String>,
+    /// A contributor marked the song as having no lyrics; `lines` is empty then.
+    #[serde(default)]
+    pub instrumental: bool,
 }
 
 /// What Limusic says about a song.
@@ -1410,7 +1413,12 @@ pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
     // The service sends five at most; no more than that is ever kept or shown.
     let authors = a.authors.into_iter().filter(|h| !h.trim().is_empty()).take(5).collect();
     let singers = a.singers;
-    Some(Lyrics { revision: a.revision, authors, via, singers, ..from_parsed("Limusic", a.lines)? })
+    // Instrumental settles the walk, so the providers below never put another song's words on it.
+    let parsed = match a.instrumental {
+        true => Lyrics { source: "Limusic".into(), instrumental: true, ..Default::default() },
+        false => from_parsed("Limusic", a.lines)?,
+    };
+    Some(Lyrics { revision: a.revision, authors, via, singers, ..parsed })
 }
 
 /// The Limusic source is switched on in Settings.
@@ -2641,6 +2649,13 @@ mod tests {
         assert_eq!(serde_json::from_str::<Lyrics>(&json).unwrap().authors, l.authors, "cached");
         let empty = LimusicAnswer { origin: "community".into(), ..Default::default() };
         assert!(limusic_to_lyrics(empty).is_none());
+        let marked: LimusicAnswer = serde_json::from_str(
+            r#"{"origin":"community","revision":5,"authors":["carla"],"lines":[],"instrumental":true}"#,
+        )
+        .unwrap();
+        let l = limusic_to_lyrics(marked).unwrap();
+        assert!(l.instrumental && l.lines.is_empty() && settles(&l, true));
+        assert_eq!((l.source.as_str(), l.revision, l.authors.len()), ("Limusic", Some(5), 1));
     }
 
     /// `agent` and `bg` came later than the lyrics cache: what is stored without them still reads,

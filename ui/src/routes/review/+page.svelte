@@ -743,6 +743,8 @@
 						<div class="space-y-3.5 p-6">
 							{#each [60, 78, 52, 70] as w (w)}<Skeleton class="h-6 rounded" style="width:{w}%" />{/each}
 						</div>
+					{:else if detail.instrumental && view !== 'current'}
+						<p class="p-6 text-sm text-muted-foreground">{t('review.instrumental')}</p>
 					{:else if view === 'changes'}
 						{#if changes?.length || renames.length}
 							<!-- Only the lines that differ, after the singers' names that do. -->

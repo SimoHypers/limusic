@@ -463,6 +463,9 @@ pub struct Submission {
     /// live lyric's names as they are.
     #[serde(default)]
     pub singers: Option<BTreeMap<String, String>>,
+    /// Marks the song as having no lyrics: sent with no lines, earns nothing.
+    #[serde(default)]
+    pub instrumental: bool,
 }
 
 /// What the service made of a submission. `Failed` carries its error code (`unauthorized`,
@@ -502,11 +505,15 @@ fn outcome(answer: Option<(u16, Value)>) -> Submitted {
 
 async fn post_revision(token: &str, s: &Submission) -> Submitted {
     let mut body = json!({
-        "lines": s.lines,
         "title": s.title.trim(),
         "artist": s.artist.trim(),
         "base_revision": s.base_revision,
     });
+    if s.instrumental {
+        body["instrumental"] = true.into();
+    } else {
+        body["lines"] = json!(s.lines);
+    }
     if let Some(album) = s.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         body["album"] = album.into();
     }
@@ -560,6 +567,7 @@ pub async fn submit(state: &AppState, mut s: Submission) -> Submitted {
             authors: credit(&filed).await,
             lines: s.lines,
             singers,
+            instrumental: s.instrumental,
             ..Default::default()
         };
         if let Some(mut l) = crate::lyrics::limusic_to_lyrics(answer) {
@@ -771,6 +779,7 @@ pub(crate) async fn publish_for_test(admin: &str, video_id: &str) -> i64 {
         duration: Some(200.0),
         base_revision: live_revision(video_id).await.unwrap(),
         singers: None,
+        instrumental: false,
     };
     match post_revision(admin, &s).await {
         Submitted::Published { revision } => revision,
@@ -833,6 +842,8 @@ pub struct Revision {
     pub note: Option<String>,
     pub created_at: i64,
     pub lyrics: Option<Lyrics>,
+    /// The revision marks the song as having no lyrics (`lyrics` is `None` then).
+    pub instrumental: bool,
     /// The author's revisions that went live and those a reviewer rejected; absent for mirrored ones.
     pub author_record: Option<Record>,
 }
@@ -851,6 +862,7 @@ struct RawRevision {
     kind: String,
     #[serde(default)]
     author: Option<String>,
+    #[serde(default)]
     lines: Vec<LyricLine>,
     title: String,
     artist: String,
@@ -871,6 +883,8 @@ struct RawRevision {
 
 fn parse_revision(body: Value) -> Option<Revision> {
     let r: RawRevision = serde_json::from_value(body).ok()?;
+    // Every stored lyric is word-synced, so no lines is an instrumental mark.
+    let instrumental = r.lines.is_empty();
     let answer = crate::lyrics::LimusicAnswer {
         origin: "community".into(),
         revision: Some(r.revision),
@@ -892,6 +906,7 @@ fn parse_revision(body: Value) -> Option<Revision> {
         note: r.note,
         created_at: r.created_at,
         lyrics: crate::lyrics::limusic_to_lyrics(answer),
+        instrumental,
         author_record: r.author_record,
     })
 }
@@ -1382,6 +1397,7 @@ mod tests {
             duration: Some(200.4),
             base_revision: base,
             singers: None,
+            instrumental: false,
         };
         let two = || vec![line(1000, &["hello", "there"]), line(3000, &["general", "kenobi"])];
 
@@ -1459,6 +1475,7 @@ mod tests {
             duration: Some(200.0),
             base_revision: None,
             singers: None,
+            instrumental: false,
         };
         let sent = post_revision(&anon, &sub).await;
         assert!(matches!(sent, Submitted::Pending { .. }), "an anonymous submit waits: {sent:?}");
@@ -1505,6 +1522,7 @@ mod tests {
             duration: Some(120.0),
             base_revision: base,
             singers: None,
+            instrumental: false,
         };
         let first = vec![line(1000, &["one", "two"]), line(3000, &["three", "four"])];
         let Submitted::Pending { revision } = post_revision(&anon, &sub(first.clone(), None)).await
@@ -1591,6 +1609,7 @@ mod tests {
             duration: Some(200.0),
             base_revision: base,
             singers,
+            instrumental: false,
         };
         let both = names(&[("v1", "Rick"), ("v2", "Ed"), ("v3", "Nobody")]);
         let Submitted::Published { revision } = post_revision(&admin, &sub(None, Some(both))).await

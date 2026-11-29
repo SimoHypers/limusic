@@ -179,6 +179,8 @@ export interface LyricsSubmission {
 	baseRevision: number | null;
 	/** `buildSingers`' output. Absent for a draft from before names: the live lyric's stay. */
 	singers?: api.Singers;
+	/** Marks the song as having no lyrics: no lines, no points. */
+	instrumental?: boolean;
 }
 
 /** THE SUBMIT SEAM. The editor calls this and nothing else to send a lyric. A transport failure
@@ -193,7 +195,8 @@ export async function submitLyrics(s: LyricsSubmission): Promise<api.LimusicSubm
 			album: s.album,
 			duration: s.duration,
 			base_revision: s.baseRevision,
-			singers: s.singers
+			singers: s.singers,
+			instrumental: s.instrumental
 		});
 	} catch {
 		return { kind: 'failed', code: 'unavailable', detail: null };
