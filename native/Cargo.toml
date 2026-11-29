@@ -1,0 +1,27 @@
+# Native Rust interface, stage 1. Its own workspace, so it never disturbs the Tauri app's build.
+[workspace]
+
+[package]
+name = "limusic-native"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+innertube = { path = "../crates/innertube" }
+player = { path = "../crates/player" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+rand = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

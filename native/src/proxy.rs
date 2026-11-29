@@ -1,0 +1,438 @@
+//! Loopback proxy for the audio stream. googlevideo throttles the open-ended ranges ffmpeg
+//! sends, so this refetches them as bounded chunks. Taken from `src-tauri/src/audioproxy.rs`
+//! (which has the measurements), without karaoke and without Tauri.
+
+use std::collections::{HashMap, VecDeque};
+use std::convert::Infallible;
+use std::io;
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use http_body_util::{combinators::BoxBody, BodyExt, Empty, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
+use hyper::header;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use tokio::sync::mpsc;
+
+/// Streamed, never buffered: only one upstream chunk lives in RAM at a time, so a two-hour mix
+/// costs the same few MB as a three-minute song.
+type ProxyBody = BoxBody<Bytes, io::Error>;
+
+/// How much of the file to ask upstream for in one range request. Large enough to amortise the
+/// per-request round trip and land in the "served at full speed" regime, small enough that a seek
+/// abandons little work when mpv drops the connection.
+const CHUNK: u64 = 4 * 1024 * 1024;
+
+/// How long one upstream read may make no progress before the chunk is declared dead.
+///
+/// It has to be here: `http::client()` sets no timeout on purpose (they are per call site) and
+/// reqwest's read timeout is client-wide, so nothing else bounds this. Without it a connection that
+/// goes quiet without closing hangs the pump forever, and mpv is left holding a loopback socket
+/// that neither errors nor delivers a byte, with no track-failed event and so no recovery: the
+/// silent stall issue #188 is about, moved inside our own process.
+///
+/// A stall timeout, not a total one. A whole-request deadline would have to be generous enough for
+/// a 4 MiB chunk on a slow connection, which is long enough to be useless as a hang guard; this
+/// fires on no progress, so a slow-but-moving download is never cut off.
+const STALL: Duration = Duration::from_secs(20);
+
+/// `send()` (or one body read) with the stall guard on it.
+async fn no_stall<F: std::future::Future<Output = T>, T>(f: F) -> Result<T, io::Error> {
+    tokio::time::timeout(STALL, f).await.map_err(|_| io::Error::other("upstream stalled"))
+}
+
+/// Keep at most this many stream URLs registered. A registration is the URL plus its headers (a
+/// cookie on an upload), so this is a few KB; the FIFO only has to be deeper than the current and
+/// gapless-next tracks, which are always the two most recent.
+const MAX_REGISTRATIONS: usize = 64;
+
+/// `(port, token)` of the running server. Set once at startup; unset if the bind failed, which
+/// just means [`register`] returns `None` and callers keep the direct URL.
+static ENDPOINT: OnceLock<(u16, String)> = OnceLock::new();
+
+static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+/// What a resolved URL answers: its total length and content type. Learned from the first chunk
+/// response's `Content-Range` and reused for every later connection, so a seek does not pay a
+/// separate round trip just to learn the size.
+#[derive(Clone)]
+struct Meta {
+    total: u64,
+    content_type: Option<String>,
+}
+
+struct Registration {
+    url: String,
+    headers: HashMap<String, String>,
+    meta: Mutex<Option<Meta>>,
+}
+
+struct Registry {
+    map: HashMap<String, Arc<Registration>>,
+    order: VecDeque<String>,
+}
+
+/// Bind the loopback listener and start serving. Binds synchronously so [`register`] is usable the
+/// moment this returns, then hands the socket to tokio.
+pub fn start() {
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(error = %e, "audio proxy: bind failed (streams go direct)");
+            return;
+        }
+    };
+    let port = match listener.local_addr() {
+        Ok(a) => a.port(),
+        Err(e) => {
+            tracing::warn!(error = %e, "audio proxy: local_addr failed");
+            return;
+        }
+    };
+    if let Err(e) = listener.set_nonblocking(true) {
+        tracing::warn!(error = %e, "audio proxy: set_nonblocking failed");
+        return;
+    }
+    let token = format!("{:016x}{:016x}", rand::random::<u64>(), rand::random::<u64>());
+    if ENDPOINT.set((port, token)).is_err() {
+        return; // already started
+    }
+    let _ = REGISTRY.set(Mutex::new(Registry { map: HashMap::new(), order: VecDeque::new() }));
+    tracing::info!(port, "audio proxy listening on loopback");
+
+    tokio::spawn(async move {
+        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(v) => v,
+                Err(e) => {
+                    // EMFILE/ENFILE/ENOBUFS return immediately, so `continue` alone would spin.
+                    tracing::warn!(error = %e, "audio proxy: accept failed");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            tokio::spawn(async move {
+                let svc = service_fn(serve);
+                let _ = http1::Builder::new()
+                    // hyper 1.x panics when it arms a timeout without a timer installed.
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(Duration::from_secs(15))
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+}
+
+/// Register one YouTube stream URL (with the headers it needs) and return the loopback URL mpv
+/// should be handed. `None` means the direct URL must be used: the proxy never came up, the
+/// kill-switch is set, or the URL is not one of YouTube's stream hosts (an RSS-feed podcast's
+/// enclosure is not throttled, and may not honour ranges, #294).
+pub fn register(url: &str, headers: &HashMap<String, String>) -> Option<String> {
+    if !is_youtube_stream(url) || std::env::var_os("LIMUSIC_NO_AUDIO_PROXY").is_some() {
+        return None;
+    }
+    let (port, token) = ENDPOINT.get()?;
+    let id = format!("{:016x}", rand::random::<u64>());
+    let reg = Arc::new(Registration {
+        url: url.to_owned(),
+        headers: headers.clone(),
+        meta: Mutex::new(None),
+    });
+    {
+        let mut r = REGISTRY.get()?.lock().ok()?;
+        while r.order.len() >= MAX_REGISTRATIONS {
+            if let Some(old) = r.order.pop_front() {
+                r.map.remove(&old);
+            }
+        }
+        r.map.insert(id.clone(), reg);
+        r.order.push_back(id.clone());
+    }
+    Some(format!("http://127.0.0.1:{port}/{token}/a/{id}"))
+}
+
+/// `/<token>/<kind>/<id>` to `(kind, id)`, once the token matches this launch's.
+fn route<'a>(path: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
+    let (t, rest) = path.strip_prefix('/')?.split_once('/')?;
+    let (kind, id) = rest.split_once('/')?;
+    (t == token && !id.is_empty()).then_some((kind, id))
+}
+
+/// `/<token>/a/<id>` to the registration id.
+fn id_from<'a>(path: &'a str, token: &str) -> Option<&'a str> {
+    route(path, token).filter(|(kind, _)| *kind == "a").map(|(_, id)| id)
+}
+
+fn empty(status: StatusCode) -> Response<ProxyBody> {
+    let mut r = Response::new(Empty::<Bytes>::new().map_err(|e| match e {}).boxed());
+    *r.status_mut() = status;
+    r
+}
+
+async fn serve(req: Request<Incoming>) -> Result<Response<ProxyBody>, Infallible> {
+    Ok(handle(req).await.unwrap_or_else(empty))
+}
+
+async fn handle(req: Request<Incoming>) -> Result<Response<ProxyBody>, StatusCode> {
+    if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return Err(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    let (_, token) = ENDPOINT.get().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    let id = id_from(req.uri().path(), token).ok_or(StatusCode::NOT_FOUND)?;
+    let reg = {
+        let r = REGISTRY
+            .get()
+            .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
+            .lock()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        r.map.get(id).cloned()
+    }
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let meta = meta_for(&reg).await?;
+
+    let want = parse_range(req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()));
+    let Some((start, end)) = resolve_window(want, meta.total) else {
+        // The only malformed-but-well-formed case: a range that starts past the end of the file.
+        let mut r = empty(StatusCode::RANGE_NOT_SATISFIABLE);
+        if let Ok(v) = format!("bytes */{}", meta.total).parse() {
+            r.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+        return Ok(r);
+    };
+
+    let ranged = !matches!(want, Want::Full);
+    let status = if ranged { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+    let len = end - start + 1;
+
+    let mut builder = Response::builder()
+        .status(status.as_u16())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len);
+    if let Some(ct) = meta.content_type.as_deref() {
+        builder = builder.header(header::CONTENT_TYPE, ct);
+    }
+    if ranged {
+        builder =
+            builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", meta.total));
+    }
+
+    let body = if req.method() == Method::HEAD {
+        Empty::<Bytes>::new().map_err(|e| match e {}).boxed()
+    } else {
+        // Pull upstream in a task and hand the bytes over a bounded channel: the client body then
+        // holds only the receiver (Send + Sync, which `boxed` requires), and when mpv drops the
+        // connection the receiver drops, the send fails, and the task stops fetching.
+        let (tx, rx) = mpsc::channel::<Result<Bytes, io::Error>>(16);
+        let pump = reg.clone();
+        tokio::spawn(async move { pump_chunks(pump, start, end, tx).await });
+        let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item.map(Frame::data), rx))
+        });
+        BodyExt::boxed(StreamBody::new(stream))
+    };
+    builder.body(body).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// The cached [`Meta`], probing upstream once per registration if nothing has learned it yet.
+async fn meta_for(reg: &Registration) -> Result<Meta, StatusCode> {
+    if let Some(m) = reg.meta.lock().ok().and_then(|g| g.clone()) {
+        return Ok(m);
+    }
+    let m = probe(reg).await?;
+    if let Ok(mut g) = reg.meta.lock() {
+        *g = Some(m.clone());
+    }
+    Ok(m)
+}
+
+/// Ask upstream for a single byte (`bytes=0-0`) just to read the total length and content type off
+/// the answer. `meta_for` keeps the result, so only the first connection to a registration pays it.
+async fn probe(reg: &Registration) -> Result<Meta, StatusCode> {
+    let resp = upstream_get(reg, 0, 0).await?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        let total = resp
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(total_from_content_range)
+            .ok_or(StatusCode::BAD_GATEWAY)?;
+        Ok(Meta { total, content_type: content_type(&resp) })
+    } else {
+        // Anything but a 206 is a dead end here, including a 200 from a server that ignored the
+        // range: every byte this proxy serves comes from a bounded range (`pump_chunks` accepts
+        // only 206), so taking the whole-file answer would just move the failure from this handled
+        // spot to an I/O error mid-body. Only googlevideo URLs are ever registered and those
+        // honour ranges, so in practice this is an expired URL (they last ~6h) or a refusal. mpv
+        // errors and the app re-resolves.
+        tracing::debug!(status = %status, "audio proxy: upstream refused");
+        Err(StatusCode::BAD_GATEWAY)
+    }
+}
+
+/// A bounded upstream range request with the registration's headers. Range and content-encoding do
+/// not mix: without the explicit `identity` reqwest offers gzip/br and the server could answer 200
+/// with an encoded whole file, which is exactly the throttled shape this proxy exists to avoid.
+fn upstream_request(reg: &Registration, start: u64, end: u64) -> reqwest::RequestBuilder {
+    let mut req = client()
+        .get(&reg.url)
+        .header(header::RANGE.as_str(), format!("bytes={start}-{end}"))
+        .header(header::ACCEPT_ENCODING.as_str(), "identity");
+    for (k, v) in &reg.headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    req
+}
+
+async fn upstream_get(
+    reg: &Registration,
+    start: u64,
+    end: u64,
+) -> Result<reqwest::Response, StatusCode> {
+    let sent = no_stall(upstream_request(reg, start, end).send()).await.map_err(|e| {
+        tracing::debug!(error = %e, "audio proxy: upstream stalled");
+        StatusCode::GATEWAY_TIMEOUT
+    })?;
+    sent.map_err(|e| {
+        tracing::debug!(error = %e, "audio proxy: upstream failed");
+        StatusCode::BAD_GATEWAY
+    })
+}
+
+fn content_type(resp: &reqwest::Response) -> Option<String> {
+    resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned)
+}
+
+fn total_from_content_range(value: &str) -> Option<u64> {
+    // `bytes 0-0/122414474`, or `bytes 0-0/*` when the length is unknown.
+    value.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// The last byte to ask for in a chunk that starts at `pos`, clamped to the window's last byte.
+fn chunk_end(pos: u64, end: u64) -> u64 {
+    (pos + CHUNK - 1).min(end)
+}
+
+/// Walk `pos` to `end` inclusive in bounded upstream ranges, forwarding each response's bytes into
+/// the channel. Ends when the window is done or the receiver is gone (a seek dropped the
+/// connection), which is also what cancels the in-flight upstream request.
+async fn pump_chunks(
+    reg: Arc<Registration>,
+    start: u64,
+    end: u64,
+    tx: mpsc::Sender<Result<Bytes, io::Error>>,
+) {
+    let mut pos = start;
+    while pos <= end {
+        let last = chunk_end(pos, end);
+        let resp = match no_stall(upstream_request(&reg, pos, last).send()).await {
+            Ok(Ok(r)) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
+            Ok(Ok(r)) => {
+                let _ = tx
+                    .send(Err(io::Error::other(format!(
+                        "audio proxy: upstream status {}",
+                        r.status()
+                    ))))
+                    .await;
+                return;
+            }
+            Ok(Err(e)) => {
+                let _ = tx.send(Err(io::Error::other(e))).await;
+                return;
+            }
+            Err(e) => {
+                let _ = tx.send(Err(e)).await;
+                return;
+            }
+        };
+        pos = last + 1;
+        let mut body = resp.bytes_stream();
+        loop {
+            let item = match no_stall(body.next()).await {
+                Ok(Some(item)) => item.map_err(io::Error::other),
+                Ok(None) => break,
+                Err(e) => Err(e),
+            };
+            let failed = item.is_err();
+            if tx.send(item).await.is_err() {
+                return; // client gone, stop pulling and drop the connection upstream
+            }
+            if failed {
+                return;
+            }
+        }
+    }
+}
+
+/// What the client asked for, once parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    /// No `Range` header, or one this proxy does not understand: the whole file.
+    Full,
+    /// `bytes=X-`
+    From(u64),
+    /// `bytes=X-Y`
+    Bounded(u64, u64),
+    /// `bytes=-N` (the last N bytes)
+    Suffix(u64),
+}
+
+fn parse_range(value: Option<&str>) -> Want {
+    let Some(v) = value else { return Want::Full };
+    let Some(spec) = v.strip_prefix("bytes=") else { return Want::Full };
+    // A multi-range request is legal but nothing here (or in ffmpeg) sends one; take the first.
+    let spec = spec.split(',').next().unwrap_or(spec).trim();
+    let Some((a, b)) = spec.split_once('-') else { return Want::Full };
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() {
+        return match b.parse() {
+            Ok(n) => Want::Suffix(n),
+            Err(_) => Want::Full,
+        };
+    }
+    let Ok(start) = a.parse() else { return Want::Full };
+    if b.is_empty() {
+        Want::From(start)
+    } else {
+        match b.parse::<u64>() {
+            Ok(end) if end >= start => Want::Bounded(start, end),
+            _ => Want::Full,
+        }
+    }
+}
+
+/// The inclusive window to serve for `want`, or `None` when the request cannot be satisfied.
+fn resolve_window(want: Want, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    match want {
+        Want::Full => Some((0, total - 1)),
+        Want::From(s) => (s < total).then_some((s, total - 1)),
+        Want::Bounded(s, e) => (s < total).then(|| (s, e.min(total - 1))),
+        Want::Suffix(n) => (n > 0).then(|| (total.saturating_sub(n), total - 1)),
+    }
+}
+
+fn client() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(reqwest::Client::new)
+}
+
+/// True for a URL served by YouTube's own stream CDN.
+fn is_youtube_stream(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| h.ends_with(".googlevideo.com") || h.ends_with(".c.youtube.com"))
+        })
+        .unwrap_or(false)
+}
