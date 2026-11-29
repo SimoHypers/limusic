@@ -353,6 +353,8 @@ export interface AlbumPage {
 	inLibrary: boolean;
 	/** Card shelves under the tracks: other versions, more from the artist, related releases. */
 	sections?: ArtistCarousel[];
+	/** The album asked for is gone from YouTube and this is its re-release, under this id (#797). */
+	movedTo?: string;
 }
 
 export interface ArtistPage {

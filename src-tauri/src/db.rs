@@ -1053,6 +1053,38 @@ impl Db {
         }
     }
 
+    /// Every song heard off the album `album_id`, as the `SongItem` JSON it was last played as. All
+    /// that is left of an album YouTube took down is what we kept of it (#797).
+    pub fn album_listens(&self, album_id: &str) -> Vec<String> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT song_json FROM listen_songs WHERE json_extract(song_json, '$.album_id') = ?1",
+            [album_id],
+            |r| r.get(0),
+        )
+    }
+
+    /// Move every play of one song onto another, as `(from, to, to_json)` (#797): a re-released
+    /// album has new videoIds, and the old ones still play. `to_json` is only kept when `to` has
+    /// never been played here, because a play of it holds newer metadata than that. One
+    /// transaction, so the history is never left half moved.
+    pub fn move_listens(&self, moves: &[(String, String, String)]) {
+        let mut conn = self.0.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return };
+        let moved = moves.iter().try_for_each(|(from, to, json)| {
+            tx.execute("UPDATE listens SET video_id = ?2 WHERE video_id = ?1", [from, to])?;
+            tx.execute(
+                "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
+                [to, json],
+            )?;
+            tx.execute("DELETE FROM listen_songs WHERE video_id = ?1", [from]).map(drop)
+        });
+        // A failure drops `tx`, which rolls the whole move back.
+        if moved.is_ok() {
+            let _ = tx.commit();
+        }
+    }
+
     /// Per song played in `[since, now)`: what [`Listening::songs`] holds, without the rest of the
     /// stats page. Home's Familiar Artists (#497).
     pub fn listened_songs(&self, since: i64, now: i64) -> Vec<(String, i64, i64, i64)> {
@@ -1661,6 +1693,40 @@ mod tests {
         let mut last = d.last_played(900);
         last.sort();
         assert_eq!(last, vec![("a".into(), 1_100), ("b".into(), 1_060), ("c".into(), 2_000)]);
+    }
+
+    /// #797: a re-released album's plays move to the new ids, whole, and nothing else moves.
+    #[test]
+    fn listens_move_to_a_re_released_album() {
+        let d = db();
+        let song = |id: &str, album: &str| format!(r#"{{"video_id":"{id}","album_id":"{album}"}}"#);
+        d.record_listen("old1", &song("old1", "MPREb_old"), 100, 30);
+        d.record_listen("old1", &song("old1", "MPREb_old"), 200, 40);
+        d.record_listen("old2", &song("old2", "MPREb_old"), 300, 50);
+        d.record_listen("new2", &song("new2", "MPREb_new"), 400, 60);
+        d.record_listen("other", &song("other", "MPREb_x"), 500, 70);
+
+        let mut heard = d.album_listens("MPREb_old");
+        heard.sort();
+        assert_eq!(heard, vec![song("old1", "MPREb_old"), song("old2", "MPREb_old")]);
+
+        d.move_listens(&[
+            ("old1".into(), "new1".into(), song("new1", "MPREb_new")),
+            ("old2".into(), "new2".into(), song("new2-fresh", "MPREb_new")),
+        ]);
+        let mut counts = d.play_counts(0);
+        counts.sort();
+        assert_eq!(counts, vec![("new1".into(), 2), ("new2".into(), 2), ("other".into(), 1)]);
+        assert!(d.album_listens("MPREb_old").is_empty(), "the old songs are gone");
+        let mut heard = d.album_listens("MPREb_new");
+        heard.sort();
+        assert_eq!(
+            heard,
+            vec![song("new1", "MPREb_new"), song("new2", "MPREb_new")],
+            "new1 takes the given song; new2 keeps the one it was last played as"
+        );
+        let secs: i64 = d.listened_songs(0, 1_000).iter().map(|s| s.2).sum();
+        assert_eq!(secs, 250, "time heard moves with the plays");
     }
 
     #[test]

@@ -98,6 +98,13 @@
         try {
             const fresh = await api.getAlbum(aid);
             if (aid !== id) return; // superseded by navigation — drop the stale response
+            // YouTube took this album down and re-released it (#797): open the new one at its own
+            // address, so saving, sharing and Recently played all get the id that still works.
+            if (fresh.movedTo) {
+                putCached(`album:${fresh.movedTo}`, fresh);
+                await goto(`/album/${encodeURIComponent(fresh.movedTo)}`, { replaceState: true });
+                return;
+            }
             album = fresh;
             putCached(key, fresh);
         } catch (e) {
