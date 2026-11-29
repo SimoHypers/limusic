@@ -1474,6 +1474,8 @@ export interface LimusicSubmission {
 	base_revision: number | null;
 	/** `{}` for no names. Absent (a draft from before names) keeps the live lyric's. */
 	singers?: Singers;
+	/** Marks the song as having no lyrics; `lines` is empty then. */
+	instrumental?: boolean;
 }
 export type LimusicSubmitted =
 	| { kind: 'published'; revision: number }
@@ -1522,6 +1524,8 @@ export interface LimusicRevision {
 	created_at: number;
 	/** The submitted lines, ready for `LyricsView`'s `preview`. */
 	lyrics: Lyrics | null;
+	/** It marks the song as having no lyrics (`lyrics` is null then). */
+	instrumental: boolean;
 	/** The author's revisions that went live, and those a reviewer rejected. Absent for mirrored ones. */
 	author_record: { approved: number; rejected: number } | null;
 }

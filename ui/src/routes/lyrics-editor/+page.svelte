@@ -746,6 +746,8 @@
 
 	// --- Sending ---------------------------------------------------------------------------------
 	let sendOpen = $state(false);
+	/** The send dialog marks the song as instrumental instead of sending the draft. */
+	let marking = $state(false);
 	let submitting = $state(false);
 	/** What the service said to the last try, shown in the send dialog until the next one. */
 	let result = $state.raw<Message | null>(null);
@@ -754,20 +756,29 @@
 		if (fixing) return approveFix();
 		if (!track || !ready(miss)) return;
 		commitField();
+		marking = false;
 		result = null;
 		sendOpen = true;
 		// Who it goes out as, and whether it is reviewed first: fresh, it is on the dialog.
 		refreshAccount();
 	}
 
+	function openMark() {
+		if (!track) return;
+		marking = true;
+		result = null;
+		sendOpen = true;
+		refreshAccount();
+	}
+
 	async function submit() {
-		if (!track || !ready(miss) || submitting) return;
+		if (!track || !(marking || ready(miss)) || submitting) return;
 		commitField();
 		flush();
 		submitting = true;
 		result = null;
 		try {
-			const built = buildLines(lines);
+			const built = marking ? [] : buildLines(lines);
 			const outcome = await submitLyrics({
 				videoId: track.videoId,
 				lines: built,
@@ -776,9 +787,11 @@
 				album: track.album,
 				duration: track.duration,
 				baseRevision,
-				singers: names ? buildSingers(names, built) : undefined
+				// `{}` lets a published mark land in the cache at once (`limusic::submit`).
+				singers: marking ? {} : names ? buildSingers(names, built) : undefined,
+				instrumental: marking
 			});
-			const m = submitMessage(outcome);
+			const m = submitMessage(outcome, marking);
 			if (m.sent) {
 				// It is on the service now: the draft has done its job.
 				clearTimeout(saveTimer);
@@ -1365,6 +1378,18 @@
 						<div class="mt-auto"><Button variant="outline" onclick={() => fileInput?.click()}>{t('lyrics_editor.start_file_go')}</Button></div>
 					</div>
 				</div>
+				{#if !fixing}
+					<div class="mt-3 flex flex-wrap items-center gap-3.5 rounded-xl border bg-card p-4">
+						<span class="flex size-[42px] shrink-0 items-center justify-center rounded-[11px] bg-muted">
+							<HugeiconsIcon icon={MusicNote01Icon} class="size-5" />
+						</span>
+						<div class="min-w-48 flex-1">
+							<p class="text-[15px] font-semibold">{t('lyrics_editor.start_mark')}</p>
+							<p class="mt-0.5 text-[13px] text-muted-foreground">{t('lyrics_editor.start_mark_hint')}</p>
+						</div>
+						<Button variant="outline" onclick={openMark}>{t('lyrics_editor.start_mark_go')}</Button>
+					</div>
+				{/if}
 			</div>
 		</div>
 	{:else if mode === 'preview'}
@@ -1902,21 +1927,28 @@
 						<img src={thumb(cover, 120)} alt="" class="size-12 shrink-0 rounded-lg object-cover" draggable="false" />
 					{/if}
 					<div class="min-w-0">
-						<Dialog.Title class="font-heading text-lg leading-tight font-bold">{t('lyrics_editor.send_title')}</Dialog.Title>
+						<Dialog.Title class="font-heading text-lg leading-tight font-bold">
+							{marking ? t('lyrics_editor.send_mark_title') : t('lyrics_editor.send_title')}
+						</Dialog.Title>
 						<p class="truncate text-sm text-muted-foreground">{track.title}</p>
 					</div>
 				</div>
 			</Dialog.Header>
 			<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13.5px]">
-				<dt class="text-muted-foreground">{t('lyrics_editor.send_lines')}</dt>
-				<dd>{t('lyrics_editor.send_lines_value', { count: sung.length })}</dd>
+				{#if marking}
+					<dt class="text-muted-foreground">{t('lyrics_editor.send_mark_lyrics')}</dt>
+					<dd>{t('lyrics_editor.send_mark_lyrics_value')}</dd>
+				{:else}
+					<dt class="text-muted-foreground">{t('lyrics_editor.send_lines')}</dt>
+					<dd>{t('lyrics_editor.send_lines_value', { count: sung.length })}</dd>
+				{/if}
 				<dt class="text-muted-foreground">{t('lyrics_editor.send_as')}</dt>
 				<dd>{limusic.signedIn && !limusic.anonymous && limusic.handle ? limusic.handle : t('lyrics_editor.send_as_anonymous')}</dd>
 				<dt class="text-muted-foreground">{t('lyrics_editor.send_then')}</dt>
 				<dd>
 					{limusic.signedIn && !limusic.anonymous && limusic.account?.trusted
-						? t('lyrics_editor.send_then_live')
-						: t('lyrics_editor.send_then_review')}
+						? t(marking ? 'lyrics_editor.send_mark_then_live' : 'lyrics_editor.send_then_live')
+						: t(marking ? 'lyrics_editor.send_mark_then_review' : 'lyrics_editor.send_then_review')}
 				</dd>
 			</dl>
 			<Dialog.Footer>
@@ -1924,10 +1956,12 @@
 				<Button disabled={submitting} onclick={submit}>
 					{#if submitting}
 						<LimusicLoader class="size-4 text-current" />
+					{:else if marking}
+						<HugeiconsIcon icon={MusicNote01Icon} class="size-4" />
 					{:else}
 						<HugeiconsIcon icon={SentIcon} class="size-4" />
 					{/if}
-					{submitting ? t('lyrics_editor.sending') : t('lyrics_editor.submit')}
+					{submitting ? t('lyrics_editor.sending') : marking ? t('lyrics_editor.start_mark_go') : t('lyrics_editor.submit')}
 				</Button>
 			</Dialog.Footer>
 		{/if}

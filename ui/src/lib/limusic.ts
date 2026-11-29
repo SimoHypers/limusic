@@ -20,10 +20,12 @@ export interface Message {
 }
 
 /** Every answer the service documents for a submission, in words. */
-export function submitMessage(o: LimusicSubmitted): Message {
+/** `mark`: the submission marked the song as instrumental rather than sending lyrics. */
+export function submitMessage(o: LimusicSubmitted, mark = false): Message {
 	const E = 'lyrics_editor';
-	if (o.kind === 'published') return { title: `${E}.sent_published_title`, key: `${E}.sent_published`, kind: 'success', sent: true };
-	if (o.kind === 'pending') return { title: `${E}.sent_pending_title`, key: `${E}.sent_pending`, kind: 'success', sent: true };
+	const M = mark ? '_mark' : '';
+	if (o.kind === 'published') return { title: `${E}.sent_published${M}_title`, key: `${E}.sent_published${M}`, kind: 'success', sent: true };
+	if (o.kind === 'pending') return { title: `${E}.sent_pending_title`, key: `${E}.sent_pending${M}`, kind: 'success', sent: true };
 	switch (o.code) {
 		case 'unauthorized':
 			return { title: `${E}.err_signed_out_title`, key: `${E}.err_signed_out`, kind: 'info' };
@@ -38,7 +40,7 @@ export function submitMessage(o: LimusicSubmitted): Message {
 		case 'unchanged':
 			return o.detail
 				? { title: `${E}.err_unchanged_title`, key: `${E}.err_copied`, params: { source: o.detail }, kind: 'info' }
-				: { title: `${E}.err_unchanged_title`, key: `${E}.err_unchanged`, kind: 'info' };
+				: { title: `${E}.err_unchanged_title`, key: `${E}.err_unchanged${M}`, kind: 'info' };
 		case 'rate_limited':
 			return { title: `${E}.err_rate_limited_title`, key: `${E}.err_rate_limited`, kind: 'error' };
 		default:
