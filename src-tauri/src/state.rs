@@ -1608,6 +1608,7 @@ impl AppState {
                         // "Save to library" toggle: a search row comes from an anonymous request
                         // and has no account to carry one for (#680).
                         adopt_twin(have, &item);
+                        adopt_year(have, &item);
                         have.album = have.album.take().or(item.album);
                         have.library = have.library.take().or(item.library);
                     }
@@ -3570,6 +3571,7 @@ impl AppState {
                     let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                     for item in rows.filter(|i| i.video_id == video_id) {
                         learned |= adopt_twin(item, seed);
+                        learned |= adopt_year(item, seed);
                     }
                     learned
                 };
@@ -3656,14 +3658,32 @@ impl AppState {
                     q.paired.1.extend(item.counterpart.clone());
                 }
                 let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
-                adopt_playlist_twins(rows, &next.items)
+                let twins = adopt_playlist_twins(rows, &next.items);
+                // Playlist rows carry no year; this reply's rows do, for the window it covers (#664).
+                // A row holding the video twin takes its song's year; its own id still wins.
+                let mut by_id: std::collections::HashMap<&str, &SongItem> =
+                    next.items.iter().map(|i| (i.video_id.as_str(), i)).collect();
+                for i in &next.items {
+                    if let Some(twin) = &i.counterpart {
+                        by_id.entry(twin.as_str()).or_insert(i);
+                    }
+                }
+                let mut years = false;
+                for row in q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten()) {
+                    if let Some(from) = by_id.get(row.video_id.as_str()) {
+                        years |= adopt_year(row, from);
+                    }
+                }
+                (twins, years)
             };
-            if !learned {
+            let (learned, years) = learned;
+            if !learned && !years {
                 return;
             }
             // Rows still to come take the version "Play the video first" picks, as album rows do.
             // Only with music videos on: off, a video the user put in a playlist stays what it was.
-            let moved = me.db.get_setting("music_videos").as_deref() == Some("true")
+            let moved = learned
+                && me.db.get_setting("music_videos").as_deref() == Some("true")
                 && me.apply_version_preference().await;
             if !moved {
                 me.emit_queue().await;
@@ -6249,6 +6269,7 @@ fn track_to_song(t: &Track) -> SongItem {
         artist_runs: Vec::new(),
         album: None,
         album_id: None,
+        year: None,
         duration: if t.duration_ms > 0 { Some(format_duration(t.duration_ms)) } else { None },
         play_count: None,
         thumbnail: t.thumbnail.clone(),
@@ -6845,6 +6866,16 @@ fn adopt_playlist_twins<'a>(
         changed |= adopt_twin(row, twin);
     }
     changed
+}
+
+/// Take `from`'s release year when `into` has none: search, Home and playlist rows carry no year,
+/// a `/next` row for the same track does (#664). True when it changed.
+fn adopt_year(into: &mut SongItem, from: &SongItem) -> bool {
+    if into.year.is_some() || from.year.is_none() {
+        return false;
+    }
+    into.year = from.year.clone();
+    true
 }
 
 /// Take `from`'s twin, with its art and segments, when `into` has none, or fill in what `into`

@@ -703,6 +703,8 @@
 			"cover_lyric_hint": "Shows the line being sung between the artwork and the song's title, for songs with synced lyrics. Clicking it opens the lyrics. New layout only.",
 			"cover_lyric_romanized": "Romanized lyric under the artwork",
 			"cover_lyric_romanized_hint": "The lyric line under the artwork shows the romanization instead of the original script, for songs that have one. The lyrics tab keeps its own Romanized switch. New layout only.",
+			"player_album": "Album and year under the title",
+			"player_album_hint": "Shows the song's album and release year after the artists. Clicking the album opens it. New layout only.",
 			"artwork_background": "Artwork background",
 			"artwork_background_hint": "Tint the player view with the playing track's cover, blurred. Off leaves it plain.",
 			"enhanced_lyrics": "Enhanced Lyrics",
