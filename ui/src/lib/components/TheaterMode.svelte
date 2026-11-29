@@ -73,7 +73,7 @@
 	} from '$lib/video.svelte';
 	import { artRoom } from '$lib/artroom.svelte';
 	import { appearance, setAppearance } from '$lib/theme.svelte';
-	import { seekFill } from '$lib/seekfill.svelte';
+	import { seekFill, seekKeys } from '$lib/seekfill.svelte';
 	import { isMissingThumb, thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
 	import LiveBadge from './LiveBadge.svelte';
@@ -841,6 +841,7 @@
 						min="0"
 						max={shownDuration || 0}
 						step="any"
+						{@attach seekKeys}
 						value={shownPosition}
 						oninput={(e) => (seekDrag = Number(e.currentTarget.value) * playback.speed)}
 						onchange={(e) => {

@@ -42,7 +42,7 @@
 	} from '$lib/player.svelte';
 	import { thumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
-	import { seekFill } from '$lib/seekfill.svelte';
+	import { seekFill, seekKeys } from '$lib/seekfill.svelte';
 	import ArtistLine from './ArtistLine.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import Marquee from './Marquee.svelte';
@@ -432,6 +432,7 @@
 						min="0"
 						max={shownDuration || 0}
 						step="any"
+						{@attach seekKeys}
 						value={shownPosition}
 						oninput={onSeekInput}
 						onchange={onSeekCommit}

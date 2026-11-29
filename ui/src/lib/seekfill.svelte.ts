@@ -161,3 +161,26 @@ export function seekFill(get: () => SeekFillParams): Attachment<HTMLElement> {
 		};
 	};
 }
+
+/** Arrow keys on the seek input step one shown second, as they did before `step="any"`. With
+ *  `step="any"` the browser steps a hundredth of the range instead (36 s on an hour-long track), so
+ *  this takes the arrows and fires the same `input` and `change` a native step would, leaving the
+ *  bar's own handlers to commit the seek. Page Up/Down, Home and End stay native.
+ *
+ *     <input type="range" step="any" {@attach seekKeys} ...>
+ */
+export const seekKeys: Attachment<HTMLInputElement> = (input) => {
+	const onKey = (e: KeyboardEvent) => {
+		const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+		if (by === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+		e.preventDefault();
+		const max = Number(input.max) || 0;
+		const next = Math.min(max, Math.max(Number(input.min) || 0, input.valueAsNumber + by));
+		if (next === input.valueAsNumber) return;
+		input.value = String(next);
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	};
+	input.addEventListener('keydown', onKey);
+	return () => input.removeEventListener('keydown', onKey);
+};
