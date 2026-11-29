@@ -544,14 +544,15 @@ impl Player {
         // really let go: `path` goes unavailable only after the teardown, which flushes the audio
         // output. (`idle-active` can't say this, it flips the moment `stop` is issued.) Playing
         // track changes are left alone, the old track is audible there anyway.
-        // ponytail: bounded poll, a few ms in practice; wait on the deck's EndFile event if 50 ms
-        // ever turns out too short.
+        // ponytail: a bounded poll, a few ms in practice. The bound is generous on purpose: 50 ms
+        // ran out on a loaded CI runner, which is the blip back on a slow machine. Wait on the
+        // deck's EndFile event if even this turns out too short.
         if self.mpv().get_property::<bool>("pause").unwrap_or(false) {
             self.mpv().command("stop", &[])?;
-            for _ in 0..50 {
-                if self.mpv().get_property::<String>("path").is_err() {
-                    break;
-                }
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while self.mpv().get_property::<String>("path").is_ok()
+                && std::time::Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -1494,9 +1495,9 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
     let (ramp, fade_out, fade_in) = (decks.clone(), out.clone(), incoming.clone());
     let spawned = std::thread::Builder::new().name("mpv-crossfade".into()).spawn(move || {
         let (decks, out, incoming) = (ramp, fade_out, fade_in);
-        let steps = ((fade / FADE_STEP.as_secs_f64()).round() as i64).max(1);
+        let started = std::time::Instant::now();
         let mut cancelled = false;
-        for step in 1..=steps {
+        loop {
             std::thread::sleep(FADE_STEP);
             // A pause, a seek or a skip landed. Stop writing volumes: by now one of these decks
             // is holding a track nobody asked for.
@@ -1504,10 +1505,18 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
                 cancelled = true;
                 break;
             }
-            let turn = step as f64 / steps as f64 * std::f64::consts::FRAC_PI_2;
+            // How far along the fade should be by now, read off the clock rather than counted in
+            // steps. A volume write can stall behind the deck's audio thread (400 ms measured,
+            // with rubberband and reverb on), and each stall pushed a counted ramp further past
+            // the outgoing track's own end: it fell silent while the incoming one was still low.
+            let done = ramp_progress(started.elapsed(), fade);
+            let turn = done * std::f64::consts::FRAC_PI_2;
             let vol = decks.volume.load(Ordering::Relaxed);
             let _ = out.set_property("volume", fade_volume(vol, turn.cos()));
             let _ = incoming.set_property("volume", fade_volume(vol, turn.sin()));
+            if done >= 1.0 {
+                break;
+            }
         }
         // A lookahead that arrived mid-fade was held back rather than loaded over the track that
         // was still fading out. Now there is a free deck for it.
@@ -1558,6 +1567,16 @@ fn finish_fade(
     let mut pending = decks.pending.lock().unwrap();
     decks.fading.store(false, Ordering::Release);
     pending.take()
+}
+
+/// How far through a `fade` of that many seconds the ramp is once `elapsed` has gone by, from 0 to
+/// 1. A fade with no time left (`fade_due` allows 0) is over at the first step.
+fn ramp_progress(elapsed: Duration, fade: f64) -> f64 {
+    if fade > 0.0 {
+        (elapsed.as_secs_f64() / fade).min(1.0)
+    } else {
+        1.0
+    }
 }
 
 /// mpv `volume` for one side of a crossfade: the user's own level scaled by the amplitude factor
@@ -2011,10 +2030,21 @@ mod tests {
             if let Some(position) = seek {
                 assert!((start - position - speed).abs() < 0.3, "seek landed at {start}");
             }
+            // The slope through a hundred reads, not the two at either end: one read can be off by
+            // a whole output chunk, and on a loaded CI runner two of them put a correct 1.2x at
+            // 1.25.
             let wall = Instant::now();
-            std::thread::sleep(Duration::from_secs(2));
-            let end = p.mpv().get_property::<f64>("time-pos").unwrap();
-            let rate = (end - start) / wall.elapsed().as_secs_f64();
+            let reads: Vec<(f64, f64)> = (0..100)
+                .map(|_| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    let pos = p.mpv().get_property::<f64>("time-pos").unwrap();
+                    (wall.elapsed().as_secs_f64(), pos)
+                })
+                .collect();
+            let n = reads.len() as f64;
+            let (mt, mp) = reads.iter().fold((0.0, 0.0), |(t, q), (a, b)| (t + a / n, q + b / n));
+            let rate = reads.iter().map(|(t, q)| (t - mt) * (q - mp)).sum::<f64>()
+                / reads.iter().map(|(t, _)| (t - mt) * (t - mt)).sum::<f64>();
             eprintln!("tempo {speed}, pitch {pitch}, room {room:?}: clock rate {rate:.4}");
             assert!((rate - speed).abs() < 0.05, "wrong playback rate {rate}, expected {speed}");
             assert_eq!(p.mpv().get_property::<f64>("speed").unwrap(), speed);
@@ -2339,7 +2369,7 @@ mod tests {
     /// while it runs. Both are pure, and both have a failure mode you can hear.
     #[test]
     fn crossfade_timing_and_equal_power() {
-        use super::{fade_due, fade_volume};
+        use super::{fade_due, fade_volume, ramp_progress};
 
         // A 5 s fade on a 3 minute track starts with 5 s to go, not before.
         assert_eq!(fade_due(5.0, 174.9, 180.0), None);
@@ -2365,6 +2395,14 @@ mod tests {
         assert_eq!(fade_due(5.0, 10.0, 0.0), None);
         assert_eq!(fade_due(5.0, f64::NAN, 180.0), None);
         assert_eq!(fade_due(5.0, 10.0, f64::INFINITY), None);
+
+        // The ramp goes by the clock: a step that comes late lands where the fade should be by
+        // then, and the fade is over when its time is, however many steps it took to get there.
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(ramp_progress(ms(750), 1.5), 0.5);
+        assert_eq!(ramp_progress(ms(1500), 1.5), 1.0);
+        assert_eq!(ramp_progress(ms(1950), 1.5), 1.0, "a stall must not overshoot");
+        assert_eq!(ramp_progress(ms(50), 0.0), 1.0, "nothing left to fade is a cut");
 
         // Equal power: the two sides sum to the same power all the way through, so the middle of
         // an overlap is as loud as either end. (A linear-in-dB fade dips ~21 dB there.)
