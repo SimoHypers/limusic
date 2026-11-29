@@ -155,9 +155,28 @@
 	// --- The song -----------------------------------------------------------------------------
 	// The one playing when the page opened, for as long as the page lives. A local file has no
 	// video id the service knows, and a broadcast has no timeline.
-	const opened = playback.now;
-	const track: api.LyricsTrack | null =
-		opened && !isLocalId(opened.videoId) && !opened.live
+	const draftTarget = limusic.openingDraft ? $state.snapshot(limusic.openingDraft) : null;
+	if (draftTarget) limusic.openingDraft = null;
+	const opened = draftTarget
+		? {
+				videoId: draftTarget.videoId,
+				title: draftTarget.title,
+				artists: draftTarget.artists,
+				artistRuns: undefined,
+				album: undefined,
+				duration: undefined,
+				thumbnail: draftTarget.thumbnail,
+				live: false
+			}
+		: playback.now;
+	const track: api.LyricsTrack | null = draftTarget
+		? {
+				videoId: draftTarget.videoId,
+				title: draftTarget.title,
+				artists: draftTarget.artists,
+				duration: draftTarget.duration
+			}
+		: opened && !isLocalId(opened.videoId) && !opened.live
 			? {
 					videoId: opened.videoId,
 					title: opened.title,
@@ -203,23 +222,56 @@
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The lyric is on the service: the draft is gone and nothing writes it back. */
 	let sent = false;
+	/** Deleted outside the editor (Settings -> Lyric drafts): avoid recreating it on hide/unmount
+	 *  unless the user actively edits lines again. */
+	let deletedExternally = false;
+	let lastDeletedEpoch = limusic.deletedDraft.epoch;
+	let trackDeletedEpoch = 0;
 	/** The draft on screen came from an earlier visit: said once, above the stage. */
 	let restored = $state(false);
 	/** Every line just got its words: the stage says so, once, until a line is picked again. */
 	let celebrate = $state(false);
+
+	$effect(() => {
+		const { videoId, epoch } = limusic.deletedDraft;
+		if (epoch === lastDeletedEpoch) return;
+		lastDeletedEpoch = epoch;
+		if (!track || videoId !== track.videoId) return;
+		trackDeletedEpoch += 1;
+		untrack(() => {
+			clearTimeout(saveTimer);
+			saveTimer = undefined;
+			deletedExternally = true;
+			restored = false;
+			resetTake();
+		});
+	});
 
 	function flush() {
 		clearTimeout(saveTimer);
 		saveTimer = undefined;
 		// ponytail: a fix lives on this page only, so it never overwrites the reviewer's own draft
 		// of the song. Leaving the page drops it; the submission is still in the queue.
-		if (!track || !lines.length || sent || fixing) return;
-		const json = packDraft({ v: 1, videoId: track.videoId, lines, nextId, baseRevision, improving, singers: names ?? undefined });
+		if (!track || !lines.length || sent || fixing || deletedExternally) return;
+		const json = packDraft({
+			v: 1,
+			videoId: track.videoId,
+			lines,
+			nextId,
+			baseRevision,
+			improving,
+			singers: names ?? undefined,
+			title: track.title || undefined,
+			artists: track.artists || undefined,
+			thumbnail: opened?.thumbnail ?? undefined,
+			savedAt: Date.now()
+		});
 		saveFailed = !store(draftKey(track.videoId), json);
 	}
 
 	/** Every change to the draft lands here: on screen at once, on disk within half a second. */
 	function setLines(next: EdLine[]) {
+		deletedExternally = false;
 		lines = next;
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(flush, 400);
@@ -567,12 +619,14 @@
 		const wall = eventWallMs(Date.now(), performance.now(), e.timeStamp);
 		if (!active || !line || playback.paused) return;
 		const id = line.id;
+		const delEpoch = trackDeletedEpoch;
 		// An instrumental break has nothing but a start: a tap sets it, and another moves it.
 		if (owesTime || line.gap) {
 			const at = cur;
 			// Through an untimed lyric the cursor walks on with the song.
 			if (owesTime && lines[at + 1] && needsLineTime(lines[at + 1])) cur = at + 1;
 			const ms = await clockAt(wall);
+			if (delEpoch !== trackDeletedEpoch) return;
 			if (ms === null) cur = at;
 			else updateLine(id, (l) => setLineTime(l, ms));
 			return;
@@ -585,7 +639,7 @@
 		const gen = takeGen;
 		const slot = tapCount++;
 		const ms = await clockAt(wall);
-		if (gen !== takeGen) return;
+		if (gen !== takeGen || delEpoch !== trackDeletedEpoch) return;
 		if (ms === null) return resetTake();
 		taps[slot] = ms;
 		marks = slot >= n - 1 ? [] : taps.filter((x): x is number => x !== undefined);
@@ -704,6 +758,7 @@
 
 	/** A singer's name, typed. Saved with the draft like any other change. */
 	function setName(agent: string, name: string) {
+		deletedExternally = false;
 		names = { ...(names ?? {}), [agent]: name };
 		saveSoon();
 	}
