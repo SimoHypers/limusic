@@ -79,6 +79,13 @@ pub enum Error {
         "YouTube Music only allows custom playlist art on accounts with a verified phone number."
     )]
     CoverRefused,
+    /// YouTube would not open a playlist to collaborators. See
+    /// [`InnerTube::playlist_enable_collaboration`].
+    #[error("YouTube Music wouldn't turn collaboration on for this playlist.")]
+    CollaborationRefused,
+    /// A collaboration invite YouTube no longer takes: turned off, expired, or never valid.
+    #[error("This invite link doesn't work anymore.")]
+    InviteInvalid,
     #[error("{0}")]
     Other(String),
 }

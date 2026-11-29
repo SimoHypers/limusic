@@ -90,7 +90,6 @@
 		toast,
 		toggleSaved,
 		bumpLibraryTrackCount,
-		setLibraryTrackCount,
 		noteSavedIn,
 		noteUnsavedFrom,
 		setRating,
@@ -98,7 +97,6 @@
 		forgetPlaylist,
 		lastPlaylistAdd,
 		lastPlaylistRemove,
-		lastPlaylistCollab,
 		refreshLocalPlaylists
 	} from '$lib/player.svelte';
 
@@ -296,8 +294,9 @@
 		if (appearance.blurPlaylistHeader) return thumb(own ?? bgImage, 96);
 		return thumb(own, 1200) ?? bgImage;
 	});
-	// Only offer rename/delete on playlists the signed-in user actually owns (backend `owned` flag,
-	// or collaborative playlists owned by the user where YouTube omits the editable header).
+	// Only offer rename/delete on playlists the signed-in user actually owns (backend `owned` flag).
+	// A collaborative one reads `owned: false` (YouTube drops the editable header there), so the
+	// owner's name on it decides instead.
 	// Liked Music reports owned but can't be renamed/deleted, so exclude it explicitly.
 	const editable = $derived(
 		((pl?.owned ?? false) ||
@@ -608,10 +607,6 @@
 			if (!saved) sort = fresh.sortMenu?.selected ?? 'default';
 			bgImage = pickCover(fresh.items);
 			putCached(key, next);
-			if (!isLocalList && !isOnRepeat && !isLiked) {
-				const realCount = !next.continuation ? next.items.length : subtitleCount(next.subtitle);
-				if (realCount !== undefined) setLibraryTrackCount(pid, realCount);
-			}
 		} catch (e) {
 			if (pid !== id) return;
 			if (!hit) error = String(e);
@@ -654,19 +649,6 @@
 		if (!pl || lastPlaylistRemove.playlistId !== id) return;
 		const gone = lastPlaylistRemove.setVideoId;
 		pl = { ...pl, items: pl.items.filter((t) => t.set_video_id !== gone) };
-		cacheCurrent();
-	});
-
-	let seenCollabEpoch = lastPlaylistCollab.epoch;
-	$effect(() => {
-		if (lastPlaylistCollab.epoch === seenCollabEpoch) return;
-		seenCollabEpoch = lastPlaylistCollab.epoch;
-		if (!pl || lastPlaylistCollab.playlistId !== id) return;
-		pl = {
-			...pl,
-			collaborative: lastPlaylistCollab.collaborative,
-			...(editable ? { owned: true } : {})
-		};
 		cacheCurrent();
 	});
 
@@ -1104,6 +1086,8 @@
 		thumbnail?: string;
 	}) {
 		if (!pl) return;
+		// Pinned while it's known: turning collaboration off would otherwise drop `editable`, and
+		// with it the dialog this patch came from.
 		pl = { ...pl, ...patch, ...(editable ? { owned: true } : {}) };
 		cacheCurrent();
 		if ('title' in patch || 'cover' in patch || 'thumbnail' in patch) {

@@ -1441,17 +1441,14 @@ pub async fn get_playlist(
     }
     let client = metadata_client(&state)?;
     let sort = sort.map(|s| (s, desc.unwrap_or(false)));
-    let gen_before = collab_gen(&id);
     let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
     // Alongside YouTube's own thumbnail, not over it: the dialog offers to drop the custom one.
     page.cover = custom_cover(&state, &id);
-    // YouTube omits `PAplaylist_collaborate` from the facepile until another collaborator joins,
-    // so keep our own record when we turned collaboration on (and clear it if made private, unless
-    // a newer collaboration or privacy write ran while this read was in flight).
-    if page.privacy.as_deref() == Some("PRIVATE") {
-        clear_collab_marker_if_gen(&state, &id, gen_before);
-    } else if !page.collaborative && has_collab_marker(&state, &id) {
-        page.collaborative = true;
+    // YouTube's header only calls a playlist collaborative once someone has joined it, so one
+    // opened from here reads closed until then. Read only: a private playlist can't take collaborators, so the
+    // mark doesn't count there, and only the commands that change it ever write it.
+    if !page.collaborative && page.privacy.as_deref() != Some("PRIVATE") {
+        page.collaborative = state.db.get_setting(&collab_key(&id)).is_some();
     }
     Ok(page)
 }
@@ -1797,18 +1794,15 @@ pub(crate) const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
 /// The library playlists the last crawl found this account can't edit (saved from someone else),
 /// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
 pub(crate) const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
-/// Coordinates `PLAYLIST_INDEX_READONLY` updates between `sync_playlist_index` and
-/// `join_playlist_collaboration` so a stale crawl never overwrites a joined playlist's
-/// repaired permissions or writes a fresh TTL stamp.
-static PLAYLIST_READONLY_SYNC: std::sync::OnceLock<std::sync::Mutex<u64>> =
-    std::sync::OnceLock::new();
-
-fn playlist_readonly_sync() -> &'static std::sync::Mutex<u64> {
-    PLAYLIST_READONLY_SYNC.get_or_init(|| std::sync::Mutex::new(0))
-}
 /// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
 /// to someone else. A code, not a sentence: the UI words it in the user's language.
 const NOT_EDITABLE: &str = "not_editable";
+/// What the collaboration commands reject with, codes like [`NOT_EDITABLE`]: YouTube wouldn't
+/// open the playlist; it wouldn't and the playlist is left unlisted (the trip back to private
+/// failed too); the invite link no longer works.
+const COLLAB_REFUSED: &str = "collab_refused";
+const COLLAB_LEFT_UNLISTED: &str = "collab_left_unlisted";
+const INVITE_INVALID: &str = "invite_invalid";
 /// How long the membership index is trusted before a re-crawl. Adds and removes made in this app
 /// patch it as they happen, so this window only ever covers edits made somewhere else.
 const PLAYLIST_INDEX_TTL_SECS: i64 = 6 * 3600;
@@ -1851,7 +1845,6 @@ pub async fn sync_playlist_index(
         return Ok(state.db.playlist_memberships());
     }
     let client = metadata_client(&state)?;
-    let crawl_gen = *playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
     let library = state.it.library_playlists(client).await.map_err(|e| e.to_string())?;
     // A degraded response that parses as an empty library would otherwise wipe every mark and
     // then call the wipe fresh for six hours. Nothing to index is nothing to trust: keep what is
@@ -1891,17 +1884,12 @@ pub async fn sync_playlist_index(
         state.db.set_playlist_tracks(&item.id, &video_ids);
         indexed.push(item.id);
     }
-    {
-        let gen_ = playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
-        if *gen_ == crawl_gen {
-            state.db.retain_playlists(&indexed);
-            state.db.set_setting(
-                PLAYLIST_INDEX_READONLY,
-                &serde_json::to_string(&readonly).unwrap_or_default(),
-            );
-            state.db.set_setting(PLAYLIST_INDEX_STAMP, &now_secs().to_string());
-        }
-    }
+    state.db.retain_playlists(&indexed);
+    state.db.set_setting(
+        PLAYLIST_INDEX_READONLY,
+        &serde_json::to_string(&readonly).unwrap_or_default(),
+    );
+    state.db.set_setting(PLAYLIST_INDEX_STAMP, &now_secs().to_string());
     Ok(state.db.playlist_memberships())
 }
 
@@ -2028,7 +2016,6 @@ pub async fn create_playlist(
     state: St<'_>,
     title: String,
     local: Option<bool>,
-    privacy: Option<String>,
 ) -> Result<String, String> {
     if local.unwrap_or(false) {
         let title = title.trim();
@@ -2038,125 +2025,109 @@ pub async fn create_playlist(
         let id = state.db.create_local_playlist(title, crate::db::now_secs()).map_err(db_err)?;
         return Ok(format!("{LOCAL_PLAYLIST_PREFIX}{id}"));
     }
-    let privacy = match privacy.as_deref() {
-        None | Some("PRIVATE") => "PRIVATE",
-        Some("UNLISTED") => "UNLISTED",
-        Some("PUBLIC") => "PUBLIC",
-        Some(_) => return Err("Invalid playlist privacy.".into()),
-    };
     let client = require_login(&state)?;
-    state.it.create_playlist_with_privacy(client, &title, privacy).await.map_err(|e| e.to_string())
+    state.it.create_playlist(client, &title).await.map_err(|e| e.to_string())
 }
 
-/// Enable or disable YouTube Music collaboration on a playlist you own.
+/// Open a playlist you own to collaborators, or close it again. Opening answers a fresh invite
+/// link; closing answers `None`.
 ///
-/// Enabling collaboration returns the invite link (`collaborationInviteLink`) so the caller can
-/// show or copy it; disabling returns `None` and closes the playlist to contributions.
+/// `make_unlisted`: the playlist is private, which takes no collaborators, so it goes unlisted
+/// first, and back to private if collaboration still doesn't open.
 #[tauri::command]
 pub async fn set_playlist_collaboration(
     state: St<'_>,
     playlist_id: String,
     enabled: bool,
     make_unlisted: Option<bool>,
-    wait_for_ready: Option<bool>,
 ) -> Result<Option<String>, String> {
     let client = editable_playlist(&state, &playlist_id)?;
-    if enabled {
-        let switch_unlisted = make_unlisted.unwrap_or(false);
-        if switch_unlisted {
-            state
-                .it
-                .playlist_edit_details(client, &playlist_id, None, None, Some("UNLISTED"))
-                .await
-                .map_err(|e| e.to_string())?;
-            bump_collab_gen(&playlist_id);
-        }
-        let should_wait = switch_unlisted || wait_for_ready.unwrap_or(false);
-        let link = match state
-            .it
-            .playlist_enable_collaboration(client, &playlist_id, should_wait)
-            .await
-        {
-            Ok(link) => link,
-            Err(e) => {
-                if switch_unlisted {
-                    match state
-                        .it
-                        .playlist_edit_details(client, &playlist_id, None, None, Some("PRIVATE"))
-                        .await
-                    {
-                        Ok(()) => bump_collab_gen(&playlist_id),
-                        Err(revert_err) => {
-                            tracing::warn!(
-                                playlist_id,
-                                error = %revert_err,
-                                "failed to restore PRIVATE privacy after collaboration enable failed"
-                            );
-                            return Err(format!(
-                                "{e} (The playlist was switched to unlisted and could not be reverted to private.)"
-                            ));
-                        }
-                    }
-                }
-                return Err(e.to_string());
-            }
-        };
-        set_collab_marker(&state, &playlist_id);
-        Ok(Some(link))
-    } else {
+    if !enabled {
         state
             .it
             .playlist_disable_collaboration(client, &playlist_id)
             .await
             .map_err(|e| e.to_string())?;
-        clear_collab_marker(&state, &playlist_id);
-        Ok(None)
+        state.db.delete_setting(&collab_key(&playlist_id));
+        return Ok(None);
+    }
+    let unlisted = make_unlisted.unwrap_or(false);
+    if unlisted {
+        state
+            .it
+            .playlist_edit_details(client, &playlist_id, None, None, Some("UNLISTED"))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    match state.it.playlist_enable_collaboration(client, &playlist_id, unlisted).await {
+        Ok(link) => {
+            state.db.set_setting(&collab_key(&playlist_id), "1");
+            Ok(Some(link))
+        }
+        Err(e) => {
+            if unlisted {
+                let private = Some("PRIVATE");
+                if let Err(err) =
+                    state.it.playlist_edit_details(client, &playlist_id, None, None, private).await
+                {
+                    tracing::warn!(error = %err, "playlist left unlisted after collaboration failed");
+                    return Err(COLLAB_LEFT_UNLISTED.to_owned());
+                }
+            }
+            Err(match e {
+                innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
+                e => e.to_string(),
+            })
+        }
     }
 }
 
-/// Join a collaborative playlist using the invite link's `jct` token.
+/// Join a collaborative playlist with the `jct` token from its invite link. Answers `false` when
+/// this account was a collaborator already.
 #[tauri::command]
 pub async fn join_playlist_collaboration(
     state: St<'_>,
     playlist_id: String,
     token: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_join_collaboration(client, &playlist_id, &token)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut gen_ = playlist_readonly_sync().lock().unwrap_or_else(|e| e.into_inner());
-    *gen_ += 1;
-    state.db.delete_setting(PLAYLIST_INDEX_STAMP);
+    let joined = match state.it.playlist_join_collaboration(client, &playlist_id, &token).await {
+        Ok(joined) => joined,
+        Err(innertube::Error::InviteInvalid) => return Err(INVITE_INVALID.to_owned()),
+        Err(e) => return Err(e.to_string()),
+    };
+    // Saved before as someone else's, the last crawl filed it as one the picker leaves out (#651).
+    // It takes songs from this account now, so take it off that list rather than wait on a crawl.
     let bare = playlist_id.strip_prefix("VL").unwrap_or(&playlist_id);
-    if let Some(raw) = state.db.get_setting(PLAYLIST_INDEX_READONLY) {
-        if let Ok(mut readonly) = serde_json::from_str::<Vec<String>>(&raw) {
-            let with_vl = format!("VL{bare}");
-            let before = readonly.len();
-            readonly.retain(|id| id != bare && id != &with_vl && id != &playlist_id);
-            if readonly.len() != before {
-                if let Ok(updated) = serde_json::to_string(&readonly) {
-                    state.db.set_setting(PLAYLIST_INDEX_READONLY, &updated);
-                }
-            }
+    let readonly: Option<Vec<String>> = state
+        .db
+        .get_setting(PLAYLIST_INDEX_READONLY)
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    if let Some(mut readonly) = readonly {
+        let before = readonly.len();
+        readonly.retain(|id| id.strip_prefix("VL").unwrap_or(id) != bare);
+        if readonly.len() != before {
+            state.db.set_setting(
+                PLAYLIST_INDEX_READONLY,
+                &serde_json::to_string(&readonly).unwrap_or_default(),
+            );
         }
     }
-    Ok(())
+    Ok(joined)
 }
 
 /// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.
 ///
 /// Each field is `None` when the user left it alone, and only what changed is sent: an edit of
-/// the name must not blank a description we failed to read back off the page.
+/// the name must not blank a description we failed to read back off the page. `privacy` is
+/// YouTube's own word: `PUBLIC`, `UNLISTED` or `PRIVATE`.
 #[tauri::command]
 pub async fn edit_playlist_details(
     state: St<'_>,
     playlist_id: String,
     name: Option<String>,
     description: Option<String>,
-    public: Option<bool>,
+    privacy: Option<String>,
 ) -> Result<(), String> {
     // Nobody else can see a playlist on this machine, so there is no visibility to set.
     if is_local_playlist(&playlist_id) {
@@ -2170,9 +2141,10 @@ pub async fn edit_playlist_details(
             .edit_local_playlist(key, name, description.as_deref(), crate::db::now_secs())
             .map_err(db_err);
     }
+    if privacy.as_deref().is_some_and(|p| !matches!(p, "PUBLIC" | "UNLISTED" | "PRIVATE")) {
+        return Err(format!("Unknown playlist privacy {privacy:?}."));
+    }
     let client = editable_playlist(&state, &playlist_id)?;
-    // The switch is two-state; YouTube's third value (UNLISTED) is only ever left as it was.
-    let privacy = public.map(|p| if p { "PUBLIC" } else { "PRIVATE" });
     state
         .it
         .playlist_edit_details(
@@ -2180,14 +2152,13 @@ pub async fn edit_playlist_details(
             &playlist_id,
             name.as_deref(),
             description.as_deref(),
-            privacy,
+            privacy.as_deref(),
         )
         .await
         .map_err(|e| e.to_string())?;
-    if public == Some(false) {
-        clear_collab_marker(&state, &playlist_id);
-    } else if public.is_some() {
-        bump_collab_gen(&playlist_id);
+    // A private playlist takes no collaborators.
+    if privacy.as_deref() == Some("PRIVATE") {
+        state.db.delete_setting(&collab_key(&playlist_id));
     }
     Ok(())
 }
@@ -2364,58 +2335,9 @@ fn cover_key(playlist_id: &str) -> String {
     format!("playlist_cover:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
 }
 
+/// Set while a playlist was opened to collaborators from here. See `get_playlist`.
 fn collab_key(playlist_id: &str) -> String {
     format!("playlist_collab:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
-}
-
-fn collab_gens() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
-    static GENS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
-        std::sync::OnceLock::new();
-    GENS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-fn collab_gen(playlist_id: &str) -> u64 {
-    let key = collab_key(playlist_id);
-    collab_gens().lock().unwrap_or_else(|p| p.into_inner()).get(&key).copied().unwrap_or(0)
-}
-
-fn bump_collab_gen_locked(map: &mut std::collections::HashMap<String, u64>, key: String) {
-    let next = map.get(&key).copied().unwrap_or(0).wrapping_add(1);
-    map.insert(key, next);
-}
-
-fn bump_collab_gen(playlist_id: &str) {
-    let key = collab_key(playlist_id);
-    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    bump_collab_gen_locked(&mut map, key);
-}
-
-fn set_collab_marker(state: &Arc<AppState>, playlist_id: &str) {
-    let key = collab_key(playlist_id);
-    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    state.db.set_setting(&key, "1");
-    bump_collab_gen_locked(&mut map, key);
-}
-
-fn clear_collab_marker(state: &Arc<AppState>, playlist_id: &str) {
-    let key = collab_key(playlist_id);
-    let mut map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    state.db.delete_setting(&key);
-    bump_collab_gen_locked(&mut map, key);
-}
-
-fn clear_collab_marker_if_gen(state: &Arc<AppState>, playlist_id: &str, expected: u64) {
-    let key = collab_key(playlist_id);
-    let map = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    if map.get(&key).copied().unwrap_or(0) == expected {
-        state.db.delete_setting(&key);
-    }
-}
-
-fn has_collab_marker(state: &Arc<AppState>, playlist_id: &str) -> bool {
-    let key = collab_key(playlist_id);
-    let _guard = collab_gens().lock().unwrap_or_else(|p| p.into_inner());
-    state.db.get_setting(&key).is_some()
 }
 
 /// Set once a cover of ours has actually landed on the account, so a removal knows whether there
@@ -2446,7 +2368,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
     let client = editable_playlist(&state, &playlist_id)?;
     state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
     state.db.forget_playlist(&playlist_id);
-    clear_collab_marker(&state, &playlist_id);
+    state.db.delete_setting(&collab_key(&playlist_id));
     crate::import::forget_source(&state, &playlist_id);
     Ok(())
 }

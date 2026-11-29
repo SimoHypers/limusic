@@ -1457,11 +1457,14 @@ impl InnerTube {
         }
     }
 
-    /// Turn collaboration on for a playlist you own and return its invite link.
+    /// Open a playlist you own to collaborators and answer its invite link. Every call mints a new
+    /// link: ytmusicapi documents a fresh `joinCollaborationToken` each time.
     ///
-    /// When `wait_for_privacy` is true (because the playlist was just changed from `PRIVATE` to
-    /// `UNLISTED`), YouTube may reject the first few attempts with HTTP 400 until the privacy
-    /// change propagates; retry briefly before giving up.
+    /// `wait_for_privacy`: the playlist was `PRIVATE` a moment ago and has just been made
+    /// `UNLISTED`. YouTube answers 400 until that change has spread, so keep asking for a while.
+    ///
+    /// A success with no usable link in it is closed again rather than left open with nothing to
+    /// share. Either refusal is [`Error::CollaborationRefused`].
     pub async fn playlist_enable_collaboration(
         &self,
         client: &YouTubeClient,
@@ -1487,145 +1490,88 @@ impl InnerTube {
     ) -> Result<String, Error> {
         let deadline = tokio::time::Instant::now() + max_wait;
         let mut attempts = 0usize;
-        loop {
+        let value = loop {
             attempts += 1;
-            let res = self
-                .edit_playlist_value(
-                    client,
-                    playlist_id,
-                    vec![
-                        serde_json::json!({ "action": "ACTION_CREATE_COLLABORATION_INVITE_LINK" }),
-                    ],
-                    true,
-                )
-                .await;
-            match res {
-                Ok(value) => {
-                    if attempts > 1 {
-                        tracing::info!(
-                            attempts,
-                            "collaboration enable succeeded after propagation retries"
-                        );
-                    }
-                    if let Some(url) = metadata::find_first_str(&value, "collaborationInviteLink")
-                        .filter(|url| is_youtube_invite_url(url))
-                    {
-                        return Ok(url);
-                    }
-                    tracing::warn!(
-                        has_link = metadata::find_first_str(&value, "collaborationInviteLink").is_some(),
-                        "YouTube Music turned collaboration on without a valid invite link; reverting"
-                    );
-                    return match self.playlist_disable_collaboration(client, playlist_id).await {
-                        Ok(()) => Err(Error::Other(
-                            "YouTube Music did not return an invite link, so collaboration was turned back off.".into(),
-                        )),
-                        Err(revert_err) => {
-                            tracing::warn!(
-                                error = %revert_err,
-                                "failed to revert collaboration after invalid invite link"
-                            );
-                            Err(Error::Other(
-                                "YouTube Music turned collaboration on, but did not return an invite link.".into(),
-                            ))
-                        }
-                    };
-                }
+            let action = serde_json::json!({ "action": "ACTION_CREATE_COLLABORATION_INVITE_LINK" });
+            match self.edit_playlist_value(client, playlist_id, vec![action], true).await {
+                Ok(value) => break value,
                 Err(Error::Http(e)) if e.status() == Some(reqwest::StatusCode::BAD_REQUEST) => {
-                    if !max_wait.is_zero() && tokio::time::Instant::now() + retry_every <= deadline
-                    {
-                        if attempts == 1 {
-                            tracing::info!(
-                                "collaboration enable returned 400; retrying while YouTube propagates playlist visibility"
-                            );
-                        } else {
-                            tracing::debug!(
-                                attempts,
-                                "collaboration enable returned 400; retrying"
-                            );
-                        }
-                        tokio::time::sleep(retry_every).await;
-                        continue;
+                    if tokio::time::Instant::now() + retry_every > deadline {
+                        tracing::warn!(attempts, "collaboration enable refused with HTTP 400");
+                        return Err(Error::CollaborationRefused);
                     }
-                    tracing::warn!(
-                        attempts,
-                        "YouTube Music refused collaboration enable with HTTP 400"
-                    );
-                    return Err(Error::Other(
-                        "YouTube Music refused to turn collaboration on. Make sure the playlist is not private and belongs to your account.".into(),
-                    ));
+                    tokio::time::sleep(retry_every).await;
                 }
-                Err(e) => {
-                    tracing::warn!(attempts, error = %e, "collaboration enable failed");
-                    return Err(e);
-                }
+                Err(e) => return Err(e),
             }
+        };
+        if attempts > 1 {
+            tracing::info!(
+                attempts,
+                "collaboration enable went through once the privacy change spread"
+            );
         }
+        if let Some(url) = metadata::find_first_str(&value, "collaborationInviteLink")
+            .filter(|url| is_youtube_invite_url(url))
+        {
+            return Ok(url);
+        }
+        tracing::warn!("collaboration turned on without a usable invite link, closing it again");
+        if let Err(e) = self.playlist_disable_collaboration(client, playlist_id).await {
+            tracing::warn!(error = %e, "could not close the playlist to collaborators again");
+        }
+        Err(Error::CollaborationRefused)
     }
 
-    /// Turn collaboration off for a playlist you own, invalidating existing invite links.
+    /// Close a playlist you own to collaborators. YouTube drops everyone who joined, and its
+    /// invite links stop working.
+    ///
+    /// Closing one that is already closed answers 403 (ytmusicapi documents it), and closed is
+    /// what was asked for, so that is `Ok`. It never wakes the healer for the same reason as
+    /// [`InnerTube::playlist_add`]. ponytail: a session that really went stale reads as closed
+    /// here too, but the dialog this comes from sits on a playlist page whose read heals it.
     pub async fn playlist_disable_collaboration(
         &self,
         client: &YouTubeClient,
         playlist_id: &str,
     ) -> Result<(), Error> {
-        self.edit_playlist(
-            client,
-            playlist_id,
-            serde_json::json!({
-                "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS",
-                "closedToContributions": true,
-            }),
-        )
-        .await
+        let action = serde_json::json!({
+            "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS",
+            "closedToContributions": true,
+        });
+        match self.edit_playlist_value(client, playlist_id, vec![action], false).await {
+            Ok(_) => Ok(()),
+            Err(Error::Http(e)) if e.status() == Some(reqwest::StatusCode::FORBIDDEN) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
-    /// Join a collaborative playlist using the invite link's `jct` token.
-    /// Adds the playlist to the signed-in user's library as a collaborator.
+    /// Join a collaborative playlist with the `jct` token from its invite link, which also puts
+    /// it in the library. `Ok(false)`: this account is a collaborator already, which YouTube
+    /// answers with a 401 (ytmusicapi documents it). Any other refusal of the token is
+    /// [`Error::InviteInvalid`]. Never wakes the healer, so that 401 can't pass for a dead
+    /// session.
     pub async fn playlist_join_collaboration(
         &self,
         client: &YouTubeClient,
         playlist_id: &str,
         token: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let token = token.trim();
         if token.is_empty() {
-            return Err(Error::Other("Missing collaboration invite token.".into()));
+            return Err(Error::InviteInvalid);
         }
-        let res = self
-            .edit_playlist_value(
-                client,
-                playlist_id,
-                vec![serde_json::json!({
-                    "action": "ACTION_JOIN_COLLABORATION",
-                    "joinCollaborationToken": token,
-                })],
-                false,
-            )
-            .await
-            .map(|_| ());
-        match res {
-            Ok(()) => Ok(()),
-            Err(Error::Http(e))
-                if matches!(
-                    e.status(),
-                    Some(reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::NOT_FOUND)
-                ) =>
-            {
-                Err(Error::Other(
-                    "This collaboration invite link is invalid or has expired.".into(),
-                ))
-            }
-            Err(Error::Http(e))
-                if matches!(
-                    e.status(),
-                    Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
-                ) =>
-            {
-                Err(Error::Other(
-                    "YouTube Music refused this collaboration invite. You may already be a collaborator or the invite link may have been turned off.".into(),
-                ))
-            }
+        let action = serde_json::json!({
+            "action": "ACTION_JOIN_COLLABORATION",
+            "joinCollaborationToken": token,
+        });
+        match self.edit_playlist_value(client, playlist_id, vec![action], false).await {
+            Ok(_) => Ok(true),
+            Err(Error::Http(e)) => match e.status().map(|s| s.as_u16()) {
+                Some(401) => Ok(false),
+                Some(400 | 403 | 404) => Err(Error::InviteInvalid),
+                _ => Err(Error::Http(e)),
+            },
             Err(e) => Err(e),
         }
     }
@@ -1635,16 +1581,6 @@ impl InnerTube {
         &self,
         client: &YouTubeClient,
         title: &str,
-    ) -> Result<String, Error> {
-        self.create_playlist_with_privacy(client, title, "PRIVATE").await
-    }
-
-    /// Create a playlist with an explicit privacy status (`PRIVATE`, `UNLISTED`, or `PUBLIC`).
-    pub async fn create_playlist_with_privacy(
-        &self,
-        client: &YouTubeClient,
-        title: &str,
-        privacy_status: &str,
     ) -> Result<String, Error> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -1656,7 +1592,7 @@ impl InnerTube {
         let body = CreateBody {
             context: self.context_for(client),
             title: title.to_owned(),
-            privacy_status: privacy_status.to_owned(),
+            privacy_status: "PRIVATE".to_owned(),
         };
         let value = self.post("playlist/create", client, &body, true).await?;
         metadata::find_first_str(&value, "playlistId")
@@ -1904,10 +1840,7 @@ fn move_video_action(set_video_id: &str, before: Option<&str>) -> serde_json::Va
     action
 }
 
-/// `browse/edit_playlist` answers HTTP 200 even when it applies nothing: the refusal is
-/// `"status": "STATUS_FAILED"` in the body. Adding a track the playlist already holds is the
-/// common one, and YouTube marks it by offering an "Add anyway" button whose endpoint repeats the
-/// action with a `dedupeOption`. Left unread, the caller thinks the edit landed.
+/// An invite link worth handing out: https, on a YouTube host.
 fn is_youtube_invite_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
@@ -1921,6 +1854,10 @@ fn is_youtube_invite_url(url: &str) -> bool {
     host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
 }
 
+/// `browse/edit_playlist` answers HTTP 200 even when it applies nothing: the refusal is
+/// `"status": "STATUS_FAILED"` in the body. Adding a track the playlist already holds is the
+/// common one, and YouTube marks it by offering an "Add anyway" button whose endpoint repeats the
+/// action with a `dedupeOption`. Left unread, the caller thinks the edit landed.
 fn edit_rejection(v: &serde_json::Value) -> Option<Error> {
     if v.get("status").and_then(serde_json::Value::as_str) != Some("STATUS_FAILED") {
         return None;
@@ -2704,21 +2641,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn create_playlist_with_privacy_sends_requested_privacy_and_parses_id() {
-        let server = MockServer::start(|_: &Seen| {
-            (200, r#"{"playlistId":"PLcollab123","status":"STATUS_SUCCEEDED"}"#.into())
-        });
-        let it = it_against(&server, true);
-        let id = it.create_playlist_with_privacy(&web(), "Roadtrip", "UNLISTED").await.unwrap();
-        assert_eq!(id, "PLcollab123");
-        let sent = server.requests();
-        assert_eq!(sent.len(), 1);
-        assert!(sent[0].path.starts_with("/youtubei/v1/playlist/create"));
-        let body: serde_json::Value = serde_json::from_str(&sent[0].body).unwrap();
-        assert_eq!(body["title"], "Roadtrip");
-        assert_eq!(body["privacyStatus"], "UNLISTED");
-    }
+    const CLOSE_ACTION: &str =
+        r#"[{"action":"ACTION_SET_CLOSED_TO_CONTRIBUTIONS","closedToContributions":true}]"#;
 
     #[tokio::test]
     async fn enable_collaboration_posts_invite_action_and_returns_valid_link() {
@@ -2743,8 +2667,9 @@ mod tests {
         );
     }
 
+    /// Open with nothing to share is worse than closed: the playlist is closed again.
     #[tokio::test]
-    async fn enable_collaboration_rejects_missing_or_non_youtube_links() {
+    async fn enable_collaboration_without_a_usable_link_closes_it_again() {
         for reply in [
             r#"{"status":"STATUS_SUCCEEDED"}"#,
             r#"{"status":"STATUS_SUCCEEDED","collaborationInviteLink":"https://evil.example/playlist?jct=abc"}"#,
@@ -2753,16 +2678,13 @@ mod tests {
             let server = MockServer::start(move |_: &Seen| (200, reply.to_owned()));
             let it = it_against(&server, true);
             let err = it.playlist_enable_collaboration(&web(), "PL123", false).await.unwrap_err();
-            assert!(
-                err.to_string().contains("did not return an invite link"),
-                "unexpected error for {reply}: {err}"
-            );
+            assert!(matches!(err, Error::CollaborationRefused), "{reply}: {err:?}");
             let sent = server.requests();
-            assert_eq!(sent.len(), 2, "invalid invite link should trigger rollback");
-            let rollback: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
+            assert_eq!(sent.len(), 2, "{reply}: closed again");
+            let close: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
             assert_eq!(
-                rollback["actions"],
-                json!([{ "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS", "closedToContributions": true }])
+                close["actions"],
+                serde_json::from_str::<serde_json::Value>(CLOSE_ACTION).unwrap()
             );
         }
     }
@@ -2796,6 +2718,18 @@ mod tests {
         assert_eq!(server.requests().len(), 3);
     }
 
+    /// No privacy change to wait on: a 400 is the answer, asked once.
+    #[tokio::test]
+    async fn enable_collaboration_takes_a_bad_request_as_refusal_without_a_wait() {
+        let server = MockServer::start(|_: &Seen| {
+            (400, r#"{"error":{"code":400,"message":"Precondition check failed"}}"#.into())
+        });
+        let it = it_against(&server, true);
+        let err = it.playlist_enable_collaboration(&web(), "PL123", false).await.unwrap_err();
+        assert!(matches!(err, Error::CollaborationRefused), "{err:?}");
+        assert_eq!(server.requests().len(), 1);
+    }
+
     #[tokio::test]
     async fn disable_collaboration_posts_closed_to_contributions() {
         let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
@@ -2808,15 +2742,26 @@ mod tests {
         assert_eq!(body["playlistId"], "PL123");
         assert_eq!(
             body["actions"],
-            json!([{ "action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS", "closedToContributions": true }])
+            serde_json::from_str::<serde_json::Value>(CLOSE_ACTION).unwrap()
         );
+    }
+
+    /// Closed already (turned off on the website, say) is a 403, and closed is what was asked.
+    #[tokio::test]
+    async fn disable_collaboration_takes_forbidden_as_already_closed() {
+        let server = MockServer::start(|_: &Seen| {
+            (403, r#"{"error":{"code":403,"message":"Forbidden"}}"#.into())
+        });
+        let it = it_against(&server, true);
+        it.playlist_disable_collaboration(&web(), "PL123").await.unwrap();
+        assert_eq!(server.requests().len(), 1, "no heal, no retry");
     }
 
     #[tokio::test]
     async fn join_collaboration_posts_action_and_strips_vl() {
         let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
         let it = it_against(&server, true);
-        it.playlist_join_collaboration(&web(), "VLPL123", "  tok123  ").await.unwrap();
+        assert!(it.playlist_join_collaboration(&web(), "VLPL123", "  tok123  ").await.unwrap());
         let sent = server.requests();
         assert_eq!(sent.len(), 1);
         assert!(sent[0].path.starts_with("/youtubei/v1/browse/edit_playlist"));
@@ -2829,41 +2774,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn join_collaboration_rejects_empty_token() {
+    async fn join_collaboration_sends_nothing_for_an_empty_token() {
         let server = MockServer::start(|_: &Seen| (200, r#"{"status":"STATUS_SUCCEEDED"}"#.into()));
         let it = it_against(&server, true);
         let err = it.playlist_join_collaboration(&web(), "VLPL123", "   ").await.unwrap_err();
-        assert!(err.to_string().contains("Missing collaboration invite token"));
+        assert!(matches!(err, Error::InviteInvalid), "{err:?}");
         assert!(server.requests().is_empty());
     }
 
+    /// 401 is "a collaborator already", not a dead session; 400, 403 and 404 are a link that
+    /// no longer works.
     #[tokio::test]
-    async fn join_collaboration_maps_http_400_401_and_403() {
-        let bad_req = MockServer::start(|_: &Seen| {
-            (400, r#"{"error":{"code":400,"message":"Invalid token"}}"#.into())
-        });
-        let err_400 = it_against(&bad_req, true)
-            .playlist_join_collaboration(&web(), "PL123", "bad")
-            .await
-            .unwrap_err();
-        assert!(err_400.to_string().contains("invalid or has expired"));
-
-        let unauth = MockServer::start(|_: &Seen| {
-            (401, r#"{"error":{"code":401,"message":"Unauthorized"}}"#.into())
-        });
-        let err_401 = it_against(&unauth, true)
-            .playlist_join_collaboration(&web(), "PL123", "tok")
-            .await
-            .unwrap_err();
-        assert!(err_401.to_string().contains("refused this collaboration invite"));
-
-        let forbidden = MockServer::start(|_: &Seen| {
-            (403, r#"{"error":{"code":403,"message":"Forbidden"}}"#.into())
-        });
-        let err_403 = it_against(&forbidden, true)
-            .playlist_join_collaboration(&web(), "PL123", "tok")
-            .await
-            .unwrap_err();
-        assert!(err_403.to_string().contains("refused this collaboration invite"));
+    async fn join_collaboration_reads_the_refusals() {
+        let joined = |status: u16| async move {
+            let server = MockServer::start(move |_: &Seen| {
+                (status, format!(r#"{{"error":{{"code":{status}}}}}"#))
+            });
+            let got =
+                it_against(&server, true).playlist_join_collaboration(&web(), "PL123", "tok").await;
+            assert_eq!(server.requests().len(), 1, "{status}: no heal, no retry");
+            got
+        };
+        assert!(!joined(401).await.unwrap(), "already a collaborator");
+        for status in [400, 403, 404] {
+            let err = joined(status).await.unwrap_err();
+            assert!(matches!(err, Error::InviteInvalid), "{status}: {err:?}");
+        }
     }
 }

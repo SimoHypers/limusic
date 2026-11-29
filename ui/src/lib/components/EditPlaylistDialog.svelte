@@ -1,9 +1,12 @@
 <script lang="ts">
-	// "Edit playlist" on a playlist you own: name, description, visibility and a cover of your own.
+	// "Edit playlist" on a playlist you own: name, description, visibility, collaboration and a
+	// cover of your own.
 	//
 	// The three text/visibility fields are one write, sent on Save and only for what actually
 	// changed. The cover applies the moment a file is picked: it is stored on this machine (so it
-	// draws instantly and offline) and uploaded to YouTube Music behind the picker.
+	// draws instantly and offline) and uploaded to YouTube Music behind the picker. Collaboration
+	// applies at once too, since turning it on is what hands back the invite link.
+	import { untrack } from 'svelte';
 	import { open as pickFile } from '@tauri-apps/plugin-dialog';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -11,7 +14,6 @@
 		Delete02Icon,
 		Copy01Icon,
 		Tick02Icon,
-		RefreshIcon,
 		Link04Icon
 	} from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -62,22 +64,26 @@
 	let isPublic = $state(false);
 	let isCollaborative = $state(false);
 	let collabBusy = $state(false);
+	// Each request mints a new link (ytmusicapi documents a fresh token per call), so none is kept
+	// between openings: one shows only once it has been asked for here.
 	let inviteLink = $state<string | null>(null);
 	let copied = $state(false);
 	let saving = $state(false);
 	let removing = $state(false);
 
 	// Fill the form from the page each time it opens, so a cancelled edit leaves nothing behind.
-	// Guarded on `open` before anything else is read: while closed, the props aren't tracked, so a
-	// mid-edit optimistic update on the page can't reach in and rewrite the draft.
+	// Only `open` is tracked: collaboration and the cover patch the page while the dialog is up,
+	// and a re-run then would throw away the draft and the invite link that just came back.
 	$effect(() => {
 		if (!open) return;
-		draftName = title ?? '';
-		draftDescription = description ?? '';
-		isPublic = privacy === 'PUBLIC';
-		isCollaborative = !!collaborative;
-		inviteLink = null;
-		copied = false;
+		untrack(() => {
+			draftName = title ?? '';
+			draftDescription = description ?? '';
+			isPublic = privacy === 'PUBLIC';
+			isCollaborative = !!collaborative;
+			inviteLink = null;
+			copied = false;
+		});
 	});
 
 	const preview = $derived(thumb(cover ?? fallback, 400));
@@ -113,38 +119,38 @@
 		}
 	}
 
+	function collabError(e: unknown): string {
+		if (e === api.COLLAB_REFUSED) return t('toasts.collab_refused');
+		if (e === api.COLLAB_LEFT_UNLISTED) return t('toasts.collab_left_unlisted');
+		return String(e);
+	}
+
+	// A private playlist takes no collaborators, so turning it on makes the playlist unlisted first.
 	async function toggleCollaborate(next: boolean) {
 		if (collabBusy) return;
 		collabBusy = true;
 		isCollaborative = next;
+		const unlist = next && privacy === 'PRIVATE';
 		try {
-			const link = await api.setPlaylistCollaboration(id, next, next && privacy === 'PRIVATE');
-			if (next) {
-				inviteLink = link;
-				onchange({
-					collaborative: true,
-					...(privacy === 'PRIVATE' ? { privacy: 'UNLISTED' } : {})
-				});
-			} else {
-				inviteLink = null;
-				onchange({ collaborative: false });
-				toast.success(t('toasts.collab_disabled'));
-			}
+			inviteLink = await api.setPlaylistCollaboration(id, next, unlist);
+			onchange({ collaborative: next, ...(unlist ? { privacy: 'UNLISTED' } : {}) });
+			if (!next) toast.success(t('toasts.collab_disabled'));
 		} catch (e) {
 			isCollaborative = !next;
-			toast.error(String(e));
+			if (e === api.COLLAB_LEFT_UNLISTED) onchange({ privacy: 'UNLISTED' });
+			toast.error(collabError(e));
 		} finally {
 			collabBusy = false;
 		}
 	}
 
-	async function refreshInviteLink() {
+	async function getInviteLink() {
 		if (collabBusy) return;
 		collabBusy = true;
 		try {
-			inviteLink = await api.setPlaylistCollaboration(id, true, false);
+			inviteLink = await api.setPlaylistCollaboration(id, true);
 		} catch (e) {
-			toast.error(String(e));
+			toast.error(collabError(e));
 		} finally {
 			collabBusy = false;
 		}
@@ -164,10 +170,13 @@
 	async function save() {
 		if (saving) return;
 		const name = draftName.trim();
-		const changes: { name?: string; description?: string; public?: boolean } = {};
+		const changes: Parameters<typeof api.editPlaylistDetails>[1] = {};
 		if (name && name !== title) changes.name = name;
 		if (draftDescription !== (description ?? '')) changes.description = draftDescription;
-		if (isPublic !== (privacy === 'PUBLIC')) changes.public = isPublic;
+		// Off means private, except on a playlist open to collaborators: private would shut them
+		// out, so it goes unlisted instead.
+		if (isPublic !== (privacy === 'PUBLIC'))
+			changes.privacy = isPublic ? 'PUBLIC' : isCollaborative ? 'UNLISTED' : 'PRIVATE';
 		if (!Object.keys(changes).length) {
 			open = false;
 			return;
@@ -177,7 +186,7 @@
 		onchange({
 			title: changes.name ?? title,
 			description: changes.description ?? description,
-			privacy: changes.public === undefined ? privacy : changes.public ? 'PUBLIC' : 'PRIVATE'
+			privacy: changes.privacy ?? privacy
 		});
 		open = false;
 		try {
@@ -254,88 +263,77 @@
 				</div>
 			</div>
 			{#if !local}
-				<div class="flex items-center justify-between gap-4 rounded-2xl border px-3 py-2.5">
-					<div class="min-w-0">
-						<div class="text-sm font-medium">{t('common.public')}</div>
-						<p class="text-xs text-muted-foreground">
-							{isPublic
-								? t('dialogs.edit_playlist.public_on')
-								: t('dialogs.edit_playlist.public_off')}
-						</p>
-					</div>
-					<Switch bind:checked={isPublic} aria-label={t('a11y.public_playlist')} />
-				</div>
-				<div class="flex flex-col gap-2.5 rounded-2xl border px-3 py-2.5">
-					<div class="flex items-center justify-between gap-4">
+				<div class="divide-y divide-border/60 rounded-2xl border">
+					<div class="flex items-center justify-between gap-4 px-3 py-2.5">
 						<div class="min-w-0">
-							<div class="text-sm font-medium">{t('dialogs.edit_playlist.collaborate')}</div>
+							<div class="text-sm font-medium">{t('common.public')}</div>
 							<p class="text-xs text-muted-foreground">
-								{isCollaborative
-									? t('dialogs.edit_playlist.collaborate_on')
-									: t('dialogs.edit_playlist.collaborate_off')}
+								{isPublic
+									? t('dialogs.edit_playlist.public_on')
+									: isCollaborative || privacy === 'UNLISTED'
+										? t('dialogs.edit_playlist.public_unlisted')
+										: t('dialogs.edit_playlist.public_off')}
 							</p>
-							{#if !isCollaborative && privacy === 'PRIVATE'}
-								<p class="mt-0.5 text-xs text-muted-foreground">
-									{t('dialogs.edit_playlist.collaborate_private_note')}
-								</p>
-							{/if}
 						</div>
-						<Switch
-							checked={isCollaborative}
-							disabled={collabBusy}
-							onCheckedChange={toggleCollaborate}
-							aria-label={t('a11y.collaborate_playlist')}
-						/>
+						<Switch bind:checked={isPublic} aria-label={t('a11y.public_playlist')} />
 					</div>
-					{#if isCollaborative}
-						{#if inviteLink}
-							<div class="flex items-center gap-1.5 rounded-xl border bg-muted/40 py-1 pl-2.5 pr-1">
-								<input
-									class="min-w-0 flex-1 bg-transparent py-1 text-xs text-muted-foreground outline-none"
-									value={inviteLink}
-									readonly
-									onfocus={(e) => e.currentTarget.select()}
-								/>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									class="h-7 gap-1 px-2 text-xs"
-									onclick={copyInviteLink}
-									aria-label={t('dialogs.share.copy_link')}
-								>
-									<HugeiconsIcon icon={Copy01Icon} altIcon={Tick02Icon} showAlt={copied} class="h-3.5 w-3.5" />
-									{copied ? t('common.done') : t('dialogs.share.copy_link')}
-								</Button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									class="h-7 w-7"
-									disabled={collabBusy}
-									onclick={refreshInviteLink}
-									title={t('dialogs.edit_playlist.new_invite_link')}
-									aria-label={t('dialogs.edit_playlist.new_invite_link')}
-								>
-									<HugeiconsIcon icon={RefreshIcon} class="h-3.5 w-3.5" />
-								</Button>
+					<div class="flex flex-col gap-2.5 px-3 py-2.5">
+						<div class="flex items-center justify-between gap-4">
+							<div class="min-w-0">
+								<div class="text-sm font-medium">{t('dialogs.edit_playlist.collaborate')}</div>
+								<p class="text-xs text-muted-foreground">
+									{isCollaborative
+										? t('dialogs.edit_playlist.collaborate_on')
+										: privacy === 'PRIVATE'
+											? t('dialogs.edit_playlist.collaborate_private_note')
+											: t('dialogs.edit_playlist.collaborate_off')}
+								</p>
 							</div>
-						{:else}
-							<div>
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									class="gap-1.5 text-xs"
-									disabled={collabBusy}
-									onclick={refreshInviteLink}
-								>
-									<HugeiconsIcon icon={Link04Icon} class="h-3.5 w-3.5" />
-									{collabBusy ? t('common.loading') : t('dialogs.edit_playlist.get_invite_link')}
-								</Button>
-							</div>
+							<Switch
+								checked={isCollaborative}
+								disabled={collabBusy}
+								onCheckedChange={toggleCollaborate}
+								aria-label={t('a11y.collaborate_playlist')}
+							/>
+						</div>
+						{#if isCollaborative}
+							{#if inviteLink}
+								<div class="flex items-center gap-1.5 rounded-xl border bg-muted/40 py-1 pl-2.5 pr-1">
+									<input
+										class="min-w-0 flex-1 bg-transparent py-1 text-xs text-muted-foreground outline-none"
+										value={inviteLink}
+										readonly
+										aria-label={t('dialogs.edit_playlist.invite_link')}
+										onfocus={(e) => e.currentTarget.select()}
+									/>
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										class="h-7 gap-1 px-2 text-xs"
+										onclick={copyInviteLink}
+									>
+										<HugeiconsIcon icon={Copy01Icon} altIcon={Tick02Icon} showAlt={copied} class="h-3.5 w-3.5" />
+										{copied ? t('common.done') : t('dialogs.share.copy_link')}
+									</Button>
+								</div>
+							{:else}
+								<div>
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										class="gap-1.5 text-xs"
+										disabled={collabBusy}
+										onclick={getInviteLink}
+									>
+										<HugeiconsIcon icon={Link04Icon} class="h-3.5 w-3.5" />
+										{collabBusy ? t('common.loading') : t('dialogs.edit_playlist.get_invite_link')}
+									</Button>
+								</div>
+							{/if}
 						{/if}
-					{/if}
+					</div>
 				</div>
 			{/if}
 			<p class="text-xs text-muted-foreground">

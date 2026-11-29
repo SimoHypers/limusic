@@ -10,6 +10,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import {
 		getPlaylist,
+		INVITE_INVALID,
 		joinPlaylistCollaboration,
 		onOpenLink,
 		takeLaunchArgs,
@@ -77,15 +78,18 @@
 		const op = ++joinSeq;
 		joining = true;
 		try {
-			await joinPlaylistCollaboration(id, token);
+			const joined = await joinPlaylistCollaboration(id, token);
 			invalidateCachedPrefix(`playlist:${id}`);
 			void loadLibrary(true);
 			if (op !== joinSeq) return;
-			toast.success(t('toasts.collab_joined'));
+			// Already in is no failure: the playlist opens all the same.
+			if (joined) toast.success(t('toasts.collab_joined'));
+			else toast(t('toasts.collab_already_joined'));
 			closeInvite();
 			goto(hrefFor({ kind: 'playlist', id, title }));
 		} catch (e) {
-			if (op === joinSeq) toast.error(String(e));
+			if (op === joinSeq)
+				toast.error(e === INVITE_INVALID ? t('toasts.collab_invite_invalid') : String(e));
 		} finally {
 			if (op === joinSeq) joining = false;
 		}
