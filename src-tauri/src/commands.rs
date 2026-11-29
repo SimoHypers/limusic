@@ -1586,6 +1586,13 @@ pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
     }
     let client = metadata_client(&state)?;
     let mut page = state.it.album(client, &id).await.map_err(|e| e.to_string())?;
+    // No header and no tracks: YouTube took the album down, which it does when it re-releases one
+    // under a new id (#797). The old tracks still play and still link here.
+    if page.title.is_none() && page.items.is_empty() {
+        if let Some(moved) = relocate_album(&state, client, &id).await {
+            page = moved;
+        }
+    }
     // `album()` hands back the album audio for rows YouTube linked to a music video. With music
     // videos on, those rows play the video, as on YouTube Music, with the song a switch away (#442),
     // unless `videos_first` is off: some videos carry intros and extra scenes the song doesn't (#464).
@@ -1594,6 +1601,87 @@ pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
         crate::state::prefer_version(item, video);
     }
     Ok(page)
+}
+
+/// Where a taken-down album went, as `settings` remembers it: old browseId → new.
+const ALBUM_MOVED_PREFIX: &str = "album_moved:";
+
+/// The release that replaced album `id`, which YouTube took down (#797). Nothing about the album is
+/// left on YouTube, so the songs heard off it name it: a search for its title and artist finds the
+/// re-release. Their plays move onto its tracks, or the stats would count every song twice and the
+/// album twice, the old half stuck on a page that opens empty. The answer is kept for a playlist
+/// row that still links the old id once its plays are gone. `None` when nothing was heard off it
+/// or no release matches: the empty page stays.
+async fn relocate_album(
+    state: &AppState,
+    client: &innertube::YouTubeClient,
+    id: &str,
+) -> Option<AlbumPage> {
+    let heard: Vec<SongItem> =
+        state.db.album_listens(id).iter().filter_map(|j| serde_json::from_str(j).ok()).collect();
+    let key = format!("{ALBUM_MOVED_PREFIX}{id}");
+    let to = match state.db.get_setting(&key) {
+        Some(to) => to,
+        None => {
+            let first = heard.first()?;
+            let q = format!("{} {}", first.album.as_deref()?, first.artists);
+            let cards = state.it.search_cards(client, q.trim(), "albums").await.ok()?;
+            replacement(id, &heard, &cards)?.id.clone()
+        }
+    };
+    let mut page = state.it.album(client, &to).await.ok().filter(|p| !p.items.is_empty())?;
+    tracing::info!(from = id, to = %to, "album taken down; opening its re-release");
+    state.db.set_setting(&key, &to);
+    state.db.move_listens(&pair_tracks(&heard, &page.items));
+    page.moved_to = Some(to);
+    Some(page)
+}
+
+/// The search card that is `heard`'s album re-released: the same title, credited to an artist those
+/// songs credit, and explicit if they were, since a clean version has the same title and tracks.
+fn replacement<'a>(
+    id: &str,
+    heard: &[SongItem],
+    cards: &'a [BrowseItem],
+) -> Option<&'a BrowseItem> {
+    use crate::import::norm;
+    let title = norm(heard.first()?.album.as_deref()?);
+    let ids: Vec<&str> = heard.iter().filter_map(|s| s.artist_id.as_deref()).collect();
+    let names: Vec<String> = heard
+        .iter()
+        .filter_map(|s| s.artists.split([',', '&']).next().map(norm))
+        .filter(|n| !n.is_empty())
+        .collect();
+    let by = |c: &BrowseItem| {
+        let line = format!(" {} ", norm(c.subtitle.as_deref().unwrap_or_default()));
+        c.artist_runs.iter().any(|r| r.id.as_deref().is_some_and(|i| ids.contains(&i)))
+            || names.iter().any(|n| line.contains(&format!(" {n} ")))
+    };
+    let same: Vec<&BrowseItem> =
+        cards.iter().filter(|c| c.id != id && norm(&c.title) == title && by(c)).collect();
+    let explicit = heard.iter().any(|s| s.explicit);
+    same.iter().find(|c| c.explicit == explicit).or(same.first()).copied()
+}
+
+/// The plays to move, as [`Db::move_listens`] takes them: each song heard off the old album onto the
+/// new album's track of the same title, each track taken once. A music video is left alone (it isn't
+/// part of a release, so it keeps its id), and so is a song the re-release dropped.
+///
+/// [`Db::move_listens`]: crate::db::Db::move_listens
+fn pair_tracks(heard: &[SongItem], tracks: &[SongItem]) -> Vec<(String, String, String)> {
+    use crate::import::norm;
+    let mut free: Vec<&SongItem> = tracks.iter().collect();
+    heard
+        .iter()
+        .filter(|s| !s.is_video)
+        .filter_map(|s| {
+            let t = free.remove(free.iter().position(|t| norm(&t.title) == norm(&s.title))?);
+            if t.video_id == s.video_id {
+                return None;
+            }
+            Some((s.video_id.clone(), t.video_id.clone(), serde_json::to_string(t).ok()?))
+        })
+        .collect()
 }
 
 /// An artist page. `id` is the channel browseId (`UC…`).
@@ -3803,5 +3891,94 @@ mod tests {
             SongItem { video_id: "abc".into(), title: "Grace".into(), ..Default::default() }
         );
         assert_eq!(row.title, played.title, "the song itself survives");
+    }
+
+    fn heard(id: &str, title: &str) -> SongItem {
+        SongItem {
+            video_id: id.into(),
+            title: title.into(),
+            artists: "underscores".into(),
+            artist_id: Some("UCunderscores".into()),
+            album: Some("fishmonger".into()),
+            album_id: Some("MPREb_old".into()),
+            explicit: true,
+            ..Default::default()
+        }
+    }
+
+    fn album_card(
+        id: &str,
+        title: &str,
+        by: &str,
+        by_id: Option<&str>,
+        explicit: bool,
+    ) -> BrowseItem {
+        BrowseItem {
+            kind: "album",
+            id: id.into(),
+            title: title.into(),
+            subtitle: Some(format!("Album • {by} • 2021")),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: vec![innertube::models::metadata::ArtistRun {
+                text: by.into(),
+                id: by_id.map(Into::into),
+            }],
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit,
+        }
+    }
+
+    /// #797: the re-release has the album's title and artist, and is as explicit as it was.
+    #[test]
+    fn a_taken_down_album_is_found_by_its_title_and_artist() {
+        let songs = [heard("a", "The fish song")];
+        let pick =
+            |cards: &[BrowseItem]| replacement("MPREb_old", &songs, cards).map(|c| c.id.clone());
+        let cards = [
+            album_card("MPREb_old", "fishmonger", "underscores", Some("UCunderscores"), true),
+            album_card(
+                "MPREb_bsides",
+                "fishmonger (b-sides and demos)",
+                "underscoresfan79",
+                None,
+                false,
+            ),
+            album_card("MPREb_clean", "Fishmonger", "underscores", Some("UCunderscores"), false),
+            album_card("MPREb_new", "fishmonger", "underscores", None, true),
+        ];
+        assert_eq!(pick(&cards).as_deref(), Some("MPREb_new"), "explicit, matched by name");
+        assert_eq!(pick(&cards[..3]).as_deref(), Some("MPREb_clean"), "clean when that's all");
+        assert_eq!(pick(&cards[..2]), None, "not itself, nor another title");
+        let tribute = [album_card("MPREb_t", "fishmonger", "Someone Else", Some("UCx"), true)];
+        assert_eq!(pick(&tribute), None, "another artist's album of the same name");
+    }
+
+    #[test]
+    fn plays_move_onto_the_track_of_the_same_title_once() {
+        let new = |id: &str, title: &str| SongItem {
+            album_id: Some("MPREb_new".into()),
+            ..heard(id, title)
+        };
+        let tracks = [new("n1", "The fish song"), new("n2", "70%"), new("same", "Bozo bozo bozo")];
+        let mv = SongItem { is_video: true, ..heard("mv", "The fish song") };
+        let moves = pair_tracks(
+            &[
+                mv,
+                heard("o1", "the FISH song"),
+                heard("o2", "70%"),
+                heard("o3", "70%"),
+                heard("same", "Bozo bozo bozo"),
+                heard("o4", "Dropped from the re-release"),
+            ],
+            &tracks,
+        );
+        let ids: Vec<_> = moves.iter().map(|(a, b, _)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(ids, [("o1", "n1"), ("o2", "n2")]);
+        let json: SongItem = serde_json::from_str(&moves[0].2).unwrap();
+        assert_eq!(json, tracks[0], "the new track is what the history shows from now on");
     }
 }

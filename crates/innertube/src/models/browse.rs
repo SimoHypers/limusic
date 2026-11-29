@@ -324,6 +324,10 @@ pub struct AlbumPage {
     /// from the artist, related albums. Same response as the tracks, so they cost no extra fetch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<ArtistCarousel>,
+    /// Set when the album asked for is gone from YouTube and this page is the release that replaced
+    /// it (#797): its browseId, which the UI moves its address to. Never set by the parser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
 }
 
 /// Parse a `FEmusic_home` response into filter chips + titled carousel sections. context/08.
@@ -884,6 +888,7 @@ pub fn parse_album(root: &Value) -> AlbumPage {
             .collect(),
         in_library: library_toggle(header)
             .is_some_and(|t| t.get("isToggled").and_then(Value::as_bool).unwrap_or(false)),
+        moved_to: None,
     }
 }
 
