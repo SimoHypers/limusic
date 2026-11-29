@@ -295,8 +295,20 @@
 		return thumb(own, 1200) ?? bgImage;
 	});
 	// Only offer rename/delete on playlists the signed-in user actually owns (backend `owned` flag).
+	// A collaborative one reads `owned: false` (YouTube drops the editable header there), so the
+	// owner's name on it decides instead.
 	// Liked Music reports owned but can't be renamed/deleted, so exclude it explicitly.
-	const editable = $derived((pl?.owned ?? false) && !isLiked);
+	const editable = $derived(
+		((pl?.owned ?? false) ||
+			(!!pl?.collaborative &&
+				ownedByUser({
+					kind: 'playlist',
+					id,
+					title: pl?.title ?? '',
+					subtitle: pl?.subtitle
+				}))) &&
+			!isLiked
+	);
 	// Saving someone else's playlist keeps it on this machine, signed in or not: YouTube has no
 	// "save" for a playlist that doesn't cost an account, and the local one works offline. Your own
 	// playlists, Liked Music and On Repeat are in the library already by definition.
@@ -1069,11 +1081,14 @@
 		title?: string;
 		description?: string;
 		privacy?: string;
+		collaborative?: boolean;
 		cover?: string;
 		thumbnail?: string;
 	}) {
 		if (!pl) return;
-		pl = { ...pl, ...patch };
+		// Pinned while it's known: turning collaboration off would otherwise drop `editable`, and
+		// with it the dialog this patch came from.
+		pl = { ...pl, ...patch, ...(editable ? { owned: true } : {}) };
 		cacheCurrent();
 		if ('title' in patch || 'cover' in patch || 'thumbnail' in patch) {
 			// A row has to keep a name: a page whose header never gave us a title would otherwise
@@ -1082,6 +1097,25 @@
 				...(pl.title ? { title: pl.title } : {}),
 				thumbnail: pl.cover ?? pl.thumbnail
 			});
+		}
+		if ('collaborative' in patch) void rereadRows();
+	}
+
+	// Collaboration changes what the rows themselves carry (who added each one, which ones this
+	// account may remove), and only YouTube knows that, so page 1 is read again. Not `load`: that
+	// closes the dialog the switch sits in, and keeps the rows on screen when page 1 looks the same.
+	async function rereadRows() {
+		const [pid, askedSort, askedDesc, key] = [id, sort, desc, loadedKey];
+		try {
+			const fresh = await api.getPlaylist(pid, readSort(pid) ? fetchSort(sort) : undefined, desc);
+			// A sort picked meanwhile has put its own rows up (`fetchSorted`); these are the old order.
+			if (pid !== id || sort !== askedSort || desc !== askedDesc || loadedKey !== key || !pl) return;
+			pl = { ...fresh, ...(editable ? { owned: true } : {}) };
+			// Every other order cached for it still holds the old rows.
+			invalidateCachedPrefix(`playlist:${pid}`);
+			cacheCurrent();
+		} catch {
+			// The switch itself went through; the rows catch up on the next visit.
 		}
 	}
 
@@ -1646,6 +1680,7 @@
 		title={pl?.title}
 		description={pl?.description}
 		privacy={pl?.privacy}
+		collaborative={pl?.collaborative}
 		cover={pl?.cover}
 		fallback={pl?.thumbnail}
 		onchange={applyEdit}
