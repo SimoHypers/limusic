@@ -2884,6 +2884,13 @@ impl AppState {
             return;
         }
         let url = self.play_url(PinSlot::Next, next_video, &stream_url);
+        // A recording's HLS audio (#802) neither, unless crossfade preloads it
+        // (`Player::can_enqueue`). Asked of what will play: a ready instrumental is a file.
+        if !self.player.can_enqueue(&url) {
+            tracing::debug!(index = next_idx, "next track is a playlist, not primed");
+            self.unpin_karaoke(PinSlot::Next);
+            return;
+        }
         let is_karaoke = url != stream_url;
         if self.player.current_path().as_deref() == Some(&url) {
             return;
@@ -7275,9 +7282,10 @@ fn mpv_stream_url(data: &PlaybackData) -> String {
     // playback. Nothing else is lost, because the proxy's own upstream fetch already goes through
     // `http::client()`, which is proxied.
     //
-    // A live playlist (#424) goes direct too: the chunking proxy serves one byte-range file per
-    // registration, and a playlist is text that names other URLs, which mpv has to fetch itself.
-    if crate::http::has_proxy() || data.live {
+    // A playlist goes direct too, live (#424) or a recording's HLS audio (#802): the chunking proxy
+    // serves one byte-range file per registration, and a playlist is text that names other URLs,
+    // which mpv has to fetch itself.
+    if crate::http::has_proxy() || data.live || player::is_hls(&data.stream_url) {
         return data.stream_url.clone();
     }
     let http = data.stream_url.starts_with("http://") || data.stream_url.starts_with("https://");
