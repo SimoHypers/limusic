@@ -197,7 +197,11 @@
 		"skip_back": "{seconds}초 뒤로",
 		"skip_forward": "{seconds}초 앞으로",
 		"speed": "재생 속도",
-		"scroll_to_end": "맨 아래로 스크롤"
+		"scroll_to_end": "맨 아래로 스크롤",
+		"shuffle_hint": "이 곡들을 무작위 순서로 재생합니다",
+		"dynamic_shuffle": "다이내믹 셔플",
+		"dynamic_shuffle_hint": "좋아할 만한 추천곡을 함께 섞어 재생합니다",
+		"suggested": "다이내믹 셔플 추천곡"
 	},
 	"home": {
 		"good_morning": "즐거운 아침이에요",
@@ -523,7 +527,9 @@
 			"preview": "미리보기",
 			"preview_hint": "슬라이더나 색상 선택기를 드래그하는 동안 이곳에 미리보기가 표시되며, 마우스를 놓으면 앱 전체에 적용됩니다.",
 			"cover_lyric": "앨범 아트 아래에 가사 한 줄 표시",
-			"cover_lyric_hint": "싱크 가사가 있는 곡의 경우 앨범 아트와 곡 제목 사이에 현재 부르는 가사 줄을 표시합니다. 클릭하면 가사 창이 열립니다. 새 레이아웃에서만 지원됩니다."
+			"cover_lyric_hint": "싱크 가사가 있는 곡의 경우 앨범 아트와 곡 제목 사이에 현재 부르는 가사 줄을 표시합니다. 클릭하면 가사 창이 열립니다. 새 레이아웃에서만 지원됩니다.",
+			"player_album": "제목 아래에 앨범 및 발매 연도 표시",
+			"player_album_hint": "아티스트 이름 뒤에 곡의 앨범과 발매 연도를 표시합니다. 앨범을 클릭하면 해당 앨범 페이지가 열립니다. 새 레이아웃에서만 지원됩니다."
 		},
 		"playback": {
 			"audio_quality": "오디오 음질",
@@ -716,7 +722,7 @@
 			"action_seek_backward": "뒤로 이동",
 			"action_seek_backward_hint": "현재 곡의 재생 위치를 10초 뒤로 이동합니다.",
 			"action_toggle_shuffle": "셔플 전환",
-			"action_toggle_shuffle_hint": "대기열의 셔플을 켜거나 끕니다.",
+			"action_toggle_shuffle_hint": "대기열의 재생 모드를 셔플, 다이내믹 셔플, 끄기 순으로 전환합니다.",
 			"action_toggle_repeat": "반복 재생 전환",
 			"action_toggle_repeat_hint": "반복 모드가 해제, 전체 반복, 한 곡 반복 순서로 전환됩니다.",
 			"action_show_app": "앱 화면 표시",
@@ -865,7 +871,14 @@
 			"artwork_note": "선택한 이미지는 즉시 반영되며, 백그라운드에서 YouTube Music에 자동으로 업로드됩니다. 정사각형 구조의 JPEG 또는 PNG 파일이 가장 잘 어울립니다.",
 			"pick_artwork": "재생목록 커버 이미지 선택",
 			"image_filter": "이미지",
-			"local_artwork_note": "이미지는 이 컴퓨터에만 저장됩니다. 정사각형 모양의 JPEG 또는 PNG 파일이 가장 잘 어울립니다."
+			"local_artwork_note": "이미지는 이 컴퓨터에만 저장됩니다. 정사각형 모양의 JPEG 또는 PNG 파일이 가장 잘 어울립니다.",
+			"public_unlisted": "링크가 있는 사용자만 이 재생목록을 볼 수 있습니다.",
+			"collaborate": "공동 작업",
+			"collaborate_on": "초대 링크가 있는 사용자가 이 재생목록에 곡을 추가할 수 있습니다.",
+			"collaborate_off": "다른 사용자가 초대 링크를 통해 곡을 추가할 수 있도록 허용합니다.",
+			"collaborate_private_note": "다른 사용자가 초대 링크를 통해 곡을 추가할 수 있습니다. 이 옵션을 켜면 재생목록이 일부 공개로 전환됩니다.",
+			"get_invite_link": "초대 링크 생성",
+			"invite_link": "초대 링크"
 		},
 		"share": {
 			"title": "공유",
@@ -1022,7 +1035,10 @@
 			"dismiss": "닫기",
 			"alone_hint": "아직 아무도 없습니다. 위의 코드를 공유하여 공간을 채워보세요.",
 			"copy_code": "코드 복사",
-			"copied": "복사됨"
+			"copied": "복사됨",
+			"auto_admit": "초대 코드가 있는 사람 모두 자동 수락",
+			"allow_guests": "모든 참여자에게 재생 제어 허용",
+			"user_joined": "{user} 님이 참여했습니다"
 		},
 		"new_playlist": {
 			"where": "저장 위치",
@@ -1032,6 +1048,15 @@
 			"device_desc": "계정 필요 없음, 이 컴퓨터에 유지됨",
 			"device_only": "이 컴퓨터에 유지되며 계정이 필요 없습니다. 대신 YouTube Music에서 재생목록을 만들려면 로그인하세요.",
 			"local_files": "컴퓨터의 곡은 이 기기의 재생목록에만 담을 수 있습니다."
+		},
+		"collab_invite": {
+			"desc": "이 재생목록의 공동 작업에 초대되었습니다. 참여하면 곡을 추가할 수 있으며 내 보관함에도 저장됩니다.",
+			"fallback_title": "공동 작업 재생목록",
+			"loading": "재생목록 정보를 불러오는 중…",
+			"sign_in_required": "이 재생목록에 공동 작업자로 참여하려면 YouTube Music 계정에 로그인하세요.",
+			"view_only": "보기만 하기",
+			"join": "참여 및 공동 작업",
+			"joining": "참여 중…"
 		}
 	},
 	"integrations": {
@@ -1093,7 +1118,8 @@
 		"show_video": "비디오 표시",
 		"zoom": "화면 배율",
 		"close_comments": "댓글 닫기",
-		"share_start_time": "시작 시간"
+		"share_start_time": "시작 시간",
+		"collaborate_playlist": "재생목록 공동 작업"
 	},
 	"lyrics": {
 		"title": "가사",
@@ -1176,7 +1202,11 @@
 		"text_size": "글자 크기",
 		"text_size_hint": "가사 글자 크기를 크게 또는 작게 조절합니다",
 		"text_size_larger": "글자 크게",
-		"text_size_smaller": "글자 작게"
+		"text_size_smaller": "글자 작게",
+		"save_lrc": "LRC 파일로 저장",
+		"save_lrc_hint": "다른 플레이어나 편집기에서 사용할 수 있도록 단어별 싱크가 포함된 LRC 파일로 가사를 저장합니다",
+		"save_lrc_done": "가사가 저장되었습니다",
+		"save_lrc_failed": "파일을 저장할 수 없습니다."
 	},
 	"queue": {
 		"title": "대기열"
@@ -1691,7 +1721,12 @@
 		"rejected_title": "검토자가 마지막으로 제출한 버전을 반려했습니다",
 		"rejected_reason": "반려 사유: {reason}. 내용을 수정한 뒤 다시 제출할 수 있습니다.",
 		"rejected_no_reason": "반려 사유가 입력되지 않았습니다. 내용을 수정한 뒤 다시 제출할 수 있습니다.",
-		"rejected_open": "내 버전 열기"
+		"rejected_open": "내 버전 열기",
+		"start_mark": "가사가 없는 곡입니다",
+		"start_mark_hint": "연주곡으로 표시하면 다른 곡의 잘못된 가사 대신 연주곡 안내가 표시됩니다. 연주곡 표시에는 포인트가 지급되지 않습니다.",
+		"start_mark_go": "연주곡으로 표시",
+		"singer_names": "가창자 이름",
+		"singer_name_of": "{singer} 이름"
 	},
 	"stats": {
 		"title": "감상 통계",

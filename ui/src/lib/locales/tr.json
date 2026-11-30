@@ -988,7 +988,8 @@
 			"dismiss": "Çıkart",
 			"alone_hint": "Şimdilik başka biri yok. Odayı doldurmak için yukarıdaki kodu paylaşın.",
 			"copy_code": "Kodu kopyala",
-			"copied": "Kopyalandı"
+			"copied": "Kopyalandı",
+			"user_joined": "{user} katıldı"
 		},
 		"new_playlist": {
 			"where": "Saklanacağı yer",
@@ -1142,7 +1143,11 @@
 		"feedback_banned": "Bu hesap oy veremez veya rapor gönderemez.",
 		"feedback_failed": "Limusic Lyrics'e ulaşılamadı, bu nedenle kaydedilemedi.",
 		"sync_hint": "Bir kez tıklayın. Herkes sözcük sözcük dinlesin.",
-		"improve_hint": "Yanlış olan bir kelimeyi veya zamanlamayı düzeltin."
+		"improve_hint": "Yanlış olan bir kelimeyi veya zamanlamayı düzeltin.",
+		"save_lrc": "LRC dosyası olarak kaydet",
+		"save_lrc_hint": "Şarkı sözlerinizi diğer oynatıcılar ve düzenleyicilerde kullanmak için bir LRC dosyası olarak kaydedin",
+		"save_lrc_done": "Şarkı sözleri kaydedildi",
+		"save_lrc_failed": "Dosya kaydedilemedi."
 	},
 	"queue": {
 		"title": "Sıra"
@@ -1233,7 +1238,8 @@
 		"comment_write_rejected": "YouTube bunu kabul etmedi. Metnin hâlâ duruyor.",
 		"comment_write_failed": "Gönderilemedi. Metnin hâlâ duruyor.",
 		"comment_write_unconfirmed": "Yorumunuzun yayınlanıp yayınlanmadığından emin olamadık. Tekrar göndermeden önce lütfen kontrol edin.",
-		"comment_posted": "Yayınlandı. Yorumlar yeniden yüklendiğinde görünecektir."
+		"comment_posted": "Yayınlandı. Yorumlar yeniden yüklendiğinde görünecektir.",
+		"playlist_not_editable": "Sadece {playlist} listesinin sahibi bu listeye şarkı ekleyebilir."
 	},
 	"history": {
 		"title": "Geçmiş",
@@ -1396,7 +1402,9 @@
 		"update_none": "Spotify ile zaten güncel durumdasınız",
 		"nudge_desc": "Birkaç tıklamayla çalma listelerinizi ve Beğenilen Şarkılarınızı aktarın.",
 		"nudge_title": "Spotify'dan mı geliyorsunuz?",
-		"paste_link_hint": "YouTube'da sadece video olarak mı var? Bağlantısını yapıştırın."
+		"paste_link_hint": "YouTube'da sadece video olarak mı var? Bağlantısını yapıştırın.",
+		"keep_updated_desc": "Limusic, başlatıldığında ve birkaç saatte bir Spotify çalma listesini kontrol eder; buna göre şarkıları ekler, çıkarır ve sırasını değiştirir.",
+		"auto_update_done": "{name} Spotify'dan güncellendi: {added} eklendi, {removed} kaldırıldı"
 	},
 	"comments": {
 		"title": "Yorumlar",
@@ -1442,7 +1450,8 @@
 		"delete_desc": "Bu işlem geri alınamaz. Bu içeriğe yapılan tüm yanıtlar da silinecektir.",
 		"hearted": "Sanatçı tarafından beğenildi",
 		"creator": "Üretici",
-		"reload_needed": "Yorumlar güncel değil. Devam etmek için sayfayı yeniden yükleyin."
+		"reload_needed": "Yorumlar güncel değil. Devam etmek için sayfayı yeniden yükleyin.",
+		"jump_to": "{time} zamanına atla"
 	},
 	"stats": {
 		"title": "Dinleme istatistikleri",
@@ -1693,7 +1702,9 @@
 		"fix_undo_title": "Değişiklikleriniz geri alınsın mı?",
 		"fix_undo_body": "Şarkı sözü, daha önce gönderilen haline geri dönüyor.",
 		"preset_timing": "Zamanlama yanlış",
-		"preset_words": "Bazı sözcükler yanlış"
+		"preset_words": "Bazı sözcükler yanlış",
+		"note_for": "{handle} için not",
+		"note_for_anonymous": "Yazar için not"
 	},
 	"lyrics_editor": {
 		"step_text": "Metin",
@@ -1780,7 +1791,7 @@
 		"no_song_hint": "Ardından şarkı sözlerinden düzenleyiciyi açın. Yerel dosyalar ve canlı yayınlara katkıda bulunulamaz.",
 		"start_lead": "Metinden başlayın, ardından şarkıyı çalın ve her kelime söylendiğinde bir tuşa tıklayın. Sizden sonra şarkıyı çalan herkes sonucu görür.",
 		"start_sources_hint": "Bu şarkı için her kaynağın sunduğu sözler. Şarkıda söylenenlere en yakın olandan başlayın.",
-		"start_failed": "Hiçbir şarkı sözü okunamadı.",
+		"start_failed": "Kaynaktan hiçbir şarkı sözü okunamadı.",
 		"too_large": "Bu dosya, şarkı sözü dosyası olmak için fazla büyük.",
 		"preview_note": "Dinleyiciler, şarkının gerçek hızında bunu görecekler. Henüz zamanlamasını yapmadığınız satırlar hariç.",
 		"discard_body": "Bu cihazda bu şarkı için ayarladığınız tüm zamanlamalar silinecek. Bu geri alınamaz.",
@@ -1793,7 +1804,7 @@
 		"blocked_remote": "Devam etmek için bu bilgisayara geri dönün. Taslağınız kaydedildi.",
 		"other_song_title": "{title} artık oynatılmıyor",
 		"bg_hint": "Arka planda söylenen sözcüklere tıklayın.",
-		"bg_word_hint": "Arka plan vokalleri açık veya kapalı",
+		"bg_word_hint": "Arka plan vokallerini açma ve kapama",
 		"voice": "Ses - Süre",
 		"err_banned": "Taslağınız bu cihazda saklanır.",
 		"err_invalid_title": "Hizmet, bu şarkı sözlerini reddetti",
@@ -1838,7 +1849,7 @@
 		"too_many": "Bir şarkı sözü en fazla 1.000 satırdan oluşabilir.",
 		"submit_not_ready": "Şarkı sözleri gönderilebilmesi için her satırda kelime zamanlamalarının belirtilmesi gerekir.",
 		"word_seek_hint": "Bu kelimeden devam et",
-		"line_more": "Bu satırla ilgili daha fazlası",
+		"line_more": "Bu satırın devamı",
 		"loop_hint": "Siz başkasına geçene kadar bu satırı tekrarlar",
 		"tap_offset_hint": "Her tıklamaya milisaniye cinsinden eklenir. Tıklamalarınız gecikiyorsa negatif bir sayı kullanın.",
 		"restart": "Satırı yeniden başlat",
@@ -1850,7 +1861,28 @@
 		"say_line": "Bu satırın henüz başlangıcı yok. Başladığında tıklayın.",
 		"say_line_sub": "Sözleri daha sonra gelir.",
 		"say_timed": "Doğru gözüküyor mu? Devam edin.",
-		"say_timed_sub": "Ya da bir sözcüğün kenarını sürükleyerek düzeltin."
+		"say_timed_sub": "Ya da bir sözcüğün kenarını sürükleyerek düzeltin.",
+		"blocked_room": "Düzenleyici, şarkıyı döngüye sokar ve hızını düşürür; bu durumda oda şarkıya ayak uyduramaz. Devam etmek için odadan ayrılın. Taslağınız kaydedildi.",
+		"singer_names": "İsimler",
+		"singer_name_of": "{singer} için isim",
+		"singer_names_hint": "Şarkı sözlerinde her şarkıcının bölümü yukarıda gösterilmiştir.",
+		"voice_hint": "Öncü ve arkaplan vokallerinin zamanlamaları ayrı ayrı ayarlanmıştır, böylece birbirleriyle üst üste gelebilirler. V tuşu aralarında geçiş yapar.",
+		"say_bg_words_sub": "Bunlar öncünün altından başlayabilir ve döngü bir sonraki satırın üzerinden devam eder.",
+		"strip_empty": "Tıkladığınız her kelime için burada bir blok belirir.",
+		"strip_no_start": "Satır başladığında bir kez dokunun.",
+		"empty_line": "Boş bir satır. Metnini yazın.",
+		"text": "Satırın metni",
+		"text_placeholder": "Satırın metni",
+		"text_hint": "Boşluk, bir kelimeyi sonlandırır. Bir kelimenin arasına | işareti koyduğunuzda, kelime parçalara ayrılır ve bu parçaları tek tek tıklayarak seçebilirsiniz.",
+		"split": "Satırı imlecin bulunduğu yerden böl",
+		"join": "Sonraki satırla birleştir",
+		"resplit": "Tekrar kelimelere ayır",
+		"drag_hint": "Bir kelimenin başlangıç veya bitiş noktasını değiştirmek için bir kelimenin kenarlarını sürükleyin. Şarkının o bölgedeki kısmını görmek için parçayı sürükleyin. Bir kelimenin üzerine tıklayarak o kelimeden itibaren çalın.",
+		"ready_body": "Önizlemede bir kez gözden geçirin, sonra gönderin. Hâlâ herhangi bir satırı seçip düzeltebilirsin.",
+		"sent_published": "Limusic Lyrics’e katkı sağladığınız için teşekkür ederiz.",
+		"err_signed_out_title": "Oturumunuz kapatıldı",
+		"err_signed_out": "Taslağınız kaydedildi. İsimsiz olarak göndermek için tekrar gönderin ya da önce ayarlardan hesabınızı bağlayın.",
+		"err_banned_title": "Bu hesap şarkı sözleri gönderemez"
 	},
 	"limusic": {
 		"account": "Hesabınız",
@@ -1898,7 +1930,8 @@
 		"note_taken_down": "Kaldırıldı",
 		"note_quote": "“{reason}”",
 		"note_fixed_silent": "Bir denetimci bunu onaylamadan önce düzeltme yaptı.",
-		"note_no_reason": "Sebep belirtilmedi."
+		"note_no_reason": "Sebep belirtilmedi.",
+		"none_hint": "İlk şarkı sözlerini göndermek, isimsiz birini yaratır."
 	},
 	"team": {
 		"err_gone": "Bu hesap artık mevcut değil.",
@@ -1915,6 +1948,31 @@
 		"stat_overturned_hint": "Sonradan iptal edilen onaylar",
 		"stat_overturned": "Devrildi",
 		"stat_last": "Son denetleme",
-		"stat_never": "Asla"
+		"stat_never": "Asla",
+		"you": "(sen)",
+		"banned": "Yasaklandı",
+		"stats": "{score} puan · {approved} onaylandı · {rejected} reddedildi",
+		"joined": "{when} tarihinde katıldı",
+		"role_user": "Katkıda bulunan",
+		"role_reviewer": "Denetimci",
+		"role_admin": "Yönetici",
+		"role_for": "{handle} için rol",
+		"make_reviewer": "Denetimci ekle",
+		"more": "{handle} hakkında daha fazlası",
+		"open_profile": "Profili limusic.app'de görüntüle",
+		"ban": "Katkıda bulunanı yasakla",
+		"unban": "Yasağı kaldır",
+		"ban_title": "{handle} yasaklansın mı?",
+		"ban_body": "Hesapları devre dışı bırakılır, inceleme bekleyen tüm içerikleri reddedilir ve oyları artık sayılmaz. Daha sonra bu kullanıcıların engellemesini kaldırabilirsiniz.",
+		"role_set": "{handle} artık {role} konumundadır.",
+		"banned_toast": "{handle} yasaklandı.",
+		"unbanned_toast": "{handle} artık yasaklı değil.",
+		"not_allowed_title": "Bu sayfa, yöneticiler ve denetim sorumluları içindir",
+		"not_allowed": "Yalnızca yöneticiler ve denetim sorumluları incelemeyi yapacak kişileri değiştirebilir.",
+		"err_forbidden": "Hesabınız takımı yönetemez.",
+		"err_own": "Kendi rolünüzü değiştiremezsiniz ya da kendinizi engelleyemezsiniz.",
+		"results": "Sonuçlar",
+		"no_results": "Bu isimde kimse yok.",
+		"no_contributors": "Henüz puan sahibi hiçbir katkıda bulunan yok."
 	}
 }
