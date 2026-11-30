@@ -29,9 +29,10 @@ YouTube Music client, and grew from there.
 
 > **This is a fork.** It is based on upstream v1.4.1 and adds a local Control
 > API, a single Integrations settings area, titlebar integration toggles,
-> fork-controlled self-updates, and an opt-in shared-control mode for Listen
-> Together sessions between fork clients. It is not published by the upstream
-> project; releases live in [Mjhenning/limusic](https://github.com/Mjhenning/limusic).
+> upstream-signed self-updates, and an opt-in shared-control mode for Listen
+> Together sessions between capable clients. It is not published by the upstream
+> project; signed releases come from [SimoHypers/limusic](https://github.com/SimoHypers/limusic),
+> and unsigned QA artifacts are built on demand in [Mjhenning/limusic](https://github.com/Mjhenning/limusic).
 
 </div>
 
@@ -91,7 +92,7 @@ Discord.
 
 **Together**
 
-- Listen Together rooms with friends, with opt-in shared control between fork clients
+- Listen Together rooms with friends, with opt-in shared control between capable clients
 - Link [Limusic for Android](https://github.com/SimoHypers/limusic-android) and move the music between them
 - Last.fm and ListenBrainz scrobbling
 - Discord Rich Presence
@@ -144,7 +145,7 @@ Discord.
 <h2 align="center">Download & Install</h2>
 
 <p align="center">
-  <a href="https://github.com/Mjhenning/limusic/releases/latest">
+  <a href="https://github.com/SimoHypers/limusic/releases/latest">
     <img src="https://img.shields.io/badge/GitHub_Releases-100000?style=for-the-badge&logo=github&logoColor=white" height="40">
   </a>
 </p>
@@ -303,7 +304,7 @@ cargo run -p sync-server        # plain WebSocket on 0.0.0.0:8080
 Front it with something that terminates TLS (Tailscale Funnel, Cloudflare
 Tunnel), then paste the `wss://` URL into the Listen Together panel in the app.
 
-Between fork clients, a host can turn on **Shared Listen Together control** in
+Between capable clients, a host can turn on **Shared Listen Together control** in
 Settings ▸ Integrations. Guests' Control API mutations are then forwarded to
 that host and applied as if the host issued them; base clients still join and
 suggest tracks, but cannot control playback. Queue rows keep both names when a
