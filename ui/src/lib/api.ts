@@ -526,6 +526,8 @@ export { DEFAULT_REVERB } from './effect-presets';
 /** Session-only tempo, pitch, and independent reverb controls. */
 export const setPlaybackParams = (speed: number, semitones: number, reverb: Reverb) =>
 	invoke<void>('set_playback_params', { speed, semitones, reverb });
+/** The lyrics pages' session-only hold on crossfade (#694); the setting is untouched. */
+export const setCrossfadeHold = (on: boolean) => invoke<void>('set_crossfade_hold', { on });
 export const onPlaybackParams = (cb: (p: { speed: number; semitones: number; reverb: Reverb }) => void) =>
 	listen<{ speed: number; semitones: number; reverb: Reverb }>('playback-params', (e) => cb(e.payload));
 export const getQueue = () => invoke<QueueState>('get_queue');

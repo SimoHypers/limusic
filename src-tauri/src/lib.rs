@@ -1034,6 +1034,19 @@ pub fn run() {
             if let Some(config) = app.config().app.windows.first() {
                 let w =
                     http::proxied(tauri::WebviewWindowBuilder::from_config(&handle, config)?)
+                        // A full reload (devtools, a Vite full reload) runs none of the old
+                        // page's Svelte cleanup, so a lyrics page's crossfade hold (#694) would
+                        // never be released. Started fires once a new document commits (WebKitGTK
+                        // `Committed`, WebView2 `ContentLoading`, WKWebView
+                        // `didCommitNavigation`), never on pushState, so SPA navigation doesn't
+                        // trip it. On the first load AppState doesn't exist yet.
+                        .on_page_load(|w, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                                if let Some(state) = w.try_state::<Arc<AppState>>() {
+                                    state.drop_crossfade_hold();
+                                }
+                            }
+                        })
                         .build()?;
                 keep_on_screen(&w);
             }
@@ -1479,6 +1492,7 @@ pub fn run() {
             commands::playback_clock,
             commands::set_volume,
             commands::set_playback_params,
+            commands::set_crossfade_hold,
             commands::set_karaoke,
             commands::get_queue,
             commands::get_playback,

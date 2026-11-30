@@ -21,6 +21,7 @@ import { appearance } from './theme.svelte';
 import { currentLocale, pushLocaleToRust, t } from './i18n.svelte';
 import { friendlyNetError, isUnreachable } from './neterr';
 import { whenBackOnline } from './reconnect';
+import { holdCounter } from './hold';
 import { parseScrobbleConfig } from './scrobble';
 
 export const playback = $state({
@@ -1627,6 +1628,7 @@ export const ui = $state({
 	channelPickerOpen: false,
 	channelPickerRequired: false, // true while a multi-channel login is not finalized yet
 	channelIdentities: [] as AccountIdentity[],
+	crossfadeHeld: false, // a lyrics page is holding crossfade off (#694), Settings says so
 	// Bumped by `refreshView`. The root layout keys the page on it alongside `auth.epoch`, so a
 	// refresh remounts the current route the same way a sign-in does.
 	epoch: 0,
@@ -1634,6 +1636,19 @@ export const ui = $state({
 	// breakpoint). Here rather than in Sidebar because the now-playing view and the fullscreen
 	// lyrics panel are overlays that offset themselves by the sidebar's width.
 	sidebarCollapsed: browser && localStorage.getItem('sidebar_collapsed') === '1'
+});
+
+// One promise chain, so the hold and release calls reach Rust in the order they were decided.
+let chain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Hold crossfade off while a lyrics page needs a song's last seconds (#694): the lyric editor for
+ * as long as it is open, /review while its song plays. Returns the release. Counted, because one
+ * page's release and the next one's hold can come in either order.
+ */
+export const holdCrossfade = holdCounter((on) => {
+	ui.crossfadeHeld = on;
+	chain = chain.then(() => api.setCrossfadeHold(on)).catch(() => {});
 });
 
 /**

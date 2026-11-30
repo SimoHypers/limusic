@@ -1049,7 +1049,9 @@
 									badge: t('settings.themes.experimental'),
 									desc: crossfadeSuspended
 										? t('settings.playback.crossfade_lt_paused')
-										: t('settings.playback.crossfade_hint'),
+										: ui.crossfadeHeld
+											? t('settings.playback.crossfade_lyrics_paused')
+											: t('settings.playback.crossfade_hint'),
 									control: crossfadeSwitch,
 									tall: true
 								})}

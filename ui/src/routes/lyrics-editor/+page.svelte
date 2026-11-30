@@ -21,6 +21,10 @@
 	//   - tempo: set while `active`, put back by the same effect's cleanup, which runs when the page
 	//     is left, another song starts, the window goes to the tray, the player view or theater
 	//     covers the page, or a Listen Together room is joined;
+	//   - crossfade: held off for as long as the page is open (#694), in every mode, under the
+	//     player view or theater, in the tray, across songs, and released when the page is left.
+	//     A fade swaps to the next song seconds before the end, where the last lines are. The
+	//     saved setting is untouched;
 	//   - position: the loop seeks. It is a timer on this page, so it stops with the page.
 	// Nothing else: it never pauses, and never touches the queue or repeat.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -69,7 +73,7 @@
 	import SongMap from '$lib/components/SongMap.svelte';
 	import * as api from '$lib/api';
 	import { isLocalId } from '$lib/api';
-	import { np, playAt, playback, seekTo, toast, ui } from '$lib/player.svelte';
+	import { holdCrossfade, np, playAt, playback, seekTo, toast, ui } from '$lib/player.svelte';
 	import { inRoom } from '$lib/lt.svelte';
 	import { link } from '$lib/link.svelte';
 	import { limusic, liveRevision, refreshAccount, submitLyrics } from '$lib/limusic.svelte';
@@ -932,6 +936,9 @@
 		else return;
 		e.preventDefault();
 	}
+
+	// Its own onMount: the one below returns early without a track, and the hold is the page's.
+	onMount(() => holdCrossfade());
 
 	onMount(() => {
 		if (!track) {

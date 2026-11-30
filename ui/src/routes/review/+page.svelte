@@ -54,7 +54,7 @@
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import LimusicNotice from '$lib/components/LimusicNotice.svelte';
 	import LyricsView, { prefs as lyricsPrefs, toggle as toggleLyricsPref } from '$lib/components/LyricsView.svelte';
-	import { playback, seekTo, toast } from '$lib/player.svelte';
+	import { holdCrossfade, playback, seekTo, toast } from '$lib/player.svelte';
 	import { limusic, refreshAccount } from '$lib/limusic.svelte';
 	import { currentLocale, t } from '$lib/i18n.svelte';
 	import { keyOf, typing } from '$lib/shortcuts';
@@ -256,6 +256,10 @@
 		api.startRadio('song', item.video_id, item.title, 0).catch((e) => toast.error(String(e)));
 	}
 	const onSong = $derived(!!open && playback.now?.videoId === open.video_id);
+	// A click on a late line seeks into the crossfade window, which fades to the next song (#694).
+	$effect(() => {
+		if (onSong) return holdCrossfade();
+	});
 
 	async function openItem(item: api.LimusicQueueItem) {
 		open = item;
