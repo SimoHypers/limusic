@@ -1241,6 +1241,7 @@
 			"approve": "Let in",
 			"decline": "Decline",
 			"auto_admit": "Let in anyone with the code",
+			"allow_guests": "Let everyone control playback",
 			"user_joined": "{user} joined",
 			"queue_it": "Queue it",
 			"dismiss": "Dismiss",

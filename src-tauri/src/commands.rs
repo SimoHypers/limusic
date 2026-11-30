@@ -2872,6 +2872,14 @@ pub async fn lt_set_auto_admit(state: St<'_>, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Host: let guests play, pause, skip, seek and edit the queue (#603). Persisted like auto-admit.
+#[tauri::command]
+pub async fn lt_set_allow_guests(state: St<'_>, on: bool) -> Result<(), String> {
+    state.db.set_setting("lt_guest_control", if on { "1" } else { "0" });
+    state.lt.set_allow_guests(on).await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn lt_create_room(state: St<'_>, username: String) -> Result<(), String> {
     state.lt.create_room(username).await;

@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use listen_protocol::{
-    ClientMessage, Playback, PlaybackKind, RoomState, ServerMessage, Suggestion, Track, User,
+    ClientMessage, Playback, PlaybackKind, RemoteAction, RoomState, ServerMessage, Suggestion,
+    Track, User,
 };
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpStream;
@@ -49,11 +50,20 @@ pub enum SyncCommand {
     SyncQueue {
         queue: Vec<Track>,
     },
+    /// Guest: the host's shuffle and repeat, for the buttons (#603).
+    Modes {
+        shuffle: bool,
+        repeat: String,
+    },
     /// Host: a guest's track to insert at the guest boundary (auto-approved suggestion,
     /// `queued_by` already stamped with the guest's name).
     GuestAdd {
         track: Track,
     },
+    /// Host: a guest's control, already let through by [`Inner::admit_guest`]. A queue row is
+    /// named by its place in the queue the guests were sent: 0 the playing track, then the
+    /// shareable rows after it (`AppState::current_change_track`).
+    GuestControl(RemoteAction),
     /// We just became host of a freshly-created room — seed the room with our current now-playing.
     HostSeed,
     /// We left / were kicked / became host — stop applying remote playback.
@@ -127,7 +137,19 @@ struct Inner {
     /// `reset_room` keeps it. Done here rather than on the server so it works with any server
     /// version, and a guest who becomes host goes by their own choice.
     auto_admit: bool,
+    /// Host: let guests play, pause, skip, seek and edit the queue (#603). A preference like
+    /// `auto_admit`: each host announces it on taking the role, since the server drops it on a
+    /// host change.
+    allow_guests: bool,
+    /// The room's flag: the host lets guests control it. What a guest's controls go by.
+    guest_control: bool,
+    /// Host: when the last guest track change ran, for [`GUEST_SKIP_GAP`].
+    last_guest_skip: Option<std::time::Instant>,
 }
+
+/// Host: the least time between two guest track changes. Each is a stream resolve on the host's
+/// IP, so a guest holding Next must not turn into a burst of them.
+const GUEST_SKIP_GAP: Duration = Duration::from_millis(500);
 
 impl Default for Role {
     fn default() -> Self {
@@ -164,6 +186,7 @@ impl Inner {
         self.queue.clear();
         self.pending_joins.clear();
         self.suggestions.clear();
+        self.guest_control = false;
         self.outbound = None;
         self.status_connected = false;
         self.connecting = false;
@@ -195,7 +218,34 @@ impl Inner {
         }
     }
 
+    /// Host: whether to run a guest's control. Only what a guest's player bar and queue panel
+    /// send; adding goes through suggestions as before, and replacing the queue and the Autoplay
+    /// setting stay the host's.
+    fn admit_guest(&mut self, action: &RemoteAction, now: std::time::Instant) -> bool {
+        if self.role != Role::Host || !self.allow_guests {
+            return false;
+        }
+        match action {
+            RemoteAction::Play
+            | RemoteAction::Pause
+            | RemoteAction::Seek { .. }
+            | RemoteAction::Remove { .. }
+            | RemoteAction::Move { .. }
+            | RemoteAction::SetShuffle { .. }
+            | RemoteAction::SetRepeat { .. } => true,
+            RemoteAction::Next | RemoteAction::Previous | RemoteAction::PlayIndex { .. } => {
+                if self.last_guest_skip.is_some_and(|t| now.duration_since(t) < GUEST_SKIP_GAP) {
+                    return false;
+                }
+                self.last_guest_skip = Some(now);
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn absorb(&mut self, state: &RoomState) {
+        self.guest_control = state.guest_control;
         self.room_code = Some(state.room_code.clone());
         self.users = state.users.clone();
         self.current_track = state.current_track.clone();
@@ -217,11 +267,17 @@ impl LtSession {
         app: AppHandle,
         server_url: String,
         auto_admit: bool,
+        allow_guests: bool,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<SyncCommand>) {
         // rustls needs a process-wide crypto provider before the first `wss://` handshake.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
-        let inner = Inner { server_url: stored_url(server_url), auto_admit, ..Inner::default() };
+        let inner = Inner {
+            server_url: stored_url(server_url),
+            auto_admit,
+            allow_guests,
+            ..Inner::default()
+        };
         let s = Arc::new(LtSession {
             app,
             inner: Arc::new(Mutex::new(inner)),
@@ -245,6 +301,42 @@ impl LtSession {
             self.send(ClientMessage::ApproveJoin { user_id }).await;
         }
         self.emit_state().await;
+    }
+
+    /// Host: let guests control playback, or stop. Sent at once when hosting, and on taking the
+    /// role otherwise.
+    pub async fn set_allow_guests(&self, on: bool) {
+        self.inner.lock().await.allow_guests = on;
+        self.announce_guest_control().await;
+        self.emit_state().await;
+    }
+
+    /// As host, bring the room's flag to our choice. Runs on taking the role (the server starts
+    /// every host at off) and on a reconnect (a change made while the socket was down was lost).
+    /// An old server ignores the message.
+    async fn announce_guest_control(&self) {
+        let on = {
+            let mut inner = self.inner.lock().await;
+            if inner.role != Role::Host || inner.guest_control == inner.allow_guests {
+                return;
+            }
+            inner.guest_control = inner.allow_guests;
+            inner.allow_guests
+        };
+        self.send(ClientMessage::SetGuestControl { on }).await;
+    }
+
+    /// Guest, in a room whose host lets guests control it: send `action` to the host, whose app
+    /// runs it and broadcasts the result. False otherwise (also while the socket is down), and the
+    /// caller goes on as before.
+    pub async fn guest_control(&self, action: RemoteAction) -> bool {
+        let inner = self.inner.lock().await;
+        if inner.role != Role::Guest || !inner.guest_control {
+            return false;
+        }
+        let Some(tx) = &inner.outbound else { return false };
+        let action = serde_json::to_value(action).expect("serialize RemoteAction");
+        tx.send(ClientMessage::Remote { action, to: None }).is_ok()
     }
 
     /// True when we're in a room in any role.
@@ -535,8 +627,22 @@ impl LtSession {
             ServerMessage::LinkJoined { .. }
             | ServerMessage::PairCode { .. }
             | ServerMessage::Paired { .. }
-            | ServerMessage::Remote { .. }
             | ServerMessage::LinkStatus { .. } => return false,
+
+            // A guest's control (#603). One this build doesn't know is dropped.
+            ServerMessage::Remote { action, .. } => {
+                let Ok(action) = serde_json::from_value::<RemoteAction>(action) else {
+                    return false;
+                };
+                let run = self.inner.lock().await.admit_guest(&action, std::time::Instant::now());
+                if run {
+                    let _ = self.sync_tx.send(SyncCommand::GuestControl(action));
+                }
+                return false;
+            }
+            ServerMessage::GuestControl { on } => {
+                self.inner.lock().await.guest_control = on;
+            }
 
             ServerMessage::RoomCreated { room_code: _, user_id, session_token, state } => {
                 {
@@ -549,6 +655,7 @@ impl LtSession {
                 }
                 // Seed the room with whatever we're currently playing.
                 let _ = self.sync_tx.send(SyncCommand::HostSeed);
+                self.announce_guest_control().await;
             }
 
             ServerMessage::JoinRequest { user_id, username } => {
@@ -587,7 +694,9 @@ impl LtSession {
                     inner.my_id = Some(user_id);
                     inner.absorb(&state);
                 }
-                if !is_host {
+                if is_host {
+                    self.announce_guest_control().await;
+                } else {
                     let _ = self.sync_tx.send(SyncCommand::ApplyState(state));
                 }
             }
@@ -637,6 +746,8 @@ impl LtSession {
                     let me = inner.my_id.clone();
                     let became = me.as_deref() == Some(host_id.as_str());
                     inner.role = if became { Role::Host } else { Role::Guest };
+                    // The server drops it with the role; the new host sets it again if they want.
+                    inner.guest_control = false;
                     if !became {
                         // The server re-sends these to the new host; ours can't be acted on now.
                         inner.pending_joins.clear();
@@ -647,6 +758,7 @@ impl LtSession {
                 if became_host {
                     // We now control playback locally — stop applying remote sync.
                     let _ = self.sync_tx.send(SyncCommand::Release);
+                    self.announce_guest_control().await;
                     self.emit_notice("You're the host now.").await;
                 }
             }
@@ -731,6 +843,10 @@ impl LtSession {
                 _ => {}
             }
         }
+        let modes = (p.shuffle.is_some() || p.repeat.is_some()).then(|| SyncCommand::Modes {
+            shuffle: p.shuffle.unwrap_or_default(),
+            repeat: p.repeat.clone().unwrap_or_default(),
+        });
         let cmd = match p.kind {
             PlaybackKind::Play => Some(SyncCommand::Play { position_ms: p.position_ms }),
             PlaybackKind::Pause => Some(SyncCommand::Pause { position_ms: p.position_ms }),
@@ -744,7 +860,7 @@ impl LtSession {
             PlaybackKind::SyncQueue => p.queue.map(|queue| SyncCommand::SyncQueue { queue }),
             PlaybackKind::SetVolume => None,
         };
-        if let Some(cmd) = cmd {
+        for cmd in [cmd, modes].into_iter().flatten() {
             let _ = self.sync_tx.send(cmd);
         }
     }
@@ -776,6 +892,9 @@ impl LtSession {
             "myId": inner.my_id,
             "serverUrl": inner.server_url,
             "autoAdmit": inner.auto_admit,
+            "allowGuests": inner.allow_guests,
+            // A guest's controls go to the host (#603).
+            "guestControl": inner.guest_control,
             // Sent so the settings panel can show what "the default" actually is once the user
             // opens it. `serverUrl` stays empty until they pick their own, which is what keeps the
             // address off every other screen.
@@ -806,7 +925,11 @@ impl LtSession {
 /// connect to that host and offer the user's NTLM credentials. Outbound, the same rule keeps our
 /// local paths, and the username in them, off the relay; guests couldn't play the file anyway.
 pub(crate) fn shareable(t: &Track) -> bool {
-    t.id.len() == 11 && t.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    shareable_id(&t.id)
+}
+
+pub(crate) fn shareable_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn keep_shareable(p: &mut Playback) {
@@ -843,7 +966,8 @@ fn sanitize(sm: &mut ServerMessage) {
         | ServerMessage::SuggestionRejected { .. }
         | ServerMessage::Kicked { .. }
         | ServerMessage::Error { .. }
-        // Link only (`handle` ignores them); a remote `play_track` never reaches this socket.
+        | ServerMessage::GuestControl { .. }
+        // A guest's control: `admit_guest` lets through none that carries a track.
         | ServerMessage::Remote { .. }
         | ServerMessage::PairCode { .. }
         | ServerMessage::Paired { .. }
@@ -1029,6 +1153,38 @@ mod tests {
         h.set_auto_admit(true);
         h.reset_room();
         assert!(h.auto_admit);
+    }
+
+    #[test]
+    fn a_host_runs_guest_controls_only_when_allowed() {
+        let t0 = std::time::Instant::now();
+        let mut h = host(false);
+        assert!(!h.admit_guest(&RemoteAction::Pause, t0));
+        h.allow_guests = true;
+        assert!(h.admit_guest(&RemoteAction::Pause, t0));
+        assert!(h.admit_guest(&RemoteAction::Seek { position_ms: 1000 }, t0));
+        // Replacing the queue stays the host's.
+        assert!(!h.admit_guest(&RemoteAction::PlayTrack { track: track("dQw4w9WgXcQ") }, t0));
+        assert!(!h.admit_guest(&RemoteAction::ClearQueued, t0));
+        assert!(!h.admit_guest(&RemoteAction::SetAutoplay { on: false }, t0));
+        assert!(h.admit_guest(&RemoteAction::SetRepeat { mode: "one".into() }, t0));
+
+        // A held Next is one track change per gap, whichever control asks for it.
+        let soon = t0 + GUEST_SKIP_GAP / 2;
+        assert!(h.admit_guest(&RemoteAction::Next, t0));
+        assert!(!h.admit_guest(&RemoteAction::Next, soon));
+        assert!(!h.admit_guest(&RemoteAction::PlayIndex { index: 2, id: "x".into() }, soon));
+        assert!(h.admit_guest(&RemoteAction::Pause, soon));
+        assert!(h.admit_guest(&RemoteAction::Previous, t0 + GUEST_SKIP_GAP));
+
+        // A preference: leaving keeps it, the room's flag goes.
+        h.guest_control = true;
+        h.reset_room();
+        assert!(h.allow_guests && !h.guest_control);
+
+        // A guest's own preference is not theirs to apply.
+        let mut g = Inner { role: Role::Guest, allow_guests: true, ..Inner::default() };
+        assert!(!g.admit_guest(&RemoteAction::Pause, t0));
     }
 
     #[tokio::test]
