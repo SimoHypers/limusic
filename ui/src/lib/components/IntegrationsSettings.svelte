@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Settings tab for the fork's optional outputs. Backend state is already live: applying a change
+	// Settings tab for the optional Control API and Tuna outputs. Backend state is already live: applying a change
 	// restarts the listener or Tuna worker immediately, so this page only owns the form and a 2 s
 	// status poll while it is actually visible.
 	import { untrack, type Snippet } from 'svelte';

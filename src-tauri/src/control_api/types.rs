@@ -974,7 +974,7 @@ pub trait ControlApiContext: Send + Sync + 'static {
     /// True when a Listen Together guest session owns playback policy.
     async fn is_guest(&self) -> bool;
 
-    /// True when this guest may forward mutations to an opted-in fork host. Defaults to false so a
+    /// True when this guest may forward mutations to an opted-in shared-control host. Defaults to false so a
     /// context without a room (including every test double) stays suggestion-only.
     async fn shared_control_allowed(&self) -> bool {
         false

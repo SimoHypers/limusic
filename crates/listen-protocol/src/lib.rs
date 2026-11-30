@@ -60,7 +60,7 @@ pub struct RoomState {
     /// The host has opted into shared control for this room.
     #[serde(default, skip_serializing_if = "is_false")]
     pub shared_control: bool,
-    /// The host itself is a fork that can apply shared-control requests.
+    /// The host itself can apply shared-control requests.
     #[serde(default, skip_serializing_if = "is_false")]
     pub host_shared_control_capable: bool,
     /// Host queue flags, so guests mirror shuffle/repeat even when no control answer is in flight.
@@ -635,7 +635,7 @@ mod tests {
             serde_json::to_string(&RoomState { volume: 1.0, ..Default::default() }).unwrap(),
             old
         );
-        let fork = RoomState {
+        let shared_control = RoomState {
             shared_control_capable: true,
             shared_control: true,
             host_shared_control_capable: true,
@@ -643,13 +643,13 @@ mod tests {
             repeat: Some("one".into()),
             ..Default::default()
         };
-        let json = serde_json::to_string(&fork).unwrap();
+        let json = serde_json::to_string(&shared_control).unwrap();
         assert!(json.contains("\"shared_control_capable\":true"));
         assert!(json.contains("\"shared_control\":true"));
         assert!(json.contains("\"host_shared_control_capable\":true"));
         assert!(json.contains("\"shuffle\":true"));
         assert!(json.contains("\"repeat\":\"one\""));
-        // A fork state still parses on a client that only reads the old fields.
+        // A shared-control state still parses on a client that only reads the old fields.
         let back: RoomState = serde_json::from_str(&json).unwrap();
         assert!(back.shared_control && back.host_shared_control_capable);
         assert_eq!(back.shuffle, Some(true));

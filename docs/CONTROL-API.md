@@ -4,7 +4,7 @@ Limusic can expose a small local HTTP API for scripts, bots, and dashboards, and
 can push the current song to Tuna for OBS. Both are optional and are configured
 in **Settings → Integrations**.
 
-This document describes the fork's API contract. The API is local-first: it is
+This document describes the Control API contract. The API is local-first: it is
 off by default, has no CORS support, and is not meant to be a public web service.
 
 ## Enable the API
@@ -476,10 +476,10 @@ safe, but check `409 duplicate` in case an earlier attempt completed.
 ## Shared Listen Together control
 
 A guest normally gets `409 listen_together_guest`: the room's host owns playback.
-This fork can forward a mutation to that host when all of the following are
+Shared control can forward a mutation to that host when all of the following are
 true:
 
-- the guest and host both run this fork;
+- the guest and host both support shared control;
 - **Settings ▸ Integrations ▸ Control API ▸ Shared Listen Together control**
   is on **on the host**, before the room starts;
 - the guest's Control API is enabled.
@@ -494,7 +494,7 @@ the client-control switch on derives the same secret when it joins, opens one
 persistent socket named after its room user id, and keeps it for the room's
 lifetime. Mutations target the host's derived device id and travel inside the
 existing opaque `Remote` envelope; their correlated answers return on that same
-socket. One code serves both kinds of guest at once: capable fork guests take
+socket. One code serves both kinds of guest at once: capable guests take
 this extra route while base guests and guests with both switches off use the
 normal Listen Together room unchanged. The hidden room carries only shared
 control envelopes, never general device-link controls.
@@ -502,7 +502,7 @@ control envelopes, never general device-link controls.
 The opt-in can be toggled live, before or during a room. Turning it on opens the
 room-code-derived link immediately; turning it off closes it and drops every
 badge and slot. It does not change `lt_server_url` or the invite, so a room can
-mix default users and fork users. A capable guest sends a capability `hello` on
+mix default users and shared-control users. A capable guest sends a capability `hello` on
 join and whenever either switch changes; the host answers with a roster that
 carries the current allow state plus each guest's separate `API` and `UI`
 markers. Those markers can appear together on one participant. Upstream link
@@ -545,7 +545,7 @@ native dialog. A base host never joins the link room, so its guests stay
 suggestion-only without any user action and see that fact in the dialog.
 
 No `ServerMessage` variant was added. The wire change is additive: defaulted
-room-state fields kept for older fork relays, and new kinds inside the existing
+room-state fields kept for older relays, and new kinds inside the existing
 opaque `remote` envelope, which the upstream relay forwards unread in link
 rooms. Older base clients keep joining unchanged, and base clients never join
 the hidden room. HTTP shared forward covers playback, seek, volume, and queue

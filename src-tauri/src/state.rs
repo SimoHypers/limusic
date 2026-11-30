@@ -1597,7 +1597,7 @@ impl AppState {
             return;
         }
         if self.lt.is_guest().await {
-            // A row click is a play-next suggestion, just like `play_song` — the fork UI does not
+            // A row click is a play-next suggestion, just like `play_song` — the guest UI does not
             // take playback over when someone else hosts. Client control only gates the player
             // buttons, so this works with the toggle either way.
             if let Some(item) = start.and_then(|i| items.get(i)).or_else(|| items.first()).cloned()

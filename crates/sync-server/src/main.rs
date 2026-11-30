@@ -101,7 +101,7 @@ struct Room {
     shared_control: bool,
     /// Listen Together: the current host advertised that it can apply shared-control requests.
     host_shared_control_capable: bool,
-    /// Host queue flags mirrored from playback broadcasts. `None` until a fork host sends them.
+    /// Host queue flags mirrored from playback broadcasts. `None` until a shared-control host sends them.
     shuffle: Option<bool>,
     repeat: Option<String>,
 }
@@ -795,7 +795,7 @@ impl Server {
                         shared_control_capable,
                         submitted_by,
                     } => {
-                        // Only an opted-in capable host may apply. Answer that first so a fork
+                        // Only an opted-in capable host may apply. Answer that first so a capable
                         // guest learns why nothing happened; a base guest is suggestion-only
                         // because it never sets the capability flag and is simply ignored.
                         if !room.shared_control || !room.host_shared_control_capable {

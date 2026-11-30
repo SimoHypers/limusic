@@ -153,7 +153,7 @@ mod tests {
         let j = serde_json::to_string(&s).unwrap();
         let s2: IntegrationSettings = serde_json::from_str(&j).unwrap();
         assert_eq!(s, s2);
-        // A payload saved before the fork added shared control still loads as opt-out.
+        // A payload saved before shared control was added still loads as opt-out.
         let old = r#"{"control_api":{"enabled":true,"bind":"0.0.0.0","port":27199},"tuna":{"enabled":false,"url":"http://127.0.0.1:1608/"}}"#;
         let old: IntegrationSettings = serde_json::from_str(old).unwrap();
         assert!(!old.control_api.shared_control);

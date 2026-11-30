@@ -107,7 +107,7 @@
 		return { api: peer?.apiEnabled ?? false, ui: peer?.uiControl ?? false, host: false };
 	}
 
-	/** Every handoff gets a confirmation: the queue-order caveat applies even to fork hosts. */
+	/** Every handoff gets a confirmation: the queue-order caveat applies even to shared-control hosts. */
 	function askTransferHost(userId: string, username: string) {
 		pendingTransfer = {
 			id: userId,

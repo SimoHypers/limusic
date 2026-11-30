@@ -147,7 +147,7 @@ async fn guard(shared: &ApiShared) -> Result<(), ErrorBody> {
     Ok(())
 }
 
-/// A guest in an opted-in fork room forwards its mutation to the host and answers from the
+/// A guest in an opted-in shared-control room forwards its mutation to the host and answers from the
 /// correlated result. Everywhere else this returns `None` so the handler's normal guard and apply
 /// path run unchanged. The response builder is only called after the host has answered.
 async fn forward_if_guest<F, Fut>(
@@ -1355,7 +1355,7 @@ mod tests {
 
     #[tokio::test]
     async fn guest_rejection_names_the_missing_capability() {
-        let reason = "this Listen Together server does not support shared control; use this fork's sync-server on both devices";
+        let reason = "the host is not allowing shared control for this room";
         let (app, _) = test_router_with(MockContext {
             guest: true,
             shared_control_reason: Some(reason.to_string()),

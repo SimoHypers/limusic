@@ -214,7 +214,7 @@ struct Inner {
     shared_control_capable: bool,
     /// The current host's opt-in, mirrored from `RoomState`.
     shared_control: bool,
-    /// The current host's fork capability, mirrored from `RoomState`.
+    /// The current host's shared-control capability, mirrored from `RoomState`.
     host_shared_control_capable: bool,
     /// The hidden link room keyed by this room's code is live. Host-side readiness, and on a guest
     /// whether the host answered the capability handshake.
@@ -446,7 +446,7 @@ impl LtSession {
         self.emit_state().await;
     }
 
-    /// Legacy relay state announcement. The hidden link does not need it, but a fork relay that
+    /// Legacy relay state announcement. The hidden link does not need it, but a relay that
     /// still understands `SetSharedControl` keeps its room state consistent for older clients.
     async fn announce_shared_control(&self) {
         let on = self.inner.lock().await.shared_control_enabled;
@@ -823,7 +823,7 @@ impl LtSession {
     }
 
     /// Legacy id list carried in control answers. The rich roster now travels in the hidden-link
-    /// handshake, but older fork hosts still get a useful badge list from this field.
+    /// handshake, but older capable hosts still get a useful badge list from this field.
     pub async fn capable_guests(&self) -> Vec<String> {
         self.inner.lock().await.shared_link_guests.iter().map(|p| p.user_id.clone()).collect()
     }
@@ -1271,7 +1271,7 @@ impl LtSession {
         result
     }
 
-    /// Host: answer a guest's request on the hidden link. The fallback keeps older fork relays
+    /// Host: answer a guest's request on the hidden link. The fallback keeps older relays
     /// working; on the default relay only the hidden link can route to the guest device.
     pub(crate) async fn send_control_result(
         &self,

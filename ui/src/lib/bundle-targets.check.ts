@@ -1,4 +1,4 @@
-// Self-check for the fork's release formats: Windows NSIS, Linux AppImage, and macOS dmg/app.
+// Self-check for this build's release formats: Windows NSIS, Linux AppImage, and macOS dmg/app.
 // Node runs it with `npm test` (see run-checks.mjs). It reads the Tauri configs and release docs
 // so a stray `msi`, `deb`, or `rpm` target cannot creep back into a build or a download table.
 //

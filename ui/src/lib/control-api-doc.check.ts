@@ -115,7 +115,7 @@ ok(
 );
 ok(
 	!integrationSettings.includes('pub shared_control_server'),
-	'no fork relay URL is persisted with the API settings'
+	'no shared-control relay URL is persisted with the API settings'
 );
 ok(lt.includes('shared_link_keys') && lt.includes('JoinLink'), 'the hidden link is derived from the room code');
 ok(
