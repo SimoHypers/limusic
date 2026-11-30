@@ -2063,7 +2063,7 @@
 		}
 	},
 	"recovery": {
-		"crashed": "Limusic's window crashed and was reloaded. Your music kept playing.",
+		"crashed": "Limusic's window stopped responding and was reloaded. Your music kept playing.",
 		"unresponsive": "Limusic's window stopped responding and was reloaded. Your music kept playing."
 	}
 }
