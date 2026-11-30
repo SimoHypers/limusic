@@ -375,16 +375,37 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
 /// ffmpeg's HTTP reader options for one googlevideo file: the reconnect set `new_mpv` explains.
 const LAVF_FILE_OPTS: &str = "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2,reconnect_max_retries=6,reconnect_delay_total_max=30,short_seek_size=1";
 
-/// For a live HLS playlist (#424): none of the above. Its segments come chunked, with no length,
-/// so `reconnect_streamed` reads each one's end as "ends prematurely", re-opens it from byte 0 and
-/// plays the tail twice, which the position bar shows as a step back every segment. The hls
-/// demuxer retries a failed segment on its own.
-const LAVF_LIVE_OPTS: &str = "";
+/// The file-local options of an HLS playlist, a broadcast's (#424) or a recording's (#802).
+///
+/// `stream-lavf-o` is emptied: googlevideo sends each segment chunked, with no length, so
+/// `reconnect_streamed` reads its end as "ends prematurely", re-opens it from byte 0 and plays the
+/// tail twice, which the position bar shows as a step back every segment. The hls demuxer retries
+/// a failed segment on its own. (An mpv built with libcurl, 0.42 here, fetches over curl and never
+/// reads these at all; the AppImage's 0.37 uses ffmpeg's reader, where they bite.)
+///
+/// `http_persistent=0`: googlevideo answers a segment request on a reused connection with 400, so
+/// with ffmpeg's default every segment cost a refused request and a warning in the log before the
+/// retry on a new connection got it.
+///
+/// Per file rather than set on the deck, because a playlist is also reached as a crossfade
+/// preload, and the file after it must get the deck's [`LAVF_FILE_OPTS`] back. mpv restores those
+/// when the entry ends. Never as a gapless append: see [`Player::can_enqueue`].
+const HLS_FILE_OPTS: [&str; 2] = ["stream-lavf-o=", "demuxer-lavf-o=http_persistent=0"];
 
-/// The hls demuxer's own options for a live playlist (#424). googlevideo answers a segment
-/// request on a reused connection with 400, so with ffmpeg's default every segment cost a refused
-/// request and a warning in the log before the retry on a new connection got it.
-const LAVF_LIVE_DEMUX_OPTS: &str = "http_persistent=0";
+/// Whether `url` is an HLS playlist rather than a file: its path ends in `.m3u8`, which is how
+/// googlevideo names every playlist it serves.
+pub fn is_hls(url: &str) -> bool {
+    url.split(['?', '#']).next().is_some_and(|path| path.ends_with(".m3u8"))
+}
+
+/// [`HLS_FILE_OPTS`] for a playlist, nothing for a file.
+fn hls_opts(url: &str) -> &'static [&'static str] {
+    if is_hls(url) {
+        &HLS_FILE_OPTS
+    } else {
+        &[]
+    }
+}
 
 /// Observe the properties the event loop derives everything from, and run it on its own thread.
 fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(), Error> {
@@ -494,9 +515,9 @@ impl Player {
     /// requested position, so every resume and every failed-track retry restarted at the top
     /// (issue #188). `start=` is applied as part of the load, so there is no window to lose it.
     ///
-    /// `live` is an HLS playlist of a broadcast on air (#424), which wants ffmpeg's HTTP reader
-    /// without the reconnect options a single file gets ([`LAVF_LIVE_OPTS`]). Like the headers,
-    /// the option is global to the deck, so the next `load` sets it back.
+    /// `live` is an HLS playlist of a broadcast on air (#424): it starts at the live edge, and
+    /// it gets the playlist options ([`HLS_FILE_OPTS`]) whatever its URL looks like. A recording's
+    /// playlist gets them from [`is_hls`].
     pub fn load(
         &self,
         url: &str,
@@ -558,17 +579,28 @@ impl Player {
         }
         self.apply_headers(headers)?;
         self.set_gain(gain_db)?;
-        self.mpv()
-            .set_property("stream-lavf-o", if live { LAVF_LIVE_OPTS } else { LAVF_FILE_OPTS })?;
-        self.mpv().set_property("demuxer-lavf-o", if live { LAVF_LIVE_DEMUX_OPTS } else { "" })?;
         *self.decks.live_url.lock().unwrap() = live.then(|| url.to_owned());
         // A broadcast always starts at its live edge: a resume point or a host's position is a
         // track position, and as an offset into the DVR window it lands hours behind (#424).
         let start = start.filter(|_| !live);
-        let args = loadfile_args(url, start, file_opts, loadfile_has_index(self.mpv()));
+        let hls = if live { &HLS_FILE_OPTS[..] } else { hls_opts(url) };
+        let opts: Vec<&str> = file_opts.iter().chain(hls).copied().collect();
+        let args = loadfile_args(url, start, &opts, loadfile_has_index(self.mpv()));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         self.mpv().command("loadfile", &refs)?;
         Ok(())
+    }
+
+    /// Whether [`Self::enqueue`] can take `url`. Not an HLS playlist while crossfade is off: the
+    /// appended entry is opened early by `prefetch-playlist`, with the options of the file playing
+    /// then, so a playlist would get [`LAVF_FILE_OPTS`] whatever its own say, and on an mpv that
+    /// reads HTTP through ffmpeg (the AppImage's 0.37) every segment end logged "Will reconnect"
+    /// (#802). Loaded on its own turn instead, it keeps [`HLS_FILE_OPTS`]. A crossfade preload is
+    /// such a load, on the other deck. The reverse, a file appended behind a playlist, opens with
+    /// the playlist's options, which only drops ffmpeg's reconnects, and a file reaches mpv through
+    /// the chunking proxy, which does its own.
+    pub fn can_enqueue(&self, url: &str) -> bool {
+        self.decks.crossfade_ms.load(Ordering::Relaxed) > 0 || !is_hls(url)
     }
 
     /// Append the next track for a gapless transition (the 1-track lookahead). context/14.
@@ -1396,7 +1428,9 @@ fn preload(decks: &Decks, mpv: &Arc<Mpv>, url: &str) -> Result<(), Error> {
     // Not `preloaded = true`: that waits for this deck's `FileLoaded` (see the field). Armed
     // before the load, so a `drop_preload` landing during it invalidates this generation.
     decks.preload_armed.store(decks.preload_gen.load(Ordering::SeqCst), Ordering::SeqCst);
-    mpv.command("loadfile", &[&quoted(url), "replace"])?;
+    let args = loadfile_args(url, None, hls_opts(url), loadfile_has_index(mpv));
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    mpv.command("loadfile", &refs)?;
     Ok(())
 }
 
@@ -2352,6 +2386,28 @@ mod tests {
             loadfile_args("u", None, &["demuxer-lavf-probe-info=no"], false),
             vec!["\"u\"", "replace", "\"demuxer-lavf-probe-info=no\""]
         );
+    }
+
+    /// A playlist brings its own options to a load (#802); a file brings none and keeps the deck's.
+    #[test]
+    fn a_playlist_brings_its_options_a_file_none() {
+        let hls = "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/playlist/index.m3u8";
+        assert!(super::is_hls(hls));
+        assert!(super::is_hls("https://x/live/index.m3u8?a=1"));
+        assert!(!super::is_hls(
+            "https://rr1---sn-x.googlevideo.com/videoplayback?mime=audio%2Fwebm&a=.m3u8"
+        ));
+        assert!(!super::is_hls("http://127.0.0.1:4000/token/a/dQw4w9WgXcQ"));
+        assert!(!super::is_hls("/music/a.flac"));
+        assert_eq!(
+            loadfile_args(hls, Some(30.0), super::hls_opts(hls), true)[1..],
+            ["replace", "-1", "\"start=30,stream-lavf-o=,demuxer-lavf-o=http_persistent=0\""]
+        );
+        assert_eq!(
+            loadfile_args(hls, None, super::hls_opts(hls), false)[1..],
+            ["replace", "\"stream-lavf-o=,demuxer-lavf-o=http_persistent=0\""]
+        );
+        assert_eq!(loadfile_args("u", None, super::hls_opts("u"), true), ["\"u\"", "replace"]);
     }
 
     #[test]

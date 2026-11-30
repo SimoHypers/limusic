@@ -2877,9 +2877,14 @@ impl AppState {
         }
         // A broadcast is not appended (#424): the player's `load` is what knows a URL is live, and
         // an appended entry inherits the file options and duration handling of the track before
-        // it. Left unprimed, it is reached through `start_current` like a first play.
-        if data.live {
-            tracing::debug!(index = next_idx, "next track is live, not primed");
+        // it. Left unprimed, it is reached through `start_current` like a first play. A recording's
+        // HLS audio (#802) too, unless crossfade preloads it (`Player::can_enqueue`).
+        if data.live || !self.player.can_enqueue(&stream_url) {
+            tracing::debug!(
+                index = next_idx,
+                live = data.live,
+                "next track is a playlist, not primed"
+            );
             self.unpin_karaoke(PinSlot::Next);
             return;
         }
@@ -7275,9 +7280,10 @@ fn mpv_stream_url(data: &PlaybackData) -> String {
     // playback. Nothing else is lost, because the proxy's own upstream fetch already goes through
     // `http::client()`, which is proxied.
     //
-    // A live playlist (#424) goes direct too: the chunking proxy serves one byte-range file per
-    // registration, and a playlist is text that names other URLs, which mpv has to fetch itself.
-    if crate::http::has_proxy() || data.live {
+    // A playlist goes direct too, live (#424) or a recording's HLS audio (#802): the chunking proxy
+    // serves one byte-range file per registration, and a playlist is text that names other URLs,
+    // which mpv has to fetch itself.
+    if crate::http::has_proxy() || data.live || player::is_hls(&data.stream_url) {
         return data.stream_url.clone();
     }
     let http = data.stream_url.starts_with("http://") || data.stream_url.starts_with("https://");
