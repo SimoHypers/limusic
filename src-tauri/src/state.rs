@@ -359,6 +359,9 @@ struct QueueState {
     /// Dynamic shuffle: shuffle, plus suggestions off the playlist's radio lined up between its
     /// tracks ([`interleave_suggestions`]). Only ever true while `shuffle_orig` is `Some`.
     dynamic: bool,
+    /// Listen Together guest: the host's shuffle, for the button only (#603). A guest's own
+    /// queue never shuffles.
+    room_shuffle: bool,
     /// The queue (`epoch`) a suggestion fetch is out for, so a track start doesn't send a second.
     suggest_inflight: Option<u64>,
     /// The anchor whose radio page had nothing new for this queue (`epoch`, video id). Asking again
@@ -457,6 +460,11 @@ struct PrevContext {
 }
 
 impl QueueState {
+    /// What the shuffle button shows.
+    fn shows_shuffle(&self) -> bool {
+        self.shuffle_orig.is_some() || self.room_shuffle
+    }
+
     /// Take one row out of the queue, and its copy out of the pre-shuffle snapshot, or turning
     /// shuffle off rebuilds the queue with it back in. Matched whole, so of two copies of a song
     /// (two playlist rows, different `set_video_id`) the right one goes. Never by video id alone:
@@ -2046,7 +2054,14 @@ impl AppState {
             return;
         }
         if self.lt.is_guest().await {
-            return; // guest playback is host-driven
+            // Guest playback is host-driven: the host's app runs it if the room allows (#603).
+            let playing = self.is_playing.load(Ordering::Relaxed);
+            let action = if playing { RemoteAction::Pause } else { RemoteAction::Play };
+            if self.lt.guest_control(action).await {
+                // Shown at once; the host's broadcast moves this player within a round trip.
+                let _ = self.app.emit("playback-state", if playing { "paused" } else { "playing" });
+            }
+            return;
         }
         if self.player.is_idle() {
             let (idx, has_items) = {
@@ -2078,6 +2093,11 @@ impl AppState {
             return;
         }
         if self.lt.is_guest().await {
+            if let Some((index, id)) = self.lt_wire_row(index).await {
+                if self.lt.guest_control(RemoteAction::PlayIndex { index, id }).await {
+                    return;
+                }
+            }
             self.emit_guest_hint(); // guest playback is host-driven
             return;
         }
@@ -3954,6 +3974,9 @@ impl AppState {
         if self.link_route(|_| Some(RemoteAction::Next)) {
             return;
         }
+        if self.lt.guest_control(RemoteAction::Next).await {
+            return;
+        }
         self.next_in_queue_local().await;
     }
 
@@ -3989,6 +4012,10 @@ impl AppState {
     /// which is where they get the host-only hint.
     pub async fn prev_in_queue(self: &std::sync::Arc<Self>) {
         if self.link_route(|_| Some(RemoteAction::Previous)) {
+            return;
+        }
+        // The host's position decides between rewinding and stepping back.
+        if self.lt.guest_control(RemoteAction::Previous).await {
             return;
         }
         if self.current_position() > PREV_REWIND_SECS && !self.lt.is_guest().await {
@@ -4056,7 +4083,7 @@ impl AppState {
         let payload = if unchanged {
             serde_json::json!({
                 "currentIndex": q.current,
-                "shuffle": q.shuffle_orig.is_some(),
+                "shuffle": q.shows_shuffle(),
                 "dynamic": q.dynamic,
                 "repeat": q.repeat,
                 "sourceName": &q.source_name,
@@ -4071,7 +4098,7 @@ impl AppState {
             serde_json::json!({
                 "items": &q.items,
                 "currentIndex": q.current,
-                "shuffle": q.shuffle_orig.is_some(),
+                "shuffle": q.shows_shuffle(),
                 "dynamic": q.dynamic,
                 "repeat": q.repeat,
                 "sourceName": &q.source_name,
@@ -4151,7 +4178,7 @@ impl AppState {
         serde_json::json!({
             "items": &q.items,
             "currentIndex": q.current,
-            "shuffle": q.shuffle_orig.is_some(),
+            "shuffle": q.shows_shuffle(),
             "dynamic": q.dynamic,
             "repeat": q.repeat,
             "sourceName": &q.source_name,
@@ -4899,6 +4926,7 @@ impl AppState {
             // sends one too, which is why `apply_crossfade` re-reads the role instead of
             // assuming this means the room is over.
             SyncCommand::Release => {
+                self.queue.lock().await.room_shuffle = false;
                 self.apply_crossfade().await;
                 // Guests never prime, so whoever stops being one (promoted, or out of the room)
                 // has no gapless next track, and a new host's first track change would otherwise
@@ -4921,16 +4949,23 @@ impl AppState {
             SyncCommand::Play { position_ms } => self.lt_apply_play(position_ms).await,
             SyncCommand::Pause { position_ms } => self.lt_apply_pause(position_ms).await,
             SyncCommand::Seek { position_ms } => {
-                let _ = self.player.seek(position_ms as f64 / 1000.0);
+                let target = position_ms as f64 / 1000.0;
+                // Already there when this guest's own seek started it (`user_seek`).
+                if (self.current_position() - target).abs() > 0.35 {
+                    let _ = self.player.seek(target);
+                }
             }
             SyncCommand::SyncQueue { queue } => self.lt_mirror_queue(queue).await,
+            SyncCommand::Modes { shuffle, repeat } => self.lt_apply_modes(shuffle, &repeat).await,
             SyncCommand::GuestAdd { track } => self.lt_enqueue_track(track).await,
+            SyncCommand::GuestControl(action) => self.lt_guest_control(action).await,
         }
     }
 
     /// Guest: apply a full room-state snapshot (join / reconnect / re-sync). If the current track is
     /// already loaded, just correct the position + play state (no reload blip); otherwise load it.
     async fn lt_apply_state(&self, state: listen_protocol::RoomState) {
+        self.lt_apply_modes(state.shuffle, &state.repeat).await;
         let Some(track) = state.current_track else {
             // The host isn't playing anything yet. Whatever the guest had on would otherwise keep
             // going, with every transport control locked while they're in the room.
@@ -5123,12 +5158,13 @@ impl AppState {
         if !lt_host && !self.link.linked() {
             return;
         }
-        let Some(p) = self.current_change_track(position_ms, playing).await else { return };
+        let Some(mut p) = self.current_change_track(position_ms, playing).await else { return };
         if self.link.publish(p.clone()) == Publish::Sent {
             self.link_publish_volume();
             self.link_publish_status().await;
         }
         if lt_host {
+            self.lt_stamp_modes(&mut p).await;
             self.lt.broadcast_playback(p).await;
         }
     }
@@ -5237,7 +5273,8 @@ impl AppState {
         }
     }
 
-    /// User seek from the UI. Blocked for guests; broadcast for host.
+    /// User seek from the UI. Broadcast for the host; a guest's goes to the host when the room
+    /// lets guests control it, and is dropped otherwise.
     pub async fn user_seek(&self, position: f64) -> Result<(), String> {
         let position_ms = (position.max(0.0) * 1000.0) as i64;
         if self.link_route(|_| Some(RemoteAction::Seek { position_ms })) {
@@ -5247,7 +5284,16 @@ impl AppState {
             return Ok(());
         }
         if self.lt.is_guest().await {
-            return Ok(()); // guests can't scrub — the host controls the timeline
+            // The host controls the timeline. A room that lets guests seek gets it at once here
+            // too, so the bar doesn't jump back while the host's broadcast is on its way; that
+            // broadcast then finds this player already there (`SyncCommand::Seek`).
+            if self.lt.guest_control(RemoteAction::Seek { position_ms }).await
+                && !self.player.is_idle()
+            {
+                self.player.seek(position).map_err(|e| e.to_string())?;
+                self.latest_position.store(position.to_bits(), Ordering::SeqCst);
+            }
+            return Ok(());
         }
         if self.player.is_idle() {
             // Nothing loaded to seek, as with a track restored at launch: move where it will
@@ -5270,7 +5316,8 @@ impl AppState {
     /// The shuffle button: off, shuffle, dynamic shuffle, off again. Dynamic is skipped where the
     /// queue has no playlist radio to draw suggestions from ([`QueueState::dynamic_allowed`]).
     /// For another linked device it is on and off only (`SetShuffle`), though its status shows
-    /// dynamic. Guests: host-only hint.
+    /// dynamic. A guest's goes to the host as on or off, like the link's, when the room allows
+    /// it, else the host-only hint.
     pub async fn toggle_shuffle(self: &std::sync::Arc<Self>) {
         if self.link_route(|v| {
             Some(RemoteAction::SetShuffle { on: !v.status.as_ref().is_some_and(|s| s.shuffle) })
@@ -5309,7 +5356,13 @@ impl AppState {
         next: impl FnOnce(Shuffle, bool) -> Shuffle,
     ) {
         if self.lt.is_guest().await {
-            self.emit_guest_hint();
+            // To the host when the room allows it (#603); the button follows its broadcast.
+            let shown =
+                if self.queue.lock().await.room_shuffle { Shuffle::On } else { Shuffle::Off };
+            let on = next(shown, false) != Shuffle::Off;
+            if !self.lt.guest_control(RemoteAction::SetShuffle { on }).await {
+                self.emit_guest_hint();
+            }
             return;
         }
         let whole = self.shuffle_whole_queue();
@@ -5349,7 +5402,8 @@ impl AppState {
     }
 
     /// Set the repeat mode. Repeat-one is enforced by mpv's `loop-file` (seamless, no end-file
-    /// event); all/off live in the queue-advance logic (`next_index`). Guests: host-only hint.
+    /// event); all/off live in the queue-advance logic (`next_index`). A guest's goes to the host
+    /// when the room allows it, else the host-only hint.
     pub async fn set_repeat(self: &std::sync::Arc<Self>, mode: RepeatMode) {
         if self.link_route(|_| {
             let mode = serde_json::to_value(mode).ok()?.as_str()?.to_string();
@@ -5378,7 +5432,16 @@ impl AppState {
         next: impl FnOnce(RepeatMode) -> RepeatMode,
     ) {
         if self.lt.is_guest().await {
-            self.emit_guest_hint();
+            // To the host when the room allows it (#603); the button follows its broadcast.
+            let mode = next(self.queue.lock().await.repeat);
+            let mode = serde_json::to_value(mode).ok().and_then(|v| v.as_str().map(str::to_string));
+            let sent = match mode {
+                Some(mode) => self.lt.guest_control(RemoteAction::SetRepeat { mode }).await,
+                None => false,
+            };
+            if !sent {
+                self.emit_guest_hint();
+            }
             return;
         }
         {
@@ -5390,6 +5453,9 @@ impl AppState {
         self.persist_queue().await;
         // Repeat-all newly on while playing the last track: the wrap target needs priming.
         self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
+        if self.lt.is_host().await {
+            self.lt_broadcast_queue().await; // carries it to the guests' buttons
+        }
     }
 
     /// "Play next" from a ⋯ menu: the tracks land at the "up next" boundary — right after the
@@ -5593,13 +5659,18 @@ impl AppState {
     }
 
     /// Remove an upcoming track from the queue (host's ✕ on guest adds; also plain local queue
-    /// editing outside a session). The currently playing index can't be removed; guests can't
-    /// remove anything (add-only).
+    /// editing outside a session). The currently playing index can't be removed; a guest's
+    /// removal goes to the host when the room lets guests control it, and is dropped otherwise.
     pub async fn remove_from_queue(self: &std::sync::Arc<Self>, index: usize) {
         if self.link_route(|v| {
             remote_row(v, index).map(|(index, id)| RemoteAction::Remove { index, id })
         }) {
             return;
+        }
+        if let Some((index, id)) = self.lt_wire_row(index).await.filter(|(i, _)| *i > 0) {
+            if self.lt.guest_control(RemoteAction::Remove { index, id }).await {
+                return;
+            }
         }
         self.remove_from_queue_local(index).await;
     }
@@ -5673,7 +5744,10 @@ impl AppState {
         }
         // After the purge, so the skip cannot land on another blocked track.
         if playing_blocked && !self.player.is_idle() {
-            self.next_in_queue_local().await;
+            // A guest's skip would be the whole room's (#603); theirs only stops here.
+            if !self.lt.is_guest().await {
+                self.next_in_queue_local().await;
+            }
             // The purge can empty the tail: with repeat off and autoplay dead there is nothing to
             // advance into, and `next_in_queue` leaves the blocked track playing. Pausing is the
             // honest end of a queue that now holds nobody the user still wants to hear.
@@ -5697,7 +5771,8 @@ impl AppState {
 
     /// Drag-to-reorder in the queue panel: take the track at `from` and drop it at `to`. Only
     /// upcoming tracks move, and only among themselves — the playing track and the history stay
-    /// where they are (both indices are clamped past `current`). Guests own no queue.
+    /// where they are (both indices are clamped past `current`). A guest's goes to the host when
+    /// the room lets guests control it.
     ///
     /// ponytail: the other markers stay. A playlist track dragged in among the manual adds is still
     /// a playlist track, so Clear queue leaves it. Adopt-the-block-you-land-in only if that reads
@@ -5710,6 +5785,12 @@ impl AppState {
             return;
         }
         if self.lt.is_guest().await {
+            let current = self.queue.lock().await.current;
+            if let (Some(from), Some(to)) =
+                (from.checked_sub(current).filter(|&i| i > 0), to.checked_sub(current))
+            {
+                self.lt.guest_control(RemoteAction::Move { from, to }).await;
+            }
             return;
         }
         let stale_lookahead = {
@@ -5808,8 +5889,17 @@ impl AppState {
         p.queue = Some(queue);
         self.link.publish(p.clone());
         if lt_host {
+            self.lt_stamp_modes(&mut p).await;
             self.lt.broadcast_playback(p).await;
         }
+    }
+
+    /// Host: put our shuffle and repeat on a room broadcast, for the guests' buttons (#603). Not
+    /// on the device link's copy: its status carries them already.
+    async fn lt_stamp_modes(&self, p: &mut Playback) {
+        let q = self.queue.lock().await;
+        p.shuffle = Some(q.shuffle_orig.is_some());
+        p.repeat = serde_json::to_value(q.repeat).ok().and_then(|v| v.as_str().map(str::to_string));
     }
 
     // --- Device link (crate::devicelink) ------------------------------------------------------
@@ -6088,6 +6178,53 @@ impl AppState {
         }
     }
 
+    /// Host: run a guest's control (#603) the way the host's own click runs, so the broadcast that
+    /// follows is the usual one and the host stays the room's only clock.
+    async fn lt_guest_control(self: &std::sync::Arc<Self>, action: RemoteAction) {
+        let row = |index, id: Option<String>| async move {
+            let q = self.queue.lock().await;
+            guest_row(&q.items, q.current, index, id.as_deref())
+        };
+        match action {
+            RemoteAction::PlayIndex { index, id } => {
+                if let Some(i) = row(index, Some(id)).await {
+                    self.play_index(i).await;
+                }
+            }
+            RemoteAction::Remove { index, id } => {
+                if let Some(i) = row(index, Some(id)).await {
+                    self.remove_from_queue_local(i).await;
+                }
+            }
+            RemoteAction::Move { from, to } => {
+                if let (Some(from), Some(to)) = (row(from, None).await, row(to, None).await) {
+                    self.move_in_queue(from, to).await;
+                }
+            }
+            other => self.apply_link(LinkCommand::Remote(other)).await,
+        }
+    }
+
+    /// Guest: a row of this queue as the host counts it ([`guest_row`]), with its track. None for
+    /// a row before the playing one.
+    async fn lt_wire_row(&self, index: usize) -> Option<(usize, String)> {
+        let q = self.queue.lock().await;
+        Some((index.checked_sub(q.current)?, q.items.get(index)?.video_id.clone()))
+    }
+
+    /// Guest: show the host's shuffle and repeat (#603). Repeat one loops here too, as it does on
+    /// the host: the host's loop sends the room nothing, so this player would stop at the end.
+    async fn lt_apply_modes(&self, shuffle: bool, repeat: &str) {
+        {
+            let mut q = self.queue.lock().await;
+            q.room_shuffle = shuffle;
+            q.repeat = serde_json::from_value(serde_json::Value::String(repeat.into()))
+                .unwrap_or(RepeatMode::Off);
+            let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
+        }
+        self.emit_queue().await;
+    }
+
     /// Guest: mirror the host's upcoming queue into the local one (everything after current), so
     /// the up-next panel reflects adds/removes the moment they happen.
     async fn lt_mirror_queue(&self, upcoming: Vec<Track>) {
@@ -6101,6 +6238,22 @@ impl AppState {
         }
         self.emit_queue().await;
     }
+}
+
+/// Host: the queue index of a row a guest names (#603). A guest's queue is the one it was sent
+/// (`current_change_track`): the playing track at 0, then the rows after it that may cross the
+/// wire, so a local file here is not counted. With `id` the row must hold that track; a queue that
+/// moved meanwhile is searched for it.
+fn guest_row(items: &[SongItem], current: usize, index: usize, id: Option<&str>) -> Option<usize> {
+    let at = match index {
+        0 => Some(current).filter(|&i| i < items.len()),
+        n => (current + 1..items.len())
+            .filter(|&i| crate::listentogether::shareable_id(&items[i].video_id))
+            .nth(n - 1),
+    };
+    let Some(id) = id else { return at };
+    at.filter(|&i| items[i].video_id == id)
+        .or_else(|| (current + 1..items.len()).find(|&i| items[i].video_id == id))
 }
 
 pub(crate) fn song_to_track(s: &SongItem) -> Track {
@@ -7195,9 +7348,9 @@ mod tests {
     use super::{
         adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
         drop_duplicates, enqueue_at, format_duration, freshen, get_url, guest_insert_index,
-        history_threshold, interleave_suggestions, is_mix, link_status, loudness_gain, merge_radio,
-        next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
-        prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
+        guest_row, history_threshold, interleave_suggestions, is_mix, link_status, loudness_gain,
+        merge_radio, next_index, parse_duration_ms, persist_fingerprint, playlist_context,
+        prefer_version, prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
         remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
         suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
         QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX,
@@ -7555,6 +7708,27 @@ mod tests {
             queued_by: by.map(Into::into),
             ..Default::default()
         }
+    }
+
+    /// #603: a guest counts the rows it was sent, so a local file in the host's queue is skipped,
+    /// and an id that moved is found where it went.
+    #[test]
+    fn a_guest_row_is_counted_as_the_guest_sees_it() {
+        let q: Vec<_> =
+            ["aaaaaaaaaaa", "bbbbbbbbbbb", "LOCAL:/x.mp3", "ccccccccccc", "ddddddddddd"]
+                .into_iter()
+                .map(|id| song(id, None))
+                .collect();
+        // The guest's queue: b (playing), c, d.
+        assert_eq!(guest_row(&q, 1, 0, Some("bbbbbbbbbbb")), Some(1));
+        assert_eq!(guest_row(&q, 1, 1, Some("ccccccccccc")), Some(3));
+        assert_eq!(guest_row(&q, 1, 2, None), Some(4));
+        assert_eq!(guest_row(&q, 1, 3, None), None);
+        // A Remove that crossed a reorder: the id wins over the place.
+        assert_eq!(guest_row(&q, 1, 1, Some("ddddddddddd")), Some(4));
+        // Gone from the queue, or only in the history: nothing.
+        assert_eq!(guest_row(&q, 1, 1, Some("zzzzzzzzzzz")), None);
+        assert_eq!(guest_row(&q, 1, 1, Some("aaaaaaaaaaa")), None);
     }
 
     /// The repair every entry path goes through. Covers the two shapes that reached Last.fm as an

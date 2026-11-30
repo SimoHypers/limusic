@@ -1152,8 +1152,13 @@ pub fn run() {
             // URL does not live here so that nothing ever has to hand it to the UI.
             let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
             let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
-            let (lt, lt_sync_rx) =
-                listentogether::LtSession::new(handle.clone(), lt_url, lt_auto_admit);
+            let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
+            let (lt, lt_sync_rx) = listentogether::LtSession::new(
+                handle.clone(),
+                lt_url,
+                lt_auto_admit,
+                lt_allow_guests,
+            );
             // Device link: opens a socket only once the user has linked a device.
             let (link, link_rx) = devicelink::LinkSession::new(handle.clone(), db.clone());
 
@@ -1596,6 +1601,7 @@ pub fn run() {
             commands::lt_get_state,
             commands::lt_set_server_url,
             commands::lt_set_auto_admit,
+            commands::lt_set_allow_guests,
             commands::lt_create_room,
             commands::lt_join_room,
             commands::lt_leave,

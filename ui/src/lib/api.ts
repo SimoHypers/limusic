@@ -402,7 +402,7 @@ export const playIndex = (index: number, start?: number) =>
 	invoke<void>('play_index', { index, start });
 /** Play the current track's `counterpart` from the same position. Resolves once it plays. */
 export const switchVersion = () => invoke<void>('switch_version');
-/** Remove an upcoming track from the queue (host/local only — guests are add-only). */
+/** Remove an upcoming track from the queue (a guest's goes to the host if the room allows it). */
 export const removeFromQueue = (index: number) => invoke<void>('remove_from_queue', { index });
 /** Drag-to-reorder: move the upcoming queue item at `from` to index `to` (both past the playing
  * track — the history and the playing row don't move). */
@@ -1771,6 +1771,10 @@ export interface LtState {
 	defaultServerUrl: string;
 	/** Host: join requests are approved without asking. A saved preference. */
 	autoAdmit: boolean;
+	/** Host: guests may play, pause, skip, seek and edit the queue. A saved preference. */
+	allowGuests: boolean;
+	/** The room's host lets guests control it: a guest's controls and queue edits go to the host. */
+	guestControl: boolean;
 	users: LtUser[];
 	currentTrack: LtTrack | null;
 	queue: LtTrack[];
@@ -1781,6 +1785,7 @@ export interface LtState {
 export const ltGetState = () => invoke<LtState>('lt_get_state');
 export const ltSetServerUrl = (url: string) => invoke<void>('lt_set_server_url', { url });
 export const ltSetAutoAdmit = (on: boolean) => invoke<void>('lt_set_auto_admit', { on });
+export const ltSetAllowGuests = (on: boolean) => invoke<void>('lt_set_allow_guests', { on });
 export const ltCreateRoom = (username: string) => invoke<void>('lt_create_room', { username });
 export const ltJoinRoom = (code: string, username: string) =>
 	invoke<void>('lt_join_room', { code, username });

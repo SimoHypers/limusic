@@ -453,17 +453,30 @@
 				<!-- Footer actions -->
 				<div class="flex items-center gap-2 border-t pt-3">
 					{#if isHost}
-						<!-- Remembered across rooms; turning it on also lets in whoever is waiting. -->
-						<label
-							class="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
-						>
-							<Switch
-								size="sm"
-								checked={lt.autoAdmit}
-								onCheckedChange={(on) => api.ltSetAutoAdmit(on)}
-							/>
-							{t('dialogs.listen_together.auto_admit')}
-						</label>
+						<div class="flex min-w-0 flex-col gap-2">
+							<!-- Remembered across rooms; turning it on also lets in whoever is waiting. -->
+							<label
+								class="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
+							>
+								<Switch
+									size="sm"
+									checked={lt.autoAdmit}
+									onCheckedChange={(on) => api.ltSetAutoAdmit(on)}
+								/>
+								{t('dialogs.listen_together.auto_admit')}
+							</label>
+							<!-- Remembered too. Guests' controls run on this app, which stays the room's clock. -->
+							<label
+								class="flex min-w-0 cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
+							>
+								<Switch
+									size="sm"
+									checked={lt.allowGuests}
+									onCheckedChange={(on) => api.ltSetAllowGuests(on)}
+								/>
+								{t('dialogs.listen_together.allow_guests')}
+							</label>
+						</div>
 					{:else}
 						<Button variant="ghost" size="sm" onclick={() => api.ltRequestSync()}>
 							<HugeiconsIcon icon={RefreshIcon} class="h-4 w-4" />

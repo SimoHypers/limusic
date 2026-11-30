@@ -11,6 +11,8 @@ export const lt = $state<LtState>({
 	serverUrl: '',
 	defaultServerUrl: '',
 	autoAdmit: false,
+	allowGuests: false,
+	guestControl: false,
 	users: [],
 	currentTrack: null,
 	queue: [],
