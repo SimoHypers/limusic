@@ -181,6 +181,11 @@ pub struct AppState {
     auth: tokio::sync::Mutex<()>,
     /// Serializes concurrent source reloads and lookahead priming.
     reload_mutex: tokio::sync::Mutex<()>,
+    /// The generation of the `start_current` still resolving or loading its track, 0 when none
+    /// ([`LoadInFlight`]). While it equals `generation`, the queue points at a track mpv has not
+    /// loaded yet and mpv's file is the one the queue left: its end, its failure and anything
+    /// appended behind it are not the queue's.
+    loading: AtomicU64,
 }
 
 /// Repeat mode for the queue. Serialized lowercase for the UI + `queue_json`.
@@ -727,6 +732,7 @@ impl AppState {
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
             reload_mutex: tokio::sync::Mutex::default(),
+            loading: AtomicU64::new(0),
             history_pinged: AtomicBool::new(false),
             listen: std::sync::Mutex::default(),
             watch: std::sync::Mutex::new(Watch::new(String::new(), std::time::Instant::now())),
@@ -2273,6 +2279,13 @@ impl AppState {
         }
         let (has_next, primed) = {
             let mut q = self.queue.lock().await;
+            // The file that ended is the one the queue left: advancing would skip the track being
+            // loaded, which `start_current` starts when it is ready. mpv has nothing after the old
+            // file (`start_current` cleared it), so it sits idle until then.
+            if self.current_loading() {
+                tracing::info!("track ended while the next one loads, waiting for it");
+                return;
+            }
             match next_index(q.items.len(), q.current, q.repeat) {
                 Some(next) => {
                     let primed = q.lookahead_loaded == Some(next);
@@ -2407,6 +2420,12 @@ impl AppState {
     /// PoToken-enforced/niche videos playable — before giving up and advancing the queue.
     /// Returns true when the track was retried (so the caller can skip the error toast).
     pub async fn on_track_failed(self: &std::sync::Arc<Self>) -> bool {
+        // The file that failed is the one the user moved off, not the track the queue points at
+        // and `start_current` is still loading: nothing to evict, mark or retry, and no toast.
+        if self.current_loading() {
+            tracing::info!("track failed while the next one loads, ignored");
+            return true;
+        }
         let (video_id, client, already_retried) = {
             let q = self.queue.lock().await;
             let vid = q.items.get(q.current).map(|i| i.video_id.clone());
@@ -2508,9 +2527,25 @@ impl AppState {
         self.db.evict_stream(&video_id);
     }
 
+    /// Whether a `start_current` for the current generation is still resolving or loading
+    /// ([`Self::loading`]).
+    fn current_loading(&self) -> bool {
+        loading_current(self.loading.load(Ordering::SeqCst), self.generation.load(Ordering::SeqCst))
+    }
+
     /// Resolve + load the current track into mpv (replace). Returns false if resolve failed or the
     /// request was superseded.
     async fn start_current(self: &std::sync::Arc<Self>, gen: u64) -> bool {
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return false; // user moved on
+        }
+        let pending = LoadInFlight::new(&self.loading, gen);
+        // The old track's next is not the new one's. Dropped now rather than at the load, so that
+        // if the old track ends during the resolve mpv goes idle instead of starting it, and with
+        // crossfade on no fade into it begins (`playlist-clear` keeps the playing file and
+        // `drop_preload(false)` leaves a fade already running alone). The load replaces the
+        // playlist anyway.
+        let _ = self.player.clear_playlist();
         // Resolve the current track, auto-skipping any that no client can play (dead / region-locked
         // videos — context/06 "no client could resolve") instead of stalling the queue on them.
         // Bounded: each failure advances current by one, so the loop terminates at the queue tail.
@@ -2619,9 +2654,9 @@ impl AppState {
         );
         let play_u = self.play_url(PinSlot::Current, &item.video_id, &stream_url);
         let is_karaoke = play_u != stream_url;
-        // `load` replaces mpv's playlist: nothing is queued next any more. A prime that enqueued
-        // behind the old track during the resolve must not leave its marker on a playlist this
-        // load wipes, hence the guard and `loaded` right after it.
+        // `load` replaces mpv's playlist: nothing is queued next any more. A marker left behind
+        // the old track must not outlive the playlist this load wipes, hence the guard (the one
+        // `enqueue_lookahead` records under) and `loaded` right after it.
         self.unpin_karaoke(PinSlot::Next);
         if let Some(engine) = self.karaoke_engine() {
             engine.set_playing_stream(None);
@@ -2637,6 +2672,7 @@ impl AppState {
             return false;
         }
         self.queue.lock().await.loaded(req);
+        drop(pending);
         drop(load_guard);
         // Where mpv starts, from now on: its first tick comes after the unpause, and that pause
         // flag's Play (`lt_on_play_state`) reads this. Left at the last track's position, a Continue
@@ -2882,6 +2918,12 @@ impl AppState {
 
         let _guard = self.reload_mutex.lock().await;
         if self.generation.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        // The track this would go behind is still loading. mpv holds the old one, and an entry
+        // appended or preloaded behind it would start or fade in if the old one ends first. Every
+        // `start_current` caller primes again once it returns true.
+        if self.current_loading() {
             return;
         }
         let mut q = self.queue.lock().await;
@@ -6779,6 +6821,32 @@ fn skip_reason(e: &ResolveError) -> &'static str {
     }
 }
 
+/// Marks a `start_current` in [`AppState::loading`] from its first line until it loads or
+/// gives up. `fetch_max`: generations only grow, so a superseded call can't take the slot back.
+struct LoadInFlight<'a> {
+    slot: &'a AtomicU64,
+    gen: u64,
+}
+
+impl<'a> LoadInFlight<'a> {
+    fn new(slot: &'a AtomicU64, gen: u64) -> Self {
+        slot.fetch_max(gen, Ordering::SeqCst);
+        Self { slot, gen }
+    }
+}
+
+impl Drop for LoadInFlight<'_> {
+    fn drop(&mut self) {
+        // A newer load owns the slot now: leave it.
+        let _ = self.slot.compare_exchange(self.gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Whether a `start_current` for the queue as it is now is still in flight.
+fn loading_current(loading: u64, generation: u64) -> bool {
+    loading != 0 && loading == generation
+}
+
 /// The queue index that plays after `current`, honoring repeat-all wrap. `None` at the tail
 /// when repeat is off (exhausted) or one (mpv loops the file itself — the queue never advances).
 fn next_index(len: usize, current: usize, repeat: RepeatMode) -> Option<usize> {
@@ -7467,13 +7535,14 @@ mod tests {
         adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
         drop_duplicates, enqueue_at, format_duration, freshen, get_url, guest_insert_index,
         guest_row, history_threshold, interleave_suggestions, is_mix, karaoke_prepare_request,
-        link_status, loudness_gain, merge_radio, next_index, parse_duration_ms,
+        link_status, loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
         persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
         queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
         shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
-        trim_played, twin_position, unshuffled, upcoming_queued, QueueState, RepeatMode, Shuffle,
-        VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
+        trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
+        RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
     };
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     /// The whole point of the video-URL map is answering a reopen without a round trip, so a live
     /// entry has to hit and a stale one has to miss. Getting the second one wrong hands the proxy a
@@ -8750,6 +8819,36 @@ mod tests {
             next_index(q.items.len(), q.current, q.repeat),
             "on_track_ended's primed check"
         );
+    }
+
+    // `start_current` is marked in flight from its first line until it loads or gives up, and
+    // only the generation it runs for counts as loading.
+    #[test]
+    fn a_load_in_flight_is_marked_until_it_ends() {
+        let slot = AtomicU64::new(0);
+        let pending = LoadInFlight::new(&slot, 1);
+        assert_eq!(slot.load(Ordering::SeqCst), 1);
+        assert!(loading_current(slot.load(Ordering::SeqCst), 1));
+        assert!(!loading_current(slot.load(Ordering::SeqCst), 2), "superseded");
+        drop(pending);
+        assert_eq!(slot.load(Ordering::SeqCst), 0);
+        assert!(!loading_current(0, 0), "nothing in flight before the first load");
+    }
+
+    // A superseded load ending (or starting late) must not clear or take back a newer one's mark.
+    #[test]
+    fn a_superseded_load_leaves_the_newer_mark() {
+        let slot = AtomicU64::new(0);
+        let first = LoadInFlight::new(&slot, 1);
+        let second = LoadInFlight::new(&slot, 2);
+        drop(first);
+        assert_eq!(slot.load(Ordering::SeqCst), 2);
+        let late = LoadInFlight::new(&slot, 1);
+        assert_eq!(slot.load(Ordering::SeqCst), 2);
+        drop(late);
+        assert_eq!(slot.load(Ordering::SeqCst), 2);
+        drop(second);
+        assert_eq!(slot.load(Ordering::SeqCst), 0);
     }
 
     #[test]
