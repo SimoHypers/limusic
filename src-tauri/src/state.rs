@@ -74,6 +74,10 @@ pub struct AppState {
     pub lt: Arc<LtSession>,
     // Serialize effect commands with the room's tempo reset, including requests already pending.
     playback_effects: Mutex<()>,
+    /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
+    /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
+    /// (#694). Read by [`Self::apply_crossfade`]; the setting itself is never written.
+    crossfade_hold: AtomicBool,
     /// Device link: the phone as a remote, and Continue here (`crate::devicelink`).
     pub link: Arc<LinkSession>,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
@@ -698,6 +702,7 @@ impl AppState {
             lastfm,
             queue: Mutex::new(QueueState::default()),
             playback_effects: Mutex::new(()),
+            crossfade_hold: AtomicBool::new(false),
             auth: tokio::sync::Mutex::default(),
             reload_mutex: tokio::sync::Mutex::default(),
             history_pinged: AtomicBool::new(false),
@@ -5256,7 +5261,8 @@ impl AppState {
         self.link.publish(v);
     }
 
-    /// Put the user's crossfade setting on the player, unless we are in a Listen Together room.
+    /// Put the user's crossfade setting on the player, unless we are in a Listen Together room or
+    /// a lyrics page holds it off.
     ///
     /// Crossfading is two decks overlapping; the sync protocol carries one track and one position,
     /// so there is no way to tell a guest that a transition is under way. A host who fades sends
@@ -5265,12 +5271,56 @@ impl AppState {
     /// changes while the host is still hearing the last one. Suspend it for the length of the room
     /// and put the setting back on the way out; nothing in the database is touched.
     ///
+    /// The lyric editor and /review suspend it the same way, through [`Self::crossfade_hold`]
+    /// (#694): a fade starts the next song in the last seconds, where the last lines are.
+    ///
     /// Every writer of the player's crossfade routes through here (startup is the exception: no
-    /// room can exist yet), or turning the setting on from Settings mid-room would put the fade
-    /// straight back. Per `Player::set_crossfade`, this takes effect from the next transition.
-    pub async fn apply_crossfade(&self) {
-        let secs = if self.lt.in_room().await { None } else { saved_crossfade(&self.db) };
-        self.player.set_crossfade(secs);
+    /// room or page can exist yet), or turning the setting on from Settings mid-room would put the
+    /// fade straight back. Per `Player::set_crossfade`, this takes effect from the next transition.
+    pub async fn apply_crossfade(self: &Arc<Self>) {
+        let held = self.crossfade_hold.load(Ordering::SeqCst) || self.lt.in_room().await;
+        let secs = if held { None } else { saved_crossfade(&self.db) };
+        if !self.player.set_crossfade(secs) {
+            return;
+        }
+        // Crossfading turned on or off with the next track already primed for the other mode.
+        // Turning it off drops the idle deck's preload while `lookahead_loaded` still names that
+        // track, so at EOF `on_track_ended` takes it as primed and trusts `is_idle()`, which can
+        // still read false right at EOF: nothing loads, and the new title sits over a silent
+        // player. Turning it on leaves an mpv append where a preload belongs (no fade). Prime it
+        // again in the new mode, the way the karaoke model switch does. The same holds for the
+        // Settings switch and for a host opening a room mid-song, not only for the lyrics pages.
+        // Spawned: callers don't wait on a resolve.
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let gen = me.generation.load(Ordering::SeqCst);
+            {
+                let mut q = me.queue.lock().await;
+                if q.lookahead_loaded.take().is_none() {
+                    return;
+                }
+                q.lookahead_is_karaoke = false;
+                q.lookahead_karaoke_model = None;
+                let _ = me.player.clear_playlist();
+            }
+            me.prime_lookahead(gen).await;
+        });
+    }
+
+    /// The lyric editor's or /review's hold on crossfade (#694). Session only.
+    pub async fn set_crossfade_hold(self: &Arc<Self>, on: bool) {
+        self.crossfade_hold.store(on, Ordering::SeqCst);
+        self.apply_crossfade().await;
+    }
+
+    /// Drop the hold when the main webview starts a new document. A full reload (devtools, a Vite
+    /// full reload) runs none of the page's Svelte cleanup, so its release never comes. The store
+    /// is synchronous, so a hold the new document sends later wins.
+    pub fn drop_crossfade_hold(self: &Arc<Self>) {
+        if self.crossfade_hold.swap(false, Ordering::SeqCst) {
+            let me = self.clone();
+            tauri::async_runtime::spawn(async move { me.apply_crossfade().await });
+        }
     }
 
     /// Host: seed a freshly-created room with whatever we're currently playing.

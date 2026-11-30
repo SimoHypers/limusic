@@ -248,6 +248,14 @@ pub async fn set_playback_params(
     state.set_playback_params(speed, semitones, reverb).await
 }
 
+/// Crossfade held off while the lyric editor is open or /review plays its song (#694). Session
+/// only: the crossfade setting is untouched.
+#[tauri::command]
+pub async fn set_crossfade_hold(state: St<'_>, on: bool) -> Result<(), String> {
+    state.set_crossfade_hold(on).await;
+    Ok(())
+}
+
 /// Vocal reduction. Session-only on purpose, never persisted, resets on restart like tempo/pitch.
 #[tauri::command]
 pub async fn set_karaoke(

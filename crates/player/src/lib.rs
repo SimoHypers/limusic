@@ -632,11 +632,16 @@ impl Player {
 
     /// Crossfade length, or `None`/under a second to turn it off. Applies from the next track
     /// change; whatever is already loaded keeps the transition it was primed with.
-    pub fn set_crossfade(&self, secs: Option<f64>) {
+    ///
+    /// Returns true when crossfading itself turned on or off (not for a new length). The next
+    /// track then sits in the wrong place: a preload on the idle deck is dropped here when it
+    /// turns off, and an mpv append stays where a preload belongs when it turns on, so the caller
+    /// has to prime the lookahead again.
+    pub fn set_crossfade(&self, secs: Option<f64>) -> bool {
         let ms = secs
             .filter(|s| s.is_finite() && *s >= 1.0)
             .map_or(0, |s| (s.min(10.0) * 1000.0) as u64);
-        self.decks.crossfade_ms.store(ms, Ordering::Relaxed);
+        let was = self.decks.crossfade_ms.swap(ms, Ordering::Relaxed);
         if ms == 0 {
             // Otherwise a track loaded onto the idle deck stays there for the rest of the
             // session, holding a demuxer and a disk cache open on a URL that expires. The fade
@@ -644,6 +649,7 @@ impl Player {
             // transition, not this one.
             self.drop_preload(false);
         }
+        (was > 0) != (ms > 0)
     }
 
     /// Forget the track waiting on the idle deck. A no-op without crossfading, where the lookahead
@@ -2637,5 +2643,20 @@ mod tests {
         assert!(live < 1.0, "a live file got to {live}");
         let file = pos_after_seek("av://lavfi:sine=f=880:d=30", false);
         assert!(file > 19.0, "an ordinary file after it stayed at {file}");
+    }
+
+    /// The app primes the lookahead again only when crossfading turns on or off (#694), so a
+    /// new length must not report a flip, and anything under a second counts as off.
+    #[test]
+    fn set_crossfade_reports_only_an_on_off_flip() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        assert!(p.set_crossfade(Some(5.0)), "off to 5 s");
+        assert!(!p.set_crossfade(Some(7.0)), "5 s to 7 s");
+        assert!(p.set_crossfade(None), "7 s to off");
+        assert!(!p.set_crossfade(None), "off to off");
+        assert!(!p.set_crossfade(Some(0.5)), "0.5 s is off");
+        assert!(p.set_crossfade(Some(3.0)), "off to 3 s");
+        assert!(p.set_crossfade(Some(0.5)), "3 s to 0.5 s turns it off");
     }
 }
