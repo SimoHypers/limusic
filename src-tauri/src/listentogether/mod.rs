@@ -327,17 +327,16 @@ impl LtSession {
     }
 
     /// Guest, in a room whose host lets guests control it: send `action` to the host, whose app
-    /// runs it and broadcasts the result. False otherwise, and the caller goes on as before.
+    /// runs it and broadcasts the result. False otherwise (also while the socket is down), and the
+    /// caller goes on as before.
     pub async fn guest_control(&self, action: RemoteAction) -> bool {
         let inner = self.inner.lock().await;
         if inner.role != Role::Guest || !inner.guest_control {
             return false;
         }
-        if let Some(tx) = &inner.outbound {
-            let action = serde_json::to_value(action).expect("serialize RemoteAction");
-            let _ = tx.send(ClientMessage::Remote { action, to: None });
-        }
-        true
+        let Some(tx) = &inner.outbound else { return false };
+        let action = serde_json::to_value(action).expect("serialize RemoteAction");
+        tx.send(ClientMessage::Remote { action, to: None }).is_ok()
     }
 
     /// True when we're in a room in any role.

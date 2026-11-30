@@ -362,6 +362,9 @@ struct QueueState {
     /// Listen Together guest: the host's shuffle, for the button only (#603). A guest's own
     /// queue never shuffles.
     room_shuffle: bool,
+    /// Listen Together guest: the repeat this user had before the room's replaced it, put back
+    /// on leaving.
+    own_repeat: Option<RepeatMode>,
     /// The queue (`epoch`) a suggestion fetch is out for, so a track start doesn't send a second.
     suggest_inflight: Option<u64>,
     /// The anchor whose radio page had nothing new for this queue (`epoch`, video id). Asking again
@@ -2058,8 +2061,15 @@ impl AppState {
             let playing = self.is_playing.load(Ordering::Relaxed);
             let action = if playing { RemoteAction::Pause } else { RemoteAction::Play };
             if self.lt.guest_control(action).await {
-                // Shown at once; the host's broadcast moves this player within a round trip.
+                // Shown at once; the host's broadcast moves this player within a round trip. If
+                // it never comes (the host dropped off), the real state goes back up.
                 let _ = self.app.emit("playback-state", if playing { "paused" } else { "playing" });
+                let me = self.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let playing = me.is_playing.load(Ordering::Relaxed);
+                    me.emit_own("playback-state", if playing { "playing" } else { "paused" });
+                });
             }
             return;
         }
@@ -4926,12 +4936,26 @@ impl AppState {
             // sends one too, which is why `apply_crossfade` re-reads the role instead of
             // assuming this means the room is over.
             SyncCommand::Release => {
-                self.queue.lock().await.room_shuffle = false;
+                let left = !self.lt.in_room().await;
+                {
+                    let mut q = self.queue.lock().await;
+                    q.room_shuffle = false;
+                    // A promoted guest keeps the room's repeat, which it plays on with.
+                    if let Some(own) = q.own_repeat.take().filter(|_| left) {
+                        q.repeat = own;
+                        let _ = self.player.set_loop_file(own == RepeatMode::One);
+                    }
+                }
+                self.emit_queue().await;
                 self.apply_crossfade().await;
                 // Guests never prime, so whoever stops being one (promoted, or out of the room)
                 // has no gapless next track, and a new host's first track change would otherwise
                 // be a reload with a gap.
                 self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
+                // A new host's shuffle and repeat, which the guests still show as the last one's.
+                if self.lt.is_host().await {
+                    self.lt_broadcast_queue().await;
+                }
             }
             SyncCommand::ApplyState(state) => {
                 self.apply_crossfade().await;
@@ -6218,6 +6242,9 @@ impl AppState {
         {
             let mut q = self.queue.lock().await;
             q.room_shuffle = shuffle;
+            if q.own_repeat.is_none() {
+                q.own_repeat = Some(q.repeat);
+            }
             q.repeat = serde_json::from_value(serde_json::Value::String(repeat.into()))
                 .unwrap_or(RepeatMode::Off);
             let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
