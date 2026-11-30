@@ -1005,7 +1005,8 @@
 			"copy_code": "Copiar código",
 			"copied": "Copiado",
 			"auto_admit": "Dejar entrar a quien tenga el código",
-			"user_joined": "{user} se unió"
+			"user_joined": "{user} se unió",
+			"allow_guests": "Dejar que todos controlen la reproducción"
 		},
 		"new_playlist": {
 			"where": "Dónde guardarla",
