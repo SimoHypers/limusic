@@ -10,7 +10,8 @@ import type {
 	NowPlaying,
 	QueueState,
 	Rating,
-	SongItem
+	SongItem,
+	WebRecovery
 } from './api';
 import { applyLtState, lt } from './lt.svelte';
 import { applyLinkState, link } from './link.svelte';
@@ -1629,6 +1630,9 @@ export const ui = $state({
 	channelPickerRequired: false, // true while a multi-channel login is not finalized yet
 	channelIdentities: [] as AccountIdentity[],
 	crossfadeHeld: false, // a lyrics page is holding crossfade off (#694), Settings says so
+	// A window's web process crashed or hung and the page was reloaded (#807): the main window's
+	// notice, until the user closes it.
+	webRecovery: null as WebRecovery | null,
 	// Bumped by `refreshView`. The root layout keys the page on it alongside `auth.epoch`, so a
 	// refresh remounts the current route the same way a sign-in does.
 	epoch: 0,
@@ -2230,6 +2234,18 @@ export function initApp(mini = false): () => void {
 		})
 		.catch(() => {});
 	if (mini) return teardown;
+	// A reload after a dead or hung web process leaves a notice in Rust (#807): this page may be
+	// that reload, and a later one of the mini player's arrives as an event. Main only, so the
+	// mini player's own reload does not take a notice it never shows.
+	const takeRecovery = () =>
+		api
+			.takeWebRecovery()
+			.then((r) => {
+				if (r) ui.webRecovery = r;
+			})
+			.catch(() => {});
+	subs.push(api.onWebRecovered(takeRecovery));
+	takeRecovery();
 	api.getSettings()
 		.then((s) => {
 			prefs.musicVideos = s.music_videos === 'true';
