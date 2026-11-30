@@ -608,8 +608,6 @@ export const releaseNotes = () => invoke<ReleaseNote[]>('release_notes');
  *  package manager, so the UI offers a download link instead of an install button. */
 export const canSelfUpdate = () => invoke<boolean>('can_self_update');
 
-/** Whether this fork build has updater checks and installs disabled. */
-export const updatesDisabled = () => invoke<boolean>('updates_disabled');
 /** The updater plugin's `check()` against the beta channel's manifest, as the metadata the
  *  plugin's `Update` class is built from. `null` when this build is what the channel offers. */
 export const checkBetaUpdate = () =>

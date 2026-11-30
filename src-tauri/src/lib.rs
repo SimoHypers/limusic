@@ -896,12 +896,6 @@ pub fn run() {
         );
     }
 
-    // The updater checks the fork's signed manifest only. The kill switch still removes the plugin
-    // entirely, so no JS path can install anything while `UPDATES_DISABLED` is set.
-    if !commands::UPDATES_DISABLED {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    }
-
     builder
         // The hidden cipher webview's document (webview.rs). A registered scheme, because a
         // `data:` URL is not a document WebView2 will navigate to.
@@ -911,6 +905,7 @@ pub fn run() {
                 .body(webview::HARNESS_HTML.as_bytes())
                 .expect("static harness response")
         })
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         // Folder picker for the local-music library (local.rs).
         .plugin(tauri_plugin_dialog::init())
@@ -1651,7 +1646,6 @@ pub fn run() {
             commands::theater_fullscreen,
             commands::release_notes,
             commands::can_self_update,
-            commands::updates_disabled,
             commands::check_beta_update,
             commands::open_external,
             commands::quit_app,

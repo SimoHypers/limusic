@@ -3035,7 +3035,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         prerelease: bool,
     }
     let releases: Vec<GhRelease> = crate::http::client()
-        .get("https://api.github.com/repos/Mjhenning/limusic/releases?per_page=20")
+        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=20")
         .header("User-Agent", concat!("Limusic/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15))
@@ -3088,23 +3088,11 @@ pub fn can_self_update(app: tauri::AppHandle) -> bool {
     }
 }
 
-/// Emergency kill switch for this fork's updater. Both endpoints and the embedded pubkey point at
-/// the fork, so a build never accepts an upstream manifest; flip this to `true` if a bad release ever
-/// needs every client frozen until the manifest is fixed. The UI reads the flag through
-/// `updates_disabled`.
-pub(crate) const UPDATES_DISABLED: bool = false;
-
-/// The beta channel's manifest. `beta` is a permanent prerelease on the fork holding nothing but
-/// this file, and the release workflows move it to the newest release candidate, or to the newest
-/// release once that is ahead, so the URL never changes.
+/// The beta channel's manifest. `beta` is a permanent prerelease holding nothing but this file, and
+/// the release workflows move it to the newest release candidate, or to the newest release once that
+/// is ahead, so the URL never changes.
 const BETA_MANIFEST: &str =
-    "https://github.com/Mjhenning/limusic/releases/download/beta/latest.json";
-
-/// Exposes the build flag to the UI so the banner, manual check and Install action all agree.
-#[tauri::command]
-pub fn updates_disabled() -> bool {
-    UPDATES_DISABLED
-}
+    "https://github.com/SimoHypers/limusic/releases/download/beta/latest.json";
 
 /// What the updater plugin's own `check` command returns, so the UI can wrap it in the plugin's
 /// `Update` class and install it the usual way.
