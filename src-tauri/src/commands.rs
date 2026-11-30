@@ -927,6 +927,15 @@ pub fn take_launch_args() -> Vec<String> {
     std::mem::take(&mut *crate::LAUNCH_ARGS.lock().unwrap())
 }
 
+/// The last time a window's web process died or hung and the page was reloaded (#807), handed
+/// over once so the main window can say so. Always `None` off Linux.
+#[tauri::command]
+pub fn take_web_recovery(
+    slot: State<'_, crate::webhealth::RecoverySlot>,
+) -> Option<crate::webhealth::WebRecovery> {
+    slot.take()
+}
+
 #[tauri::command]
 pub async fn show_main(state: St<'_>, window: tauri::WebviewWindow) -> Result<bool, String> {
     crate::UI_MOUNTED.notify_one();
