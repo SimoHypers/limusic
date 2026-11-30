@@ -279,6 +279,11 @@
 	{/if}
 
 	<section class={GROUP}>
+		<h3 class={LABEL}>{t('settings.tabs.discord')}</h3>
+		<DiscordSettings settings={appSettings} />
+	</section>
+
+	<section class={GROUP}>
 		<h3 class={LABEL}>{t('settings.integrations.control_api')}</h3>
 		<p class="mb-2 px-1 text-xs text-muted-foreground">{t('settings.integrations.control_api_desc')}</p>
 		<div data-settings-card class={CARD}>
@@ -369,11 +374,6 @@
 				})}
 			{/if}
 		</div>
-	</section>
-
-	<section class={GROUP}>
-		<h3 class={LABEL}>{t('settings.tabs.discord')}</h3>
-		<DiscordSettings settings={appSettings} />
 	</section>
 </div>
 
