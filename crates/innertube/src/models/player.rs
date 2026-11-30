@@ -291,26 +291,29 @@ pub fn pick_hls_variant(master: &str, quality: AudioQuality) -> Option<&str> {
 /// The audio-only rendition of a recording's HLS master playlist, as `(itag, media playlist URL)`
 /// (#802). VISIONOS lists two: 234, the AAC-LC of itag 140, and 233, HE-AAC at about a third of
 /// the bytes, which `Low` takes. Any audio rendition beats none, so an unknown group is the last
-/// pick rather than a miss.
+/// pick rather than a miss. Within a group the `DEFAULT=YES` one goes first, in case a master ever
+/// lists a dub beside the original the way `adaptiveFormats` does.
 pub fn hls_audio_rendition(master: &str, quality: AudioQuality) -> Option<(i32, &str)> {
     fn attr<'a>(line: &'a str, key: &str) -> Option<&'a str> {
         let at = line.find(&format!("{key}=\""))? + key.len() + 2;
         line[at..].split('"').next()
     }
-    let renditions: Vec<(i32, &str)> = master
+    let mut renditions: Vec<(i32, &str, bool)> = master
         .lines()
         .filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO"))
         .filter_map(|l| {
             let itag = attr(l, "GROUP-ID").and_then(|g| g.parse().ok()).unwrap_or(0);
-            Some((itag, attr(l, "URI")?))
+            Some((itag, attr(l, "URI")?, l.contains("DEFAULT=YES")))
         })
         .collect();
+    // Stable, so the master's own order decides between equals.
+    renditions.sort_by_key(|r| !r.2);
     let first = if quality == AudioQuality::Low { [233, 234] } else { [234, 233] };
     first
         .iter()
         .find_map(|want| renditions.iter().find(|r| r.0 == *want))
         .or(renditions.first())
-        .copied()
+        .map(|r| (r.0, r.1))
 }
 
 /// Pick the best audio format for the requested quality. Port of `YTPlayerUtils.findFormat`,
@@ -591,6 +594,12 @@ mod tests {
         let odd = "#EXT-X-MEDIA:URI=\"https://x/a.m3u8\",TYPE=AUDIO,GROUP-ID=\"aac\"\n";
         assert_eq!(hls_audio_rendition(odd, AudioQuality::Auto), Some((0, "https://x/a.m3u8")));
         // Subtitles and a live master's muxed variants have no audio rendition.
+        let dub = "#EXT-X-MEDIA:URI=\"https://x/dub.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\"\n\
+                   #EXT-X-MEDIA:URI=\"https://x/orig.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",DEFAULT=YES\n";
+        assert_eq!(
+            hls_audio_rendition(dub, AudioQuality::Auto),
+            Some((234, "https://x/orig.m3u8"))
+        );
         let subs = "#EXT-X-MEDIA:URI=\"https://x/s.m3u8\",TYPE=SUBTITLES,GROUP-ID=\"234\"\n";
         assert_eq!(hls_audio_rendition(subs, AudioQuality::Auto), None);
         let live = include_str!("../../tests/fixtures/hls_master_web_remix_live.m3u8");

@@ -493,6 +493,25 @@ impl Orchestrator {
                 url = self.sign(url, client, video_id, visitor.as_deref()).await;
             }
 
+            // Some networks get file URLs that googlevideo cuts off after the first MiB, from
+            // every client, signed in or out, while the same audio streams whole as HLS segments
+            // (#802: reporter's home network failed, a hotspot or a VPN played). A direct client
+            // hands its master over with every recording, so keep the first one for after the
+            // chain, which only reaches it if no file validates. Not a web client's: its playlist
+            // would need the `n` and PoToken work too.
+            if !needs_n && hls.is_none() {
+                if let Some(master) = streaming.hls_manifest_url.clone() {
+                    let ping = main_ping.clone().or_else(|| playback_ping(&resp, &key));
+                    hls = Some(Candidate {
+                        format: format.clone(),
+                        url: master,
+                        expires,
+                        client: key.clone(),
+                        ping,
+                    });
+                }
+            }
+
             // HIGH two-pass: remember the best non-HIGH and keep looking if a HIGH exists elsewhere.
             if prefer_high && !is_high(format) && has_high {
                 if better(format, best.as_ref().map(|c| &c.format)) {
@@ -564,43 +583,32 @@ impl Orchestrator {
                 continue;
             }
 
-            // Some networks get file URLs that googlevideo cuts off after the first MiB, from
-            // every client, signed in or out, while the same audio streams whole as HLS segments
-            // (#802: reporter's home network failed, a hotspot or a VPN played). A direct client
-            // hands its master over with every recording, so keep the first one for after the
-            // chain. Not a web client's: its playlist would need the `n` and PoToken work too.
-            if !needs_n && hls.is_none() {
-                if let Some(master) = streaming.hls_manifest_url.clone() {
-                    let ping = main_ping.clone().or_else(|| playback_ping(&resp, &key));
-                    hls = Some(Candidate {
-                        format: format.clone(),
-                        url: master,
-                        expires,
-                        client: key.clone(),
-                        ping,
-                    });
-                }
-            }
-
             if needs_n {
                 self.self_heal();
             }
         }
 
-        // 6. HIGH wanted but only a non-HIGH found → use the remembered best.
+        // 6. HIGH wanted but only a non-HIGH found → use the remembered best, once it validates
+        // like every other file (an upload's is a demotion, see 6b). Unvalidated, a cut-off file
+        // (#802) went to mpv here and the HLS fallback below never ran.
         if let Some(c) = best {
             let headers = self.headers_for(&c.client, is_upload);
-            return Ok(self.build(
-                video_id,
-                Picked::File(&c.format),
-                c.url,
-                c.expires,
-                &c.client,
-                audio_config_loudness,
-                &main_resp,
-                c.ping,
-                headers,
-            ));
+            if is_upload || self.validate_stream(&c.url, &headers, content_length(&c.format)).await
+            {
+                return Ok(self.build(
+                    video_id,
+                    Picked::File(&c.format),
+                    c.url,
+                    c.expires,
+                    &c.client,
+                    audio_config_loudness,
+                    &main_resp,
+                    c.ping,
+                    headers,
+                ));
+            }
+            let itag = c.format.itag;
+            tracing::debug!(video_id, client = %c.client, itag, "deferred stream failed validation");
         }
 
         // 6b. An upload nothing validated: hand back the first URL a login client produced

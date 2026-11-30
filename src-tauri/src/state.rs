@@ -2877,18 +2877,20 @@ impl AppState {
         }
         // A broadcast is not appended (#424): the player's `load` is what knows a URL is live, and
         // an appended entry inherits the file options and duration handling of the track before
-        // it. Left unprimed, it is reached through `start_current` like a first play. A recording's
-        // HLS audio (#802) too, unless crossfade preloads it (`Player::can_enqueue`).
-        if data.live || !self.player.can_enqueue(&stream_url) {
-            tracing::debug!(
-                index = next_idx,
-                live = data.live,
-                "next track is a playlist, not primed"
-            );
+        // it. Left unprimed, it is reached through `start_current` like a first play.
+        if data.live {
+            tracing::debug!(index = next_idx, "next track is live, not primed");
             self.unpin_karaoke(PinSlot::Next);
             return;
         }
         let url = self.play_url(PinSlot::Next, next_video, &stream_url);
+        // A recording's HLS audio (#802) neither, unless crossfade preloads it
+        // (`Player::can_enqueue`). Asked of what will play: a ready instrumental is a file.
+        if !self.player.can_enqueue(&url) {
+            tracing::debug!(index = next_idx, "next track is a playlist, not primed");
+            self.unpin_karaoke(PinSlot::Next);
+            return;
+        }
         let is_karaoke = url != stream_url;
         if self.player.current_path().as_deref() == Some(&url) {
             return;
