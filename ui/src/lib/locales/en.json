@@ -1319,6 +1319,8 @@
 		"more_options": "More options",
 		"expand_sidebar": "Expand sidebar",
 		"collapse_sidebar": "Collapse sidebar",
+		"resize_sidebar": "Resize sidebar",
+		"resize_panel": "Resize side panel",
 		"show_artwork": "Show artwork",
 		"show_video": "Show video"
 	},

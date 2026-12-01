@@ -24,6 +24,18 @@ import { friendlyNetError, isUnreachable } from './neterr';
 import { whenBackOnline } from './reconnect';
 import { holdCounter } from './hold';
 import { parseScrobbleConfig } from './scrobble';
+import {
+	LEFT_SIDEBAR_MAX,
+	LEFT_SIDEBAR_MIN,
+	RIGHT_SIDEBAR_MAX_XL,
+	RIGHT_SIDEBAR_MIN,
+	SIDE_PANEL_MAX,
+	SIDE_PANEL_MIN,
+	clampLeftWidth,
+	clampRightWidth,
+	clampSidePanelWidth,
+	parseStoredWidth
+} from './sidebar-resize';
 
 export const playback = $state({
 	now: null as NowPlaying | null,
@@ -1639,7 +1651,31 @@ export const ui = $state({
 	// Manual sidebar collapse, lg and up (below that the rail is already collapsed by the
 	// breakpoint). Here rather than in Sidebar because the now-playing view and the fullscreen
 	// lyrics panel are overlays that offset themselves by the sidebar's width.
-	sidebarCollapsed: browser && localStorage.getItem('sidebar_collapsed') === '1'
+	sidebarCollapsed: browser && localStorage.getItem('sidebar_collapsed') === '1',
+	sidebarWidth: browser
+		? parseStoredWidth(
+				localStorage.getItem('sidebar_width'),
+				LEFT_SIDEBAR_MIN,
+				LEFT_SIDEBAR_MAX,
+				LEFT_SIDEBAR_MAX
+			)
+		: LEFT_SIDEBAR_MAX,
+	rightSidebarWidth: browser
+		? parseStoredWidth(
+				localStorage.getItem('right_sidebar_width'),
+				RIGHT_SIDEBAR_MIN,
+				RIGHT_SIDEBAR_MAX_XL,
+				RIGHT_SIDEBAR_MAX_XL
+			)
+		: RIGHT_SIDEBAR_MAX_XL,
+	sidePanelWidth: browser
+		? parseStoredWidth(
+				localStorage.getItem('side_panel_width'),
+				SIDE_PANEL_MIN,
+				SIDE_PANEL_MAX,
+				SIDE_PANEL_MAX
+			)
+		: SIDE_PANEL_MAX
 });
 
 // One promise chain, so the hold and release calls reach Rust in the order they were decided.
@@ -1685,9 +1721,35 @@ export function openChannelPicker(required = false) {
 	ui.channelPickerOpen = true;
 }
 
+export function setSidebarCollapsed(collapsed: boolean) {
+	if (ui.sidebarCollapsed === collapsed) return;
+	ui.sidebarCollapsed = collapsed;
+	localStorage.setItem('sidebar_collapsed', collapsed ? '1' : '0');
+}
+
 export function toggleSidebar() {
-	ui.sidebarCollapsed = !ui.sidebarCollapsed;
-	localStorage.setItem('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+	setSidebarCollapsed(!ui.sidebarCollapsed);
+}
+
+export function setSidebarWidth(px: number) {
+	const next = clampLeftWidth(px);
+	if (ui.sidebarWidth === next) return;
+	ui.sidebarWidth = next;
+	localStorage.setItem('sidebar_width', String(next));
+}
+
+export function setRightSidebarWidth(px: number, maxWidth = RIGHT_SIDEBAR_MAX_XL) {
+	const next = clampRightWidth(px, maxWidth);
+	if (ui.rightSidebarWidth === next) return;
+	ui.rightSidebarWidth = next;
+	localStorage.setItem('right_sidebar_width', String(next));
+}
+
+export function setSidePanelWidth(px: number) {
+	const next = clampSidePanelWidth(px);
+	if (ui.sidePanelWidth === next) return;
+	ui.sidePanelWidth = next;
+	localStorage.setItem('side_panel_width', String(next));
 }
 
 export type Toast = { msg: string; kind: 'info' | 'success' | 'error'; action?: ToastAction };

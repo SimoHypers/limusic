@@ -273,6 +273,7 @@
 	<div
 		data-app-shell
 		data-video-hole={video.hole ? '' : undefined}
+		style="--sidebar-w:{ui.sidebarWidth}px;--side-panel-w:{ui.sidePanelWidth}px"
 		class="relative flex h-screen flex-col overflow-hidden text-foreground {video.hole
 			? ''
 			: 'bg-background'} {windowCorners()} {ui.theaterOpen && video.hole ? 'invisible' : ''}"

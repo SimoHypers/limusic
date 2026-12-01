@@ -40,9 +40,16 @@
 		playback,
 		ui,
 		openNewPlaylist,
+		setSidebarCollapsed,
+		setSidebarWidth,
 		toggleSidebar,
 		toast
 	} from '$lib/player.svelte';
+	import {
+		LEFT_SIDEBAR_MAX,
+		LEFT_SIDEBAR_MIN,
+		resolveLeftDrag
+	} from '$lib/sidebar-resize';
 	import { mergeSaved, orderLibrary } from '$lib/personal';
 	import { t } from '$lib/i18n.svelte';
 	import { imp } from '$lib/import.svelte';
@@ -142,18 +149,74 @@
 		else imp.open = true;
 	}
 	const wide = (cls: string) => (collapsed ? '' : cls);
+
+	let asideEl = $state<HTMLElement | null>(null);
+	let resizing = $state(false);
+	let dragLeft = 0;
+	let dragLastExpanded = LEFT_SIDEBAR_MAX;
+
+	function onResizeStart(e: PointerEvent) {
+		if (e.button !== 0 || !asideEl) return;
+		e.preventDefault();
+		e.stopPropagation();
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		dragLeft = asideEl.getBoundingClientRect().left;
+		dragLastExpanded = ui.sidebarWidth;
+		resizing = true;
+	}
+
+	function onResizeMove(e: PointerEvent) {
+		if (!resizing) return;
+		const res = resolveLeftDrag(e.clientX - dragLeft, ui.sidebarCollapsed, dragLastExpanded);
+		if (res.collapsed) {
+			setSidebarCollapsed(true);
+		} else {
+			dragLastExpanded = res.width;
+			setSidebarCollapsed(false);
+			setSidebarWidth(res.width);
+		}
+	}
+
+	function onResizeEnd(e: PointerEvent) {
+		if (!resizing) return;
+		resizing = false;
+		const el = e.currentTarget as HTMLElement;
+		if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+	}
+
+	function onResizeKey(e: KeyboardEvent) {
+		if (e.key === 'ArrowLeft') {
+			e.preventDefault();
+			if (ui.sidebarCollapsed) return;
+			if (ui.sidebarWidth <= LEFT_SIDEBAR_MIN) setSidebarCollapsed(true);
+			else setSidebarWidth(ui.sidebarWidth - 8);
+		} else if (e.key === 'ArrowRight') {
+			e.preventDefault();
+			if (ui.sidebarCollapsed) setSidebarCollapsed(false);
+			else setSidebarWidth(ui.sidebarWidth + 8);
+		} else if (e.key === 'Home') {
+			e.preventDefault();
+			setSidebarCollapsed(false);
+			setSidebarWidth(LEFT_SIDEBAR_MIN);
+		} else if (e.key === 'End') {
+			e.preventDefault();
+			setSidebarCollapsed(false);
+			setSidebarWidth(LEFT_SIDEBAR_MAX);
+		}
+	}
 </script>
 
 <aside
+	bind:this={asideEl}
 	data-nav-rail
-	class="flex h-full w-16 shrink-0 flex-col border-r bg-sidebar p-3 text-sidebar-foreground {wide(
-		'lg:w-60'
+	class="relative flex h-full w-16 shrink-0 flex-col border-r bg-sidebar p-3 text-sidebar-foreground {wide(
+		'lg:w-[var(--sidebar-w)]'
 	)}"
 >
-	<div class="flex items-center justify-center px-2 py-2 {wide('lg:justify-between')}">
-		<span class="hidden font-heading text-lg font-bold tracking-tight {wide('lg:block')}">Limusic</span>
+	<div class="flex items-center justify-center px-1 py-2 {wide('lg:justify-between lg:gap-1')}">
+		<span class="hidden min-w-0 truncate font-heading text-lg font-bold tracking-tight {wide('lg:block')}">Limusic</span>
 		<!-- Column when collapsed: the two buttons don't fit side by side in the 64px rail. -->
-		<div class="flex items-center gap-1 {collapsed ? 'flex-col' : ''}">
+		<div class="flex shrink-0 items-center gap-0.5 {collapsed ? 'flex-col gap-1' : ''}">
 			<Button
 				variant="ghost"
 				size="icon-sm"
@@ -393,5 +456,33 @@
 				{/if}
 			{/each}
 		</div>
+	</div>
+	<!-- Draggable right border on lg+: narrows down to LEFT_SIDEBAR_MIN, snaps to collapsed when
+	     squeezed further, and expands again when dragged outward. Double-click resets to max. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		role="separator"
+		aria-orientation="vertical"
+		aria-label={t('a11y.resize_sidebar')}
+		aria-valuenow={collapsed ? 64 : ui.sidebarWidth}
+		aria-valuemin={LEFT_SIDEBAR_MIN}
+		aria-valuemax={LEFT_SIDEBAR_MAX}
+		tabindex="0"
+		onpointerdown={onResizeStart}
+		onpointermove={onResizeMove}
+		onpointerup={onResizeEnd}
+		onpointercancel={onResizeEnd}
+		ondblclick={() => {
+			setSidebarCollapsed(false);
+			setSidebarWidth(LEFT_SIDEBAR_MAX);
+		}}
+		onkeydown={onResizeKey}
+		class="group/resize absolute inset-y-0 -right-1 z-30 hidden w-2 cursor-col-resize select-none lg:block"
+	>
+		<span
+			class="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 transition-colors {resizing
+				? 'bg-primary'
+				: 'bg-transparent group-hover/resize:bg-primary/60'}"
+		></span>
 	</div>
 </aside>

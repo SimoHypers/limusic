@@ -28,10 +28,16 @@
 		pageCover,
 		playback,
 		prefs,
+		setRightSidebarWidth,
 		toggleNowPlayingRating,
 		ui,
 		wheelVolume
 	} from '$lib/player.svelte';
+	import {
+		RIGHT_SIDEBAR_MAX_XL,
+		RIGHT_SIDEBAR_MIN,
+		rightSidebarMax
+	} from '$lib/sidebar-resize';
 	import {
 		canSwitch,
 		claimVideo,
@@ -73,9 +79,58 @@
 	// share every behaviour below: the video hole, the backdrop click, the wheel volume, Esc. Only
 	// the markup differs. The new one is the default, the original is opt-in.
 	const stage = $derived(!appearance.classicPlayer);
-	// ponytail: mirrors QueuePanel / LyricsPanel's w-80, keep in sync if those change.
+	// ponytail: mirrors QueuePanel / LyricsPanel's `--side-panel-w`.
 	const panels = $derived(Number(queueOpen) + Number(lyricsOpen));
-	const inset = $derived(['', 'lg:right-80', 'lg:right-[40rem]'][panels]);
+	const inset = $derived(
+		['', 'lg:right-[var(--side-panel-w)]', 'lg:right-[calc(var(--side-panel-w)*2)]'][panels]
+	);
+
+	// Right tabbed column resize (md+): clamps to RIGHT_SIDEBAR_MIN..breakpoint max.
+	let tabsEl = $state<HTMLElement | null>(null);
+	let rightResizing = $state(false);
+	let rightDragStartX = 0;
+	let rightDragStartW = RIGHT_SIDEBAR_MAX_XL;
+
+	function onRightResizeStart(e: PointerEvent) {
+		if (e.button !== 0 || !tabsEl) return;
+		e.preventDefault();
+		e.stopPropagation();
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		rightDragStartX = e.clientX;
+		rightDragStartW = tabsEl.getBoundingClientRect().width;
+		rightResizing = true;
+	}
+
+	function onRightResizeMove(e: PointerEvent) {
+		if (!rightResizing) return;
+		const maxW = rightSidebarMax(window.innerWidth);
+		setRightSidebarWidth(rightDragStartW + (rightDragStartX - e.clientX), maxW);
+	}
+
+	function onRightResizeEnd(e: PointerEvent) {
+		if (!rightResizing) return;
+		rightResizing = false;
+		const el = e.currentTarget as HTMLElement;
+		if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+	}
+
+	function onRightResizeKey(e: KeyboardEvent) {
+		const maxW = rightSidebarMax(window.innerWidth);
+		const cur = Math.min(ui.rightSidebarWidth, maxW);
+		if (e.key === 'ArrowLeft') {
+			e.preventDefault();
+			setRightSidebarWidth(cur + 8, maxW);
+		} else if (e.key === 'ArrowRight') {
+			e.preventDefault();
+			setRightSidebarWidth(cur - 8, maxW);
+		} else if (e.key === 'Home') {
+			e.preventDefault();
+			setRightSidebarWidth(RIGHT_SIDEBAR_MIN, maxW);
+		} else if (e.key === 'End') {
+			e.preventDefault();
+			setRightSidebarWidth(RIGHT_SIDEBAR_MAX_XL, RIGHT_SIDEBAR_MAX_XL);
+		}
+	}
 
 	// Going somewhere means the user wants that page, not this one: minimise. The player bar brings
 	// it back. beforeNavigate (not a pathname effect) so clicking the tab you're already on counts.
@@ -392,37 +447,89 @@
      (docs/UI-PERFORMANCE.md). -->
 {#snippet tabs()}
 	<div
-		class="flex min-h-0 flex-col {big
+		bind:this={tabsEl}
+		style={!big ? `--right-sidebar-w:${ui.rightSidebarWidth}px` : undefined}
+		class="relative flex min-h-0 flex-col {big
 			? 'flex-1'
-			: `w-full md:w-[22rem] xl:w-[26rem] ${stage ? 'border-l border-foreground/10 bg-background/55' : ''}`} {stage
-			? 'relative z-0'
+			: `w-full md:w-[min(var(--right-sidebar-w),22rem)] xl:w-[min(var(--right-sidebar-w),26rem)] ${stage ? 'border-l border-foreground/10 bg-background/55' : ''}`} {stage
+			? 'z-0'
 			: ''}"
 		data-np-keep
 	>
+		{#if !big}
+			<!-- Draggable left border on md+: narrows down to RIGHT_SIDEBAR_MIN without collapsing. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+			<div
+				role="separator"
+				aria-orientation="vertical"
+				aria-label={t('a11y.resize_panel')}
+				aria-valuenow={ui.rightSidebarWidth}
+				aria-valuemin={RIGHT_SIDEBAR_MIN}
+				aria-valuemax={RIGHT_SIDEBAR_MAX_XL}
+				tabindex="0"
+				data-np-keep
+				onpointerdown={onRightResizeStart}
+				onpointermove={onRightResizeMove}
+				onpointerup={onRightResizeEnd}
+				onpointercancel={onRightResizeEnd}
+				ondblclick={() => setRightSidebarWidth(RIGHT_SIDEBAR_MAX_XL, RIGHT_SIDEBAR_MAX_XL)}
+				onkeydown={onRightResizeKey}
+				class="group/resize absolute inset-y-0 -left-1 z-20 hidden w-2 cursor-col-resize select-none md:block"
+			>
+				<span
+					class="pointer-events-none absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 transition-colors {rightResizing
+						? 'bg-primary'
+						: 'bg-transparent group-hover/resize:bg-primary/60'}"
+				></span>
+			</div>
+		{/if}
 		<Tabs.Root
 			value={np.tab}
 			onValueChange={(v) => (np.tab = v as typeof np.tab)}
 			class="min-h-0 flex-1 {stage ? 'gap-0' : ''}"
 		>
 			<div
-				class="flex items-center gap-2 {stage ? 'shrink-0 px-4 pt-3' : ''} {big ? 'justify-end' : ''}"
+				class="[container-type:inline-size] flex items-center gap-1.5 {stage
+					? 'shrink-0 px-[clamp(0.625rem,4.5cqw,1rem)] pt-3'
+					: ''} {big ? 'justify-end' : ''}"
 			>
-				<!-- Same two glyphs the player bar uses for the queue and lyrics buttons. -->
+				<!-- Same two glyphs the player bar uses for the queue and lyrics buttons. Tab text,
+				     icons and spacing scale smoothly with the column width so narrowing the panel
+				     keeps all three tabs cleanly on one row. -->
 				<Tabs.List
 					variant={stage ? 'line' : 'default'}
-					class={big ? 'hidden' : stage ? 'flex-1 justify-start gap-5' : 'flex-1'}
+					class={big
+						? 'hidden'
+						: stage
+							? 'flex-1 justify-start gap-[clamp(0.5rem,4.2cqw,1.125rem)]'
+							: 'flex-1'}
 				>
-					<Tabs.Trigger value="queue" class={stage ? 'flex-none gap-2 px-0.5' : 'gap-2.5'}>
-						<HugeiconsIcon icon={Queue01Icon} class="h-4 w-4" />
+					<Tabs.Trigger
+						value="queue"
+						class={stage
+							? 'flex-none gap-[clamp(0.25rem,2cqw,0.5rem)] px-0.5 text-[clamp(0.72rem,4.2cqw,0.875rem)]'
+							: 'gap-[clamp(0.25rem,2cqw,0.625rem)] text-[clamp(0.72rem,4.2cqw,0.875rem)]'}
+					>
+						<HugeiconsIcon icon={Queue01Icon} class="size-[clamp(0.75rem,4.6cqw,1rem)]" />
 						{t('player.queue')}
 					</Tabs.Trigger>
-					<Tabs.Trigger value="lyrics" class={stage ? 'flex-none gap-2 px-0.5' : 'gap-2.5'}>
-						<HugeiconsIcon icon={Mic01Icon} class="h-4 w-4" />
+					<Tabs.Trigger
+						value="lyrics"
+						class={stage
+							? 'flex-none gap-[clamp(0.25rem,2cqw,0.5rem)] px-0.5 text-[clamp(0.72rem,4.2cqw,0.875rem)]'
+							: 'gap-[clamp(0.25rem,2cqw,0.625rem)] text-[clamp(0.72rem,4.2cqw,0.875rem)]'}
+					>
+						<HugeiconsIcon icon={Mic01Icon} class="size-[clamp(0.75rem,4.6cqw,1rem)]" />
 						{t('player.lyrics')}
 					</Tabs.Trigger>
 					{#if !api.isLocalId(playback.now?.videoId)}
-						<Tabs.Trigger value="comments" class={stage ? 'flex-none gap-2 px-0.5' : 'gap-2.5'}>
-							<HugeiconsIcon icon={Comment01Icon} class="h-4 w-4" />
+						<Tabs.Trigger
+							value="comments"
+							class={stage
+								? 'flex-none gap-[clamp(0.25rem,2cqw,0.5rem)] px-0.5 text-[clamp(0.72rem,4.2cqw,0.875rem)]'
+								: 'gap-[clamp(0.25rem,2cqw,0.625rem)] text-[clamp(0.72rem,4.2cqw,0.875rem)]'}
+						>
+							<HugeiconsIcon icon={Comment01Icon} class="size-[clamp(0.75rem,4.6cqw,1rem)]" />
 							{t('player.comments')}
 						</Tabs.Trigger>
 					{/if}
@@ -431,8 +538,8 @@
 					<button
 						type="button"
 						onclick={() => (big = !big)}
-						class="flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground {stage
-							? 'size-8 rounded-full hover:bg-foreground/10'
+						class="flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground {stage
+							? 'size-[clamp(1.625rem,9cqw,2rem)] rounded-full hover:bg-foreground/10'
 							: 'rounded-md p-1.5'}"
 						aria-label={big ? t('player.shrink_lyrics') : t('player.enlarge_lyrics')}
 						title={big ? t('player.shrink_lyrics') : t('player.enlarge_lyrics')}
@@ -442,7 +549,7 @@
 							icon={Maximize01Icon}
 							altIcon={Minimize01Icon}
 							showAlt={big}
-							class="h-4 w-4"
+							class="size-[clamp(0.75rem,4.6cqw,1rem)]"
 						/>
 					</button>
 				{/if}
@@ -493,7 +600,7 @@
 		? ''
 		: 'bg-background'} {stage ? '' : 'justify-center px-4 py-4 sm:px-6 sm:py-6 lg:px-10'} {ui.sidebarCollapsed
 		? ''
-		: 'lg:left-60'} {inset}"
+		: 'lg:left-[var(--sidebar-w)]'} {inset}"
 >
 	<!-- The ambient light (Settings > Video): the video's colours spilling into the view around it. Not
 	     under theater mode, which covers this view. -->
