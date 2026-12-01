@@ -242,10 +242,19 @@ mod tests {
     /// The deobfuscator's whole protocol against a saved player.js, on V8, with outputs that
     /// WebKitGTK (the engine the Tauri app deciphers with today) gave for the same player and
     /// inputs. A rotation never invalidates this: it pins one player, not the current one.
+    ///
+    /// The player is YouTube's file, 3 MB, so it is not in the repo. The app saves the ones it
+    /// fetches under its data dir's `cipher_cache/` and drops them as players rotate, so keep a
+    /// copy of `player_21c1f4b5.js` somewhere and point this at it:
+    ///
+    ///   LIMUSIC_PLAYER_JS=/path/to/player_21c1f4b5.js \
+    ///     cargo test -p limusic-core deciphers_a_saved_player -- --ignored
     #[tokio::test]
+    #[ignore = "needs a saved player.js (LIMUSIC_PLAYER_JS)"]
     async fn deciphers_a_saved_player_like_webkit() {
         let _serial = SERIAL.lock().await;
-        let player = include_str!("../../tests/fixtures/player_21c1f4b5.js");
+        let path = std::env::var("LIMUSIC_PLAYER_JS").expect("set LIMUSIC_PLAYER_JS");
+        let player = &std::fs::read_to_string(path).expect("read LIMUSIC_PLAYER_JS");
         let cfg = super::super::config::PlayerConfig {
             sts: Some(20787),
             sig_expr: "Kl(32,7392,INPUT)".into(),
