@@ -565,3 +565,38 @@ fn a_paused_player_cuts_instead_of_fading() {
     assert!(!p.fade_to(second.to_str().unwrap(), &HashMap::new(), None, None).unwrap());
     p.stop().unwrap();
 }
+
+/// The app primes the next queue item right after a track change. A manual fade has already put
+/// the user's track on the idle deck, so a lookahead arriving before the overlap starts used to
+/// load over it: the fade then swapped to the lookahead, and the app showed the track the user
+/// picked while the audio played the one after it.
+#[test]
+fn a_lookahead_does_not_steal_a_pending_manual_fade() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("outgoing.wav");
+    let second = dir.path().join("picked.wav");
+    let third = dir.path().join("lookahead.wav");
+    wav(&first, 10.0, |t| tone(440.0, t));
+    wav(&second, 10.0, |t| tone(660.0, t));
+    wav(&third, 10.0, |t| tone(880.0, t));
+    let p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.0));
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.play().unwrap();
+    wait_for("outgoing audible", 5.0, || !p.is_idle() && !p.is_paused());
+    assert!(p.fade_to(second.to_str().unwrap(), &HashMap::new(), None, None).unwrap());
+    // The lookahead lands on the same idle deck, before the request has been taken.
+    p.enqueue(third.to_str().unwrap()).unwrap();
+    wait_for("manual crossfade start", 8.0, || p.decks.fading.load(Ordering::Acquire));
+    let playing = p.mpv().get_property::<String>("path").unwrap_or_default();
+    assert!(
+        playing.ends_with("picked.wav"),
+        "the fade must land on the track the user picked, heard: {playing}"
+    );
+    // And the lookahead is not lost: it is preloaded once the fade is done.
+    wait_for("lookahead preloaded after the fade", 5.0, || {
+        p.decks.preloaded.load(Ordering::Acquire)
+    });
+    p.stop().unwrap();
+}

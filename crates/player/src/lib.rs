@@ -636,7 +636,13 @@ impl Player {
         // has already finished and it is preloaded here; never neither.
         {
             let mut pending = self.decks.pending.lock().unwrap();
-            if self.decks.fading.load(Ordering::Acquire) {
+            // A fade already running has this deck still fading out underneath; a *requested* one
+            // has the track the user just picked waiting on it, and loading over that would start
+            // the overlap into the wrong song — the app would show the one they chose while the
+            // audio played the one after it. Both wait for the fade.
+            if self.decks.fading.load(Ordering::Acquire)
+                || self.decks.fade_request.lock().unwrap().is_some()
+            {
                 *pending = Some(url.to_owned());
                 return Ok(());
             }
