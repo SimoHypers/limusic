@@ -213,6 +213,11 @@ struct Decks {
     /// A preload that arrived mid-fade. The idle deck is the one still fading *out*, so loading
     /// over it would cut the fade short: the ramp thread picks this up when it is done.
     pending: Mutex<Option<String>>,
+    /// A fade the app asked for, rather than one the outgoing track's own end began: the user
+    /// picked a new track and the app preloaded it here. Taken by the next position tick once that
+    /// preload has a file, and cleared by [`Player::drop_preload`] so a superseded change cannot
+    /// start an overlap later.
+    fade_request: Mutex<Option<FadeRequest>>,
     /// repeat-one. mpv restarts the file instead of ending it, so such a track must never fade
     /// into the one behind it. Mirrored here because the trigger runs on the event thread, where
     /// asking mpv for a property can stall the pump.
@@ -234,6 +239,15 @@ struct Decks {
     /// The native window mpv draws the picture into, 0 for none (the render API). See
     /// [`Player::set_video_window`].
     wid: AtomicI64,
+}
+
+/// A fade the app asked for: the user chose a track while one was playing, so the new one is
+/// already waiting on the idle deck and the overlap begins at the configured length instead of at
+/// the outgoing track's end. `start` is where the incoming deck should stand once it is audible,
+/// which is a restored or retried position rather than the top of the file.
+#[derive(Debug, Clone, Copy)]
+struct FadeRequest {
+    start: Option<f64>,
 }
 
 impl Decks {
@@ -458,6 +472,7 @@ impl Player {
             fading: AtomicBool::new(false),
             fade_gen: AtomicU64::new(0),
             pending: Mutex::new(None),
+            fade_request: Mutex::new(None),
             loop_file: AtomicBool::new(false),
             live_url: Mutex::new(None),
             cache_dir: cache_dir.to_owned(),
@@ -630,6 +645,37 @@ impl Player {
         preload(&self.decks, &idle, url)
     }
 
+    /// Fade into `url` instead of replacing what is playing: the user chose this track, and the
+    /// deck that is playing has no end to fade into.
+    ///
+    /// Loads the track on the idle deck and asks the next position tick to begin the overlap at
+    /// the configured length once that deck has a file. Returns false when an overlap is wrong and
+    /// the caller should [`Self::load`] as before: crossfade off, a fade already running, nothing
+    /// playing to fade from (idle or paused), or an HLS playlist, whose per-file options only
+    /// [`Self::load`] sets up.
+    pub fn fade_to(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        gain_db: Option<f64>,
+        start: Option<f64>,
+    ) -> Result<bool, Error> {
+        if self.decks.crossfade_ms.load(Ordering::Relaxed) == 0
+            || self.decks.fading.load(Ordering::Acquire)
+            || self.is_idle()
+            || self.is_paused()
+            || is_hls(url)
+        {
+            return Ok(false);
+        }
+        let idle = self.idle_mpv()?;
+        // Whatever was waiting on that deck is not the track the user just asked for.
+        self.drop_preload(true);
+        preload_track(&self.decks, &idle, url, headers, gain_db, start)?;
+        *self.decks.fade_request.lock().unwrap() = Some(FadeRequest { start });
+        Ok(true)
+    }
+
     /// Crossfade length, or `None`/under a second to turn it off. Applies from the next track
     /// change; whatever is already loaded keeps the transition it was primed with.
     ///
@@ -659,6 +705,7 @@ impl Player {
     /// is hearing is not what changed), on for an explicit load.
     fn drop_preload(&self, cut_fade: bool) {
         *self.decks.pending.lock().unwrap() = None;
+        *self.decks.fade_request.lock().unwrap() = None;
         // Before anything else: a `loadfile` still in flight must not publish itself after this.
         self.decks.preload_gen.fetch_add(1, Ordering::SeqCst);
         if cut_fade {
@@ -829,18 +876,7 @@ impl Player {
     }
 
     fn apply_headers(&self, headers: &HashMap<String, String>) -> Result<(), Error> {
-        // User-Agent has its own mpv property; everything else joins http-header-fields.
-        if let Some(ua) = headers.get("User-Agent").or_else(|| headers.get("user-agent")) {
-            self.mpv().set_property("user-agent", ua.as_str())?;
-        }
-        let fields: String = headers
-            .iter()
-            .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent"))
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        self.mpv().set_property("http-header-fields", fields.as_str())?;
-        Ok(())
+        set_headers(self.mpv(), headers)
     }
 
     /// Apply a per-track loudness gain (dB) as an mpv `volume` audio filter. context/14. Kept
@@ -1412,6 +1448,22 @@ const FADE_STEP: Duration = Duration::from_millis(50);
 /// with no loudness gain and no pitch shift.
 const INHERITED: [&str; 5] = ["user-agent", "http-header-fields", "http-proxy", "speed", "af"];
 
+/// One file's headers on one deck: `User-Agent` has its own mpv property, everything else joins
+/// `http-header-fields`.
+fn set_headers(mpv: &Arc<Mpv>, headers: &HashMap<String, String>) -> Result<(), Error> {
+    if let Some(ua) = headers.get("User-Agent").or_else(|| headers.get("user-agent")) {
+        mpv.set_property("user-agent", ua.as_str())?;
+    }
+    let fields: String = headers
+        .iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent"))
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    mpv.set_property("http-header-fields", fields.as_str())?;
+    Ok(())
+}
+
 /// Load `url` on the idle deck, paused and silent, ready for [`start_crossfade`] to bring it up.
 fn preload(decks: &Decks, mpv: &Arc<Mpv>, url: &str) -> Result<(), Error> {
     let mut af = decks.af.lock().unwrap();
@@ -1422,6 +1474,40 @@ fn preload(decks: &Decks, mpv: &Arc<Mpv>, url: &str) -> Result<(), Error> {
             let _ = mpv.set_property(key, v.as_str());
         }
     }
+    drop(af);
+    preload_file(decks, mpv, url, None)
+}
+
+/// [`preload`] for a track the user chose outright rather than one the queue reached: its own
+/// headers and loudness gain instead of the outgoing track's, and where it should start.
+fn preload_track(
+    decks: &Decks,
+    mpv: &Arc<Mpv>,
+    url: &str,
+    headers: &HashMap<String, String>,
+    gain_db: Option<f64>,
+    start: Option<f64>,
+) -> Result<(), Error> {
+    let src = decks.active_mpv();
+    for key in INHERITED {
+        if key == "user-agent" || key == "http-header-fields" {
+            continue; // `set_headers` below is this track's own
+        }
+        if let Ok(v) = src.get_property::<String>(key) {
+            let _ = mpv.set_property(key, v.as_str());
+        }
+    }
+    set_headers(mpv, headers)?;
+    {
+        let mut af = decks.af.lock().unwrap();
+        af.gain[decks.idle_deck()] = gain_db;
+        apply_filters(decks, decks.idle_deck(), &af)?;
+    }
+    preload_file(decks, mpv, url, start)
+}
+
+/// Silent, paused and armed on the idle deck, then the `loadfile` that starts opening it.
+fn preload_file(decks: &Decks, mpv: &Arc<Mpv>, url: &str, start: Option<f64>) -> Result<(), Error> {
     mpv.set_property("pause", true)?;
     mpv.set_property("volume", 0.0)?;
     // Off the audio device until its fade starts (`start_crossfade` puts it back). A paused deck
@@ -1434,7 +1520,7 @@ fn preload(decks: &Decks, mpv: &Arc<Mpv>, url: &str) -> Result<(), Error> {
     // Not `preloaded = true`: that waits for this deck's `FileLoaded` (see the field). Armed
     // before the load, so a `drop_preload` landing during it invalidates this generation.
     decks.preload_armed.store(decks.preload_gen.load(Ordering::SeqCst), Ordering::SeqCst);
-    let args = loadfile_args(url, None, hls_opts(url), loadfile_has_index(mpv));
+    let args = loadfile_args(url, start, hls_opts(url), loadfile_has_index(mpv));
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     mpv.command("loadfile", &refs)?;
     Ok(())
@@ -1469,10 +1555,19 @@ fn loop_wrapped(last: f64, pos: f64, duration: f64) -> bool {
 /// the next track is already loaded and paused on the other deck, no fade is running, and this
 /// track is not looping (repeat-one never ends, so it must never fade into anything).
 fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
-    if decks.loop_file.load(Ordering::Relaxed)
-        || decks.fading.load(Ordering::Acquire)
-        || !decks.preloaded.load(Ordering::Acquire)
-    {
+    if decks.fading.load(Ordering::Acquire) || !decks.preloaded.load(Ordering::Acquire) {
+        return;
+    }
+    // A manual track change asked for this one, so it begins as soon as the preload has a file:
+    // at the length the setting says, clamped to half the incoming track by [`start_crossfade`],
+    // because what is left of the outgoing one is not how long it should be. Repeat-one does not
+    // hold this off either; the user is leaving that file, not looping it.
+    let requested = decks.fade_request.lock().unwrap().take();
+    if requested.is_some() {
+        start_crossfade(decks, deck, decks.crossfade_secs(), requested);
+        return;
+    }
+    if decks.loop_file.load(Ordering::Relaxed) {
         return;
     }
     // mpv positions follow the source clock, whereas the volume worker sleeps in real time.
@@ -1480,7 +1575,7 @@ fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
     let Some(fade) = fade_due(decks.crossfade_secs(), pos / speed, duration / speed) else {
         return;
     };
-    start_crossfade(decks, deck, fade);
+    start_crossfade(decks, deck, fade, None);
 }
 
 /// Begin the overlap: swap which deck the app hears, unpause the preloaded one, and ramp both
@@ -1490,7 +1585,7 @@ fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
 /// one being heard: the app advances its queue there, so the UI, the media keys and the scrobbler
 /// change over with the audio rather than seconds late. The outgoing deck's real end-of-file is
 /// dropped by [`event_loop`], which by then is no longer the live deck.
-fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
+fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64, manual: Option<FadeRequest>) {
     let (Some(out), Some(incoming)) = (decks.mpv(from), decks.mpv(1 - from)) else { return };
     let (out, incoming) = (out.clone(), incoming.clone());
     let speed = decks.speed();
@@ -1501,6 +1596,9 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
     decks.fading.store(true, Ordering::Release);
     decks.active.store(1 - from, Ordering::SeqCst);
     video::deck_swapped(decks);
+    // Where the incoming track belongs once it is audible. A manual change can carry a restored or
+    // retried position; an automatic one always starts the file at its top.
+    let start = manual.and_then(|m| m.start).unwrap_or(0.0);
     // Back on the real device (see `preload`). mpv reopens the output from where the null one had
     // prefilled to, 0.2 s into the track, so seek back to the start: a preload never has a
     // `start=`. Measured on mpv 0.41: without the seek the incoming track lost its first 0.2 s.
@@ -1512,10 +1610,15 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
         if let Err(e) = incoming.set_property("ao", ao.as_str()) {
             tracing::warn!(error = %e, "crossfade deck refused its audio device, it will be silent");
         }
-        let _ = incoming.command("seek", &["0", "absolute"]);
+        // Reopening the deck just left the file 0.2 s in: put it back where it belongs.
+        let _ = incoming.command("seek", &[&format!("{start}"), "absolute"]);
     }
     let _ = incoming.set_property("pause", false);
-    let _ = decks.tx.send(PlayerEvent::TrackEnded);
+    // An automatic fade *is* the queue's advance, and the app changes track on it. A manual change
+    // already did that when the user asked for the track, so a second one would skip one.
+    if manual.is_none() {
+        let _ = decks.tx.send(PlayerEvent::TrackEnded);
+    }
     // mpv reported the incoming track's duration when it was *preloaded*, while this deck was
     // still the inactive one, so that event was dropped and nothing repeats it: a property change
     // is only sent when the property changes. Without this the player bar keeps the outgoing
@@ -1531,7 +1634,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, fade: f64) {
             fade = fade.min(secs / speed / 2.0);
         }
     }
-    tracing::info!(from, fade, "crossfading");
+    tracing::info!(from, fade, start, manual = manual.is_some(), "crossfading");
     let (ramp, fade_out, fade_in) = (decks.clone(), out.clone(), incoming.clone());
     let spawned = std::thread::Builder::new().name("mpv-crossfade".into()).spawn(move || {
         let (decks, out, incoming) = (ramp, fade_out, fade_in);

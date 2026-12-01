@@ -501,3 +501,67 @@ fn clock_reads_follow_the_wall_clock_at_any_tempo() {
     }
     p.stop().unwrap();
 }
+
+/// A track the user picked while one was playing. The overlap is the same one the end of a track
+/// gets, but begun on demand, at the configured length rather than what is left of the outgoing
+/// file, and without telling the app the queue advanced — it moved when the user asked.
+#[test]
+fn a_manual_track_change_fades_instead_of_cutting() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("outgoing.wav");
+    let second = dir.path().join("incoming.wav");
+    wav(&first, 10.0, |t| tone(440.0, t));
+    wav(&second, 10.0, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.0));
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.play().unwrap();
+    wait_for("outgoing audible", 5.0, || !p.is_idle() && !p.is_paused());
+    // A second in, nowhere near either file's end: nothing but the request can start this fade.
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        p.fade_to(second.to_str().unwrap(), &HashMap::new(), None, None).unwrap(),
+        "an audible track fades into the next one"
+    );
+    wait_for("manual crossfade start", 8.0, || p.decks.fading.load(Ordering::Acquire));
+    assert_eq!(p.decks.active.load(Ordering::Acquire), 1);
+    let out = p.decks.mpv(0).unwrap();
+    let incoming = p.decks.mpv(1).unwrap();
+    let mut overlap = 0;
+    while p.decks.fading.load(Ordering::Acquire) {
+        let a = out.get_property::<f64>("volume").unwrap_or(0.0);
+        let b = incoming.get_property::<f64>("volume").unwrap_or(0.0);
+        if a > 10.0 && b > 10.0 {
+            // cos²+sin²=1 on the amplitude scale, so a fade never dips in the middle.
+            let power = (a / 100.0).powi(6) + (b / 100.0).powi(6);
+            assert!((power - 1.0).abs() < 0.12, "unequal fade power: {power}");
+            overlap += 1;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(overlap >= 10, "no sustained overlap");
+    wait_for("outgoing deck unloaded", 2.0, || out.get_property::<String>("path").is_err());
+    assert!((incoming.get_property::<f64>("volume").unwrap() - 100.0).abs() < 0.01);
+    let mut advances = 0;
+    ended(&mut events, &mut advances);
+    assert_eq!(advances, 0, "a manual change must not advance the queue again");
+    p.stop().unwrap();
+}
+
+/// Nothing is audible to fade from, so the caller keeps its plain load.
+#[test]
+fn a_paused_player_cuts_instead_of_fading() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("outgoing.wav");
+    let second = dir.path().join("incoming.wav");
+    wav(&first, 10.0, |t| tone(440.0, t));
+    wav(&second, 10.0, |t| tone(880.0, t));
+    let p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.0));
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    assert!(!p.fade_to(second.to_str().unwrap(), &HashMap::new(), None, None).unwrap());
+    p.stop().unwrap();
+}

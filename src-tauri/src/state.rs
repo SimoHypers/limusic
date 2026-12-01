@@ -2661,15 +2661,19 @@ impl AppState {
         if let Some(engine) = self.karaoke_engine() {
             engine.set_playing_stream(None);
         }
-        if let Err(e) = self.player.load(
-            &play_u,
-            &data.headers,
-            self.track_gain(data.loudness_db),
-            seek,
-            data.live,
-        ) {
-            self.emit_error(&item.video_id, &e.to_string());
-            return false;
+        // A track the user chose while one was playing fades in over it instead of cutting it:
+        // same decks, same overlap the end of a track gets, just begun now. Everything an overlap
+        // cannot do falls back to the plain load — a karaoke instrumental being prepared ahead, a
+        // broadcast's live edge, crossfade off, nothing audible to fade from.
+        let gain = self.track_gain(data.loudness_db);
+        let faded = !is_karaoke
+            && !data.live
+            && self.player.fade_to(&play_u, &data.headers, gain, seek).unwrap_or(false);
+        if !faded {
+            if let Err(e) = self.player.load(&play_u, &data.headers, gain, seek, data.live) {
+                self.emit_error(&item.video_id, &e.to_string());
+                return false;
+            }
         }
         self.queue.lock().await.loaded(req);
         drop(pending);
@@ -2712,7 +2716,12 @@ impl AppState {
             // Fresh play → fresh history state (context/01 §registerPlayback).
             q.playback_ping = data.playback_ping.clone();
             self.new_play(&mut q);
-            q.duration = 0.0;
+            // A fade already sent the incoming track's length when it began, and mpv reports a
+            // duration only when it changes: zeroing it here would leave the bar at 0:00 for the
+            // whole song.
+            if !faded {
+                q.duration = 0.0;
+            }
             // Across a restart too: the restored track is announced before anything resolves it,
             // and a broadcast restored as an ordinary track came back with a seek bar (#424).
             if q.live || data.live {
