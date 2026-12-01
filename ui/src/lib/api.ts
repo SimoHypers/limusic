@@ -1861,3 +1861,44 @@ export const onMatugenThemeChanged = (cb: (css: string | null) => void): Promise
 	listen<string | null>('matugen-theme-changed', (event) => cb(event.payload));
 export const startMatugenWatcher = () => invoke<void>('start_matugen_watcher');
 export const stopMatugenWatcher = () => invoke<void>('stop_matugen_watcher');
+
+/** How much one section of a backup file holds. */
+export interface BackupCounts {
+	settings: number;
+	web: number;
+	playlists: number;
+	playlist_tracks: number;
+	plays: number;
+	songs: number;
+	connections: number;
+	credentials: number;
+	accounts: number;
+}
+
+/** What a backup file holds, or what one would hold right now. */
+export interface BackupManifest {
+	app_version: string;
+	exported_at: number;
+	version: number;
+	/** The sections present, in the dialog's order: `settings`, `playlists`, `history`,
+	 *  `connections`, `credentials`. */
+	present: string[];
+	counts: BackupCounts;
+}
+
+/** The webview preferences to write back after a restore, empty unless Settings was in it. */
+export interface BackupRestored {
+	web: Record<string, string>;
+	counts: BackupCounts;
+}
+
+/** Write the ticked sections to a file the person picks. `false` when they cancelled the dialog. */
+export const backupExport = (kinds: string[], web: string, name: string) =>
+	invoke<boolean>('backup_export', { kinds, web, name });
+/** What the export picker offers: every section with the count it would carry right now. */
+export const backupLive = (web: string) => invoke<BackupManifest>('backup_live', { web });
+/** What a chosen file holds, without writing anything. */
+export const backupManifest = (path: string) => invoke<BackupManifest>('backup_manifest', { path });
+/** Put the ticked sections back. */
+export const backupRestore = (path: string, kinds: string[]) =>
+	invoke<BackupRestored>('backup_restore', { path, kinds });
