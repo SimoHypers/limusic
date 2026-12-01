@@ -1198,9 +1198,11 @@ export function nudgeVolume(delta: number) {
  * path (live per frame, persisted once the scrolling stops). preventDefault keeps the page from
  * scrolling underneath: Svelte only forces passive listeners on touch events, not wheel.
  */
-export function wheelVolume(e: WheelEvent) {
+export function wheelVolume(e: WheelEvent): boolean {
+	if (!appearance.scrollVolume) return false;
 	e.preventDefault();
 	nudgeVolume(e.deltaY < 0 ? 5 : -5);
+	return true;
 }
 
 /**

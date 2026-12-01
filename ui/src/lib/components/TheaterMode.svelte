@@ -353,7 +353,7 @@
 	// scrolling the lyrics or the empty backdrop changed the volume too (#344). It wakes the dock,
 	// whose slider then shows the level.
 	function onArtWheel(e: WheelEvent) {
-		wheelVolume(e);
+		if (!wheelVolume(e)) return;
 		wake();
 	}
 

@@ -140,6 +140,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		[
 			['settings.playback.audio_quality', 'settings.playback.audio_quality_hint'],
 			['settings.playback.normalize_volume', 'settings.playback.normalize_volume_hint'],
+			['settings.playback.scroll_volume', 'settings.playback.scroll_volume_hint'],
 			['settings.playback.autoplay', 'settings.playback.autoplay_hint'],
 			['settings.playback.crossfade', 'settings.playback.crossfade_hint'],
 			['settings.playback.crossfade_duration', 'settings.playback.crossfade_duration_hint', 'settings.playback.crossfade'],

@@ -800,6 +800,8 @@
 			"audio_quality_hint": "Higher quality uses more bandwidth.",
 			"normalize_volume": "Volume normalization",
 			"normalize_volume_hint": "Even out how loud tracks play, so a quiet master is not buried by the one after it. Turn it off to hear every track exactly as it was mastered.",
+			"scroll_volume": "Scroll to adjust volume",
+			"scroll_volume_hint": "Use the mouse wheel or trackpad scroll over the volume slider or player artwork to change playback volume.",
 			"quality_low": "Low",
 			"quality_auto": "Auto",
 			"quality_high": "High",

@@ -226,7 +226,7 @@
 	let volFlash = $state(false);
 	let volTimer: ReturnType<typeof setTimeout>;
 	function onWheel(e: WheelEvent) {
-		wheelVolume(e);
+		if (!wheelVolume(e)) return;
 		volFlash = true;
 		clearTimeout(volTimer);
 		volTimer = setTimeout(() => (volFlash = false), 1000);

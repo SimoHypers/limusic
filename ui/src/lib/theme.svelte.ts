@@ -158,6 +158,8 @@ export const appearance = $state({
 	/** A click on empty player-bar space toggles the now-playing view, and one around the artwork
 	 *  closes it (#302). Off, only the buttons and shortcuts do, for whoever trips it by accident. */
 	emptyClickTogglesPlayer: true,
+	/** Scroll/trackpad wheel over the volume slider or player artwork changes volume. */
+	scrollVolume: true,
 	/** Take the accent colour from the playing track's cover, crossfading on each change. */
 	artworkAccent: false,
 	/** Theater mode's second and third columns (#297). Sticky, like every view toggle. */
@@ -573,36 +575,9 @@ export function syncMatugen(): Promise<void> {
 	return matugenQueue;
 }
 
-/** Apply the stored theme + customization on startup (defaults to the default palette, no overrides). */
-export function initTheme(): void {
-	const stored = localStorage.getItem(KEY);
-	theme.id = THEMES.some((t) => t.id === stored) ? (stored as ThemeId) : 'default';
+function hydrateAppearance(raw: string | null): void {
 	try {
-		const saved = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? '{}');
-		// Only keys we know about, only the shape we expect: a hand-edited or older localStorage
-		// entry must not be able to write arbitrary properties into the inline style.
-		for (const k of ['accent', 'fontSans', 'fontHeading'] as const) {
-			if (typeof saved?.[k] === 'string') custom[k] = saved[k];
-		}
-		for (const k of ['hue', 'radius'] as const) {
-			if (typeof saved?.[k] === 'number') custom[k] = saved[k];
-		}
-		if (Array.isArray(saved?.fontFiles)) {
-			custom.fontFiles = saved.fontFiles.filter((p: unknown) => typeof p === 'string');
-		}
-	} catch {
-		// unparseable — start clean
-	}
-	if (stored && stored in LEGACY_ACCENTS) {
-		const hex = LEGACY_ACCENTS[stored];
-		if (hex && !custom.accent) {
-			custom.accent = hex;
-			persist();
-		}
-		localStorage.setItem(KEY, theme.id); // migrated once, not on every launch
-	}
-	try {
-		const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? '{}');
+		const saved = JSON.parse(raw ?? '{}');
 		for (const k of [
 			'artworkBackground',
 			'blurPlaylistHeader',
@@ -615,6 +590,7 @@ export function initTheme(): void {
 			'tabbedPlayer',
 			'openPlayerOnPlay',
 			'emptyClickTogglesPlayer',
+			'scrollVolume',
 			'artworkAccent',
 			'theaterLyrics',
 			'theaterQueue',
@@ -651,6 +627,45 @@ export function initTheme(): void {
 		}
 	} catch {
 		// unparseable — keep the defaults
+	}
+}
+
+let storageSyncWired = false;
+
+/** Apply the stored theme + customization on startup (defaults to the default palette, no overrides). */
+export function initTheme(): void {
+	const stored = localStorage.getItem(KEY);
+	theme.id = THEMES.some((t) => t.id === stored) ? (stored as ThemeId) : 'default';
+	try {
+		const saved = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? '{}');
+		// Only keys we know about, only the shape we expect: a hand-edited or older localStorage
+		// entry must not be able to write arbitrary properties into the inline style.
+		for (const k of ['accent', 'fontSans', 'fontHeading'] as const) {
+			if (typeof saved?.[k] === 'string') custom[k] = saved[k];
+		}
+		for (const k of ['hue', 'radius'] as const) {
+			if (typeof saved?.[k] === 'number') custom[k] = saved[k];
+		}
+		if (Array.isArray(saved?.fontFiles)) {
+			custom.fontFiles = saved.fontFiles.filter((p: unknown) => typeof p === 'string');
+		}
+	} catch {
+		// unparseable — start clean
+	}
+	if (stored && stored in LEGACY_ACCENTS) {
+		const hex = LEGACY_ACCENTS[stored];
+		if (hex && !custom.accent) {
+			custom.accent = hex;
+			persist();
+		}
+		localStorage.setItem(KEY, theme.id); // migrated once, not on every launch
+	}
+	hydrateAppearance(localStorage.getItem(APPEARANCE_KEY));
+	if (!storageSyncWired) {
+		storageSyncWired = true;
+		window.addEventListener('storage', (e) => {
+			if (e.key === APPEARANCE_KEY) hydrateAppearance(e.newValue);
+		});
 	}
 	apply();
 	if (appearance.matugen) syncMatugen();
