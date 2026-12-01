@@ -7,7 +7,6 @@
 	// close — per the design, the scrobbler lives with the window controls but visually apart.
 	// Account (sign in/out) sits first in that cluster, in its own component.
 	import { onMount } from 'svelte';
-	import { afterNavigate } from '$app/navigation';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -38,23 +37,17 @@
 	import { anchorMenu, fitMenu, NO_ANCHOR } from '$lib/menu';
 	import { t } from '$lib/i18n.svelte';
 	import { appearance } from '$lib/theme.svelte';
+	import { navHistory } from '$lib/nav-history.svelte';
 	import { connectLastfm, disconnectLastfm, lastfm, watchLastfm } from '$lib/lastfm.svelte';
 	import { watchListenBrainz } from '$lib/listenbrainz.svelte';
 
 	// `w` is this window; `win` (imported) is the shared frame state.
 	const w = getCurrentWindow();
 
-	// Back/forward. `depth` is how many history entries deep the session is, `deepest` how far it
-	// has ever been, so both buttons grey out instead of doing nothing. popstate carries a signed
-	// delta (the mouse's side buttons come through here); anything else is a push, which wipes the
-	// entries ahead of us.
-	let depth = $state(0);
-	let deepest = $state(0);
-	afterNavigate((nav) => {
-		if (nav.type === 'enter') depth = deepest = 0;
-		else if (nav.delta !== undefined) depth = Math.max(0, depth + nav.delta);
-		else deepest = depth += 1;
-	});
+	// Back/forward depth lives in `navHistory` (updated by root +layout) so Titlebar and
+	// SwipeNavigation share the same history bounds.
+	const depth = $derived(navHistory.depth);
+	const deepest = $derived(navHistory.deepest);
 
 	// Last.fm connection state lives in `lastfm.svelte.ts`: the Scrobbling settings tab connects
 	// and disconnects too.

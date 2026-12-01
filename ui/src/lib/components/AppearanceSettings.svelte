@@ -424,6 +424,11 @@
 					desc: t('settings.themes.sleek_scrollbars_hint'),
 					control: sleekScrollbarsSwitch
 				})}
+				{@render row({
+					title: t('settings.themes.swipe_navigation'),
+					desc: t('settings.themes.swipe_navigation_hint'),
+					control: swipeNavigationSwitch
+				})}
 			</div>
 		</section>
 
@@ -803,6 +808,10 @@
 {#snippet sleekScrollbarsSwitch()}<Switch
 		checked={appearance.sleekScrollbars}
 		onCheckedChange={(on) => setAppearance({ sleekScrollbars: on })}
+	/>{/snippet}
+{#snippet swipeNavigationSwitch()}<Switch
+		checked={appearance.swipeNavigation}
+		onCheckedChange={(on) => setAppearance({ swipeNavigation: on })}
 	/>{/snippet}
 {#snippet topbarIconSwitch()}<Switch
 		checked={appearance.topbarIcon}

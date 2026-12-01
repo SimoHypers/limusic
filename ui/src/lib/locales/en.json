@@ -740,6 +740,8 @@
 			"autohide_scrollbars_hint": "Hide scrollbars shortly after scrolling stops and show them again when scrolling or hovering.",
 			"sleek_scrollbars": "Sleek scrollbars",
 			"sleek_scrollbars_hint": "Use thinner, subtler scrollbars across the interface.",
+			"swipe_navigation": "Two-finger swipe navigation",
+			"swipe_navigation_hint": "Swipe left or right with two fingers on a trackpad to navigate back and forward, like in a browser.",
 			"topbar_icon": "App icon",
 			"topbar_icon_hint": "Show the app icon on the left side of the top bar.",
 			"topbar_navigation": "Navigation buttons",

@@ -164,6 +164,8 @@ export const appearance = $state({
 	emptyClickTogglesPlayer: true,
 	/** Scroll/trackpad wheel over the volume slider or player artwork changes volume. */
 	scrollVolume: true,
+	/** Two-finger horizontal trackpad swipe navigates back and forward through history. */
+	swipeNavigation: true,
 	/** Take the accent colour from the playing track's cover, crossfading on each change. */
 	artworkAccent: false,
 	/** Theater mode's second and third columns (#297). Sticky, like every view toggle. */
@@ -682,6 +684,7 @@ function hydrateAppearance(raw: string | null): void {
 			'openPlayerOnPlay',
 			'emptyClickTogglesPlayer',
 			'scrollVolume',
+			'swipeNavigation',
 			'artworkAccent',
 			'theaterLyrics',
 			'theaterQueue',
