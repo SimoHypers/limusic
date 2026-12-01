@@ -1,38 +1,41 @@
-//! The player bar.
+//! The player bar (`PlayerBar.svelte`): what is playing, the transport over the seek row, volume,
+//! and the buttons for the lyrics, the queue and the now-playing view. Clicking anywhere on it
+//! that is not a control opens or closes that view.
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, relative, App, ClickEvent, Context, Entity, EventEmitter, Window};
+use gpui::{div, prelude::*, px, ClickEvent, Context, Entity, FontWeight, Window};
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::ActiveTheme as _;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
 use super::widgets::*;
-use super::{engine, BoxFuture, ToggleQueue};
+use super::{engine, BoxFuture, Models, Panels};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
+use crate::theme;
 
 pub struct PlayerBar {
     state: Arc<AppState>,
     playback: Entity<Playback>,
     queue: Entity<Queue>,
+    panels: Entity<Panels>,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
     /// The seek thumb is held: position ticks leave it alone until it is let go.
     seeking: bool,
 }
 
-impl EventEmitter<ToggleQueue> for PlayerBar {}
-
 impl PlayerBar {
     pub(super) fn new(
         state: Arc<AppState>,
-        playback: Entity<Playback>,
-        queue: Entity<Queue>,
+        models: &Models,
+        panels: Entity<Panels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (playback, queue) = (models.playback.clone(), models.queue.clone());
         let pb = playback.read(cx);
         let frac = if pb.duration > 0. { (pb.position / pb.duration) as f32 } else { 0. };
         let vol = pb.volume as f32;
@@ -41,14 +44,12 @@ impl PlayerBar {
 
         cx.observe_in(&playback, window, |this, pb, window, cx| {
             let pb = pb.read(cx);
-            let (frac, vol) = (
-                if pb.duration > 0. {
-                    (pb.position / pb.duration).clamp(0., 1.) as f32
-                } else {
-                    0.
-                },
-                pb.volume as f32,
-            );
+            let frac = if pb.duration > 0. {
+                (pb.position / pb.duration).clamp(0., 1.) as f32
+            } else {
+                0.
+            };
+            let vol = pb.volume as f32;
             if !this.seeking {
                 this.seek.update(cx, |s, cx| s.set_value(frac, window, cx));
             }
@@ -61,6 +62,7 @@ impl PlayerBar {
         })
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
+        cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
             SliderEvent::Change(_) => this.seeking = true,
             SliderEvent::Release(v) => {
@@ -86,57 +88,94 @@ impl PlayerBar {
             }
         })
         .detach();
-        PlayerBar { state, playback, queue, seek, volume, seeking: false }
+        PlayerBar { state, playback, queue, panels, seek, volume, seeking: false }
+    }
+
+    /// Change the panels from a button.
+    fn panels(&self, f: fn(&mut Panels)) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) {
+        let panels = self.panels.clone();
+        move |_, _, cx| {
+            panels.update(cx, |p, cx| {
+                f(p);
+                cx.notify();
+            })
+        }
     }
 }
 
 impl Render for PlayerBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, primary, border, bg) = (
+        let (fg, muted, primary, border, secondary) = (
             theme.foreground,
             theme.muted_foreground,
             theme.primary,
             theme.border,
-            theme.background,
+            theme.secondary,
         );
+        let (primary_fg, danger) = (theme.primary_foreground, theme.danger);
+        let card = theme::extra(cx).card;
         let pb = self.playback.read(cx);
         let q = self.queue.read(cx);
-        let (playing, position, duration, volume) =
-            (pb.playing, pb.position, pb.duration, pb.volume);
+        let p = self.panels.read(cx);
+        let (player_open, queue_lit, lyrics_lit) = (p.player, p.queue_lit(), p.lyrics_lit());
+        let (playing, volume, speed) = (pb.playing, pb.volume, pb.speed.max(0.01));
+        // Shown at the chosen tempo; mpv still seeks in track seconds.
+        let (position, duration) = (pb.position / speed, pb.duration / speed);
+        let can_seek = pb.duration > 0. && !pb.live;
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
+        // The ∞ by the title: autoplay added this track. Matched on the id, so a moment where the
+        // queue and now-playing disagree (mid gapless advance) cannot mark the wrong song.
+        let autoplayed = q
+            .items
+            .get(q.current)
+            .is_some_and(|r| r.autoplay && Some(&r.video_id) == now.as_ref().map(|n| &n.video_id));
         let st = self.state.clone();
         let call = move |f: fn(Arc<AppState>) -> BoxFuture| {
             let st = st.clone();
-            move |_: &ClickEvent, _: &mut Window, _: &mut App| engine(&st, f)
+            move |_: &ClickEvent, _: &mut Window, _: &mut gpui::App| engine(&st, f)
         };
 
         let track = div()
-            .w(relative(0.3))
+            .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap_3()
-            .children(now.as_ref().map(|s| cover(s, 48., crate::theme::radius_lg(), 120, cx)))
+            .child(match &now {
+                Some(s) => cover(s, 48., theme::radius_lg(), 120, cx),
+                None => placeholder(px(48.), theme::radius_lg(), cx).into_any_element(),
+            })
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
-                        div().text_sm().truncate().child(
-                            now.as_ref()
-                                .map(|s| s.title.clone())
-                                .unwrap_or_else(|| t("player.not_playing")),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(
+                                        now.as_ref()
+                                            .map(|s| s.title.clone())
+                                            .unwrap_or_else(|| t("player.not_playing")),
+                                    ),
+                            )
+                            .when(autoplayed, |d| {
+                                d.child(icon("InfinityIcon").size(px(14.)).text_color(muted))
+                            }),
                     )
                     .child(match &error {
-                        Some(e) => {
-                            div().text_xs().text_color(theme.danger).truncate().child(e.clone())
-                        }
+                        Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
                         None => div()
                             .text_xs()
                             .text_color(muted)
@@ -145,20 +184,26 @@ impl Render for PlayerBar {
                     }),
             );
 
-        let (repeat_icon, repeat_label, next_mode) = match repeat.as_str() {
-            "all" => ("RepeatIcon", t("player.repeat_all"), RepeatMode::One),
-            "one" => ("RepeatOne01Icon", t("player.repeat_one"), RepeatMode::Off),
-            _ => ("RepeatIcon", t("player.repeat_off"), RepeatMode::All),
+        let (repeat_icon, next_mode) = match repeat.as_str() {
+            "all" => ("RepeatIcon", RepeatMode::One),
+            "one" => ("RepeatOne01Icon", RepeatMode::Off),
+            _ => ("RepeatIcon", RepeatMode::All),
+        };
+        let repeat_label = match repeat.as_str() {
+            "all" => t("player.repeat_all"),
+            "one" => t("player.repeat_one"),
+            _ => t("player.repeat_off"),
         };
         let st = self.state.clone();
+        let play_hover = primary.opacity(0.8);
         let transport = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1()
             .child(icon_button(
                 "shuffle",
                 "ShuffleIcon",
-                20.,
+                16.,
                 t("player.shuffle"),
                 if shuffle { primary } else { muted },
                 cx,
@@ -174,27 +219,17 @@ impl Render for PlayerBar {
                 call(|st| Box::pin(async move { st.prev_in_queue().await })),
             ))
             .child(
-                div()
-                    .id("toggle")
-                    .size(px(40.))
-                    .rounded_full()
-                    .bg(fg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .tooltip({
-                        let label = t(if playing { "player.pause" } else { "player.play" });
-                        move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-                        }
-                    })
-                    .on_click(call(|st| Box::pin(async move { st.resume_or_toggle().await })))
-                    .child(
-                        icon(if playing { "PauseIcon" } else { "PlayIcon" })
-                            .size(px(20.))
-                            .text_color(bg),
-                    ),
+                bare_icon_button(
+                    "toggle",
+                    if playing { "PauseIcon" } else { "PlayIcon" },
+                    20.,
+                    t(if playing { "player.pause" } else { "player.play" }),
+                    primary_fg,
+                    call(|st| Box::pin(async move { st.resume_or_toggle().await })),
+                )
+                .size(px(36.))
+                .bg(primary)
+                .hover(move |s| s.bg(play_hover)),
             )
             .child(icon_button(
                 "next",
@@ -208,7 +243,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "repeat",
                 repeat_icon,
-                20.,
+                16.,
                 repeat_label,
                 if repeat == "off" || repeat.is_empty() { muted } else { primary },
                 cx,
@@ -217,29 +252,37 @@ impl Render for PlayerBar {
                 },
             ));
 
+        // Fixed slots for the times, or the bar twitches as the position ticks.
         let seek_row = div()
             .w_full()
-            .max_w(px(560.))
+            .max_w(px(448.))
             .flex()
             .items_center()
             .gap_2()
             .text_xs()
             .text_color(muted)
-            .child(div().w(px(44.)).text_right().child(clock(position)))
-            .child(div().flex_1().child(range("seek", &self.seek, duration <= 0., cx)))
-            .child(div().w(px(44.)).child(clock(duration)));
+            .child(div().min_w(px(40.)).text_right().child(clock(position)))
+            .child(range("seek", &self.seek, !can_seek, cx))
+            .child(div().min_w(px(40.)).child(clock(duration)));
 
         let st = self.state.clone();
-        let right = div()
-            .w(relative(0.3))
+        // Pressed (its panel or tab is open): the secondary fill, as the web UI's `secondary` variant.
+        let wash = cx.theme().muted.opacity(0.5);
+        let lit = move |b: gpui::Stateful<gpui::Div>, on: bool| {
+            if on {
+                b.bg(secondary).hover(move |s| s.bg(secondary.opacity(0.8)))
+            } else {
+                b.hover(move |s| s.bg(wash))
+            }
+        };
+        let volume_group = div()
             .flex()
             .items_center()
-            .justify_end()
-            .gap_2()
+            .gap_1()
             .child(icon_button(
                 "mute",
                 if volume == 0 { "VolumeMute02Icon" } else { "VolumeHighIcon" },
-                20.,
+                16.,
                 t(if volume == 0 { "player.unmute" } else { "player.mute" }),
                 muted,
                 cx,
@@ -258,39 +301,77 @@ impl Render for PlayerBar {
                     });
                 },
             ))
-            .child(div().w(px(96.)).child(range("volume", &self.volume, false, cx)))
+            .child(div().w(px(96.)).flex().child(range("volume", &self.volume, false, cx)));
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .child(lit(
+                bare_icon_button(
+                    "lyrics",
+                    "Mic01Icon",
+                    20.,
+                    t("player.lyrics"),
+                    fg,
+                    self.panels(Panels::toggle_lyrics),
+                ),
+                lyrics_lit,
+            ))
+            .child(lit(
+                bare_icon_button(
+                    "queue",
+                    "Queue01Icon",
+                    20.,
+                    t("player.queue"),
+                    fg,
+                    self.panels(Panels::toggle_queue),
+                ),
+                queue_lit,
+            ))
             .child(icon_button(
-                "queue",
-                "Queue01Icon",
+                "player",
+                if player_open { "ArrowDown01Icon" } else { "ArrowUp01Icon" },
                 20.,
-                t("player.queue"),
-                muted,
+                t(if player_open { "player.minimize_player" } else { "player.open_player" }),
+                fg,
                 cx,
-                cx.listener(|_, _, _, cx| cx.emit(ToggleQueue)),
+                self.panels(|p| p.set_player(!p.player)),
             ));
+        let right = div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(volume_group)
+            .child(buttons);
+
+        let mut center = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .child(transport)
+            .child(seek_row);
+        // `flex-[1.5]`: the transport takes half again what each side does.
+        center.style().flex_grow = Some(1.5);
+        center.style().flex_shrink = Some(1.);
+        center.style().flex_basis = Some(px(0.).into());
 
         div()
-            .h(px(88.))
-            .flex_none()
-            .px_4()
+            .id("player-bar")
+            .size_full()
             .flex()
             .items_center()
             .gap_4()
+            .px_4()
             .border_t_1()
             .border_color(border)
-            .bg(bg)
+            .bg(card)
+            .on_click(self.panels(|p| p.set_player(!p.player)))
             .child(track)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_1()
-                    .child(transport)
-                    .child(seek_row),
-            )
+            .child(center)
             .child(right)
     }
 }

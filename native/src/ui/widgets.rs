@@ -86,6 +86,18 @@ pub(super) fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let hover = cx.theme().muted.opacity(0.5);
+    bare_icon_button(id, name, icon_px, label, color, on_click).hover(move |s| s.bg(hover))
+}
+
+/// [`icon_button`] without its hover wash, for a caller that sets its own: GPUI allows one.
+pub(super) fn bare_icon_button(
+    id: impl Into<gpui::ElementId>,
+    name: &str,
+    icon_px: f32,
+    label: String,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(32.))
@@ -95,7 +107,6 @@ pub(super) fn icon_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
         .tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
         })
