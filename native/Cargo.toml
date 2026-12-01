@@ -1,0 +1,50 @@
+[package]
+name = "limusic-native"
+version = "1.5.0-rc.4"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
+publish = false
+
+# Its own workspace and lockfile: in the app's workspace, GPUI's dependencies move about 35 packages
+# the Tauri app also builds (futures, icu, wasm-bindgen, toml). The lockfile started as a copy of the
+# app's, so the engine here builds on the same versions where GPUI allows. Same target dir as the
+# app (.cargo/config.toml), so one `cargo clean` covers both.
+[workspace]
+
+[dependencies]
+# Pinned exactly: GPUI moves fast and breaks between releases. Bump on purpose.
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui-component = "=0.9.1"
+# GPUI's HTTP client trait, implemented over the engine's reqwest client (front.rs).
+http_client = { package = "gpui-pre-http-client", version = "=0.3.12" }
+anyhow = "1"
+limusic-core = { path = "../crates/core" }
+innertube = { path = "../crates/innertube" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dirs = "6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
+# The single-instance name the Tauri app claims (tauri-plugin-single-instance), so the two never run
+# on one profile at once.
+zbus = "5"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
+
+# GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+# The app's release profile, so Phase 4 compares like with like.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

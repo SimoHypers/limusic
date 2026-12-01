@@ -1,0 +1,116 @@
+//! What the engine and GPUI need from this app: the engine's [`Frontend`] (UI events into a
+//! channel the window drains), GPUI's HTTP client (covers fetched through the engine's own client,
+//! so they honour the proxy setting), and the bundled icons.
+
+use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
+
+use gpui::{AssetSource, SharedString};
+use http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
+use limusic_core::host::Frontend;
+use tokio::sync::mpsc::UnboundedSender;
+
+/// What the engine tells the window.
+pub enum Msg {
+    /// A UI event by name, its payload as JSON (the same ones the web UI listens to).
+    Event(String, String),
+    /// Show and focus the window: an MPRIS Raise, or a second launch handing off to us.
+    Raise,
+}
+
+pub struct NativeFront(pub UnboundedSender<Msg>);
+
+impl Frontend for NativeFront {
+    fn emit_json(&self, event: &str, json: String) {
+        let _ = self.0.send(Msg::Event(event.to_owned(), json));
+    }
+
+    fn raise(&self) {
+        let _ = self.0.send(Msg::Raise);
+    }
+}
+
+/// GPUI's `img(url)` loads through this.
+pub struct Http;
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+impl HttpClient for Http {
+    fn user_agent(&self) -> Option<&HeaderValue> {
+        None
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        None
+    }
+
+    fn send(&self, req: Request<AsyncBody>) -> BoxFuture<anyhow::Result<Response<AsyncBody>>> {
+        let url = req.uri().to_string();
+        // reqwest needs tokio; GPUI's executor is not one.
+        let job = limusic_core::rt::spawn(async move {
+            let resp = limusic_core::http::client().get(&url).send().await?;
+            let status = resp.status().as_u16();
+            anyhow::Ok((status, resp.bytes().await?))
+        });
+        Box::pin(async move {
+            let (status, bytes) = job.await??;
+            Ok(Response::builder().status(status).body(AsyncBody::from(bytes.to_vec()))?)
+        })
+    }
+}
+
+macro_rules! icons {
+    ($($name:ident),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[$(
+            (concat!("icons/", stringify!($name), ".svg"),
+             include_bytes!(concat!("../assets/icons/", stringify!($name), ".svg"))),
+        )*];
+    };
+}
+
+// HugeIcons, exported by `icons.mjs`. Add the name here and run the script.
+icons!(
+    Cancel01Icon,
+    Delete02Icon,
+    Home01Icon,
+    LibraryIcon,
+    MusicNote01Icon,
+    NextIcon,
+    PauseIcon,
+    PlayIcon,
+    PreviousIcon,
+    Queue01Icon,
+    RepeatIcon,
+    RepeatOne01Icon,
+    Search01Icon,
+    Settings01Icon,
+    ShuffleIcon,
+    VolumeHighIcon,
+    VolumeMute02Icon,
+);
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS.iter().find(|(p, _)| *p == path).map(|(_, b)| Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| (*p).into()).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_icon_loads() {
+        use gpui::AssetSource;
+        for (path, _) in super::ICONS {
+            let svg = super::Assets.load(path).unwrap().unwrap();
+            assert!(svg.starts_with(b"<svg"), "{path}");
+        }
+        assert!(super::Assets.load("icons/Nope.svg").unwrap().is_none());
+    }
+}
