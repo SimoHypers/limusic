@@ -38,6 +38,7 @@ mod nativevideo;
 mod notify;
 mod orchestrator;
 mod potoken;
+mod preview;
 mod romanize;
 mod session;
 mod spotify;
@@ -1012,6 +1013,7 @@ pub fn run() {
             webhealth::log_fd_limit();
             // Every platform, so `take_web_recovery` always has its state; only Linux fills it.
             app.manage(webhealth::RecoverySlot::default());
+            app.manage(preview::Preview::default());
             let cache_dir = data_dir.join("audio-cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -1594,6 +1596,12 @@ pub fn run() {
             commands::sync_playlist_index,
             commands::play_counts,
             commands::listening_stats,
+            commands::recap_hour_songs,
+            commands::save_recap_card,
+            commands::copy_recap_card,
+            preview::preview_play,
+            preview::preview_stop,
+            preview::preview_volume,
             commands::top_artists,
             commands::clear_listening_history,
             commands::get_album,

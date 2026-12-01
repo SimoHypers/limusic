@@ -13,6 +13,7 @@
 	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
 	import {
 		ArrowDownRight01Icon,
+		ArrowRight01Icon,
 		ArrowUpRight01Icon,
 		Chart02Icon,
 		Clock01Icon,
@@ -40,7 +41,8 @@
 	import type { ListeningStats, TopArtist } from '$lib/api';
 	import { artistPage, hrefFor } from '$lib/browse';
 	import { thumb } from '$lib/thumb';
-	import { openAddToPlaylist, openPlayer, playback, toast } from '$lib/player.svelte';
+	import { openAddToPlaylist, openPlayer, playback, toast, ui } from '$lib/player.svelte';
+	import { recapYear, yearWindow } from '$lib/recap';
 	import {
 		RANGES,
 		bars as toBars,
@@ -112,6 +114,18 @@
 	);
 	const nowId = $derived(playback.now?.videoId);
 	const cover = $derived(stats?.topSongs[0]?.song.thumbnail ?? stats?.topArtists[0]?.thumbnail);
+
+	// December and January: the year's Recap, once there's a play in it. Its covers are this range's
+	// top songs, which is decoration enough without a second query.
+	// Read again with every refresh (each new song), so a page left open across 1 December or
+	// 1 February gains or loses the banner without a reload.
+	const recap = $derived(stats ? recapYear() : null);
+	const showRecap = $derived(
+		recap !== null && stats?.firstAt != null && stats.firstAt < yearWindow(recap)[1]
+	);
+	const recapCovers = $derived(
+		[...new Set(stats?.topSongs.map((s) => s.song.thumbnail).filter(Boolean))].slice(0, 3)
+	);
 
 	const summary = $derived(
 		shown === 'all'
@@ -250,6 +264,49 @@
 				</Tabs.Root>
 			{/if}
 		</div>
+
+		{#if showRecap}
+			<!-- The Recap's own lime and ink, not the theme's: it is an event, and the two colours are
+			     set together, so no theme can hide the words. -->
+			<div class="content-in px-6 pt-6">
+				<button
+					type="button"
+					onclick={() => (ui.recapOpen = true)}
+					class="relative flex w-full cursor-pointer items-center gap-5 overflow-hidden rounded-2xl bg-[#B8F53A] p-4 pr-5 text-left text-[#0D0B14]"
+				>
+					<div
+						class="pointer-events-none absolute -right-8 -top-16 size-56 bg-[radial-gradient(#0D0B14_1.3px,transparent_1.5px)] bg-[length:14px_14px] opacity-15 [mask-image:radial-gradient(closest-side,#000,transparent)]"
+						aria-hidden="true"
+					></div>
+					<div class="relative h-14 w-[5.5rem] shrink-0" aria-hidden="true">
+						{#each recapCovers as src, i (src)}
+							<div
+								class="absolute top-0 size-14 bg-white p-1 pb-2.5 shadow-md"
+								style="left:{i * 16}px;rotate:{[-8, 2, 10][i]}deg;z-index:{3 - i}"
+							>
+								<img src={thumb(src, 120)} alt="" draggable="false" class="aspect-square w-full object-cover" />
+							</div>
+						{:else}
+							<div class="grid size-14 place-items-center rounded-lg bg-[#0D0B14] text-[#B8F53A]">
+								<HugeiconsIcon strokeWidth={STROKE} icon={Chart02Icon} class="size-6" />
+							</div>
+						{/each}
+					</div>
+					<div class="relative min-w-0 flex-1">
+						<div class="font-['Montserrat_Variable'] text-xl font-black tracking-tight">
+							{t('recap.banner_title', { year: recap ?? '' })}
+						</div>
+						<div class="truncate text-sm font-medium opacity-75">{t('recap.banner_body')}</div>
+					</div>
+					<span
+						class="relative inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0D0B14] px-4 py-2 text-sm font-bold text-[#B8F53A]"
+					>
+						{t('recap.open')}
+						<HugeiconsIcon strokeWidth={STROKE} icon={ArrowRight01Icon} class="size-4" />
+					</span>
+				</button>
+			</div>
+		{/if}
 
 		{#if stats?.firstAt}
 			<div class="content-in px-6 pt-6">
