@@ -433,10 +433,12 @@ impl Player {
         //
         // Here and not in `new_mpv`: the crossfade deck is built lazily, on whatever thread a
         // lookahead happened to land on, and `setlocale` is not thread-safe. By then this has
-        // already run, on the thread that builds the player.
-        unsafe {
+        // already run, on the thread that builds the player. Once per process: a second player
+        // (the Recap's preview) is built on a worker thread while the first one's mpv is running.
+        static LOCALE: std::sync::Once = std::sync::Once::new();
+        LOCALE.call_once(|| unsafe {
             libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
-        }
+        });
         let a = Arc::new(new_mpv(cache_dir)?);
         let (tx, rx) = unbounded_channel();
         let decks = Arc::new(Decks {
