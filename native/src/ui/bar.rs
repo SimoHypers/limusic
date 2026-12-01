@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, relative, App, ClickEvent, Context, Entity, EventEmitter, Window};
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
+use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::ActiveTheme as _;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
@@ -119,7 +119,7 @@ impl Render for PlayerBar {
             .flex()
             .items_center()
             .gap_3()
-            .children(now.as_ref().map(|s| cover(s, 56., cx)))
+            .children(now.as_ref().map(|s| cover(s, 48., crate::theme::radius_lg(), 120, cx)))
             .child(
                 div()
                     .flex_1()
@@ -158,6 +158,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "shuffle",
                 "ShuffleIcon",
+                20.,
                 t("player.shuffle"),
                 if shuffle { primary } else { muted },
                 cx,
@@ -166,6 +167,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "prev",
                 "PreviousIcon",
+                20.,
                 t("player.previous"),
                 fg,
                 cx,
@@ -197,6 +199,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "next",
                 "NextIcon",
+                20.,
                 t("player.next"),
                 fg,
                 cx,
@@ -205,6 +208,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "repeat",
                 repeat_icon,
+                20.,
                 repeat_label,
                 if repeat == "off" || repeat.is_empty() { muted } else { primary },
                 cx,
@@ -222,7 +226,7 @@ impl Render for PlayerBar {
             .text_xs()
             .text_color(muted)
             .child(div().w(px(44.)).text_right().child(clock(position)))
-            .child(div().flex_1().child(Slider::new(&self.seek).disabled(duration <= 0.)))
+            .child(div().flex_1().child(range("seek", &self.seek, duration <= 0., cx)))
             .child(div().w(px(44.)).child(clock(duration)));
 
         let st = self.state.clone();
@@ -235,6 +239,7 @@ impl Render for PlayerBar {
             .child(icon_button(
                 "mute",
                 if volume == 0 { "VolumeMute02Icon" } else { "VolumeHighIcon" },
+                20.,
                 t(if volume == 0 { "player.unmute" } else { "player.mute" }),
                 muted,
                 cx,
@@ -253,10 +258,11 @@ impl Render for PlayerBar {
                     });
                 },
             ))
-            .child(div().w(px(96.)).child(Slider::new(&self.volume)))
+            .child(div().w(px(96.)).child(range("volume", &self.volume, false, cx)))
             .child(icon_button(
                 "queue",
                 "Queue01Icon",
+                20.,
                 t("player.queue"),
                 muted,
                 cx,

@@ -118,7 +118,7 @@ impl SearchPage {
                 let item = play.clone();
                 engine(&this.state, move |st| Box::pin(async move { st.play_song(item).await }));
             }))
-            .child(cover(song, 40., cx))
+            .child(cover(song, 40., crate::theme::radius_md(), 96, cx))
             .child(
                 div()
                     .flex_1()
@@ -137,6 +137,7 @@ impl SearchPage {
                     .child(icon_button(
                         ("next", ix),
                         "ArrowUpNarrowWideIcon",
+                        20.,
                         t("player.play_next"),
                         muted,
                         cx,
@@ -154,6 +155,7 @@ impl SearchPage {
                     .child(icon_button(
                         ("add", ix),
                         "ArrowDownWideNarrowIcon",
+                        20.,
                         t("player.add_to_queue"),
                         muted,
                         cx,

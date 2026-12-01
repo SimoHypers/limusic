@@ -16,6 +16,8 @@ publish = false
 # Pinned exactly: GPUI moves fast and breaks between releases. Bump on purpose.
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui-component = "=0.9.1"
+# gpui-component's unstyled primitives (the slider's track and thumb), drawn in the app's look.
+gpui-base = "=0.9.1"
 # GPUI's HTTP client trait, implemented over the engine's reqwest client (front.rs).
 http_client = { package = "gpui-pre-http-client", version = "=0.3.12" }
 anyhow = "1"

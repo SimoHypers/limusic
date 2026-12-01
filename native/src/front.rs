@@ -69,12 +69,22 @@ macro_rules! icons {
     };
 }
 
-// HugeIcons, exported by `icons.mjs`. Add the name here and run the script.
+// HugeIcons, exported by `icons.mjs`. Add the name here and run the script. `LogoMark` is the app's
+// own logo (`LogoMark.svelte`), the cover placeholder.
 icons!(
+    ArrowDown01Icon,
+    ArrowDownWideNarrowIcon,
+    ArrowUp01Icon,
+    ArrowUpNarrowWideIcon,
     Cancel01Icon,
     Delete02Icon,
     Home01Icon,
+    InfinityIcon,
     LibraryIcon,
+    LogoMark,
+    Maximize01Icon,
+    Mic01Icon,
+    Minimize01Icon,
     MusicNote01Icon,
     NextIcon,
     PauseIcon,
@@ -112,5 +122,16 @@ mod tests {
             assert!(svg.starts_with(b"<svg"), "{path}");
         }
         assert!(super::Assets.load("icons/Nope.svg").unwrap().is_none());
+    }
+
+    /// An exported icon left out of `icons!` draws nothing, with no error anywhere.
+    #[test]
+    fn every_exported_icon_is_listed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let path = format!("icons/{name}");
+            assert!(super::ICONS.iter().any(|(p, _)| *p == path), "{name} is not in icons!()");
+        }
     }
 }

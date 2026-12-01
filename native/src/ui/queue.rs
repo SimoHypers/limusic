@@ -51,7 +51,7 @@ impl QueuePanel {
                     Box::pin(async move { st.play_index_at(ix, None).await })
                 });
             }))
-            .child(cover(song, 40., cx))
+            .child(cover(song, 40., crate::theme::radius_md(), 96, cx))
             .child(
                 div()
                     .flex_1()
@@ -73,6 +73,7 @@ impl QueuePanel {
                 d.child(div().invisible().group_hover(group, |s| s.visible()).child(icon_button(
                     ("remove", ix),
                     "Cancel01Icon",
+                    20.,
                     t("player.remove_from_queue"),
                     muted,
                     cx,
