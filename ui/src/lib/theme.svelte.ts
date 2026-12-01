@@ -133,6 +133,10 @@ export const appearance = $state({
 	nowPlayingPill: true,
 	/** The "Join Discord" icon button in the sidebar header. Off hides it for a cleaner rail. */
 	sidebarDiscord: true,
+	/** Hide scrollbars until a container is scrolled or its thumb is hovered. */
+	autoHideScrollbars: false,
+	/** Narrower, padded scrollbar thumbs across the app. */
+	sleekScrollbars: false,
 	/** The original now-playing view, before the redesign (title and album under the picture, a
 	 *  lit backdrop, a full-height queue/lyrics column) became the default. A new key rather than
 	 *  `stagePlayer` flipped: that one was saved as `false` for everyone, so a new default would
@@ -192,9 +196,94 @@ export type LyricsStyle = 'feather' | 'accent' | 'crisp' | 'word';
 export const LYRICS_ANIMS: LyricsAnim[] = ['bounce', 'float', 'wave', 'pop', 'slide', 'none'];
 export const LYRICS_STYLES: LyricsStyle[] = ['feather', 'accent', 'crisp', 'word'];
 
+const SCROLLBAR_AUTOHIDE_CLASS = 'scrollbar-autohide';
+const SCROLLBAR_SLEEK_CLASS = 'scrollbar-sleek';
+const SCROLLBAR_HOLD_MS = 1800;
+const SCROLLBAR_FADE_MS = 350;
+
+type ScrollHideState = {
+	timer?: ReturnType<typeof setTimeout>;
+	raf?: number;
+	shown: boolean;
+};
+
+let scrollHideListener: ((e: Event) => void) | null = null;
+const scrollHideStates = new Map<HTMLElement, ScrollHideState>();
+
+function clearScrollState(el: HTMLElement, state: ScrollHideState): void {
+	if (state.timer !== undefined) clearTimeout(state.timer);
+	if (state.raf !== undefined) cancelAnimationFrame(state.raf);
+	el.style.removeProperty('--sb-o');
+	scrollHideStates.delete(el);
+}
+
+function fadeOutScrollbar(el: HTMLElement, state: ScrollHideState): void {
+	state.timer = undefined;
+	if (!el.isConnected || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		clearScrollState(el, state);
+		return;
+	}
+	const start = performance.now();
+	const step = (now: number) => {
+		if (!el.isConnected || !appearance.autoHideScrollbars) {
+			clearScrollState(el, state);
+			return;
+		}
+		const p = Math.min(1, (now - start) / SCROLLBAR_FADE_MS);
+		// Cubic ease-out for a smooth macOS-like fade.
+		const opacity = (1 - p) ** 2;
+		if (p >= 1 || opacity < 0.01) {
+			clearScrollState(el, state);
+			return;
+		}
+		state.shown = false;
+		el.style.setProperty('--sb-o', opacity.toFixed(3));
+		state.raf = requestAnimationFrame(step);
+	};
+	state.raf = requestAnimationFrame(step);
+}
+
+function syncScrollbars(): void {
+	if (typeof document === 'undefined') return;
+	const root = document.documentElement;
+	root.classList.toggle(SCROLLBAR_SLEEK_CLASS, appearance.sleekScrollbars);
+	root.classList.toggle(SCROLLBAR_AUTOHIDE_CLASS, appearance.autoHideScrollbars);
+
+	if (appearance.autoHideScrollbars && !scrollHideListener) {
+		scrollHideListener = (e: Event) => {
+			const target = e.target === document ? document.documentElement : e.target;
+			if (!(target instanceof HTMLElement)) return;
+			let state = scrollHideStates.get(target);
+			if (!state) {
+				state = { shown: false };
+				scrollHideStates.set(target, state);
+			}
+			if (state.timer !== undefined) clearTimeout(state.timer);
+			if (state.raf !== undefined) {
+				cancelAnimationFrame(state.raf);
+				state.raf = undefined;
+			}
+			if (!state.shown) {
+				state.shown = true;
+				target.style.setProperty('--sb-o', '1');
+			}
+			state.timer = setTimeout(() => fadeOutScrollbar(target, state), SCROLLBAR_HOLD_MS);
+		};
+		// scroll doesn't bubble, so capture catches every overflow container with one passive listener.
+		document.addEventListener('scroll', scrollHideListener, { capture: true, passive: true });
+	} else if (!appearance.autoHideScrollbars && scrollHideListener) {
+		document.removeEventListener('scroll', scrollHideListener, { capture: true });
+		scrollHideListener = null;
+		for (const [el, state] of [...scrollHideStates]) {
+			clearScrollState(el, state);
+		}
+	}
+}
+
 export function setAppearance(patch: Partial<typeof appearance>): void {
 	Object.assign(appearance, patch);
 	localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+	if ('autoHideScrollbars' in patch || 'sleekScrollbars' in patch) syncScrollbars();
 }
 
 /**
@@ -583,6 +672,8 @@ function hydrateAppearance(raw: string | null): void {
 			'blurPlaylistHeader',
 			'nowPlayingPill',
 			'sidebarDiscord',
+			'autoHideScrollbars',
+			'sleekScrollbars',
 			'classicPlayer',
 			'coverLyric',
 			'coverLyricRomanized',
@@ -661,10 +752,14 @@ export function initTheme(): void {
 		localStorage.setItem(KEY, theme.id); // migrated once, not on every launch
 	}
 	hydrateAppearance(localStorage.getItem(APPEARANCE_KEY));
+	syncScrollbars();
 	if (!storageSyncWired) {
 		storageSyncWired = true;
 		window.addEventListener('storage', (e) => {
-			if (e.key === APPEARANCE_KEY) hydrateAppearance(e.newValue);
+			if (e.key === APPEARANCE_KEY) {
+				hydrateAppearance(e.newValue);
+				syncScrollbars();
+			}
 		});
 	}
 	apply();

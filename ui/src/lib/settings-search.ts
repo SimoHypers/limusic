@@ -87,7 +87,9 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.themes.app_icon', 'settings.themes.app_icon_hint'],
 			['settings.themes.blur_playlist_header', 'settings.themes.blur_playlist_header_hint'],
 			['settings.themes.now_playing_pill', 'settings.themes.now_playing_pill_hint'],
-			['settings.themes.sidebar_discord', 'settings.themes.sidebar_discord_hint']
+			['settings.themes.sidebar_discord', 'settings.themes.sidebar_discord_hint'],
+			['settings.themes.autohide_scrollbars', 'settings.themes.autohide_scrollbars_hint'],
+			['settings.themes.sleek_scrollbars', 'settings.themes.sleek_scrollbars_hint']
 		]
 	],
 	[

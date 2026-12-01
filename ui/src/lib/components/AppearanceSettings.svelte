@@ -414,6 +414,16 @@
 					desc: t('settings.themes.sidebar_discord_hint'),
 					control: sidebarDiscordSwitch
 				})}
+				{@render row({
+					title: t('settings.themes.autohide_scrollbars'),
+					desc: t('settings.themes.autohide_scrollbars_hint'),
+					control: autoHideScrollbarsSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.sleek_scrollbars'),
+					desc: t('settings.themes.sleek_scrollbars_hint'),
+					control: sleekScrollbarsSwitch
+				})}
 			</div>
 		</section>
 
@@ -785,6 +795,14 @@
 {#snippet sidebarDiscordSwitch()}<Switch
 		checked={appearance.sidebarDiscord}
 		onCheckedChange={(on) => setAppearance({ sidebarDiscord: on })}
+	/>{/snippet}
+{#snippet autoHideScrollbarsSwitch()}<Switch
+		checked={appearance.autoHideScrollbars}
+		onCheckedChange={(on) => setAppearance({ autoHideScrollbars: on })}
+	/>{/snippet}
+{#snippet sleekScrollbarsSwitch()}<Switch
+		checked={appearance.sleekScrollbars}
+		onCheckedChange={(on) => setAppearance({ sleekScrollbars: on })}
 	/>{/snippet}
 {#snippet topbarIconSwitch()}<Switch
 		checked={appearance.topbarIcon}
