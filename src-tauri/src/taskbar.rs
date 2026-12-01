@@ -2,7 +2,7 @@
 //!
 //! Separate from the SMTC session `media.rs` drives. SMTC feeds the media OSD, the volume flyout
 //! and the lock screen; the buttons on the taskbar hover preview come from `ITaskbarList3`
-//! (`ThumbBarAddButtons`) and nothing else. Clicks route back through [`crate::media::handle_event`]
+//! (`ThumbBarAddButtons`) and nothing else. Clicks route back through [`limusic_core::media::handle_event`]
 //! so the OS controls and this toolbar share one code path.
 //!
 //! Everything here runs on the main thread: `ITaskbarList3` is apartment-bound and the toolbar's
@@ -192,7 +192,7 @@ unsafe extern "system" fn subclass_proc(
             BAR.with(|b| {
                 if let Some(bar) = b.borrow().as_ref() {
                     if let Some(st) = bar.app.try_state::<Arc<AppState>>() {
-                        crate::media::handle_event(&st.app, event);
+                        limusic_core::media::handle_event(&st.app, event);
                     }
                 }
             });

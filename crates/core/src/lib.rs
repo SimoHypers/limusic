@@ -4,6 +4,7 @@
 
 pub mod audioproxy;
 pub mod blocked;
+pub mod boot;
 pub mod cipher;
 pub mod db;
 pub mod devicelink;
