@@ -11,10 +11,12 @@
 //!    TTML, filed by video id, so timed to the exact upload playing.
 //! 3. **LyricsPlus** (YouLyPlus' backend): Apple Music lyrics as KPOE JSON, word-timed, with
 //!    Apple's own romanization. Checked against our length, since its search strays.
-//! 4. **LRCLIB**: `/api/get` (exact), then `/api/search` (fuzzy, ±5s). Free, no key, best coverage.
-//! 5. **YouTube Music**: `next(videoId)` → lyrics browseId → mobile-client browse
+//! 4. **Lrc.Red**: a per-track catalogue keyed by ISRC. Word-timed for a slice of its songs and
+//!    line-timed for many more, so it only wins where the sources above it have nothing.
+//! 5. **LRCLIB**: `/api/get` (exact), then `/api/search` (fuzzy, ±5s). Free, no key, best coverage.
+//! 6. **YouTube Music**: `next(videoId)` → lyrics browseId → mobile-client browse
 //!    (`timedLyricsData`), else the plain text with YouTube's attribution.
-//! 6. **Netease / QQ / Kugou**: synced LRC, plus translations from Netease. Search hits are matched
+//! 7. **Netease / QQ / Kugou**: synced LRC, plus translations from Netease. Search hits are matched
 //!    on length (`best_by_duration`); these catalogues rank remixes next to originals.
 //!
 //! Synced beats plain: the first synced answer down the list wins, and only when none is synced
@@ -68,8 +70,18 @@ const LRCLIB_ROOT: &str = "https://lrclib.net/api";
 
 /// Every provider, in the order a fresh install asks them. The user's order lives in the
 /// `lyrics_providers` setting; this is the default and the list of what exists.
-pub const PROVIDERS: [&str; 9] =
-    ["limusic", "boidu", "unison", "lyricsplus", "lrclib", "youtube", "netease", "qq", "kugou"];
+pub const PROVIDERS: [&str; 10] = [
+    "limusic",
+    "boidu",
+    "unison",
+    "lyricsplus",
+    "lrcred",
+    "lrclib",
+    "youtube",
+    "netease",
+    "qq",
+    "kugou",
+];
 
 /// The attribution a provider's lyrics carry (`Lyrics::source`), also its name in Settings.
 pub fn provider_name(id: &str) -> &'static str {
@@ -78,6 +90,7 @@ pub fn provider_name(id: &str) -> &'static str {
         "boidu" => "Boidu",
         "unison" => "Unison",
         "lyricsplus" => "LyricsPlus",
+        "lrcred" => "Lrc.Red",
         "lrclib" => "LRCLIB",
         "youtube" => "YouTube Music",
         "netease" => "Netease Cloud Music",
@@ -665,6 +678,7 @@ async fn ask(
         "boidu" => boidu_get(req).await.map_err(e),
         "unison" => unison_get(req).await.map_err(e),
         "lyricsplus" => lyricsplus_get(req).await.map_err(e),
+        "lrcred" => lrcred_get(req).await.map_err(e),
         "lrclib" => lrclib(req).await.map_err(e),
         "youtube" => youtube_get(state, next).await,
         "netease" => netease_get(req).await.map_err(e),
@@ -1105,6 +1119,52 @@ fn lrclib_to_lyrics(t: &LrclibTrack) -> Option<Lyrics> {
         }
     }
     plain_from_text(t.plain_lyrics.as_deref(), "LRCLIB")
+}
+
+/// Lrc.Red, keyed by ISRC: `/search.json` matches on names and carries every hit's length, then
+/// `/s/<isrc>.lrc` is the lyric itself, word-timed with `<mm:ss.cc>` tags where its timing is word
+/// by word, one cue per line where it is not. A track it holds no lyric for 404s that file.
+///
+/// Its 30M tracks are filed by release, so the closest length is what tells the cut apart, and a
+/// YouTube upload's title carries words of its own ("... | Lyrics/Lyric Video"): when the first
+/// query lands nothing of our length, the cleaned title is asked again on its own.
+const LRCRED_ROOT: &str = "https://lrc.red";
+
+#[derive(Deserialize)]
+struct LrcRedHit {
+    isrc: String,
+    /// Track length in seconds.
+    #[serde(default)]
+    duration: Option<f64>,
+}
+
+async fn lrcred_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Error> {
+    let mut hits = lrcred_search(&format!("{} {}", req.title, req.artists)).await?;
+    let mut hit = best_by_duration(req.duration, &hits, |h| h.duration).map(|h| h.isrc.clone());
+    if hit.is_none() {
+        let title = search_title(&req.title);
+        if !title.is_empty() && title != req.title {
+            hits = lrcred_search(&title).await?;
+            hit = best_by_duration(req.duration, &hits, |h| h.duration).map(|h| h.isrc.clone());
+        }
+    }
+    let Some(isrc) = hit else {
+        return Ok(None);
+    };
+
+    let resp = get(format!("{LRCRED_ROOT}/s/{isrc}.lrc")).send().await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let lrc = resp.error_for_status()?.text().await?;
+    Ok(from_parsed("Lrc.Red", parse_lrc_or_ttml(&lrc)))
+}
+
+/// The catalogue's name search: an empty list for a query it knows nothing about.
+async fn lrcred_search(q: &str) -> Result<Vec<LrcRedHit>, reqwest::Error> {
+    let answer =
+        get_json(get(format!("{LRCRED_ROOT}/search.json?q={}", urlencoding::encode(q)))).await?;
+    Ok(answer.get("hits").and_then(|h| serde_json::from_value(h.clone()).ok()).unwrap_or_default())
 }
 
 /// Plain text → un-timed lines (blank lines kept as stanza breaks).
@@ -2323,6 +2383,31 @@ mod tests {
         assert_eq!(lines[0].words.as_ref().unwrap()[0].text, "I'm ");
     }
 
+    /// The file `lrc.red/s/<isrc>.lrc` answers with: metadata tags, a cue per line, and a
+    /// `<mm:ss.cc>` tag at every word of a word-timed one, closing the last word as well.
+    #[test]
+    fn lrcred_reads_its_enhanced_lrc() {
+        let lrc = concat!(
+            "[ti:Never Gonna Give You Up]\n[ar:Rick Astley]\n[length:03:34]\n\n",
+            "[00:18.83]<00:18.83>We're <00:19.09>no <00:19.34>strangers <00:19.87>to ",
+            "<00:20.12>love <00:22.09>\n",
+            "[00:22.83]<00:22.83>You <00:23.06>know <00:23.57>the\n",
+        );
+        let l = from_parsed("Lrc.Red", parse_lrc_or_ttml(lrc)).expect("lines");
+        assert_eq!(l.source, "Lrc.Red");
+        assert!(l.synced);
+        assert_eq!(l.lines.len(), 2, "the tags and the [length:] are not lines");
+        assert_eq!(l.lines[0].text, "We're no strangers to love");
+        let words = l.lines[0].words.as_ref().expect("word timing");
+        assert_eq!(words.len(), 5, "the closing tag is no word of its own");
+        assert_eq!(words[0].text, "We're ");
+        assert_eq!((words[0].start_ms, words[0].end_ms), (18830, 19090));
+        assert_eq!(words[4].text, "love ");
+        assert_eq!(words[4].end_ms, 22090, "the closing tag ends the last word");
+        assert_eq!(l.lines[1].text, "You know the");
+        assert!(l.lines[1].words.is_some(), "a line without a closing tag still sweeps");
+    }
+
     #[test]
     fn parses_basic_lrc() {
         let lrc = "[ar:Fleetwood Mac]\n[00:27.93] Listen to the wind blow\n[00:31.16] Watch the sun rise\n";
@@ -2577,21 +2662,21 @@ mod tests {
         // Unknown and repeated ids are dropped; the ones it doesn't name follow, switched on.
         assert_eq!(
             ids(provider_order(Some("lrclib, -boidu,gone,lrclib"))),
-            "limusic,lrclib,-boidu,unison,lyricsplus,youtube,netease,qq,kugou"
+            "limusic,lrclib,-boidu,unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
         );
         // Named, Limusic stays where the user put it, on or off.
         assert_eq!(
             ids(provider_order(Some("lrclib,limusic,boidu"))),
-            "lrclib,limusic,boidu,unison,lyricsplus,youtube,netease,qq,kugou"
+            "lrclib,limusic,boidu,unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
         );
         assert_eq!(
             ids(provider_order(Some("boidu,-limusic"))),
-            "boidu,-limusic,unison,lyricsplus,lrclib,youtube,netease,qq,kugou"
+            "boidu,-limusic,unison,lyricsplus,lrcred,lrclib,youtube,netease,qq,kugou"
         );
         // Every source off stays every source off when a release adds one, Limusic included.
         assert_eq!(
             ids(provider_order(Some("-boidu,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou"))),
-            "-limusic,-boidu,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou,-unison"
+            "-limusic,-boidu,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou,-unison,-lrcred"
         );
     }
 
@@ -3170,6 +3255,7 @@ mod tests {
         for (name, hit) in [
             ("Boidu", boidu_get(&req).await),
             ("LyricsPlus", lyricsplus_get(&req).await),
+            ("Lrc.Red", lrcred_get(&req).await),
             ("Netease Cloud Music", netease_get(&req).await),
             ("QQ Music", qqmusic_get(&req).await),
             ("Kugou", kugou_get(&req).await),

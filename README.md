@@ -62,7 +62,7 @@ Discord.
 
 - Synced, word by word where the source has it
 - Duets, background vocals and translations
-- Nine sources, in the order you choose
+- Ten sources, in the order you choose
 - [Limusic Lyrics](https://limusic.app/lyrics/): sync a song yourself in the editor
 - Karaoke takes the vocals out, on your computer
 
@@ -202,21 +202,22 @@ Open the panel with the microphone button in the player bar, next to the queue
 button. It takes the same side of the window as the queue, so opening one closes
 the other.
 
-Nine sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/), [Boidu](https://boidu.dev),
-Unison, LyricsPlus, [LRCLIB](https://lrclib.net), YouTube Music's own lyrics,
-then Netease, QQ Music and Kugou. Synced lyrics from any of them beat plain
-text from one higher up, and plain text is the fallback when nobody has a
-synced version. Matching is keyed on the track's exact length, because popular
-songs exist as several cuts and the wrong one drifts a few seconds out. Results
-are cached locally, so replaying a track is instant.
+Ten sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/),
+[Boidu](https://boidu.dev), Unison, LyricsPlus, [Lrc.Red](https://lrc.red),
+[LRCLIB](https://lrclib.net), YouTube Music's own lyrics, then Netease, QQ Music
+and Kugou. Synced lyrics from any of them beat plain text from one higher up, and
+plain text is the fallback when nobody has a synced version. Matching is keyed on
+the track's exact length, because popular songs exist as several cuts and the
+wrong one drifts a few seconds out. Results are cached locally, so replaying a
+track is instant.
 
-The first four have per-word timings, which is what lets a line highlight word
-by word as it's sung. Reorder the sources or switch any of them off in
-**Settings ▸ Playback ▸ Lyrics sources**, and turn on **Prefer word-by-word
-lyrics** there to have word timings win over line timings from a source above.
-To pick another source for one song, click the source name under the lyrics.
-Netease additionally supplies translations, shown under each line where it has
-them.
+Five of them can time words, for part of their catalogue, which is what lets a
+line highlight word by word as it's sung. Reorder the sources or switch any of
+them off in **Settings ▸ Playback ▸ Lyrics sources**, and turn on **Prefer
+word-by-word lyrics** there to have word timings win over line timings from a
+source above. To pick another source for one song, click the source name under
+the lyrics. Netease additionally supplies translations, shown under each line
+where it has them.
 
 Note that YouTube Music's lyrics are licensed per region and are missing
 entirely in some countries. Where that's the case, the other sources do all the

@@ -11,6 +11,7 @@ export const SOURCE_KIND: Record<string, LyricsKind> = {
 	boidu: 'words',
 	unison: 'words',
 	lyricsplus: 'words',
+	lrcred: 'words',
 	lrclib: 'synced',
 	youtube: 'synced',
 	netease: 'synced',
