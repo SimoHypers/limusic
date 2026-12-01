@@ -7,7 +7,7 @@
 //! one isolate, because V8 asserts isolates on a thread are dropped in reverse creation order.
 //! Commands run in the order they are sent, which is the ordering [`JsContext`] promises.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -44,6 +44,10 @@ enum Cmd {
 
 type Reply = Result<Value, String>;
 
+/// The generation of the isolate the thread holds, 0 for none. Two resolves at once can each
+/// build one, and the second build drops the first's isolate; this is how its context finds out.
+static LIVE: AtomicU64 = AtomicU64::new(0);
+
 /// The cipher's V8 thread, started on first use and kept for the life of the process.
 fn host() -> &'static mpsc::UnboundedSender<Cmd> {
     static HOST: OnceLock<mpsc::UnboundedSender<Cmd>> = OnceLock::new();
@@ -61,14 +65,18 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
                 while let Some(cmd) = rx.recv().await {
                     match cmd {
                         Cmd::Create { reply } => {
+                            LIVE.store(0, Ordering::SeqCst);
                             drop(live.take()); // never two isolates at once (module docs)
                             generation += 1;
                             match new_runtime() {
                                 Ok(mut js) => {
                                     let handle = js.v8_isolate().thread_safe_handle();
+                                    live = Some((generation, js));
+                                    LIVE.store(generation, Ordering::SeqCst);
                                     // A failed send: the caller gave up, so the isolate drops here.
-                                    if reply.send(Ok((generation, handle))).is_ok() {
-                                        live = Some((generation, js));
+                                    if reply.send(Ok((generation, handle))).is_err() {
+                                        LIVE.store(0, Ordering::SeqCst);
+                                        live = None;
                                     }
                                 }
                                 Err(e) => {
@@ -98,6 +106,7 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
                         }
                         Cmd::Destroy { generation: g } => {
                             if live.as_ref().is_some_and(|(live_gen, _)| *live_gen == g) {
+                                LIVE.store(0, Ordering::SeqCst);
                                 live = None;
                             }
                         }
@@ -140,7 +149,7 @@ impl JsEngine for V8Js {
             let (reply, rx) = oneshot::channel();
             host().send(Cmd::Create { reply }).map_err(|_| "cipher V8 thread unavailable")?;
             let (generation, isolate) = rx.await.map_err(|_| "cipher V8 thread stopped")??;
-            Ok(Arc::new(V8Context { generation, isolate, alive: AtomicBool::new(true) })
+            Ok(Arc::new(V8Context { generation, isolate, alive: Arc::new(AtomicBool::new(true)) })
                 as Arc<dyn JsContext>)
         })
     }
@@ -149,8 +158,8 @@ impl JsEngine for V8Js {
 struct V8Context {
     generation: u64,
     isolate: v8::IsolateHandle,
-    /// False once destroyed, or once a call timed out and its script was terminated.
-    alive: AtomicBool,
+    /// False once destroyed or timed out. Replaced reads through [`LIVE`].
+    alive: Arc<AtomicBool>,
 }
 
 impl V8Context {
@@ -161,22 +170,30 @@ impl V8Context {
         let (reply, rx) = oneshot::channel();
         let cmd = Cmd::Run { generation: self.generation, js, wait, reply: Some(reply) };
         host().send(cmd).map_err(|_| "cipher V8 thread gone")?;
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(r) => r.map_err(|_| "cipher V8 thread gone")?,
-            Err(_) => {
-                // A script that never returns would hold the thread, and every isolate after this
-                // one, for good. Kill it; the deobfuscator sees `exists() == false` and rebuilds.
-                self.alive.store(false, Ordering::Relaxed);
-                self.isolate.terminate_execution();
-                Err(format!("timed out after {timeout:?}"))
+        // A script that never returns would hold the thread, and every isolate after this one,
+        // for good. The watchdog is a task of its own so it still fires when the caller gives up
+        // first (a skipped track). It kills the script and the isolate; `exists()` then reads
+        // false and the deobfuscator rebuilds.
+        let (isolate, generation, alive) =
+            (self.isolate.clone(), self.generation, self.alive.clone());
+        let watchdog = tokio::spawn(async move {
+            match tokio::time::timeout(timeout, rx).await {
+                Ok(r) => r.map_err(|_| "cipher V8 thread gone".to_owned())?,
+                Err(_) => {
+                    alive.store(false, Ordering::Relaxed);
+                    isolate.terminate_execution();
+                    let _ = host().send(Cmd::Destroy { generation });
+                    Err(format!("timed out after {timeout:?}"))
+                }
             }
-        }
+        });
+        watchdog.await.map_err(|e| e.to_string())?
     }
 }
 
 impl JsContext for V8Context {
     fn exists(&self) -> bool {
-        self.alive.load(Ordering::Relaxed)
+        self.alive.load(Ordering::Relaxed) && LIVE.load(Ordering::SeqCst) == self.generation
     }
 
     fn eval(&self, js: &str) -> Result<(), String> {
@@ -279,11 +296,33 @@ mod tests {
         assert!(err.is_err());
         assert!(!cx.exists(), "a timed-out context must read as gone so it gets rebuilt");
 
+        // The caller gives up before the deadline and drops the context: the watchdog still has
+        // to free the thread, or the next create waits forever.
+        let cx = V8Js.create("test").await.unwrap();
+        let hung = cx.eval_json("while(true){}".into(), Duration::from_millis(300));
+        assert!(tokio::time::timeout(Duration::from_millis(50), hung).await.is_err());
+        drop(cx);
+        let next = tokio::time::timeout(T, V8Js.create("test")).await;
+        assert!(next.is_ok_and(|r| r.is_ok()), "the thread stayed stuck behind a dropped call");
+
         let cx = V8Js.create("test").await.unwrap();
         assert_eq!(cx.eval_json("6*7".into(), T).await.unwrap(), serde_json::json!(42));
         assert_eq!(cx.eval_json("undefined".into(), T).await.unwrap(), Value::Null);
         let awaited = cx.call_async("Promise.resolve({a:[1,'b']})", T).await.unwrap();
         assert_eq!(awaited, serde_json::json!({ "a": [1, "b"] }));
+    }
+
+    /// Two builds racing: the second drops the first's isolate, and the first must know it.
+    #[tokio::test]
+    async fn a_replaced_context_reads_as_gone() {
+        let _serial = SERIAL.lock().await;
+        let a = V8Js.create("test").await.unwrap();
+        let b = V8Js.create("test").await.unwrap();
+        assert!(!a.exists());
+        assert!(a.eval("1").is_err());
+        assert!(b.exists());
+        drop(a); // its destroy must not take b's isolate with it
+        assert_eq!(b.eval_json("1+1".into(), T).await.unwrap(), serde_json::json!(2));
     }
 }
 
