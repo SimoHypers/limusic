@@ -49,25 +49,32 @@ pub(super) fn clock(secs: f64) -> String {
 /// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
 pub(super) fn placeholder(side: Pixels, radius: Pixels, cx: &App) -> Div {
     let theme = cx.theme();
+    logo_square(side, radius, theme.muted, theme.muted_foreground)
+}
+
+fn logo_square(side: Pixels, radius: Pixels, bg: Hsla, fg: Hsla) -> Div {
     div()
         .size(side)
         .flex_none()
         .rounded(radius)
-        .bg(theme.muted)
+        .bg(bg)
         .flex()
         .items_center()
         .justify_center()
-        .child(icon("LogoMark").size(side * 0.75).text_color(theme.muted_foreground.opacity(0.2)))
+        .child(icon("LogoMark").size(side * 0.75).text_color(fg.opacity(0.2)))
 }
 
 /// The cover of a song at `side`, asked for at `want` px, or the placeholder.
 pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &App) -> AnyElement {
+    let (bg, fg) = (cx.theme().muted, cx.theme().muted_foreground);
     match song.thumbnail.as_deref().filter(|u| u.starts_with("http")) {
+        // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.
         Some(url) => img(SharedUri::from(thumb(url, want)))
             .size(px(side))
             .flex_none()
             .rounded(radius)
             .object_fit(gpui::ObjectFit::Cover)
+            .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
             .into_any_element(),
         None => placeholder(px(side), radius, cx).into_any_element(),
     }
