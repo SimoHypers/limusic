@@ -106,6 +106,11 @@ fn sweep(words: &[&LyricWord], ms: f64, size: f32, dim: Hsla, lit: Hsla) -> gpui
     )
 }
 
+/// A run of words as one string, for a line that is not being sung.
+fn joined(words: &[&LyricWord]) -> String {
+    words.iter().map(|w| w.text.as_str()).collect::<String>().trim_end().to_owned()
+}
+
 /// The sung and unsung colors: the foreground, and the foreground 55% of the way to the background.
 fn sweep_colors(cx: &App) -> (Hsla, Hsla) {
     let theme = cx.theme();
@@ -349,19 +354,31 @@ impl Render for LyricsView {
                     {
                         window.request_animation_frame();
                     }
-                    let content = if is_active && !words.is_empty() {
+                    // A worded line is drawn from its words, sung or not: the lead, then any
+                    // background vocals as a quieter run under it. Its `text` runs the two together.
+                    let content = if !words.is_empty() {
+                        let lead = if is_active {
+                            sweep(&words, ms, size, dim, lit).into_any_element()
+                        } else {
+                            div().child(joined(&words)).into_any_element()
+                        };
                         div()
                             .flex()
                             .flex_col()
-                            .child(sweep(&words, ms, size, dim, lit))
+                            .child(lead)
                             .when(!backing.is_empty(), |d| {
+                                let run = if is_active {
+                                    sweep(&backing, ms, size * 0.72, dim, lit).into_any_element()
+                                } else {
+                                    div().child(joined(&backing)).into_any_element()
+                                };
                                 d.child(
                                     div()
                                         .py(px(size * 0.1))
                                         .text_size(px(size * 0.72))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .opacity(0.65)
-                                        .child(sweep(&backing, ms, size * 0.72, dim, lit)),
+                                        .child(run),
                                 )
                             })
                             .into_any_element()
@@ -382,7 +399,8 @@ impl Render for LyricsView {
                         .when(expanded, |d| d.py_3())
                         .when(!expanded, |d| d.py_2())
                         .flex()
-                        .when(rtl, |d| d.justify_end().text_right())
+                        .flex_col()
+                        .when(rtl, |d| d.text_right())
                         .cursor_pointer()
                         .font_family(theme::HEADING)
                         .font_weight(FontWeight::BOLD)
@@ -531,7 +549,7 @@ impl Render for CoverLyric {
                     })
                 })
             })
-            .child(div().h(px(size * 2.7)).flex().items_center().children(content))
+            .child(div().h(px(size * 2.7)).flex().flex_col().justify_center().children(content))
     }
 }
 

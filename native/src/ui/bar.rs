@@ -23,8 +23,10 @@ pub struct PlayerBar {
     panels: Entity<Panels>,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
-    /// The seek thumb is held: position ticks leave it alone until it is let go.
+    /// A thumb is held: position ticks leave it alone until it is let go, or they would pull it
+    /// back to where the song or the saved volume was, four times a second.
     seeking: bool,
+    volume_held: bool,
 }
 
 impl PlayerBar {
@@ -53,11 +55,13 @@ impl PlayerBar {
             if !this.seeking {
                 this.seek.update(cx, |s, cx| s.set_value(frac, window, cx));
             }
-            this.volume.update(cx, |s, cx| {
-                if s.value().start() != vol {
-                    s.set_value(vol, window, cx)
-                }
-            });
+            if !this.volume_held {
+                this.volume.update(cx, |s, cx| {
+                    if s.value().start() != vol {
+                        s.set_value(vol, window, cx)
+                    }
+                });
+            }
             cx.notify();
         })
         .detach();
@@ -68,6 +72,11 @@ impl PlayerBar {
             SliderEvent::Release(v) => {
                 this.seeking = false;
                 let to = v.start() as f64 * this.playback.read(cx).duration;
+                // Where it was let go, until mpv's next tick confirms it.
+                this.playback.update(cx, |p, _| {
+                    p.position = to;
+                    p.position_at = std::time::Instant::now();
+                });
                 engine(&this.state, move |st| {
                     Box::pin(async move {
                         let _ = st.user_seek(to).await;
@@ -76,19 +85,32 @@ impl PlayerBar {
             }
         })
         .detach();
-        cx.subscribe(&volume, |this, _, ev: &SliderEvent, _| match ev {
+        cx.subscribe(&volume, |this, _, ev: &SliderEvent, cx| match ev {
             // Heard while dragging, saved and announced on release (`change_volume`).
             SliderEvent::Change(v) => {
+                this.volume_held = true;
                 let _ = this.state.player.set_volume(v.start() as i64);
             }
             SliderEvent::Release(v) => {
+                this.volume_held = false;
                 let v = v.start() as i64;
+                // The level let go at, until the `volume` event confirms it.
+                this.playback.update(cx, |p, _| p.volume = v);
                 let st = this.state.clone();
                 rt::spawn_blocking(move || st.change_volume(|_| v));
             }
         })
         .detach();
-        PlayerBar { state, playback, queue, panels, seek, volume, seeking: false }
+        PlayerBar {
+            state,
+            playback,
+            queue,
+            panels,
+            seek,
+            volume,
+            seeking: false,
+            volume_held: false,
+        }
     }
 
     /// Change the panels from a button.
