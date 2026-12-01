@@ -37,6 +37,7 @@
 	import { lt } from '$lib/lt.svelte';
 	import { anchorMenu, fitMenu, NO_ANCHOR } from '$lib/menu';
 	import { t } from '$lib/i18n.svelte';
+	import { appearance } from '$lib/theme.svelte';
 	import { connectLastfm, disconnectLastfm, lastfm, watchLastfm } from '$lib/lastfm.svelte';
 	import { watchListenBrainz } from '$lib/listenbrainz.svelte';
 
@@ -122,6 +123,15 @@
 				? t('integrations.lastfm_scrobbling_as', { user: username ?? '' })
 				: t('integrations.lastfm_scrobble_to')
 	);
+
+	const hasRightActions = $derived(
+		appearance.topbarLink ||
+			appearance.topbarListenTogether ||
+			appearance.topbarDiscord ||
+			appearance.topbarLastfm ||
+			appearance.topbarTheater ||
+			appearance.topbarMiniPlayer
+	);
 </script>
 
 <!-- `relative` makes this a stacking context, so the account/window dropdowns inside it are capped
@@ -136,11 +146,13 @@
 	class="pointer-events-auto relative {ui.theaterOpen ? 'z-0' : 'z-50'} flex h-9 shrink-0 select-none items-center justify-between border-b border-border/60 bg-background"
 >
 	<!-- Centred on the window, so below about 800px the icons on the right run into it (#688). -->
-	<span
-		class="pointer-events-none absolute inset-x-0 hidden text-center text-xs font-medium tracking-wide text-muted-foreground min-[50rem]:block"
-	>
-		Limusic
-	</span>
+	{#if appearance.topbarTitle}
+		<span
+			class="pointer-events-none absolute inset-x-0 hidden text-center text-xs font-medium tracking-wide text-muted-foreground min-[50rem]:block"
+		>
+			Limusic
+		</span>
+	{/if}
 
 	<!-- macOS overlay style floats the traffic lights over the top-left of the webview, so the row
 	     starts clear of them. `trafficLightPosition` in tauri.macos.conf.json centres them in this
@@ -149,153 +161,177 @@
 	     sizes the titlebar to the 16px button plus `y` and the buttons keep their offset from its
 	     bottom, so their centre lands at y + 2 (y: 10 moved them up 2px on a real Mac). -->
 	<div class="flex h-full items-center {win.chrome === 'overlay' ? 'pl-[70px]' : ''}">
-		<!-- pointer-events-none: the logo is decoration; clicks on it should drag the window. -->
-		<img src={appIcon.src} alt="" class="pointer-events-none ml-3 mr-1 h-4 w-4" />
+		{#if appearance.topbarIcon}
+			<!-- pointer-events-none: the logo is decoration; clicks on it should drag the window. -->
+			<img src={appIcon.src} alt="" class="pointer-events-none ml-3 mr-1 h-4 w-4" />
+		{/if}
 		<!-- Bigger and heavier than the icons on the right: these are navigation, and at their
 		     weight the arrow read as decoration and got missed. -->
-		<button
-			class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
-			onclick={() => history.back()}
-			disabled={depth === 0}
-			title={t('common.back')}
-			aria-label={t('common.back')}
-		>
-			<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2.5} class="h-5 w-5" />
-		</button>
-		<button
-			class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
-			onclick={() => history.forward()}
-			disabled={depth === deepest}
-			title={t('common.forward')}
-			aria-label={t('common.forward')}
-		>
-			<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.5} class="h-5 w-5" />
-		</button>
+		{#if appearance.topbarNavigation}
+			<button
+				class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
+				onclick={() => history.back()}
+				disabled={depth === 0}
+				title={t('common.back')}
+				aria-label={t('common.back')}
+			>
+				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2.5} class="h-5 w-5" />
+			</button>
+			<button
+				class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
+				onclick={() => history.forward()}
+				disabled={depth === deepest}
+				title={t('common.forward')}
+				aria-label={t('common.forward')}
+			>
+				<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2.5} class="h-5 w-5" />
+			</button>
+		{/if}
 		<!-- Third in the browser's own control group, and read as such without a label. It drops the
 		     browse cache and remounts the page, which is the only way to ask YouTube for a different
 		     home feed: refetching rotates roughly a third of "Quick picks" (#177). Never disabled,
 		     since the page it reloads is always there; the route's own skeletons are the progress. -->
-		<button
-			class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground"
-			onclick={refreshView}
-			title={t('common.refresh')}
-			aria-label={t('common.refresh')}
-		>
-			<HugeiconsIcon icon={Refresh03Icon} strokeWidth={2.5} class="h-4 w-4" />
-		</button>
+		{#if appearance.topbarRefresh}
+			<button
+				class="flex h-full w-9 items-center justify-center text-foreground/80 transition-colors hover:bg-accent/10 hover:text-foreground"
+				onclick={refreshView}
+				title={t('common.refresh')}
+				aria-label={t('common.refresh')}
+			>
+				<HugeiconsIcon icon={Refresh03Icon} strokeWidth={2.5} class="h-4 w-4" />
+			</button>
+		{/if}
 	</div>
 
 	<div class="flex h-full items-center">
 		<!-- Account first, then the integrations, then the window controls. The drag region lives on
 		     <header> only, so these children are ordinary buttons — don't add the attribute here. -->
-		<AccountMenu />
-		<div class="mx-1.5 h-4 w-px bg-border"></div>
+		{#if appearance.topbarAccount}
+			<AccountMenu />
+		{/if}
+		{#if appearance.topbarAccount && hasRightActions}
+			<div class="mx-1.5 h-4 w-px bg-border"></div>
+		{/if}
 
 		<!-- Paste a YouTube Music link and go to it: the only way into a playlist that is shared by
 		     link and never appears in search or the library (#63). -->
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground"
-			onclick={() => (ui.linkOpen = true)}
-			title={t('dialogs.link.title')}
-			aria-label={t('dialogs.link.title')}
-		>
-			<HugeiconsIcon icon={Link04Icon} class="h-4 w-4" />
-		</button>
+		{#if appearance.topbarLink}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground"
+				onclick={() => (ui.linkOpen = true)}
+				title={t('dialogs.link.title')}
+				aria-label={t('dialogs.link.title')}
+			>
+				<HugeiconsIcon icon={Link04Icon} class="h-4 w-4" />
+			</button>
+		{/if}
 
 		<!-- Opens the same modal as the home hero's button (one dialog, mounted in +layout). -->
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {lt.role !==
-			'none'
-				? 'text-primary'
-				: ''}"
-			onclick={() => (ui.ltOpen = true)}
-			title={t('nav.listen_together')}
-			aria-label={t('nav.listen_together')}
-		>
-			<span class="relative">
-				<HugeiconsIcon icon={UserGroup02Icon} class="h-4 w-4" />
-				{#if lt.role !== 'none'}
-					<!-- Discord's status dot with a ping behind it: two layers, because animate-ping
-					     scales and fades the element it's on, so a lone dot would blink out. -->
-					<span class="absolute -right-0.5 -top-0.5 h-1.5 w-1.5">
-						<span class="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-75"
-						></span>
-						<span class="absolute inset-0 rounded-full bg-emerald-500 ring-[1.5px] ring-background"
-						></span>
-					</span>
-				{/if}
-			</span>
-		</button>
+		{#if appearance.topbarListenTogether}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {lt.role !==
+				'none'
+					? 'text-primary'
+					: ''}"
+				onclick={() => (ui.ltOpen = true)}
+				title={t('nav.listen_together')}
+				aria-label={t('nav.listen_together')}
+			>
+				<span class="relative">
+					<HugeiconsIcon icon={UserGroup02Icon} class="h-4 w-4" />
+					{#if lt.role !== 'none'}
+						<!-- Discord's status dot with a ping behind it: two layers, because animate-ping
+						     scales and fades the element it's on, so a lone dot would blink out. -->
+						<span class="absolute -right-0.5 -top-0.5 h-1.5 w-1.5">
+							<span class="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-75"
+							></span>
+							<span class="absolute inset-0 rounded-full bg-emerald-500 ring-[1.5px] ring-background"
+							></span>
+						</span>
+					{/if}
+				</span>
+			</button>
+		{/if}
 
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {discordOn
-				? 'text-foreground'
-				: ''}"
-			onclick={toggleDiscord}
-			title={discordOn ? t('integrations.discord_tooltip_on') : t('integrations.discord_tooltip_off')}
-			aria-label={t('settings.general.discord_rpc')}
-		>
-			<span class="relative">
-				<DiscordIcon class="h-4 w-4" />
-				<!-- Presence status dot, Discord-style: green = live, red = off. -->
-				<span
-					class="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-[1.5px] ring-background {discordOn
-						? 'bg-emerald-500'
-						: 'bg-red-500'}"
-				></span>
-			</span>
-		</button>
+		{#if appearance.topbarDiscord}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {discordOn
+					? 'text-foreground'
+					: ''}"
+				onclick={toggleDiscord}
+				title={discordOn ? t('integrations.discord_tooltip_on') : t('integrations.discord_tooltip_off')}
+				aria-label={t('settings.general.discord_rpc')}
+			>
+				<span class="relative">
+					<DiscordIcon class="h-4 w-4" />
+					<!-- Presence status dot, Discord-style: green = live, red = off. -->
+					<span
+						class="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ring-[1.5px] ring-background {discordOn
+							? 'bg-emerald-500'
+							: 'bg-red-500'}"
+					></span>
+				</span>
+			</button>
+		{/if}
 
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {connected
-				? 'text-foreground'
-				: ''}"
-			onclick={onScrobblerClick}
-			title={scrobblerTitle}
-			aria-label={scrobblerTitle}
-		>
-			<span class="relative">
-				<LastFmIcon class="h-4 w-4 {connecting ? 'animate-pulse opacity-60' : ''}" />
-				{#if connecting}
-					<LimusicLoader class="absolute -bottom-1.5 -right-2 size-4" />
-				{:else if connected}
-					<!-- bg-background ring so the badge reads over the icon's stroke. -->
-					<HugeiconsIcon
-						icon={CheckmarkCircle01Icon}
-						strokeWidth={2.5}
-						class="absolute -bottom-1.5 -right-2 h-3.5 w-3.5 rounded-full bg-background text-primary"
-					/>
-				{/if}
-			</span>
-		</button>
+		{#if appearance.topbarLastfm}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground {connected
+					? 'text-foreground'
+					: ''}"
+				onclick={onScrobblerClick}
+				title={scrobblerTitle}
+				aria-label={scrobblerTitle}
+			>
+				<span class="relative">
+					<LastFmIcon class="h-4 w-4 {connecting ? 'animate-pulse opacity-60' : ''}" />
+					{#if connecting}
+						<LimusicLoader class="absolute -bottom-1.5 -right-2 size-4" />
+					{:else if connected}
+						<!-- bg-background ring so the badge reads over the icon's stroke. -->
+						<HugeiconsIcon
+							icon={CheckmarkCircle01Icon}
+							strokeWidth={2.5}
+							class="absolute -bottom-1.5 -right-2 h-3.5 w-3.5 rounded-full bg-background text-primary"
+						/>
+					{/if}
+				</span>
+			</button>
+		{/if}
 
 		<!-- Theater mode: fullscreen, cover and lyrics, nothing else. Next to the mini player because
 		     the pair are the same idea in opposite directions (shrink the app / become the screen),
 		     and disabled with nothing playing, since there'd be nothing to show. -->
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
-			onclick={() => (ui.theaterOpen = true)}
-			disabled={!playback.now}
-			title={t('player.theater_mode')}
-			aria-label={t('player.theater_mode')}
-		>
-			<HugeiconsIcon icon={CameraVideoIcon} class="h-4 w-4" />
-		</button>
+		{#if appearance.topbarTheater}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
+				onclick={() => (ui.theaterOpen = true)}
+				disabled={!playback.now}
+				title={t('player.theater_mode')}
+				aria-label={t('player.theater_mode')}
+			>
+				<HugeiconsIcon icon={CameraVideoIcon} class="h-4 w-4" />
+			</button>
+		{/if}
 
 		<!-- Mini player: hides the app to the tray and hands over to the floating widget (mini.rs).
 		     It sits with the integrations rather than the window controls because it swaps what
 		     you're using, not the size of this window. -->
-		<button
-			class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground"
-			onclick={openMiniPlayer}
-			title={t('a11y.toggle_mini')}
-			aria-label={t('a11y.toggle_mini')}
-		>
-			<HugeiconsIcon icon={MinimizeScreenIcon} class="h-4 w-4" />
-		</button>
+		{#if appearance.topbarMiniPlayer}
+			<button
+				class="flex h-full w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-accent/10 hover:text-foreground"
+				onclick={openMiniPlayer}
+				title={t('a11y.toggle_mini')}
+				aria-label={t('a11y.toggle_mini')}
+			>
+				<HugeiconsIcon icon={MinimizeScreenIcon} class="h-4 w-4" />
+			</button>
+		{/if}
 
 		{#if win.chrome === 'off'}
-			<div class="mx-1.5 h-4 w-px bg-border"></div>
+			{#if appearance.topbarAccount || hasRightActions}
+				<div class="mx-1.5 h-4 w-px bg-border"></div>
+			{/if}
 
 			<!-- Minimize and maximize follow the desktop's button layout (#481). -->
 			{#if win.minimize}

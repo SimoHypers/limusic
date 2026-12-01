@@ -413,6 +413,67 @@
 		</section>
 
 		<section class={GROUP}>
+			<h3 class={LABEL}>{t('settings.sections.topbar')}</h3>
+			<div data-settings-card class={CARD}>
+				{@render row({
+					title: t('settings.themes.topbar_icon'),
+					desc: t('settings.themes.topbar_icon_hint'),
+					control: topbarIconSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_navigation'),
+					desc: t('settings.themes.topbar_navigation_hint'),
+					control: topbarNavigationSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_refresh'),
+					desc: t('settings.themes.topbar_refresh_hint'),
+					control: topbarRefreshSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_title'),
+					desc: t('settings.themes.topbar_title_hint'),
+					control: topbarTitleSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_account'),
+					desc: t('settings.themes.topbar_account_hint'),
+					control: topbarAccountSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_link'),
+					desc: t('settings.themes.topbar_link_hint'),
+					control: topbarLinkSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_listen_together'),
+					desc: t('settings.themes.topbar_listen_together_hint'),
+					control: topbarListenTogetherSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_discord'),
+					desc: t('settings.themes.topbar_discord_hint'),
+					control: topbarDiscordSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_lastfm'),
+					desc: t('settings.themes.topbar_lastfm_hint'),
+					control: topbarLastfmSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_theater'),
+					desc: t('settings.themes.topbar_theater_hint'),
+					control: topbarTheaterSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.topbar_mini_player'),
+					desc: t('settings.themes.topbar_mini_player_hint'),
+					control: topbarMiniPlayerSwitch
+				})}
+			</div>
+		</section>
+
+		<section class={GROUP}>
 			<h3 class={LABEL}>{t('settings.sections.typography')}</h3>
 			<div data-settings-card class={CARD}>
 				{#each FONT_ROWS as fr (fr.key)}
@@ -715,6 +776,50 @@
 {#snippet nowPlayingPillSwitch()}<Switch
 		checked={appearance.nowPlayingPill}
 		onCheckedChange={(on) => setAppearance({ nowPlayingPill: on })}
+	/>{/snippet}
+{#snippet topbarIconSwitch()}<Switch
+		checked={appearance.topbarIcon}
+		onCheckedChange={(on) => setAppearance({ topbarIcon: on })}
+	/>{/snippet}
+{#snippet topbarNavigationSwitch()}<Switch
+		checked={appearance.topbarNavigation}
+		onCheckedChange={(on) => setAppearance({ topbarNavigation: on })}
+	/>{/snippet}
+{#snippet topbarRefreshSwitch()}<Switch
+		checked={appearance.topbarRefresh}
+		onCheckedChange={(on) => setAppearance({ topbarRefresh: on })}
+	/>{/snippet}
+{#snippet topbarTitleSwitch()}<Switch
+		checked={appearance.topbarTitle}
+		onCheckedChange={(on) => setAppearance({ topbarTitle: on })}
+	/>{/snippet}
+{#snippet topbarAccountSwitch()}<Switch
+		checked={appearance.topbarAccount}
+		onCheckedChange={(on) => setAppearance({ topbarAccount: on })}
+	/>{/snippet}
+{#snippet topbarLinkSwitch()}<Switch
+		checked={appearance.topbarLink}
+		onCheckedChange={(on) => setAppearance({ topbarLink: on })}
+	/>{/snippet}
+{#snippet topbarListenTogetherSwitch()}<Switch
+		checked={appearance.topbarListenTogether}
+		onCheckedChange={(on) => setAppearance({ topbarListenTogether: on })}
+	/>{/snippet}
+{#snippet topbarDiscordSwitch()}<Switch
+		checked={appearance.topbarDiscord}
+		onCheckedChange={(on) => setAppearance({ topbarDiscord: on })}
+	/>{/snippet}
+{#snippet topbarLastfmSwitch()}<Switch
+		checked={appearance.topbarLastfm}
+		onCheckedChange={(on) => setAppearance({ topbarLastfm: on })}
+	/>{/snippet}
+{#snippet topbarTheaterSwitch()}<Switch
+		checked={appearance.topbarTheater}
+		onCheckedChange={(on) => setAppearance({ topbarTheater: on })}
+	/>{/snippet}
+{#snippet topbarMiniPlayerSwitch()}<Switch
+		checked={appearance.topbarMiniPlayer}
+		onCheckedChange={(on) => setAppearance({ topbarMiniPlayer: on })}
 	/>{/snippet}
 {#snippet theaterClockSwitch()}<Switch
 		checked={appearance.theaterClock}

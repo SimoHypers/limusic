@@ -91,6 +91,23 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	],
 	[
 		'themes',
+		'settings.sections.topbar',
+		[
+			['settings.themes.topbar_icon', 'settings.themes.topbar_icon_hint'],
+			['settings.themes.topbar_navigation', 'settings.themes.topbar_navigation_hint'],
+			['settings.themes.topbar_refresh', 'settings.themes.topbar_refresh_hint'],
+			['settings.themes.topbar_title', 'settings.themes.topbar_title_hint'],
+			['settings.themes.topbar_account', 'settings.themes.topbar_account_hint'],
+			['settings.themes.topbar_link', 'settings.themes.topbar_link_hint'],
+			['settings.themes.topbar_listen_together', 'settings.themes.topbar_listen_together_hint'],
+			['settings.themes.topbar_discord', 'settings.themes.topbar_discord_hint'],
+			['settings.themes.topbar_lastfm', 'settings.themes.topbar_lastfm_hint'],
+			['settings.themes.topbar_theater', 'settings.themes.topbar_theater_hint'],
+			['settings.themes.topbar_mini_player', 'settings.themes.topbar_mini_player_hint']
+		]
+	],
+	[
+		'themes',
 		'settings.sections.typography',
 		[
 			['settings.themes.interface_font_label', 'settings.themes.interface_font_short_hint'],

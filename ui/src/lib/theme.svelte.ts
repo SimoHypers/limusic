@@ -167,6 +167,18 @@ export const appearance = $state({
 	theaterClock: false,
 	theaterClockSide: 'right' as 'left' | 'right',
 	theaterClockFormat: 'auto' as 'auto' | '12' | '24',
+	/** Top bar item visibility: every element in Titlebar can be toggled off for a minimal frame. */
+	topbarIcon: true,
+	topbarNavigation: true,
+	topbarRefresh: true,
+	topbarTitle: true,
+	topbarAccount: true,
+	topbarLink: true,
+	topbarListenTogether: true,
+	topbarDiscord: true,
+	topbarLastfm: true,
+	topbarTheater: true,
+	topbarMiniPlayer: true,
 	enhancedLyrics: false,
 	...LYRICS_DEFAULTS
 });
@@ -605,6 +617,17 @@ export function initTheme(): void {
 			'theaterQueue',
 			'matugen',
 			'theaterClock',
+			'topbarIcon',
+			'topbarNavigation',
+			'topbarRefresh',
+			'topbarTitle',
+			'topbarAccount',
+			'topbarLink',
+			'topbarListenTogether',
+			'topbarDiscord',
+			'topbarLastfm',
+			'topbarTheater',
+			'topbarMiniPlayer',
 			'enhancedLyrics',
 			'enhancedLyricsLineSync'
 		] as const) {
