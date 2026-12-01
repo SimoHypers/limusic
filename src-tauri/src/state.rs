@@ -84,7 +84,7 @@ pub struct AppState {
     /// Device link: the phone as a remote, and Continue here (`crate::devicelink`).
     pub link: Arc<LinkSession>,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
-    cache_dir: std::path::PathBuf,
+    pub(crate) cache_dir: std::path::PathBuf,
     /// OS media integration (MPRIS/SMTC/NowPlaying). `None` if it failed to init. context/16.
     media: Option<MediaHandle>,
     /// Discord rich presence. Fed the same track/playback changes as `media`; gated on the
@@ -1448,7 +1448,7 @@ impl AppState {
 
     /// `is_upload` comes off the queue row, never off `/player`: the response that has to be
     /// handled here (LOGIN_REQUIRED) carries no `videoDetails` to read it from. Issue #71.
-    async fn resolve(
+    pub(crate) async fn resolve(
         &self,
         video_id: &str,
         is_upload: bool,
@@ -3005,7 +3005,7 @@ impl AppState {
     /// [`loudness_gain`] for one track, honouring the `normalize_volume` setting. Off means mpv
     /// gets no `af` at all, so the master plays exactly as mastered: no attenuation, no boost and
     /// no limiter (#298). Every load path routes through here, so the switch cannot half-apply.
-    fn track_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
+    pub(crate) fn track_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
         (self.db.get_setting("normalize_volume").as_deref() != Some("false"))
             .then(|| loudness_gain(loudness_db))
             .flatten()
@@ -7426,7 +7426,7 @@ pub fn native_video() -> bool {
 /// ffmpeg opens a stream with an open-ended `Range: bytes=X-`, which googlevideo throttles to ~2×
 /// realtime; the proxy re-issues it as bounded ranges, which are served at full speed, so both the
 /// first play and every seek start sooner. audioproxy.rs has the numbers and the kill-switch.
-fn mpv_stream_url(data: &PlaybackData) -> String {
+pub(crate) fn mpv_stream_url(data: &PlaybackData) -> String {
     // A user proxy reaches mpv as `http-proxy` (#241), and ffmpeg would send the loopback request
     // through it, and it cannot reach our 127.0.0.1, so audio would go silent. Hand mpv the
     // googlevideo URL instead and let the user's proxy carry it: no chunked proxy, but working

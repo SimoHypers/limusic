@@ -43,7 +43,7 @@
 
 	// A fresh name each time it opens, so a cancelled one isn't waiting in the box next time.
 	$effect(() => {
-		if (ui.newPlaylist) title = '';
+		if (ui.newPlaylist) title = ui.newPlaylist.title ?? '';
 	});
 
 	const close = () => (ui.newPlaylist = null);
