@@ -1012,11 +1012,12 @@ impl Db {
             songs: songs(&conn, since, now),
             // The window's earliest plays, for the Recap's first song. A few, not one: the first may
             // be a stream or a podcast, which `stats.rs` passes over.
+            // shortcut: 200 non-songs in a row leave no first song; filter in SQL if that happens.
             first: all(
                 &conn,
                 "SELECT s.song_json, l.played_at FROM listens l
                  JOIN listen_songs s ON s.video_id = l.video_id
-                 WHERE l.played_at >= ?1 AND l.played_at < ?2 ORDER BY l.played_at LIMIT 20",
+                 WHERE l.played_at >= ?1 AND l.played_at < ?2 ORDER BY l.played_at LIMIT 200",
                 [since, now],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             ),
@@ -1108,12 +1109,14 @@ impl Db {
         all(
             &self.0.lock().unwrap(),
             // An hour is in the part when it is fewer hours past `from` than `to` is.
+            // shortcut: 100 rows, then `stats::hour_songs` keeps the songs among them; a part of
+            // the day made of 100 streams first would come back empty.
             "SELECT s.song_json, COUNT(*) AS n, SUM(l.secs) AS t FROM listens l
              JOIN listen_songs s ON s.video_id = l.video_id
              WHERE l.played_at >= ?1 AND l.played_at < ?2
                AND (CAST(strftime('%H', l.played_at, 'unixepoch', 'localtime') AS INTEGER) + 24 - ?3)
                    % 24 < (?4 + 24 - ?3) % 24
-             GROUP BY l.video_id ORDER BY n DESC, t DESC LIMIT 30",
+             GROUP BY l.video_id ORDER BY n DESC, t DESC LIMIT 100",
             [since, now, from, to],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

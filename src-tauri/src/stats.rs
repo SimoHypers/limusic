@@ -98,7 +98,7 @@ pub fn shape(raw: Listening, all_time: bool, top_songs: usize) -> Stats {
     let since = raw.since;
     let first_song = raw.first.into_iter().find_map(|(json, at)| {
         let song: SongItem = serde_json::from_str(&json).ok()?;
-        is_song(&song).then_some(FirstSong { song, at })
+        recap_song(&song).then_some(FirstSong { song, at })
     });
     let mut parsed = parse(raw.songs);
     let secs = parsed.iter().map(|(s, _)| s.secs).sum();
@@ -190,7 +190,7 @@ pub fn hour_songs(rows: Vec<(String, i64, i64)>, n: usize) -> Vec<TopSong> {
         .filter_map(|(json, plays, secs)| {
             Some(TopSong { song: serde_json::from_str(&json).ok()?, plays, secs })
         })
-        .filter(|s| is_song(&s.song))
+        .filter(|s| recap_song(&s.song))
         .take(n)
         .collect()
 }
@@ -248,6 +248,12 @@ fn tally_artists(songs: &[TopSong]) -> Vec<TopArtist> {
 fn is_song(s: &SongItem) -> bool {
     !s.is_video
         || crate::state::parse_duration_ms(s.duration.as_deref()) <= LONGEST_VIDEO_SONG_SECS * 1000
+}
+
+/// A song the Recap may feature on its own: a song, and not a podcast episode, which a short
+/// audio-only one would otherwise pass for.
+fn recap_song(s: &SongItem) -> bool {
+    is_song(s) && !s.is_episode
 }
 
 /// Who a song counts toward: every artist its credit links (a collab counts for each of them), or

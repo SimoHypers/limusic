@@ -206,8 +206,9 @@
 		afternoon: {
 			bg: '#7CD4FF',
 			ink: '#06213A',
-			pop: LEMON,
-			popInk: INK,
+			// Red, not the lemon the dark skies use: lemon on light blue is 1.3:1.
+			pop: RED,
+			popInk: CREAM,
 			sky: 'radial-gradient(circle at 84% 16%, #FFF3B0 0 9vmin, rgb(255 243 176 / 0.4) 9.5vmin 15vmin, transparent 28vmin)'
 		},
 		evening: {
@@ -258,7 +259,7 @@
 	// Days the year has had so far, from where counting started.
 	const dayCount = $derived.by(() => {
 		const from = Math.max(since, stats?.firstAt ?? since) * 1000;
-		const to = Math.min(until * 1000, Date.now());
+		const to = Math.min(until * 1000 - 1, Date.now());
 		const midnight = (ms: number) => new Date(new Date(ms).toDateString()).getTime();
 		return Math.round((midnight(to) - midnight(from)) / 864e5) + 1;
 	});
@@ -346,15 +347,27 @@
 	// scrobbles and YouTube's history never see it. What was playing is paused for it and resumed
 	// after. Not in a Listen Together room or as a phone's remote, where pausing would pause the
 	// room or the phone.
-	const canPlay = !inRoom() && !link.remote;
-	let sound = $state(canPlay);
+	// Live, not read once: a room joined or a phone linked from the titlebar while this is open
+	// stops the soundtrack before it can pause the room or the phone.
+	const canPlay = $derived(!inRoom() && !link.remote);
+	let sound = $state(!inRoom() && !link.remote);
 	/** The song on the preview player now. */
 	let previewing: string | null = null;
 	/** Whether we paused the main player, so closing resumes it. */
 	let pausedMain = false;
-	const byArtist = (s: SongItem, a: TopArtist) =>
-		s.artist_runs?.some((r) => r.id && r.id === a.id) ||
-		s.artists.toLowerCase().includes(a.name.toLowerCase());
+	/** Bumped by every start and stop: a start that has been overtaken does nothing more. */
+	let ask = 0;
+	/** An artist's song: by channel where the song links one, else by the whole credit. A name
+	 *  inside another ("Phoenix" in "Phoenix Rising") is not a match. */
+	const byArtist = (s: SongItem, a: TopArtist) => {
+		const linked = s.artist_runs?.filter((r) => r.id) ?? [];
+		if (a.id && linked.length) return linked.some((r) => r.id === a.id);
+		const name = a.name.toLowerCase();
+		return (
+			s.artists.toLowerCase() === name ||
+			!!s.artist_runs?.some((r) => r.text.trim().toLowerCase() === name)
+		);
+	};
 	/** The song a slide plays; `undefined` keeps the one already playing. The guessing game keeps
 	 *  the last one, so it never gives the answer away. */
 	const soundtrack = $derived.by<SongItem | undefined>(() => {
@@ -371,19 +384,34 @@
 		return undefined;
 	});
 	async function startSong(song: SongItem) {
+		const mine = ++ask;
 		previewing = song.video_id;
 		if (!pausedMain && playback.now && !playback.paused) {
-			pausedMain = true;
-			await api.togglePause().catch(() => {});
+			try {
+				await api.togglePause();
+				pausedMain = true;
+			} catch {
+				// The music we'd pause is still playing: don't play over it.
+				if (mine === ask) previewing = null;
+				return;
+			}
 		}
-		api
-			.previewPlay(song.video_id, !!song.is_upload, lengthOf(song.duration), previewAt(song.duration))
-			.catch((e) => {
-				console.warn('recap soundtrack', e);
-				if (previewing === song.video_id) previewing = null;
-			});
+		if (mine !== ask) return;
+		try {
+			await api.previewPlay(
+				song.video_id,
+				!!song.is_upload,
+				lengthOf(song.duration),
+				previewAt(song.duration)
+			);
+		} catch (e) {
+			console.warn('recap soundtrack', e);
+			// Nothing plays in its place, so give the paused music back.
+			if (mine === ask) stopSound();
+		}
 	}
 	function stopSound() {
+		ask++;
 		previewing = null;
 		api.previewStop().catch(() => {});
 		if (pausedMain) {
@@ -391,10 +419,16 @@
 			api.togglePause().catch(() => {});
 		}
 	}
+	$effect(() => {
+		if (!canPlay && sound) {
+			sound = false;
+			stopSound();
+		}
+	});
 	// A beat after the slide lands, so flicking through doesn't start a song per slide.
 	$effect(() => {
 		const song = soundtrack;
-		if (!sound || !song || song.video_id === previewing) return;
+		if (!sound || !canPlay || !song || song.video_id === previewing) return;
 		const timer = setTimeout(() => startSong(song), 350);
 		return () => clearTimeout(timer);
 	});
@@ -403,6 +437,7 @@
 	$effect(() => {
 		const paused = playback.paused;
 		if (wasPaused && !paused && previewing) {
+			ask++;
 			pausedMain = false;
 			sound = false;
 			previewing = null;
@@ -414,6 +449,8 @@
 		sound = !sound;
 		if (!sound) stopSound();
 	}
+	let alive = true;
+	onDestroy(() => (alive = false));
 	// Starts at the app's own level; moving it changes only the soundtrack's.
 	let volume = $state(Math.round(playback.volume));
 	function setVolume(v: number) {
@@ -444,6 +481,7 @@
 			badge: t(`recap.types.${kind}.name`)
 		})
 			.then((png) => {
+				if (!alive) return;
 				card = { png, url: URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' })) };
 			})
 			.catch((e) => {
@@ -1089,7 +1127,7 @@
 								type="button"
 								class="rise mt-6 inline-flex cursor-pointer items-center gap-1.5 font-bold underline-offset-4 hover:underline"
 								style="--d:7"
-								onclick={() => go(0)}
+								onclick={() => ((picked = null), go(0))}
 							>
 								<HugeiconsIcon icon={RepeatIcon} class="size-4" />{t('recap.again')}
 							</button>
@@ -1099,66 +1137,6 @@
 			</section>
 		{/key}
 
-		<!-- === Chrome over the slides, in the current slide's ink. === -->
-		<header class="absolute inset-x-0 top-0 z-20 flex h-14 items-center gap-4 px-5" style="color:{pal.ink}">
-			<div class="flex shrink-0 items-center gap-2 text-sm font-extrabold">
-				<LogoMark class="size-5" />{t('recap.title', { year })}
-			</div>
-			<nav class="flex min-w-0 flex-1 gap-1.5">
-				{#each slides as s, i (s)}
-					<button
-						type="button"
-						class="group flex-1 cursor-pointer py-2"
-						aria-label={t('recap.go_to', { n: i + 1 })}
-						aria-current={i === index ? 'step' : undefined}
-						onclick={() => go(i)}
-					>
-						<span
-							class="block h-1.5 rounded-full transition-colors {i <= index
-								? 'bg-current'
-								: 'bg-current/25 group-hover:bg-current/45'}"
-						></span>
-					</button>
-				{/each}
-			</nav>
-			{#if canPlay}
-				<!-- The soundtrack's own level, shown while the pointer is over the speaker or the
-				     slider has focus. Always mounted and its width kept (docs/UI-PERFORMANCE.md:
-				     nothing is inserted under the pointer), so the speaker never moves. -->
-				<div class="group/vol flex shrink-0 items-center gap-1">
-					<input
-						type="range"
-						class="range w-24 opacity-0 transition-opacity group-hover/vol:shown group-focus-within/vol:shown"
-						style="--pct:{volume}%;--primary:{pal.ink};--muted:color-mix(in oklab, {pal.ink} 25%, transparent)"
-						min="0"
-						max="100"
-						value={volume}
-						oninput={(e) => setVolume(Number(e.currentTarget.value))}
-						aria-label={t('recap.volume')}
-					/>
-				<button
-					type="button"
-					onclick={toggleSound}
-					class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full transition-colors hover:bg-current/15"
-					title={sound ? t('recap.sound_off') : t('recap.sound_on')}
-					aria-label={sound ? t('recap.sound_off') : t('recap.sound_on')}
-					aria-pressed={sound}
-				>
-					<!-- altIcon/showAlt, not a ternary: `icon` is read once at mount. -->
-					<HugeiconsIcon icon={VolumeHighIcon} altIcon={VolumeMute02Icon} showAlt={!sound} class="size-5" />
-				</button>
-				</div>
-			{/if}
-			<button
-				type="button"
-				onclick={close}
-				class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full transition-colors hover:bg-current/15"
-				title="{t('recap.close')} (Esc)"
-				aria-label={t('recap.close')}
-			>
-				<HugeiconsIcon icon={Cancel01Icon} class="size-5" />
-			</button>
-		</header>
 		{#each [-1, 1] as dir (dir)}
 			<button
 				type="button"
@@ -1174,6 +1152,66 @@
 			</button>
 		{/each}
 	{/if}
+	<!-- === Chrome, in the current slide's ink: here in every state, so the way out is too. === -->
+	<header class="absolute inset-x-0 top-0 z-20 flex h-14 items-center gap-4 px-5" style="color:{error && !stats ? 'var(--foreground)' : pal.ink}">
+		<div class="flex shrink-0 items-center gap-2 text-sm font-extrabold">
+			<LogoMark class="size-5" />{t('recap.title', { year })}
+		</div>
+		<nav class="flex min-w-0 flex-1 gap-1.5">
+			{#each slides as s, i (s)}
+				<button
+					type="button"
+					class="group flex-1 cursor-pointer py-2"
+					aria-label={t('recap.go_to', { n: i + 1 })}
+					aria-current={i === index ? 'step' : undefined}
+					onclick={() => go(i)}
+				>
+					<span
+						class="block h-1.5 rounded-full transition-colors {i <= index
+							? 'bg-current'
+							: 'bg-current/25 group-hover:bg-current/45'}"
+					></span>
+				</button>
+			{/each}
+		</nav>
+		{#if canPlay}
+			<!-- The soundtrack's own level, shown while the pointer is over the speaker or the
+			     slider has focus. Always mounted and its width kept (docs/UI-PERFORMANCE.md:
+			     nothing is inserted under the pointer), so the speaker never moves. -->
+			<div class="group/vol flex shrink-0 items-center gap-1">
+				<input
+					type="range"
+					class="range w-24 opacity-0 transition-opacity group-hover/vol:shown group-focus-within/vol:shown"
+					style="--pct:{volume}%;--primary:{pal.ink};--muted:color-mix(in oklab, {pal.ink} 25%, transparent)"
+					min="0"
+					max="100"
+					value={volume}
+					oninput={(e) => setVolume(Number(e.currentTarget.value))}
+					aria-label={t('recap.volume')}
+				/>
+			<button
+				type="button"
+				onclick={toggleSound}
+				class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full transition-colors hover:bg-current/15"
+				title={sound ? t('recap.sound_off') : t('recap.sound_on')}
+				aria-label={sound ? t('recap.sound_off') : t('recap.sound_on')}
+				aria-pressed={sound}
+			>
+				<!-- altIcon/showAlt, not a ternary: `icon` is read once at mount. -->
+				<HugeiconsIcon icon={VolumeHighIcon} altIcon={VolumeMute02Icon} showAlt={!sound} class="size-5" />
+			</button>
+			</div>
+		{/if}
+		<button
+			type="button"
+			onclick={close}
+			class="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full transition-colors hover:bg-current/15"
+			title="{t('recap.close')} (Esc)"
+			aria-label={t('recap.close')}
+		>
+			<HugeiconsIcon icon={Cancel01Icon} class="size-5" />
+		</button>
+	</header>
 </div>
 
 <style>

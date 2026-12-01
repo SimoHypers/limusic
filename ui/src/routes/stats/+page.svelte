@@ -117,7 +117,9 @@
 
 	// December and January: the year's Recap, once there's a play in it. Its covers are this range's
 	// top songs, which is decoration enough without a second query.
-	const recap = recapYear();
+	// Read again with every refresh (each new song), so a page left open across 1 December or
+	// 1 February gains or loses the banner without a reload.
+	const recap = $derived(stats ? recapYear() : null);
 	const showRecap = $derived(
 		recap !== null && stats?.firstAt != null && stats.firstAt < yearWindow(recap)[1]
 	);

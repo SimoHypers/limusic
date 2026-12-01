@@ -46,6 +46,10 @@ pub async fn preview_play(
     let url = crate::state::mpv_stream_url(&data);
     let gain = state.track_gain(data.loudness_db);
     let mut slot = preview.player.lock().unwrap();
+    // Again under the lock: a stop (or a newer ask) that landed during the resolve wins.
+    if preview.latest.load(Ordering::SeqCst) != ask {
+        return Ok(());
+    }
     if slot.is_none() {
         let mut p = Player::new(&state.cache_dir.to_string_lossy()).map_err(|e| e.to_string())?;
         // Nobody listens to its events: its event thread ends at the first one it can't hand over.

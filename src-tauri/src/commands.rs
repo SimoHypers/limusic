@@ -1503,7 +1503,7 @@ pub fn listening_stats(
     until: Option<i64>,
     top: Option<usize>,
 ) -> crate::stats::Stats {
-    let now = until.map_or(now_secs(), |u| u.min(now_secs()));
+    let now = until.map_or(now_secs(), |u| u.clamp(0, now_secs()));
     let since = since.clamp(0, now);
     let raw = state.db.listening(since, now);
     let all_time = !matches!(raw.first_at, Some(first) if since > first);

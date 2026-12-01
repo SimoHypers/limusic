@@ -479,7 +479,7 @@
 		"volume": "Soundtrack volume",
 		"intro_kicker": "Limusic Recap",
 		"intro_title": "Your year, played back.",
-		"intro_partial": "Counted from {date}, the day Limusic started keeping your plays.",
+		"intro_partial": "Counted from your first play Limusic kept, on {date}.",
 		"intro_sticker": "{count} songs",
 		"start": "Let's go",
 		"first_kicker": "Day one",
