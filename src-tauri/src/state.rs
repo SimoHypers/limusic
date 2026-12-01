@@ -181,6 +181,10 @@ pub struct AppState {
     auth: tokio::sync::Mutex<()>,
     /// Serializes concurrent source reloads and lookahead priming.
     reload_mutex: tokio::sync::Mutex<()>,
+    /// One turn per video id being resolved ([`resolve_turn`]). Several things prime the next
+    /// track at the same moment (a track start, the autoplay extension, a playlist fill, the
+    /// shuffle top-up), and each used to send its own `/player` for it, two or three per skip.
+    resolving: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The generation of the `start_current` still resolving or loading its track, 0 when none
     /// ([`LoadInFlight`]). While it equals `generation`, the queue points at a track mpv has not
     /// loaded yet and mpv's file is the one the queue left: its end, its failure and anything
@@ -732,6 +736,7 @@ impl AppState {
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
             reload_mutex: tokio::sync::Mutex::default(),
+            resolving: Default::default(),
             loading: AtomicU64::new(0),
             history_pinged: AtomicBool::new(false),
             listen: std::sync::Mutex::default(),
@@ -1465,6 +1470,10 @@ impl AppState {
                 ResolveError::LocalMissing(path.to_owned())
             });
         }
+        // Callers asking for the same id at once take turns, and every turn after the first finds
+        // the first one's URL in the cache just below instead of asking YouTube again.
+        let turn = resolve_turn(&self.resolving, video_id);
+        let _turn = turn.lock().await;
         // Latency cache first (context/11) — honor expiry, never a source of truth.
         //
         // The URL has to outlive the *track*, not just the load. googlevideo keeps serving a
@@ -7529,6 +7538,17 @@ fn persist_fingerprint(q: &QueueState) -> u64 {
     hasher.finish()
 }
 
+/// The lock `video_id`'s resolves take turns on. Entries nobody holds any more are dropped here,
+/// so the map only ever holds the ids being resolved right now.
+fn resolve_turn(
+    busy: &std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    video_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut busy = busy.lock().unwrap();
+    busy.retain(|_, turn| Arc::strong_count(turn) > 1);
+    busy.entry(video_id.to_owned()).or_default().clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -9098,5 +9118,23 @@ mod tests {
         let mut q = QueueState::default();
         q.keep_context(0.0);
         assert!(q.prev_context.is_none());
+    }
+
+    /// Two resolves of one id share a turn, so the second waits for the first and then reads its
+    /// cached URL. A different id never waits, and a finished id leaves the map.
+    #[test]
+    fn resolves_of_one_id_take_turns() {
+        let busy = Default::default();
+        let a = super::resolve_turn(&busy, "a");
+        let again = super::resolve_turn(&busy, "a");
+        assert!(std::sync::Arc::ptr_eq(&a, &again));
+        {
+            let _held = a.try_lock().unwrap();
+            assert!(again.try_lock().is_err(), "the second resolve of `a` must wait its turn");
+            assert!(super::resolve_turn(&busy, "b").try_lock().is_ok());
+        }
+        drop((a, again));
+        let _c = super::resolve_turn(&busy, "c");
+        assert_eq!(busy.lock().unwrap().len(), 1, "finished ids are pruned");
     }
 }
