@@ -1130,7 +1130,13 @@ pub fn run() {
 
             // Phase 2 extraction stack: cipher + PoToken hidden webviews behind the orchestrator.
             let config = Arc::new(PlayerConfigStore::new(&data_dir));
-            let js = Arc::new(webview::WebviewJs(handle.clone()));
+            // The hidden webview until V8 is proven in the field; `LIMUSIC_CIPHER=v8` tries it.
+            let js: Arc<dyn cipher::JsEngine> = if std::env::var("LIMUSIC_CIPHER").as_deref() == Ok("v8") {
+                tracing::info!("cipher engine: v8");
+                Arc::new(cipher::V8Js)
+            } else {
+                Arc::new(webview::WebviewJs(handle.clone()))
+            };
             let cipher = Arc::new(CipherDeobfuscator::new(js, &data_dir, config));
             let potoken = Arc::new(PoTokenGenerator::new(db.clone()));
             let orchestrator = Arc::new(Orchestrator::new(

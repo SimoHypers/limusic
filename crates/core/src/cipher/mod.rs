@@ -13,8 +13,10 @@
 mod config;
 mod extractor;
 mod fetcher;
+mod v8js;
 
 pub use config::PlayerConfigStore;
+pub use v8js::V8Js;
 
 use std::path::Path;
 use std::sync::Arc;
