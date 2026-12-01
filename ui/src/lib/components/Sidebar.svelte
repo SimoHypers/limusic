@@ -51,6 +51,7 @@
 		resolveLeftDrag
 	} from '$lib/sidebar-resize';
 	import { mergeSaved, orderLibrary } from '$lib/personal';
+	import { appearance } from '$lib/theme.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { imp } from '$lib/import.svelte';
 
@@ -243,16 +244,18 @@
 				<HugeiconsIcon icon={Sun01Icon} strokeWidth={2} class="h-4 w-4 dark:hidden" />
 				<HugeiconsIcon icon={Moon02Icon} strokeWidth={2} class="hidden h-4 w-4 dark:block" />
 			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				class="hover:text-primary"
-				onclick={() => openExternal(DISCORD_URL).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })))}
-				title={t('nav.discord')}
-				aria-label={t('nav.discord')}
-			>
-				<HugeiconsIcon icon={DiscordIcon} strokeWidth={2} class="h-4 w-4" />
-			</Button>
+			{#if appearance.sidebarDiscord}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="hover:text-primary"
+					onclick={() => openExternal(DISCORD_URL).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })))}
+					title={t('nav.discord')}
+					aria-label={t('nav.discord')}
+				>
+					<HugeiconsIcon icon={DiscordIcon} strokeWidth={2} class="h-4 w-4" />
+				</Button>
+			{/if}
 		</div>
 	</div>
 

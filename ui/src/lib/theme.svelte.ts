@@ -131,6 +131,8 @@ export const appearance = $state({
 	/** The "Now playing" pill a list floats over its rows while the playing one is off screen, in
 	 *  the queue and on a playlist (#366). Off for whoever finds it in the way. */
 	nowPlayingPill: true,
+	/** The "Join Discord" icon button in the sidebar header. Off hides it for a cleaner rail. */
+	sidebarDiscord: true,
 	/** The original now-playing view, before the redesign (title and album under the picture, a
 	 *  lit backdrop, a full-height queue/lyrics column) became the default. A new key rather than
 	 *  `stagePlayer` flipped: that one was saved as `false` for everyone, so a new default would
@@ -605,6 +607,7 @@ export function initTheme(): void {
 			'artworkBackground',
 			'blurPlaylistHeader',
 			'nowPlayingPill',
+			'sidebarDiscord',
 			'classicPlayer',
 			'coverLyric',
 			'coverLyricRomanized',

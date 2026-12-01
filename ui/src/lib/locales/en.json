@@ -734,6 +734,8 @@
 			"blur_playlist_header_hint": "Show a playlist's cover blurred behind its header. Smooths out covers that look pixelated stretched to the full width.",
 			"now_playing_pill": "Now playing button",
 			"now_playing_pill_hint": "Show a button to jump back to the playing song when it's scrolled out of view, in a playlist or the queue.",
+			"sidebar_discord": "Join Discord button in sidebar",
+			"sidebar_discord_hint": "Show the Join Discord button at the top of the sidebar. Turn off to hide it.",
 			"topbar_icon": "App icon",
 			"topbar_icon_hint": "Show the app icon on the left side of the top bar.",
 			"topbar_navigation": "Navigation buttons",
