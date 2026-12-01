@@ -11,13 +11,11 @@
 //!
 //! `deno_core::JsRuntime` is `!Send`, so the runtime lives on a thread of its own and is driven
 //! over a channel. That thread is a **process-wide singleton, created once and never replaced**,
-//! and this is not a nicety: V8's default platform write-protects its JIT pages with a memory
-//! protection key, and `PKRU` (which grants access to that key) is per-thread and inherited only
-//! at clone time. So "all threads using v8 [must be] created as descendent threads of the thread
-//! that called `v8::Initialize`" (rusty_v8 `new_default_platform` docs). A second thread spawned
-//! later from a tokio worker is not one of those, and the first thing V8 touches on it faults with
-//! `SIGSEGV / SEGV_PKUERR`, killing the whole app. That was issue #133: play a track (thread 1
-//! initialises V8), leave it idle past the 10 minute teardown, play again, instant crash.
+//! started by [`crate::v8thread`] as a child of the thread that initialised V8. Neither part is a
+//! nicety: a V8 thread that does not descend from the V8-init thread faults on CPUs with memory
+//! protection keys (`SIGSEGV / SEGV_PKUERR`, killing the whole app). That was issue #133: play a
+//! track (thread 1 initialises V8), leave it idle past the 10 minute teardown, play again, instant
+//! crash. The cipher's V8 thread is a sibling of this one, started the same way.
 //!
 //! So the thread stays; the isolate is what comes and goes. Dropping the [`Minter`] tells the
 //! thread to drop its `Botguard`, which frees the isolate, and the next bootstrap builds another
@@ -25,7 +23,6 @@
 //! `Minter` cannot free the runtime that replaced it.
 
 use std::sync::OnceLock;
-use std::thread;
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -97,7 +94,7 @@ fn host() -> &'static mpsc::UnboundedSender<Cmd> {
         let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
         // If the thread cannot start, or tokio cannot be built on it, `rx` is dropped here and
         // every send below fails as `Error::Fatal` — which is the permanent-degradation latch.
-        let _ = thread::Builder::new().name("botguard".into()).spawn(move || {
+        crate::v8thread::spawn("botguard", move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
                 return;
             };

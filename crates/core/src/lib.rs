@@ -31,5 +31,6 @@ pub mod romanize;
 pub mod rt;
 pub mod state;
 pub mod stats;
+pub mod v8thread;
 pub mod videoproxy;
 pub mod watchtime;

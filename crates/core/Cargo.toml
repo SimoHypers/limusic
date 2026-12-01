@@ -21,6 +21,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # mints is rejected by googlevideo; a minimal-DOM runtime is the only one that produces an accepted
 # one. Measured in `progress/active/webremix-stream-403.md`. This pulls in V8.
 rustypipe-botguard = "0.1.2"
+# The cipher's V8 engine (cipher/v8js.rs) and the V8 root thread (v8thread.rs). The deno_core
+# botguard already builds, same version and features, so this adds no second V8.
+deno_core = { version = "0.331.0", default-features = false }
 base64 = "0.22"
 gethostname = "1.1"
 regex = "1"
