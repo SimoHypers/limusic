@@ -2061,5 +2061,9 @@
 		"stat_overturned_hint": "Aprobadas que fueron retiradas después",
 		"stat_last": "Ultima revisión",
 		"stat_never": "Nunca"
+	},
+	"recovery": {
+		"crashed": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose.",
+		"unresponsive": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose."
 	}
 }
