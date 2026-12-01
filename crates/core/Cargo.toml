@@ -60,6 +60,8 @@ lindera = { version = "=0.30.0", default-features = false, features = ["ipadic"]
 wana_kana = { version = "5", default-features = false }
 pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
 any_ascii = "0.3"
+# Title matching for a taken-down album's re-release (pages.rs::norm), and the Spotify import.
+unicode-normalization = "0.1"
 
 # Opening the Last.fm sign-in page with ShellExecute (lastfm.rs::open_browser), and holding off
 # sleep while playing (inhibit_windows.rs, #788).

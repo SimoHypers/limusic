@@ -27,6 +27,7 @@ pub mod local;
 pub mod lyrics;
 pub mod media;
 pub mod orchestrator;
+pub mod pages;
 pub mod potoken;
 pub mod romanize;
 pub mod rt;

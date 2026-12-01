@@ -48,12 +48,11 @@ tauri-plugin-window-state = "2.4.1"
 tauri-plugin-clipboard-manager = "2.3.2"
 # Track-change notifications (notify.rs): D-Bus on Linux, WinRT toasts, NSUserNotification.
 notify-rust = "4"
-# Spotify import (#375, spotify.rs + import.rs). All four were in the lockfile already: zip under
-# the Windows updater, csv and unicode-normalization under lindera, strsim under clap.
+# Spotify import (#375, spotify.rs + import.rs). All three were in the lockfile already: zip under
+# the Windows updater, csv under lindera, strsim under clap.
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 csv = "1"
 strsim = "0.11"
-unicode-normalization = "0.1"
 
 [dev-dependencies]
 # Mock runtime for the IPC guard test (lib.rs `only_ui`).

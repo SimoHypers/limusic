@@ -28,7 +28,6 @@ use std::time::{Duration, Instant};
 
 use innertube::{BrowseItem, SongItem};
 use serde::{Deserialize, Serialize};
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
 use crate::db::{now_secs, ImportMatch};
 use crate::spotify::{self, LinkKind, ListKind, SavedAlbum, SourceList, SourceTrack};
@@ -69,21 +68,7 @@ const VERSIONS: &[&str] = &[
     "taylors",
 ];
 
-/// Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that
-/// isn't a letter or digit as a space. Letters of every script survive.
-pub(crate) fn norm(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.nfkd() {
-        match c {
-            _ if is_combining_mark(c) => {}
-            '\'' | '\u{2019}' | '`' => {}
-            '&' => out.push_str(" and "),
-            _ if c.is_alphanumeric() => out.extend(c.to_lowercase()),
-            _ => out.push(' '),
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub(crate) use limusic_core::pages::norm;
 
 /// The title without its dressing, and the dressing: bracketed parts, a Spotify-style
 /// " - 2011 Remaster" tail and a bare "feat. X" tail. Both as written, not normalized.
