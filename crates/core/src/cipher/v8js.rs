@@ -286,3 +286,72 @@ mod tests {
         assert_eq!(awaited, serde_json::json!({ "a": [1, "b"] }));
     }
 }
+
+/// Live: one anonymous WEB_REMIX resolve with V8 doing the deciphering and every other client
+/// off, so nothing else can answer for it, then the URL read the way the app reads it. Hits live
+/// YouTube (visitorData, BotGuard, player.js, one `/player`, two range reads), so `#[ignore]`d.
+///
+///   cargo test -p limusic-core v8_cipher_stream_plays -- --ignored --nocapture
+#[cfg(test)]
+mod live {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use innertube::{AudioQuality, Clients, InnerTube, Session, STREAM_FALLBACK_ORDER};
+
+    use super::V8Js;
+    use crate::cipher::{CipherDeobfuscator, PlayerConfigStore};
+    use crate::orchestrator::Orchestrator;
+    use crate::potoken::PoTokenGenerator;
+
+    #[tokio::test]
+    #[ignore = "hits live YouTube"]
+    async fn v8_cipher_stream_plays() {
+        let video_id = std::env::var("LIMUSIC_VIDEO_ID").unwrap_or_else(|_| "PtHEr7siapo".into());
+        let dir = std::env::temp_dir().join(format!("limusic-v8-cipher-{}", std::process::id()));
+        let vd = InnerTube::new(Session::default(), None).unwrap().fetch_visitor_data().await;
+        let session =
+            Session { visitor_data: Some(vd.expect("visitorData")), ..Session::default() };
+        let it = InnerTube::new(session, None).unwrap();
+
+        let config = Arc::new(PlayerConfigStore::new(&dir));
+        config.refresh_rate_limited().await; // the registries, so today's player has a config
+        let cipher = Arc::new(CipherDeobfuscator::new(Arc::new(V8Js), &dir, config));
+        let db = Arc::new(crate::db::Db::open(std::path::Path::new(":memory:")).unwrap());
+        let orch =
+            Orchestrator::new(it, Clients::bundled(), cipher, Arc::new(PoTokenGenerator::new(db)));
+        let off: HashSet<String> = STREAM_FALLBACK_ORDER.iter().map(|s| s.to_string()).collect();
+        let data = orch.resolve(&video_id, false, AudioQuality::High, &off).await.expect("resolve");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            data.stream_client, "WEB_REMIX",
+            "answered by the net, not the deciphered client"
+        );
+
+        // The opening and the tail, as the orchestrator validates a direct client's URL: a wrong
+        // signature or `n` answers 403, or serves the opening only.
+        let clen = data.stream_url.split(['?', '&']).find_map(|kv| kv.strip_prefix("clen="));
+        let clen: u64 = clen.and_then(|n| n.parse().ok()).expect("clen");
+        let http = reqwest::Client::new();
+        for range in ["bytes=0-1023".to_owned(), format!("bytes={}-{}", clen - 256, clen - 1)] {
+            let mut req = http.get(&data.stream_url).header("Range", &range);
+            for (k, v) in &data.headers {
+                req = req.header(k, v);
+            }
+            let status = req.send().await.expect("range read").status();
+            println!("{range}: {status}");
+            assert_eq!(status, reqwest::StatusCode::PARTIAL_CONTENT, "{range}");
+        }
+
+        // And four seconds of it decoded by mpv, when the mpv binary is around.
+        let mut mpv = std::process::Command::new("mpv");
+        mpv.args(["--no-config", "--no-video", "--ao=null", "--length=4", "--really-quiet"]);
+        if let Some(ua) = data.headers.get("User-Agent") {
+            mpv.arg(format!("--user-agent={ua}"));
+        }
+        match mpv.arg(&data.stream_url).status() {
+            Ok(s) => assert!(s.success(), "mpv could not play the deciphered stream: {s}"),
+            Err(e) => println!("mpv not run: {e}"),
+        }
+    }
+}
