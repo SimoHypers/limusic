@@ -230,22 +230,25 @@
 			class="art-wash pointer-events-none absolute inset-x-0 top-0 -z-10 h-[28rem] overflow-hidden"
 			aria-hidden="true"
 		>
-			{#if cover && !artFailed}
-				<!-- 96px: blur-2xl throws away every detail bigger than a few pixels anyway. -->
-				<img
-					src={thumb(cover, 96)}
-					alt=""
-					class="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
-					onerror={() => (artFailed = true)}
-				/>
-			{:else}
-				<div
-					class="absolute inset-0 opacity-[0.2]"
-					style="background:radial-gradient(90% 75% at 10% 0%, var(--primary) 0%, transparent 70%)"
-				></div>
-			{/if}
+			<!-- Clipped short of the canvas edge, under the opaque end of the fade (see HomeHero). -->
+			<div class="absolute inset-x-0 top-0 bottom-16 overflow-hidden">
+				{#if cover && !artFailed}
+					<!-- 96px: blur-2xl throws away every detail bigger than a few pixels anyway. -->
+					<img
+						src={thumb(cover, 96)}
+						alt=""
+						class="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
+						onerror={() => (artFailed = true)}
+					/>
+				{:else}
+					<div
+						class="absolute inset-0 opacity-[0.2]"
+						style="background:radial-gradient(90% 75% at 10% 0%, var(--primary) 0%, transparent 70%)"
+					></div>
+				{/if}
+			</div>
 			<div
-				class="absolute inset-0 bg-gradient-to-b from-background/25 via-background/70 to-background"
+				class="absolute inset-0 bg-gradient-to-b from-background/25 via-background/70 to-background to-85%"
 			></div>
 			<div
 				class="absolute inset-0 bg-gradient-to-r from-background/60 via-background/15 to-transparent"

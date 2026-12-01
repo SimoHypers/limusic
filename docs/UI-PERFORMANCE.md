@@ -105,7 +105,10 @@ controls were each about 30% of the queue's dropped frames, and together about 9
 (`thumb(url, 96)`: a 40px blur discards everything finer). The image and the gradient that fades
 it out sit together in one clipped wrapper that carries the `.art-wash` class; promoted separately,
 the two layers land a pixel apart while scrolling and a line of raw wash flickers at the fade's
-edge (`HomeHero.svelte`). `.art-wash` puts that wrapper on its own layer on WebKit only, because
+edge (`HomeHero.svelte`). Inside it, the image is clipped a few rem above the wrapper's bottom,
+where the fade is already opaque: clipped at the same edge as the fade, a zoom like 90% puts that
+edge on a fractional pixel, both half-cover the last row, and a steady line of artwork shows
+through. `.art-wash` puts that wrapper on its own layer on WebKit only, because
 the same promotion made the lyrics panel drop every frame on Chromium (#341, `layout.css`). A
 full-screen blur is baked into a small canvas once per track and upscaled (`artroom.svelte.ts`,
 the backdrop of theater mode and the player view).
