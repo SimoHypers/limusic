@@ -19,6 +19,7 @@ mod spotify;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod tray;
+mod webhealth;
 mod webview;
 mod windowtitle;
 
@@ -151,6 +152,9 @@ fn tune_webview(win: &tauri::WebviewWindow, media: bool) {
         }
         Err(e) => tracing::warn!(label, error = %e, "webkit tuning failed (continuing)"),
     }
+    // Once per webview, like the tuning: a dead or hung web process is logged and the page given
+    // back (#807).
+    webhealth::watch(win);
 }
 
 /// Turns WebKit runtime features off by identifier. Returns whether any was on.
@@ -371,20 +375,30 @@ fn relaunch_on_x11(env: Vec<(std::ffi::OsString, std::ffi::OsString)>) {
 /// effect. wry starts that load inside `build()`, before tauri hands the webview over, so the
 /// process is killed and the same URL loaded again. `reload()` would not do: the first load has
 /// usually not committed yet, and a reload of nothing paints nothing. A later crash is not ours to
-/// answer, hence the reason check.
+/// answer, hence the reason check, and the handler goes after its one load: a later kill is
+/// `webhealth`'s (#807), which reloads by itself, and two loads would race.
 #[cfg(target_os = "linux")]
 fn restart_web_process(view: &webkit2gtk::WebView) {
+    use gtk::glib::{prelude::ObjectExt, SignalHandlerId};
+    use std::{cell::RefCell, rc::Rc};
     use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 
     let Some(uri) = view.uri() else {
         tracing::warn!("webkit: no GL in GTK and no URI to rebuild the page with (#728)");
         return;
     };
-    view.connect_web_process_terminated(move |view, reason| {
+    let handler: Rc<RefCell<Option<SignalHandlerId>>> = Rc::default();
+    let own = handler.clone();
+    let id = view.connect_web_process_terminated(move |view, reason| {
         if reason == WebProcessTerminationReason::TerminatedByApi {
             view.load_uri(&uri);
+            let id = own.borrow_mut().take();
+            if let Some(id) = id {
+                view.disconnect(id);
+            }
         }
     });
+    *handler.borrow_mut() = Some(id);
     view.terminate_web_process();
     tracing::info!("webkit: no GL in GTK, opaque background, page rebuilt (#728)");
 }
@@ -668,6 +682,15 @@ const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 /// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
 pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// When `run` started, for the uptime in `webhealth`'s lines and for whether a diagnostics report
+/// should carry the previous run's log too (#807).
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// How long this process has run. `None` before `run` (in tests).
+pub(crate) fn uptime() -> Option<Duration> {
+    STARTED.get().map(|t| t.elapsed())
+}
+
 /// Stay in the tray instead of showing the window: launched at login with "Start minimized to
 /// tray" on, and a tray icon to come back from. Asked by the startup safety net and by
 /// `show_main` once the SPA has mounted.
@@ -677,10 +700,31 @@ fn should_start_minimized(db: &Db) -> bool {
         && tray::available()
 }
 
+/// Whether the login entry is gone although nobody turned it off (#789). Running a new setup.exe
+/// over an installed copy first runs the old uninstaller (the setup's default, "Uninstall before
+/// installing"), and that deletes our `Run` value but keeps the app data, so the switch still reads
+/// on. The in-app update passes `/UPDATE`, which skips the uninstaller. A Task Manager disable
+/// keeps the `Run` value and marks the name in `StartupApproved\Run` instead, and that mark
+/// survives the uninstaller, so a disabled entry is never counted as lost. The disabled test is
+/// the one `auto-launch` uses for `is_enabled`: the last eight bytes are not all zero.
+#[cfg(windows)]
+fn autostart_entry_lost(name: &str) -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let value = |key: &str| hkcu.open_subkey(key).and_then(|k| k.get_raw_value(name)).ok();
+    if value(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run").is_some() {
+        return false;
+    }
+    let disabled = value(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        .is_some_and(|v| v.bytes.len() >= 8 && v.bytes.iter().rev().take(8).any(|b| *b != 0));
+    !disabled
+}
+
 /// Tauri entry point. Applies the platform boot fixes (open-fd limit, NVIDIA/WebKit env), restores
 /// the persisted session, wires every command and plugin, and runs the event loop. context/01
 /// §startup.
 pub fn run() {
+    let _ = STARTED.set(std::time::Instant::now());
     // Must happen before any webview exists: the limit is inherited by the web processes WebKit
     // forks, and cannot be raised for them afterwards.
     #[cfg(target_os = "linux")]
@@ -942,6 +986,10 @@ pub fn run() {
             if let Some(d) = gtk::gdk::Display::default() {
                 tracing::info!(display = %gtk::glib::prelude::ObjectExt::type_(&d).name(), "gdk");
             }
+            #[cfg(target_os = "linux")]
+            webhealth::log_fd_limit();
+            // Every platform, so `take_web_recovery` always has its state; only Linux fills it.
+            app.manage(webhealth::RecoverySlot::default());
             let cache_dir = data_dir.join("audio-cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -992,6 +1040,19 @@ pub fn run() {
             if let Some(config) = app.config().app.windows.first() {
                 let w =
                     webview::proxied(tauri::WebviewWindowBuilder::from_config(&handle, config)?)
+                        // A full reload (devtools, a Vite full reload) runs none of the old
+                        // page's Svelte cleanup, so a lyrics page's crossfade hold (#694) would
+                        // never be released. Started fires once a new document commits (WebKitGTK
+                        // `Committed`, WebView2 `ContentLoading`, WKWebView
+                        // `didCommitNavigation`), never on pushState, so SPA navigation doesn't
+                        // trip it. On the first load AppState doesn't exist yet.
+                        .on_page_load(|w, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                                if let Some(state) = w.try_state::<Arc<AppState>>() {
+                                    state.drop_crossfade_hold();
+                                }
+                            }
+                        })
                         .build()?;
                 keep_on_screen(&w);
             }
@@ -1118,7 +1179,14 @@ pub fn run() {
             // Empty means the built-in default, which `LtSession` resolves when it connects. The
             // URL does not live here so that nothing ever has to hand it to the UI.
             let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
-            let (lt, lt_sync_rx) = listentogether::LtSession::new(front.clone(), lt_url);
+            let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
+            let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
+            let (lt, lt_sync_rx) = listentogether::LtSession::new(
+                front.clone(),
+                lt_url,
+                lt_auto_admit,
+                lt_allow_guests,
+            );
             // Device link: opens a socket only once the user has linked a device.
             let (link, link_rx) = devicelink::LinkSession::new(front.clone(), db.clone());
 
@@ -1165,11 +1233,20 @@ pub fn run() {
             // window, "Could not connect to localhost". An AppImage moved after enabling leaves it
             // pointing at nothing. So an installed build repoints an existing entry at itself.
             // Only an existing one: `is_enabled` is false after a Task Manager disable on Windows,
-            // and that choice is the user's.
+            // and that choice is the user's. The one exception is an entry the installer deleted
+            // while the switch stayed on (`autostart_entry_lost`).
             if !tauri::is_dev() {
                 use tauri_plugin_autostart::ManagerExt;
                 let al = app.autolaunch();
-                if al.is_enabled().unwrap_or(false) {
+                #[cfg(windows)]
+                let lost = app_state.db.get_setting("autostart").as_deref() == Some("true")
+                    && autostart_entry_lost(&app.package_info().name);
+                #[cfg(not(windows))]
+                let lost = false;
+                if lost {
+                    tracing::info!("autostart is on but its login entry was gone, registering it again");
+                }
+                if lost || al.is_enabled().unwrap_or(false) {
                     if let Err(e) = al.enable() {
                         tracing::warn!(error = %e, "could not repoint the autostart entry");
                     }
@@ -1397,6 +1474,7 @@ pub fn run() {
                     nativevideo::install(&w, video_state);
                 }
                 spawn_heap_trimmer();
+                webhealth::spawn(app.handle().clone());
             }
             #[cfg(windows)]
             {
@@ -1426,12 +1504,14 @@ pub fn run() {
             commands::prev_track,
             commands::back_to_previous,
             commands::toggle_shuffle,
+            commands::set_shuffle,
             commands::set_repeat,
             commands::toggle_pause,
             commands::seek,
             commands::playback_clock,
             commands::set_volume,
             commands::set_playback_params,
+            commands::set_crossfade_hold,
             commands::set_karaoke,
             commands::get_queue,
             commands::get_playback,
@@ -1479,6 +1559,7 @@ pub fn run() {
             commands::karaoke_cache_limit_mb,
             commands::karaoke_set_cache_limit_mb,
             commands::take_launch_args,
+            commands::take_web_recovery,
             commands::get_home,
             commands::network_reachable,
             commands::get_home_more,
@@ -1532,6 +1613,9 @@ pub fn run() {
             commands::move_in_playlist,
             commands::create_playlist,
             commands::edit_playlist_details,
+            commands::set_playlist_collaboration,
+            commands::playlist_invite_link,
+            commands::join_playlist_collaboration,
             commands::set_playlist_cover,
             commands::set_playlist_sort,
             commands::delete_playlist,
@@ -1550,6 +1634,8 @@ pub fn run() {
             commands::import_resolve,
             commands::lt_get_state,
             commands::lt_set_server_url,
+            commands::lt_set_auto_admit,
+            commands::lt_set_allow_guests,
             commands::lt_create_room,
             commands::lt_join_room,
             commands::lt_leave,
@@ -1596,8 +1682,11 @@ pub fn run() {
             commands::limusic_my_rejection,
             commands::limusic_admin_accounts,
             commands::limusic_admin_update,
+            commands::limusic_notes,
+            commands::limusic_notes_seen,
             commands::limusic_revert,
             commands::lyrics_parse,
+            commands::save_synced_lyrics,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,
@@ -1619,6 +1708,14 @@ pub fn run() {
             commands::log_ui,
         ]))
         .on_window_event(|window, event| {
+            // Windows/Linux do not tell the page about minimize/restore.
+            match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                    tray::sync_main_visible(window);
+                }
+                _ => {}
+            }
+
             // Close-to-tray: ✕ hides the main window and playback keeps running; real quit is
             // the tray's Quit item (or the "close_to_tray=false" setting). Label-gated: the
             // hidden cipher/PoToken webviews are windows too and must close normally.

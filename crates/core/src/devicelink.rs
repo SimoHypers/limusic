@@ -764,6 +764,7 @@ impl LinkSession {
                 | ServerMessage::SuggestionReceived { .. }
                 | ServerMessage::SuggestionApproved { .. }
                 | ServerMessage::SuggestionRejected { .. }
+                | ServerMessage::GuestControl { .. }
                 | ServerMessage::Paired { .. } => return false,
             }
         }

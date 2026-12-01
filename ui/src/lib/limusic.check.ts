@@ -17,6 +17,10 @@ function ok(cond: boolean, what: string) {
 
 ok(submitMessage({ kind: 'published', revision: 1 }).sent === true, 'a published lyric is sent');
 ok(submitMessage({ kind: 'pending', revision: 1 }).key === 'lyrics_editor.sent_pending', 'pending says review');
+ok(submitMessage({ kind: 'published', revision: 1 }, true).title === 'lyrics_editor.sent_published_mark_title', 'a mark says marked');
+ok(submitMessage({ kind: 'failed', code: 'unchanged', detail: null }, true).key === 'lyrics_editor.err_unchanged_mark', 'marked already');
+for (const code of ['unauthorized', 'banned', 'invalid', 'stale', 'rate_limited', 'unavailable'])
+	ok(submitMessage({ kind: 'failed', code, detail: null }, true).key.endsWith('_mark'), `a failed mark (${code}) never mentions a draft`);
 const f = (code: string, detail: string | null = null) => submitMessage({ kind: 'failed', code, detail });
 for (const code of ['unauthorized', 'banned', 'invalid', 'stale', 'unchanged', 'rate_limited', 'unavailable', 'whatever']) {
 	const m = f(code);

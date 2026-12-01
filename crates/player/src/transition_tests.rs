@@ -361,6 +361,111 @@ fn automatic_crossfade_runs_both_effected_decks_in_real_time() {
     }
 }
 
+/// Null output in real time, paused, on both decks (the idle one is built here).
+fn two_null_decks(p: &Player) {
+    let idle = p.idle_mpv().unwrap();
+    for m in [p.mpv(), idle.as_ref()] {
+        m.set_property("ao", "null").unwrap();
+        m.set_property("ao-null-untimed", false).unwrap();
+        m.set_property("pause", true).unwrap();
+    }
+    p.set_volume(100).unwrap();
+}
+
+fn ended(events: &mut UnboundedReceiver<PlayerEvent>, count: &mut usize) {
+    while let Ok(event) = events.try_recv() {
+        match event {
+            PlayerEvent::TrackEnded => *count += 1,
+            PlayerEvent::Error(error)
+            | PlayerEvent::TrackFailed(error)
+            | PlayerEvent::LookaheadFailed(error) => panic!("playback: {error}"),
+            PlayerEvent::AudioDeviceLost => panic!("audio output lost"),
+            _ => {}
+        }
+    }
+}
+
+/// Crossfade turned off mid-song with the next track already preloaded on the other deck (the
+/// lyric editor opening, #694). `set_crossfade(None)` drops that preload, and the app re-primes:
+/// `clear_playlist` then `enqueue`, which must now append to the deck playing. The song then ends
+/// with no fade and mpv goes straight into the next one on the same deck, never idle.
+#[test]
+fn crossfade_turned_off_mid_song_reprimes_as_a_gapless_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.wav");
+    let second = dir.path().join("second.wav");
+    wav(&first, 2.5, |t| tone(440.0, t));
+    wav(&second, 2.5, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.5));
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    wait_for("incoming preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+
+    assert!(p.set_crossfade(None), "turning crossfade off is a flip");
+    assert!(!p.decks.preloaded.load(Ordering::Acquire), "the preload is dropped");
+    p.clear_playlist().unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2, "appended");
+
+    p.play().unwrap();
+    let (mut count, mut started) = (0, false);
+    wait_for("gapless advance into the second track", 6.0, || {
+        assert!(!p.decks.fading.load(Ordering::Acquire), "faded with crossfade off");
+        assert_eq!(p.decks.active.load(Ordering::Acquire), 0, "switched decks");
+        started |= p.mpv().get_property::<f64>("time-pos").is_ok();
+        assert!(!started || !p.is_idle(), "went idle instead of playing the appended track");
+        ended(&mut events, &mut count);
+        let on_second =
+            p.mpv().get_property::<String>("path").is_ok_and(|path| path.ends_with("second.wav"));
+        if count == 0 || !on_second {
+            return false;
+        }
+        p.mpv().get_property::<f64>("time-pos").is_ok_and(|t| t > 0.1)
+    });
+    assert_eq!(count, 1, "one queue advance");
+    assert!(!p.is_idle(), "went idle instead of playing the appended track");
+    assert!(!p.decks.preloaded.load(Ordering::Acquire));
+    p.stop().unwrap();
+}
+
+/// The reverse (leaving the editor mid-song): the next track was appended to mpv's playlist, and
+/// after the flip the re-prime puts it on the other deck, so the song fades into it.
+#[test]
+fn crossfade_turned_on_mid_song_reprimes_as_a_preload() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.wav");
+    let second = dir.path().join("second.wav");
+    wav(&first, 4.0, |t| tone(440.0, t));
+    wav(&second, 4.0, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2, "appended");
+
+    assert!(p.set_crossfade(Some(1.5)), "turning crossfade on is a flip");
+    p.clear_playlist().unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 1, "append dropped");
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    wait_for("incoming preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 1, "not appended");
+
+    p.play().unwrap();
+    wait_for("crossfade start", 6.0, || p.decks.fading.load(Ordering::Acquire));
+    assert_eq!(p.decks.active.load(Ordering::Acquire), 1, "the preloaded deck took over");
+    let mut count = 0;
+    wait_for("fade start advance", 2.0, || {
+        ended(&mut events, &mut count);
+        count > 0
+    });
+    assert_eq!(count, 1, "one queue advance");
+    p.stop().unwrap();
+}
+
 /// The lyric editor stamps a tap with `clock()`, so a read has to be the position at that instant
 /// at any tempo: read at uneven intervals, it must stay on one straight line against the wall
 /// clock. 20 ms is the editor's whole budget; a fresh read strays well under one.

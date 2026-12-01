@@ -26,6 +26,8 @@ export interface SongItem {
 	album?: string;
 	/** The album's browseId (`MPRE…`), when linked — makes the album navigable. */
 	album_id?: string;
+	/** Release year ("2025"), off the queue byline or the album page header (#664). */
+	year?: string;
 	duration?: string;
 	/** Play count as YouTube abbreviates it ("53M"). Album, artist and search rows. */
 	play_count?: string;
@@ -56,6 +58,8 @@ export interface SongItem {
 	queued_from?: string;
 	/** Appended by autoplay radio continuation — drives the queue's "Autoplay" divider + badge. */
 	autoplay?: boolean;
+	/** Lined up by dynamic shuffle between the playlist's tracks. Drives the row's sparkle. */
+	suggested?: boolean;
 	/** YouTube flags the track explicit. Browse/search rows only: `/next` carries no badge, so a
 	 *  radio- or autoplay-appended track arrives without it. */
 	explicit?: boolean;
@@ -97,6 +101,8 @@ export interface QueueState {
 	items: SongItem[];
 	currentIndex: number;
 	shuffle?: boolean;
+	/** Dynamic shuffle: shuffle with suggestions lined up between the playlist's tracks. */
+	dynamic?: boolean;
 	repeat?: RepeatMode;
 	/** What seeded the queue (playlist/album title, "<song> Radio") — the "Next from" header. */
 	sourceName?: string | null;
@@ -234,6 +240,10 @@ export const LOCAL_ARTIST_PREFIX = 'LOCALARTIST:';
 export const LOCAL_PLAYLIST_PREFIX = 'LOCALPLAYLIST:';
 export const isLocalPlaylist = (id: string | undefined | null): boolean =>
 	!!id && id.startsWith(LOCAL_PLAYLIST_PREFIX);
+/** A YouTube mix (`RD…`, browsed as `VLRD…`): generated already, so dynamic shuffle has nothing to
+ *  add to it (mirrors `is_mix` in state.rs). */
+export const isMixId = (id: string | undefined | null): boolean =>
+	!!id && id.replace(/^VL/, '').startsWith('RD');
 /** Anything with no YouTube item behind it: nothing to share, no radio, no account to save it to. */
 export const isLocalId = (id: string | undefined | null): boolean =>
 	!!id &&
@@ -345,6 +355,8 @@ export interface AlbumPage {
 	inLibrary: boolean;
 	/** Card shelves under the tracks: other versions, more from the artist, related releases. */
 	sections?: ArtistCarousel[];
+	/** The album asked for is gone from YouTube and this is its re-release, under this id (#797). */
+	movedTo?: string;
 }
 
 export interface ArtistPage {
@@ -390,7 +402,7 @@ export const playIndex = (index: number, start?: number) =>
 	invoke<void>('play_index', { index, start });
 /** Play the current track's `counterpart` from the same position. Resolves once it plays. */
 export const switchVersion = () => invoke<void>('switch_version');
-/** Remove an upcoming track from the queue (host/local only — guests are add-only). */
+/** Remove an upcoming track from the queue (a guest's goes to the host if the room allows it). */
 export const removeFromQueue = (index: number) => invoke<void>('remove_from_queue', { index });
 /** Drag-to-reorder: move the upcoming queue item at `from` to index `to` (both past the playing
  * track — the history and the playing row don't move). */
@@ -418,6 +430,8 @@ export const prevTrack = () => invoke<void>('prev_track');
  *  this too, but only from the top of a track. */
 export const backToPrevious = () => invoke<void>('back_to_previous');
 export const toggleShuffle = () => invoke<void>('toggle_shuffle');
+/** Set the playing queue's shuffle outright (the page shuffle menu), rather than cycling it. */
+export const setShuffle = (mode: 'off' | 'on' | 'dynamic') => invoke<void>('set_shuffle', { mode });
 export const setRepeat = (mode: RepeatMode) => invoke<void>('set_repeat', { mode });
 export const togglePause = () => invoke<void>('toggle_pause');
 export const seek = (position: number) => invoke<void>('seek', { position });
@@ -512,6 +526,8 @@ export { DEFAULT_REVERB } from './effect-presets';
 /** Session-only tempo, pitch, and independent reverb controls. */
 export const setPlaybackParams = (speed: number, semitones: number, reverb: Reverb) =>
 	invoke<void>('set_playback_params', { speed, semitones, reverb });
+/** The lyrics pages' session-only hold on crossfade (#694); the setting is untouched. */
+export const setCrossfadeHold = (on: boolean) => invoke<void>('set_crossfade_hold', { on });
 export const onPlaybackParams = (cb: (p: { speed: number; semitones: number; reverb: Reverb }) => void) =>
 	listen<{ speed: number; semitones: number; reverb: Reverb }>('playback-params', (e) => cb(e.payload));
 export const getQueue = () => invoke<QueueState>('get_queue');
@@ -941,8 +957,12 @@ export const playPlaylist = (
 	sourceId?: string,
 	sourceName?: string,
 	shuffle?: boolean,
-	continuation?: string
-) => invoke<void>('play_playlist', { items, start, sourceId, sourceName, shuffle, continuation });
+	continuation?: string,
+	/** The page shuffle menu's pick: true for dynamic shuffle, false for plain. Omitted, sticky
+	 *  shuffle decides. */
+	dynamic?: boolean
+) =>
+	invoke<void>('play_playlist', { items, start, sourceId, sourceName, shuffle, continuation, dynamic });
 /**
  * Start a radio: an endless YouTube-generated queue seeded on this item. `id` is the videoId
  * (song) or browseId/playlistId (everything else) — Rust resolves it to a radio playlist, so the
@@ -1024,6 +1044,22 @@ export const moveInPlaylist = (playlistId: string, setVideoId: string, beforeSet
  *  Answers the new id: a `LOCALPLAYLIST:` browseId for a local one, YouTube's playlist id else. */
 export const createPlaylist = (title: string, local = false) =>
 	invoke<string>('create_playlist', { title, local });
+/** Open a playlist you own to collaborators, or close it. Opening answers a fresh invite link.
+ *  `makeUnlisted`: it is private, which takes no collaborators, so it goes unlisted first. */
+export const setPlaylistCollaboration = (playlistId: string, enabled: boolean, makeUnlisted = false) =>
+	invoke<string | null>('set_playlist_collaboration', { playlistId, enabled, makeUnlisted });
+/** Another invite link for a playlist already open to collaborators. Never closes it. */
+export const getPlaylistInviteLink = (playlistId: string) =>
+	invoke<string>('playlist_invite_link', { playlistId });
+/** Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
+ *  refused it the way it refuses a collaborator already in, which only the library can confirm. */
+export const joinPlaylistCollaboration = (playlistId: string, token: string) =>
+	invoke<boolean>('join_playlist_collaboration', { playlistId, token });
+/** What the collaboration commands reject with, codes the UI words: YouTube wouldn't open the
+ *  playlist; it wouldn't and the playlist was left unlisted; the invite link no longer works. */
+export const COLLAB_REFUSED = 'collab_refused';
+export const COLLAB_LEFT_UNLISTED = 'collab_left_unlisted';
+export const INVITE_INVALID = 'invite_invalid';
 /** Add whole songs to a playlist on this machine, in one write. Answers per song whether it went
  *  in: `false` means the playlist already had it. Local files are fine here. */
 export const addToLocalPlaylist = (playlistId: string, items: SongItem[]) =>
@@ -1032,7 +1068,7 @@ export const addToLocalPlaylist = (playlistId: string, items: SongItem[]) =>
  *  YouTube is never told about it, so an untouched one can't be overwritten. */
 export const editPlaylistDetails = (
 	playlistId: string,
-	changes: { name?: string; description?: string; public?: boolean }
+	changes: { name?: string; description?: string; privacy?: 'PUBLIC' | 'UNLISTED' | 'PRIVATE' }
 ) => invoke<void>('edit_playlist_details', { playlistId, ...changes });
 /** Custom playlist artwork. `path` is a file the user picked; `null` drops it. Answers where the
  *  local copy went, and on a removal the thumbnail YouTube rebuilt from the tracks (that one is
@@ -1186,6 +1222,7 @@ export const onQueueChanged = (cb: (q: QueueState) => void): Promise<UnlistenFn>
 export interface QueueIndex {
 	currentIndex: number;
 	shuffle?: boolean;
+	dynamic?: boolean;
 	repeat?: RepeatMode;
 	sourceName?: string | null;
 	sourceId?: string | null;
@@ -1215,6 +1252,15 @@ export const onUiVisible = (cb: (v: boolean) => void): Promise<UnlistenFn> =>
 	listen<boolean>('ui-visible', (e) => cb(e.payload));
 /** `limusic-app <link>` (#348): the arguments a cold launch was given, handed over once... */
 export const takeLaunchArgs = () => invoke<string[]>('take_launch_args');
+/**
+ * A window whose web process crashed or stopped responding was reloaded at Home (#807). Handed
+ * over once: the main window shows it. Always null off Linux.
+ */
+export type WebRecovery = { reason: 'crashed' | 'unresponsive'; window: string };
+export const takeWebRecovery = () => invoke<WebRecovery | null>('take_web_recovery');
+/** A recovery happened while this window lived (the mini player's): take it. */
+export const onWebRecovered = (cb: () => void): Promise<UnlistenFn> =>
+	listen('web-recovered', () => cb());
 /** ...and those of a second launch while this one runs. */
 export const onOpenLink = (cb: (args: string[]) => void): Promise<UnlistenFn> =>
 	listen<string[]>('open-link', (e) => cb(e.payload));
@@ -1284,9 +1330,12 @@ export interface LyricLine {
 	romanized?: string;
 	romanized_words?: LyricWord[];
 	/** Which singer: `v1`, `v2`, ... and `v1000` for everyone together. A second singer's lines
-	 *  sit on the opposite side (`lyricvoices.ts`). */
+	 *  sit on the opposite side (`lyricvoices.ts`), named by `Lyrics.singers`. */
 	agent?: string;
 }
+/** Singers' names by the `agent` their lines carry (`{ v1: 'Lady Gaga' }`). A singer with no name
+ *  has no entry. */
+export type Singers = Record<string, string>;
 export interface Lyrics {
 	/** Attribution for the panel footer ("LRCLIB", "Source: Musixmatch", …). */
 	source: string;
@@ -1305,6 +1354,9 @@ export interface Lyrics {
 	authors?: string[];
 	/** The provider Limusic mirrored the lyric from ("Boidu"). Absent everywhere else. */
 	via?: string;
+	/** Limusic's names for the singers (#768): one goes above the first line of each turn.
+	 *  Absent when it names nobody, and from every other source. */
+	singers?: Singers;
 }
 // A type, not an interface: `invoke` takes a record, and only a type alias is assignable to one.
 export type LyricsTrack = {
@@ -1367,9 +1419,11 @@ export interface LimusicAccount {
 	avatar_url: string | null;
 	score: number;
 	joined_at: number;
-	role: 'user' | 'reviewer' | 'admin' | '';
+	role: 'user' | 'reviewer' | 'lead' | 'admin' | '';
 	trusted: boolean;
 	can_review: boolean;
+	/** Reviewers' notes on this account's lyrics not read yet. */
+	unread_notes: number;
 }
 export interface LimusicAccountState {
 	/** There is a session: an anonymous one counts. */
@@ -1431,6 +1485,10 @@ export interface LimusicSubmission {
 	album?: string;
 	duration?: number;
 	base_revision: number | null;
+	/** `{}` for no names. Absent (a draft from before names) keeps the live lyric's. */
+	singers?: Singers;
+	/** Marks the song as having no lyrics; `lines` is empty then. */
+	instrumental?: boolean;
 }
 export type LimusicSubmitted =
 	| { kind: 'published'; revision: number }
@@ -1479,6 +1537,8 @@ export interface LimusicRevision {
 	created_at: number;
 	/** The submitted lines, ready for `LyricsView`'s `preview`. */
 	lyrics: Lyrics | null;
+	/** It marks the song as having no lyrics (`lyrics` is null then). */
+	instrumental: boolean;
 	/** The author's revisions that went live, and those a reviewer rejected. Absent for mirrored ones. */
 	author_record: { approved: number; rejected: number } | null;
 }
@@ -1502,10 +1562,22 @@ export const limusicReview = (
 	verdict: 'approve' | 'reject',
 	reason?: string,
 	/** With an approval of a pending revision: the reviewer's fix, live in place of what was sent. */
-	lines?: LyricLine[]
-) => invoke<string>('limusic_review', { revision, videoId, verdict, reason: reason ?? null, lines: lines ?? null });
+	lines?: LyricLine[],
+	/** The fix's names, with `lines` only. Absent keeps the author's. */
+	singers?: Singers
+) =>
+	invoke<string>('limusic_review', {
+		revision,
+		videoId,
+		verdict,
+		reason: reason ?? null,
+		lines: lines ?? null,
+		singers: singers ?? null
+	});
 /** A reviewer turned down my latest version of a song, and nothing went live after it. */
 export interface LimusicRejection {
+	/** That version, which `limusicReviewRevision` still returns to its author. */
+	revision: number;
 	reason: string | null;
 	at: number | null;
 }
@@ -1515,7 +1587,7 @@ export const limusicMyRejection = (videoId: string) =>
 export interface LimusicMember {
 	handle: string;
 	avatar_url: string | null;
-	role: 'user' | 'reviewer' | 'admin';
+	role: 'user' | 'reviewer' | 'lead' | 'admin';
 	banned: boolean;
 	score: number;
 	approved: number;
@@ -1523,7 +1595,35 @@ export interface LimusicMember {
 	joined_at: number;
 	/** This is the admin looking: no controls on it. */
 	you: boolean;
+	/** How this account reviews. Null from an older service. */
+	reviews: LimusicReviewStats | null;
 }
+export interface LimusicReviewStats {
+	total: number;
+	approved: number;
+	fixed: number;
+	rejected: number;
+	taken_down: number;
+	/** Its approvals that were taken down since. */
+	overturned: number;
+	last_30_days: number;
+	last_at: number | null;
+}
+/** What a reviewer decided about my lyrics, never who. */
+export interface LimusicNote {
+	id: number;
+	revision: number;
+	video_id: string;
+	title: string;
+	artist: string;
+	verdict: 'approve' | 'reject' | 'takedown';
+	fixed: boolean;
+	reason: string | null;
+	at: number;
+	unread: boolean;
+}
+export const limusicNotes = () => invoke<LimusicNote[]>('limusic_notes');
+export const limusicNotesSeen = (last: number) => invoke<void>('limusic_notes_seen', { last });
 /** Staff then contributors with points for an empty `q`, else the handles holding it. */
 export const limusicAdminAccounts = (q: string) => invoke<LimusicMember[]>('limusic_admin_accounts', { q });
 export const limusicAdminUpdate = (handle: string, change: { role?: LimusicMember['role']; banned?: boolean }) =>
@@ -1534,6 +1634,10 @@ export const limusicRevert = (videoId: string, toRevision: number | null, reason
 /** A pasted or picked lyric file (TTML, eLRC, LRC) as lines, by the parsers the providers use.
  *  Empty for plain text. Rejects with `too_large` over 1 MB. */
 export const lyricsParse = (text: string) => invoke<LyricLine[]>('lyrics_parse', { text });
+/** Word-synced lines as an Enhanced LRC file, through a save dialog that offers
+ *  "Artist - Title.lrc". `false` when the dialog was cancelled and nothing was written. */
+export const saveSyncedLyrics = (title: string, artists: string, lines: LyricLine[]) =>
+	invoke<boolean>('save_synced_lyrics', { title, artists, lines });
 /** A position read from the player this instant and the wall-clock time (Unix ms) of the read:
  *  what the lyric editor places a tap with (`stampTap`). `null` with nothing loaded. */
 export interface PlaybackClock {
@@ -1676,6 +1780,12 @@ export interface LtState {
 	serverUrl: string;
 	/** What that default is. Only ever rendered inside the "change server" panel. */
 	defaultServerUrl: string;
+	/** Host: join requests are approved without asking. A saved preference. */
+	autoAdmit: boolean;
+	/** Host: guests may play, pause, skip, seek and edit the queue. A saved preference. */
+	allowGuests: boolean;
+	/** The room's host lets guests control it: a guest's controls and queue edits go to the host. */
+	guestControl: boolean;
 	users: LtUser[];
 	currentTrack: LtTrack | null;
 	queue: LtTrack[];
@@ -1685,6 +1795,8 @@ export interface LtState {
 
 export const ltGetState = () => invoke<LtState>('lt_get_state');
 export const ltSetServerUrl = (url: string) => invoke<void>('lt_set_server_url', { url });
+export const ltSetAutoAdmit = (on: boolean) => invoke<void>('lt_set_auto_admit', { on });
+export const ltSetAllowGuests = (on: boolean) => invoke<void>('lt_set_allow_guests', { on });
 export const ltCreateRoom = (username: string) => invoke<void>('lt_create_room', { username });
 export const ltJoinRoom = (code: string, username: string) =>
 	invoke<void>('lt_join_room', { code, username });
@@ -1701,6 +1813,9 @@ export const onLtState = (cb: (s: LtState) => void): Promise<UnlistenFn> =>
 	listen<LtState>('lt-state', (e) => cb(e.payload));
 export const onLtNotice = (cb: (msg: string) => void): Promise<UnlistenFn> =>
 	listen<string>('lt-notice', (e) => cb(e.payload));
+/** Host with auto-admit on: someone came in without a click. Payload is their name. */
+export const onLtJoined = (cb: (username: string) => void): Promise<UnlistenFn> =>
+	listen<string>('lt-joined', (e) => cb(e.payload));
 
 // Device link: the phone as a remote, and Continue here (crates/core/src/devicelink.rs).
 export interface LinkDevice {

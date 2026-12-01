@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::metadata::{
     album_id, artist_runs, artists_from_runs, duration_from_runs, find_all, find_all_shallow,
     find_first_str, first_artist_id, flex_column_text, flex_runs, is_explicit, is_upload_endpoint,
-    is_upload_row, is_video_endpoint, is_video_row, is_video_type, last_thumbnail,
+    is_upload_row, is_video_endpoint, is_video_row, is_video_type, is_year, last_thumbnail,
     list_item_video_id, parse_episode_item, parse_list_item, play_count, runs_text, runs_text_opt,
     ArtistRun, SongItem,
 };
@@ -324,6 +324,10 @@ pub struct AlbumPage {
     /// from the artist, related albums. Same response as the tracks, so they cost no extra fetch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<ArtistCarousel>,
+    /// Set when the album asked for is gone from YouTube and this page is the release that replaced
+    /// it (#797): its browseId, which the UI moves its address to. Never set by the parser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
 }
 
 /// Parse a `FEmusic_home` response into filter chips + titled carousel sections. context/08.
@@ -819,6 +823,13 @@ pub fn parse_album(root: &Value) -> AlbumPage {
     let title = header.and_then(|h| runs_text(h.get("title")));
     let subtitle = header.and_then(|h| runs_text(h.get("subtitle")));
     let second_subtitle = header.and_then(|h| runs_text(h.get("secondSubtitle")));
+    // "Album • 2026": the header's last segment, stamped on every row so the player can show it.
+    let year = subtitle
+        .as_deref()
+        .and_then(|s| s.rsplit('•').next())
+        .map(str::trim)
+        .filter(|y| is_year(y))
+        .map(str::to_owned);
 
     // The artist link + avatar live in the header's "strapline".
     let strapline = header.and_then(|h| h.get("straplineTextOne"));
@@ -856,6 +867,7 @@ pub fn parse_album(root: &Value) -> AlbumPage {
             // Every row here belongs to this album, so the page title is the album.
             // It fixes #451, where a play count written word-first was read as the album.
             it.album = title.clone().or(it.album.take());
+            it.year = year.clone().or(it.year.take());
             it
         })
         .collect();
@@ -884,6 +896,7 @@ pub fn parse_album(root: &Value) -> AlbumPage {
             .collect(),
         in_library: library_toggle(header)
             .is_some_and(|t| t.get("isToggled").and_then(Value::as_bool).unwrap_or(false)),
+        moved_to: None,
     }
 }
 
@@ -2225,6 +2238,8 @@ mod tests {
         assert_eq!(a.description.as_deref(), Some("Iceman is one of three studio albums."));
         assert_eq!(a.items.len(), 1);
         assert_eq!(a.items[0].video_id, "trk1");
+        // #664: the header's year rides on every track, for the player.
+        assert_eq!(a.items[0].year.as_deref(), Some("2026"));
         // Track row has no thumbnail of its own → falls back to the album cover (for the player bar).
         assert_eq!(a.items[0].thumbnail.as_deref(), Some("cover_big.jpg"));
         // The album's own OLAK id from the track rows — never the carousel's other-album id.

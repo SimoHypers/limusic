@@ -12,6 +12,9 @@ pub mod host;
 pub mod http;
 #[cfg(target_os = "linux")]
 pub mod inhibit;
+#[cfg(windows)]
+#[path = "inhibit_windows.rs"]
+pub mod inhibit;
 pub mod karaoke;
 pub mod karaoke_model;
 pub mod karaoke_runtime;
@@ -29,3 +32,4 @@ pub mod rt;
 pub mod state;
 pub mod stats;
 pub mod videoproxy;
+pub mod watchtime;

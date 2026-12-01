@@ -454,6 +454,11 @@
 					control: coverLyricRomanizedSwitch
 				})}
 				{@render row({
+					title: t('settings.themes.player_album'),
+					desc: t('settings.themes.player_album_hint'),
+					control: playerAlbumSwitch
+				})}
+				{@render row({
 					title: t('settings.themes.open_player'),
 					desc: t('settings.themes.open_player_hint'),
 					control: openPlayerSwitch
@@ -774,6 +779,11 @@
 		checked={appearance.coverLyricRomanized}
 		disabled={appearance.classicPlayer || !appearance.coverLyric}
 		onCheckedChange={(on) => setAppearance({ coverLyricRomanized: on })}
+	/>{/snippet}
+{#snippet playerAlbumSwitch()}<Switch
+		checked={appearance.playerAlbum}
+		disabled={appearance.classicPlayer}
+		onCheckedChange={(on) => setAppearance({ playerAlbum: on })}
 	/>{/snippet}
 {#snippet openPlayerSwitch()}<Switch
 		checked={appearance.openPlayerOnPlay}

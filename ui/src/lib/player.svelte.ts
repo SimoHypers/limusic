@@ -10,7 +10,8 @@ import type {
 	NowPlaying,
 	QueueState,
 	Rating,
-	SongItem
+	SongItem,
+	WebRecovery
 } from './api';
 import { applyLtState, lt } from './lt.svelte';
 import { applyLinkState, link } from './link.svelte';
@@ -21,6 +22,7 @@ import { appearance } from './theme.svelte';
 import { currentLocale, pushLocaleToRust, t } from './i18n.svelte';
 import { friendlyNetError, isUnreachable } from './neterr';
 import { whenBackOnline } from './reconnect';
+import { holdCounter } from './hold';
 import { parseScrobbleConfig } from './scrobble';
 
 export const playback = $state({
@@ -1512,7 +1514,8 @@ export function playFrom(
 	start: number | null,
 	sourceId?: string,
 	shuffle?: boolean,
-	continuation?: string
+	continuation?: string,
+	dynamic?: boolean
 ) {
 	// No source id (On Repeat) or the queue already playing from it: no queue change to wait for.
 	if (!sourceId || playback.queue.sourceId === sourceId) {
@@ -1522,7 +1525,39 @@ export function playFrom(
 	pl.touchPick(personal, source.id);
 	savePersonal();
 	openPlayer();
-	return api.playPlaylist(items, start, sourceId, source.title, shuffle, continuation);
+	return api.playPlaylist(items, start, sourceId, source.title, shuffle, continuation, dynamic);
+}
+
+/**
+ * A playlist or album page's shuffle menu pick. While the queue plays that page, the mode changes
+ * in place and the song carries on (picking the mode it's already in is a no-op, like any radio
+ * choice); otherwise the page starts, shuffled in that mode.
+ */
+export async function shuffleFrom(
+	mode: 'on' | 'dynamic',
+	source: BrowseItem,
+	items: SongItem[],
+	sourceId: string | undefined,
+	continuation?: string
+) {
+	const current = shuffleModeFor(sourceId);
+	if (current === mode) return;
+	if (current !== null) return api.setShuffle(mode);
+	return playFrom(source, items, null, sourceId, true, continuation, mode === 'dynamic');
+}
+
+/** The queue plays this page: started from it, and autoplay hasn't moved on past its end (#646). */
+export function playingFrom(sourceId: string | null | undefined): boolean {
+	const q = playback.queue;
+	const current = q.items[q.currentIndex];
+	return !!sourceId && !!current && !current.autoplay && q.sourceId === sourceId;
+}
+
+/** The shuffle mode the queue plays this page in, or null when it isn't the one playing. */
+export function shuffleModeFor(sourceId: string | null | undefined): 'off' | 'on' | 'dynamic' | null {
+	if (!playingFrom(sourceId)) return null;
+	const q = playback.queue;
+	return q.shuffle ? (q.dynamic ? 'dynamic' : 'on') : 'off';
 }
 
 /**
@@ -1594,6 +1629,10 @@ export const ui = $state({
 	channelPickerOpen: false,
 	channelPickerRequired: false, // true while a multi-channel login is not finalized yet
 	channelIdentities: [] as AccountIdentity[],
+	crossfadeHeld: false, // a lyrics page is holding crossfade off (#694), Settings says so
+	// A window's web process crashed or hung and the page was reloaded (#807): the main window's
+	// notice, until the user closes it.
+	webRecovery: null as WebRecovery | null,
 	// Bumped by `refreshView`. The root layout keys the page on it alongside `auth.epoch`, so a
 	// refresh remounts the current route the same way a sign-in does.
 	epoch: 0,
@@ -1601,6 +1640,19 @@ export const ui = $state({
 	// breakpoint). Here rather than in Sidebar because the now-playing view and the fullscreen
 	// lyrics panel are overlays that offset themselves by the sidebar's width.
 	sidebarCollapsed: browser && localStorage.getItem('sidebar_collapsed') === '1'
+});
+
+// One promise chain, so the hold and release calls reach Rust in the order they were decided.
+let chain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Hold crossfade off while a lyrics page needs a song's last seconds (#694): the lyric editor for
+ * as long as it is open, /review while its song plays. Returns the release. Counted, because one
+ * page's release and the next one's hold can come in either order.
+ */
+export const holdCrossfade = holdCounter((on) => {
+	ui.crossfadeHeld = on;
+	chain = chain.then(() => api.setCrossfadeHold(on)).catch(() => {});
 });
 
 /**
@@ -1638,26 +1690,31 @@ export function toggleSidebar() {
 	localStorage.setItem('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
 }
 
-export type Toast = { msg: string; kind: 'info' | 'success' | 'error' };
+export type Toast = { msg: string; kind: 'info' | 'success' | 'error'; action?: ToastAction };
+export type ToastAction = { label: string; run: () => void };
 
 // A counter, not the toast itself: $state proxies the stored object, so `ui.toast === t` is never
 // true and the toast would never clear. It also means a repeated message can't cut its own retry short.
 let seq = 0;
 
-function show(msg: string, kind: Toast['kind']) {
+function show(msg: string, kind: Toast['kind'], action?: ToastAction) {
 	const id = ++seq;
 	// The one chokepoint every `toast.error(String(e))` and every `playback-error` event goes
 	// through, so a dead connection is worded once here instead of at forty call sites. Anything
 	// that isn't a network failure (including every `t()` string passing through) is untouched.
-	ui.toast = { msg: friendlyNetError(msg, t('errors.unreachable')), kind };
-	setTimeout(() => {
-		if (seq === id) ui.toast = null;
-	}, 2500);
+	ui.toast = { msg: friendlyNetError(msg, t('errors.unreachable')), kind, action };
+	// One with a button stays long enough to reach it.
+	setTimeout(
+		() => {
+			if (seq === id) ui.toast = null;
+		},
+		action ? 8000 : 2500
+	);
 }
 
 /** Sonner-shaped. Bare `toast(msg)` is a neutral notice; .success/.error pick the icon. */
 export const toast = Object.assign((msg: string) => show(msg, 'info'), {
-	info: (msg: string) => show(msg, 'info'),
+	info: (msg: string, action?: ToastAction) => show(msg, 'info', action),
 	success: (msg: string) => show(msg, 'success'),
 	error: (msg: string) => show(msg, 'error')
 });
@@ -1893,6 +1950,7 @@ export function notePlaylistAdd(playlistId: string, songs: SongItem[]) {
 		added_by: undefined,
 		added_by_avatars: undefined,
 		autoplay: undefined,
+		suggested: undefined,
 		queued: undefined,
 		queued_end: undefined,
 		queued_from: undefined,
@@ -1968,6 +2026,7 @@ export function initApp(mini = false): () => void {
 				items,
 				currentIndex: q.currentIndex,
 				shuffle: q.shuffle,
+				dynamic: q.dynamic,
 				repeat: q.repeat,
 				sourceName: q.sourceName,
 				sourceId: q.sourceId,
@@ -2143,6 +2202,7 @@ export function initApp(mini = false): () => void {
 		// Rust restores the shared clock before applying room playback, even with no UI open.
 		api.onLtState(applyLtState),
 		api.onLtNotice((msg) => toast(msg)),
+		api.onLtJoined((user) => toast(t('dialogs.listen_together.user_joined', { user }))),
 		api.onLinkState(applyLinkState)
 	];
 	const teardown = () => subs.forEach((u) => u.then((f) => f()));
@@ -2174,6 +2234,18 @@ export function initApp(mini = false): () => void {
 		})
 		.catch(() => {});
 	if (mini) return teardown;
+	// A reload after a dead or hung web process leaves a notice in Rust (#807): this page may be
+	// that reload, and a later one of the mini player's arrives as an event. Main only, so the
+	// mini player's own reload does not take a notice it never shows.
+	const takeRecovery = () =>
+		api
+			.takeWebRecovery()
+			.then((r) => {
+				if (r) ui.webRecovery = r;
+			})
+			.catch(() => {});
+	subs.push(api.onWebRecovered(takeRecovery));
+	takeRecovery();
 	api.getSettings()
 		.then((s) => {
 			prefs.musicVideos = s.music_videos === 'true';

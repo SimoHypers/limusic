@@ -30,15 +30,17 @@
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 
 	// Guests are add-only in a session: no removing, reordering, clearing or autoplay of their own.
-	// The playing row can't be removed either (backend guards it too).
+	// The playing row can't be removed either (backend guards it too). A host who lets guests
+	// control the room gets their removes and reorders, run on the host's queue (#603).
 	const canEdit = $derived(lt.role !== 'guest');
+	const canReorder = $derived(canEdit || lt.guestControl);
 
 	// --- drag to reorder ---------------------------------------------------------------------
 	// Upcoming rows only: the playing track and what came before it stay put (the backend clamps to
 	// the same range). `dropAt` is the queue index the dragged row goes *in front of*.
 	let dragFrom = $state<number | null>(null);
 	let dropAt = $state<number | null>(null);
-	const canDrag = (i: number) => canEdit && i > playback.queue.currentIndex;
+	const canDrag = (i: number) => canReorder && i > playback.queue.currentIndex;
 
 	function onDragStart(e: DragEvent, i: number) {
 		if (!e.dataTransfer) return;
@@ -288,7 +290,7 @@
 					hideRating
 					onplay={() => play(i)}
 					onAdd={() => openAddToPlaylist(item)}
-					onRemove={canEdit && i !== playback.queue.currentIndex
+					onRemove={canReorder && i !== playback.queue.currentIndex
 						? () => api.removeFromQueue(i)
 						: undefined}
 					removeLabel={t('player.remove_from_queue')}
