@@ -16,6 +16,7 @@ mod library;
 mod lyrics;
 pub mod nav;
 mod now;
+mod picker;
 mod queue;
 mod rating;
 mod search;
@@ -75,7 +76,13 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     crate::theme::apply(&preset, dark, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::default());
-    cx.set_global(Ui { state: state.clone(), playback: playback.clone(), nav, panels });
+    cx.set_global(Ui {
+        state: state.clone(),
+        playback: playback.clone(),
+        library: library.clone(),
+        nav,
+        panels,
+    });
     cx.set_global(rating::Ratings::load(&state.db));
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);

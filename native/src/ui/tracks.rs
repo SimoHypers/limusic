@@ -36,8 +36,7 @@ pub enum From {
 
 /// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
 /// link to share, and from the queue, taking it out.
-// shortcut: no save to playlist, dislike, block artist or edit scrobble yet; save to playlist is
-// next, the rest were left out of M3's gaps.
+// shortcut: no dislike, block artist or edit scrobble; left out of M3's gaps (owner, 2026-12-02).
 pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
@@ -89,6 +88,16 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 super::rating::toggle_like(&s, cx)
             }),
+        );
+    }
+    {
+        let s = song.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t("player.save_to_playlist"))
+                .icon(Icon::new(Hi("PlayListAddIcon")))
+                .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::picker::open(&s, window, cx)
+                }),
         );
     }
     menu = menu.separator();

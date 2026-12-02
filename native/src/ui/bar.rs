@@ -200,13 +200,22 @@ impl Render for PlayerBar {
                             .child(now.as_ref().map(|s| s.artists.clone()).unwrap_or_default()),
                     }),
             )
-            // The heart (`toggleLike`): not for a file on this machine. The web UI hides it under
-            // its `lg` width and lets the bar's menu carry it; this bar has no menu, so it stays.
-            .when_some(
-                now.as_ref().filter(|s| !limusic_core::local::is_local_song(&s.video_id)),
-                |d, s| {
-                    let liked = super::rating::rating_of(s, cx) == innertube::Rating::Like;
-                    let song = s.clone();
+            // The heart (`toggleLike`, not for a file on this machine) and save to playlist. The web
+            // UI hides both under its `lg` width and lets the bar's menu carry them; this bar has no
+            // menu, so they stay.
+            .when_some(now.as_ref(), |d, s| {
+                let local = limusic_core::local::is_local_song(&s.video_id);
+                let liked = super::rating::rating_of(s, cx) == innertube::Rating::Like;
+                // The queue's row when it is there: it carries the album and the artist links
+                // that a playlist on this machine keeps, and the now-playing event does not.
+                let song = q
+                    .items
+                    .get(q.current)
+                    .filter(|r| r.video_id == s.video_id)
+                    .cloned()
+                    .unwrap_or_else(|| s.clone());
+                let save = song.clone();
+                d.when(!local, |d| {
                     d.child(icon_button(
                         "like",
                         if liked { "FavouriteIconFill" } else { "FavouriteIcon" },
@@ -216,8 +225,17 @@ impl Render for PlayerBar {
                         cx,
                         move |_, _, cx| super::rating::toggle_like(&song, cx),
                     ))
-                },
-            );
+                })
+                .child(icon_button(
+                    "save",
+                    "PlayListAddIcon",
+                    16.,
+                    t("player.save_to_playlist"),
+                    muted,
+                    cx,
+                    move |_, window, cx| super::picker::open(&save, window, cx),
+                ))
+            });
 
         let (repeat_icon, next_mode) = match repeat.as_str() {
             "all" => ("RepeatIcon", RepeatMode::One),

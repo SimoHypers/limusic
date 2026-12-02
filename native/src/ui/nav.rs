@@ -56,6 +56,7 @@ impl Nav {
 pub struct Ui {
     pub state: Arc<AppState>,
     pub playback: Entity<crate::model::Playback>,
+    pub library: Entity<crate::model::Library>,
     pub nav: Entity<Nav>,
     pub panels: Entity<Panels>,
 }
