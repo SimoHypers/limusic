@@ -539,6 +539,9 @@ impl Shell {
         let theme = cx.theme();
         let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
         div()
+            // The page goes on under a panel: without this, the cards and rows the panel covers
+            // still take the pointer's hovers, and the hover layer draws them unseen.
+            .occlude()
             .h_full()
             .flex()
             .flex_col()

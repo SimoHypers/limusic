@@ -4,13 +4,14 @@
 //! under them, and a library of thousands of songs only draws the rows on screen.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, list, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ListAlignment,
-    ListState, PathPromptOptions, SharedString, Subscription, Window,
+    div, img, list, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
+    ListAlignment, ListState, PathPromptOptions, SharedString, Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab as KitTab, TabBar};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
@@ -19,10 +20,11 @@ use limusic_core::local::LocalLibrary;
 use limusic_core::state::AppState;
 
 use super::detail::{play_source, Source};
+use super::hover::{self, Draw};
 use super::nav::{self, fetch};
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{cover, cover_src, error_state, ghost, icon, icon_button, icon_tab};
-use super::{cards, skeleton, toast};
+use super::widgets::{cover, cover_src, error_state, ghost, icon, icon_tab};
+use super::{cards, motion, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
 use crate::theme;
@@ -59,8 +61,10 @@ const TABS: [(Tab, &str, &str); 7] = [
 enum Row {
     /// The title and the tabs.
     Head,
-    /// A card grid, by how many cards it holds (a new count measures it again).
-    Grid(usize),
+    /// A grid with no cards: loading, failed or empty.
+    Grid,
+    /// The n-th row of the grid's cards. Its own item, so only the rows on screen are built.
+    Cards(usize),
     /// Songs and Uploads: the covers, the play buttons and the filter over the list.
     Band,
     /// Local: the folders card.
@@ -165,6 +169,10 @@ pub struct LibraryPage {
     local: Local,
     rows: Vec<Row>,
     list: ListState,
+    /// The grid's cards and the key their ids are made from, as last laid out, and how many fit
+    /// across the page.
+    grid: (&'static str, Vec<BrowseItem>),
+    cols: usize,
     now: Option<String>,
     _subs: Vec<Subscription>,
 }
@@ -241,6 +249,8 @@ impl LibraryPage {
             uploads,
             rows: Vec::new(),
             list,
+            grid: ("lib", Vec::new()),
+            cols: page_columns(window),
             now,
             _subs: subs,
         };
@@ -473,6 +483,7 @@ impl LibraryPage {
     /// scroll where it is.
     fn layout(&mut self, reset: bool, cx: &App) {
         let mut rows = vec![Row::Head];
+        let mut grid = None;
         match self.tab {
             Tab::Songs | Tab::Uploads => {
                 let s = self.tab_songs().expect("a song tab");
@@ -487,13 +498,21 @@ impl LibraryPage {
                 if l.error.is_none() && !l.lib.songs.is_empty() {
                     rows.push(Row::LocalBar);
                     match l.view {
-                        View::Albums => rows.push(Row::Grid(l.albums.len())),
-                        View::Artists => rows.push(Row::Grid(l.artists.len())),
+                        View::Albums => grid = Some(("local-albums", l.albums.clone())),
+                        View::Artists => grid = Some(("local-artists", l.artists.clone())),
                         View::Songs => rows.extend((0..l.songs.len()).map(Row::Song)),
                     }
                 }
             }
-            _ => rows.push(Row::Grid(self.cards(cx).0.len())),
+            _ => grid = Some(("lib", self.cards(cx).0)),
+        }
+        if let Some((key, items)) = grid {
+            if items.is_empty() {
+                rows.push(Row::Grid);
+            } else {
+                rows.extend((0..items.len().div_ceil(self.cols)).map(Row::Cards));
+            }
+            self.grid = (key, items);
         }
         rows.push(Row::Foot);
         if reset {
@@ -525,7 +544,11 @@ impl LibraryPage {
     fn row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Head => self.head(cx),
-            Row::Grid(_) => self.grid(cx),
+            Row::Grid => self.grid(cx),
+            Row::Cards(r) => {
+                let (key, items) = &self.grid;
+                div().px_6().child(cards::grid_row(key, items, r, self.cols, cx)).into_any_element()
+            }
             Row::Band => self.band(cx),
             Row::Folders => self.folders(cx),
             Row::LocalBar => self.local_bar(cx),
@@ -559,31 +582,26 @@ impl LibraryPage {
             .into_any_element()
     }
 
+    /// A grid with no cards to show: the skeleton while the library loads, the error, or the note
+    /// for an empty tab (a filter that leaves Local with none shows nothing).
     fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.tab == Tab::Local {
+            return div().into_any_element();
+        }
         let muted = cx.theme().muted_foreground;
-        let body = if self.tab == Tab::Local {
-            let (key, items) = match self.local.view {
-                View::Artists => ("local-artists", &self.local.artists),
-                _ => ("local-albums", &self.local.albums),
-            };
-            cards::grid(key, items, cx).into_any_element()
+        let lib = self.library.read(cx);
+        let body = if lib.loading && !lib.loaded {
+            skeleton::grid(12).into_any_element()
+        } else if let (Some(e), false) = (&lib.error, lib.loaded) {
+            let st = self.state.clone();
+            let library = self.library.clone();
+            error_state("lib-retry", e, cx, move |_, cx| {
+                library.update(cx, |l, cx| l.load(&st, cx))
+            })
+            .into_any_element()
         } else {
-            let lib = self.library.read(cx);
-            let (items, empty) = self.cards(cx);
-            if lib.loading && !lib.loaded {
-                skeleton::grid(12).into_any_element()
-            } else if let (Some(e), false) = (&lib.error, lib.loaded) {
-                let st = self.state.clone();
-                let library = self.library.clone();
-                error_state("lib-retry", e, cx, move |_, cx| {
-                    library.update(cx, |l, cx| l.load(&st, cx))
-                })
-                .into_any_element()
-            } else if items.is_empty() {
-                div().py_8().text_sm().text_color(muted).child(t(empty)).into_any_element()
-            } else {
-                cards::grid("lib", &items, cx).into_any_element()
-            }
+            let empty = self.cards(cx).1;
+            div().py_8().text_sm().text_color(muted).child(t(empty)).into_any_element()
         };
         div().px_6().child(body).into_any_element()
     }
@@ -683,10 +701,8 @@ impl LibraryPage {
 
     fn folders(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (fg, muted, border, hover) =
-            (theme.foreground, theme.muted_foreground, theme.border, theme.accent);
-        let (danger, mono) = (theme.danger, theme.mono_font_family.clone());
-        let card = cx.global::<theme::Extra>().card;
+        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let card = theme::extra(cx).card;
         let l = &self.local;
         let scan_label = t(if l.scanning { "local.scanning" } else { "local.rescan" });
         let header = div()
@@ -741,46 +757,9 @@ impl LibraryPage {
             div().flex().flex_col().gap_1().children(l.lib.folders.iter().enumerate().map(
                 |(i, folder)| {
                     let (this, path) = (this.clone(), folder.clone());
-                    let remove = icon_button(
-                        ("remove-folder", i),
-                        "Delete02Icon",
-                        16.,
-                        t("a11y.remove_folder"),
-                        muted,
-                        cx,
-                        move |_, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.remove_folder(&path, cx));
-                        },
-                    )
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(gpui::transparent_black())
-                            .foreground(muted)
-                            .hover(danger.opacity(0.1))
-                            .active(danger.opacity(0.2)),
-                    )
-                    .size(px(28.));
-                    div()
-                        .id(("folder", i))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .rounded(theme::radius_lg())
-                        .px_2()
-                        .py_1p5()
-                        .hover(move |s| s.bg(hover))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .font_family(mono.clone())
-                                .text_xs()
-                                .text_color(muted)
-                                .child(folder.clone()),
-                        )
-                        .child(remove)
+                    folder_row(i, folder, cx, move |cx| {
+                        let _ = this.update(cx, |this, cx| this.remove_folder(&path, cx));
+                    })
                 },
             ))
         };
@@ -979,6 +958,75 @@ impl LibraryPage {
 }
 
 /// The lowercased query in a filter box.
+/// A folder row (`LocalMusic.svelte`): the path, and the remove button at its end. The page draws it
+/// at rest; its wash, and the remove button's red one, are the hover layer's copies (D24).
+fn folder_row(i: usize, path: &str, cx: &App, remove: impl Fn(&mut App) + 'static) -> AnyElement {
+    let id = ElementId::from(("folder", i));
+    let (copy, key) = (path.to_owned(), id.clone());
+    let draw: Draw =
+        Rc::new(move |look, _, cx| folder_face(&key, &copy, look.t, None, cx).into_any_element());
+    let spot_id = ElementId::from(("remove-folder", i));
+    // See-through, over the row's copy: the same icon is under it.
+    let spot_draw: Draw = Rc::new(|look, _, cx| remove_face(look.t, cx).into_any_element());
+    let spot = div()
+        .id(spot_id.clone())
+        .flex_none()
+        .rounded_full()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| remove(cx))
+        .child(remove_face(0., cx));
+    let spot = hover::report(spot, spot_id, spot_draw).into_any_element();
+    hover::report(folder_face(&id, path, 0., Some(spot), cx), id, draw).into_any_element()
+}
+
+/// A folder row at `t`. With the page's remove `spot` it is the resting row; without, the layer's
+/// opaque copy, on the panel's tint.
+fn folder_face(
+    id: &ElementId,
+    path: &str,
+    t: f32,
+    spot: Option<AnyElement>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let base = theme.background.blend(theme::extra(cx).card.opacity(0.4));
+    let copy = spot.is_none();
+    div()
+        .id(id.clone())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .rounded(theme::radius_lg())
+        .px_2()
+        .py_1p5()
+        .when(copy, |d| d.bg(base.blend(theme.accent.opacity(t))))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(path.to_owned()),
+        )
+        .child(spot.unwrap_or_else(|| remove_face(0., cx).into_any_element()))
+}
+
+/// The remove button's face, its red wash and colour at `t`.
+fn remove_face(t: f32, cx: &App) -> gpui::Div {
+    let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
+    div()
+        .size(px(28.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(t > 0., |d| d.bg(danger.opacity(0.1 * t)))
+        .child(icon("Delete02Icon").size_4().text_color(motion::mix(muted, danger, t)))
+}
+
 fn query(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_lowercase()
 }
@@ -1105,8 +1153,19 @@ fn changed(old: &[Row], new: &[Row]) -> (Range<usize>, usize) {
     (head..old.len() - tail, new.len() - head - tail)
 }
 
+/// How many cards fit across the page in `window`: the sidebar and the page's padding come off.
+fn page_columns(window: &Window) -> usize {
+    cards::columns(f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+}
+
 impl Render for LibraryPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A resize redraws a cached view, so this is where the grid learns the page's new width.
+        let cols = page_columns(window);
+        if cols != self.cols {
+            self.cols = cols;
+            self.layout(false, cx);
+        }
         div().size_full().child(
             list(self.list.clone(), cx.processor(|this, ix, _, cx| this.row(ix, cx))).size_full(),
         )
@@ -1125,9 +1184,11 @@ mod tests {
         assert_eq!(changed(&new, &new), (6..6, 0));
         // A narrower filter drops rows from the end of the run.
         assert_eq!(changed(&new, &old), (4..5, 0));
+        // A grid one row longer adds that row only.
+        let grid = [Row::Head, Row::Cards(0), Row::Foot];
         assert_eq!(
-            changed(&[Row::Head, Row::Foot], &[Row::Head, Row::Grid(3), Row::Foot]),
-            (1..1, 1)
+            changed(&grid, &[Row::Head, Row::Cards(0), Row::Cards(1), Row::Foot]),
+            (2..2, 1)
         );
     }
 

@@ -5,18 +5,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    div, point, prelude::*, px, uniform_list, AnyElement, Context, Entity, FontWeight,
-    ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    div, point, prelude::*, px, uniform_list, AnyElement, Context, ElementId, Entity, FontWeight,
+    ScrollStrategy, UniformListScrollHandle, Window,
 };
 use gpui_component::ActiveTheme as _;
 use limusic_core::state::AppState;
 
-use super::engine;
-use super::tracks::From;
+use super::hover::Look;
+use super::tracks::{self, From, RowOpts};
 use super::widgets::*;
+use super::{engine, motion};
 use crate::i18n::{t, tf};
 use crate::model::Queue;
-use crate::theme;
 use gpui_component::menu::ContextMenuExt as _;
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
@@ -89,8 +89,7 @@ impl QueueList {
 
     fn row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, primary, border) = (theme.muted_foreground, theme.primary, theme.border);
-        let hover = theme.accent;
+        let (muted, border) = (theme.muted_foreground, theme.border);
         let ix = match row {
             Row::Song(i) => i,
             Row::Autoplay => {
@@ -125,105 +124,29 @@ impl QueueList {
             }
         };
         let q = self.queue.read(cx);
-        let song = &q.items[ix];
+        let song = q.items[ix].clone();
         let current = ix == q.current;
-        let group = SharedString::from(format!("queue-{ix}"));
-        let number = div()
-            .relative()
-            .w_5()
-            .flex_none()
-            .flex()
-            .justify_center()
-            .text_xs()
-            .text_color(if current { primary } else { muted })
-            // Kept in the flow, invisible, on the playing row: it is what sizes the column.
-            .child(
-                div()
-                    .when(current, |d| d.invisible())
-                    .group_hover(group.clone(), |s| s.invisible())
-                    .child((ix + 1).to_string()),
-            )
-            .when(current, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .group_hover(group.clone(), |s| s.invisible())
-                        .child(icon("VolumeHighIcon").size(px(14.)).text_color(primary)),
-                )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .child(icon("PlayIcon").size(px(14.)).text_color(if current {
-                        primary
-                    } else {
-                        muted
-                    })),
+        // The playing row can't be taken out.
+        let from = if current { From::List } else { From::Queue(ix) };
+        let opts = RowOpts { index: Some(ix), active: current, hide_thumb: false };
+        let state = self.state.clone();
+        let id = ElementId::from(("queue", ix));
+        // A TrackRow like any other, faded in place: this list is a small view of its own, so a
+        // hover frame redraws only it and the shell (D24).
+        motion::hovered(id.clone(), move |h, _, cx| {
+            let look = Look { t: h.t, ..Look::REST };
+            let row = tracks::row_face(&id, &song, opts, look, true, None, cx).on_click(
+                move |_, _, _| {
+                    engine(&state, move |st| {
+                        Box::pin(async move { st.play_index_at(ix, None).await })
+                    });
+                },
             );
-        div()
-            .id(("queue", ix))
-            .group(group.clone())
-            // Its own root in the uniform_list: without a width it is as wide as its text (see
-            // `track_row`).
-            .w_full()
-            .h(px(ROW))
-            .p_2()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded(theme::radius_lg())
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |this, _, _, _| {
-                engine(&this.state, move |st| {
-                    Box::pin(async move { st.play_index_at(ix, None).await })
-                });
-            }))
-            .child(number)
-            .child(cover(song, 40., theme::radius_md(), 96, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .when(current, |d| d.text_color(primary))
-                            .child(song.title.clone()),
-                    )
-                    .child(
-                        div().text_xs().text_color(muted).truncate().child(song.artists.clone()),
-                    ),
-            )
-            // The track menu, with "Remove from queue"; not on the playing row, which can't go.
-            .child(div().flex_none().invisible().group_hover(group, |s| s.visible()).child(
-                super::tracks::menu_button(
-                    SharedString::from(format!("queue-more-{ix}")),
-                    song,
-                    if current { From::List } else { From::Queue(ix) },
-                    cx,
-                ),
-            ))
-            .context_menu({
-                let song = song.clone();
-                let from = if current { From::List } else { From::Queue(ix) };
-                move |m, _, cx| super::tracks::track_menu(m, &song, from, cx)
-            })
-            .into_any_element()
+            h.track(row)
+                .context_menu(move |m, _, cx| tracks::track_menu(m, &song, from, cx))
+                .into_any_element()
+        })
+        .into_any_element()
     }
 }
 

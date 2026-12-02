@@ -2,12 +2,13 @@
 //! song rows (`Shelf.svelte`), a grid of cards (`.card-grid`), and what a click on one does
 //! (`browse.ts`: open it, play it, queue it).
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton,
-    RenderImage, SharedString, Stateful, Window,
+    RenderImage, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon};
@@ -338,55 +339,110 @@ fn mostly_songs(items: &[BrowseItem]) -> bool {
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways, or, for a shelf of songs,
-/// columns of four song rows. The page keeps scrolling up and down over it.
+/// columns of four song rows. The page keeps scrolling up and down over it. Only what `scroll`
+/// shows is built (a spacer keeps the room of the rest), so a redraw of the page, which every
+/// scroll step is, costs a screenful of cards however long the shelf.
 // shortcut: no fades or arrow buttons at the row's ends yet; a wheel tilt, a touchpad or the
 // scrollbar pages it.
-pub fn shelf(key: &str, title: &str, items: &[BrowseItem], now: Option<&str>, cx: &App) -> Div {
+pub fn shelf(
+    key: &str,
+    title: &str,
+    items: &[BrowseItem],
+    now: Option<&str>,
+    scroll: &ScrollHandle,
+    cx: &App,
+) -> Div {
     let row = div()
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
+        .track_scroll(scroll)
         .pb_2();
     let row = if mostly_songs(items) {
         let songs: Vec<SongItem> = items.iter().filter(|i| i.kind == "song").map(as_song).collect();
-        row.children(songs.chunks(4).enumerate().map(|(c, col)| {
-            div().w(px(360.)).flex_none().pr_6().flex().flex_col().children(
-                col.iter().enumerate().map(|(r, song)| {
-                    let s = song.clone();
-                    tracks::track_row(
-                        SharedString::from(format!("{key}-{c}-{r}")),
-                        song,
-                        RowOpts {
-                            active: now == Some(song.video_id.as_str()),
-                            ..Default::default()
-                        },
-                        tracks::From::List,
-                        cx,
-                        // A home shelf is a pile of suggestions: one plays, autoplay takes over.
-                        move |cx| play_song(s.clone(), cx),
-                    )
-                }),
-            )
-        }))
+        let cols: Vec<&[SongItem]> = songs.chunks(4).collect();
+        let shown = on_screen(scroll, cols.len(), SONG_COL);
+        row.child(div().flex_none().w(px(shown.start as f32 * SONG_COL)))
+            .children(cols[shown.clone()].iter().enumerate().map(|(k, col)| {
+                let c = shown.start + k;
+                div().w(px(SONG_COL)).flex_none().pr_6().flex().flex_col().children(
+                    col.iter().enumerate().map(|(r, song)| {
+                        let s = song.clone();
+                        tracks::track_row(
+                            SharedString::from(format!("{key}-{c}-{r}")),
+                            song,
+                            RowOpts {
+                                active: now == Some(song.video_id.as_str()),
+                                ..Default::default()
+                            },
+                            tracks::From::List,
+                            cx,
+                            // A home shelf is a pile of suggestions: one plays, autoplay takes over.
+                            move |cx| play_song(s.clone(), cx),
+                        )
+                    }),
+                )
+            }))
+            .child(div().flex_none().w(px((cols.len() - shown.end) as f32 * SONG_COL)))
     } else {
-        row.gap_2().children(
-            items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| card(item, SharedString::from(format!("{key}-{i}")), cx)),
-        )
+        let shown = on_screen(scroll, items.len(), CARD_SLOT);
+        // The flex gap sits after a spacer too, so each is a gap short of its cards' room.
+        let spacer = |n: usize| div().flex_none().w(px(n as f32 * CARD_SLOT - GAP));
+        row.gap(px(GAP))
+            .when(shown.start > 0, |d| d.child(spacer(shown.start)))
+            .children(
+                items[shown.clone()]
+                    .iter()
+                    .zip(shown.clone())
+                    .map(|(item, i)| card(item, SharedString::from(format!("{key}-{i}")), cx)),
+            )
+            .when(shown.end < items.len(), |d| d.child(spacer(items.len() - shown.end)))
     };
     div().flex().flex_col().child(heading(title.to_owned())).child(row)
 }
 
-/// Cards in rows that wrap at the page's width (`.card-grid`: fixed 10rem columns).
-pub fn grid(key: &str, items: &[BrowseItem], cx: &App) -> Div {
-    div().flex().flex_wrap().gap_2().children(
-        items
+/// Shelf `i`'s scroll handle, made the first time the shelf is drawn.
+pub fn shelf_scroll(handles: &mut Vec<ScrollHandle>, i: usize) -> ScrollHandle {
+    if handles.len() <= i {
+        handles.resize_with(i + 1, ScrollHandle::new);
+    }
+    handles[i].clone()
+}
+
+/// A card's room in a row: its slot and the gap after it.
+const GAP: f32 = 8.;
+const CARD_SLOT: f32 = CARD_W + GAP;
+/// A shelf's column of four song rows.
+const SONG_COL: f32 = 360.;
+
+/// Which of `n` slots `slot` px wide a sideways scroller shows, one more each side so a scroll step
+/// never uncovers an empty slot.
+fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32) -> Range<usize> {
+    let width = f32::from(scroll.bounds().size.width);
+    // Not laid out yet: as wide as a big window.
+    let width = if width > 0. { width } else { 2560. };
+    let left = -f32::from(scroll.offset().x);
+    let first = ((left / slot).floor().max(0.) as usize).saturating_sub(1).min(n);
+    let last = (((left + width) / slot).ceil() as usize + 1).clamp(first, n);
+    first..last
+}
+
+/// How many cards fit across `width`, as `.card-grid`'s fixed 10rem columns wrap.
+pub fn columns(width: f32) -> usize {
+    (((width + GAP) / CARD_SLOT).floor() as usize).max(1)
+}
+
+/// Row `r` of a grid `cols` cards wide (`.card-grid`), drawn as its own list item so a page only
+/// builds the rows on screen.
+pub fn grid_row(key: &str, items: &[BrowseItem], r: usize, cols: usize, cx: &App) -> Div {
+    let start = (r * cols).min(items.len());
+    let end = (start + cols).min(items.len());
+    div().w_full().flex().gap(px(GAP)).when(r > 0, |d| d.pt(px(GAP))).children(
+        items[start..end]
             .iter()
-            .enumerate()
-            .map(|(i, item)| card(item, SharedString::from(format!("{key}-{i}")), cx)),
+            .zip(start..)
+            .map(|(item, i)| card(item, SharedString::from(format!("{key}-{i}")), cx)),
     )
 }
 
@@ -409,6 +465,20 @@ mod tests {
             is_upload: false,
             explicit: false,
         }
+    }
+
+    #[test]
+    fn a_shelf_builds_what_shows_and_a_grid_fills_the_width() {
+        assert_eq!((columns(0.), columns(327.), columns(328.)), (1, 1, 2));
+        let scroll = ScrollHandle::new();
+        // Not laid out: a big window's worth, one spare.
+        assert_eq!(
+            (on_screen(&scroll, 5, CARD_SLOT), on_screen(&scroll, 40, CARD_SLOT)),
+            (0..5, 0..17)
+        );
+        scroll.set_offset(gpui::point(px(-1000.), px(0.)));
+        assert_eq!(on_screen(&scroll, 40, CARD_SLOT), 4..23);
+        assert_eq!(on_screen(&scroll, 3, CARD_SLOT), 3..3);
     }
 
     #[test]

@@ -9,13 +9,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, AnyElement, App, Context, Entity, FontWeight, Hsla,
-    Pixels, ScrollEvent, ScrollHandle, SharedString, Window,
+    div, point, prelude::*, px, relative, AnyElement, App, Context, ElementId, Entity, FontWeight,
+    Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, Window,
 };
 use gpui_component::ActiveTheme as _;
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
+use super::motion::{self, LINE_HOVER};
 use super::widgets::*;
 use super::{engine, Models, Panels};
 use crate::i18n::t;
@@ -339,6 +340,7 @@ impl Render for LyricsView {
                 let view_h =
                     self.scroll.bounds().size.height.max(window.viewport_size().height * 0.5);
                 let offset_ms = ly.offset_ms;
+                let line_curve = motion::line_curve();
                 let lines = ly.lines.iter().enumerate().map(|(i, line)| {
                     let i = i as isize;
                     let is_active = i == active;
@@ -392,8 +394,20 @@ impl Render for LyricsView {
                         div().child(text.to_owned()).into_any_element()
                     };
                     let line_c = line.clone();
-                    div()
-                        .id(("line", i as usize))
+                    // Lit under the pointer as the web's line is: full colour and opacity, over
+                    // its 500 ms. In place: this view is small and above the page (D24).
+                    let id = ElementId::from(("line", i as usize));
+                    let hover = motion::Hover::new(&id, window, cx);
+                    let h = hover.follow("lit", LINE_HOVER, line_curve.clone(), false, window, cx);
+                    let rest = if is_active {
+                        1.
+                    } else if i < active {
+                        0.4
+                    } else {
+                        0.7
+                    };
+                    let el = div()
+                        .id(id)
                         .w_full()
                         .when(expanded, |d| d.max_w(px(768.)).mx_auto())
                         .when(expanded, |d| d.py_3())
@@ -406,16 +420,16 @@ impl Render for LyricsView {
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(size))
                         .line_height(relative(1.375))
-                        .text_color(if is_active { fg } else { muted })
+                        .text_color(if is_active { fg } else { motion::mix(muted, fg, h) })
                         // Past lines dim further than the ones to come.
-                        .when(!is_active, |d| d.opacity(if i < active { 0.4 } else { 0.7 }))
-                        .hover(move |s| s.opacity(1.).text_color(fg))
+                        .when(!is_active, |d| d.opacity(motion::lerp(rest, 1., h)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.hands_off_until = Instant::now();
                             this.seek(&line_c, offset_ms);
                             cx.notify();
                         }))
-                        .child(content)
+                        .child(content);
+                    hover.track(el)
                 });
                 scroller
                     .flex()

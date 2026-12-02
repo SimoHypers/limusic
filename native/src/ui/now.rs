@@ -22,7 +22,7 @@ use crate::model::{Playback, Queue};
 use crate::theme;
 
 /// The sidebar's width, which the view does not cover.
-const SIDEBAR_W: f32 = 240.;
+pub(super) const SIDEBAR_W: f32 = 240.;
 
 /// The stage shows from `md` up; narrower, the tabs take the whole view.
 fn has_stage(window: &Window) -> bool {

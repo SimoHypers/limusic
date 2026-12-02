@@ -1,7 +1,12 @@
 //! Save to playlist (`AddToPlaylist.svelte`): the playlists a song can go in, filtered as you type,
 //! one click to add. A kit dialog over the window.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, Subscription, Window};
+use std::ops::Range;
+
+use gpui::{
+    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FontWeight, Subscription,
+    Window,
+};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
@@ -9,7 +14,7 @@ use limusic_core::state::{is_local_playlist, ON_REPEAT_ID, PLAYLIST_INDEX_READON
 use limusic_core::writes::{self, LIKED_MUSIC_ID, NOT_EDITABLE};
 
 use super::widgets::cover;
-use super::{cards, nav};
+use super::{cards, motion, nav};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -25,6 +30,8 @@ pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
 struct Picker {
     song: SongItem,
     input: Entity<InputState>,
+    /// What the filter lets through, as last drawn.
+    shown: Vec<BrowseItem>,
     _sub: Subscription,
 }
 
@@ -34,7 +41,7 @@ impl Picker {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search_playlists")));
         let _sub = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
         input.update(cx, |i, cx| i.focus(window, cx));
-        Picker { song, input, _sub }
+        Picker { song, input, shown: Vec::new(), _sub }
     }
 
     /// The library's playlists the song can go in: not On Repeat (built from plays), not Liked
@@ -64,24 +71,26 @@ impl Picker {
     }
 }
 
-impl Render for Picker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (muted, hover) = (theme.muted_foreground, theme.accent);
-        let targets = self.targets(cx);
-        let rows = targets.into_iter().enumerate().map(|(i, p)| {
-            let song = self.song.clone();
+impl Picker {
+    /// Row `i` of what the filter shows. Its wash fades in place: the picker is a small view of its
+    /// own, above the page.
+    fn row(&self, i: usize, p: BrowseItem) -> AnyElement {
+        let song = self.song.clone();
+        motion::hovered(("pick", i), move |h, _, cx| {
+            let theme = cx.theme();
+            let (muted, wash) = (theme.muted_foreground, theme.accent);
             let sub = p.subtitle.clone().unwrap_or_default();
-            div()
+            let row = div()
                 .id(("pick", i))
-                .h(px(56.))
+                .w_full()
+                .h(px(ROW))
                 .p_2()
                 .flex()
                 .items_center()
                 .gap_3()
                 .rounded(theme::radius_lg())
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .when(h.t > 0., |d| d.bg(wash.opacity(h.t)))
                 .child(cover(&cards::as_song(&p), 40., theme::radius_md(), 96, cx))
                 .child(
                     div()
@@ -101,15 +110,37 @@ impl Render for Picker {
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
                     add(song.clone(), p.clone(), cx);
-                })
-        });
-        let rows: Vec<_> = rows.collect();
+                });
+            h.track(row).into_any_element()
+        })
+        .into_any_element()
+    }
+}
+
+/// A row's height; the list shows up to six and a half before it scrolls.
+const ROW: f32 = 56.;
+
+impl Render for Picker {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        self.shown = self.targets(cx);
+        let n = self.shown.len();
         let loading = cx.global::<nav::Ui>().library.read(cx).loading;
-        div().flex().flex_col().gap_3().child(Input::new(&self.input)).child(if rows.is_empty() {
+        div().flex().flex_col().gap_3().child(Input::new(&self.input)).child(if n == 0 {
             let note = t(if loading { "common.loading" } else { "common.no_matches" });
             div().py_6().text_sm().text_color(muted).child(note).into_any_element()
         } else {
-            div().id("picks").max_h(px(360.)).overflow_y_scroll().children(rows).into_any_element()
+            // Only the rows on screen are built: a library of hundreds of playlists hovers as
+            // cheaply as one of ten.
+            uniform_list(
+                "picks",
+                n,
+                cx.processor(|this, range: Range<usize>, _, _| {
+                    range.map(|i| this.row(i, this.shown[i].clone())).collect::<Vec<_>>()
+                }),
+            )
+            .h(px((n as f32 * ROW).min(360.)))
+            .into_any_element()
         })
     }
 }

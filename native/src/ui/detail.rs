@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, list, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ListAlignment,
-    ListState, SharedString, Window,
+    ListState, ScrollHandle, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Icon};
@@ -45,6 +45,8 @@ pub struct DetailPage {
     rows: Vec<Row>,
     list: ListState,
     loading_more: bool,
+    /// Each shelf's sideways scroll, by its place in the page's shelves.
+    shelf_scroll: Vec<ScrollHandle>,
     now: Option<String>,
 }
 
@@ -78,6 +80,7 @@ impl DetailPage {
             rows: vec![Row::Footer],
             list,
             loading_more: false,
+            shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
         };
         me.load(cx);
@@ -446,6 +449,7 @@ impl DetailPage {
                     .into_any_element()
             }
             Row::Shelf(i) => {
+                let scroll = cards::shelf_scroll(&mut self.shelf_scroll, i);
                 let Some(s) = self.shelves().get(i) else { return div().into_any_element() };
                 let items: &[BrowseItem] = &s.items;
                 div()
@@ -456,6 +460,7 @@ impl DetailPage {
                         &s.title,
                         items,
                         self.now.as_deref(),
+                        &scroll,
                         cx,
                     ))
                     .into_any_element()

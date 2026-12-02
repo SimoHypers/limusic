@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, SharedString,
+    Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
 use innertube::{Rating, SongItem};
 
@@ -137,21 +137,6 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
     menu
 }
 
-/// The row's ⋯: the track menu under it, shown while the row is hovered.
-pub fn menu_button(
-    id: impl Into<ElementId>,
-    song: &SongItem,
-    from: From,
-    cx: &App,
-) -> impl IntoElement {
-    let song = song.clone();
-    Button::new(id)
-        .custom(super::widgets::ghost(cx.theme().foreground, cx))
-        .icon(Icon::new(Hi("MoreHorizontalIcon")))
-        .tooltip(t("a11y.track_options"))
-        .dropdown_menu(move |menu, _, cx| track_menu(menu, &song, from, cx))
-}
-
 /// Options for [`track_row`].
 #[derive(Clone, Copy, Default)]
 pub struct RowOpts {
@@ -179,28 +164,33 @@ pub fn track_row(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let (copy, key) = (song.clone(), id.clone());
-    let draw: Draw =
-        Rc::new(move |look, _, cx| row_face(&key, &copy, opts, look, false, cx).into_any_element());
+    let draw: Draw = Rc::new(move |look, _, cx| {
+        let base = cx.theme().background;
+        row_face(&key, &copy, opts, look, false, Some(base), cx).into_any_element()
+    });
     let menu_song = song.clone();
-    let row = row_face(&id, song, opts, Look::REST, true, cx).on_click(move |_, _, cx| on_play(cx));
+    let row =
+        row_face(&id, song, opts, Look::REST, true, None, cx).on_click(move |_, _, cx| on_play(cx));
     hover::report(row, id, draw)
         .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from, cx))
         .into_any_element()
 }
 
-/// A row drawn at `look`: `live` is the page's (bare ⋯ spot, takes clicks), otherwise the layer's
-/// opaque, inert copy.
-fn row_face(
+/// A row drawn at `look`. `live` takes clicks and has a bare ⋯ spot (the page's row, or a queue row
+/// fading in place); otherwise it is the layer's inert copy. `base` is what an opaque copy is
+/// painted on; without one the wash is see-through.
+pub(super) fn row_face(
     id: &ElementId,
     song: &SongItem,
     opts: RowOpts,
     look: Look,
     live: bool,
+    base: Option<Hsla>,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
-    let (muted, primary, wash, bg, fg) =
-        (theme.muted_foreground, theme.primary, theme.accent, theme.background, theme.foreground);
+    let (muted, primary, wash, fg) =
+        (theme.muted_foreground, theme.primary, theme.accent, theme.foreground);
     let t = look.t;
     let centred = || div().absolute().inset_0().flex().items_center().justify_center();
     let number = opts.index.map(|ix| {
@@ -234,24 +224,21 @@ fn row_face(
         (a, "") => a.to_owned(),
         (a, d) => format!("{a} · {d}"),
     };
+    let dots = div()
+        .flex_none()
+        .size_8()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(motion::reveal(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg), t));
     let more = if live {
         hover::menu_spot(SharedString::from(format!("{id}-more")))
             .flex_none()
-            .size_8()
             .rounded_full()
+            .child(dots)
             .into_any_element()
     } else {
-        motion::reveal(
-            div()
-                .flex_none()
-                .size_8()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg)),
-            t,
-        )
-        .into_any_element()
+        dots.into_any_element()
     };
     div()
         .id(id.clone())
@@ -265,7 +252,11 @@ fn row_face(
         .gap_3()
         .rounded(theme::radius_lg())
         .when(live, |d| d.cursor_pointer())
-        .when(!live, |d| d.bg(bg.blend(wash.opacity(t))))
+        .map(|d| match base {
+            Some(b) => d.bg(b.blend(wash.opacity(t))),
+            None if t > 0. => d.bg(wash.opacity(t)),
+            None => d,
+        })
         .children(number)
         .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
         .child(

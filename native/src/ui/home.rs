@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chrono::Timelike as _;
 use gpui::{
     div, list, prelude::*, px, AnyElement, Context, Entity, FontWeight, ListAlignment, ListState,
-    SharedString, Window,
+    ScrollHandle, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::ActiveTheme as _;
@@ -39,6 +39,8 @@ pub struct HomePage {
     loading_more: bool,
     more_failed: bool,
     list: ListState,
+    /// Each shelf's sideways scroll, by its place in `sections`.
+    shelf_scroll: Vec<ScrollHandle>,
     /// The playing song, so a song shelf lights its row.
     now: Option<String>,
 }
@@ -96,6 +98,7 @@ impl HomePage {
             loading_more: false,
             more_failed: false,
             list,
+            shelf_scroll: Vec::new(),
             now,
         };
         page.load(None, cx);
@@ -134,6 +137,7 @@ impl HomePage {
                             this.chips = home.chips;
                         }
                         this.sections = home.sections;
+                        this.shelf_scroll.clear();
                         this.continuation = home.continuation;
                         this.status = Status::Ready;
                     }
@@ -240,6 +244,7 @@ impl HomePage {
                 .into_any_element(),
             1 => self.chips(cx),
             ix if ix < HEAD + self.sections.len() => {
+                let scroll = cards::shelf_scroll(&mut self.shelf_scroll, ix - HEAD);
                 let s = &self.sections[ix - HEAD];
                 div()
                     .px_6()
@@ -249,6 +254,7 @@ impl HomePage {
                         &s.title,
                         &s.items,
                         self.now.as_deref(),
+                        &scroll,
                         cx,
                     ))
                     .into_any_element()

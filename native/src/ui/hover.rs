@@ -163,7 +163,18 @@ fn show(
                 x.clip = clip;
                 x.draw = draw;
             }
-            None if on => l.lit.push(Lit { key, draw, bounds, clip, on, fresh: true }),
+            None if on => {
+                // A surface inside another (a row's button) draws above it, even when the pointer
+                // landed on both in one move and the inner one reported first.
+                let inside = |b: &Bounds<Pixels>| {
+                    b.left() >= bounds.left()
+                        && b.right() <= bounds.right()
+                        && b.top() >= bounds.top()
+                        && b.bottom() <= bounds.bottom()
+                };
+                let at = l.lit.iter().position(|x| inside(&x.bounds)).unwrap_or(l.lit.len());
+                l.lit.insert(at, Lit { key, draw, bounds, clip, on, fresh: true });
+            }
             None => return,
         }
         cx.notify();

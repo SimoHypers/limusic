@@ -48,6 +48,14 @@ pub fn hover_curve() -> Easing {
     curve(0.4, 0., 0.2, 1.)
 }
 
+/// A lyric line lighting up under the pointer (`LyricsView.svelte`: 500 ms on [`line_curve`]).
+pub const LINE_HOVER: Duration = Duration::from_millis(500);
+
+/// The lyric lines' `cubic-bezier(0.2, 0.7, 0.3, 1)`.
+pub fn line_curve() -> Easing {
+    curve(0.2, 0.7, 0.3, 1.)
+}
+
 /// Svelte's `cubicOut`: what everything arriving uses.
 pub fn enter(cx: &App) -> Easing {
     cx.theme().motion.easing_enter.clone()
@@ -168,7 +176,6 @@ impl Hover {
     }
 
     /// Another value following the same pointer at its own pace (a cover's zoom).
-    #[allow(dead_code)] // the rows' pass uses it
     pub fn follow(
         &self,
         name: &'static str,
