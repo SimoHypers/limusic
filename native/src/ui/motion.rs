@@ -9,21 +9,19 @@
 //! keep their timing.
 
 use std::cell::RefCell;
+use std::f32::consts::{PI, TAU};
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, img, point, prelude::*, px, AnyElement, AnyWindowHandle, App, DispatchPhase, Div,
-    ElementId, Entity, ImageSource, ImgResourceLoader, Pixels, RenderImage, ScrollDelta,
-    ScrollEvent, Stateful, TouchPhase, Window,
+    ElementId, Entity, ImageSource, ImgResourceLoader, PathBuilder, Pixels, RenderImage,
+    ScrollDelta, ScrollEvent, Stateful, TouchPhase, Window,
 };
 use gpui_base::{Easing, ReducedMotion, Transition};
 use gpui_component::ActiveTheme as _;
 
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
 /// Tailwind's `transition-colors`: every hover in the web UI.
 pub const HOVER: Duration = Duration::from_millis(150);
 /// A card's picture zooming inside its frame (the zoom #341 took out of the web UI).
@@ -33,7 +31,6 @@ pub const CROSSFADE: Duration = Duration::from_millis(250);
 /// The now-playing cover settling in on a new song (`in:scale`, NowPlaying.svelte).
 pub const SETTLE: Duration = Duration::from_millis(360);
 /// The heart's pop on a like (`heart-pop`, layout.css).
-#[allow(dead_code)]
 pub const POP: Duration = Duration::from_millis(300);
 /// The player bar rising on the first play (`in:fly y: 64`, +layout.svelte).
 pub const RISE: Duration = Duration::from_millis(250);
@@ -355,6 +352,177 @@ pub fn prefetch(src: &Option<ImageSource>, window: &mut Window, cx: &mut App) {
     let _ = resolve(src, window, cx);
 }
 
+/// The heart's scale `p` (linear 0..1) of the way through its pop: up to 140% by 40%, back by the
+/// end, each leg on CSS's `ease-out` (`heart-pop`, layout.css).
+pub fn pop(p: f32) -> f32 {
+    let ease = curve(0., 0., 0.58, 1.);
+    if p < 0.4 {
+        1. + 0.4 * ease.sample(p / 0.4)
+    } else {
+        1.4 - 0.4 * ease.sample(((p - 0.4) / 0.6).min(1.))
+    }
+}
+
+/// The loader (`LimusicLoader.svelte`), `side` px square in `color`: the logo's rind as an arc
+/// turning once every 1.1 s while it swells from 60 to 300 of its 503 and back over 1.8 s, round
+/// the note, whose outline traces itself, fills, then fades over the same 1.8 s. Painted as paths,
+/// which GPUI places to a fraction of a pixel, so nothing steps (D25). Its cycle starts at `since`;
+/// whoever draws it keeps frames coming. Under reduced motion it stands still, as the web's does.
+pub fn loader(since: Instant, side: f32, color: gpui::Hsla, still: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let ease = curve(0.42, 0., 0.58, 1.); // CSS's `ease-in-out`, per keyframe leg
+            let leg =
+                |c: f32, from: f32, to: f32| ease.sample(((c - from) / (to - from)).clamp(0., 1.));
+            let s = since.elapsed().as_secs_f32();
+            let c = (s / 1.8).fract();
+            let k = side / 200.;
+            let at = |(x, y): (f32, f32)| point(b.origin.x + px(x * k), b.origin.y + px(y * k));
+
+            // The rind: r 80, an 18 wide stroke with round ends, as one filled outline.
+            let swell = match (still, c < 0.5) {
+                (true, _) => 1.,
+                (_, true) => leg(c, 0., 0.5),
+                _ => 1. - leg(c, 0.5, 1.),
+            };
+            let from = if still { 0. } else { (s / 1.1).fract() * TAU };
+            let to = from + (60. + 240. * swell) / 80.;
+            let polar = |r: f32, a: f32| (100. + r * a.cos(), 100. + r * a.sin());
+            let n = ((to - from) / 0.08).ceil() as usize;
+            let mut rind: Vec<_> =
+                (0..=n).map(|i| polar(89., lerp(from, to, i as f32 / n as f32))).collect();
+            // Round the end from outside to inside through its tip; `dir` -1 rounds the start.
+            let cap = |rind: &mut Vec<(f32, f32)>, a: f32, dir: f32| {
+                let (x, y) = polar(80., a);
+                for j in 1..8 {
+                    let phi = PI * j as f32 / 8.;
+                    let (out, ahead) = (dir * phi.cos(), dir * phi.sin());
+                    rind.push((
+                        x + 9. * (out * a.cos() - ahead * a.sin()),
+                        y + 9. * (out * a.sin() + ahead * a.cos()),
+                    ));
+                }
+            };
+            cap(&mut rind, to, 1.);
+            rind.extend((0..=n).rev().map(|i| polar(71., lerp(from, to, i as f32 / n as f32))));
+            cap(&mut rind, from, -1.);
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&rind.into_iter().map(at).collect::<Vec<_>>(), true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+
+            // The note: its outline traced over the first 40%, filled from 30% to 48%, both
+            // faded from 75%.
+            let (outline, length) = note();
+            let (traced, filled, lined) = if still {
+                (1., 1., 1.)
+            } else {
+                let gone = 1. - leg(c, 0.75, 1.);
+                (leg(c, 0., 0.4), leg(c, 0.3, 0.48).min(gone), gone)
+            };
+            if filled > 0. {
+                let mut path = PathBuilder::fill();
+                path.add_polygon(&outline.iter().copied().map(at).collect::<Vec<_>>(), true);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color.opacity(filled));
+                }
+            }
+            if traced > 0. && lined > 0. {
+                let mut path = PathBuilder::stroke(px(9. * 0.66 * k));
+                path.move_to(at(outline[0]));
+                let mut left = traced * length;
+                for w in outline.windows(2) {
+                    let d = dist(w[0], w[1]);
+                    let f = (left / d).min(1.);
+                    path.line_to(at((lerp(w[0].0, w[1].0, f), lerp(w[0].1, w[1].1, f))));
+                    left -= d;
+                    if left <= 0. {
+                        break;
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color.opacity(lined));
+                }
+            }
+        },
+    )
+    .size(px(side))
+    .flex_none()
+}
+
+fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+/// The logo's note (LogoMark.svelte's `NOTE`) as a closed polyline in the loader's 200 box, where
+/// it sits at two thirds of its size on the centre, and that polyline's length.
+fn note() -> &'static (Vec<(f32, f32)>, f32) {
+    static NOTE: LazyLock<(Vec<(f32, f32)>, f32)> = LazyLock::new(|| {
+        let src = include_str!("../../../ui/src/lib/components/LogoMark.svelte");
+        let d = src.split("NOTE =").nth(1).and_then(|s| s.split('\'').nth(1));
+        let pts: Vec<_> = flatten(d.expect("LogoMark.svelte's NOTE"))
+            .into_iter()
+            .map(|(x, y)| (100. + 0.66 * (x - 106.5), 100. + 0.66 * (y - 83.)))
+            .collect();
+        let length = pts.windows(2).map(|w| dist(w[0], w[1])).sum();
+        (pts, length)
+    });
+    &NOTE
+}
+
+/// An SVG path's absolute M, L, H, V, C and Z (all the logo's note uses) as one polyline, each
+/// curve cut in 8.
+fn flatten(d: &str) -> Vec<(f32, f32)> {
+    let cmds: Vec<usize> =
+        d.char_indices().filter(|(_, c)| c.is_ascii_alphabetic()).map(|(i, _)| i).collect();
+    let (mut out, mut at) = (Vec::new(), (0f32, 0f32));
+    for (k, &i) in cmds.iter().enumerate() {
+        let args = &d[i + 1..cmds.get(k + 1).copied().unwrap_or(d.len())];
+        let n: Vec<f32> = args
+            .replace('-', " -")
+            .split([' ', ','])
+            .filter(|t| !t.is_empty())
+            .map(|t| t.parse().expect("a number in the path"))
+            .collect();
+        match &d[i..i + 1] {
+            "M" | "L" => n.chunks(2).for_each(|p| {
+                at = (p[0], p[1]);
+                out.push(at);
+            }),
+            "H" => n.iter().for_each(|&x| {
+                at.0 = x;
+                out.push(at);
+            }),
+            "V" => n.iter().for_each(|&y| {
+                at.1 = y;
+                out.push(at);
+            }),
+            "C" => n.chunks(6).for_each(|c| {
+                let (p1, p2, p3) = ((c[0], c[1]), (c[2], c[3]), (c[4], c[5]));
+                for j in 1..=8 {
+                    let t = j as f32 / 8.;
+                    let u = 1. - t;
+                    let (a, b, cc, e) = (u * u * u, 3. * u * u * t, 3. * u * t * t, t * t * t);
+                    out.push((
+                        a * at.0 + b * p1.0 + cc * p2.0 + e * p3.0,
+                        a * at.1 + b * p1.1 + cc * p2.1 + e * p3.1,
+                    ));
+                }
+                at = p3;
+            }),
+            "Z" => {
+                if let Some(&first) = out.first() {
+                    out.push(first);
+                }
+            }
+            other => panic!("path command {other} is not handled"),
+        }
+    }
+    out
+}
+
 /// Eased mouse-wheel scrolling, for the whole window: a notch of a wheel (`ScrollDelta::Lines`)
 /// is taken before anything scrolls and handed back as small pixel steps over about 180 ms, the
 /// way WebKit scrolls the Tauri app. Touchpads already send pixels and pass straight through, so
@@ -467,5 +635,22 @@ mod tests {
         assert_eq!(mix(c(0.3, 0.), c(0.7, 1.), 0.2).h, 0.7);
         assert_eq!(mix(c(0.3, 1.), c(0.7, 1.), 1.).l, 0.5);
         assert_eq!(lerp(8., 0., 0.25), 6.);
+    }
+
+    #[test]
+    fn the_pop_peaks_at_two_fifths_and_the_note_is_read_whole() {
+        assert_eq!(pop(0.), 1.);
+        assert!((pop(0.4) - 1.4).abs() < 1e-3);
+        assert!((pop(1.) - 1.).abs() < 1e-3);
+        let square = [(0., 0.), (10., 0.), (10., 10.), (0., 10.), (0., 0.)];
+        assert_eq!(flatten("M0 0L10 0V10H0Z"), square);
+        let (outline, length) = note();
+        // 25 curves of 8, 5 lines, the move and the close.
+        assert_eq!(outline.len(), 25 * 8 + 5 + 1 + 1 + 1 + 2);
+        assert_eq!(outline.first(), outline.last());
+        assert!(outline
+            .iter()
+            .all(|&(x, y)| (20. ..180.).contains(&x) && (20. ..180.).contains(&y)));
+        assert!(*length > 200., "{length}");
     }
 }

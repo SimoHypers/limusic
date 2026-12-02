@@ -161,6 +161,9 @@ const KIT: &[(&str, &str)] = &[
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(path) = path.strip_prefix("soft/") {
+            return Ok(self.load(path)?.map(|svg| Cow::Owned(soften(&svg))));
+        }
         let path = KIT.iter().find(|(kit, _)| *kit == path).map_or(path, |(_, ours)| ours);
         Ok(ICONS.iter().find(|(p, _)| *p == path).map(|(_, b)| Cow::Borrowed(*b)))
     }
@@ -168,6 +171,20 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(ICONS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| (*p).into()).collect())
     }
+}
+
+/// An icon to draw while it scales (`soft/icons/...`): blurred by 0.4 of its 24 units (a quarter to
+/// half a pixel at 16 to 28 px), so its edges are about a pixel wide. GPUI rasterizes an SVG at twice
+/// its size and scales it on the GPU, sampling at pixel centres: its own edges, a third of a pixel
+/// wide, cross each pixel in a jump and a slow scale reads as steps.
+fn soften(svg: &[u8]) -> Vec<u8> {
+    let svg = String::from_utf8_lossy(svg);
+    let (Some(open), Some(close)) = (svg.find('>'), svg.rfind("</svg>")) else {
+        return svg.into_owned().into_bytes();
+    };
+    let blur = r#"<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="0.4"/></filter></defs>"#;
+    format!(r#"{}{blur}<g filter="url(#soft)">{}</g></svg>"#, &svg[..=open], &svg[open + 1..close])
+        .into_bytes()
 }
 
 #[cfg(test)]
@@ -178,6 +195,8 @@ mod tests {
         for (path, _) in super::ICONS {
             let svg = super::Assets.load(path).unwrap().unwrap();
             assert!(svg.starts_with(b"<svg"), "{path}");
+            let soft = super::Assets.load(&format!("soft/{path}")).unwrap().unwrap();
+            assert!(soft.starts_with(b"<svg") && soft.ends_with(b"</g></svg>"), "{path}");
         }
         assert!(super::Assets.load("icons/Nope.svg").unwrap().is_none());
         for (kit, _) in super::KIT {

@@ -5,10 +5,14 @@
 // mini player are not ported; nor is the cover-lit room behind the stage (a blurred wash of the
 // cover, its glow), which needs the cover baked into a small blurred bitmap per track.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, relative, AnyView, Context, Entity, FontWeight, StyleRefinement, Window,
+    canvas, div, prelude::*, px, relative, size, AnyView, Bounds, Context, Entity, FontWeight,
+    Pixels, SharedString, StyleRefinement, TransformationMatrix, Window,
 };
 use gpui_component::tab::TabBar;
 use gpui_component::ActiveTheme as _;
@@ -65,6 +69,10 @@ pub struct NowPlaying {
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     cover_lyric: Entity<CoverLyric>,
+    flash: Entity<Flash>,
+    /// Where the stage's cover is, for the flash. Held here: reading the flash's entity while
+    /// rendering would redraw this view on every frame of it.
+    flash_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The song drawn, so a position tick does not re-render the stage.
     showing: Option<(String, Option<String>)>,
 }
@@ -77,8 +85,10 @@ impl NowPlaying {
         queue_list: Entity<QueueList>,
         lyrics_view: Entity<LyricsView>,
         cover_lyric: Entity<CoverLyric>,
+        flash: Entity<Flash>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let flash_at = flash.read(cx).at.clone();
         cx.observe(&models.playback, |this, pb, cx| {
             let now = pb.read(cx).now.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()));
             if now != this.showing {
@@ -98,6 +108,8 @@ impl NowPlaying {
             queue_list,
             lyrics_view,
             cover_lyric,
+            flash,
+            flash_at,
             showing: None,
         }
     }
@@ -227,14 +239,28 @@ impl Render for NowPlaying {
                                     .relative()
                                     .size(px(side))
                                     .cursor_pointer()
-                                    // Clicking the picture plays or pauses.
+                                    // Clicking the picture plays or pauses, and flashes which.
                                     .on_click({
                                         let st = self.state.clone();
-                                        move |_, _, _| {
+                                        let (flash, pb) =
+                                            (self.flash.clone(), self.playback.clone());
+                                        move |_, _, cx| {
+                                            // Read before the toggle: its event is a round trip away.
+                                            let play = !pb.read(cx).playing;
+                                            flash.update(cx, |f, cx| {
+                                                f.start(play);
+                                                cx.notify();
+                                            });
                                             engine(&st, |st| {
                                                 Box::pin(async move { st.resume_or_toggle().await })
                                             })
                                         }
+                                    })
+                                    .child({
+                                        let at = self.flash_at.clone();
+                                        canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {})
+                                            .absolute()
+                                            .inset_0()
                                     })
                                     .child(picture)
                                     // A hairline inside the picture's edge, so a dark cover keeps its shape.
@@ -319,5 +345,87 @@ impl Render for NowPlaying {
             .child(body.cached(fill()));
 
         div().size_full().flex().bg(bg).children(stage_el).child(column)
+    }
+}
+
+/// The play or pause that flashes over the stage's cover when it is clicked (`toggle` in
+/// NowPlaying.svelte): in from 70% over 150 ms, out to 130% over 320 ms once 220 ms have passed
+/// since the last click, both cubicOut and fading. Its own small view, drawn by the shell over the
+/// now-playing view, which never redraws for it (D24): the stage writes where its cover is and
+/// this paints there. The plate and the icon are SVGs scaled on the GPU, so they grow by fractions
+/// of a pixel where a resized element would step (D25).
+pub struct Flash {
+    /// When it came in, the last click, and whether that click played.
+    shown: Option<(Instant, Instant, bool)>,
+    /// The stage cover's bounds as last laid out, in window coordinates.
+    at: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+const FLASH_IN: Duration = Duration::from_millis(150);
+const FLASH_HOLD: Duration = Duration::from_millis(220);
+const FLASH_OUT: Duration = Duration::from_millis(320);
+/// The plate (`rounded-full bg-black/55 p-3.5` round a 28px icon), its edge a pixel-wide ramp so
+/// it grows smoothly when scaled (front.rs `soften` says why).
+const PLATE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><radialGradient id="g" cx="28" cy="28" r="28" gradientUnits="userSpaceOnUse"><stop offset="0.964"/><stop offset="1" stop-opacity="0"/></radialGradient><circle cx="28" cy="28" r="28" fill="url(#g)"/></svg>"#;
+
+impl Flash {
+    pub fn new() -> Self {
+        Flash { shown: None, at: Rc::default() }
+    }
+
+    /// A click while it shows keeps it up with the new icon; once it is leaving, it comes back in.
+    fn start(&mut self, play: bool) {
+        let now = Instant::now();
+        let came = self.shown.filter(|s| now - s.1 < FLASH_HOLD).map_or(now, |s| s.0);
+        self.shown = Some((came, now, play));
+    }
+}
+
+impl Render for Flash {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((came, last, play)) = self.shown else { return div() };
+        let now = Instant::now();
+        let out = now.saturating_duration_since(last + FLASH_HOLD).as_secs_f32()
+            / FLASH_OUT.as_secs_f32();
+        if out >= 1. {
+            self.shown = None;
+            return div();
+        }
+        window.request_animation_frame();
+        let ease = motion::enter(cx);
+        let (grow, alpha) = if out > 0. {
+            let e = ease.sample(out);
+            (1. + 0.3 * e, 1. - e)
+        } else {
+            let e = ease.sample(((now - came).as_secs_f32() / FLASH_IN.as_secs_f32()).min(1.));
+            (0.7 + 0.3 * e, e)
+        };
+        let grow = if motion::still(cx) { 1. } else { grow };
+        let at = self.at.get();
+        let icon = if play { "soft/icons/PlayIcon.svg" } else { "soft/icons/PauseIcon.svg" };
+        let icon = SharedString::from(icon);
+        div().child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    let Some(b) = at else { return };
+                    let (c, sf) = (b.center(), window.scale_factor());
+                    // About the cover's centre, as `Svg::with_transformation` does.
+                    let m = TransformationMatrix::unit()
+                        .translate(c.scale(sf))
+                        .scale(size(grow, grow))
+                        .translate(c.scale(-sf));
+                    let plate = Bounds::centered_at(c, size(px(56.), px(56.)));
+                    let shade = gpui::black().opacity(0.55 * alpha);
+                    let _ =
+                        window.paint_svg(plate, "flash-plate".into(), Some(PLATE), m, shade, cx);
+                    let glyph = Bounds::centered_at(c, size(px(28.), px(28.)));
+                    let white = gpui::white().opacity(alpha);
+                    let _ = window.paint_svg(glyph, icon.clone(), None, m, white, cx);
+                },
+            )
+            .absolute()
+            .size_0(),
+        )
     }
 }

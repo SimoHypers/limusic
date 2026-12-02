@@ -15,6 +15,8 @@ use crate::i18n::t;
 pub struct Ratings {
     overrides: HashMap<String, Rating>,
     liked: HashSet<String>,
+    /// Times the playing song turned liked here: the bar's heart pops on each.
+    pub pops: u32,
 }
 
 impl Global for Ratings {}
@@ -29,7 +31,7 @@ impl Ratings {
             .filter(|(_, lists)| lists.iter().any(|l| l == LIKED_MUSIC_ID))
             .map(|(id, _)| id)
             .collect();
-        Ratings { overrides: HashMap::new(), liked }
+        Ratings { overrides: HashMap::new(), liked, pops: 0 }
     }
 
     /// YouTube said what the playing song's rating is; that beats anything set here before.
@@ -94,6 +96,10 @@ fn set(id: &str, rating: Rating, cx: &mut App) {
     playback.update(cx, |p, cx| {
         if let Some(now) = p.now.as_mut().filter(|n| n.video_id == id) {
             now.rating = Some(rating);
+            // Set here, never when YouTube reports the rating: only a like pops the heart.
+            if rating == Rating::Like {
+                cx.global_mut::<Ratings>().pops += 1;
+            }
             cx.notify();
         }
     });

@@ -16,7 +16,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, AnyView, App, Bounds, ContentMask, Context, Div,
@@ -28,16 +28,18 @@ use super::motion;
 use super::nav::Ui;
 
 /// Where a surface is between rest (0) and lit (1): its wash and revealed controls (`t`), a card
-/// cover's zoom and shadow, a card play button's fade.
+/// cover's zoom and shadow, a card play button's fade. `busy`: since when it is held (a card whose
+/// playlist is starting), its play button the loader.
 #[derive(Clone, Copy)]
 pub struct Look {
     pub t: f32,
     pub zoom: f32,
     pub play: f32,
+    pub busy: Option<Instant>,
 }
 
 impl Look {
-    pub const REST: Look = Look { t: 0., zoom: 0., play: 0. };
+    pub const REST: Look = Look { t: 0., zoom: 0., play: 0., busy: None };
 }
 
 /// Draws a surface's copy at a [`Look`]: opaque, inert, filling the surface's bounds. It gets the
@@ -50,6 +52,8 @@ struct Lit {
     bounds: Bounds<Pixels>,
     clip: Bounds<Pixels>,
     on: bool,
+    /// Held lit past the pointer (see [`hold`]), since when.
+    held: Option<Instant>,
     /// Just added: its fades still have to be seeded at rest, or they would start lit.
     fresh: bool,
 }
@@ -72,18 +76,43 @@ impl HoverLayer {
     }
 }
 
+/// Where a copy's surface was last laid out (window coordinates), in which frame, and whether the
+/// page has been laid out since without it.
+struct Pin {
+    key: ElementId,
+    bounds: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    at: u64,
+    gone: bool,
+}
+
 thread_local! {
     /// Each copy the layer shows, with its surface's bounds and clip as last laid out. The page's
     /// surfaces update theirs while the page draws, earlier in the same frame than the layer;
     /// reading the layer's entity there instead would make GPUI redraw the page whenever the layer
     /// changes.
-    static PINS: RefCell<Vec<(ElementId, Bounds<Pixels>, Bounds<Pixels>)>> =
-        const { RefCell::new(Vec::new()) };
+    static PINS: RefCell<Vec<Pin>> = const { RefCell::new(Vec::new()) };
+    /// Frames the layer has drawn, and the last one in which the page laid its surfaces out again
+    /// (a page redraws whole or not at all, D24).
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+    static PAGE_FRAME: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The bounds and clip `key`'s surface was last laid out at, if the layer shows it.
-fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-    PINS.with_borrow(|v| v.iter().find(|(k, ..)| k == key).map(|(_, b, c)| (*b, *c)))
+/// The bounds and clip `key`'s surface was last laid out at, if the layer shows it, and whether
+/// it is gone: the page was laid out again without it (scrolled past what a list builds) and has
+/// not brought it back, so its copy would hang where the surface last was.
+fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>, bool)> {
+    let frame = FRAME.get();
+    let relaid = PAGE_FRAME.get() == frame;
+    PINS.with_borrow_mut(|v| {
+        let p = v.iter_mut().find(|p| p.key == *key)?;
+        if p.at == frame {
+            p.gone = false;
+        } else if relaid {
+            p.gone = true;
+        }
+        Some((p.bounds, p.clip, p.gone))
+    })
 }
 
 /// The page's resting surface `el` (with id `key`), reporting the pointer to the layer, which then
@@ -98,9 +127,11 @@ pub fn report(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Div> {
             move |bounds, window, _| {
                 let clip = window.content_mask().bounds;
                 seen.set(Some((bounds, clip)));
+                let frame = FRAME.get();
+                PAGE_FRAME.set(frame);
                 PINS.with_borrow_mut(|v| {
-                    if let Some(p) = v.iter_mut().find(|(k, ..)| *k == pin_key) {
-                        (p.1, p.2) = (bounds, clip);
+                    if let Some(p) = v.iter_mut().find(|p| p.key == pin_key) {
+                        (p.bounds, p.clip, p.at) = (bounds, clip, frame);
                     }
                 });
             },
@@ -173,7 +204,7 @@ fn show(
                         && b.bottom() <= bounds.bottom()
                 };
                 let at = l.lit.iter().position(|x| inside(&x.bounds)).unwrap_or(l.lit.len());
-                l.lit.insert(at, Lit { key, draw, bounds, clip, on, fresh: true });
+                l.lit.insert(at, Lit { key, draw, bounds, clip, on, held: None, fresh: true });
             }
             None => return,
         }
@@ -181,15 +212,34 @@ fn show(
     });
 }
 
+/// Keep `key`'s copy (shown, so under the pointer) after the pointer leaves, its surface at rest
+/// but for its play button, which shows the loader: a card whose playlist is starting
+/// (MediaCard.svelte's `playing`). `false` lets it go back to following the pointer.
+pub fn hold(cx: &mut App, key: &ElementId, on: bool) {
+    let layer = cx.global::<Ui>().hover.clone();
+    layer.update(cx, |l, cx| {
+        if let Some(x) = l.lit.iter_mut().find(|x| x.key == *key) {
+            x.held = on.then(|| x.held.unwrap_or_else(Instant::now));
+            cx.notify();
+        }
+    });
+}
+
+/// `key`'s copy is held: its playlist is still starting.
+pub fn held(cx: &App, key: &ElementId) -> bool {
+    cx.global::<Ui>().hover.read(cx).lit.iter().any(|x| x.key == *key && x.held.is_some())
+}
+
 impl Render for HoverLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        FRAME.set(FRAME.get() + 1);
         let origin = self.origin.get();
         let enter = motion::enter(cx);
         let mut faces = Vec::new();
         let mut alive = Vec::new();
         for l in &mut self.lit {
             // Its surface moved since this copy was made (the page scrolled).
-            if let Some((b, c)) = pinned(&l.key) {
+            if let Some((b, c, _)) = pinned(&l.key) {
                 (l.bounds, l.clip) = (b, c);
             }
             let ids = (
@@ -197,7 +247,7 @@ impl Render for HoverLayer {
                 motion::key(l.key.clone(), "zoom"),
                 motion::key(l.key.clone(), "play"),
             );
-            let sample = |on: bool, window: &mut Window, cx: &mut App| {
+            let sample = |on: bool, held: bool, window: &mut Window, cx: &mut App| {
                 let curve = motion::hover_curve();
                 (
                     motion::follow(
@@ -212,7 +262,7 @@ impl Render for HoverLayer {
                     motion::follow(ids.1.clone(), on, motion::ZOOM, curve, false, window, cx),
                     motion::follow(
                         ids.2.clone(),
-                        on,
+                        on || held,
                         Duration::from_millis(200),
                         enter.clone(),
                         false,
@@ -222,15 +272,19 @@ impl Render for HoverLayer {
                 )
             };
             if std::mem::take(&mut l.fresh) {
-                sample(false, window, cx);
+                sample(false, false, window, cx);
             }
-            let (t, zoom, play) = sample(l.on, window, cx);
-            let live = l.on || t > 0. || zoom > 0. || play > 0.;
+            let (t, zoom, play) = sample(l.on, l.held.is_some(), window, cx);
+            let live = l.on || l.held.is_some() || t > 0. || zoom > 0. || play > 0.;
             alive.push(live);
             if !live {
                 continue;
             }
-            let face = (l.draw)(Look { t, zoom, play }, window, cx);
+            if l.held.is_some() {
+                // The loader turns.
+                window.request_animation_frame();
+            }
+            let face = (l.draw)(Look { t, zoom, play, busy: l.held }, window, cx);
             let at = l.bounds;
             let placed = div()
                 .absolute()
@@ -247,8 +301,12 @@ impl Render for HoverLayer {
             alive[i - 1]
         });
         PINS.with_borrow_mut(|v| {
-            v.clear();
-            v.extend(self.lit.iter().map(|l| (l.key.clone(), l.bounds, l.clip)));
+            let old = std::mem::take(v);
+            v.extend(self.lit.iter().map(|l| {
+                let seen =
+                    old.iter().find(|p| p.key == l.key).map_or((0, false), |p| (p.at, p.gone));
+                Pin { key: l.key.clone(), bounds: l.bounds, clip: l.clip, at: seen.0, gone: seen.1 }
+            }));
         });
         div().size_full().children(faces)
     }
@@ -277,7 +335,8 @@ impl IntoElement for Pinned {
 
 impl Element for Pinned {
     type RequestLayoutState = ();
-    type PrepaintState = Option<Bounds<Pixels>>;
+    /// `None`: not drawn (its surface is gone); otherwise the clip it is drawn in, if any.
+    type PrepaintState = Option<Option<Bounds<Pixels>>>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -305,16 +364,19 @@ impl Element for Pinned {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Bounds<Pixels>> {
-        let Some((now, clip)) = pinned(&self.key) else {
+    ) -> Option<Option<Bounds<Pixels>>> {
+        let Some((now, clip, gone)) = pinned(&self.key) else {
             self.child.prepaint(window, cx);
-            return None;
+            return Some(None);
         };
+        if gone {
+            return None;
+        }
         let shift = now.origin - placed.origin;
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
             window.with_element_offset(shift, |window| self.child.prepaint(window, cx))
         });
-        Some(clip)
+        Some(Some(clip))
     }
 
     fn paint(
@@ -323,10 +385,11 @@ impl Element for Pinned {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        clip: &mut Option<Bounds<Pixels>>,
+        clip: &mut Option<Option<Bounds<Pixels>>>,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let Some(clip) = clip else { return };
         let mask = clip.map(|bounds| ContentMask { bounds });
         window.with_content_mask(mask, |window| self.child.paint(window, cx));
     }

@@ -300,6 +300,8 @@ pub struct Shell {
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
+    /// The play or pause flashed over the stage's cover, drawn above the view.
+    flash: Entity<now::Flash>,
     bar: Entity<PlayerBar>,
     sidebar: Entity<Sidebar>,
     focus: FocusHandle,
@@ -321,6 +323,7 @@ impl Shell {
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
+        let flash = cx.new(|_| now::Flash::new());
         let now = cx.new(|cx| {
             NowPlaying::new(
                 state.clone(),
@@ -329,6 +332,7 @@ impl Shell {
                 queue_list.clone(),
                 lyrics_view.clone(),
                 cover_lyric,
+                flash.clone(),
                 cx,
             )
         });
@@ -371,6 +375,7 @@ impl Shell {
             queue_list,
             lyrics_view,
             now,
+            flash,
             bar,
             sidebar,
             focus,
@@ -992,6 +997,7 @@ impl Render for Shell {
                         .flex_col()
                         .child(AnyView::from(self.now.clone()).cached(fill())),
                 )
+                .child(div().absolute().size_0().child(AnyView::from(self.flash.clone())))
             })
             .when(scrim > 0., |d| {
                 let panels = self.panels.clone();

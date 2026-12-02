@@ -4,13 +4,17 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, ClickEvent, Context, Entity, FontWeight, Window};
+use gpui::{
+    div, prelude::*, px, size, ClickEvent, Context, Entity, FontWeight, Transformation, Window,
+};
+use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::slider::{SliderEvent, SliderState};
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, Icon};
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
+use super::tracks::Hi;
 use super::widgets::*;
 use super::{engine, motion, BoxFuture, Models, Panels};
 use crate::i18n::t;
@@ -153,6 +157,11 @@ impl Render for PlayerBar {
             )
             .flex_none()
         });
+        // A like pops the heart: up to 140% and back over 300 ms, scaled on the GPU, so it grows by
+        // fractions of a pixel where a resized icon would step (D25).
+        let pops = cx.global::<super::rating::Ratings>().pops;
+        let p = motion::arrive("heart-pop", pops, motion::POP, &Easing::Linear, window, cx);
+        let pop = if motion::still(cx) { 1. } else { motion::pop(p) };
         let theme = cx.theme();
         let (fg, muted, primary, border, danger) =
             (theme.foreground, theme.muted_foreground, theme.primary, theme.border, theme.danger);
@@ -240,16 +249,27 @@ impl Render for PlayerBar {
                     .cloned()
                     .unwrap_or_else(|| s.clone());
                 let save = song.clone();
+                let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
                 d.when(!local, |d| {
-                    d.child(icon_button(
-                        "like",
-                        if liked { "FavouriteIconFill" } else { "FavouriteIcon" },
-                        16.,
-                        t("common.like"),
-                        if liked { primary } else { muted },
-                        cx,
-                        move |_, _, cx| super::rating::toggle_like(&song, cx),
-                    ))
+                    d.child(
+                        icon_button(
+                            "like",
+                            heart,
+                            16.,
+                            t("common.like"),
+                            if liked { primary } else { muted },
+                            cx,
+                            move |_, _, cx| super::rating::toggle_like(&song, cx),
+                        )
+                        .icon(if pop == 1. {
+                            Icon::new(Hi(heart))
+                        } else {
+                            // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
+                            Icon::default()
+                                .path(format!("soft/icons/{heart}.svg"))
+                                .transform(Transformation::scale(size(pop, pop)))
+                        }),
+                    )
                 })
                 .child(icon_button(
                     "save",

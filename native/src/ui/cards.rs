@@ -65,32 +65,59 @@ pub fn play_song(song: SongItem, cx: &mut App) {
 }
 
 /// Play the whole thing without opening it (`playItem`): an album or playlist is fetched first and
-/// becomes the queue, its radio seeding autoplay.
-pub fn play_item(item: &BrowseItem, shuffle: bool, cx: &mut App) {
+/// becomes the queue, its radio seeding autoplay; the player opens once it is in hand. From a
+/// card's play button (`card`), that button shows the loader until the first song has started.
+pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: &mut App) {
     if item.kind == "song" {
         return play_song(as_song(item), cx);
     }
-    nav::open_player(cx);
+    if let Some(card) = &card {
+        hover::hold(cx, card, true);
+    }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
-    nav::try_run(cx, move |st| async move {
-        let got = if kind == "album" {
-            limusic_core::pages::album(&st, id.clone())
-                .await
-                .map(|a| (a.items, a.playlist_id, a.continuation))
-        } else {
-            // On Repeat is built here: it has no radio to seed autoplay with.
-            let source = (id != ON_REPEAT_ID).then(|| id.clone());
-            limusic_core::pages::playlist(&st, id.clone(), None, None)
-                .await
-                .map(|p| (p.items, source, p.continuation))
+    let st = nav::state(cx);
+    let fetch = {
+        let st = st.clone();
+        limusic_core::rt::spawn(async move {
+            let got = if kind == "album" {
+                limusic_core::pages::album(&st, id.clone())
+                    .await
+                    .map(|a| (a.items, a.playlist_id, a.continuation))
+            } else {
+                // On Repeat is built here: it has no radio to seed autoplay with.
+                let source = (id != ON_REPEAT_ID).then(|| id.clone());
+                limusic_core::pages::playlist(&st, id.clone(), None, None)
+                    .await
+                    .map(|p| (p.items, source, p.continuation))
+            };
+            got.map_err(|e| {
+                tracing::warn!("could not play {id}: {e}");
+                t("toasts.could_not_play")
+            })
+        })
+    };
+    cx.spawn(async move |cx| {
+        let failed = match fetch.await.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok((items, source, more)) => {
+                cx.update(nav::open_player);
+                let _ = limusic_core::rt::spawn(async move {
+                    st.play_tracks(items, None, source, Some(title), shuffle, more, None).await
+                })
+                .await;
+                None
+            }
+            Err(e) => Some(e),
         };
-        let (items, source, more) = got.map_err(|e| {
-            tracing::warn!("could not play {id}: {e}");
-            t("toasts.could_not_play")
-        })?;
-        st.play_tracks(items, None, source, Some(title), shuffle, more, None).await;
-        Ok(None)
-    });
+        cx.update(|cx| {
+            if let Some(card) = &card {
+                hover::hold(cx, card, false);
+            }
+            if let Some(e) = failed {
+                super::toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Queue the whole thing without opening it (`enqueueItem`): next, or at the end.
@@ -141,7 +168,8 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
             [(t("player.play"), "PlayIcon", false), (t("player.shuffle"), "ShuffleIcon", true)]
         {
             let it = item.clone();
-            menu = menu.item(entry(label, icon, Rc::new(move |cx| play_item(&it, shuffle, cx))));
+            let play = Rc::new(move |cx: &mut App| play_item(&it, shuffle, None, cx));
+            menu = menu.item(entry(label, icon, play));
         }
         menu = menu.separator();
         for (label, icon, next) in [
@@ -225,7 +253,7 @@ pub fn face(
     };
     let play = (!round).then(|| {
         if live {
-            let it = item.clone();
+            let (it, card) = (item.clone(), id.clone());
             div()
                 .id(SharedString::from(format!("{id}-play")))
                 .absolute()
@@ -236,7 +264,10 @@ pub fn face(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    play_item(&it, false, cx)
+                    // Already starting (the web disables the button meanwhile).
+                    if !hover::held(cx, &card) {
+                        play_item(&it, false, Some(card.clone()), cx)
+                    }
                 })
                 .into_any_element()
         } else {
@@ -252,7 +283,14 @@ pub fn face(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon("PlayIcon").size(px(16.)).text_color(on_primary)),
+                    .child(match look.busy {
+                        Some(since) => {
+                            motion::loader(since, 24., on_primary, still).into_any_element()
+                        }
+                        None => {
+                            icon("PlayIcon").size(px(16.)).text_color(on_primary).into_any_element()
+                        }
+                    }),
                 look.play,
             )
             .into_any_element()
