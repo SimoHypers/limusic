@@ -8,6 +8,7 @@ use gpui::{
     div, list, prelude::*, px, AnyElement, Context, Entity, FontWeight, ListAlignment, ListState,
     SharedString, Window,
 };
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::ActiveTheme as _;
 use innertube::models::browse::{HomeChip, Section};
 use limusic_core::state::AppState;
@@ -177,25 +178,18 @@ impl HomePage {
     }
 
     fn chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let chip = |key: SharedString, label: String, on: bool, params: Option<String>| {
-            div()
-                .id(key)
-                .flex_none()
-                .px_3()
-                .py_1p5()
+            Button::new(key)
+                .map(|b| if on { b.primary() } else { b.secondary() })
+                .label(label)
                 .rounded_full()
-                .text_sm()
+                .px_3()
                 .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme.primary).text_color(theme.primary_foreground))
-                .when(!on, |d| d.bg(theme.secondary).hover(|s| s.bg(theme.muted)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.selected != params {
                         this.load(params.clone(), cx);
                     }
                 }))
-                .child(label)
         };
         div()
             .id("chips")

@@ -1,13 +1,16 @@
-//! Small pieces every view draws with: icons, covers, buttons, sliders, times.
+//! Small pieces every view draws with: icons, covers, the icon button, the range slider, times.
 
 use gpui::{
     div, img, prelude::*, px, relative, svg, AnyElement, App, ClickEvent, Div, Entity, Hsla,
-    MouseButton, Pixels, SharedString, SharedUri, Stateful, Window,
+    MouseButton, Pixels, SharedString, SharedUri, Window,
 };
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::slider::SliderState;
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::SongItem;
+
+use super::tracks::Hi;
 
 pub(super) fn icon(name: &str) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none()
@@ -80,49 +83,45 @@ pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &
     }
 }
 
-/// A round icon button (the web UI's ghost `icon-sm`): a wash on hover, a tooltip saying what it
-/// does. It keeps its click (and the press before it) to itself, so the bar under it does not
-/// also take it.
+/// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
+/// button takes it: the kit's own ghost hovers with `accent`, which here is the rows' tinted wash.
+pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let hover = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(color)
+        .hover(hover)
+        .active(theme.muted)
+}
+
+/// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px circle, the icon at
+/// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
+/// it) to itself, so the bar or card under it does not also take it. A caller can still turn it
+/// into another variant (`.primary()`, `.secondary()`) or size.
 pub(super) fn icon_button(
     id: impl Into<gpui::ElementId>,
-    name: &str,
+    name: &'static str,
     icon_px: f32,
     label: String,
     color: Hsla,
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let hover = cx.theme().muted.opacity(0.5);
-    bare_icon_button(id, name, icon_px, label, color, on_click).hover(move |s| s.bg(hover))
-}
-
-/// [`icon_button`] without its hover wash, for a caller that sets its own: GPUI allows one.
-pub(super) fn bare_icon_button(
-    id: impl Into<gpui::ElementId>,
-    name: &str,
-    icon_px: f32,
-    label: String,
-    color: Hsla,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
+) -> Button {
+    Button::new(id)
+        .custom(ghost(color, cx))
+        .icon(Icon::new(Hi(name)))
+        // The kit draws a button's icon at 3/4 of the button's size: ask for that, then set the
+        // box back to 32px.
+        .with_size(px(icon_px / 0.75))
         .size(px(32.))
-        .flex_none()
         .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-        })
+        .tooltip(label)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
             on_click(ev, window, cx)
         })
-        .child(icon(name).size(px(icon_px)).text_color(color))
 }
 
 /// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color

@@ -210,27 +210,23 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
     };
     let play = (!round).then(|| {
         let it = item.clone();
-        div()
-            .id(SharedString::from(format!("{id}-play")))
-            .absolute()
-            .bottom_2()
-            .right_2()
-            .size_9()
-            .rounded_full()
-            .bg(primary)
-            .shadow_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                play_item(&it, false, cx)
-            })
-            .child(icon("PlayIcon").size(px(16.)).text_color(on_primary))
+        icon_button(
+            SharedString::from(format!("{id}-play")),
+            "PlayIcon",
+            16.,
+            t("player.play"),
+            on_primary,
+            cx,
+            move |_, _, cx| play_item(&it, false, cx),
+        )
+        .primary()
+        .size_9()
+        .absolute()
+        .bottom_2()
+        .right_2()
+        .shadow_lg()
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
     });
     let more = {
         let it = item.clone();
@@ -245,7 +241,7 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
             .group_hover(group.clone(), |s| s.visible())
             .child(
                 gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
-                    .ghost()
+                    .custom(ghost(theme.foreground, cx))
                     .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
                     .tooltip(t("a11y.track_options"))

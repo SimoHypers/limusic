@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, ClickEvent, Context, Entity, FontWeight, Window};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::ActiveTheme as _;
 use limusic_core::rt;
@@ -128,14 +129,8 @@ impl PlayerBar {
 impl Render for PlayerBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, primary, border, secondary) = (
-            theme.foreground,
-            theme.muted_foreground,
-            theme.primary,
-            theme.border,
-            theme.secondary,
-        );
-        let (primary_fg, danger) = (theme.primary_foreground, theme.danger);
+        let (fg, muted, primary, border, danger) =
+            (theme.foreground, theme.muted_foreground, theme.primary, theme.border, theme.danger);
         let card = theme::extra(cx).card;
         let pb = self.playback.read(cx);
         let q = self.queue.read(cx);
@@ -217,7 +212,6 @@ impl Render for PlayerBar {
             _ => t("player.repeat_off"),
         };
         let st = self.state.clone();
-        let play_hover = primary.opacity(0.8);
         let transport = div()
             .flex()
             .items_center()
@@ -241,17 +235,17 @@ impl Render for PlayerBar {
                 call(|st| Box::pin(async move { st.prev_in_queue().await })),
             ))
             .child(
-                bare_icon_button(
+                icon_button(
                     "toggle",
                     if playing { "PauseIcon" } else { "PlayIcon" },
                     20.,
                     t(if playing { "player.pause" } else { "player.play" }),
-                    primary_fg,
+                    fg,
+                    cx,
                     call(|st| Box::pin(async move { st.resume_or_toggle().await })),
                 )
-                .size(px(36.))
-                .bg(primary)
-                .hover(move |s| s.bg(play_hover)),
+                .primary()
+                .size(px(36.)),
             )
             .child(icon_button(
                 "next",
@@ -288,15 +282,6 @@ impl Render for PlayerBar {
             .child(div().min_w(px(40.)).child(clock(duration)));
 
         let st = self.state.clone();
-        // Pressed (its panel or tab is open): the secondary fill, as the web UI's `secondary` variant.
-        let wash = cx.theme().muted.opacity(0.5);
-        let lit = move |b: gpui::Stateful<gpui::Div>, on: bool| {
-            if on {
-                b.bg(secondary).hover(move |s| s.bg(secondary.opacity(0.8)))
-            } else {
-                b.hover(move |s| s.bg(wash))
-            }
-        };
         let volume_group = div()
             .flex()
             .items_center()
@@ -328,28 +313,32 @@ impl Render for PlayerBar {
             .flex()
             .items_center()
             .gap_0p5()
-            .child(lit(
-                bare_icon_button(
+            .child(
+                icon_button(
                     "lyrics",
                     "Mic01Icon",
                     20.,
                     t("player.lyrics"),
                     fg,
+                    cx,
                     self.panels(Panels::toggle_lyrics),
-                ),
-                lyrics_lit,
-            ))
-            .child(lit(
-                bare_icon_button(
+                )
+                // Pressed (its panel or tab is open): the web UI's `secondary` variant.
+                .when(lyrics_lit, |b| b.secondary()),
+            )
+            .child(
+                icon_button(
                     "queue",
                     "Queue01Icon",
                     20.,
                     t("player.queue"),
                     fg,
+                    cx,
                     self.panels(Panels::toggle_queue),
-                ),
-                queue_lit,
-            ))
+                )
+                // Pressed (its panel or tab is open): the web UI's `secondary` variant.
+                .when(queue_lit, |b| b.secondary()),
+            )
             .child(icon_button(
                 "player",
                 if player_open { "ArrowDown01Icon" } else { "ArrowUp01Icon" },

@@ -211,6 +211,7 @@ impl QueueList {
                     SharedString::from(format!("queue-more-{ix}")),
                     song,
                     if current { From::List } else { From::Queue(ix) },
+                    cx,
                 ),
             ))
             .context_menu({

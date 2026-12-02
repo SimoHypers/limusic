@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, Context, Entity, FontWeight, SharedString, Window};
-use gpui_component::ActiveTheme as _;
+use gpui::{div, prelude::*, Context, Entity, FontWeight, Window};
+use gpui_component::tab::{Tab as KitTab, TabBar};
+use gpui_component::{ActiveTheme as _, Icon};
 use innertube::BrowseItem;
 use limusic_core::state::AppState;
 
 use super::cards;
-use super::widgets::icon;
+use super::tracks::Hi;
 use crate::i18n::t;
 use crate::model::Library;
 use crate::theme;
@@ -57,9 +58,7 @@ impl LibraryPage {
 impl Render for LibraryPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, fg, bg_on, border) =
-            (theme.muted_foreground, theme.foreground, theme.background, theme.border);
-        let tab_bg = theme.muted;
+        let muted = theme.muted_foreground;
         let lib = self.library.read(cx);
         let signed_out = !self.state.it.is_logged_in();
         let (items, empty): (Vec<BrowseItem>, &str) = match self.tab {
@@ -81,35 +80,17 @@ impl Render for LibraryPage {
         } else {
             cards::grid("lib", &items, cx).into_any_element()
         };
-        let tabs = div()
+        let tabs = TabBar::new("library-tabs")
+            .segmented()
             .mb_4()
-            .p_1()
-            .flex()
-            .gap_1()
             .self_start()
-            .rounded(theme::radius_lg())
-            .bg(tab_bg)
-            .children(TABS.iter().map(|&(tab, key, icon_name)| {
-                let on = tab == self.tab;
-                div()
-                    .id(SharedString::from(key))
-                    .px_3()
-                    .py_1()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .rounded(theme::radius_md())
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .text_color(if on { fg } else { muted })
-                    .when(on, |d| d.bg(bg_on).border_1().border_color(border).shadow_sm())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = tab;
-                        cx.notify();
-                    }))
-                    .child(icon(icon_name).size(px(16.)).text_color(if on { fg } else { muted }))
-                    .child(t(key))
+            .selected_index(TABS.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0))
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                this.tab = TABS[*ix].0;
+                cx.notify();
+            }))
+            .children(TABS.iter().map(|&(_, key, icon_name)| {
+                KitTab::new().label(t(key)).icon(Icon::new(Hi(icon_name)))
             }));
         div().size_full().child(
             div()

@@ -11,9 +11,11 @@ use gpui::{
     div, img, prelude::*, px, relative, AnyView, Context, Entity, FontWeight, SharedUri,
     StyleRefinement, Window,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::tab::{Tab as KitTab, TabBar};
+use gpui_component::{ActiveTheme as _, Icon};
 use limusic_core::state::AppState;
 
+use super::tracks::Hi;
 use super::widgets::*;
 use super::{engine, CoverLyric, LyricsView, Models, Panels, QueueList, Tab, BAR_H};
 use crate::i18n::t;
@@ -101,44 +103,6 @@ impl NowPlaying {
             showing: None,
         }
     }
-
-    fn tab(
-        &self,
-        tab: Tab,
-        icon_name: &str,
-        label: String,
-        active: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
-        let (fg, muted) = (theme.foreground, theme.muted_foreground);
-        let panels = self.panels.clone();
-        div()
-            .id(("np-tab", tab as usize))
-            .relative()
-            .h(px(36.))
-            .px_0p5()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .text_color(if active { fg } else { muted })
-            .hover(move |s| s.text_color(fg))
-            .on_click(move |_, _, cx| {
-                panels.update(cx, |p, cx| {
-                    p.set_tab(tab);
-                    cx.notify();
-                })
-            })
-            .child(icon(icon_name).size(px(16.)).text_color(if active { fg } else { muted }))
-            .child(label)
-            // The line under the open tab.
-            .when(active, |d| {
-                d.child(div().absolute().left_0().right_0().bottom(px(1.)).h(px(2.)).bg(fg))
-            })
-    }
 }
 
 impl Render for NowPlaying {
@@ -162,12 +126,13 @@ impl Render for NowPlaying {
 
         let stage_el = stage.then(|| {
             let panels = self.panels.clone();
-            let way_out = bare_icon_button(
+            let way_out = icon_button(
                 "np-minimize",
                 "ArrowDown01Icon",
                 20.,
                 t("player.minimize_player"),
                 muted,
+                cx,
                 move |_, _, cx| {
                     panels.update(cx, |p, cx| {
                         p.set_player(false);
@@ -175,8 +140,7 @@ impl Render for NowPlaying {
                     })
                 },
             )
-            .size(px(36.))
-            .hover(move |s| s.bg(hairline));
+            .size(px(36.));
             let picture = match now
                 .as_ref()
                 .and_then(|s| s.thumbnail.clone())
@@ -288,12 +252,13 @@ impl Render for NowPlaying {
 
         let panels = self.panels.clone();
         let enlarge = (tab == Tab::Lyrics).then(|| {
-            bare_icon_button(
+            icon_button(
                 "np-enlarge",
                 if big { "Minimize01Icon" } else { "Maximize01Icon" },
                 16.,
                 t(if big { "player.shrink_lyrics" } else { "player.enlarge_lyrics" }),
                 muted,
+                cx,
                 move |_, _, cx| {
                     panels.update(cx, |p, cx| {
                         p.big = !p.big;
@@ -301,7 +266,6 @@ impl Render for NowPlaying {
                     })
                 },
             )
-            .hover(move |s| s.bg(hairline))
         });
         let tabs = div()
             .flex_none()
@@ -312,26 +276,26 @@ impl Render for NowPlaying {
             .pt_3()
             .when(big, |d| d.justify_end())
             .when(!big, |d| {
+                let panels = self.panels.clone();
+                let tabs = [
+                    (Tab::Queue, "Queue01Icon", "player.queue"),
+                    (Tab::Lyrics, "Mic01Icon", "player.lyrics"),
+                ];
                 d.child(
-                    div()
+                    TabBar::new("np-tabs")
+                        .underline()
                         .flex_1()
-                        .flex()
-                        .items_center()
-                        .gap_5()
-                        .child(self.tab(
-                            Tab::Queue,
-                            "Queue01Icon",
-                            t("player.queue"),
-                            tab == Tab::Queue,
-                            cx,
-                        ))
-                        .child(self.tab(
-                            Tab::Lyrics,
-                            "Mic01Icon",
-                            t("player.lyrics"),
-                            tab == Tab::Lyrics,
-                            cx,
-                        )),
+                        .selected_index(tabs.iter().position(|(x, ..)| *x == tab).unwrap_or(0))
+                        .on_click(move |ix, _, cx| {
+                            let to = tabs[*ix].0;
+                            panels.update(cx, |p, cx| {
+                                p.set_tab(to);
+                                cx.notify();
+                            })
+                        })
+                        .children(tabs.iter().map(|&(_, icon_name, key)| {
+                            KitTab::new().label(t(key)).icon(Icon::new(Hi(icon_name)))
+                        })),
                 )
             })
             .children(enlarge);

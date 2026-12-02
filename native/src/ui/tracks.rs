@@ -122,10 +122,15 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
 }
 
 /// The row's ⋯: the track menu under it, shown while the row is hovered.
-pub fn menu_button(id: impl Into<ElementId>, song: &SongItem, from: From) -> impl IntoElement {
+pub fn menu_button(
+    id: impl Into<ElementId>,
+    song: &SongItem,
+    from: From,
+    cx: &App,
+) -> impl IntoElement {
     let song = song.clone();
     Button::new(id)
-        .ghost()
+        .custom(super::widgets::ghost(cx.theme().foreground, cx))
         .icon(Icon::new(Hi("MoreHorizontalIcon")))
         .tooltip(t("a11y.track_options"))
         .dropdown_menu(move |menu, _, _| track_menu(menu, &song, from))
@@ -243,6 +248,7 @@ pub fn track_row(
                 SharedString::from(format!("{id}-more")),
                 song,
                 from,
+                cx,
             )),
         )
         .context_menu(move |menu, _, _| track_menu(menu, &menu_song, from))

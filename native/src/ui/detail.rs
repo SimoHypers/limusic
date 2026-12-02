@@ -8,13 +8,14 @@ use gpui::{
     div, list, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ListAlignment,
     ListState, SharedString, Window,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Icon};
 use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
 use limusic_core::state::{AppState, ON_REPEAT_ID};
 
 use super::cards;
 use super::nav::{self, fetch, Page};
-use super::tracks::{self, RowOpts};
+use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use crate::i18n::t;
 use crate::model::Playback;
@@ -240,37 +241,26 @@ impl DetailPage {
         });
     }
 
+    /// Play, Shuffle or Radio under a header (`rounded-full` in the web UI): the kit's primary
+    /// button, or its outline one.
     fn pill(
         &self,
         id: &'static str,
-        icon_name: &str,
+        icon_name: &'static str,
         label: String,
         primary: bool,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut App) + 'static,
     ) -> impl IntoElement {
-        let theme = cx.theme();
-        let (bg, fg, border, wash) =
-            (theme.primary, theme.primary_foreground, theme.border, theme.accent);
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap_2()
+        Button::new(id)
+            .map(|b| if primary { b.primary() } else { b.outline() })
+            .icon(Icon::new(Hi(icon_name)))
+            .label(label)
             .rounded_full()
-            .py_2p5()
-            .text_sm()
+            .h(px(40.))
+            .px(px(if primary { 24. } else { 20. }))
             .font_weight(FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .when(primary, |d| d.px_6().bg(bg).text_color(fg).hover(|s| s.opacity(0.9)))
-            .when(!primary, |d| d.px_5().border_1().border_color(border).hover(move |s| s.bg(wash)))
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-            .child(icon(icon_name).size(px(16.)).text_color(if primary {
-                fg
-            } else {
-                theme.foreground
-            }))
-            .child(label)
     }
 
     fn header(&mut self, cx: &mut Context<Self>) -> AnyElement {
