@@ -26,6 +26,16 @@ FONTS = [
         ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'greek', 'vietnamese'],
         [600, 700],
     ),
+    # The preset themes' faces (layout.css `.theme-*`), each both body and heading there.
+    (
+        'montserrat',
+        'montserrat',
+        'Montserrat',
+        ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'vietnamese'],
+        [400, 500, 600, 700],
+    ),
+    ('outfit', 'outfit', 'Outfit', ['latin', 'latin-ext'], [400, 500, 600, 700]),
+    ('dm-sans', 'dm-sans', 'DM Sans', ['latin', 'latin-ext'], [400, 500, 600, 700]),
 ]
 
 OUT.mkdir(parents=True, exist_ok=True)

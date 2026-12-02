@@ -74,36 +74,61 @@ macro_rules! icons {
 icons!(
     ArrowDown01Icon,
     ArrowDownWideNarrowIcon,
+    ArrowRight01Icon,
     ArrowUp01Icon,
     ArrowUpNarrowWideIcon,
     Cancel01Icon,
+    ComputerIcon,
     Delete02Icon,
     Home01Icon,
     InfinityIcon,
     LibraryIcon,
+    ListRestartIcon,
     LogoMark,
     Maximize01Icon,
     Mic01Icon,
     Minimize01Icon,
+    Moon02Icon,
+    MoreHorizontalIcon,
     MusicNote01Icon,
+    MusicNoteSquare02Icon,
     NextIcon,
     PauseIcon,
     PlayIcon,
+    Playlist02Icon,
     PreviousIcon,
     Queue01Icon,
+    Radio02Icon,
     RepeatIcon,
     RepeatOne01Icon,
     Search01Icon,
     Settings01Icon,
+    Share08Icon,
     ShuffleIcon,
+    SquareStackIcon,
+    Sun01Icon,
+    Tick02Icon,
+    UserListIcon,
+    UserSharingIcon,
     VolumeHighIcon,
     VolumeMute02Icon,
+    Vynil02Icon,
 );
 
 pub struct Assets;
 
+/// The icons gpui-component draws inside its own menus, dialogs and inputs, by the path it asks
+/// for, as the HugeIcons the rest of the app uses.
+const KIT: &[(&str, &str)] = &[
+    ("icons/check.svg", "icons/Tick02Icon.svg"),
+    ("icons/chevron-right.svg", "icons/ArrowRight01Icon.svg"),
+    ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
+    ("icons/close.svg", "icons/Cancel01Icon.svg"),
+];
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let path = KIT.iter().find(|(kit, _)| *kit == path).map_or(path, |(_, ours)| ours);
         Ok(ICONS.iter().find(|(p, _)| *p == path).map(|(_, b)| Cow::Borrowed(*b)))
     }
 
@@ -122,6 +147,9 @@ mod tests {
             assert!(svg.starts_with(b"<svg"), "{path}");
         }
         assert!(super::Assets.load("icons/Nope.svg").unwrap().is_none());
+        for (kit, _) in super::KIT {
+            assert!(super::Assets.load(kit).unwrap().is_some(), "{kit}");
+        }
     }
 
     /// An exported icon left out of `icons!` draws nothing, with no error anywhere.
