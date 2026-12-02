@@ -72,7 +72,7 @@ impl Render for LibraryPage {
         };
         let note = |text: String| div().py_8().text_sm().text_color(muted).child(text);
         let body = if lib.loading && !lib.loaded {
-            note(t("common.loading")).into_any_element()
+            super::skeleton::grid(12).into_any_element()
         } else if let (Some(e), false) = (&lib.error, lib.loaded) {
             note(e.clone()).into_any_element()
         } else if items.is_empty() {

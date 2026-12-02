@@ -460,15 +460,18 @@ impl DetailPage {
                     ))
                     .into_any_element()
             }
-            Row::Footer => {
-                let text = match (&self.data, &self.error) {
-                    (None, Some(e)) => Some(e.clone()),
-                    (None, None) => Some(t("common.loading")),
-                    _ if self.loading_more => Some(t("common.loading")),
-                    _ => None,
-                };
-                div().px_6().py_10().text_sm().text_color(muted).children(text).into_any_element()
-            }
+            Row::Footer => match (&self.data, &self.error) {
+                (None, Some(e)) => div()
+                    .px_6()
+                    .py_10()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(e.clone())
+                    .into_any_element(),
+                (None, None) => super::skeleton::spinner(cx).into_any_element(),
+                _ if self.loading_more => super::skeleton::spinner(cx).into_any_element(),
+                _ => div().py_10().into_any_element(),
+            },
         }
     }
 }

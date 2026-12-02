@@ -19,6 +19,7 @@ mod now;
 mod queue;
 mod search;
 mod settings;
+mod skeleton;
 mod toast;
 mod tracks;
 mod widgets;

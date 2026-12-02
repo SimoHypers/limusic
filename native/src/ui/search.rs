@@ -112,7 +112,9 @@ impl Render for SearchPage {
         };
         let body = match &self.status {
             Status::Idle => note(t("common.search_prompt")),
-            Status::Searching => note(t("common.searching")),
+            Status::Searching => {
+                div().children((0..8).map(|_| super::skeleton::row())).into_any_element()
+            }
             Status::Failed(e) => note(e.clone()),
             Status::Done if self.results.is_empty() => {
                 note(tf("common.no_results", &[("query", &self.query)]))

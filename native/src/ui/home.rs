@@ -249,7 +249,9 @@ impl HomePage {
                     .into_any_element()
             }
             _ => match &self.status {
-                Status::Loading => note(t("common.loading")),
+                Status::Loading => {
+                    div().px_6().child(super::skeleton::shelves(3)).into_any_element()
+                }
                 Status::Failed(e) => note(e.clone()),
                 Status::Ready if self.sections.is_empty() => {
                     note(t(if self.state.it.is_logged_in() {
@@ -258,7 +260,9 @@ impl HomePage {
                         "home.signed_out_hint"
                     }))
                 }
-                Status::Ready if self.loading_more => note(t("common.loading")),
+                Status::Ready if self.loading_more => {
+                    super::skeleton::spinner(cx).into_any_element()
+                }
                 Status::Ready => div().h(px(24.)).into_any_element(),
             },
         }
