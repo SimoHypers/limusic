@@ -34,6 +34,11 @@ pub enum From {
     List,
     /// A queue row, by its index: the menu can take it out.
     Queue(usize),
+    /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
+    /// unless the window is too narrow for the bar's heart.
+    Bar {
+        narrow: bool,
+    },
 }
 
 /// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
@@ -46,23 +51,21 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             .icon(Icon::new(Hi(icon)))
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| f(cx))
     };
-    let s = song.clone();
-    let mut menu = menu
-        .item(item(
-            &t("player.play_next"),
-            "ArrowUpNarrowWideIcon",
-            Rc::new(move |cx| {
-                nav::enqueue(cx, vec![s.clone()], true, None, None);
-            }),
-        ))
-        .item({
-            let s = song.clone();
-            item(
+    let mut menu = menu;
+    if !matches!(from, From::Bar { .. }) {
+        let (s, s2) = (song.clone(), song.clone());
+        menu = menu
+            .item(item(
+                &t("player.play_next"),
+                "ArrowUpNarrowWideIcon",
+                Rc::new(move |cx| nav::enqueue(cx, vec![s.clone()], true, None, None)),
+            ))
+            .item(item(
                 &t("player.add_to_queue"),
                 "ArrowDownWideNarrowIcon",
-                Rc::new(move |cx| nav::enqueue(cx, vec![s.clone()], false, None, None)),
-            )
-        });
+                Rc::new(move |cx| nav::enqueue(cx, vec![s2.clone()], false, None, None)),
+            ));
+    }
     if !local {
         let s = song.clone();
         menu = menu.item(item(
@@ -73,7 +76,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         ));
     }
-    if !local {
+    if !local && from != (From::Bar { narrow: false }) {
         let liked = super::rating::rating_of(song, cx) == Rating::Like;
         let s = song.clone();
         menu = menu.item(

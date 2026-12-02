@@ -103,6 +103,7 @@ icons!(
     MinusSignIcon,
     Moon02Icon,
     MoreHorizontalIcon,
+    MoreVerticalIcon,
     MusicNote01Icon,
     MusicNoteSquare02Icon,
     NextIcon,

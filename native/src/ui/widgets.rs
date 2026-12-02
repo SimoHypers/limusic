@@ -55,6 +55,33 @@ pub(super) fn clock(secs: f64) -> String {
     }
 }
 
+/// The artist line (`ArtistLine.svelte`): each artist with a channel links to its page (lit and
+/// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
+/// line too long for its box is cut at the end.
+pub(super) fn artist_line(id: &'static str, song: &SongItem, cx: &App) -> Div {
+    let line = div().min_w_0().flex().overflow_hidden().whitespace_nowrap();
+    let runs = &song.artist_runs;
+    if !runs.iter().any(|r| r.id.is_some()) {
+        return line.child(div().min_w_0().truncate().child(song.artists.clone()));
+    }
+    let fg = cx.theme().foreground;
+    line.children(runs.iter().enumerate().map(|(i, r)| {
+        let d = div().id((id, i)).child(r.text.clone());
+        let d = if i + 1 == runs.len() { d.min_w_0().truncate() } else { d.flex_none() };
+        match r.id.clone() {
+            Some(artist) => d
+                .cursor_pointer()
+                .hover(move |s| s.text_color(fg).underline())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
+                }),
+            None => d,
+        }
+    }))
+}
+
 /// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
 pub(super) fn placeholder(side: Pixels, radius: Pixels, cx: &App) -> Div {
     let theme = cx.theme();

@@ -5,16 +5,19 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, size, ClickEvent, Context, Entity, FontWeight, Transformation, Window,
+    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight, Pixels,
+    ScrollEvent, Transformation, Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::ButtonVariants as _;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::{SliderEvent, SliderState};
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
-use super::tracks::Hi;
+use super::nav::{self, Page};
+use super::tracks::{self, Hi};
 use super::widgets::*;
 use super::{engine, motion, BoxFuture, Models, Panels};
 use crate::i18n::t;
@@ -32,7 +35,17 @@ pub struct PlayerBar {
     /// back to where the song or the saved volume was, four times a second.
     seeking: bool,
     volume_held: bool,
+    /// Wheel travel over the volume not yet turned into a step.
+    wheel: Pixels,
 }
+
+/// Below the web's `lg`, the heart and save to playlist leave the bar for its ⋮ menu, so the
+/// title keeps some room.
+const WIDE: f32 = 1024.;
+/// Volume moved by one notch of the wheel over it (`wheelVolume`).
+const WHEEL_STEP: i64 = 5;
+/// GPUI's Linux clients report a wheel notch as three lines.
+const NOTCH_LINES: f32 = 3.;
 
 impl PlayerBar {
     pub(super) fn new(
@@ -115,6 +128,22 @@ impl PlayerBar {
             volume,
             seeking: false,
             volume_held: false,
+            wheel: px(0.),
+        }
+    }
+
+    /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
+    /// notch over as pixel steps, so they are added up to a notch's worth first.
+    fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let notch = window.line_height() * NOTCH_LINES;
+        self.wheel += ev.delta.pixel_delta(window.line_height()).y;
+        let notches = (self.wheel / notch).trunc();
+        if notches != 0. {
+            self.wheel -= notch * notches;
+            let d = notches as i64 * WHEEL_STEP;
+            let st = self.state.clone();
+            rt::spawn_blocking(move || st.change_volume(|v| v + d));
         }
     }
 
@@ -189,7 +218,23 @@ impl Render for PlayerBar {
             move |_: &ClickEvent, _: &mut Window, _: &mut gpui::App| engine(&st, f)
         };
 
+        let wide = window.viewport_size().width >= px(WIDE);
+        // The queue's row when it is there: it carries the album and the artist links that a
+        // playlist on this machine keeps, and the now-playing event does not.
+        let song = now.as_ref().map(|s| {
+            q.items
+                .get(q.current)
+                .filter(|r| r.video_id == s.video_id)
+                .cloned()
+                .unwrap_or_else(|| s.clone())
+        });
+        let album = song
+            .as_ref()
+            .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
+            .and_then(|s| s.album_id.clone());
+        let menu_song = song.clone();
         let track = div()
+            .id("bar-track")
             .flex_1()
             .min_w_0()
             .flex()
@@ -211,10 +256,23 @@ impl Render for PlayerBar {
                             .gap_1p5()
                             .child(
                                 div()
+                                    .id("bar-title")
                                     .min_w_0()
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
+                                    // The title links to the song's album: there is no song page.
+                                    .when_some(album, |d, id| {
+                                        d.cursor_pointer()
+                                            .hover(|s| s.underline())
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                nav::go(Page::Album(id.clone()), cx)
+                                            })
+                                    })
                                     .child(
                                         now.as_ref()
                                             .map(|s| s.title.clone())
@@ -227,60 +285,82 @@ impl Render for PlayerBar {
                     )
                     .child(match &error {
                         Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
-                        None => div()
-                            .text_xs()
-                            .text_color(muted)
-                            .truncate()
-                            .child(now.as_ref().map(|s| s.artists.clone()).unwrap_or_default()),
+                        None => match &song {
+                            Some(s) => artist_line("bar-artist", s, cx),
+                            None => div(),
+                        }
+                        .text_xs()
+                        .text_color(muted),
                     }),
             )
-            // The heart (`toggleLike`, not for a file on this machine) and save to playlist. The web
-            // UI hides both under its `lg` width and lets the bar's menu carry them; this bar has no
-            // menu, so they stay.
-            .when_some(now.as_ref(), |d, s| {
-                let local = limusic_core::local::is_local_song(&s.video_id);
-                let liked = super::rating::rating_of(s, cx) == innertube::Rating::Like;
-                // The queue's row when it is there: it carries the album and the artist links
-                // that a playlist on this machine keeps, and the now-playing event does not.
-                let song = q
-                    .items
-                    .get(q.current)
-                    .filter(|r| r.video_id == s.video_id)
-                    .cloned()
-                    .unwrap_or_else(|| s.clone());
-                let save = song.clone();
+            // The heart (`toggleLike`, not for a file on this machine), save to playlist and the ⋮
+            // menu, one cluster. Under the web's `lg` width the first two drop and the menu
+            // carries them.
+            .when_some(song, |d, song| {
+                let local = limusic_core::local::is_local_song(&song.video_id);
+                let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
+                let (save, menu) = (song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
-                d.when(!local, |d| {
-                    d.child(
-                        icon_button(
-                            "like",
-                            heart,
-                            16.,
-                            t("common.like"),
-                            if liked { primary } else { muted },
-                            cx,
-                            move |_, _, cx| super::rating::toggle_like(&song, cx),
-                        )
-                        .icon(if pop == 1. {
-                            Icon::new(Hi(heart))
-                        } else {
-                            // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
-                            Icon::default()
-                                .path(format!("soft/icons/{heart}.svg"))
-                                .transform(Transformation::scale(size(pop, pop)))
-                        }),
-                    )
-                })
-                .child(icon_button(
-                    "save",
-                    "PlayListAddIcon",
-                    16.,
-                    t("player.save_to_playlist"),
-                    muted,
-                    cx,
-                    move |_, window, cx| super::picker::open(&save, window, cx),
-                ))
+                let more = Button::new("more")
+                    .custom(ghost(muted, cx))
+                    .icon(Icon::new(Hi("MoreVerticalIcon")))
+                    .with_size(px(16. / 0.75))
+                    .size(px(32.))
+                    .rounded_full()
+                    .tooltip(t("a11y.track_options"))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, _, cx| {
+                        tracks::track_menu(m, &menu, tracks::From::Bar { narrow: !wide }, cx)
+                    });
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .when(wide, |d| {
+                            d.when(!local, |d| {
+                                d.child(
+                                    icon_button(
+                                        "like",
+                                        heart,
+                                        16.,
+                                        t("common.like"),
+                                        if liked { primary } else { muted },
+                                        cx,
+                                        move |_, _, cx| super::rating::toggle_like(&song, cx),
+                                    )
+                                    .icon(if pop == 1. {
+                                        Icon::new(Hi(heart))
+                                    } else {
+                                        // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
+                                        Icon::default()
+                                            .path(format!("soft/icons/{heart}.svg"))
+                                            .transform(Transformation::scale(size(pop, pop)))
+                                    }),
+                                )
+                            })
+                            .child(icon_button(
+                                "save",
+                                "Add01Icon",
+                                16.,
+                                t("player.save_to_playlist"),
+                                muted,
+                                cx,
+                                move |_, window, cx| super::picker::open(&save, window, cx),
+                            ))
+                        })
+                        .child(more),
+                )
             });
+
+        // Right-clicking the cover or the title opens the ⋮ menu (the web's `data-ctx`).
+        let track = match menu_song {
+            Some(s) => track
+                .context_menu(move |m, _, cx| {
+                    tracks::track_menu(m, &s, tracks::From::Bar { narrow: !wide }, cx)
+                })
+                .into_any_element(),
+            None => track.into_any_element(),
+        };
 
         let (repeat_icon, next_mode) = match repeat.as_str() {
             "all" => ("RepeatIcon", RepeatMode::One),
@@ -364,9 +444,32 @@ impl Render for PlayerBar {
 
         let st = self.state.clone();
         let volume_group = div()
+            .id("volume")
+            .group("vol")
+            .relative()
             .flex()
             .items_center()
             .gap_1()
+            .on_scroll(cx.listener(Self::on_wheel))
+            // The level while the slider is in use (#609), out of the flow left of the speaker.
+            // shortcut: Latin digits, while the web formats them in the locale's; upgrade when a
+            // number formatter lands in i18n.rs.
+            .child(
+                div()
+                    // An id, or GPUI keeps no hover state for it and never redraws on the group's.
+                    .id("volume-level")
+                    .absolute()
+                    .right(relative(1.))
+                    .mr_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .text_xs()
+                    .text_color(theme.transparent)
+                    .group_hover("vol", move |s| s.text_color(muted))
+                    .child(format!("{volume}\u{a0}%")),
+            )
             .child(icon_button(
                 "mute",
                 if volume == 0 { "VolumeMute02Icon" } else { "VolumeHighIcon" },
