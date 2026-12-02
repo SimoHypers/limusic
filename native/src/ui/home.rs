@@ -261,7 +261,7 @@ impl HomePage {
                     }))
                 }
                 Status::Ready if self.loading_more => {
-                    super::skeleton::spinner(cx).into_any_element()
+                    div().px_6().child(super::skeleton::shelves(1)).into_any_element()
                 }
                 Status::Ready => div().h(px(24.)).into_any_element(),
             },

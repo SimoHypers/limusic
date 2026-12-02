@@ -468,8 +468,16 @@ impl DetailPage {
                     .text_color(muted)
                     .child(e.clone())
                     .into_any_element(),
-                (None, None) => super::skeleton::spinner(cx).into_any_element(),
-                _ if self.loading_more => super::skeleton::spinner(cx).into_any_element(),
+                (None, None) => super::skeleton::detail(
+                    matches!(self.page, Page::Artist(_)),
+                    !matches!(self.page, Page::Album(_)),
+                    8,
+                )
+                .into_any_element(),
+                _ if self.loading_more => div()
+                    .px_4()
+                    .children((0..3).map(|_| super::skeleton::row(true)))
+                    .into_any_element(),
                 _ => div().py_10().into_any_element(),
             },
         }

@@ -113,7 +113,7 @@ impl Render for SearchPage {
         let body = match &self.status {
             Status::Idle => note(t("common.search_prompt")),
             Status::Searching => {
-                div().children((0..8).map(|_| super::skeleton::row())).into_any_element()
+                div().children((0..8).map(|_| super::skeleton::row(true))).into_any_element()
             }
             Status::Failed(e) => note(e.clone()),
             Status::Done if self.results.is_empty() => {
