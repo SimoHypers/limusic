@@ -1122,6 +1122,18 @@ impl Db {
         )
     }
 
+    /// The Recap's song of the year, day by day: plays of `video_id` per local day (`2026-10-17`)
+    /// in `[since, now)`, oldest first, days without one left out.
+    pub fn song_days(&self, video_id: &str, since: i64, now: i64) -> Vec<(String, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT date(played_at, 'unixepoch', 'localtime') AS d, COUNT(*) FROM listens
+             WHERE video_id = ?1 AND played_at >= ?2 AND played_at < ?3 GROUP BY d ORDER BY d",
+            rusqlite::params![video_id, since, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     // --- playlist membership index (which of your playlists hold a track) ----------------------
     // Populated by `commands::sync_playlist_index`, which walks the library's owned playlists.
     // Nothing here talks to YouTube; it is the answer, cached, so a track list can draw the
@@ -2117,6 +2129,29 @@ mod tests {
         d.record_listen("noon", "N", at("2026-03-02 12:00:00"), 60);
         assert_eq!(d.hour_songs(0, i64::MAX, 22, 5), vec![("L".to_string(), 2, 90)]);
         assert_eq!(d.hour_songs(0, i64::MAX, 5, 12), vec![("D".to_string(), 1, 60)]);
+    }
+
+    /// One song's plays fold into local days; another song and the window's end stay out.
+    #[test]
+    fn song_days_count_one_song_per_local_day() {
+        let d = db();
+        let at = |local: &str| -> i64 {
+            d.0.lock()
+                .unwrap()
+                .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [local], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        d.record_listen("a", "A", at("2026-03-01 00:10:00"), 60);
+        d.record_listen("a", "A", at("2026-03-01 23:50:00"), 60);
+        d.record_listen("a", "A", at("2026-03-03 12:00:00"), 60);
+        d.record_listen("b", "B", at("2026-03-01 12:00:00"), 60);
+        d.record_listen("a", "A", at("2026-03-04 12:00:00"), 60);
+        assert_eq!(
+            d.song_days("a", 0, at("2026-03-04 00:00:00")),
+            vec![("2026-03-01".to_string(), 2), ("2026-03-03".to_string(), 1)]
+        );
     }
 
     /// On Repeat's old `plays` table moves into `listens`, length standing in for time heard.
