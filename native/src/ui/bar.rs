@@ -56,14 +56,23 @@ pub(super) fn wheel_volume(
     window: &Window,
 ) {
     let notch = window.line_height() * NOTCH_LINES;
-    *acc += ev.delta.pixel_delta(window.line_height()).y;
-    let notches = (*acc / notch).trunc();
-    if notches != 0. {
-        *acc -= notch * notches;
-        let d = notches as i64 * WHEEL_STEP;
+    let notches = notches(acc, ev.delta.pixel_delta(window.line_height()).y, notch);
+    if notches != 0 {
+        let d = notches * WHEEL_STEP;
         let st = st.clone();
         rt::spawn_blocking(move || st.change_volume(|v| v + d));
     }
+}
+
+/// Whole notches in `acc` once `delta` is added, taken out of it. Rounded, not cut: the smooth
+/// wheel hands a notch over as small steps whose sum can land a hair under it, and cutting left
+/// almost a notch behind, so every turn back the other way was eaten by it. Rounded, a notch counts
+/// halfway through its glide and leaves nothing behind.
+fn notches(acc: &mut Pixels, delta: Pixels, notch: Pixels) -> i64 {
+    *acc += delta;
+    let n = (*acc / notch).round();
+    *acc -= notch * n;
+    n as i64
 }
 
 impl PlayerBar {
@@ -585,5 +594,26 @@ impl Render for PlayerBar {
             .child(track)
             .child(center)
             .child(right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::px;
+
+    #[test]
+    fn every_notch_counts_both_ways() {
+        // One notch of 57 px as the smooth wheel hands it over: steps that sum a hair short.
+        let (notch, mut acc) = (px(57.), px(0.));
+        let mut turn = |sign: f32| {
+            (0..13)
+                .map(|_| super::notches(&mut acc, px(sign * 57. / 13. - sign * 1e-4), notch))
+                .sum::<i64>()
+        };
+        for _ in 0..4 {
+            assert_eq!(turn(1.), 1);
+            assert_eq!(turn(-1.), -1);
+        }
+        assert_eq!(turn(1.) + turn(1.), 2);
     }
 }
