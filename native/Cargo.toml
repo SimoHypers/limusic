@@ -54,3 +54,10 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# GPUI Kit with its tabs drawn as the web's (context/21 D34): segmented tabs are the web's pill
+# tabs (`Small`: its segmented picker), underline tabs its line tabs. Every change is marked
+# `LIMUSIC` in vendor/gpui-component/src/tab/; a kit bump re-vendors the new version and carries
+# them over.
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }

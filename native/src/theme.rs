@@ -254,7 +254,8 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (&mut k.popover_foreground, c("popover-foreground")),
         // shadcn's Tabs: a muted track, the open tab on the background, the others dimmed.
         (&mut k.tab_bar_segmented, muted),
-        (&mut k.tab_foreground, c("muted-foreground")),
+        // `text-foreground/60`, in dark `text-muted-foreground`.
+        (&mut k.tab_foreground, if dark { c("muted-foreground") } else { alpha(fg, 0.6) }),
         (&mut k.tab_active_foreground, fg),
         // shadcn's Switch is `bg-input` until it is on; its Dialog overlay is `bg-black/80`.
         (&mut k.switch, input),

@@ -573,7 +573,7 @@ impl LibraryPage {
             .self_start()
             .selected_index(TABS.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0))
             .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_tab(TABS[*ix].0, cx)))
-            .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key))));
+            .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key), 6.)));
         div()
             .px_6()
             .pt_6()

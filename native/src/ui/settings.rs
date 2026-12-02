@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, px, App, SharedString, Window};
 use gpui_component::setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{Icon, WindowExt as _};
+use gpui_component::{Icon, Sizable as _, WindowExt as _};
 use limusic_core::state::AppState;
 
 use super::nav::Ui;
@@ -200,8 +200,10 @@ fn picker(
 ) -> TabBar {
     let selected = items.iter().position(|(v, ..)| *v == current).unwrap_or(0);
     let values: Vec<&'static str> = items.iter().map(|(v, ..)| *v).collect();
+    // `small`: the web's segmented picker (SettingsDialog's qualityPicker), not its tabs.
     TabBar::new(id)
         .segmented()
+        .small()
         .selected_index(selected)
         .on_click(move |ix, window, cx| {
             pick(values[*ix], cx);

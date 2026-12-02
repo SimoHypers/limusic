@@ -241,11 +241,17 @@ pub(super) fn error_state(
         )
 }
 
-/// A kit tab with its icon before the label, as the web's tab triggers draw them. The kit's own
-/// `.icon()` makes an icon-only tab and drops the label.
-pub(super) fn icon_tab(icon_name: &'static str, label: String) -> Tab {
+/// A kit tab with its icon before the label, `gap` apart, as the web's tab triggers draw them (its
+/// own `gap-1.5`, the player's `gap-2` or `gap-2.5`). The kit's `.icon()` makes an icon-only tab
+/// and drops the label.
+pub(super) fn icon_tab(icon_name: &'static str, label: String, gap: f32) -> Tab {
     Tab::new().cursor_pointer().aria_label(label.clone()).child(
-        div().flex().items_center().gap_2().child(Icon::new(Hi(icon_name)).size_4()).child(label),
+        div()
+            .flex()
+            .items_center()
+            .gap(px(gap))
+            .child(Icon::new(Hi(icon_name)).size_4())
+            .child(label),
     )
 }
 

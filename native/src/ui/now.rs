@@ -700,8 +700,17 @@ impl Render for NpColumn {
                     cx.notify();
                 })
             })
-            .children(tabs.iter().map(|&(_, icon_name, key)| icon_tab(icon_name, t(key))));
-        let bar = if classic { bar.segmented() } else { bar.underline() };
+            // The web's default tabs share the row in classic (`flex-1` triggers); beside the
+            // stage they are its line tabs, `gap-5` apart, `px-0.5`.
+            .children(tabs.iter().map(|&(_, icon_name, key)| {
+                let tab = icon_tab(icon_name, t(key), if classic { 10. } else { 8. });
+                if classic {
+                    tab.flex_1()
+                } else {
+                    tab.inner_px(px(3.))
+                }
+            }));
+        let bar = if classic { bar.segmented() } else { bar.underline().tab_gap(px(20.)) };
         let head = div()
             .flex_none()
             .flex()
