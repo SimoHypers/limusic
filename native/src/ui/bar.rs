@@ -9,7 +9,7 @@ use gpui::{
     ScrollEvent, Transformation, Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
@@ -312,7 +312,7 @@ impl Render for PlayerBar {
                 let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
                 let (save, menu) = (song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
-                let more = Button::new("more")
+                let more = button("more")
                     .custom(ghost(muted, cx))
                     .icon(Icon::new(Hi("MoreVerticalIcon")))
                     .with_size(px(16. / 0.75))

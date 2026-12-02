@@ -209,7 +209,7 @@ fn picker(
             window.refresh();
         })
         .children(items.into_iter().map(|(_, label, icon)| {
-            let tab = Tab::new().label(label);
+            let tab = Tab::new().cursor_pointer().label(label);
             match icon {
                 Some(name) => tab.icon(Icon::new(Hi(name))),
                 None => tab,

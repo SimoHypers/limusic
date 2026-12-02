@@ -8,13 +8,14 @@ use gpui::{
     div, list, prelude::*, px, AnyElement, Context, Entity, FontWeight, ListAlignment, ListState,
     ScrollHandle, SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::ActiveTheme as _;
 use innertube::models::browse::{HomeChip, Section};
 use limusic_core::state::AppState;
 
 use super::cards;
 use super::nav::fetch;
+use super::widgets::button;
 use crate::i18n::t;
 use crate::model::Playback;
 use crate::theme;
@@ -189,7 +190,7 @@ impl HomePage {
 
     fn chips(&self, cx: &mut Context<Self>) -> AnyElement {
         let chip = |key: SharedString, label: String, on: bool, params: Option<String>| {
-            Button::new(key)
+            button(key)
                 .map(|b| if on { b.primary() } else { b.secondary() })
                 .label(label)
                 .rounded_full()

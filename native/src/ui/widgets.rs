@@ -230,7 +230,7 @@ pub(super) fn error_state(
                     div().max_w(px(448.)).text_sm().text_color(theme.muted_foreground).child(body),
                 )
                 .child(
-                    Button::new(id)
+                    button(id)
                         .outline()
                         .small()
                         .mt_3()
@@ -244,9 +244,16 @@ pub(super) fn error_state(
 /// A kit tab with its icon before the label, as the web's tab triggers draw them. The kit's own
 /// `.icon()` makes an icon-only tab and drops the label.
 pub(super) fn icon_tab(icon_name: &'static str, label: String) -> Tab {
-    Tab::new().aria_label(label.clone()).child(
+    Tab::new().cursor_pointer().aria_label(label.clone()).child(
         div().flex().items_center().gap_2().child(Icon::new(Hi(icon_name)).size_4()).child(label),
     )
+}
+
+/// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
+/// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
+/// arrow back with `.when(off, |b| b.cursor_default())`.
+pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
+    Button::new(id).cursor_pointer()
 }
 
 /// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
@@ -274,7 +281,7 @@ pub(super) fn icon_button(
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    Button::new(id)
+    button(id)
         .custom(ghost(color, cx))
         .icon(Icon::new(Hi(name)))
         // The kit draws a button's icon at 3/4 of the button's size: ask for that, then set the

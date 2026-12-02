@@ -8,7 +8,7 @@ use gpui::{
     div, list, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ListAlignment,
     ListState, ScrollHandle, SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::{ActiveTheme as _, Icon};
 use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
 use limusic_core::state::{AppState, ON_REPEAT_ID};
@@ -256,7 +256,7 @@ impl DetailPage {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut App) + 'static,
     ) -> impl IntoElement {
-        Button::new(id)
+        button(id)
             .map(|b| if primary { b.primary() } else { b.outline() })
             .icon(Icon::new(Hi(icon_name)))
             .label(label)

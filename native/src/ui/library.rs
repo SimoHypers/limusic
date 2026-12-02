@@ -11,7 +11,7 @@ use gpui::{
     div, img, list, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
     ListAlignment, ListState, PathPromptOptions, SharedString, Subscription, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab as KitTab, TabBar};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
@@ -23,7 +23,7 @@ use super::detail::{play_source, Source};
 use super::hover::{self, Draw};
 use super::nav::{self, fetch};
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{cover, cover_src, error_state, ghost, icon, icon_tab};
+use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_tab};
 use super::{cards, motion, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
@@ -628,7 +628,7 @@ impl LibraryPage {
         // Shuffle all leads (primary), Play all follows.
         let pill =
             |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
-                Button::new(id)
+                button(id)
                     .map(|b| if shuffle { b.primary() } else { b.outline() })
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
@@ -636,6 +636,7 @@ impl LibraryPage {
                     .h(px(36.))
                     .px_4()
                     .disabled(none)
+                    .when(none, |b| b.cursor_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         play_source(this.source(), None, shuffle, cx)
                     }))
@@ -733,16 +734,17 @@ impl LibraryPage {
                     .flex_none()
                     .gap_2()
                     .child(
-                        Button::new("rescan")
+                        button("rescan")
                             .custom(ghost(fg, cx))
                             .small()
                             .icon(Icon::new(Hi("Refresh01Icon")))
                             .label(scan_label)
                             .disabled(l.scanning || l.lib.folders.is_empty())
+                            .when(l.scanning || l.lib.folders.is_empty(), |b| b.cursor_default())
                             .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
                     )
                     .child(
-                        Button::new("add-folder")
+                        button("add-folder")
                             .outline()
                             .small()
                             .icon(Icon::new(Hi("Add01Icon")))
@@ -799,16 +801,19 @@ impl LibraryPage {
                 this.layout(false, cx);
                 cx.notify();
             }))
-            .children(views.into_iter().map(|(_, label)| KitTab::new().label(label)));
+            .children(
+                views.into_iter().map(|(_, label)| KitTab::new().cursor_pointer().label(label)),
+            );
         let pill =
             |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
-                Button::new(id)
+                button(id)
                     .map(|b| if shuffle { b.outline() } else { b.primary() })
                     .small()
                     .rounded_full()
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
                     .disabled(none)
+                    .when(none, |b| b.cursor_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         play_source(this.source(), None, shuffle, cx)
                     }))
@@ -913,7 +918,7 @@ impl LibraryPage {
                     if s.more_failed {
                         let label = t("common.try_again");
                         foot = foot.child(div().p_3().flex().justify_center().child(
-                            Button::new("more-retry").outline().small().label(label).on_click(
+                            button("more-retry").outline().small().label(label).on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     this.list_of(uploads).more_failed = false;
                                     this.more_songs(uploads, cx);

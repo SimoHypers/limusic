@@ -21,7 +21,7 @@ use gpui::{
     UnderlineStyle, Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::tab::TabBar;
 use gpui_component::tooltip::Tooltip;
@@ -448,7 +448,7 @@ impl NowPlaying {
         let liked = super::rating::rating_of(song, cx) == Rating::Like;
         let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
         let (like, menu) = (song.clone(), song.clone());
-        let more = Button::new("np-more")
+        let more = button("np-more")
             .custom(ghost(muted, cx))
             .icon(Icon::new(Hi("MoreVerticalIcon")))
             .with_size(px(20. / 0.75))
