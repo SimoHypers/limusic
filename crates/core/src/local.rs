@@ -110,6 +110,18 @@ pub fn remove_folder(db: &Db, path: &str) {
 
 // --- scanning -----------------------------------------------------------------------------------
 
+/// [`scan`] with the disk IO and tag parsing off the async runtime's worker threads, the covers
+/// then allowed to the front-end (the webview's asset protocol starts out allowing nothing).
+pub async fn rescan(state: &std::sync::Arc<AppState>) -> Result<LocalLibrary, String> {
+    let covers = state.covers_dir();
+    let st = state.clone();
+    let lib = crate::rt::spawn_blocking(move || scan(&st.db, &covers))
+        .await
+        .map_err(|e| e.to_string())?;
+    allow_covers(&state.app, &lib.songs);
+    Ok(lib)
+}
+
 /// Re-read the watched folders and return the whole library. Files whose mtime hasn't moved keep
 /// their stored tags, so a rescan of an unchanged collection is a stat() per file.
 ///

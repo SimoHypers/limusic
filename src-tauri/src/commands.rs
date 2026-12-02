@@ -2436,7 +2436,7 @@ pub async fn import_resolve(
 /// tiles without waiting for anyone to click a dead one.
 #[tauri::command]
 pub async fn get_local_library(state: St<'_>) -> Result<crate::local::LocalLibrary, String> {
-    scan_local(&state).await
+    crate::local::rescan(&state).await
 }
 
 #[tauri::command]
@@ -2445,7 +2445,7 @@ pub async fn add_local_folder(
     path: String,
 ) -> Result<crate::local::LocalLibrary, String> {
     crate::local::add_folder(&state.db, path);
-    scan_local(&state).await
+    crate::local::rescan(&state).await
 }
 
 /// Stop watching a folder. Its tracks disappear from the library on the rescan that follows (they
@@ -2456,20 +2456,7 @@ pub async fn remove_local_folder(
     path: String,
 ) -> Result<crate::local::LocalLibrary, String> {
     crate::local::remove_folder(&state.db, &path);
-    scan_local(&state).await
-}
-
-/// Disk IO + tag parsing off the async runtime's worker threads.
-async fn scan_local(state: &Arc<AppState>) -> Result<crate::local::LocalLibrary, String> {
-    let app = state.app.clone();
-    let covers = state.covers_dir();
-    let state = state.clone();
-    let lib = tauri::async_runtime::spawn_blocking(move || crate::local::scan(&state.db, &covers))
-        .await
-        .map_err(|e| e.to_string())?;
-    // Artwork reaches the page over the asset protocol, which starts out allowing nothing.
-    crate::local::allow_covers(&app, &lib.songs);
-    Ok(lib)
+    crate::local::rescan(&state).await
 }
 
 // --- Device link (crate::devicelink) -------------------------------------------------------
