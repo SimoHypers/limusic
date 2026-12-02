@@ -131,6 +131,12 @@ export const appearance = $state({
 	/** The "Now playing" pill a list floats over its rows while the playing one is off screen, in
 	 *  the queue and on a playlist (#366). Off for whoever finds it in the way. */
 	nowPlayingPill: true,
+	/** The "Join Discord" icon button in the sidebar header. Off hides it for a cleaner rail. */
+	sidebarDiscord: true,
+	/** Hide scrollbars until a container is scrolled or its thumb is hovered. */
+	autoHideScrollbars: false,
+	/** Narrower, padded scrollbar thumbs across the app. */
+	sleekScrollbars: false,
 	/** The original now-playing view, before the redesign (title and album under the picture, a
 	 *  lit backdrop, a full-height queue/lyrics column) became the default. A new key rather than
 	 *  `stagePlayer` flipped: that one was saved as `false` for everyone, so a new default would
@@ -156,6 +162,10 @@ export const appearance = $state({
 	/** A click on empty player-bar space toggles the now-playing view, and one around the artwork
 	 *  closes it (#302). Off, only the buttons and shortcuts do, for whoever trips it by accident. */
 	emptyClickTogglesPlayer: true,
+	/** Scroll/trackpad wheel over the volume slider or player artwork changes volume. */
+	scrollVolume: true,
+	/** Two-finger horizontal trackpad swipe navigates back and forward through history. */
+	swipeNavigation: true,
 	/** Take the accent colour from the playing track's cover, crossfading on each change. */
 	artworkAccent: false,
 	/** Theater mode's second and third columns (#297). Sticky, like every view toggle. */
@@ -167,6 +177,18 @@ export const appearance = $state({
 	theaterClock: false,
 	theaterClockSide: 'right' as 'left' | 'right',
 	theaterClockFormat: 'auto' as 'auto' | '12' | '24',
+	/** Top bar item visibility: every element in Titlebar can be toggled off for a minimal frame. */
+	topbarIcon: true,
+	topbarNavigation: true,
+	topbarRefresh: true,
+	topbarTitle: true,
+	topbarAccount: true,
+	topbarLink: true,
+	topbarListenTogether: true,
+	topbarDiscord: true,
+	topbarLastfm: true,
+	topbarTheater: true,
+	topbarMiniPlayer: true,
 	enhancedLyrics: false,
 	...LYRICS_DEFAULTS
 });
@@ -176,9 +198,94 @@ export type LyricsStyle = 'feather' | 'accent' | 'crisp' | 'word';
 export const LYRICS_ANIMS: LyricsAnim[] = ['bounce', 'float', 'wave', 'pop', 'slide', 'none'];
 export const LYRICS_STYLES: LyricsStyle[] = ['feather', 'accent', 'crisp', 'word'];
 
+const SCROLLBAR_AUTOHIDE_CLASS = 'scrollbar-autohide';
+const SCROLLBAR_SLEEK_CLASS = 'scrollbar-sleek';
+const SCROLLBAR_HOLD_MS = 1800;
+const SCROLLBAR_FADE_MS = 350;
+
+type ScrollHideState = {
+	timer?: ReturnType<typeof setTimeout>;
+	raf?: number;
+	shown: boolean;
+};
+
+let scrollHideListener: ((e: Event) => void) | null = null;
+const scrollHideStates = new Map<HTMLElement, ScrollHideState>();
+
+function clearScrollState(el: HTMLElement, state: ScrollHideState): void {
+	if (state.timer !== undefined) clearTimeout(state.timer);
+	if (state.raf !== undefined) cancelAnimationFrame(state.raf);
+	el.style.removeProperty('--sb-o');
+	scrollHideStates.delete(el);
+}
+
+function fadeOutScrollbar(el: HTMLElement, state: ScrollHideState): void {
+	state.timer = undefined;
+	if (!el.isConnected || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		clearScrollState(el, state);
+		return;
+	}
+	const start = performance.now();
+	const step = (now: number) => {
+		if (!el.isConnected || !appearance.autoHideScrollbars) {
+			clearScrollState(el, state);
+			return;
+		}
+		const p = Math.min(1, (now - start) / SCROLLBAR_FADE_MS);
+		// Cubic ease-out for a smooth macOS-like fade.
+		const opacity = (1 - p) ** 2;
+		if (p >= 1 || opacity < 0.01) {
+			clearScrollState(el, state);
+			return;
+		}
+		state.shown = false;
+		el.style.setProperty('--sb-o', opacity.toFixed(3));
+		state.raf = requestAnimationFrame(step);
+	};
+	state.raf = requestAnimationFrame(step);
+}
+
+function syncScrollbars(): void {
+	if (typeof document === 'undefined') return;
+	const root = document.documentElement;
+	root.classList.toggle(SCROLLBAR_SLEEK_CLASS, appearance.sleekScrollbars);
+	root.classList.toggle(SCROLLBAR_AUTOHIDE_CLASS, appearance.autoHideScrollbars);
+
+	if (appearance.autoHideScrollbars && !scrollHideListener) {
+		scrollHideListener = (e: Event) => {
+			const target = e.target === document ? document.documentElement : e.target;
+			if (!(target instanceof HTMLElement)) return;
+			let state = scrollHideStates.get(target);
+			if (!state) {
+				state = { shown: false };
+				scrollHideStates.set(target, state);
+			}
+			if (state.timer !== undefined) clearTimeout(state.timer);
+			if (state.raf !== undefined) {
+				cancelAnimationFrame(state.raf);
+				state.raf = undefined;
+			}
+			if (!state.shown) {
+				state.shown = true;
+				target.style.setProperty('--sb-o', '1');
+			}
+			state.timer = setTimeout(() => fadeOutScrollbar(target, state), SCROLLBAR_HOLD_MS);
+		};
+		// scroll doesn't bubble, so capture catches every overflow container with one passive listener.
+		document.addEventListener('scroll', scrollHideListener, { capture: true, passive: true });
+	} else if (!appearance.autoHideScrollbars && scrollHideListener) {
+		document.removeEventListener('scroll', scrollHideListener, { capture: true });
+		scrollHideListener = null;
+		for (const [el, state] of [...scrollHideStates]) {
+			clearScrollState(el, state);
+		}
+	}
+}
+
 export function setAppearance(patch: Partial<typeof appearance>): void {
 	Object.assign(appearance, patch);
 	localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+	if ('autoHideScrollbars' in patch || 'sleekScrollbars' in patch) syncScrollbars();
 }
 
 /**
@@ -559,6 +666,66 @@ export function syncMatugen(): Promise<void> {
 	return matugenQueue;
 }
 
+function hydrateAppearance(raw: string | null): void {
+	try {
+		const saved = JSON.parse(raw ?? '{}');
+		for (const k of [
+			'artworkBackground',
+			'blurPlaylistHeader',
+			'nowPlayingPill',
+			'sidebarDiscord',
+			'autoHideScrollbars',
+			'sleekScrollbars',
+			'classicPlayer',
+			'coverLyric',
+			'coverLyricRomanized',
+			'playerAlbum',
+			'tabbedPlayer',
+			'openPlayerOnPlay',
+			'emptyClickTogglesPlayer',
+			'scrollVolume',
+			'swipeNavigation',
+			'artworkAccent',
+			'theaterLyrics',
+			'theaterQueue',
+			'matugen',
+			'theaterClock',
+			'topbarIcon',
+			'topbarNavigation',
+			'topbarRefresh',
+			'topbarTitle',
+			'topbarAccount',
+			'topbarLink',
+			'topbarListenTogether',
+			'topbarDiscord',
+			'topbarLastfm',
+			'topbarTheater',
+			'topbarMiniPlayer',
+			'enhancedLyrics',
+			'enhancedLyricsLineSync'
+		] as const) {
+			if (typeof saved?.[k] === 'boolean') appearance[k] = saved[k];
+		}
+		// Not booleans, so they are not in the list above: one value each, checked on its own.
+		if (saved?.theaterClockSide === 'left' || saved?.theaterClockSide === 'right')
+			appearance.theaterClockSide = saved.theaterClockSide;
+		if (['auto', '12', '24'].includes(saved?.theaterClockFormat))
+			appearance.theaterClockFormat = saved.theaterClockFormat;
+		if (LYRICS_ANIMS.includes(saved?.lyricsAnim)) appearance.lyricsAnim = saved.lyricsAnim;
+		if (LYRICS_STYLES.includes(saved?.lyricsStyle)) appearance.lyricsStyle = saved.lyricsStyle;
+		if (typeof saved?.lyricsAnimStrength === 'number') {
+			appearance.lyricsAnimStrength = Math.min(200, Math.max(25, saved.lyricsAnimStrength));
+		}
+		if (typeof saved?.lyricsGlow === 'number') {
+			appearance.lyricsGlow = Math.min(100, Math.max(0, saved.lyricsGlow));
+		}
+	} catch {
+		// unparseable — keep the defaults
+	}
+}
+
+let storageSyncWired = false;
+
 /** Apply the stored theme + customization on startup (defaults to the default palette, no overrides). */
 export function initTheme(): void {
 	const stored = localStorage.getItem(KEY);
@@ -587,44 +754,16 @@ export function initTheme(): void {
 		}
 		localStorage.setItem(KEY, theme.id); // migrated once, not on every launch
 	}
-	try {
-		const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? '{}');
-		for (const k of [
-			'artworkBackground',
-			'blurPlaylistHeader',
-			'nowPlayingPill',
-			'classicPlayer',
-			'coverLyric',
-			'coverLyricRomanized',
-			'playerAlbum',
-			'tabbedPlayer',
-			'openPlayerOnPlay',
-			'emptyClickTogglesPlayer',
-			'artworkAccent',
-			'theaterLyrics',
-			'theaterQueue',
-			'matugen',
-			'theaterClock',
-			'enhancedLyrics',
-			'enhancedLyricsLineSync'
-		] as const) {
-			if (typeof saved?.[k] === 'boolean') appearance[k] = saved[k];
-		}
-		// Not booleans, so they are not in the list above: one value each, checked on its own.
-		if (saved?.theaterClockSide === 'left' || saved?.theaterClockSide === 'right')
-			appearance.theaterClockSide = saved.theaterClockSide;
-		if (['auto', '12', '24'].includes(saved?.theaterClockFormat))
-			appearance.theaterClockFormat = saved.theaterClockFormat;
-		if (LYRICS_ANIMS.includes(saved?.lyricsAnim)) appearance.lyricsAnim = saved.lyricsAnim;
-		if (LYRICS_STYLES.includes(saved?.lyricsStyle)) appearance.lyricsStyle = saved.lyricsStyle;
-		if (typeof saved?.lyricsAnimStrength === 'number') {
-			appearance.lyricsAnimStrength = Math.min(200, Math.max(25, saved.lyricsAnimStrength));
-		}
-		if (typeof saved?.lyricsGlow === 'number') {
-			appearance.lyricsGlow = Math.min(100, Math.max(0, saved.lyricsGlow));
-		}
-	} catch {
-		// unparseable — keep the defaults
+	hydrateAppearance(localStorage.getItem(APPEARANCE_KEY));
+	syncScrollbars();
+	if (!storageSyncWired) {
+		storageSyncWired = true;
+		window.addEventListener('storage', (e) => {
+			if (e.key === APPEARANCE_KEY) {
+				hydrateAppearance(e.newValue);
+				syncScrollbars();
+			}
+		});
 	}
 	apply();
 	if (appearance.matugen) syncMatugen();

@@ -101,7 +101,10 @@ pub fn scaled(img: &Image<'_>, w: u32, h: u32) -> Image<'static> {
 
 /// Repaint every runtime surface. Called at startup and whenever the icon changes.
 pub fn apply(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    set_macos_app_icon(app);
     let Some(icon) = current(app) else { return };
+    #[cfg(not(target_os = "macos"))]
     if let Some(w) = app.get_webview_window("main") {
         // Alt-Tab and the small titlebar icon. Tauri routes this to tao's `set_window_icon`,
         // which sends WM_SETICON with ICON_SMALL and nothing else, at the source's own size.
@@ -117,6 +120,98 @@ pub fn apply(app: &AppHandle) {
     }
     // The mini player is `skip_taskbar(true)` and undecorated, so its icon is never drawn.
     crate::tray::set_icon(app, &icon);
+}
+
+/// Decode encoded image bytes into a `+1` retained `NSImage` pointer.
+///
+/// Caller is responsible for sending `release` to the returned pointer.
+#[cfg(target_os = "macos")]
+unsafe fn ns_image_from_bytes(bytes: &[u8]) -> Option<*mut objc2::runtime::AnyObject> {
+    use std::ffi::c_void;
+
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+
+    let ns_data_cls = AnyClass::get(c"NSData")?;
+    let ns_image_cls = AnyClass::get(c"NSImage")?;
+
+    let data_alloc: *mut AnyObject = msg_send![ns_data_cls, alloc];
+    if data_alloc.is_null() {
+        return None;
+    }
+    let ns_data: *mut AnyObject = msg_send![
+        data_alloc,
+        initWithBytes: bytes.as_ptr() as *const c_void,
+        length: bytes.len()
+    ];
+    if ns_data.is_null() {
+        return None;
+    }
+
+    let image_alloc: *mut AnyObject = msg_send![ns_image_cls, alloc];
+    let ns_image: *mut AnyObject = if image_alloc.is_null() {
+        std::ptr::null_mut()
+    } else {
+        msg_send![image_alloc, initWithData: ns_data]
+    };
+    let _: () = msg_send![ns_data, release];
+
+    if ns_image.is_null() {
+        None
+    } else {
+        Some(ns_image)
+    }
+}
+
+/// Update the running macOS Dock and App Switcher icon via AppKit (`NSApplication`).
+///
+/// `tao`'s `Window::set_icon` is a no-op on macOS, so without this the custom icon only appears
+/// in the in-app titlebar and menu bar tray. Passing `nil` restores the bundle's default `.icns`.
+#[cfg(target_os = "macos")]
+fn set_macos_app_icon(app: &AppHandle) {
+    let bytes = custom_path(app).and_then(|p| match std::fs::read(&p) {
+        Ok(b) => Some(b),
+        Err(e) => {
+            tracing::warn!(error = %e, path = %p.display(), "custom app icon unreadable for Dock");
+            None
+        }
+    });
+    if let Err(e) = app.run_on_main_thread(move || {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+
+        // SAFETY: `NSApplication`, `NSDockTile`, and `NSImage` are called on the AppKit main
+        // thread with explicit retain/release ownership.
+        unsafe {
+            let Some(ns_app_cls) = AnyClass::get(c"NSApplication") else {
+                return;
+            };
+            let ns_app: *mut AnyObject = msg_send![ns_app_cls, sharedApplication];
+            if ns_app.is_null() {
+                return;
+            }
+            let img = match bytes {
+                Some(ref data) => match ns_image_from_bytes(data) {
+                    Some(img) => img,
+                    None => {
+                        tracing::warn!("NSImage failed to decode custom app icon");
+                        return;
+                    }
+                },
+                None => std::ptr::null_mut(),
+            };
+            let _: () = msg_send![ns_app, setApplicationIconImage: img];
+            let dock_tile: *mut AnyObject = msg_send![ns_app, dockTile];
+            if !dock_tile.is_null() {
+                let _: () = msg_send![dock_tile, display];
+            }
+            if !img.is_null() {
+                let _: () = msg_send![img, release];
+            }
+        }
+    }) {
+        tracing::warn!(error = %e, "couldn't dispatch macOS app icon update to main thread");
+    }
 }
 
 /// Straight-alpha RGBA to premultiplied BGRA, one `u32` per pixel (`0xAARRGGBB`, little-endian, so
@@ -176,5 +271,23 @@ mod tests {
         assert_eq!(super::premultiplied_bgra(&[255, 255, 255, 128]), vec![0x8080_8080]);
         // Fully transparent pixels carry no colour at all.
         assert_eq!(super::premultiplied_bgra(&[255, 255, 255, 0]), vec![0]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ns_image_from_bytes_decodes_png_and_rejects_garbage() {
+        use objc2::msg_send;
+
+        let png = include_bytes!("../icons/32x32.png");
+        // SAFETY: tests our AppKit NSData -> NSImage wrapper and balances the +1 retain.
+        unsafe {
+            let img = super::ns_image_from_bytes(png).expect("valid PNG should produce an NSImage");
+            let _: () = msg_send![img, release];
+
+            assert!(
+                super::ns_image_from_bytes(b"not a valid image").is_none(),
+                "invalid bytes should return None"
+            );
+        }
     }
 }

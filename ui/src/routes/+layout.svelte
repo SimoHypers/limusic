@@ -12,6 +12,7 @@
 	import { browser } from '$app/environment';
 	import { afterNavigate } from '$app/navigation';
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
+	import { recordNavigation } from '$lib/nav-history.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { fly } from 'svelte/transition';
@@ -32,6 +33,7 @@
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import Titlebar from '$lib/components/Titlebar.svelte';
 	import ResizeBorders from '$lib/components/ResizeBorders.svelte';
+	import SwipeNavigation from '$lib/components/SwipeNavigation.svelte';
 	import PlayerBar from '$lib/components/PlayerBar.svelte';
 	import QueuePanel from '$lib/components/QueuePanel.svelte';
 	import LyricsPanel from '$lib/components/LyricsPanel.svelte';
@@ -116,6 +118,7 @@
 		});
 	});
 	afterNavigate((nav) => {
+		recordNavigation(nav);
 		if (!scroller || !nav.to) return;
 		// Kit invokes snapshot.restore after afterNavigate on its own, so back/forward needs
 		// nothing here. Direct navigation (a link, the sidebar, a fresh history entry) starts at
@@ -274,6 +277,7 @@
 	<div
 		data-app-shell
 		data-video-hole={video.hole ? '' : undefined}
+		style="--sidebar-w:{ui.sidebarWidth}px;--side-panel-w:{ui.sidePanelWidth}px"
 		class="relative flex h-screen flex-col overflow-hidden text-foreground {video.hole
 			? ''
 			: 'bg-background'} {windowCorners()} {ui.theaterOpen && video.hole ? 'invisible' : ''}"
@@ -291,6 +295,7 @@
 			></div>
 		{/if}
 		<ResizeBorders />
+		<SwipeNavigation />
 		<Titlebar />
 		<!-- relative: the queue and lyrics panels are absolute overlays inside it (see QueuePanel). -->
 		<div class="relative flex min-h-0 flex-1">

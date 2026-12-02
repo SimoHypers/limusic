@@ -86,7 +86,28 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.themes.zoom', 'settings.themes.zoom_hint'],
 			['settings.themes.app_icon', 'settings.themes.app_icon_hint'],
 			['settings.themes.blur_playlist_header', 'settings.themes.blur_playlist_header_hint'],
-			['settings.themes.now_playing_pill', 'settings.themes.now_playing_pill_hint']
+			['settings.themes.now_playing_pill', 'settings.themes.now_playing_pill_hint'],
+			['settings.themes.sidebar_discord', 'settings.themes.sidebar_discord_hint'],
+			['settings.themes.autohide_scrollbars', 'settings.themes.autohide_scrollbars_hint'],
+			['settings.themes.sleek_scrollbars', 'settings.themes.sleek_scrollbars_hint'],
+			['settings.themes.swipe_navigation', 'settings.themes.swipe_navigation_hint']
+		]
+	],
+	[
+		'themes',
+		'settings.sections.topbar',
+		[
+			['settings.themes.topbar_icon', 'settings.themes.topbar_icon_hint'],
+			['settings.themes.topbar_navigation', 'settings.themes.topbar_navigation_hint'],
+			['settings.themes.topbar_refresh', 'settings.themes.topbar_refresh_hint'],
+			['settings.themes.topbar_title', 'settings.themes.topbar_title_hint'],
+			['settings.themes.topbar_account', 'settings.themes.topbar_account_hint'],
+			['settings.themes.topbar_link', 'settings.themes.topbar_link_hint'],
+			['settings.themes.topbar_listen_together', 'settings.themes.topbar_listen_together_hint'],
+			['settings.themes.topbar_discord', 'settings.themes.topbar_discord_hint'],
+			['settings.themes.topbar_lastfm', 'settings.themes.topbar_lastfm_hint'],
+			['settings.themes.topbar_theater', 'settings.themes.topbar_theater_hint'],
+			['settings.themes.topbar_mini_player', 'settings.themes.topbar_mini_player_hint']
 		]
 	],
 	[
@@ -122,6 +143,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		[
 			['settings.playback.audio_quality', 'settings.playback.audio_quality_hint'],
 			['settings.playback.normalize_volume', 'settings.playback.normalize_volume_hint'],
+			['settings.playback.scroll_volume', 'settings.playback.scroll_volume_hint'],
 			['settings.playback.autoplay', 'settings.playback.autoplay_hint'],
 			['settings.playback.crossfade', 'settings.playback.crossfade_hint'],
 			['settings.playback.crossfade_duration', 'settings.playback.crossfade_duration_hint', 'settings.playback.crossfade'],

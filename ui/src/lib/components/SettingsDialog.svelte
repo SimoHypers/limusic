@@ -41,6 +41,7 @@
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
+	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
 	import Changelog from '$lib/components/Changelog.svelte';
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
@@ -1040,6 +1041,12 @@
 									tall: true
 								})}
 								{@render row({
+									title: t('settings.playback.scroll_volume'),
+									desc: t('settings.playback.scroll_volume_hint'),
+									control: scrollVolumeSwitch,
+									tall: true
+								})}
+								{@render row({
 									title: t('settings.playback.autoplay'),
 									desc: t('settings.playback.autoplay_hint'),
 									control: autoplaySwitch
@@ -1484,6 +1491,10 @@
 		onCheckedChange={setShuffleWhole}
 	/>{/snippet}
 {#snippet normalizeSwitch()}<Switch checked={normalizeOn} onCheckedChange={setNormalize} />{/snippet}
+{#snippet scrollVolumeSwitch()}<Switch
+		checked={appearance.scrollVolume}
+		onCheckedChange={(on) => setAppearance({ scrollVolume: on })}
+	/>{/snippet}
 {#snippet musicVideoSwitch()}<Switch checked={musicVideosOn} onCheckedChange={setMusicVideos} />{/snippet}
 {#snippet videosFirstSwitch()}<Switch checked={videosFirstOn} onCheckedChange={setVideosFirst} />{/snippet}
 {#snippet ambientSwitch()}<Switch checked={ambientOn} onCheckedChange={setAmbient} />{/snippet}
