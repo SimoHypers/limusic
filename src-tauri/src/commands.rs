@@ -3307,6 +3307,74 @@ pub async fn save_synced_lyrics(
     Ok(true)
 }
 
+// --- Backup and restore (backup.rs) ----------------------------------------------------------
+
+/// Write the sections the person ticked to the file they pick. `web` is the webview's own
+/// preferences, which only the SPA can read.
+#[tauri::command]
+pub async fn backup_export(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: St<'_>,
+    kinds: Vec<String>,
+    web: String,
+    name: String,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let web: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&web).map_err(|_| "unreadable".to_owned())?;
+    let backup = crate::backup::export(&state.db, &kinds, web)?;
+    let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
+    // On the window, like `save_synced_lyrics`: on Windows a dialog with no owner opens behind.
+    let dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Limusic backup", &["json"])
+        .set_file_name(&name);
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// What the export picker offers: every section with the count it would carry right now.
+#[tauri::command]
+pub async fn backup_live(state: St<'_>, web: String) -> Result<crate::backup::Manifest, String> {
+    let web: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&web).map_err(|_| "unreadable".to_owned())?;
+    crate::backup::manifest(&state.db, web)
+}
+
+/// What a chosen file holds, and nothing else: no write happens until `backup_restore`.
+#[tauri::command]
+pub async fn backup_manifest(path: String) -> Result<crate::backup::Manifest, String> {
+    let text = std::fs::read_to_string(&path).map_err(|_| "unreadable".to_owned())?;
+    crate::backup::read_manifest(&text)
+}
+
+/// Put the ticked sections back. Answers the webview preferences to apply, when Settings was one of
+/// them. Connections and credentials are read at startup by the transport and the scrobbler, so a
+/// restore that touched either re-reads them here: otherwise the account in the file would sit in
+/// the database while this session kept acting as the one before it.
+#[tauri::command]
+pub async fn backup_restore(
+    state: St<'_>,
+    path: String,
+    kinds: Vec<String>,
+) -> Result<crate::backup::Restored, String> {
+    let text = std::fs::read_to_string(&path).map_err(|_| "unreadable".to_owned())?;
+    let backup = crate::backup::parse(&text)?;
+    let restored = crate::backup::restore(&state.db, &backup, &kinds)?;
+    if kinds.iter().any(|k| k == "credentials" || k == "connections") {
+        state.reload_credentials().await;
+    }
+    Ok(restored)
+}
+
 // --- Changelog ------------------------------------------------------------------------------
 
 #[derive(Clone, serde::Serialize)]

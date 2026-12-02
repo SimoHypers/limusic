@@ -278,7 +278,9 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.data.karaoke', 'karaoke.settings.cache_used_desc'],
 			['settings.data.models', 'settings.data.models_hint'],
 			['settings.data.web', 'settings.data.web_hint'],
-			['settings.data.other', 'settings.data.other_hint']
+			['settings.data.other', 'settings.data.other_hint'],
+			['settings.data.backup_export', 'settings.data.backup_export_hint'],
+			['settings.data.backup_restore', 'settings.data.backup_restore_hint']
 		]
 	],
 

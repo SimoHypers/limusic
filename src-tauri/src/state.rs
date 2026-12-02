@@ -1356,6 +1356,38 @@ impl AppState {
         let _ = self.app.emit("auth-changed", serde_json::json!({ "signedIn": false }));
     }
 
+    /// Point everything that read its credentials at startup at what the database says now: the
+    /// transport's cookie and identity, the scrobbler's session key, the ListenBrainz token. A
+    /// restore writes rows behind a running app, and none of those holders would notice until a
+    /// relaunch, so it calls this. Also what makes a restored account the one this session acts as.
+    pub async fn reload_credentials(&self) {
+        let _turn = self.auth.lock().await;
+        self.it.set_cookie(self.db.get_setting("session_cookie").filter(|s| !s.is_empty()));
+        self.it.set_data_sync_id(persisted_data_sync_id(&self.db));
+        self.it.set_page_id(persisted_page_id(&self.db));
+        self.it.set_visitor_data(self.db.get_setting("visitor_data").filter(|s| !s.is_empty()));
+        // The mirror of the user's YouTube playlists belongs to whoever was signed in before, so
+        // the next sync builds it again for the account this session is now acting as.
+        self.forget_playlist_index();
+        self.clear_comments();
+        self.lastfm
+            .set_session(self.db.get_setting("lastfm_session_key").filter(|s| !s.is_empty()));
+        let lb_url = self.db.get_setting("listenbrainz_url").filter(|s| !s.is_empty());
+        let lb_token = self.db.get_setting("listenbrainz_token").filter(|s| !s.is_empty());
+        self.lastfm.set_token(lb_url.zip(lb_token));
+        // Same shape a channel pick emits: the `Account` the UI already knows, or "nobody".
+        let account = self
+            .db
+            .get_setting("account_json")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .map(|mut account| {
+                account["signedIn"] = serde_json::json!(true);
+                account
+            })
+            .unwrap_or_else(|| serde_json::json!({ "signedIn": false }));
+        let _ = self.app.emit("auth-changed", account);
+    }
+
     /// Mirror the live session + identity projections into the `accounts` table. Called at the end
     /// of every persist path (single-channel sign-in, channel pick, pending multi-channel sign-in,
     /// account switch), so the saved row for the active session is always current. Best-effort: a

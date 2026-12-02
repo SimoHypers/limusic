@@ -264,7 +264,7 @@ impl LastfmHandle {
         let _ = self.tx.send(Msg::Config(Box::new(cfg)));
     }
 
-    fn set_session(&self, key: Option<String>) {
+    pub(crate) fn set_session(&self, key: Option<String>) {
         let _ = self.tx.send(Msg::Session(key));
     }
 
