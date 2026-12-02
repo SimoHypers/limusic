@@ -27,7 +27,7 @@ mod windowtitle;
 // The engine (crates/core), under the paths it had when it lived here.
 use limusic_core::{
     blocked, boot, cipher, db, host, http, karaoke, karaoke_model, lastfm, limusic, listenbrainz,
-    local, lyrics, orchestrator, pages, romanize, rt, state, stats, videoproxy,
+    local, lyrics, orchestrator, pages, romanize, rt, state, stats, videoproxy, writes,
 };
 
 use std::sync::atomic::{AtomicBool, Ordering};

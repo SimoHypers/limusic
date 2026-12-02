@@ -17,6 +17,7 @@ use crate::pages::{
     shed_queue_context, GONE,
 };
 use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID};
+use crate::writes::{self, editable_playlist, require_login, LIKED_MUSIC_ID};
 
 type St<'a> = State<'a, Arc<AppState>>;
 
@@ -1643,22 +1644,10 @@ pub async fn start_radio(
 
 // --- write actions (context/01 ✎, context/15) ----------------------------------------------
 
-fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
-    if !state.it.is_logged_in() {
-        return Err("Sign in first to use this.".into());
-    }
-    metadata_client(state)
-}
-
-/// Like, dislike, or clear a track's rating. One command for all three: YouTube's states are
-/// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
+/// Like, dislike, or clear a track's rating (`writes::rate`).
 #[tauri::command]
 pub async fn rate(state: St<'_>, video_id: String, rating: Rating) -> Result<(), String> {
-    let client = require_login(&state)?;
-    // Before the write, not after: a `refresh_from_next` round trip already in flight was asked
-    // before this rating existed, so its answer is stale from here on either way (issue #93).
-    state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, &video_id, rating).await.map_err(|e| e.to_string())
+    writes::rate(&state, &video_id, rating).await
 }
 
 /// Add a song to the library (Library ▸ Songs), or take it out. `token` comes from the row's own
@@ -1682,37 +1671,8 @@ pub async fn set_album_saved(
     state.it.like_playlist(client, &playlist_id, saved).await.map_err(|e| e.to_string())
 }
 
-/// Login, plus the guard every playlist edit needs. Two ids never reach `edit_playlist`: On Repeat
-/// has no YouTube playlist behind it, and Liked Music is an auto-playlist YouTube edits through the
-/// rating endpoint instead. Both answer 400 there.
-fn editable_playlist<'a>(
-    state: &'a Arc<AppState>,
-    playlist_id: &str,
-) -> Result<&'a innertube::YouTubeClient, String> {
-    if playlist_id == ON_REPEAT_ID {
-        return Err("On Repeat builds itself from what you play.".into());
-    }
-    if playlist_id == LIKED_MUSIC_ID {
-        return Err("Liked Music follows your likes; like the song instead.".into());
-    }
-    // The commands that edit one dispatch before they get here. This is the net for any that
-    // doesn't, so a playlist on this machine can never reach YouTube as an id it has never seen.
-    if is_local_playlist(playlist_id) {
-        return Err("This playlist is on this device, so that isn't available for it.".into());
-    }
-    require_login(state)
-}
-
-/// Liked Music. It is indexed like the rest, because a search row is the one place YouTube tells
-/// us nothing: `search` responses carry no `likeStatus` at all (live-checked 2026-08-28), so
-/// membership of this list is the only way a result can draw its heart filled. Not shown in the
-/// "saved in" chip, though: the thumbs-up already says it (the UI filters it out there).
-const LIKED_MUSIC_ID: &str = "VLLM";
 use crate::state::{PLAYLIST_INDEX_READONLY, PLAYLIST_INDEX_STAMP};
-/// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
-/// to someone else. A code, not a sentence: the UI words it in the user's language.
-const NOT_EDITABLE: &str = "not_editable";
-/// What the collaboration commands reject with, codes like [`NOT_EDITABLE`]: YouTube wouldn't
+/// What the collaboration commands reject with, codes like [`writes::NOT_EDITABLE`]: YouTube wouldn't
 /// open the playlist; it wouldn't and the playlist is left unlisted (the trip back to private
 /// failed too); the invite link no longer works.
 const COLLAB_REFUSED: &str = "collab_refused";
@@ -1829,19 +1789,8 @@ pub async fn add_to_playlist(
     video_id: String,
     allow_duplicates: Option<bool>,
 ) -> Result<bool, String> {
-    let client = editable_playlist(&state, &playlist_id)?;
-    let added = state
-        .it
-        .playlist_add(client, &playlist_id, &video_id, allow_duplicates.unwrap_or(false))
+    writes::add_to_playlist(&state, &playlist_id, &video_id, allow_duplicates.unwrap_or(false))
         .await
-        .map_err(|e| match e {
-            innertube::Error::PlaylistNotEditable => NOT_EDITABLE.to_owned(),
-            e => e.to_string(),
-        })?;
-    // Also on `false`: YouTube refusing a duplicate means the playlist holds the track, which is
-    // exactly what the index should say. A stale index is how it got asked in the first place.
-    state.db.add_playlist_track(&playlist_id, &video_id);
-    Ok(added)
 }
 
 #[tauri::command]

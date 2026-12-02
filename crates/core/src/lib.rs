@@ -36,3 +36,4 @@ pub mod stats;
 pub mod v8thread;
 pub mod videoproxy;
 pub mod watchtime;
+pub mod writes;
