@@ -266,3 +266,17 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
   it every time; a continuous sweep does not. Before that, a guess that cards under the panel were
   being lit through it led to the right fix (GPUI counts every hitbox under the pointer as hovered
   unless one blocks, so the panels now occlude the page) but changed nothing in the numbers.
+
+### 2026-12-02: GPUI cover change, and a sidebar that redrew on every tick
+
+- Wanted: a new song's cover to replace the old one without a blank, with the web's settle on the
+  now-playing stage.
+- Cost: nothing measurable. The crossfade frames on the stage cost 3 to 6 ms at 75 Hz; the frame
+  where the song changes costs 21 ms, as it did before (queue, title and lyrics all update).
+- Settled for: the web's settle from 96% runs inside out, from 104% to 100% inside the cover's
+  fixed frame. A picture smaller than its frame has its edges snapped to whole pixels and steps.
+- Wasted time: the first probe of the stage read 11 to 13 ms frames and gaps up to 88 ms, which
+  looked like the crossfade dropping frames. Logging which views drew in each frame showed the
+  crossfade at 3 to 4 ms; the dear frames were the position ticks, four a second, each redrawing
+  the sidebar because its playback observer notified on every tick. It now notifies only when
+  playback starts or stops, and a tick costs about 1 ms.
