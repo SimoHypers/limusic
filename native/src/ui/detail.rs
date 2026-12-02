@@ -420,9 +420,11 @@ impl DetailPage {
         let muted = cx.theme().muted_foreground;
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
             Row::Header => self.header(cx),
-            Row::Songs => {
-                div().px_6().pt_4().child(cards::heading(t("artist.top_songs"))).into_any_element()
-            }
+            Row::Songs => div()
+                .px_6()
+                .pt_4()
+                .child(cards::heading(t("artist.top_songs"), None, cx))
+                .into_any_element(),
             Row::Track(i) => {
                 let Some(song) = self.songs().get(i) else { return div().into_any_element() };
                 let hide_thumb = matches!(self.data, Some(Data::Album(_)));
@@ -458,6 +460,7 @@ impl DetailPage {
                     .child(cards::shelf(
                         &format!("detail-{i}"),
                         &s.title,
+                        None,
                         items,
                         self.now.as_deref(),
                         &scroll,

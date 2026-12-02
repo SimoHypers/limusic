@@ -50,6 +50,12 @@ impl SearchPage {
         }
     }
 
+    /// Search for `query` as if it had been typed here (Home's search box).
+    pub(super) fn run(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(query, window, cx));
+        self.search(cx);
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().trim().to_owned();
         if query.is_empty() {

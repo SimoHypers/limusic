@@ -16,16 +16,33 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, AnyView, App, Bounds, ContentMask, Context, Div,
     ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, Stateful, Window,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage, Stateful, Window,
 };
+
+use gpui_component::ActiveTheme as _;
 
 use super::motion;
 use super::nav::Ui;
+
+thread_local! {
+    /// Home's header canvas and where the page last drew it. A copy over it is painted on it, not
+    /// on `background`, or it would show as a plain box on the wash (D24).
+    pub static BACKDROP: RefCell<Option<(Arc<RenderImage>, Bounds<Pixels>)>> =
+        const { RefCell::new(None) };
+    static UNDER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the copy being drawn sits on Home's header canvas: its face then leaves out its opaque
+/// base, which the layer paints from the canvas.
+pub fn under() -> bool {
+    UNDER.get()
+}
 
 /// Where a surface is between rest (0) and lit (1): its wash and revealed controls (`t`), a card
 /// cover's zoom and shadow, a card play button's fade. `busy`: since when it is held (a card whose
@@ -284,7 +301,25 @@ impl Render for HoverLayer {
                 // The loader turns.
                 window.request_animation_frame();
             }
+            let under = BACKDROP
+                .with_borrow(|b| b.as_ref().is_some_and(|(_, at)| at.intersects(&l.bounds)));
+            UNDER.set(under);
             let face = (l.draw)(Look { t, zoom, play, busy: l.held }, window, cx);
+            UNDER.set(false);
+            let bg = cx.theme().background;
+            let base = under.then(|| {
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| {
+                        window.paint_quad(gpui::fill(b, bg));
+                        if let Some((art, at)) = BACKDROP.with_borrow(|x| x.clone()) {
+                            super::room::stretch(window, b, at, art);
+                        }
+                    },
+                )
+                .absolute()
+                .size_full()
+            });
             let at = l.bounds;
             let placed = div()
                 .absolute()
@@ -292,6 +327,7 @@ impl Render for HoverLayer {
                 .top(at.origin.y - origin.y)
                 .w(at.size.width)
                 .h(at.size.height)
+                .children(base)
                 .child(face);
             faces.push(Pinned { key: l.key.clone(), child: placed.into_any_element() });
         }

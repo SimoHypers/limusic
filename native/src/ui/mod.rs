@@ -341,8 +341,15 @@ impl Shell {
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
-        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
+        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), window, cx));
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
+        // A search typed into Home's header runs on the search page.
+        let to_search = search.clone();
+        let home_search =
+            cx.subscribe_in(&home, window, move |_, _, ev: &home::Search, window, cx| {
+                to_search.update(cx, |s, cx| s.run(ev.0.clone(), window, cx));
+                nav::go(Page::Search, cx);
+            });
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
@@ -374,6 +381,7 @@ impl Shell {
             cx.notify();
         })];
         subs.push(cx.observe(&nav, |this, _, cx| this.show_page(cx)));
+        subs.push(home_search);
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
@@ -425,6 +433,8 @@ impl Shell {
             l.clear();
             cx.notify();
         });
+        // Home draws its header canvas again when it shows.
+        hover::BACKDROP.take();
         let page = self.nav.read(cx).page.clone();
         match &page {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
@@ -1020,6 +1030,9 @@ impl Render for Shell {
             })
             // Hovers over the page, under everything that covers it (D24).
             .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
+            .when(np < 1. && page == Page::Home, |d| {
+                d.child(AnyView::from(self.home.read(cx).up.clone()))
+            })
             .when(np > 0., |d| {
                 d.child(
                     div()

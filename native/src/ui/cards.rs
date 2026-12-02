@@ -7,11 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton,
-    RenderImage, ScrollHandle, SharedString, Stateful, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, Div,
+    ElementId, FontWeight, MouseButton, RenderImage, ScrollHandle, SharedString, Stateful, Window,
 };
+use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
 
@@ -350,46 +351,68 @@ pub fn face(
         .flex_col()
         .gap_2()
         .rounded(theme::radius_xl())
-        .when(!live, |d| d.bg(bg.blend(wash.opacity(look.t))))
+        // Over Home's header canvas the layer paints the base (D24).
+        .when(!live, |d| {
+            d.bg(if hover::under() { wash.opacity(look.t) } else { bg.blend(wash.opacity(look.t)) })
+        })
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
         .child(text)
         .child(more)
 }
 
-/// A section title (`SectionHeading.svelte`), with what sits at its right end.
-pub fn heading(title: String) -> Div {
-    div().mb_4().flex().items_center().gap_2p5().child(
-        div()
-            .min_w_0()
-            .truncate()
-            .font_family(theme::heading())
-            .text_xl()
-            .font_weight(FontWeight::BOLD)
-            .child(title),
-    )
+/// A section title (`SectionHeading.svelte`) after its icon, in the primary at 70%; what sits at
+/// its right end is the caller's.
+pub fn heading(title: String, mark: Option<&'static str>, cx: &App) -> Div {
+    let primary = cx.theme().primary;
+    div()
+        .mb_4()
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .children(mark.map(|m| icon(m).size_5().flex_none().text_color(primary.opacity(0.7))))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(theme::heading())
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .child(title),
+        )
 }
 
-/// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte).
-fn mostly_songs(items: &[BrowseItem]) -> bool {
-    let songs = items.iter().filter(|i| i.kind == "song").count();
-    !items.is_empty() && songs * 4 >= items.len() * 3
+/// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte),
+/// none for a mixed one.
+fn mode(items: &[BrowseItem]) -> Option<&'static str> {
+    let mut best = ("", 0);
+    for kind in ["song", "album", "artist", "playlist"] {
+        let n = items.iter().filter(|i| i.kind == kind).count();
+        if n > best.1 {
+            best = (kind, n);
+        }
+    }
+    (!items.is_empty() && best.1 * 4 >= items.len() * 3).then_some(best.0)
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways, or, for a shelf of songs,
 /// columns of four song rows. The page keeps scrolling up and down over it. Only what `scroll`
 /// shows is built (a spacer keeps the room of the rest), so a redraw of the page, which every
 /// scroll step is, costs a screenful of cards however long the shelf.
-// shortcut: no fades or arrow buttons at the row's ends yet; a wheel tilt, a touchpad or the
-// scrollbar pages it.
+/// Its heading carries the icon of what it holds (or `mark`), and a shelf of songs a Play all. The
+/// row fades out at an end it can scroll past.
+// shortcut: no arrow buttons at the row's ends yet (a hover inside the page redraws the page, D24);
+// a wheel tilt, a touchpad or the scrollbar pages it.
 pub fn shelf(
     key: &str,
     title: &str,
+    mark: Option<&'static str>,
     items: &[BrowseItem],
     now: Option<&str>,
     scroll: &ScrollHandle,
     cx: &App,
 ) -> Div {
+    let mode = mode(items);
     let row = div()
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
@@ -397,8 +420,54 @@ pub fn shelf(
         .restrict_scroll_to_axis()
         .track_scroll(scroll)
         .pb_2();
-    let row = if mostly_songs(items) {
-        let songs: Vec<SongItem> = items.iter().filter(|i| i.kind == "song").map(as_song).collect();
+    let songs: Vec<SongItem> = match mode {
+        Some("song") => items.iter().filter(|i| i.kind == "song").map(as_song).collect(),
+        _ => Vec::new(),
+    };
+    let mut head = heading(
+        title.to_owned(),
+        mark.or(match mode {
+            Some("song") => Some("MusicNote01Icon"),
+            Some("album") => Some("CdIcon"),
+            Some("artist") => Some("UserMultiple02Icon"),
+            Some("playlist") => Some("PlayListIcon"),
+            _ => None,
+        }),
+        cx,
+    );
+    if !songs.is_empty() {
+        let (all, name) = (songs.clone(), title.to_owned());
+        let primary = cx.theme().primary;
+        // The kit draws a custom colour at a fifth of itself: the resting fill is set on the button.
+        let pill = ButtonCustomVariant::new(cx)
+            .color(cx.theme().transparent)
+            .foreground(primary)
+            .hover(primary.opacity(0.2))
+            .active(primary.opacity(0.2));
+        head = head.child(div().flex_1().min_w_6()).child(
+            button(SharedString::from(format!("{key}-all")))
+                .custom(pill)
+                .bg(primary.opacity(0.1))
+                .icon(Icon::new(Hi("PlayIcon")))
+                .label(t("common.play_all"))
+                .xsmall()
+                .rounded_full()
+                .px(px(10.))
+                .font_weight(FontWeight::MEDIUM)
+                .on_click(move |_, _, cx| {
+                    // The whole shelf, where a row click on Home plays that one song (#236).
+                    let (songs, name) = (all.clone(), name.clone());
+                    nav::open_player(cx);
+                    nav::run(cx, move |st| {
+                        Box::pin(async move {
+                            st.play_tracks(songs, Some(0), None, Some(name), false, None, None)
+                                .await
+                        })
+                    });
+                }),
+        );
+    }
+    let row = if !songs.is_empty() {
         let cols: Vec<&[SongItem]> = songs.chunks(4).collect();
         let shown = on_screen(scroll, cols.len(), SONG_COL);
         row.child(div().flex_none().w(px(shown.start as f32 * SONG_COL)))
@@ -437,7 +506,26 @@ pub fn shelf(
             )
             .when(shown.end < items.len(), |d| d.child(spacer(items.len() - shown.end)))
     };
-    div().flex().flex_col().child(heading(title.to_owned())).child(row)
+    // Fades, not only an edge: a card cut by it reads as "the row goes on".
+    let bg = cx.theme().background;
+    let (left, width) = (-f32::from(scroll.offset().x), f32::from(scroll.bounds().size.width));
+    let end = f32::from(scroll.max_offset().x);
+    let fade = |to_left: bool| {
+        let (from, to) = (linear_color_stop(bg, 0.), linear_color_stop(bg.opacity(0.), 1.));
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w_16()
+            .map(|d| if to_left { d.left_0() } else { d.right_0() })
+            .bg(linear_gradient(if to_left { 90. } else { 270. }, from, to))
+    };
+    let row = div()
+        .relative()
+        .child(row)
+        .when(left > 4., |d| d.child(fade(true)))
+        .when(width > 0. && left < end - 4., |d| d.child(fade(false)));
+    div().flex().flex_col().child(head).child(row)
 }
 
 /// Shelf `i`'s scroll handle, made the first time the shelf is drawn.
@@ -524,9 +612,12 @@ mod tests {
         let mix = |songs: usize, albums: usize| {
             let mut v = vec![item("song"); songs];
             v.extend(vec![item("album"); albums]);
-            mostly_songs(&v)
+            mode(&v)
         };
-        assert!(mix(3, 1) && !mix(2, 2) && !mix(0, 0));
+        assert_eq!(
+            (mix(3, 1), mix(2, 2), mix(0, 0), mix(1, 3)),
+            (Some("song"), None, None, Some("album"))
+        );
         let s = as_song(&BrowseItem {
             artist_runs: vec![innertube::models::metadata::ArtistRun {
                 text: "a".into(),

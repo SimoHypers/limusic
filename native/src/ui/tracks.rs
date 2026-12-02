@@ -168,8 +168,9 @@ pub fn track_row(
     let id: ElementId = id.into();
     let (copy, key) = (song.clone(), id.clone());
     let draw: Draw = Rc::new(move |look, _, cx| {
-        let base = cx.theme().background;
-        row_face(&key, &copy, opts, look, false, Some(base), cx).into_any_element()
+        // Over Home's header canvas the layer paints the base (D24).
+        let base = (!hover::under()).then(|| cx.theme().background);
+        row_face(&key, &copy, opts, look, false, base, cx).into_any_element()
     });
     let menu_song = song.clone();
     let row =

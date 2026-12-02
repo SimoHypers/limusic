@@ -165,7 +165,7 @@ impl Render for Room {
                                 false,
                             );
                         } else {
-                            stretch(window, frame, art.clone());
+                            stretch(window, frame, frame, art.clone());
                         }
                     },
                 )
@@ -190,15 +190,20 @@ pub(super) fn glow(side: f32, art: Arc<RenderImage>, dark: bool) -> impl IntoEle
         .size(gpui::px(side + 2. * out))
         .opacity(if dark { 0.75 } else { 0.6 })
         .child(
-            canvas(|_, _, _| {}, move |b, _, window, _| stretch(window, b, art.clone()))
+            canvas(|_, _, _| {}, move |b, _, window, _| stretch(window, b, b, art.clone()))
                 .size_full(),
         )
 }
 
-/// `art` stretched over `b`, its outermost texels cut off. GPUI samples a stretched picture
+/// `art` stretched over `b` and drawn inside `clip`, its outermost texels cut off. GPUI samples a stretched picture
 /// linearly, and at its edge that reaches into whatever sits beside it in the GPU's atlas: a line
 /// of some other picture down each side.
-fn stretch(window: &mut Window, b: Bounds<Pixels>, art: Arc<RenderImage>) {
+pub(super) fn stretch(
+    window: &mut Window,
+    clip: Bounds<Pixels>,
+    b: Bounds<Pixels>,
+    art: Arc<RenderImage>,
+) {
     let s = art.size(0);
     let texel = gpui::size(
         b.size.width / (s.width.0 as f32 - 2.).max(1.),
@@ -208,7 +213,7 @@ fn stretch(window: &mut Window, b: Bounds<Pixels>, art: Arc<RenderImage>) {
         origin: b.origin - gpui::point(texel.width, texel.height),
         size: b.size + texel + texel,
     };
-    let _ = window.paint_image(b, to, Corners::default(), art, 0, false);
+    let _ = window.paint_image(clip, to, Corners::default(), art, 0, false);
 }
 
 fn bake(cover: Option<Arc<RenderImage>>, bg: Rgba, dark: bool, classic: bool) -> Baked {
@@ -231,7 +236,7 @@ fn bake(cover: Option<Arc<RenderImage>>, bg: Rgba, dark: bool, classic: bool) ->
 }
 
 /// A decoded cover's first frame, which GPUI keeps as BGRA, back in RGBA.
-fn rgba(art: &RenderImage) -> Option<RgbaImage> {
+pub(super) fn rgba(art: &RenderImage) -> Option<RgbaImage> {
     let size = art.size(0);
     let mut bytes = art.as_bytes(0)?.to_vec();
     for p in bytes.chunks_exact_mut(4) {
@@ -240,13 +245,13 @@ fn rgba(art: &RenderImage) -> Option<RgbaImage> {
     RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)
 }
 
-fn floats(img: &RgbaImage) -> Vec<f32> {
+pub(super) fn floats(img: &RgbaImage) -> Vec<f32> {
     img.pixels().flat_map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect()
 }
 
 /// `n`x`n` RGB pixels: three box blurs by running sums make a gaussian with sigma about `r`, edges
 /// held so nothing darkens toward the frame (`wash.ts`).
-fn blur(px: &mut [f32], n: usize, r: usize) {
+pub(super) fn blur(px: &mut [f32], n: usize, r: usize) {
     let mut line = vec![0f32; n * 3];
     let at = |i: isize| i.clamp(0, n as isize - 1) as usize * 3;
     let mut pass = |px: &mut [f32], start: usize, step: usize| {
@@ -346,7 +351,7 @@ fn glow_image(hue: f32) -> Arc<RenderImage> {
 }
 
 /// A picture from RGBA values per pixel index, in the BGRA GPUI draws.
-fn render(w: u32, h: u32, pixel: impl Fn(usize) -> [f32; 4]) -> Arc<RenderImage> {
+pub(super) fn render(w: u32, h: u32, pixel: impl Fn(usize) -> [f32; 4]) -> Arc<RenderImage> {
     let mut img = RgbaImage::new(w, h);
     for (i, p) in img.pixels_mut().enumerate() {
         let [r, g, b, a] = pixel(i);
