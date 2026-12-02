@@ -222,3 +222,10 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
   numbers.
 - The probe window runs on a headless output, where GPUI falls back to GLES and frames arrive every
   40-50 ms. Its draw costs hold; its frame gaps say nothing about a real monitor.
+- The first version of the layer still froze for 240-400 ms on a large library. The resting cards
+  kept their buttons, see-through, and a kit button carries a hover style: crossing one redrew the
+  page that holds it. The card's position report also read the layer while the page drew, which
+  GPUI counts as the page depending on the layer. A frame probe that only printed 2 s averages hid
+  both; naming every frame over 30 ms and every main-thread block over 50 ms found them in one run.
+  The resting surfaces now hold bare hit areas and no hover style at all: 66 albums, sweeping over
+  cards or song rows, no frame over 3.5 ms.
