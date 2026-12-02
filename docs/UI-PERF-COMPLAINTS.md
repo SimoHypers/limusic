@@ -299,3 +299,22 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
   and read as smooth. Measuring where one edge sat, to a fraction of a pixel, showed the steps. A
   copy kept past the pointer also hung where its card had been once the list scrolled it away and
   the page stopped redrawing; it now stays hidden until its card is laid out again.
+
+### 2026-12-02: GPUI now-playing room, and the stage split from its tabs
+
+- Wanted: the web's lit room behind the now-playing view (the cover blurred into a wash, three
+  soft blobs off its colour, a vignette back to the background, a glow behind the cover), the
+  classic layout's blurred cover, and a stage with links, a heart and a menu that hover.
+- Cost: the room is baked once per song and theme on a background thread into a 160 px opaque
+  picture, painted stretched over the view: one image per frame, nothing measurable. Hovering the
+  stage's title, artists, heart and menu costs 4.5 ms a crossing (p95 4.8), a lyric line change
+  2 ms a frame (p95 5.6), a song change with the room's 700 ms fade and the cover's settle 2.8 ms
+  (p95 5.3), all at 75 Hz on the headless output. The frame where the song changes is 17 ms.
+- Settled for: the stage, the tabs column and the room are three views side by side rather than
+  one view holding the others. In GPUI a cached view that redraws makes every cached view under
+  it redraw too, so with the queue inside the stage's view every hover, heart pop, lyric line and
+  cover settle redrew the queue (12 ms a lyric line before).
+- Wasted time: the first room showed two thin vertical lines down the sides of the glow. GPUI
+  samples a stretched picture linearly and its texture atlas has no padding between pictures, so
+  the outermost pixels of a picture drawn several times its size pull in a line of whatever sits
+  next to it in the atlas. Painting it with its outermost texel cut off removed them.

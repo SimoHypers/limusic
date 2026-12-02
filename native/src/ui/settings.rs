@@ -1,6 +1,6 @@
 //! Settings (`SettingsDialog.svelte`): GPUI Kit's Settings in a kit Dialog, one page per web UI tab
-//! the first beta has. General: the language. Appearance: the theme, light or dark. Playback: the
-//! audio quality.
+//! the first beta has. General: the language. Appearance: the theme, light or dark, and the player
+//! view's layout. Playback: the audio quality.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,7 +11,10 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{Icon, WindowExt as _};
 use limusic_core::state::AppState;
 
+use super::nav::Ui;
+use super::now::{CLASSIC_KEY, TABBED_KEY};
 use super::tracks::Hi;
+use super::Panels;
 use crate::i18n::{self, t};
 use crate::theme;
 
@@ -131,6 +134,17 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
                 .title(t("settings.sections.theme"))
                 .item(item(t("settings.sections.theme"), None, preset))
                 .item(item(t("settings.themes.mode"), Some(t("settings.themes.mode_hint")), mode)),
+        )
+        .group(
+            SettingGroup::new()
+                .title(t("settings.sections.player_view"))
+                .item(layout_switch(state, "classic_player", |p| p.classic, |p, on| p.classic = on))
+                .item(layout_switch(
+                    state,
+                    "tabbed_player",
+                    |p| !p.untabbed,
+                    |p, on| p.untabbed = !on,
+                )),
         ),
         page(
             t("settings.tabs.playback"),
@@ -142,6 +156,30 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
             )),
         ),
     ]
+}
+
+/// A player view layout switch (`settings.themes.<name>`): the window's panels follow it at once,
+/// and it is kept for the next launch.
+fn layout_switch(
+    state: &Arc<AppState>,
+    name: &str,
+    get: fn(&Panels) -> bool,
+    set: fn(&mut Panels, bool),
+) -> SettingItem {
+    let (st, key) =
+        (state.clone(), if name == "classic_player" { CLASSIC_KEY } else { TABBED_KEY });
+    let field = SettingField::switch(
+        move |cx| get(cx.global::<Ui>().panels.read(cx)),
+        move |on, cx| {
+            st.db.set_setting(key, if on { "1" } else { "0" });
+            cx.global::<Ui>().panels.clone().update(cx, |p, cx| {
+                set(p, on);
+                cx.notify();
+            });
+        },
+    );
+    SettingItem::new(t(&format!("settings.themes.{name}")), field)
+        .description(SharedString::from(t(&format!("settings.themes.{name}_hint"))))
 }
 
 /// No rebuild: the kit's theme update repaints every view, cached ones included, and a rebuild

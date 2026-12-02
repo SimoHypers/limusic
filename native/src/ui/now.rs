@@ -1,9 +1,13 @@
-//! The now-playing view (`NowPlaying.svelte`), new layout, tabbed: the cover and what is playing
-//! on the stage, the queue and the lyrics as tabs in a column beside it. It covers the page, not
-//! the sidebar or the player bar.
-// shortcut: the new tabbed layout only. The classic layout, the untabbed one, theater mode and the
-// mini player are not ported; nor is the cover-lit room behind the stage (a blurred wash of the
-// cover, its glow), which needs the cover baked into a small blurred bitmap per track.
+//! The now-playing view (`NowPlaying.svelte`), both layouts (Settings ▸ Appearance ▸ Classic
+//! player layout), tabbed or not (`appearance.tabbedPlayer`). It covers the page, not the sidebar
+//! or the player bar. The shell lays out three sibling views (`view`): the room behind (room.rs),
+//! the picture (the new layout's stage: the way out, the cover, the lyric line and what is
+//! playing; or the classic cover alone), and the queue and lyrics as tabs beside it. Siblings,
+//! because a cached view that redraws redraws every cached view under it (D24): a hover on the
+//! stage, the heart, a new lyric line or the room's fade would otherwise redraw the queue too.
+// shortcut: no video (the Song/Video switch, fullscreen), no comments tab, no theater mode or
+// mini player; the web's switches for the lyric line, the album and year, the lit room and the
+// empty-space click are always on here.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,21 +15,38 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, size, AnyView, Bounds, Context, Entity, FontWeight,
-    Pixels, SharedString, StyleRefinement, TransformationMatrix, Window,
+    canvas, div, point, prelude::*, px, relative, size, Anchor, AnyElement, AnyView, App, Bounds,
+    BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Pixels, ScrollEvent,
+    SharedString, Stateful, StyleRefinement, Task, Transformation, TransformationMatrix,
+    UnderlineStyle, Window,
 };
+use gpui_base::Easing;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::tab::TabBar;
-use gpui_component::ActiveTheme as _;
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::{Rating, SongItem};
 use limusic_core::state::AppState;
 
+use super::nav::{self, Page};
+use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{engine, motion, CoverLyric, LyricsView, Models, Panels, QueueList, Tab, BAR_H};
+use super::{bar, engine, motion, room, CoverLyric, LyricsView, Models, Panels, QueueList, Tab};
+use super::{BAR_H, PANEL_W};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
 
 /// The sidebar's width, which the view does not cover.
 pub(super) const SIDEBAR_W: f32 = 240.;
+/// The kit's titlebar, above the view.
+const TITLE_H: f32 = 36.;
+/// The two layout switches, in this app's own settings (D5).
+pub(super) const CLASSIC_KEY: &str = "native_classic_player";
+pub(super) const TABBED_KEY: &str = "native_tabbed_player";
+/// How long the volume level stays on the cover after the wheel stops.
+const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
 /// The stage shows from `md` up; narrower, the tabs take the whole view.
 fn has_stage(window: &Window) -> bool {
@@ -50,15 +71,130 @@ fn stage_pad(window: &Window) -> f32 {
     }
 }
 
-/// The cover's side: whichever is smaller of the stage's width and the height the title block
-/// leaves (11rem under the picture), capped so a 720px cover is not stretched across a 4K window.
-pub(super) fn art_side(window: &Window, panels: &Panels) -> f32 {
+/// The classic layout's padding (`px-4 py-4 sm:px-6 sm:py-6 lg:px-10`) and the gap between its
+/// picture and its tabs (`gap-6 xl:gap-10`).
+fn classic_spacing(window: &Window) -> (f32, f32, f32) {
+    let w = f32::from(window.viewport_size().width);
+    let (x, y) = if w >= 1024. {
+        (40., 24.)
+    } else if w >= 640. {
+        (24., 24.)
+    } else {
+        (16., 16.)
+    };
+    (x, y, if w >= 1280. { 40. } else { 24. })
+}
+
+/// Untabbed, the open side panels take their width off the view from `lg` up (`lg:right-80`);
+/// narrower they float over it behind a scrim.
+pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
+    if !p.untabbed || window.viewport_size().width < px(1024.) {
+        return 0.;
+    }
+    PANEL_W * (p.show_queue() as u8 + p.show_lyrics() as u8) as f32
+}
+
+/// What the view shows: the picture (the stage or the classic one), and the tabs. Enlarged
+/// lyrics, or a window under `md`, leave the tabs alone.
+fn parts(p: &Panels, window: &Window) -> (bool, bool) {
+    let tabbed = !p.untabbed;
+    (!tabbed || (!p.big && has_stage(window)), tabbed)
+}
+
+/// The cover's side. New layout: whichever is smaller of the stage's width and the height the
+/// title block leaves (11rem under the picture), capped so a 720px cover is not stretched across a
+/// 4K window. Classic (`--art`): the smaller of its column and the window's height less 11rem, at
+/// 75%.
+pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
     let vp = window.viewport_size();
-    let column = if panels.big { 0. } else { column_w(window) };
-    let width = f32::from(vp.width) - SIDEBAR_W - column - 2. * stage_pad(window);
-    // The bar, the stage's `pt-4 pb-6`, and the 40px row with the way out.
-    let height = f32::from(vp.height) - BAR_H - 16. - 24. - 40.;
+    let (w, h) = (f32::from(vp.width), f32::from(vp.height));
+    let view = w - SIDEBAR_W - inset(p, window);
+    let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
+    if p.classic {
+        let (x, _, gap) = classic_spacing(window);
+        let row = (view - 2. * x).min(1280.);
+        let room = row - column - if column > 0. { gap } else { 0. };
+        return (room.min(h - 176.) * 0.75).max(120.);
+    }
+    let width = view - column - 2. * stage_pad(window);
+    // The titlebar, the bar, the stage's `pt-4 pb-6`, and the 40px row with the way out.
+    let height = h - TITLE_H - BAR_H - 16. - 24. - 40.;
     width.min(height - 176.).min(704.).max(120.)
+}
+
+/// The view as the shell lays it out. A click on its empty space closes it, the way a dialog's
+/// backdrop does (#302); the regions that own their clicks hold their presses (`keep`), at both
+/// ends, so a drag that starts or ends on one closes nothing.
+pub(super) fn view(
+    now: &Entity<NowPlaying>,
+    column: &Entity<NpColumn>,
+    room: &Entity<room::Room>,
+    panels: &Entity<Panels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    // A press that closes an open menu only closes the menu, as the web's modal menus do. A menu
+    // holds the focus while it is open and hands it back when dismissed, so the focus moved.
+    let pressed = window.use_keyed_state("np-press", cx, |_, _| None::<FocusHandle>);
+    let p = panels.read(cx);
+    let (art, tabbed) = parts(p, window);
+    let classic = p.classic;
+    let tall = || StyleRefinement::default().h_full().min_w_0();
+    let mut kids: Vec<AnyElement> = Vec::new();
+    if art {
+        kids.push(AnyView::from(now.clone()).cached(tall().flex_1()).into_any_element());
+    }
+    if tabbed {
+        let style = if art { tall().w(px(column_w(window))).flex_none() } else { tall().flex_1() };
+        kids.push(AnyView::from(column.clone()).cached(style).into_any_element());
+    }
+    let panels = panels.clone();
+    let root = div()
+        .id("np-view")
+        .relative()
+        .size_full()
+        .flex()
+        .overflow_hidden()
+        .bg(cx.theme().background)
+        .capture_any_mouse_down({
+            let pressed = pressed.clone();
+            move |_, window, cx| {
+                let focus = window.focused(cx);
+                pressed.update(cx, |p, _| *p = focus);
+            }
+        })
+        .on_click(move |_, window, cx| {
+            if *pressed.read(cx) != window.focused(cx) {
+                return;
+            }
+            panels.update(cx, |p, cx| {
+                p.set_player(false);
+                cx.notify();
+            })
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(AnyView::from(room.clone()).cached(StyleRefinement::default().size_full())),
+        );
+    if classic {
+        // Capped and centred, so a wide window does not park the picture in an empty half.
+        let (x, y, gap) = classic_spacing(window);
+        root.justify_center()
+            .px(px(x))
+            .py(px(y))
+            .child(div().relative().flex().w_full().max_w(px(1280.)).gap(px(gap)).children(kids))
+    } else {
+        root.children(kids)
+    }
+}
+
+/// Holds a left press and its release, so the view behind does not take them as a click on its
+/// empty space (`data-np-keep`).
+fn keep<E: InteractiveElement>(el: E) -> E {
+    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 pub struct NowPlaying {
@@ -66,15 +202,17 @@ pub struct NowPlaying {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     panels: Entity<Panels>,
-    queue_list: Entity<QueueList>,
-    lyrics_view: Entity<LyricsView>,
     cover_lyric: Entity<CoverLyric>,
     flash: Entity<Flash>,
-    /// Where the stage's cover is, for the flash. Held here: reading the flash's entity while
-    /// rendering would redraw this view on every frame of it.
+    /// Where the cover is, for the flash. Held here: reading the flash's entity while rendering
+    /// would redraw this view on every frame of it.
     flash_at: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The song drawn, so a position tick does not re-render the stage.
-    showing: Option<(String, Option<String>)>,
+    glow: room::Glow,
+    /// The song drawn and its rating, so a position tick does not re-render the stage.
+    showing: Option<(String, Option<String>, Option<Rating>)>,
+    /// The wheel over the cover is the volume: travel not yet a step, and the level while it shows.
+    wheel: Pixels,
+    level: Option<(i64, Task<()>)>,
 }
 
 impl NowPlaying {
@@ -82,22 +220,24 @@ impl NowPlaying {
         state: Arc<AppState>,
         models: &Models,
         panels: Entity<Panels>,
-        queue_list: Entity<QueueList>,
-        lyrics_view: Entity<LyricsView>,
         cover_lyric: Entity<CoverLyric>,
         flash: Entity<Flash>,
+        glow: room::Glow,
         cx: &mut Context<Self>,
     ) -> Self {
         let flash_at = flash.read(cx).at.clone();
         cx.observe(&models.playback, |this, pb, cx| {
-            let now = pb.read(cx).now.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()));
-            if now != this.showing {
+            let pb = pb.read(cx);
+            let now = pb.now.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone(), s.rating));
+            let level = this.level.as_ref().is_some_and(|(v, _)| *v != pb.volume);
+            if now != this.showing || level {
                 this.showing = now;
                 cx.notify();
             }
         })
         .detach();
-        // The year comes from the queue row, which can learn it after the track starts.
+        // The album, its year and the artist links come from the queue row, which can learn
+        // them after the track starts.
         cx.observe(&models.queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         NowPlaying {
@@ -105,183 +245,427 @@ impl NowPlaying {
             playback: models.playback.clone(),
             queue: models.queue.clone(),
             panels,
-            queue_list,
-            lyrics_view,
             cover_lyric,
             flash,
             flash_at,
+            glow,
             showing: None,
+            wheel: px(0.),
+            level: None,
         }
+    }
+
+    /// A notch of the wheel over the cover: the volume moves, and its level shows for a second
+    /// after the last notch.
+    fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        bar::wheel_volume(&mut self.wheel, ev, &self.state, window);
+        let hide = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LEVEL_HOLD).await;
+            let _ = this.update(cx, |this, cx| {
+                this.level = None;
+                cx.notify();
+            });
+        });
+        let volume = self.playback.read(cx).volume;
+        self.level = Some((volume, hide));
+        cx.notify();
+    }
+
+    /// The cover, which plays or pauses on a click and flashes which, and turns the volume under
+    /// the wheel. New layout: lit from behind, settling in on a new song, a hairline at its edge.
+    /// Classic: a deep shadow under it.
+    fn picture(
+        &mut self,
+        now: Option<&SongItem>,
+        side: f32,
+        classic: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (fg, dark) = (theme.foreground, theme.is_dark());
+        let radius = theme::radius_2xl();
+        let still = motion::still(cx);
+        // A new song's cover fades in over the last one once it has loaded; in the new layout it
+        // settles from 104% to its size inside its frame as it does (the web's `in:scale` from
+        // 96%, turned inside out: GPUI draws a picture's edges on whole pixels, so a picture
+        // smaller than its frame would step; zoomed inside it, it moves by a fraction of a pixel).
+        // The 120 the bar already has stands in until the 720 lands, or if Google has no 720.
+        let picture = match now {
+            Some(s) => motion::crossfade(
+                "np-cover",
+                &s.video_id,
+                &[cover_src(s, 720), cover_src(s, 120)],
+                motion::SETTLE,
+                &motion::enter(cx),
+                window,
+                cx,
+                move |art, arrived, cx| match art {
+                    Some(a) => {
+                        let settle = !still && !classic;
+                        let zoom = if settle { 1. + 0.04 * (1. - arrived) } else { 1. };
+                        zoomed_cover(a, side, radius, zoom)
+                    }
+                    None => placeholder(px(side), radius, cx).into_any_element(),
+                },
+            )
+            .size_full()
+            .into_any_element(),
+            None => placeholder(px(side), radius, cx).size_full().into_any_element(),
+        };
+        let level = self.level.as_ref().map(|_| self.playback.read(cx).volume);
+        let shown = motion::follow(
+            "np-level",
+            level.is_some(),
+            Duration::from_millis(120),
+            Easing::Linear,
+            false,
+            window,
+            cx,
+        );
+        let glow = if classic { None } else { self.glow.borrow().clone() };
+        let at = self.flash_at.clone();
+        let st = self.state.clone();
+        let (flash, pb) = (self.flash.clone(), self.playback.clone());
+        div()
+            .id("np-art")
+            .relative()
+            .flex_none()
+            .size(px(side))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                // Read before the toggle: its event is a round trip away.
+                let play = !pb.read(cx).playing;
+                flash.update(cx, |f, cx| {
+                    f.start(play);
+                    cx.notify();
+                });
+                engine(&st, |st| Box::pin(async move { st.resume_or_toggle().await }))
+            })
+            .on_scroll(cx.listener(Self::on_wheel))
+            .children(glow.map(|g| room::glow(side, g, dark)))
+            .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            .child(if classic {
+                div()
+                    .size_full()
+                    .rounded(radius)
+                    .shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(0.25),
+                        offset: point(px(0.), px(25.)),
+                        blur_radius: px(50.),
+                        spread_radius: px(-12.),
+                        inset: false,
+                    }])
+                    .child(picture)
+                    .into_any_element()
+            } else {
+                picture
+            })
+            // A hairline inside the picture's edge, so a cover the colour of the room keeps its
+            // shape.
+            .when(!classic, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(fg.opacity(0.1)),
+                )
+            })
+            .when(shown > 0., |d| d.child(level_plate(level.unwrap_or(0), shown, cx)))
+    }
+
+    /// What is playing, under the stage's cover: the title (a link to its album), the artists,
+    /// the album and its year; the heart and the ⋮ menu beside them.
+    fn info(
+        &self,
+        now: &SongItem,
+        song: &SongItem,
+        side: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let theme = cx.theme();
+        let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
+        let local = limusic_core::local::is_local_song(&now.video_id);
+        // There is no page per song, so the title goes to its album. Files on this machine have
+        // none to go to.
+        let album_id = song.album_id.clone().filter(|_| !local);
+        let album = now.album.clone().or_else(|| song.album.clone()).filter(|a| !a.is_empty());
+        let year = song.year.clone();
+        let underline = |mut s: StyleRefinement| {
+            s.text_style().underline =
+                Some(UnderlineStyle { thickness: px(2.), ..Default::default() });
+            s
+        };
+        let title = SharedString::from(now.title.clone());
+        let title = div()
+            .id("np-title")
+            .font_family(theme::heading())
+            .font_weight(FontWeight::BOLD)
+            .text_size(px((side * 0.06).clamp(20., 32.)))
+            .line_height(relative(1.15))
+            .line_clamp(2)
+            .tooltip({
+                let title = title.clone();
+                move |window, cx| Tooltip::new(title.clone()).build(window, cx)
+            })
+            .when_some(album_id.clone(), |d, id| {
+                d.cursor_pointer()
+                    .hover(underline)
+                    .on_click(move |_, _, cx| nav::go(Page::Album(id.clone()), cx))
+            })
+            .child(title);
+        let dot = || div().flex_none().text_color(muted.opacity(0.6)).child("•");
+        let meta = div()
+            .mt_0p5()
+            .min_w_0()
+            .flex()
+            .items_baseline()
+            .gap_2()
+            .text_base()
+            .text_color(muted)
+            .child(artist_line("np-artist", song, cx))
+            .when_some(album, |d, album| {
+                d.child(dot())
+                    .child(div().id("np-album").min_w_0().truncate().child(album).when_some(
+                        album_id,
+                        |d, id| {
+                            d.cursor_pointer()
+                                .hover(move |s| s.text_color(fg).underline())
+                                .on_click(move |_, _, cx| nav::go(Page::Album(id.clone()), cx))
+                        },
+                    ))
+                    .when_some(year, |d, y| d.child(dot()).child(div().flex_none().child(y)))
+            });
+
+        // A like pops the heart, as the bar's does (D28).
+        let pops = cx.global::<super::rating::Ratings>().pops;
+        let p = motion::arrive("np-heart-pop", pops, motion::POP, &Easing::Linear, window, cx);
+        let pop = if motion::still(cx) { 1. } else { motion::pop(p) };
+        let liked = super::rating::rating_of(song, cx) == Rating::Like;
+        let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
+        let (like, menu) = (song.clone(), song.clone());
+        let more = Button::new("np-more")
+            .custom(ghost(muted, cx))
+            .icon(Icon::new(Hi("MoreVerticalIcon")))
+            .with_size(px(20. / 0.75))
+            .size(px(40.))
+            .rounded_full()
+            .tooltip(t("a11y.track_options"))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, _, cx| {
+                tracks::track_menu(m, &menu, tracks::From::Bar { narrow: false }, cx)
+            });
+        let buttons = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .when(!local, |d| {
+                d.child(
+                    icon_button(
+                        "np-like",
+                        heart,
+                        20.,
+                        t("common.like"),
+                        if liked { primary } else { muted },
+                        cx,
+                        move |_, _, cx| super::rating::toggle_like(&like, cx),
+                    )
+                    .size(px(40.))
+                    .icon(if pop == 1. {
+                        Icon::new(Hi(heart))
+                    } else {
+                        // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
+                        Icon::default()
+                            .path(format!("soft/icons/{heart}.svg"))
+                            .transform(Transformation::scale(size(pop, pop)))
+                    }),
+                )
+            })
+            .child(more);
+        div()
+            .mt_3()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(div().min_w_0().flex_1().child(title).child(meta))
+            .child(buttons)
     }
 }
 
 impl Render for NowPlaying {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (bg, fg, muted) = (theme.background, theme.foreground, theme.muted_foreground);
-        let hairline = fg.opacity(0.1);
+        let muted = cx.theme().muted_foreground;
         let p = self.panels.read(cx);
-        let (tab, big) = (p.tab, p.big);
+        let classic = p.classic;
         let side = art_side(window, p);
-        let stage = has_stage(window) && !big;
-        let pb = self.playback.read(cx);
-        let now = pb.now.clone();
+        let now = self.playback.read(cx).now.clone();
         let q = self.queue.read(cx);
-        let year = q
-            .items
-            .get(q.current)
-            .filter(|r| Some(&r.video_id) == now.as_ref().map(|n| &n.video_id))
-            .and_then(|r| r.year.clone());
-        let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        // The queue's row for what is playing carries the album link, the year and the artist
+        // links the now-playing event does not. Matched on the id, so a moment where the two
+        // disagree (mid gapless advance) cannot show the last song's.
+        let song = now.as_ref().map(|s| {
+            q.items
+                .get(q.current)
+                .filter(|r| r.video_id == s.video_id)
+                .cloned()
+                .unwrap_or_else(|| s.clone())
+        });
         // The next song's big cover, fetched while the view is open.
         if let Some(next) = q.items.get(q.current + 1).cloned() {
             motion::prefetch(&cover_src(&next, 720), window, cx);
         }
-
-        let stage_el = stage.then(|| {
-            let panels = self.panels.clone();
-            let way_out = icon_button(
-                "np-minimize",
-                "ArrowDown01Icon",
-                20.,
-                t("player.minimize_player"),
-                muted,
-                cx,
-                move |_, _, cx| {
-                    panels.update(cx, |p, cx| {
-                        p.set_player(false);
-                        cx.notify();
-                    })
-                },
-            )
-            .size(px(36.));
-            // A new song's cover fades in over the last one once it has loaded, settling from
-            // 104% to its size inside its frame as it does (the web's `in:scale` from 96%, turned
-            // inside out: GPUI draws a picture's edges on whole pixels, so a picture smaller than
-            // its frame would step; zoomed inside it, it moves by a fraction of a pixel). The 120
-            // the bar already has stands in until the 720 lands, or if Google has no 720.
-            let radius = theme::radius_2xl();
-            let still = motion::still(cx);
-            let picture = match &now {
-                Some(s) => motion::crossfade(
-                    "np-cover",
-                    &s.video_id,
-                    &[cover_src(s, 720), cover_src(s, 120)],
-                    motion::SETTLE,
-                    &motion::enter(cx),
-                    window,
-                    cx,
-                    move |art, arrived, cx| match art {
-                        Some(a) => {
-                            let zoom = if still { 1. } else { 1. + 0.04 * (1. - arrived) };
-                            zoomed_cover(a, side, radius, zoom)
-                        }
-                        None => placeholder(px(side), radius, cx).into_any_element(),
-                    },
-                )
-                .size_full()
+        let picture = self.picture(now.as_ref(), side, classic, window, cx);
+        // The cover and what is playing hold their clicks, and right-clicking them opens the ⋮
+        // menu (`data-ctx`).
+        let group = |el: Stateful<Div>| match song.clone() {
+            Some(s) => keep(el)
+                .context_menu(move |m, _, cx| {
+                    tracks::track_menu(m, &s, tracks::From::Bar { narrow: false }, cx)
+                })
                 .into_any_element(),
-                None => placeholder(px(side), radius, cx).size_full().into_any_element(),
-            };
-            let title_size = (side * 0.06).clamp(20., 32.);
-            let dot = || div().flex_none().text_color(muted.opacity(0.6)).child("•");
-            let info = now.as_ref().map(|s| {
-                div()
-                    .mt_3()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .font_family(theme::heading())
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(title_size))
-                            .line_height(relative(1.15))
-                            .line_clamp(2)
-                            .child(s.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .mt_0p5()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .text_base()
-                            .text_color(muted)
-                            .child(div().min_w_0().truncate().child(s.artists.clone()))
-                            .when_some(s.album.clone().filter(|a| !a.is_empty()), |d, album| {
-                                d.child(dot())
-                                    .child(div().min_w_0().truncate().child(album))
-                                    .when_some(year.clone(), |d, y| {
-                                        d.child(dot()).child(div().flex_none().child(y))
-                                    })
-                            }),
-                    )
-            });
-            div()
-                .flex_1()
-                .min_w_0()
+            None => keep(el).into_any_element(),
+        };
+
+        if classic {
+            return div()
+                .size_full()
                 .flex()
-                .flex_col()
-                .px(px(stage_pad(window)))
-                .pt_4()
-                .pb_6()
-                .child(div().h_10().flex_none().flex().items_center().child(way_out))
-                .child(
-                    div().flex_1().min_h_0().flex().items_center().justify_center().child(
-                        div()
-                            .w(px(side))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .id("np-art")
-                                    .relative()
-                                    .size(px(side))
-                                    .cursor_pointer()
-                                    // Clicking the picture plays or pauses, and flashes which.
-                                    .on_click({
-                                        let st = self.state.clone();
-                                        let (flash, pb) =
-                                            (self.flash.clone(), self.playback.clone());
-                                        move |_, _, cx| {
-                                            // Read before the toggle: its event is a round trip away.
-                                            let play = !pb.read(cx).playing;
-                                            flash.update(cx, |f, cx| {
-                                                f.start(play);
-                                                cx.notify();
-                                            });
-                                            engine(&st, |st| {
-                                                Box::pin(async move { st.resume_or_toggle().await })
-                                            })
-                                        }
-                                    })
-                                    .child({
-                                        let at = self.flash_at.clone();
-                                        canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {})
-                                            .absolute()
-                                            .inset_0()
-                                    })
-                                    .child(picture)
-                                    // A hairline inside the picture's edge, so a dark cover keeps its shape.
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .inset_0()
-                                            .rounded(theme::radius_2xl())
-                                            .border_1()
-                                            .border_color(hairline),
-                                    ),
-                            )
-                            .child(self.cover_lyric.clone())
-                            .children(info),
-                    ),
-                )
-        });
+                .items_center()
+                .justify_center()
+                .child(group(div().id("np-keep").flex_none().child(picture)));
+        }
 
         let panels = self.panels.clone();
+        let way_out = icon_button(
+            "np-minimize",
+            "ArrowDown01Icon",
+            20.,
+            t("player.minimize_player"),
+            muted,
+            cx,
+            move |_, _, cx| {
+                panels.update(cx, |p, cx| {
+                    p.set_player(false);
+                    cx.notify();
+                })
+            },
+        )
+        .size(px(36.));
+        let info = match (&now, &song) {
+            (Some(n), Some(s)) => Some(self.info(n, s, side, window, cx)),
+            _ => None,
+        };
+        let stage = div()
+            .id("np-keep")
+            .w(px(side))
+            .flex()
+            .flex_col()
+            .child(picture)
+            .child(self.cover_lyric.clone())
+            .children(info);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(px(stage_pad(window)))
+            .pt_4()
+            .pb_6()
+            .child(div().h_10().flex_none().flex().items_center().child(way_out))
+            .child(
+                div().flex_1().min_h_0().flex().items_center().justify_center().child(group(stage)),
+            )
+    }
+}
+
+/// The volume while the wheel turns it, middle left of the cover, on a plate of its own so it
+/// reads over any picture.
+fn level_plate(volume: i64, shown: f32, cx: &App) -> Div {
+    let theme = cx.theme();
+    let fill = 96. * volume.clamp(0, 100) as f32 / 100.;
+    div().absolute().top_0().bottom_0().left_3().flex().items_center().opacity(shown).child(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_3()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover.opacity(0.9))
+            .text_color(theme.popover_foreground)
+            .child(
+                icon(if volume == 0 { "VolumeMute02Icon" } else { "VolumeHighIcon" })
+                    .size_4()
+                    .text_color(theme.popover_foreground),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(96.))
+                    .w_1()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(theme.muted)
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(fill))
+                            .rounded_full()
+                            .bg(theme.primary),
+                    ),
+            )
+            // Three digits wide at every level, or the plate grows at 100 (#336).
+            .child(
+                div()
+                    .w(px(18.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(10.))
+                    .child(volume.to_string()),
+            ),
+    )
+}
+
+/// The queue and the lyrics as tabs beside the picture: new layout, a full-height side of the
+/// view, a tint of the background so the room still shows; classic, the kit's segmented tabs.
+pub struct NpColumn {
+    panels: Entity<Panels>,
+    queue_list: Entity<QueueList>,
+    lyrics_view: Entity<LyricsView>,
+}
+
+impl NpColumn {
+    pub(super) fn new(
+        panels: Entity<Panels>,
+        queue_list: Entity<QueueList>,
+        lyrics_view: Entity<LyricsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&panels, |_, _, cx| cx.notify()).detach();
+        NpColumn { panels, queue_list, lyrics_view }
+    }
+}
+
+impl Render for NpColumn {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (bg, fg, muted) = (theme.background, theme.foreground, theme.muted_foreground);
+        let p = self.panels.read(cx);
+        let (tab, big, classic) = (p.tab, p.big, p.classic);
+        let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        let panels = self.panels.clone();
         let enlarge = (tab == Tab::Lyrics).then(|| {
-            icon_button(
+            let button = icon_button(
                 "np-enlarge",
                 if big { "Minimize01Icon" } else { "Maximize01Icon" },
                 16.,
@@ -294,70 +678,66 @@ impl Render for NowPlaying {
                         cx.notify();
                     })
                 },
-            )
+            );
+            if classic {
+                button.size(px(28.)).rounded(theme::radius_md())
+            } else {
+                button
+            }
         });
-        let tabs = div()
+        let panels = self.panels.clone();
+        let tabs = [
+            (Tab::Queue, "Queue01Icon", "player.queue"),
+            (Tab::Lyrics, "Mic01Icon", "player.lyrics"),
+        ];
+        let bar = TabBar::new("np-tabs")
+            .flex_1()
+            .selected_index(tabs.iter().position(|(x, ..)| *x == tab).unwrap_or(0))
+            .on_click(move |ix, _, cx| {
+                let to = tabs[*ix].0;
+                panels.update(cx, |p, cx| {
+                    p.set_tab(to);
+                    cx.notify();
+                })
+            })
+            .children(tabs.iter().map(|&(_, icon_name, key)| icon_tab(icon_name, t(key))));
+        let bar = if classic { bar.segmented() } else { bar.underline() };
+        let head = div()
             .flex_none()
             .flex()
             .items_center()
             .gap_2()
-            .px_4()
-            .pt_3()
+            .when(!classic, |d| d.px_4().pt_3())
             .when(big, |d| d.justify_end())
-            .when(!big, |d| {
-                let panels = self.panels.clone();
-                let tabs = [
-                    (Tab::Queue, "Queue01Icon", "player.queue"),
-                    (Tab::Lyrics, "Mic01Icon", "player.lyrics"),
-                ];
-                d.child(
-                    TabBar::new("np-tabs")
-                        .underline()
-                        .flex_1()
-                        .selected_index(tabs.iter().position(|(x, ..)| *x == tab).unwrap_or(0))
-                        .on_click(move |ix, _, cx| {
-                            let to = tabs[*ix].0;
-                            panels.update(cx, |p, cx| {
-                                p.set_tab(to);
-                                cx.notify();
-                            })
-                        })
-                        .children(
-                            tabs.iter().map(|&(_, icon_name, key)| icon_tab(icon_name, t(key))),
-                        ),
-                )
-            })
+            .when(!big, |d| d.child(bar))
             .children(enlarge);
         let body = match tab {
             Tab::Queue => AnyView::from(self.queue_list.clone()),
             Tab::Lyrics => AnyView::from(self.lyrics_view.clone()),
         };
-        let column = div()
-            .h_full()
+        keep(div())
+            .size_full()
             .flex()
             .flex_col()
-            .when(stage, |d| {
-                d.w(px(column_w(window))).flex_none().border_l_1().border_color(hairline)
+            .when(classic, |d| d.gap_2())
+            .when(!classic && !big, |d| {
+                d.border_l_1().border_color(fg.opacity(0.1)).bg(bg.opacity(0.55))
             })
-            .when(!stage, |d| d.flex_1().min_w_0())
-            .bg(bg.opacity(0.55))
-            .child(tabs)
-            .child(body.cached(fill()));
-
-        div().size_full().flex().bg(bg).children(stage_el).child(column)
+            .child(head)
+            .child(body.cached(fill()))
     }
 }
 
-/// The play or pause that flashes over the stage's cover when it is clicked (`toggle` in
+/// The play or pause that flashes over the cover when it is clicked (`toggle` in
 /// NowPlaying.svelte): in from 70% over 150 ms, out to 130% over 320 ms once 220 ms have passed
 /// since the last click, both cubicOut and fading. Its own small view, drawn by the shell over the
-/// now-playing view, which never redraws for it (D24): the stage writes where its cover is and
-/// this paints there. The plate and the icon are SVGs scaled on the GPU, so they grow by fractions
-/// of a pixel where a resized element would step (D25).
+/// now-playing view, which never redraws for it (D24): the picture writes where it is and this
+/// paints there. The plate and the icon are SVGs scaled on the GPU, so they grow by fractions of a
+/// pixel where a resized element would step (D25).
 pub struct Flash {
     /// When it came in, the last click, and whether that click played.
     shown: Option<(Instant, Instant, bool)>,
-    /// The stage cover's bounds as last laid out, in window coordinates.
+    /// The cover's bounds as last laid out, in window coordinates.
     at: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 

@@ -21,6 +21,7 @@ mod now;
 mod picker;
 mod queue;
 mod rating;
+mod room;
 mod search;
 mod settings;
 mod skeleton;
@@ -81,7 +82,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let dark = crate::theme::is_dark(state.db.get_setting(crate::theme::MODE_KEY).as_deref(), cx);
     crate::theme::apply(&preset, dark, cx);
     let nav = nav::new_nav(cx);
-    let panels = cx.new(|_| Panels::default());
+    let panels = cx.new(|_| Panels::load(&state.db));
     let hover = cx.new(|_| hover::HoverLayer::new());
     cx.set_global(Ui {
         state: state.clone(),
@@ -207,8 +208,8 @@ pub enum Tab {
 /// What the window shows besides the page: the now-playing view, its tab, and the two side panels
 /// (the web UI's `np` and `+layout`'s panel state). Tabbed, the app's default
 /// (`appearance.tabbedPlayer`): the open view carries queue and lyrics as tabs, so the side panels
-/// step aside without closing and the bar's two buttons switch its tabs.
-// shortcut: the tabbed layout only; the untabbed and classic layouts are not in the first beta.
+/// step aside without closing and the bar's two buttons switch its tabs. Untabbed, the bar's
+/// buttons only ever open the side panels, which stay over the open view.
 #[derive(Default, Debug)]
 pub struct Panels {
     pub player: bool,
@@ -217,39 +218,55 @@ pub struct Panels {
     pub big: bool,
     pub queue: bool,
     pub lyrics: bool,
+    /// The classic player layout (`appearance.classicPlayer`).
+    pub classic: bool,
+    /// Queue and lyrics stay side panels while the view is open (`appearance.tabbedPlayer` off).
+    pub untabbed: bool,
 }
 
 impl Panels {
+    /// The two layout switches, as Settings left them.
+    fn load(db: &limusic_core::db::Db) -> Self {
+        Panels {
+            classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
+            untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
+            ..Default::default()
+        }
+    }
+    /// The open view carries the queue and lyrics as its tabs.
+    fn tabs(&self) -> bool {
+        self.player && !self.untabbed
+    }
     pub fn show_queue(&self) -> bool {
-        self.queue && !self.player
+        self.queue && !self.tabs()
     }
     pub fn show_lyrics(&self) -> bool {
-        self.lyrics && !self.player
+        self.lyrics && !self.tabs()
     }
     /// The bar's queue button reads as pressed.
     pub fn queue_lit(&self) -> bool {
-        if self.player {
+        if self.tabs() {
             self.tab == Tab::Queue
         } else {
             self.queue
         }
     }
     pub fn lyrics_lit(&self) -> bool {
-        if self.player {
+        if self.tabs() {
             self.tab == Tab::Lyrics
         } else {
             self.lyrics
         }
     }
     pub fn toggle_queue(&mut self) {
-        if self.player {
+        if self.tabs() {
             self.set_tab(Tab::Queue)
         } else {
             self.queue = !self.queue
         }
     }
     pub fn toggle_lyrics(&mut self) {
-        if self.player {
+        if self.tabs() {
             self.set_tab(Tab::Lyrics)
         } else {
             self.lyrics = !self.lyrics;
@@ -265,8 +282,13 @@ impl Panels {
         self.player = open;
         self.big = false;
     }
-    /// The line under the cover: the enlarged lyrics tab, which Esc steps back out of.
+    /// The line under the cover: the enlarged lyrics tab, which Esc steps back out of; untabbed,
+    /// the lyrics panel.
     pub fn open_lyrics(&mut self) {
+        if self.untabbed {
+            self.lyrics = true;
+            return;
+        }
         self.set_tab(Tab::Lyrics);
         self.big = true;
     }
@@ -300,6 +322,9 @@ pub struct Shell {
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
+    /// The now-playing view's tabs and its lit room, siblings of `now` (now.rs says why).
+    np_column: Entity<now::NpColumn>,
+    room: Entity<room::Room>,
     /// The play or pause flashed over the stage's cover, drawn above the view.
     flash: Entity<now::Flash>,
     bar: Entity<PlayerBar>,
@@ -324,18 +349,23 @@ impl Shell {
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
         let flash = cx.new(|_| now::Flash::new());
+        let glow = room::Glow::default();
         let now = cx.new(|cx| {
             NowPlaying::new(
                 state.clone(),
                 &models,
                 panels.clone(),
-                queue_list.clone(),
-                lyrics_view.clone(),
                 cover_lyric,
                 flash.clone(),
+                glow.clone(),
                 cx,
             )
         });
+        let np_column = cx.new(|cx| {
+            now::NpColumn::new(panels.clone(), queue_list.clone(), lyrics_view.clone(), cx)
+        });
+        let (pb, stage) = (models.playback.clone(), now.downgrade());
+        let room = cx.new(|cx| room::Room::new(pb, panels.clone(), stage, glow, cx));
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| Sidebar::new(models.clone(), me, cx));
@@ -375,6 +405,8 @@ impl Shell {
             queue_list,
             lyrics_view,
             now,
+            np_column,
+            room,
             flash,
             bar,
             sidebar,
@@ -893,6 +925,10 @@ impl Render for Shell {
         let arrive = motion::arrive("page-in", &page, normal, &enter, window, cx);
         let rise = if still { 0. } else { 8. * (1. - arrive) };
         let np = motion::follow("np", player, motion::slow(cx), enter.clone(), false, window, cx);
+        // Untabbed, open side panels take their width off the view from `lg` up.
+        let np_inset = now::inset(self.panels.read(cx), window);
+        let np_view = (np > 0.)
+            .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
@@ -989,13 +1025,13 @@ impl Render for Shell {
                     div()
                         .absolute()
                         .left_0()
-                        .right_0()
+                        .right(px(np_inset))
                         .h_full()
                         .top(relative(if still { 0. } else { 1. - np }))
                         .opacity(np)
                         .flex()
                         .flex_col()
-                        .child(AnyView::from(self.now.clone()).cached(fill())),
+                        .children(np_view),
                 )
                 .child(div().absolute().size_0().child(AnyView::from(self.flash.clone())))
             })
@@ -1129,5 +1165,16 @@ mod tests {
         assert!(!p.wants_lyrics());
         p.toggle_lyrics();
         assert!(p.show_lyrics() && p.wants_lyrics());
+    }
+
+    #[test]
+    fn untabbed_panels_stay_over_the_view() {
+        let mut p = Panels { queue: true, untabbed: true, ..Default::default() };
+        p.set_player(true);
+        assert!(p.show_queue() && p.queue_lit());
+        p.toggle_queue();
+        assert!(!p.queue && !p.show_queue() && !p.queue_lit());
+        p.open_lyrics();
+        assert!(p.show_lyrics() && !p.big && p.tab == Tab::Queue);
     }
 }

@@ -47,6 +47,25 @@ const WHEEL_STEP: i64 = 5;
 /// GPUI's Linux clients report a wheel notch as three lines.
 const NOTCH_LINES: f32 = 3.;
 
+/// The wheel as the volume (`wheelVolume`), over the bar's volume and the now-playing cover: `acc`
+/// adds up the smooth wheel's pixel steps until they make a notch.
+pub(super) fn wheel_volume(
+    acc: &mut Pixels,
+    ev: &ScrollEvent,
+    st: &Arc<AppState>,
+    window: &Window,
+) {
+    let notch = window.line_height() * NOTCH_LINES;
+    *acc += ev.delta.pixel_delta(window.line_height()).y;
+    let notches = (*acc / notch).trunc();
+    if notches != 0. {
+        *acc -= notch * notches;
+        let d = notches as i64 * WHEEL_STEP;
+        let st = st.clone();
+        rt::spawn_blocking(move || st.change_volume(|v| v + d));
+    }
+}
+
 impl PlayerBar {
     pub(super) fn new(
         state: Arc<AppState>,
@@ -136,15 +155,7 @@ impl PlayerBar {
     /// notch over as pixel steps, so they are added up to a notch's worth first.
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let notch = window.line_height() * NOTCH_LINES;
-        self.wheel += ev.delta.pixel_delta(window.line_height()).y;
-        let notches = (self.wheel / notch).trunc();
-        if notches != 0. {
-            self.wheel -= notch * notches;
-            let d = notches as i64 * WHEEL_STEP;
-            let st = self.state.clone();
-            rt::spawn_blocking(move || st.change_volume(|v| v + d));
-        }
+        wheel_volume(&mut self.wheel, ev, &self.state, window);
     }
 
     /// Change the panels from a button.
