@@ -2,17 +2,20 @@
 //! song rows (`Shelf.svelte`), a grid of cards (`.card-grid`), and what a click on one does
 //! (`browse.ts`: open it, play it, queue it).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, ClickEvent, Div,
-    ElementId, FontWeight, MouseButton, RenderImage, ScrollHandle, SharedString, Stateful, Window,
+    canvas, div, point, prelude::*, px, size, AnyElement, App, Bounds, ClickEvent, Div, ElementId,
+    FontWeight, MouseButton, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
 
@@ -399,10 +402,11 @@ fn mode(items: &[BrowseItem]) -> Option<&'static str> {
 /// columns of four song rows. The page keeps scrolling up and down over it. Only what `scroll`
 /// shows is built (a spacer keeps the room of the rest), so a redraw of the page, which every
 /// scroll step is, costs a screenful of cards however long the shelf.
-/// Its heading carries the icon of what it holds (or `mark`), and a shelf of songs a Play all. The
-/// row fades out at an end it can scroll past.
-// shortcut: no arrow buttons at the row's ends yet (a hover inside the page redraws the page, D24);
-// a wheel tilt, a touchpad or the scrollbar pages it.
+/// Its heading carries the icon of what it holds (or `mark`), a shelf of songs a Play all, and a
+/// row that runs past its width the arrows that page it (where YouTube Music puts them: always
+/// there, so nothing in the page appears on hover, D24). The row fades out at an end it can scroll
+/// past.
+#[allow(clippy::too_many_arguments)]
 pub fn shelf(
     key: &str,
     title: &str,
@@ -410,9 +414,14 @@ pub fn shelf(
     items: &[BrowseItem],
     now: Option<&str>,
     scroll: &ScrollHandle,
+    window: &mut Window,
     cx: &App,
 ) -> Div {
     let mode = mode(items);
+    glide(key, scroll, window, cx);
+    // What the row may show: never more than the window's width. Its own width is last frame's,
+    // which after the window grew left cards out until something redrew the page.
+    let view = f32::from(window.viewport_size().width);
     let row = div()
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
@@ -467,9 +476,54 @@ pub fn shelf(
                 }),
         );
     }
+    // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
+    let (slot, n) = if songs.is_empty() {
+        (CARD_SLOT, items.len())
+    } else {
+        (SONG_COL, songs.len().div_ceil(4))
+    };
+    let laid = f32::from(scroll.bounds().size.width);
+    let (left, end) = if laid > 0. {
+        (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
+    } else {
+        (0., (n as f32 * slot - (view - PAGE_SIDES)).max(0.))
+    };
+    let (can_left, can_right) = (left > 4., left < end - 4.);
+    if end > 0. {
+        let (fg, line) = (cx.theme().foreground, cx.theme().border);
+        let page = window.current_view();
+        let arrow = |dir: f32, on: bool| {
+            let (scroll, key) = (scroll.clone(), key.to_owned());
+            let (id, name, label) = if dir < 0. {
+                ("left", "ArrowLeft01Icon", "a11y.scroll_left")
+            } else {
+                ("right", "ArrowRight01Icon", "a11y.scroll_right")
+            };
+            icon_button(format!("{key}-{id}"), name, 16., t(label), fg, cx, move |_, _, cx| {
+                // About a screen of it, as the web's `page` (90% of the row).
+                let from = -f32::from(scroll.offset().x);
+                let by = f32::from(scroll.bounds().size.width) * 0.9;
+                let to = (from + dir * by).clamp(0., f32::from(scroll.max_offset().x));
+                GLIDES.with_borrow_mut(|g| g.insert(key.clone(), (from, to, Instant::now())));
+                cx.notify(page);
+            })
+            .border_1()
+            .border_color(line)
+            .disabled(!on)
+            .when(!on, |b| b.cursor_default())
+        };
+        head = head.when(songs.is_empty(), |d| d.child(div().flex_1().min_w_6())).child(
+            div()
+                .flex_none()
+                .flex()
+                .gap_2()
+                .child(arrow(-1., can_left))
+                .child(arrow(1., can_right)),
+        );
+    }
     let row = if !songs.is_empty() {
         let cols: Vec<&[SongItem]> = songs.chunks(4).collect();
-        let shown = on_screen(scroll, cols.len(), SONG_COL);
+        let shown = on_screen(scroll, cols.len(), SONG_COL, view);
         row.child(div().flex_none().w(px(shown.start as f32 * SONG_COL)))
             .children(cols[shown.clone()].iter().enumerate().map(|(k, col)| {
                 let c = shown.start + k;
@@ -493,7 +547,7 @@ pub fn shelf(
             }))
             .child(div().flex_none().w(px((cols.len() - shown.end) as f32 * SONG_COL)))
     } else {
-        let shown = on_screen(scroll, items.len(), CARD_SLOT);
+        let shown = on_screen(scroll, items.len(), CARD_SLOT, view);
         // The flex gap sits after a spacer too, so each is a gap short of its cards' room.
         let spacer = |n: usize| div().flex_none().w(px(n as f32 * CARD_SLOT - GAP));
         row.gap(px(GAP))
@@ -506,26 +560,59 @@ pub fn shelf(
             )
             .when(shown.end < items.len(), |d| d.child(spacer(items.len() - shown.end)))
     };
-    // Fades, not only an edge: a card cut by it reads as "the row goes on".
+    // Fades, not only an edge: a card cut by it reads as "the row goes on". Painted in what is
+    // under them, and over a lit copy too (`hover::paint_fade`).
     let bg = cx.theme().background;
-    let (left, width) = (-f32::from(scroll.offset().x), f32::from(scroll.bounds().size.width));
-    let end = f32::from(scroll.max_offset().x);
-    let fade = |to_left: bool| {
-        let (from, to) = (linear_color_stop(bg, 0.), linear_color_stop(bg.opacity(0.), 1.));
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w_16()
-            .map(|d| if to_left { d.left_0() } else { d.right_0() })
-            .bg(linear_gradient(if to_left { 90. } else { 270. }, from, to))
+    let zone = |b: Bounds<Pixels>, to_left: bool| {
+        let x = if to_left { b.left() } else { b.right() - px(FADE) };
+        Bounds::new(point(x, b.top()), size(px(FADE), b.size.height))
     };
-    let row = div()
-        .relative()
-        .child(row)
-        .when(left > 4., |d| d.child(fade(true)))
-        .when(width > 0. && left < end - 4., |d| d.child(fade(false)));
+    let fades: Vec<bool> =
+        [(can_left, true), (can_right, false)].into_iter().filter(|f| f.0).map(|f| f.1).collect();
+    let marks = fades.clone();
+    let row = div().relative().child(row).child(
+        canvas(
+            move |b, _, _| {
+                hover::FADES.with_borrow_mut(|f| f.extend(marks.iter().map(|&l| (zone(b, l), l))))
+            },
+            move |b, _, window, _| {
+                for &l in &fades {
+                    hover::paint_fade(window, zone(b, l), l, bg);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    );
     div().flex().flex_col().child(head).child(row)
+}
+
+/// A fade's width (`w-16`).
+const FADE: f32 = 64.;
+/// The sidebar and the page's padding, which a shelf's row leaves out of the window's width.
+const PAGE_SIDES: f32 = 240. + 48.;
+/// How long an arrow's page of a shelf takes (the web's `scrollBy({ behavior: 'smooth' })`).
+const GLIDE: Duration = Duration::from_millis(450);
+
+thread_local! {
+    /// Shelves gliding after an arrow click, by key: from, to, since.
+    static GLIDES: RefCell<HashMap<String, (f32, f32, Instant)>> = RefCell::default();
+}
+
+/// Moves shelf `key`'s row along its glide, if it has one, and keeps frames coming until it lands.
+fn glide(key: &str, scroll: &ScrollHandle, window: &mut Window, cx: &App) {
+    let Some((from, to, since)) = GLIDES.with_borrow(|g| g.get(key).copied()) else { return };
+    let p =
+        if motion::still(cx) { 1. } else { since.elapsed().as_secs_f32() / GLIDE.as_secs_f32() };
+    let p = p.min(1.);
+    scroll.set_offset(point(px(-(from + (to - from) * motion::moving(cx).sample(p))), px(0.)));
+    if p < 1. {
+        window.request_animation_frame();
+    } else {
+        GLIDES.with_borrow_mut(|g| g.remove(key));
+    }
 }
 
 /// Shelf `i`'s scroll handle, made the first time the shelf is drawn.
@@ -544,10 +631,8 @@ const SONG_COL: f32 = 360.;
 
 /// Which of `n` slots `slot` px wide a sideways scroller shows, one more each side so a scroll step
 /// never uncovers an empty slot.
-fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32) -> Range<usize> {
-    let width = f32::from(scroll.bounds().size.width);
-    // Not laid out yet: as wide as a big window.
-    let width = if width > 0. { width } else { 2560. };
+/// The row is taken as wide as the window (`width`): a little more than it is, never less.
+fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32, width: f32) -> Range<usize> {
     let left = -f32::from(scroll.offset().x);
     let first = ((left / slot).floor().max(0.) as usize).saturating_sub(1).min(n);
     let last = (((left + width) / slot).ceil() as usize + 1).clamp(first, n);
@@ -599,12 +684,12 @@ mod tests {
         let scroll = ScrollHandle::new();
         // Not laid out: a big window's worth, one spare.
         assert_eq!(
-            (on_screen(&scroll, 5, CARD_SLOT), on_screen(&scroll, 40, CARD_SLOT)),
+            (on_screen(&scroll, 5, CARD_SLOT, 2560.), on_screen(&scroll, 40, CARD_SLOT, 2560.)),
             (0..5, 0..17)
         );
         scroll.set_offset(gpui::point(px(-1000.), px(0.)));
-        assert_eq!(on_screen(&scroll, 40, CARD_SLOT), 4..23);
-        assert_eq!(on_screen(&scroll, 3, CARD_SLOT), 3..3);
+        assert_eq!(on_screen(&scroll, 40, CARD_SLOT, 2560.), 4..23);
+        assert_eq!(on_screen(&scroll, 3, CARD_SLOT, 2560.), 3..3);
     }
 
     #[test]

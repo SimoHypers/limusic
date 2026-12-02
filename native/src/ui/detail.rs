@@ -416,7 +416,7 @@ impl DetailPage {
             .into_any_element()
     }
 
-    fn row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
             Row::Header => self.header(cx),
@@ -464,6 +464,7 @@ impl DetailPage {
                         items,
                         self.now.as_deref(),
                         &scroll,
+                        window,
                         cx,
                     ))
                     .into_any_element()
@@ -511,8 +512,11 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 
 impl Render for DetailPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The shelves drawn below say where their fades are.
+        super::hover::FADES.take();
         div().size_full().child(
-            list(self.list.clone(), cx.processor(|this, ix, _, cx| this.row(ix, cx))).size_full(),
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+                .size_full(),
         )
     }
 }

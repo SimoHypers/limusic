@@ -465,6 +465,7 @@ impl HomePage {
                         &s.items,
                         self.song.as_ref().map(|s| s.video_id.as_str()),
                         &scroll,
+                        window,
                         cx,
                     ))
                     .into_any_element()
@@ -509,6 +510,8 @@ impl HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
+        // The shelves drawn below say where their fades are.
+        hover::FADES.take();
         if let Some(b) = self.list.bounds_for_item(0) {
             self.head_h = b.size.height;
         }
