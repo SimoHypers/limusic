@@ -17,6 +17,7 @@ mod lyrics;
 pub mod nav;
 mod now;
 mod queue;
+mod rating;
 mod search;
 mod settings;
 mod skeleton;
@@ -74,7 +75,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     crate::theme::apply(&preset, dark, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::default());
-    cx.set_global(Ui { state: state.clone(), nav, panels });
+    cx.set_global(Ui { state: state.clone(), playback: playback.clone(), nav, panels });
+    cx.set_global(rating::Ratings::load(&state.db));
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let options = WindowOptions {
@@ -133,6 +135,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         ("playback-error", Some(m)) => toast::error(cx, m),
                         ("playback-notice", Some(m)) => toast::info(cx, m.to_owned()),
                         _ => {}
+                    }
+                    if name == "rating" {
+                        if let Some(id) = v["videoId"].as_str() {
+                            rating::Ratings::forget(id, cx);
+                        }
                     }
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
@@ -520,7 +527,7 @@ impl Shell {
                             )
                         }),
                 )
-                .context_menu(move |m, _, _| cards::item_menu(m, &item))
+                .context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
         });
         div()
             .id("sidebar-playlists")

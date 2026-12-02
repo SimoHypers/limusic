@@ -1,0 +1,115 @@
+//! Likes (`ratingOf` / `toggleRating` in `player.svelte.ts`): what a song's rating is as far as
+//! this window knows, and the optimistic write behind the menu's like and the bar's heart.
+
+use std::collections::{HashMap, HashSet};
+
+use gpui::{App, Global};
+use innertube::{Rating, SongItem};
+use limusic_core::writes::{self, LIKED_MUSIC_ID};
+
+use super::{nav, toast};
+use crate::i18n::t;
+
+/// Ratings this window set, and the songs the saved-in index has in Liked Music.
+#[derive(Default)]
+pub struct Ratings {
+    overrides: HashMap<String, Rating>,
+    liked: HashSet<String>,
+}
+
+impl Global for Ratings {}
+
+impl Ratings {
+    /// The index the Tauri app keeps in SQLite (`playlist_index`). Read only: this app never
+    /// crawls it, so it sends nothing to YouTube for it.
+    pub fn load(db: &limusic_core::db::Db) -> Self {
+        let liked = db
+            .playlist_memberships()
+            .into_iter()
+            .filter(|(_, lists)| lists.iter().any(|l| l == LIKED_MUSIC_ID))
+            .map(|(id, _)| id)
+            .collect();
+        Ratings { overrides: HashMap::new(), liked }
+    }
+
+    /// YouTube said what the playing song's rating is; that beats anything set here before.
+    pub fn forget(id: &str, cx: &mut App) {
+        cx.global_mut::<Ratings>().overrides.remove(id);
+    }
+}
+
+/// The playing song's own rating when it is known, then one set here, then the row's, then the
+/// index. A search row states none (`search` has no `likeStatus`), so the index is what lights it.
+pub fn rating_of(song: &SongItem, cx: &App) -> Rating {
+    let now = cx
+        .global::<nav::Ui>()
+        .playback
+        .read(cx)
+        .now
+        .as_ref()
+        .and_then(|n| (n.video_id == song.video_id).then_some(n.rating).flatten());
+    let r = cx.global::<Ratings>();
+    pick(
+        now,
+        r.overrides.get(&song.video_id).copied(),
+        song.rating,
+        r.liked.contains(&song.video_id),
+    )
+}
+
+fn pick(now: Option<Rating>, set: Option<Rating>, row: Option<Rating>, indexed: bool) -> Rating {
+    now.or(set).or(row).unwrap_or(if indexed { Rating::Like } else { Rating::Indifferent })
+}
+
+/// Like it, or take the like back. Shown at once, put back if YouTube refuses.
+pub fn toggle_like(song: &SongItem, cx: &mut App) {
+    let prev = rating_of(song, cx);
+    let next = if prev == Rating::Like { Rating::Indifferent } else { Rating::Like };
+    let id = song.video_id.clone();
+    set(&id, next, cx);
+    let st = nav::state(cx);
+    let job = {
+        let id = id.clone();
+        limusic_core::rt::spawn(async move { writes::rate(&st, &id, next).await })
+    };
+    cx.spawn(async move |cx| {
+        let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| match answer {
+            Ok(()) => toast::success(
+                cx,
+                t(if next == Rating::Like { "toasts.liked" } else { "toasts.rating_removed" }),
+            ),
+            Err(e) => {
+                set(&id, prev, cx);
+                toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
+}
+
+fn set(id: &str, rating: Rating, cx: &mut App) {
+    cx.global_mut::<Ratings>().overrides.insert(id.to_owned(), rating);
+    let playback = cx.global::<nav::Ui>().playback.clone();
+    playback.update(cx, |p, cx| {
+        if let Some(now) = p.now.as_mut().filter(|n| n.video_id == id) {
+            now.rating = Some(rating);
+            cx.notify();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Rating::*;
+
+    #[test]
+    fn the_freshest_answer_wins() {
+        assert_eq!(pick(Some(Indifferent), Some(Like), Some(Like), true), Indifferent);
+        assert_eq!(pick(None, Some(Indifferent), Some(Like), true), Indifferent);
+        assert_eq!(pick(None, None, Some(Dislike), true), Dislike);
+        assert_eq!(pick(None, None, None, true), Like, "a search row lit by the index");
+        assert_eq!(pick(None, None, None, false), Indifferent);
+    }
+}

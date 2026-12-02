@@ -199,6 +199,24 @@ impl Render for PlayerBar {
                             .truncate()
                             .child(now.as_ref().map(|s| s.artists.clone()).unwrap_or_default()),
                     }),
+            )
+            // The heart (`toggleLike`): not for a file on this machine. The web UI hides it under
+            // its `lg` width and lets the bar's menu carry it; this bar has no menu, so it stays.
+            .when_some(
+                now.as_ref().filter(|s| !limusic_core::local::is_local_song(&s.video_id)),
+                |d, s| {
+                    let liked = super::rating::rating_of(s, cx) == innertube::Rating::Like;
+                    let song = s.clone();
+                    d.child(icon_button(
+                        "like",
+                        if liked { "FavouriteIconFill" } else { "FavouriteIcon" },
+                        16.,
+                        t("common.like"),
+                        if liked { primary } else { muted },
+                        cx,
+                        move |_, _, cx| super::rating::toggle_like(&song, cx),
+                    ))
+                },
             );
 
         let (repeat_icon, next_mode) = match repeat.as_str() {

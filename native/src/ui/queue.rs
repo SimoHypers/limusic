@@ -217,7 +217,7 @@ impl QueueList {
             .context_menu({
                 let song = song.clone();
                 let from = if current { From::List } else { From::Queue(ix) };
-                move |m, _, _| super::tracks::track_menu(m, &song, from)
+                move |m, _, cx| super::tracks::track_menu(m, &song, from, cx)
             })
             .into_any_element()
     }

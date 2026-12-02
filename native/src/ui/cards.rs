@@ -122,9 +122,9 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
 /// shuffles, queues it or starts its radio; an artist's starts the artist's radio.
-pub fn item_menu(menu: PopupMenu, item: &BrowseItem) -> PopupMenu {
+pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
     if item.kind == "song" {
-        return tracks::track_menu(menu, &as_song(item), tracks::From::List);
+        return tracks::track_menu(menu, &as_song(item), tracks::From::List, cx);
     }
     let entry = |label: String, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
         PopupMenuItem::new(label)
@@ -222,7 +222,7 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
                     .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
                     .tooltip(t("a11y.track_options"))
-                    .dropdown_menu(move |menu, _, _| item_menu(menu, &it)),
+                    .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
             )
     };
     let open = item.clone();
@@ -251,7 +251,7 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
         .child(div().relative().child(art).children(play))
         .child(text)
         .child(more)
-        .context_menu(move |m, _, _| item_menu(m, &menu))
+        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 

@@ -64,6 +64,13 @@ impl Playback {
                 self.error = None;
             }
             "playback-error" => self.error = v["message"].as_str().map(str::to_owned),
+            "rating" => {
+                let Some(now) = self.now.as_mut().filter(|n| v["videoId"] == n.video_id.as_str())
+                else {
+                    return false;
+                };
+                now.rating = serde_json::from_value(v["rating"].clone()).ok();
+            }
             _ => return false,
         }
         true
@@ -105,6 +112,7 @@ fn now_playing(v: &Value) -> Option<SongItem> {
         album: text("album"),
         thumbnail: text("thumbnail"),
         duration: text("duration"),
+        rating: serde_json::from_value(v["rating"].clone()).ok(),
         ..Default::default()
     })
 }

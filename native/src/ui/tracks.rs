@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
-use innertube::SongItem;
+use innertube::{Rating, SongItem};
 
 use super::nav::{self, Page};
 use super::widgets::*;
@@ -36,9 +36,9 @@ pub enum From {
 
 /// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
 /// link to share, and from the queue, taking it out.
-// shortcut: no like, save to playlist, block artist or edit scrobble yet; each needs its own
-// dialog or the signed-in rating state, and comes after M3.
-pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
+// shortcut: no save to playlist, dislike, block artist or edit scrobble yet; save to playlist is
+// next, the rest were left out of M3's gaps.
+pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
         PopupMenuItem::new(label.to_owned())
@@ -71,6 +71,25 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
                 nav::start_radio(cx, "song", s.video_id.clone(), Some(s.title.clone()))
             }),
         ));
+    }
+    if !local {
+        let liked = super::rating::rating_of(song, cx) == Rating::Like;
+        let s = song.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(if liked {
+                "player.remove_from_liked"
+            } else {
+                "player.save_to_liked"
+            }))
+            .icon(if liked {
+                Icon::new(Hi("ThumbsUpIconFill")).text_color(cx.theme().primary)
+            } else {
+                Icon::new(Hi("ThumbsUpIcon"))
+            })
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                super::rating::toggle_like(&s, cx)
+            }),
+        );
     }
     menu = menu.separator();
     if let Some(id) = song.artist_id.clone() {
@@ -119,7 +138,7 @@ pub fn menu_button(
         .custom(super::widgets::ghost(cx.theme().foreground, cx))
         .icon(Icon::new(Hi("MoreHorizontalIcon")))
         .tooltip(t("a11y.track_options"))
-        .dropdown_menu(move |menu, _, _| track_menu(menu, &song, from))
+        .dropdown_menu(move |menu, _, cx| track_menu(menu, &song, from, cx))
 }
 
 /// Options for [`track_row`].
@@ -237,6 +256,6 @@ pub fn track_row(
                 cx,
             )),
         )
-        .context_menu(move |menu, _, _| track_menu(menu, &menu_song, from))
+        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from, cx))
         .into_any_element()
 }

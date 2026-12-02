@@ -55,6 +55,7 @@ impl Nav {
 /// The window's shared handles, for views several layers down (a card, a menu item).
 pub struct Ui {
     pub state: Arc<AppState>,
+    pub playback: Entity<crate::model::Playback>,
     pub nav: Entity<Nav>,
     pub panels: Entity<Panels>,
 }
