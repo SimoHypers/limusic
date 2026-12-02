@@ -5,6 +5,7 @@
 mod front;
 mod i18n;
 mod model;
+mod probe;
 mod theme;
 mod ui;
 

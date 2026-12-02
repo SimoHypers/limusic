@@ -3,6 +3,7 @@
 //! (`browse.ts`: open it, play it, queue it).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString,
@@ -14,6 +15,7 @@ use gpui_component::{ActiveTheme as _, Icon};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
 
+use super::motion;
 use super::nav::{self, Page};
 use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
@@ -162,20 +164,41 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
 
 /// A card: the cover (round for an artist) with a play button over it on hover, the title and the
 /// subtitle under it. A click opens it; a right-click or the ⋯ opens its menu.
-pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let (muted, hover) = (theme.muted_foreground, theme.accent);
-    let (primary, on_primary, bg) = (theme.primary, theme.primary_foreground, theme.background);
+///
+/// Under the pointer (MediaCard.svelte, with what #341 took out of it there): the card's wash fades
+/// in over 150 ms, the cover leans in to 104% with its shadow over 300 ms, and the play button and
+/// the ⋯ fade in, the play button rising 4px into place.
+pub fn card(item: &BrowseItem, id: impl Into<ElementId>, _cx: &App) -> AnyElement {
+    let item = item.clone();
     let id: ElementId = id.into();
-    let group = SharedString::from(format!("card-{id}"));
+    motion::hovered(id.clone(), move |h, window, cx| card_body(&item, id, h, window, cx))
+        .into_any_element()
+}
+
+fn card_body(
+    item: &BrowseItem,
+    id: ElementId,
+    h: &motion::Hover,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let still = motion::still(cx);
+    let lean = h.follow("zoom", motion::ZOOM, motion::hover_curve(), false, window, cx);
+    let rise = h.follow("play", Duration::from_millis(200), motion::enter(cx), false, window, cx);
+    let theme = cx.theme();
+    let (muted, wash) = (theme.muted_foreground, theme.accent);
+    let (primary, on_primary, bg) = (theme.primary, theme.primary_foreground, theme.background);
     let round = item.kind == "artist";
     let side = CARD_W - 16.;
-    let radius = if round { px(side / 2.) } else { theme::radius_lg() };
+    // The cover grows about its centre into the card's padding; the layout keeps its place.
+    let grown = side * if still { 1. } else { 1. + 0.04 * lean };
+    let inset = (grown - side) / 2.;
+    let radius = if round { px(grown / 2.) } else { theme::radius_lg() };
     let art = if item.id == ON_REPEAT_ID {
         div()
-            .size(px(side))
+            .size(px(grown))
             .rounded(radius)
-            .bg(primary.opacity(0.1))
+            .bg(bg.blend(primary.opacity(0.1)))
             .flex()
             .items_center()
             .justify_center()
@@ -183,11 +206,11 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
             .into_any_element()
     } else {
         let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-        cover(&song, side, radius, 400, cx)
+        cover(&song, grown, radius, 400, cx)
     };
     let play = (!round).then(|| {
         let it = item.clone();
-        icon_button(
+        let button = icon_button(
             SharedString::from(format!("{id}-play")),
             "PlayIcon",
             16.,
@@ -199,31 +222,31 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
         .primary()
         .size_9()
         .absolute()
-        .bottom_2()
+        .bottom(px(8. - if still { 0. } else { 4. * (1. - rise) }))
         .right_2()
-        .shadow_lg()
-        .invisible()
-        .group_hover(group.clone(), |s| s.visible())
+        .shadow_lg();
+        motion::reveal(button, rise)
     });
     let more = {
         let it = item.clone();
-        div()
-            .absolute()
-            .top_3()
-            .right_3()
-            .rounded_full()
-            .bg(bg.opacity(0.9))
-            .shadow_md()
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .child(
-                gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
-                    .custom(ghost(theme.foreground, cx))
-                    .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
-                    .icon(Icon::new(Hi("MoreHorizontalIcon")))
-                    .tooltip(t("a11y.track_options"))
-                    .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
-            )
+        motion::reveal(
+            div()
+                .absolute()
+                .top_3()
+                .right_3()
+                .rounded_full()
+                .bg(bg.opacity(0.9))
+                .shadow_md()
+                .child(
+                    gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
+                        .custom(ghost(theme.foreground, cx))
+                        .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
+                        .icon(Icon::new(Hi("MoreHorizontalIcon")))
+                        .tooltip(t("a11y.track_options"))
+                        .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
+                ),
+            h.t,
+        )
     };
     let open = item.clone();
     let menu = item.clone();
@@ -234,9 +257,27 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
         .when_some(item.subtitle.clone().filter(|s| !s.is_empty()), |d, sub| {
             d.child(div().text_xs().text_color(muted).truncate().child(sub))
         });
-    div()
+    let cover_box = div()
+        .relative()
+        .size(px(side))
+        .flex_none()
+        // The lift's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
+        .when(lean > 0., |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-inset))
+                    .left(px(-inset))
+                    .size(px(grown))
+                    .rounded(radius)
+                    .shadow_xl()
+                    .opacity(lean),
+            )
+        })
+        .child(div().absolute().top(px(-inset)).left(px(-inset)).child(art))
+        .children(play);
+    let card = div()
         .id(id)
-        .group(group)
         .relative()
         .w(px(CARD_W))
         .flex_none()
@@ -246,13 +287,12 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
         .gap_2()
         .rounded(theme::radius_xl())
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .bg(wash.opacity(h.t))
         .on_click(move |_, _, cx| open_item(&open, cx))
-        .child(div().relative().child(art).children(play))
+        .child(cover_box)
         .child(text)
-        .child(more)
-        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
-        .into_any_element()
+        .child(more);
+    h.track(card).context_menu(move |m, _, cx| item_menu(m, &menu, cx)).into_any_element()
 }
 
 /// A section title (`SectionHeading.svelte`), with what sits at its right end.

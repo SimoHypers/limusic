@@ -77,6 +77,7 @@ icons!(
     AlertCircleIcon,
     ArrowDown01Icon,
     ArrowDownWideNarrowIcon,
+    ArrowLeft01Icon,
     ArrowRight01Icon,
     ArrowUp01Icon,
     ArrowUpNarrowWideIcon,
@@ -84,6 +85,7 @@ icons!(
     CheckmarkCircle02Icon,
     CloudUploadIcon,
     ComputerIcon,
+    CopyIconFlip,
     Delete02Icon,
     DriveIcon,
     FavouriteIcon,
@@ -98,6 +100,7 @@ icons!(
     Maximize01Icon,
     Mic01Icon,
     Minimize01Icon,
+    MinusSignIcon,
     Moon02Icon,
     MoreHorizontalIcon,
     MusicNote01Icon,
@@ -122,6 +125,7 @@ icons!(
     Settings02Icon,
     Share08Icon,
     ShuffleIcon,
+    SquareIcon,
     SquareStackIcon,
     Sun01Icon,
     ThumbsUpIcon,
@@ -148,6 +152,11 @@ const KIT: &[(&str, &str)] = &[
     ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
     ("icons/close.svg", "icons/Cancel01Icon.svg"),
     ("icons/search.svg", "icons/Search01Icon.svg"),
+    // The titlebar's window buttons, as the web titlebar draws them.
+    ("icons/window-minimize.svg", "icons/MinusSignIcon.svg"),
+    ("icons/window-maximize.svg", "icons/SquareIcon.svg"),
+    ("icons/window-restore.svg", "icons/CopyIconFlip.svg"),
+    ("icons/window-close.svg", "icons/Cancel01Icon.svg"),
 ];
 
 impl AssetSource for Assets {

@@ -10,7 +10,7 @@ use limusic_core::state::AppState;
 use super::Panels;
 use crate::i18n::{t, tf};
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Home,
     Search,
@@ -20,35 +20,56 @@ pub enum Page {
     Playlist(String),
 }
 
-/// The page on screen and the way back to the ones before it.
+/// The page on screen and the way back to the ones before it, and forward again, as a browser's
+/// history (the titlebar's arrows).
 pub struct Nav {
     pub page: Page,
     back: Vec<Page>,
+    forward: Vec<Page>,
 }
 
 impl Nav {
     pub fn new() -> Self {
-        Nav { page: Page::Home, back: Vec::new() }
+        Nav { page: Page::Home, back: Vec::new(), forward: Vec::new() }
     }
 
     /// Whether the page changed. Going where you are is nothing, like clicking a link to the page
-    /// you are on.
+    /// you are on. A new page drops the way forward.
     pub fn go(&mut self, page: Page) -> bool {
         if page == self.page {
             return false;
         }
         self.back.push(std::mem::replace(&mut self.page, page));
+        self.forward.clear();
         true
     }
 
     pub fn back(&mut self) -> bool {
         match self.back.pop() {
             Some(page) => {
-                self.page = page;
+                self.forward.push(std::mem::replace(&mut self.page, page));
                 true
             }
             None => false,
         }
+    }
+
+    pub fn forward(&mut self) -> bool {
+        match self.forward.pop() {
+            Some(page) => {
+                self.back.push(std::mem::replace(&mut self.page, page));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_forward(&self) -> bool {
+        !self.forward.is_empty()
     }
 }
 
@@ -85,9 +106,17 @@ pub fn go(page: Page, cx: &mut App) {
 }
 
 pub fn back(cx: &mut App) -> bool {
+    step(cx, Nav::back)
+}
+
+pub fn forward(cx: &mut App) -> bool {
+    step(cx, Nav::forward)
+}
+
+fn step(cx: &mut App, f: fn(&mut Nav) -> bool) -> bool {
     let nav = cx.global::<Ui>().nav.clone();
     nav.update(cx, |n, cx| {
-        let went = n.back();
+        let went = f(n);
         if went {
             cx.notify();
         }
@@ -200,5 +229,9 @@ mod tests {
         assert!(n.back() && n.page == Page::Album("a".into()));
         assert!(n.back() && n.page == Page::Home);
         assert!(!n.back());
+        assert!(n.forward() && n.page == Page::Album("a".into()));
+        assert!(n.can_back() && n.can_forward());
+        // A new page drops the way forward, as in a browser.
+        assert!(n.go(Page::Search) && !n.can_forward() && !n.forward());
     }
 }

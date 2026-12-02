@@ -266,6 +266,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (&mut k.sidebar_accent, c("sidebar-accent")),
         (&mut k.sidebar_accent_foreground, c("sidebar-accent-foreground")),
         (&mut k.sidebar_border, c("sidebar-border")),
+        // `Titlebar.svelte`: the page's background over a faint rule.
+        (&mut k.title_bar, bg),
+        (&mut k.title_bar_border, alpha(c("border"), 0.6)),
     ] {
         *field = Some(hex(value));
     }
@@ -277,7 +280,23 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // The web UI's toast: centred, `bottom-40` above the player bar.
         theme.notification.placement = gpui::Anchor::BottomCenter;
         theme.notification.margins.bottom = gpui::px(160.);
+        motion(&mut theme.motion);
     });
+}
+
+/// The web UI's timings for the kit's controls and the app's transitions (`ui::motion`): Svelte's
+/// `fade` 150 / `fly` 220 / the player's 320 ms, its `cubicOut` both ways (Svelte runs an outro as
+/// `1 - cubicOut(t)`, so leaving decelerates too), layout.css's `cubic-bezier(0.2, 0, 0, 1)` for
+/// moves. The kit's springs (tab indicator, switch) stay its own.
+fn motion(m: &mut gpui_component::theme::MotionTokens) {
+    use std::time::Duration;
+    let curve = |a, b, c, d| gpui_base::Easing::cubic_bezier(a, b, c, d).expect("a valid curve");
+    m.duration_fast = Duration::from_millis(150);
+    m.duration_normal = Duration::from_millis(220);
+    m.duration_slow = Duration::from_millis(320);
+    m.easing_enter = curve(0.33, 1., 0.68, 1.);
+    m.easing_exit = curve(0.33, 1., 0.68, 1.);
+    m.easing_move = curve(0.2, 0., 0., 1.);
 }
 
 /// `#rrggbbaa`, the form the kit's theme file reads.

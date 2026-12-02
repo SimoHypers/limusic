@@ -14,6 +14,7 @@ mod detail;
 mod home;
 mod library;
 mod lyrics;
+pub mod motion;
 pub mod nav;
 mod now;
 mod picker;
@@ -28,13 +29,17 @@ mod widgets;
 
 use std::sync::Arc;
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use gpui::{
-    div, prelude::*, px, size, AnyView, App, Bounds, Context, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, StyleRefinement, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, img, prelude::*, px, relative, size, AnyView, App, Bounds, Context, ElementId, Entity,
+    FocusHandle, FontWeight, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
+    NavigationDirection, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowOptions,
 };
 use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{ActiveTheme as _, Root};
+use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
 use limusic_core::state::AppState;
 use serde_json::Value;
@@ -88,11 +93,17 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions { title: Some("Limusic".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Limusic".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        // The app draws its own titlebar, as the Tauri app does (`decorations: false`). A
+        // compositor that insists on drawing one gets the kit's bar without window buttons.
+        window_decorations: Some(gpui::WindowDecorations::Client),
         app_id: Some("limusic-native".into()),
         // The app's hard floor (#703).
         window_min_size: Some(size(px(640.), px(620.))),
-        ..Default::default()
+        ..TitleBar::window_options()
     };
     let models = Models {
         playback: playback.clone(),
@@ -415,22 +426,47 @@ impl Shell {
     }
 
     /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
-    /// left edge while that page is open.
+    /// left edge while that page is open. The tint and colour fade in 150 ms (`transition-colors`),
+    /// the bar grows in from 40% over 200 ms (its `transition:scale`), a hover washes in.
+    #[allow(clippy::too_many_arguments)]
     fn nav_item(
         &self,
         id: &'static str,
         icon_name: &str,
         label: String,
         active: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
+        let el: ElementId = id.into();
+        let lit = motion::follow(
+            motion::key(id, "lit"),
+            active,
+            motion::HOVER,
+            motion::hover_curve(),
+            false,
+            window,
+            cx,
+        );
+        let grow = motion::follow(
+            motion::key(id, "bar"),
+            active,
+            Duration::from_millis(200),
+            motion::enter(cx),
+            false,
+            window,
+            cx,
+        );
+        let hover = motion::Hover::new(&el, window, cx);
         let theme = cx.theme();
         let (primary, fg, wash) =
             (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
-        let color = if active { primary } else { fg.opacity(0.7) };
-        div()
-            .id(id)
+        let h = hover.t * (1. - lit);
+        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
+        let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
+        let item = div()
+            .id(el)
             .relative()
             .px_3()
             .py_2()
@@ -442,22 +478,125 @@ impl Shell {
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .text_color(color)
-            .when(active, |d| {
-                d.bg(primary.opacity(0.1)).child(
+            .bg(primary.opacity(0.1 * lit))
+            .when(h > 0., |d| {
+                d.child(
                     div()
                         .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .child(div().h_5().w_1().rounded_tr_full().rounded_br_full().bg(primary)),
+                        .inset_0()
+                        .rounded(crate::theme::radius_lg())
+                        .bg(wash)
+                        .opacity(h),
                 )
             })
-            .when(!active, |d| d.hover(move |s| s.bg(wash).text_color(fg)))
+            .when(grow > 0., |d| {
+                d.child(
+                    div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
+                        div()
+                            .h(px(20. * scale))
+                            .w(px(4. * scale))
+                            .rounded_tr_full()
+                            .rounded_br_full()
+                            .bg(primary)
+                            .opacity(grow),
+                    ),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
             .child(icon(icon_name).size(px(20.)).text_color(color))
-            .child(label)
+            .child(label);
+        hover.track(item)
+    }
+
+    /// The window's titlebar (`Titlebar.svelte`), on the kit's: the app's icon, back and forward,
+    /// the name in the middle; the window buttons are the kit's, drawn only where the app draws
+    /// its own frame. Theater, mini player, Listen Together, Discord and Last.fm come with those
+    /// features.
+    fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
+            ))
+        });
+        let nav = self.nav.read(cx);
+        let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
+        let arrow = |id: &'static str,
+                     name: &'static str,
+                     label: String,
+                     on: bool,
+                     go: fn(&mut App) -> bool| {
+            motion::hovered(id, move |h, _, cx| {
+                let fg = cx.theme().foreground;
+                let t = if on { h.t } else { 0. };
+                let el = div()
+                    .id(id)
+                    .w_9()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(cx.theme().accent.opacity(t))
+                    .when(!on, |d| d.opacity(0.25))
+                    .when(on, |d| d.cursor_pointer())
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    })
+                    // The kit's bar starts a window move on a press anywhere in it.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        if on {
+                            go(cx);
+                        }
+                    })
+                    .child(icon(name).size(px(20.)).text_color(motion::mix(
+                        fg.opacity(0.8),
+                        fg,
+                        t,
+                    )));
+                h.track(el).into_any_element()
+            })
+        };
+        let wide = window.viewport_size().width >= px(800.);
+        let muted = cx.theme().muted_foreground;
+        TitleBar::new().h(px(36.)).child(
+            div()
+                .relative()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(img(ImageSource::Image(ICON.clone())).size_4().ml_1().mr_1().flex_none())
+                .child(arrow(
+                    "title-back",
+                    "ArrowLeft01Icon",
+                    t("common.back"),
+                    can_back,
+                    nav::back,
+                ))
+                .child(arrow(
+                    "title-forward",
+                    "ArrowRight01Icon",
+                    t("common.forward"),
+                    can_forward,
+                    nav::forward,
+                ))
+                // Below about 800px the buttons would run into it (#688).
+                .when(wide, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(muted)
+                            .child("Limusic"),
+                    )
+                }),
+        )
     }
 
     fn go(page: Page) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
@@ -465,7 +604,16 @@ impl Shell {
     }
 
     /// The library's playlists under the nav (`Sidebar.svelte`'s list), On Repeat first.
-    fn playlists(&self, page: &Page, cx: &mut Context<Self>) -> impl IntoElement {
+    fn playlists(
+        &self,
+        page: &Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lib = self.models.library.read(cx).playlists.clone();
+        let hovers: Vec<motion::Hover> = (0..lib.len())
+            .map(|i| motion::Hover::new(&ElementId::from(("playlist", i)), window, cx))
+            .collect();
         let theme = cx.theme();
         let (muted, primary, wash) =
             (theme.muted_foreground, theme.primary, theme.sidebar_accent.opacity(0.5));
@@ -491,7 +639,7 @@ impl Shell {
             };
             let local = limusic_core::state::is_local_playlist(&pl.id);
             let item = pl.clone();
-            div()
+            let row = div()
                 .id(("playlist", i))
                 .py_1p5()
                 .pl_2()
@@ -501,8 +649,7 @@ impl Shell {
                 .gap_2p5()
                 .rounded(crate::theme::radius_lg())
                 .cursor_pointer()
-                .when(here, |d| d.bg(wash))
-                .hover(move |s| s.bg(wash))
+                .bg(wash.opacity(if here { 1. } else { hovers[i].t }))
                 .on_click(move |_, _, cx| nav::go(open.clone(), cx))
                 .child(art)
                 .child(
@@ -534,8 +681,8 @@ impl Shell {
                                     .child(div().truncate().child(sub)),
                             )
                         }),
-                )
-                .context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
+                );
+            hovers[i].track(row).context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
         });
         div()
             .id("sidebar-playlists")
@@ -597,7 +744,8 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::probe::begin();
         let theme = cx.theme();
         let (bg, fg, sidebar, border) =
             (theme.background, theme.foreground, theme.sidebar, theme.sidebar_border);
@@ -608,21 +756,34 @@ impl Render for Shell {
         let (player, show_queue, show_lyrics, big) =
             (p.player && playing, p.show_queue(), p.show_lyrics(), p.big);
         let page = self.nav.read(cx).page.clone();
-        let content = if player {
-            AnyView::from(self.now.clone())
-        } else {
-            match (&page, &self.detail) {
-                (Page::Search, _) => AnyView::from(self.search.clone()),
-                (Page::Library, _) => AnyView::from(self.library.clone()),
-                (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
-                    AnyView::from(d.clone())
-                }
-                _ => AnyView::from(self.home.clone()),
+        let still = motion::still(cx);
+        let (enter, normal) = (motion::enter(cx), motion::normal(cx));
+
+        // A page comes in with a fade and an 8px rise (the web's `content-in`, with the rise GPUI
+        // can afford); the now-playing view slides up over it and back down (`fly y: 100%`).
+        let arrive = motion::arrive("page-in", &page, normal, &enter, window, cx);
+        let rise = if still { 0. } else { 8. * (1. - arrive) };
+        let np = motion::follow("np", player, motion::slow(cx), enter.clone(), false, window, cx);
+        let page_view = match (&page, &self.detail) {
+            (Page::Search, _) => AnyView::from(self.search.clone()),
+            (Page::Library, _) => AnyView::from(self.library.clone()),
+            (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
+                AnyView::from(d.clone())
             }
+            _ => AnyView::from(self.home.clone()),
         };
         let on = |p: Page| !player && page == p;
 
-        let lyrics_panel = show_lyrics.then(|| {
+        // The side panels slide 32px in from the right as they fade (`fly x: 32`), and back out.
+        let q = motion::follow("queue-panel", show_queue, normal, enter.clone(), false, window, cx);
+        let l =
+            motion::follow("lyrics-panel", show_lyrics, normal, enter.clone(), false, window, cx);
+        // Below the web's `lg`, a panel covers most of the page: a scrim closes it.
+        let narrow = window.viewport_size().width < px(1024.);
+        let scrim = if narrow { q.max(l) } else { 0. };
+        let slide = |t: f32| if still { 0. } else { 32. * (1. - t) };
+
+        let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
             let toggle = icon_button(
                 "lyrics-size",
@@ -644,7 +805,10 @@ impl Render for Shell {
                 AnyView::from(self.lyrics_view.clone()),
                 Some(toggle.into_any_element()),
                 cx,
-            );
+            )
+            .relative()
+            .left(px(slide(l)))
+            .opacity(l);
             // Enlarged, it covers the page up to the queue panel.
             if big {
                 panel.flex_1().min_w_0()
@@ -652,12 +816,56 @@ impl Render for Shell {
                 panel.w(px(PANEL_W)).flex_none()
             }
         });
-        let queue_panel = show_queue.then(|| {
+        let queue_panel = (q > 0.).then(|| {
             Self::side_panel(t("queue.title"), AnyView::from(self.queue_list.clone()), None, cx)
                 .w(px(PANEL_W))
                 .flex_none()
+                .relative()
+                .left(px(slide(q)))
+                .opacity(q)
         });
 
+        let nav_items = div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.nav_item(
+                "nav-home",
+                "Home01Icon",
+                t("nav.home"),
+                on(Page::Home),
+                window,
+                cx,
+                Self::go(Page::Home),
+            ))
+            .child(self.nav_item(
+                "nav-search",
+                "Search01Icon",
+                t("nav.search"),
+                on(Page::Search),
+                window,
+                cx,
+                Self::go(Page::Search),
+            ))
+            .child(self.nav_item(
+                "nav-library",
+                "LibraryIcon",
+                t("nav.library"),
+                on(Page::Library),
+                window,
+                cx,
+                Self::go(Page::Library),
+            ))
+            .child(self.nav_item(
+                "nav-settings",
+                "Settings01Icon",
+                t("nav.settings"),
+                false,
+                window,
+                cx,
+                |this, window, cx| this.open_settings(window, cx),
+            ));
         let side = div()
             .w(px(240.))
             .flex_none()
@@ -676,46 +884,79 @@ impl Render for Shell {
                     .font_weight(FontWeight::BOLD)
                     .child("Limusic"),
             )
-            .child(
-                div()
-                    .mt_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(self.nav_item(
-                        "nav-home",
-                        "Home01Icon",
-                        t("nav.home"),
-                        on(Page::Home),
-                        cx,
-                        Self::go(Page::Home),
-                    ))
-                    .child(self.nav_item(
-                        "nav-search",
-                        "Search01Icon",
-                        t("nav.search"),
-                        on(Page::Search),
-                        cx,
-                        Self::go(Page::Search),
-                    ))
-                    .child(self.nav_item(
-                        "nav-library",
-                        "LibraryIcon",
-                        t("nav.library"),
-                        on(Page::Library),
-                        cx,
-                        Self::go(Page::Library),
-                    ))
-                    .child(self.nav_item(
-                        "nav-settings",
-                        "Settings01Icon",
-                        t("nav.settings"),
-                        false,
-                        cx,
-                        |this, window, cx| this.open_settings(window, cx),
-                    )),
-            )
-            .child(self.playlists(&page, cx));
+            .child(nav_items)
+            .child(self.playlists(&page, window, cx));
+
+        // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
+        // leaves at once, as the web's does.
+        let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
+        let titlebar = self.titlebar(window, cx);
+
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .flex()
+            .flex_col()
+            // Under a view that covers it all, the page is not drawn at all.
+            .when(np < 1., |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .opacity(arrive)
+                        .child(page_view.cached(fill().relative().top(px(rise)))),
+                )
+            })
+            .when(np > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .h_full()
+                        .top(relative(if still { 0. } else { 1. - np }))
+                        .opacity(np)
+                        .flex()
+                        .flex_col()
+                        .child(AnyView::from(self.now.clone()).cached(fill())),
+                )
+            })
+            .when(scrim > 0., |d| {
+                let panels = self.panels.clone();
+                d.child(
+                    div()
+                        .id("panel-scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(gpui::black().opacity(0.4 * scrim))
+                        .on_click(move |_, _, cx| {
+                            panels.update(cx, |p, cx| {
+                                p.queue = false;
+                                p.lyrics = false;
+                                p.big = false;
+                                cx.notify();
+                            })
+                        }),
+                )
+            })
+            // The panels float over the page rather than squeezing it: lyrics on the left, queue
+            // on the right.
+            .when(lyrics_panel.is_some() || queue_panel.is_some(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .when(big && l > 0., |d| d.left_0())
+                        .flex()
+                        .children(lyrics_panel)
+                        .children(queue_panel),
+                )
+            });
 
         div()
             .size_full()
@@ -727,6 +968,7 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let key = ev.keystroke.key.as_str();
+                let alt = ev.keystroke.modifiers.alt;
                 if key == "escape" {
                     let stepped = this.panels.update(cx, |p, cx| {
                         let stepped = p.back();
@@ -738,49 +980,41 @@ impl Render for Shell {
                     if stepped {
                         cx.stop_propagation();
                     }
-                } else if key == "left" && ev.keystroke.modifiers.alt && nav::back(cx) {
+                } else if (key == "left" && alt && nav::back(cx))
+                    || (key == "right" && alt && nav::forward(cx))
+                {
                     cx.stop_propagation();
                 }
             }))
-            // The mouse's back button, as in a browser.
+            // The mouse's back and forward buttons, as in a browser.
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _: &MouseDownEvent, _, cx| {
                     nav::back(cx);
                 }),
             )
-            .child(
-                div().flex_1().min_h_0().flex().child(side).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .relative()
-                        .flex()
-                        .flex_col()
-                        .child(content.cached(fill()))
-                        // The panels float over the page rather than squeezing it: lyrics on
-                        // the left, queue on the right.
-                        .when(show_queue || show_lyrics, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .when(big && show_lyrics, |d| d.left_0())
-                                    .flex()
-                                    .children(lyrics_panel)
-                                    .children(queue_panel),
-                            )
-                        }),
-                ),
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    nav::forward(cx);
+                }),
             )
+            .child(crate::probe::mark())
+            .child(titlebar)
+            .child(div().flex_1().min_h_0().flex().child(side).child(main))
             .when(playing, |d| {
-                d.child(
-                    AnyView::from(self.bar.clone())
-                        .cached(StyleRefinement::default().w_full().h(px(BAR_H)).flex_none()),
-                )
+                d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
+                    AnyView::from(self.bar.clone()).cached(
+                        StyleRefinement::default().size_full().relative().top(px(if still {
+                            0.
+                        } else {
+                            64. * (1. - bar_in)
+                        })),
+                    ),
+                ))
             })
+            .child(motion::smooth_wheel())
+            .child(crate::probe::end())
     }
 }
 
