@@ -2,12 +2,12 @@
 //! anything the active catalog lacks or leaves blank, `{name}` interpolation. New keys go in
 //! `en.json` only; the other catalogs belong to Weblate.
 
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
 use serde_json::Value;
 
-/// The registered languages (`LocaleId` in `locales/index.ts`) and their catalog files.
-// shortcut: a hand-kept copy of index.ts's list; read it from there once a locale lands that this misses.
+/// The registered languages (`LOCALES` in `locales/index.ts`) and their catalog files. A test holds
+/// this to index.ts, so a locale registered there and not here fails the build's tests.
 const CATALOGS: &[(&str, &str)] = &[
     ("en", include_str!("../../ui/src/lib/locales/en.json")),
     ("es", include_str!("../../ui/src/lib/locales/es.json")),
@@ -42,17 +42,44 @@ struct Catalogs {
     active: Option<Value>,
 }
 
-static CATALOG: OnceLock<Catalogs> = OnceLock::new();
+static CATALOG: RwLock<Option<Catalogs>> = RwLock::new(None);
 
-/// Pick the language once, at startup: the `locale` setting the web UI writes, else English.
-// shortcut: no live language switch yet; Settings (M3) restarts the window or makes this an RwLock.
+fn parse(json: &str) -> Value {
+    serde_json::from_str(json).expect("catalogs are valid JSON")
+}
+
+/// Pick the language: the `locale` setting the web UI writes, else English. Settings calls it
+/// again to switch, and the window then redraws every view.
 pub fn init(locale: Option<&str>) {
-    let parse = |s: &str| serde_json::from_str(s).expect("catalogs are valid JSON");
     let active = locale
         .filter(|l| *l != "en")
         .and_then(|l| CATALOGS.iter().find(|(id, _)| *id == l))
         .map(|(_, json)| parse(json));
-    let _ = CATALOG.set(Catalogs { en: parse(CATALOGS[0].1), active });
+    let mut c = CATALOG.write().unwrap();
+    let en = c.take().map_or_else(|| parse(CATALOGS[0].1), |c| c.en);
+    *c = Some(Catalogs { en, active });
+}
+
+/// The language the window speaks, as the `locale` setting stores it.
+pub fn current(setting: Option<&str>) -> &'static str {
+    let id = setting.unwrap_or("en");
+    CATALOGS.iter().find(|(l, _)| *l == id).map_or("en", |(l, _)| l)
+}
+
+/// Every language, as the web UI's picker lists them: (id, own name, English name).
+pub fn locales() -> Vec<(&'static str, &'static str, &'static str)> {
+    const INDEX: &str = include_str!("../../ui/src/lib/locales/index.ts");
+    let field = |line: &'static str, key: &str| {
+        let at = line.find(&format!("{key}: '"))? + key.len() + 3;
+        line[at..].split('\'').next()
+    };
+    INDEX
+        .lines()
+        .filter(|l| l.contains("nativeLabel:"))
+        .filter_map(|l| {
+            Some((field(l, "id")?, field(l, "nativeLabel")?, field(l, "englishLabel")?))
+        })
+        .collect()
 }
 
 fn lookup<'a>(catalog: &'a Value, key: &str) -> Option<&'a str> {
@@ -61,10 +88,11 @@ fn lookup<'a>(catalog: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The string for `key`, or the key itself when even English lacks it.
 pub fn t(key: &str) -> String {
-    let c = CATALOG.get_or_init(|| Catalogs {
-        en: serde_json::from_str(CATALOGS[0].1).expect("en.json is valid JSON"),
-        active: None,
-    });
+    if CATALOG.read().unwrap().is_none() {
+        init(None);
+    }
+    let c = CATALOG.read().unwrap();
+    let c = c.as_ref().expect("set above");
     c.active
         .as_ref()
         .and_then(|a| lookup(a, key))
@@ -97,5 +125,50 @@ mod tests {
         assert_eq!(lookup(&en, "nav"), None);
         assert_eq!(tf("common.no_results", &[("query", "abc")]), "No results for “abc”.");
         assert_eq!(t("no.such.key"), "no.such.key");
+    }
+
+    #[test]
+    fn every_registered_language_has_its_catalog() {
+        let listed = locales();
+        assert!(listed.len() >= 20 && listed[0] == ("en", "English", "English"));
+        for (id, _, _) in &listed {
+            assert!(CATALOGS.iter().any(|(c, _)| c == id), "{id} has no catalog in CATALOGS");
+        }
+        assert_eq!(listed.len(), CATALOGS.len());
+        assert_eq!(current(Some("pt-BR")), "pt-BR");
+        assert_eq!(current(Some("xx")), "en");
+    }
+
+    /// Every key this app names (a `"ns.key"` literal whose first part is one of en.json's top
+    /// sections) is in en.json: a typo would draw the raw key, in every language.
+    #[test]
+    fn every_key_used_is_in_en_json() {
+        let en = parse(CATALOGS[0].1);
+        let sections: Vec<&str> = en.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut stack = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut checked = 0;
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).unwrap();
+            for lit in src.split('\x22').skip(1).step_by(2) {
+                let Some((ns, rest)) = lit.split_once('.') else { continue };
+                let keyish = !rest.is_empty()
+                    && lit.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.'
+                    });
+                if keyish && sections.contains(&ns) {
+                    assert!(
+                        lookup(&en, lit).is_some(),
+                        "{} names {lit}, which en.json lacks",
+                        path.display()
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 50, "only {checked} keys found; is the scan broken?");
     }
 }

@@ -45,7 +45,7 @@ fn main() {
     gpui_platform::application().with_assets(front::Assets).run(move |cx| {
         gpui_component::init(cx);
         cx.set_http_client(Arc::new(front::Http));
-        theme::apply(cx);
+        theme::load_fonts(cx);
         ui::open(state, rx, cx);
         cx.activate(true);
     });

@@ -213,7 +213,7 @@ impl Render for NowPlaying {
                     .flex_col()
                     .child(
                         div()
-                            .font_family(theme::HEADING)
+                            .font_family(theme::heading())
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(title_size))
                             .line_height(relative(1.15))

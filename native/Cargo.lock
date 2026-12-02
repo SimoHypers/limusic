@@ -4676,6 +4676,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "unicode-normalization",
  "urlencoding",
  "wana_kana",
  "windows 0.61.3",
@@ -4687,6 +4688,7 @@ name = "limusic-native"
 version = "1.5.0-rc.4"
 dependencies = [
  "anyhow",
+ "chrono",
  "dirs 6.0.0",
  "gpui-base",
  "gpui-component",

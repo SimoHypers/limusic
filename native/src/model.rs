@@ -275,6 +275,73 @@ impl NowLyrics {
     }
 }
 
+/// The account's library, shared by the sidebar's playlists and the Library page
+/// (`library` in player.svelte.ts).
+#[derive(Default)]
+pub struct Library {
+    /// On Repeat, this machine's playlists, then the account's (Liked Music among them).
+    pub playlists: Vec<innertube::BrowseItem>,
+    pub albums: Vec<innertube::BrowseItem>,
+    pub artists: Vec<innertube::BrowseItem>,
+    pub loading: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+}
+
+impl Library {
+    pub fn load(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.loading {
+            return;
+        }
+        self.loading = true;
+        cx.notify();
+        let st = state.clone();
+        let job = limusic_core::rt::spawn(async move {
+            let client = limusic_core::pages::metadata_client(&st)?;
+            // Signed out there is no album or artist list to ask for, only what this machine keeps.
+            let signed_in = st.it.is_logged_in();
+            let (playlists, albums, artists) = tokio::join!(
+                limusic_core::pages::library(&st),
+                async {
+                    if signed_in {
+                        st.it.library_albums(client).await.map_err(|e| e.to_string())
+                    } else {
+                        Ok(Vec::new())
+                    }
+                },
+                async {
+                    if signed_in {
+                        st.it.library_artists(client).await.map_err(|e| e.to_string())
+                    } else {
+                        Ok(Vec::new())
+                    }
+                },
+            );
+            Ok::<_, String>((playlists?, albums.unwrap_or_default(), artists.unwrap_or_default()))
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                match got {
+                    Ok((playlists, albums, artists)) => {
+                        (this.playlists, this.albums, this.artists) = (playlists, albums, artists);
+                        this.loaded = true;
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

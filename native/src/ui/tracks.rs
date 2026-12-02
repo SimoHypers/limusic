@@ -1,0 +1,250 @@
+//! A song as a row (`TrackRow.svelte`), and the one track menu every list opens, on right-click
+//! and on the row's ⋯ (`TrackMenu.svelte`).
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, SharedString, Window,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::{ActiveTheme as _, Icon, IconNamed};
+use innertube::SongItem;
+
+use super::nav::{self, Page};
+use super::widgets::*;
+use crate::i18n::t;
+use crate::theme;
+
+/// A bundled HugeIcon by name, where gpui-component wants an icon (menus, buttons).
+#[derive(Clone, Copy)]
+pub struct Hi(pub &'static str);
+
+impl IconNamed for Hi {
+    fn path(self) -> SharedString {
+        format!("icons/{}.svg", self.0).into()
+    }
+}
+
+/// Where a row's menu was opened, for the items only that list has.
+#[derive(Clone, Copy, PartialEq)]
+pub enum From {
+    List,
+    /// A queue row, by its index: the menu can take it out.
+    Queue(usize),
+}
+
+/// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
+/// link to share, and from the queue, taking it out.
+// shortcut: no like, save to playlist, block artist or edit scrobble yet; each needs its own
+// dialog or the signed-in rating state, and comes after M3.
+pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
+    let local = limusic_core::local::is_local_song(&song.video_id);
+    let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
+        PopupMenuItem::new(label.to_owned())
+            .icon(Icon::new(Hi(icon)))
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| f(cx))
+    };
+    let s = song.clone();
+    let mut menu = menu
+        .item(item(
+            &t("player.play_next"),
+            "ArrowUpNarrowWideIcon",
+            Rc::new(move |cx| {
+                let s = s.clone();
+                nav::run(cx, move |st| Box::pin(async move { st.play_next(vec![s], None).await }));
+            }),
+        ))
+        .item({
+            let s = song.clone();
+            item(
+                &t("player.add_to_queue"),
+                "ArrowDownWideNarrowIcon",
+                Rc::new(move |cx| {
+                    let s = s.clone();
+                    nav::run(cx, move |st| {
+                        Box::pin(async move { st.add_to_queue(vec![s], None, None).await })
+                    });
+                }),
+            )
+        });
+    if !local {
+        let s = song.clone();
+        menu = menu.item(item(
+            &t("player.start_radio"),
+            "Radio02Icon",
+            Rc::new(move |cx| {
+                let (id, name) = (s.video_id.clone(), s.title.clone());
+                nav::open_player(cx);
+                nav::run(cx, move |st| {
+                    Box::pin(async move {
+                        if let Err(e) = st.start_radio("song", &id, Some(name), None).await {
+                            tracing::warn!("radio did not start: {e}");
+                        }
+                    })
+                });
+            }),
+        ));
+    }
+    menu = menu.separator();
+    if let Some(id) = song.artist_id.clone() {
+        menu = menu.item(item(
+            &t("player.go_to_artist"),
+            "UserListIcon",
+            Rc::new(move |cx| nav::go(Page::Artist(id.clone()), cx)),
+        ));
+    }
+    if let Some(id) = song.album_id.clone().filter(|_| !local) {
+        menu = menu.item(item(
+            &t("player.go_to_album"),
+            "Vynil02Icon",
+            Rc::new(move |cx| nav::go(Page::Album(id.clone()), cx)),
+        ));
+    }
+    if !local {
+        let link = format!("https://music.youtube.com/watch?v={}", song.video_id);
+        menu = menu.item(item(
+            &t("player.share"),
+            "Share08Icon",
+            Rc::new(move |cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()))),
+        ));
+    }
+    if let From::Queue(ix) = from {
+        menu = menu.separator().item(item(
+            &t("player.remove_from_queue"),
+            "Delete02Icon",
+            Rc::new(move |cx| {
+                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+            }),
+        ));
+    }
+    menu
+}
+
+/// The row's ⋯: the track menu under it, shown while the row is hovered.
+pub fn menu_button(id: impl Into<ElementId>, song: &SongItem, from: From) -> impl IntoElement {
+    let song = song.clone();
+    Button::new(id)
+        .ghost()
+        .icon(Icon::new(Hi("MoreHorizontalIcon")))
+        .tooltip(t("a11y.track_options"))
+        .dropdown_menu(move |menu, _, _| track_menu(menu, &song, from))
+}
+
+/// Options for [`track_row`].
+#[derive(Clone, Copy, Default)]
+pub struct RowOpts {
+    /// The number column, counting from here; none hides it.
+    pub index: Option<usize>,
+    /// No cover: an album's rows all share one.
+    pub hide_thumb: bool,
+    /// The playing song: drawn in the primary color, a speaker for its number.
+    pub active: bool,
+}
+
+/// A song row: number, cover, title over artists and length, the ⋯ menu. A click plays it through
+/// `on_play`; a right-click opens the same menu as the ⋯.
+pub fn track_row(
+    id: impl Into<ElementId>,
+    song: &SongItem,
+    opts: RowOpts,
+    from: From,
+    cx: &App,
+    on_play: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, primary, hover) = (theme.muted_foreground, theme.primary, theme.accent);
+    let id: ElementId = id.into();
+    let group = SharedString::from(format!("row-{id}"));
+    let number = opts.index.map(|ix| {
+        let lit = opts.active;
+        div()
+            .relative()
+            .w_5()
+            .flex_none()
+            .flex()
+            .justify_center()
+            .text_xs()
+            .text_color(if lit { primary } else { muted })
+            // Kept in the flow, invisible on the playing row: it sizes the column.
+            .child(
+                div()
+                    .when(lit, |d| d.invisible())
+                    .group_hover(group.clone(), |s| s.invisible())
+                    .child((ix + 1).to_string()),
+            )
+            .when(lit, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), |s| s.invisible())
+                        .child(icon("VolumeHighIcon").size(px(14.)).text_color(primary)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .child(icon("PlayIcon").size(px(14.)).text_color(if lit {
+                        primary
+                    } else {
+                        muted
+                    })),
+            )
+    });
+    let duration = song.duration.clone().unwrap_or_default();
+    let second = match (song.artists.trim(), duration.as_str()) {
+        ("", d) => d.to_owned(),
+        (a, "") => a.to_owned(),
+        (a, d) => format!("{a} · {d}"),
+    };
+    let menu_song = song.clone();
+    div()
+        .id(id.clone())
+        .group(group.clone())
+        .h(px(56.))
+        .p_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(theme::radius_lg())
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, _, cx| on_play(cx))
+        .children(number)
+        .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .when(opts.active, |d| d.text_color(primary))
+                        .child(song.title.clone()),
+                )
+                .child(div().text_xs().text_color(muted).truncate().child(second)),
+        )
+        .child(
+            div().flex_none().invisible().group_hover(group, |s| s.visible()).child(menu_button(
+                SharedString::from(format!("{id}-more")),
+                song,
+                from,
+            )),
+        )
+        .context_menu(move |menu, _, _| track_menu(menu, &menu_song, from))
+        .into_any_element()
+}

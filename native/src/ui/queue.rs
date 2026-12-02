@@ -12,10 +12,12 @@ use gpui_component::ActiveTheme as _;
 use limusic_core::state::AppState;
 
 use super::engine;
+use super::tracks::From;
 use super::widgets::*;
 use crate::i18n::{t, tf};
 use crate::model::Queue;
 use crate::theme;
+use gpui_component::menu::ContextMenuExt as _;
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
 const ROW: f32 = 56.;
@@ -88,7 +90,7 @@ impl QueueList {
     fn row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, primary, border) = (theme.muted_foreground, theme.primary, theme.border);
-        let hover = theme.accent.opacity(0.1);
+        let hover = theme.accent;
         let ix = match row {
             Row::Song(i) => i,
             Row::Autoplay => {
@@ -203,31 +205,18 @@ impl QueueList {
                         div().text_xs().text_color(muted).truncate().child(song.artists.clone()),
                     ),
             )
-            // shortcut: remove only; the ⋮ track menu (play next, playlist, radio, go to) comes
-            // with M3, one menu for every list.
-            .when(!current, |d| {
-                d.child(
-                    div().invisible().group_hover(group, |s| s.visible()).child(
-                        icon_button(
-                            ("remove", ix),
-                            "Cancel01Icon",
-                            16.,
-                            t("player.remove_from_queue"),
-                            muted,
-                            cx,
-                            {
-                                let st = self.state.clone();
-                                move |_, _, _| {
-                                    engine(&st, move |st| {
-                                        Box::pin(async move { st.remove_from_queue(ix).await })
-                                    });
-                                }
-                            },
-                        )
-                        .size(px(28.))
-                        .rounded(theme::radius_md()),
-                    ),
-                )
+            // The track menu, with "Remove from queue"; not on the playing row, which can't go.
+            .child(div().flex_none().invisible().group_hover(group, |s| s.visible()).child(
+                super::tracks::menu_button(
+                    SharedString::from(format!("queue-more-{ix}")),
+                    song,
+                    if current { From::List } else { From::Queue(ix) },
+                ),
+            ))
+            .context_menu({
+                let song = song.clone();
+                let from = if current { From::List } else { From::Queue(ix) };
+                move |m, _, _| super::tracks::track_menu(m, &song, from)
             })
             .into_any_element()
     }

@@ -9,18 +9,27 @@
 //! little more than cached children.
 
 mod bar;
+mod cards;
+mod detail;
+mod home;
+mod library;
 mod lyrics;
+pub mod nav;
 mod now;
 mod queue;
 mod search;
+mod settings;
+mod tracks;
 mod widgets;
 
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, size, AnyView, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent,
-    SharedString, StyleRefinement, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size, AnyView, App, Bounds, Context, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, StyleRefinement, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Root};
 use limusic_core::rt;
 use limusic_core::state::AppState;
@@ -29,12 +38,17 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::front::Msg;
 use crate::i18n::t;
-use crate::model::{NowLyrics, Playback, Queue};
+use crate::model::{Library, NowLyrics, Playback, Queue};
 pub use bar::PlayerBar;
+use detail::DetailPage;
+use home::HomePage;
+use library::LibraryPage;
 pub use lyrics::{CoverLyric, LyricsView};
+use nav::{Nav, Page, Ui};
 pub use now::NowPlaying;
 pub use queue::QueueList;
 pub use search::SearchPage;
+use settings::{Redraw, SettingsView};
 use widgets::*;
 
 /// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
@@ -51,6 +65,15 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
     let queue = cx.new(|_| Queue::from_snapshot(&q));
     let lyrics = cx.new(|_| NowLyrics::default());
+    let library = cx.new(|_| Library::default());
+    library.update(cx, |l, cx| l.load(&state, cx));
+
+    let preset = state.db.get_setting(crate::theme::THEME_KEY).unwrap_or_else(|| "default".into());
+    let dark = crate::theme::is_dark(state.db.get_setting(crate::theme::MODE_KEY).as_deref(), cx);
+    crate::theme::apply(&preset, dark, cx);
+    let nav = nav::new_nav(cx);
+    let panels = cx.new(|_| Panels::default());
+    cx.set_global(Ui { state: state.clone(), nav, panels });
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let options = WindowOptions {
@@ -61,12 +84,15 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         window_min_size: Some(size(px(640.), px(620.))),
         ..Default::default()
     };
-    let models =
-        Models { playback: playback.clone(), queue: queue.clone(), lyrics: lyrics.clone() };
-    let st = state.clone();
+    let models = Models {
+        playback: playback.clone(),
+        queue: queue.clone(),
+        lyrics: lyrics.clone(),
+        library: library.clone(),
+    };
     let window = cx
         .open_window(options, |window, cx| {
-            let shell = cx.new(|cx| Shell::new(st, models, window, cx));
+            let shell = cx.new(|cx| Shell::new(models, false, window, cx));
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .expect("could not open the window");
@@ -129,6 +155,7 @@ pub struct Models {
     pub playback: Entity<Playback>,
     pub queue: Entity<Queue>,
     pub lyrics: Entity<NowLyrics>,
+    pub library: Entity<Library>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -142,7 +169,7 @@ pub enum Tab {
 /// (the web UI's `np` and `+layout`'s panel state). Tabbed, the app's default
 /// (`appearance.tabbedPlayer`): the open view carries queue and lyrics as tabs, so the side panels
 /// step aside without closing and the bar's two buttons switch its tabs.
-// shortcut: the tabbed layout only; the untabbed and classic layouts come with Settings (M3).
+// shortcut: the tabbed layout only; the untabbed and classic layouts are not in the first beta.
 #[derive(Default, Debug)]
 pub struct Panels {
     pub player: bool,
@@ -221,17 +248,17 @@ impl Panels {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    Search,
-}
-
 pub struct Shell {
     state: Arc<AppState>,
     models: Models,
+    nav: Entity<Nav>,
     panels: Entity<Panels>,
-    page: Page,
+    home: Entity<HomePage>,
     search: Entity<SearchPage>,
+    library: Entity<LibraryPage>,
+    /// The album, artist or playlist page on screen, or the last one shown.
+    detail: Option<Entity<DetailPage>>,
+    settings: Option<(Entity<SettingsView>, Subscription)>,
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
@@ -242,14 +269,19 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// Every view of the window, over the models that outlive them. `settings_open`: the window is
+    /// being made again from Settings (a new language or theme), which stays open.
     fn new(
-        state: Arc<AppState>,
         models: Models,
+        settings_open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let panels = cx.new(|_| Panels::default());
+        let ui = cx.global::<Ui>();
+        let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
+        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
+        let library = cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
@@ -270,6 +302,18 @@ impl Shell {
             cx.notify();
         })
         .detach();
+        cx.observe(&nav, |this, _, cx| this.show_page(cx)).detach();
+        // "System" follows the desktop when it switches between light and dark.
+        cx.observe_window_appearance(window, |this, window, cx| {
+            let db = &this.state.db;
+            if db.get_setting(crate::theme::MODE_KEY).as_deref() == Some("system") {
+                let preset = db.get_setting(crate::theme::THEME_KEY).unwrap_or_default();
+                crate::theme::apply(&preset, crate::theme::is_dark(Some("system"), cx), cx);
+                this.rebuild(window, cx);
+            }
+        })
+        .detach();
+        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.playback, |this, pb, cx| {
             let id = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
             if id != this.showing {
@@ -282,19 +326,65 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let showing = models.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
-        Shell {
+        let mut shell = Shell {
             state,
             models,
+            nav,
             panels,
-            page: Page::Search,
+            home,
             search,
+            library,
+            detail: None,
+            settings: None,
             queue_list,
             lyrics_view,
             now,
             bar,
             focus,
             showing,
+        };
+        shell.show_page(cx);
+        if settings_open {
+            shell.open_settings(window, cx);
         }
+        shell
+    }
+
+    /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
+    fn show_page(&mut self, cx: &mut Context<Self>) {
+        let page = self.nav.read(cx).page.clone();
+        match &page {
+            Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
+                if self.detail.as_ref().is_none_or(|d| *d.read(cx).page() != page) {
+                    let (state, pb) = (self.state.clone(), self.models.playback.clone());
+                    self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, cx)));
+                }
+            }
+            Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
+            Page::Home | Page::Search => {}
+        }
+        cx.notify();
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|_| SettingsView::new(self.state.clone()));
+        let sub = cx.subscribe_in(&view, window, |this, _, _: &Redraw, window, cx| {
+            this.rebuild(window, cx)
+        });
+        self.settings = Some((view, sub));
+        cx.notify();
+    }
+
+    /// Make every view again: cached views keep the strings and colors they were drawn with, so a
+    /// new language or theme reaches them only this way. The page, the panels and what plays stay.
+    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        window.defer(cx, move |window, cx| {
+            window.replace_root(cx, |window, cx| {
+                let shell = cx.new(|cx| Shell::new(models, true, window, cx));
+                Root::new(shell, window, cx)
+            });
+        });
     }
 
     /// Fetch the playing song's lyrics once something on screen shows them.
@@ -307,47 +397,146 @@ impl Shell {
         self.models.lyrics.update(cx, |l, cx| l.want(&state, &song, cx));
     }
 
+    /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
+    /// left edge while that page is open.
     fn nav_item(
         &self,
-        page: Page,
+        id: &'static str,
         icon_name: &str,
         label: String,
+        active: bool,
         cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let active = self.page == page && !self.panels.read(cx).player;
+        let (primary, fg, wash) =
+            (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
+        let color = if active { primary } else { fg.opacity(0.7) };
         div()
-            .id(SharedString::from(icon_name.to_owned()))
-            .h(px(36.))
+            .id(id)
+            .relative()
             .px_3()
+            .py_2()
             .flex()
             .items_center()
             .gap_3()
-            .rounded(crate::theme::radius_md())
+            .rounded(crate::theme::radius_lg())
             .text_sm()
+            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(if active {
-                theme.sidebar_accent_foreground
-            } else {
-                theme.muted_foreground
+            .text_color(color)
+            .when(active, |d| {
+                d.bg(primary.opacity(0.1)).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(div().h_5().w_1().rounded_tr_full().rounded_br_full().bg(primary)),
+                )
             })
-            .when(active, |d| d.bg(theme.sidebar_accent))
-            .hover(|s| s.bg(theme.sidebar_accent))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // Going somewhere means the user wants that page: the player steps down.
-                this.page = page;
-                this.panels.update(cx, |p, cx| {
-                    p.set_player(false);
-                    cx.notify();
-                });
-                cx.notify();
-            }))
-            .child(icon(icon_name).size(px(20.)).text_color(if active {
-                theme.sidebar_accent_foreground
-            } else {
-                theme.muted_foreground
-            }))
+            .when(!active, |d| d.hover(move |s| s.bg(wash).text_color(fg)))
+            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+            .child(icon(icon_name).size(px(20.)).text_color(color))
             .child(label)
+    }
+
+    fn go(page: Page) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
+        move |_, _, cx| nav::go(page.clone(), cx)
+    }
+
+    /// The library's playlists under the nav (`Sidebar.svelte`'s list), On Repeat first.
+    fn playlists(&self, page: &Page, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, primary, wash) =
+            (theme.muted_foreground, theme.primary, theme.sidebar_accent.opacity(0.5));
+        let lib = self.models.library.read(cx);
+        let rows = lib.playlists.iter().enumerate().map(|(i, pl)| {
+            let open = Page::Playlist(pl.id.clone());
+            let here = *page == open;
+            let art = if pl.id == limusic_core::state::ON_REPEAT_ID {
+                div()
+                    .size_10()
+                    .flex_none()
+                    .rounded(crate::theme::radius_md())
+                    .bg(primary.opacity(0.1))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("ListRestartIcon").size(px(20.)).text_color(primary))
+                    .into_any_element()
+            } else {
+                let song =
+                    innertube::SongItem { thumbnail: pl.thumbnail.clone(), ..Default::default() };
+                cover(&song, 40., crate::theme::radius_md(), 96, cx)
+            };
+            let local = limusic_core::state::is_local_playlist(&pl.id);
+            let item = pl.clone();
+            div()
+                .id(("playlist", i))
+                .py_1p5()
+                .pl_2()
+                .pr_2()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .rounded(crate::theme::radius_lg())
+                .cursor_pointer()
+                .when(here, |d| d.bg(wash))
+                .hover(move |s| s.bg(wash))
+                .on_click(move |_, _, cx| nav::go(open.clone(), cx))
+                .child(art)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(pl.title.clone()),
+                        )
+                        .when_some(pl.subtitle.clone(), |d, sub| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .when(local, |d| {
+                                        d.child(
+                                            icon("ComputerIcon").size(px(12.)).text_color(muted),
+                                        )
+                                    })
+                                    .child(div().truncate().child(sub)),
+                            )
+                        }),
+                )
+                .context_menu(move |m, _, _| cards::item_menu(m, &item))
+        });
+        div()
+            .id("sidebar-playlists")
+            .mt_3()
+            .pt_3()
+            .border_t_1()
+            .border_color(theme.sidebar_border)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .when(lib.loading && lib.playlists.is_empty(), |d| {
+                d.child(
+                    div().px_3().py_1p5().text_xs().text_color(muted).child(t("common.loading")),
+                )
+            })
+            .children(rows)
     }
 
     /// A side panel over the page's right edge: the card at 95%, a border and a shadow.
@@ -379,7 +568,7 @@ impl Shell {
                     .border_color(theme.border)
                     .child(
                         div()
-                            .font_family(crate::theme::HEADING)
+                            .font_family(crate::theme::heading())
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
@@ -387,6 +576,82 @@ impl Shell {
                     .children(extra),
             )
             .child(body.cached(fill))
+    }
+
+    /// Settings as a dialog over everything (`SettingsDialog.svelte`): a click outside or Esc
+    /// closes it.
+    fn settings_dialog(
+        &self,
+        view: &Entity<SettingsView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let close = icon_button(
+            "settings-close",
+            "Cancel01Icon",
+            16.,
+            t("common.close"),
+            theme.muted_foreground,
+            cx,
+            {
+                let shell = cx.entity().downgrade();
+                move |_, _, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.settings = None;
+                        cx.notify();
+                    });
+                }
+            },
+        );
+        div()
+            .id("settings-scrim")
+            .absolute()
+            .inset_0()
+            .bg(theme.overlay)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("settings-dialog")
+                    .w(px(680.))
+                    .h(gpui::relative(0.8))
+                    .max_h(px(720.))
+                    .flex()
+                    .flex_col()
+                    .rounded(crate::theme::radius_2xl())
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .shadow_2xl()
+                    .overflow_hidden()
+                    // A click inside is not a click on the scrim.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_6()
+                            .py_4()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(
+                                div()
+                                    .font_family(crate::theme::heading())
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t("settings.title")),
+                            )
+                            .child(close),
+                    )
+                    .child(div().flex_1().min_h_0().child(view.clone())),
+            )
     }
 }
 
@@ -401,13 +666,20 @@ impl Render for Shell {
         let p = self.panels.read(cx);
         let (player, show_queue, show_lyrics, big) =
             (p.player && playing, p.show_queue(), p.show_lyrics(), p.big);
+        let page = self.nav.read(cx).page.clone();
         let content = if player {
             AnyView::from(self.now.clone())
         } else {
-            match self.page {
-                Page::Search => AnyView::from(self.search.clone()),
+            match (&page, &self.detail) {
+                (Page::Search, _) => AnyView::from(self.search.clone()),
+                (Page::Library, _) => AnyView::from(self.library.clone()),
+                (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
+                    AnyView::from(d.clone())
+                }
+                _ => AnyView::from(self.home.clone()),
             }
         };
+        let on = |p: Page| !player && page == p;
 
         let lyrics_panel = show_lyrics.then(|| {
             let panels = self.panels.clone();
@@ -445,15 +717,81 @@ impl Render for Shell {
                 .flex_none()
         });
 
+        let side = div()
+            .w(px(240.))
+            .flex_none()
+            .p_3()
+            .flex()
+            .flex_col()
+            .bg(sidebar)
+            .border_r_1()
+            .border_color(border)
+            .child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .font_family(crate::theme::heading())
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Limusic"),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.nav_item(
+                        "nav-home",
+                        "Home01Icon",
+                        t("nav.home"),
+                        on(Page::Home),
+                        cx,
+                        Self::go(Page::Home),
+                    ))
+                    .child(self.nav_item(
+                        "nav-search",
+                        "Search01Icon",
+                        t("nav.search"),
+                        on(Page::Search),
+                        cx,
+                        Self::go(Page::Search),
+                    ))
+                    .child(self.nav_item(
+                        "nav-library",
+                        "LibraryIcon",
+                        t("nav.library"),
+                        on(Page::Library),
+                        cx,
+                        Self::go(Page::Library),
+                    ))
+                    .child(self.nav_item(
+                        "nav-settings",
+                        "Settings01Icon",
+                        t("nav.settings"),
+                        false,
+                        cx,
+                        |this, window, cx| this.open_settings(window, cx),
+                    )),
+            )
+            .child(self.playlists(&page, cx));
+
+        let settings = self.settings.as_ref().map(|(v, _)| v.clone());
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
+                let key = ev.keystroke.key.as_str();
+                if key == "escape" {
+                    if this.settings.take().is_some() {
+                        cx.notify();
+                        return cx.stop_propagation();
+                    }
                     let stepped = this.panels.update(cx, |p, cx| {
                         let stepped = p.back();
                         if stepped {
@@ -464,55 +802,42 @@ impl Render for Shell {
                     if stepped {
                         cx.stop_propagation();
                     }
+                } else if key == "left" && ev.keystroke.modifiers.alt && nav::back(cx) {
+                    cx.stop_propagation();
                 }
             }))
+            // The mouse's back button, as in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    nav::back(cx);
+                }),
+            )
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .w(px(240.))
-                            .flex_none()
-                            .p_3()
-                            .gap_1()
-                            .flex()
-                            .flex_col()
-                            .bg(sidebar)
-                            .border_r_1()
-                            .border_color(border)
-                            .child(self.nav_item(
-                                Page::Search,
-                                "Search01Icon",
-                                t("nav.search"),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .child(content.cached(fill()))
-                            // The panels float over the page rather than squeezing it: lyrics on
-                            // the left, queue on the right.
-                            .when(show_queue || show_lyrics, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right_0()
-                                        .when(big && show_lyrics, |d| d.left_0())
-                                        .flex()
-                                        .children(lyrics_panel)
-                                        .children(queue_panel),
-                                )
-                            }),
-                    ),
+                div().flex_1().min_h_0().flex().child(side).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .child(content.cached(fill()))
+                        // The panels float over the page rather than squeezing it: lyrics on
+                        // the left, queue on the right.
+                        .when(show_queue || show_lyrics, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right_0()
+                                    .when(big && show_lyrics, |d| d.left_0())
+                                    .flex()
+                                    .children(lyrics_panel)
+                                    .children(queue_panel),
+                            )
+                        }),
+                ),
             )
             .when(playing, |d| {
                 d.child(
@@ -520,6 +845,7 @@ impl Render for Shell {
                         .cached(StyleRefinement::default().w_full().h(px(BAR_H)).flex_none()),
                 )
             })
+            .when_some(settings, |d, view| d.child(self.settings_dialog(&view, cx)))
     }
 }
 

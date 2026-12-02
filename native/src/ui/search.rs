@@ -4,8 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, uniform_list, AnyElement, Context, Entity, SharedString,
-    UniformListScrollHandle, Window,
+    div, prelude::*, px, uniform_list, AnyElement, Context, Entity, UniformListScrollHandle, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::ActiveTheme as _;
@@ -13,8 +12,6 @@ use innertube::SongItem;
 use limusic_core::rt;
 use limusic_core::state::AppState;
 
-use super::engine;
-use super::widgets::*;
 use crate::i18n::{t, tf};
 
 enum Status {
@@ -94,95 +91,16 @@ impl SearchPage {
     }
 
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
         let song = &self.results[ix];
-        let (muted, hover) = (theme.muted_foreground, theme.muted);
-        let subtitle = match &song.album {
-            Some(album) if !album.is_empty() => format!("{} • {album}", song.artists),
-            _ => song.artists.clone(),
-        };
-        let (play, next, add) = (song.clone(), song.clone(), song.clone());
-        let group = SharedString::from(format!("result-{ix}"));
-        div()
-            .id(("result", ix))
-            .group(group.clone())
-            .h(px(56.))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |this, _, _, _| {
-                let item = play.clone();
-                engine(&this.state, move |st| Box::pin(async move { st.play_song(item).await }));
-            }))
-            .child(cover(song, 40., crate::theme::radius_md(), 96, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_sm().truncate().child(song.title.clone()))
-                    .child(div().text_xs().text_color(muted).truncate().child(subtitle)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .child(icon_button(
-                        ("next", ix),
-                        "ArrowUpNarrowWideIcon",
-                        20.,
-                        t("player.play_next"),
-                        muted,
-                        cx,
-                        {
-                            let st = self.state.clone();
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                let item = next.clone();
-                                engine(&st, move |st| {
-                                    Box::pin(async move { st.play_next(vec![item], None).await })
-                                });
-                            }
-                        },
-                    ))
-                    .child(icon_button(
-                        ("add", ix),
-                        "ArrowDownWideNarrowIcon",
-                        20.,
-                        t("player.add_to_queue"),
-                        muted,
-                        cx,
-                        {
-                            let st = self.state.clone();
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                let item = add.clone();
-                                engine(&st, move |st| {
-                                    Box::pin(async move {
-                                        st.add_to_queue(vec![item], None, None).await
-                                    })
-                                });
-                            }
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .w(px(48.))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(muted)
-                    .text_right()
-                    .child(song.duration.clone().unwrap_or_default()),
-            )
-            .into_any_element()
+        let play = song.clone();
+        super::tracks::track_row(
+            ("result", ix),
+            song,
+            super::tracks::RowOpts::default(),
+            super::tracks::From::List,
+            cx,
+            move |cx| super::cards::play_song(play.clone(), cx),
+        )
     }
 }
 
