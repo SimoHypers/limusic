@@ -1537,6 +1537,18 @@ pub fn recap_hour_songs(
     songs
 }
 
+/// The Recap's day-by-day grid for its song of the year: plays of `video_id` per local day in
+/// `[since, until)`.
+#[tauri::command]
+pub fn recap_song_days(
+    state: St<'_>,
+    video_id: String,
+    since: i64,
+    until: i64,
+) -> Vec<(String, i64)> {
+    state.db.song_days(&video_id, since, until.min(now_secs()))
+}
+
 /// Home's Familiar Artists and the community shelf's seed (#497): the `limit` most played artists
 /// of all time, on the stats page's counts.
 #[tauri::command]

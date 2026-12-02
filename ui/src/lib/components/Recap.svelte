@@ -47,7 +47,7 @@
 	import * as api from '$lib/api';
 	import type { ListeningStats, SongItem, TopArtist, TopSong } from '$lib/api';
 	import { artistPage } from '$lib/browse';
-	import { thumb } from '$lib/thumb';
+	import { isMissingThumb, thumb } from '$lib/thumb';
 	import { openNewPlaylist, pageCover, playback, toast, ui } from '$lib/player.svelte';
 	import { inRoom } from '$lib/lt.svelte';
 	import { link } from '$lib/link.svelte';
@@ -62,11 +62,14 @@
 		listenerType,
 		longestRun,
 		persona,
+		heatWeeks,
 		previewAt,
+		RECAP_SEEN_KEY,
+		SONG_DAYS_MIN,
 		recapYear,
 		yearWindow
 	} from '$lib/recap';
-	import { DAYPARTS, busiest, listened, tagOf, type Daypart } from '$lib/stats';
+	import { DAYPARTS, busiest, heat, listened, tagOf, type Daypart } from '$lib/stats';
 	import { drawCard } from '$lib/recapcard';
 	import { currentLocale, t } from '$lib/i18n.svelte';
 
@@ -90,6 +93,8 @@
 	let view: HTMLElement;
 	onMount(() => {
 		load();
+		// Seen it: Home's popup has nothing left to tell.
+		localStorage.setItem(RECAP_SEEN_KEY, String(year));
 		// Into the story, so a screen reader starts here and Tab walks its controls.
 		view.focus();
 	});
@@ -281,6 +286,24 @@
 		return p.from < p.to ? h >= p.from && h < p.to : h >= p.from || h < p.to;
 	};
 	const topSong = $derived(stats?.topSongs[0]);
+	// Its year day by day, GitHub's contribution grid, when it came back on enough days to make one:
+	// from the first day the year has a play (the history may start late) to today or 31 December.
+	let songDays = $state.raw<[string, number][]>([]);
+	$effect(() => {
+		const id = topSong?.song.video_id;
+		if (id) api.recapSongDays(id, since, until).then((d) => (songDays = d), () => {});
+	});
+	const songGrid = $derived.by(() => {
+		if (songDays.length < SONG_DAYS_MIN || !days.length) return null;
+		const to = new Date(Math.min(until * 1000 - 1, Date.now()));
+		return {
+			weeks: heatWeeks(songDays, new Date(`${days[0][0]}T00:00`), to),
+			max: Math.max(...songDays.map(([, n]) => n)),
+			run: longestRun(songDays)
+		};
+	});
+	/** Ink over the slide's colour for the grid's five shades: none, then 1-4 by `heat`. */
+	const SHADES = [14, 38, 58, 78, 100];
 	const repeats = $derived(stats && topSong ? backToBack(stats.secs, topSong.song.duration) : 0);
 	const kind = $derived(
 		stats
@@ -339,6 +362,14 @@
 			});
 		}
 	});
+	// A big cover may not exist at 800px (a video's maxres file, a size the CDN refuses): the album
+	// slide's sleeve stayed empty while its record, a small copy, showed. Step down to 400, then to
+	// the logo.
+	let small = $state<Record<string, boolean>>({});
+	const coverFailed = (src: string) => {
+		if (small[src]) failed = { ...failed, [src]: true };
+		else small = { ...small, [src]: true };
+	};
 	const artistArt = (a: TopArtist) =>
 		[a.id ? photos[a.id] : undefined, a.thumbnail].find((s) => s && !failed[s]);
 
@@ -553,13 +584,17 @@
 			? 'rounded-full'
 			: 'rounded-2xl'} {cls}"
 	>
-		{#if src}
+		{#if src && !failed[src]}
+			<!-- The small copy underneath shows while the big one loads (the slides' other images
+			     ask for it, so it is usually in hand already). -->
 			<img
-				src={thumb(src, 800)}
+				src={thumb(src, small[src] ? 400 : 800)}
 				alt=""
-				class="h-full w-full object-cover {round ? 'object-[center_22%]' : ''}"
+				class="h-full w-full bg-cover bg-center object-cover {round ? 'object-[center_22%]' : ''}"
+				style="background-image:url('{thumb(src, 200)}')"
 				draggable="false"
-				onerror={() => (failed = { ...failed, [src]: true })}
+				onerror={() => coverFailed(src)}
+				onload={(e) => isMissingThumb(e) && coverFailed(src)}
 			/>
 		{:else}
 			<LogoMark class="absolute left-[28%] top-[28%] size-[44%] opacity-40" />
@@ -824,12 +859,45 @@
 							>
 								{t('recap.song_fact', { plays: plays(topSong.plays), time: listened(topSong.secs, tag) })}
 							</p>
-							<p class="rise mt-8 text-xs font-extrabold uppercase tracking-[0.18em] opacity-75" style="--d:7">
+							{#if songGrid}
+								{@const cols = `repeat(${songGrid.weeks.length},minmax(0,1fr))`}
+								<!-- 18px a week at most, so a short history doesn't blow up into big squares. -->
+								<div class="rise mt-8 max-w-full" style="--d:7;width:{songGrid.weeks.length * 18}px">
+									<p class="text-xs font-extrabold uppercase tracking-[0.18em] opacity-75">{t('recap.song_grid')}</p>
+									<div class="mt-3 grid gap-x-[3px] text-[11px] font-bold opacity-75" style="grid-template-columns:{cols}" aria-hidden="true">
+										{#each songGrid.weeks as w, i (i)}
+											<span class="h-4 whitespace-nowrap">{w.month ? fmt({ month: 'short' }).format(w.month) : ''}</span>
+										{/each}
+									</div>
+									<div
+										class="mt-1 grid grid-flow-col gap-[3px]"
+										style="grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,1fr)"
+										aria-hidden="true"
+									>
+										{#each songGrid.weeks as w, i (i)}
+											{#each w.days as n, d (d)}
+												<span
+													class="aspect-square rounded-[2px]"
+													style={n === null
+														? undefined
+														: `background:color-mix(in srgb, var(--ink) ${SHADES[heat(n, songGrid.max)]}%, transparent)`}
+												></span>
+											{/each}
+										{/each}
+									</div>
+									<p class="mt-3 text-sm font-bold">
+										{t('recap.song_days', { days: long('day', songDays.length) })}{#if songGrid.run > 1}<span
+												class="opacity-75"> · {t('recap.song_streak', { days: long('day', songGrid.run) })}</span
+											>{/if}
+									</p>
+								</div>
+							{/if}
+							<p class="rise mt-8 text-xs font-extrabold uppercase tracking-[0.18em] opacity-75" style="--d:8">
 								{t('recap.runners_up')}
 							</p>
 							<ol class="mt-3 flex flex-col gap-2.5">
 								{#each stats.topSongs.slice(1, 5) as s, i (s.song.video_id)}
-									<li class="slide-in flex items-center gap-4" style="--d:{8 + i}">
+									<li class="slide-in flex items-center gap-4" style="--d:{9 + i}">
 										<span
 											class="grid size-8 shrink-0 place-items-center rounded-full text-sm font-black tabular-nums"
 											style="background:var(--pop);color:var(--pop-ink)">{i + 2}</span
