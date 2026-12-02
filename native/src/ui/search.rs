@@ -56,6 +56,7 @@ impl SearchPage {
             return;
         }
         self.query = query.clone();
+        let want = query.clone();
         self.status = Status::Searching;
         cx.notify();
         let st = self.state.clone();
@@ -73,7 +74,7 @@ impl SearchPage {
             let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |this, cx| {
                 // A newer search replaced this one while it ran.
-                if !matches!(this.status, Status::Searching) {
+                if this.query != want || !matches!(this.status, Status::Searching) {
                     return;
                 }
                 match result {

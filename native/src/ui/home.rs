@@ -31,6 +31,8 @@ pub struct HomePage {
     chips: Vec<HomeChip>,
     /// The chip the feed is for; none is "All".
     selected: Option<String>,
+    /// Bumped by every load, so a reply to an earlier one (chip A, B, then A again) is dropped.
+    gen: u64,
     sections: Vec<Section>,
     continuation: Option<String>,
     status: Status,
@@ -87,6 +89,7 @@ impl HomePage {
             greeting,
             chips: Vec::new(),
             selected: None,
+            gen: 0,
             sections: Vec::new(),
             continuation: None,
             status: Status::Loading,
@@ -108,6 +111,8 @@ impl HomePage {
         self.status = Status::Loading;
         self.loading_more = false;
         self.more_failed = false;
+        self.gen += 1;
+        let gen = self.gen;
         cx.notify();
         let st = self.state.clone();
         let want = params.clone();
@@ -118,8 +123,8 @@ impl HomePage {
                 st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())
             },
             move |this, got, cx| {
-                // A newer chip was picked while this one loaded.
-                if this.selected != want {
+                // A newer load started while this one ran.
+                if this.gen != gen {
                     return;
                 }
                 match got {
@@ -147,7 +152,7 @@ impl HomePage {
         }
         self.loading_more = true;
         let st = self.state.clone();
-        let want = self.selected.clone();
+        let gen = self.gen;
         fetch(
             cx,
             async move {
@@ -155,7 +160,7 @@ impl HomePage {
                 st.it.home_continuation(client, &token).await.map_err(|e| e.to_string())
             },
             move |this, got, cx| {
-                if this.selected != want {
+                if this.gen != gen {
                     return;
                 }
                 this.loading_more = false;
