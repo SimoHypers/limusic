@@ -204,6 +204,17 @@ pub(super) fn stretch(
     b: Bounds<Pixels>,
     art: Arc<RenderImage>,
 ) {
+    stretch_round(window, clip, b, art, Corners::default())
+}
+
+/// `stretch` with `clip`'s corners rounded.
+pub(super) fn stretch_round(
+    window: &mut Window,
+    clip: Bounds<Pixels>,
+    b: Bounds<Pixels>,
+    art: Arc<RenderImage>,
+    corners: Corners<Pixels>,
+) {
     let s = art.size(0);
     let texel = gpui::size(
         b.size.width / (s.width.0 as f32 - 2.).max(1.),
@@ -213,7 +224,7 @@ pub(super) fn stretch(
         origin: b.origin - gpui::point(texel.width, texel.height),
         size: b.size + texel + texel,
     };
-    let _ = window.paint_image(clip, to, Corners::default(), art, 0, false);
+    let _ = window.paint_image(clip, to, corners, art, 0, false);
 }
 
 fn bake(cover: Option<Arc<RenderImage>>, bg: Rgba, dark: bool, classic: bool) -> Baked {
@@ -243,6 +254,27 @@ pub(super) fn rgba(art: &RenderImage) -> Option<RgbaImage> {
         p.swap(0, 2);
     }
     RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)
+}
+
+/// `top` over `c` at `a`.
+pub(super) fn over(c: &mut [f32; 3], top: [f32; 3], a: f32) {
+    for i in 0..3 {
+        c[i] += (top[i] - c[i]) * a;
+    }
+}
+
+/// `n`x`n` RGB pixels (`floats`) sampled between pixels at `x`, `y`, held at the edges.
+pub(super) fn sample(px: &[f32], n: usize, x: f32, y: f32) -> [f32; 3] {
+    let (x, y) = (x.clamp(0., n as f32 - 1.), y.clamp(0., n as f32 - 1.));
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let at = |x: usize, y: usize, c: usize| px[(y * n + x) * 3 + c];
+    [0, 1, 2].map(|c| {
+        let top = at(x0, y0, c) + (at(x1, y0, c) - at(x0, y0, c)) * fx;
+        let low = at(x0, y1, c) + (at(x1, y1, c) - at(x0, y1, c)) * fx;
+        top + (low - top) * fy
+    })
 }
 
 pub(super) fn floats(img: &RgbaImage) -> Vec<f32> {

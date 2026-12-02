@@ -645,23 +645,7 @@ fn hero(cover: Option<&RgbaImage>, bg: Rgba, primary: Rgba, width: f32) -> Arc<R
     });
     let rgb = |c: Rgba| [c.r * 255., c.g * 255., c.b * 255.];
     let (back, prim) = (rgb(bg), rgb(primary));
-    let over = |c: &mut [f32; 3], top: [f32; 3], a: f32| {
-        for i in 0..3 {
-            c[i] += (top[i] - c[i]) * a;
-        }
-    };
-    let sample = |px: &[f32], x: f32, y: f32| {
-        let (x, y) = (x.clamp(0., n as f32 - 1.), y.clamp(0., n as f32 - 1.));
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(n - 1), (y0 + 1).min(n - 1));
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let at = |x: usize, y: usize, c: usize| px[(y * n + x) * 3 + c];
-        [0, 1, 2].map(|c| {
-            let top = at(x0, y0, c) + (at(x1, y0, c) - at(x0, y0, c)) * fx;
-            let low = at(x0, y1, c) + (at(x1, y1, c) - at(x0, y1, c)) * fx;
-            top + (low - top) * fy
-        })
-    };
+    let over = room::over;
     room::render(W, h, |i| {
         let x = ((i as u32 % W) as f32 + 0.5) / W as f32 * width;
         let y = ((i as u32 / W) as f32 + 0.5) / h as f32 * HERO_H;
@@ -670,7 +654,7 @@ fn hero(cover: Option<&RgbaImage>, bg: Rgba, primary: Rgba, width: f32) -> Arc<R
             match &art {
                 Some(px) => {
                     let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
-                    over(&mut c, sample(px, to(x, width / 2.), to(y, HERO_ART / 2.)), 0.7);
+                    over(&mut c, room::sample(px, n, to(x, width / 2.), to(y, HERO_ART / 2.)), 0.7);
                 }
                 None => {
                     // radial-gradient(90% 75% at 10% 0%, primary 0%, transparent 70%), at 20%

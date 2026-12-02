@@ -535,6 +535,7 @@ pub fn shelf(
                             song,
                             RowOpts {
                                 active: now == Some(song.video_id.as_str()),
+                                compact: true,
                                 ..Default::default()
                             },
                             tracks::From::List,
@@ -626,6 +627,8 @@ pub fn shelf_scroll(handles: &mut Vec<ScrollHandle>, i: usize) -> ScrollHandle {
 /// A card's room in a row: its slot and the gap after it.
 const GAP: f32 = 8.;
 const CARD_SLOT: f32 = CARD_W + GAP;
+/// `.card-grid`'s gap, both ways: twice a shelf's.
+const GRID_GAP: f32 = 16.;
 /// A shelf's column of four song rows.
 const SONG_COL: f32 = 360.;
 
@@ -641,7 +644,7 @@ fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32, width: f32) -> Range<us
 
 /// How many cards fit across `width`, as `.card-grid`'s fixed 10rem columns wrap.
 pub fn columns(width: f32) -> usize {
-    (((width + GAP) / CARD_SLOT).floor() as usize).max(1)
+    (((width + GRID_GAP) / (CARD_W + GRID_GAP)).floor() as usize).max(1)
 }
 
 /// Row `r` of a grid `cols` cards wide (`.card-grid`), drawn as its own list item so a page only
@@ -649,7 +652,7 @@ pub fn columns(width: f32) -> usize {
 pub fn grid_row(key: &str, items: &[BrowseItem], r: usize, cols: usize, cx: &App) -> Div {
     let start = (r * cols).min(items.len());
     let end = (start + cols).min(items.len());
-    div().w_full().flex().gap(px(GAP)).when(r > 0, |d| d.pt(px(GAP))).children(
+    div().w_full().flex().gap(px(GRID_GAP)).when(r > 0, |d| d.pt(px(GRID_GAP))).children(
         items[start..end]
             .iter()
             .zip(start..)
@@ -680,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_shelf_builds_what_shows_and_a_grid_fills_the_width() {
-        assert_eq!((columns(0.), columns(327.), columns(328.)), (1, 1, 2));
+        assert_eq!((columns(0.), columns(335.), columns(336.)), (1, 1, 2));
         let scroll = ScrollHandle::new();
         // Not laid out: a big window's worth, one spare.
         assert_eq!(

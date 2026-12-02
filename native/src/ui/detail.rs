@@ -438,6 +438,7 @@ impl DetailPage {
                             index: Some(i),
                             hide_thumb,
                             active: self.now.as_deref() == Some(song.video_id.as_str()),
+                            ..Default::default()
                         },
                         tracks::From::List,
                         cx,

@@ -128,7 +128,7 @@ impl QueueList {
         let current = ix == q.current;
         // The playing row can't be taken out.
         let from = if current { From::List } else { From::Queue(ix) };
-        let opts = RowOpts { index: Some(ix), active: current, hide_thumb: false };
+        let opts = RowOpts { index: Some(ix), active: current, ..Default::default() };
         let state = self.state.clone();
         let id = ElementId::from(("queue", ix));
         // A TrackRow like any other, faded in place: this list is a small view of its own, so a

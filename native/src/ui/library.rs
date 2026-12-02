@@ -8,13 +8,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, list, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
-    ListAlignment, ListState, PathPromptOptions, SharedString, Subscription, Window,
+    canvas, div, img, list, prelude::*, px, AnyElement, App, Context, Corners, ElementId, Entity,
+    FontWeight, ListAlignment, ListState, PathPromptOptions, RenderImage, Rgba, SharedString,
+    Subscription, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab as KitTab, TabBar};
-use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
+use image::imageops::FilterType;
+use image::RgbaImage;
 use innertube::{BrowseItem, SongItem};
 use limusic_core::local::LocalLibrary;
 use limusic_core::state::AppState;
@@ -24,7 +27,7 @@ use super::hover::{self, Draw};
 use super::nav::{self, fetch};
 use super::tracks::{self, Hi, RowOpts};
 use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_tab};
-use super::{cards, motion, skeleton, toast};
+use super::{cards, motion, room, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
 use crate::theme;
@@ -174,6 +177,10 @@ pub struct LibraryPage {
     grid: (&'static str, Vec<BrowseItem>),
     cols: usize,
     now: Option<String>,
+    /// The Songs band's wash and what it was baked from, and the one it replaced (dropped a bake
+    /// later, once no frame draws it).
+    wash: Option<(u64, Arc<RenderImage>)>,
+    spent: Option<Arc<RenderImage>>,
     _subs: Vec<Subscription>,
 }
 
@@ -252,6 +259,8 @@ impl LibraryPage {
             grid: ("lib", Vec::new()),
             cols: page_columns(window),
             now,
+            wash: None,
+            spent: None,
             _subs: subs,
         };
         me.layout(true, cx);
@@ -541,7 +550,7 @@ impl LibraryPage {
         }
     }
 
-    fn row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Head => self.head(cx),
             Row::Grid => self.grid(cx),
@@ -549,7 +558,7 @@ impl LibraryPage {
                 let (key, items) = &self.grid;
                 div().px_6().child(cards::grid_row(key, items, r, self.cols, cx)).into_any_element()
             }
-            Row::Band => self.band(cx),
+            Row::Band => self.band(window, cx),
             Row::Folders => self.folders(cx),
             Row::LocalBar => self.local_bar(cx),
             Row::Song(k) => self.song(k, cx),
@@ -574,7 +583,7 @@ impl LibraryPage {
                 div()
                     .mb_6()
                     .font_family(theme::heading())
-                    .text_3xl()
+                    .text_2xl()
                     .font_weight(FontWeight::BOLD)
                     .child(t("library.title")),
             )
@@ -601,16 +610,48 @@ impl LibraryPage {
             .into_any_element()
         } else {
             let empty = self.cards(cx).1;
-            div().py_8().text_sm().text_color(muted).child(t(empty)).into_any_element()
+            div().text_sm().text_color(muted).child(t(empty)).into_any_element()
         };
         div().px_6().child(body).into_any_element()
     }
 
+    /// The band's wash for the first cover in the list, the theme and the page's width, baked when
+    /// one of them changed and the cover has loaded (until then, the last one stays). None without
+    /// a cover, or when it failed, as the web drops it.
+    fn wash_art(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let first =
+            self.tab_songs()?.items.iter().take(60).find(|s| s.thumbnail.is_some())?.clone();
+        let bg = cx.theme().background.to_rgb();
+        // In steps: it is stretched over the band, and its blur hides the rest.
+        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+            / 128.)
+            .round()
+            .max(4.)
+            * 128.;
+        let key =
+            motion::hash((&first.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let stale = self.wash.as_ref().is_none_or(|(k, _)| *k != key);
+        // None while it loads: the last one stays.
+        let cover = stale.then(|| motion::resolve(&cover_src(&first, 120), window, cx)).flatten();
+        if let Some(cover) = cover {
+            let art = cover.and_then(|c| room::rgba(&c)).map(|c| (key, wash(&c, bg, width)));
+            if let Some((_, old)) = std::mem::replace(&mut self.wash, art) {
+                if let Some(older) = self.spent.replace(old) {
+                    let _ = window.drop_image(older);
+                }
+            }
+        }
+        self.wash.as_ref().map(|(_, a)| a.clone())
+    }
+
     /// The face of Songs and Uploads (`LibrarySongs.svelte`): covers from the top of the list, what
-    /// it is, the play buttons and the filter.
-    // shortcut: no blurred wash of the first cover behind it; that waits for the baked blur of the
-    // design pass (D14).
-    fn band(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// it is, the play buttons and the filter, over the first cover's wash.
+    fn band(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let wash = self.wash_art(window, cx);
         let uploads = self.tab == Tab::Uploads;
         let Some(s) = self.tab_songs() else { return div().into_any_element() };
         let theme = cx.theme();
@@ -634,7 +675,7 @@ impl LibraryPage {
                     .label(label)
                     .rounded_full()
                     .h(px(36.))
-                    .px_4()
+                    .px_3()
                     .disabled(none)
                     .when(none, |b| b.cursor_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -642,60 +683,73 @@ impl LibraryPage {
                     }))
             };
         let art = mosaic(&s.items, if uploads { "CloudUploadIcon" } else { "MusicNote01Icon" }, cx);
+        let r = theme::radius_2xl();
+        // Inside the border, as the web's `absolute inset-0` sits.
+        let wash = wash.map(|art| {
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    room::stretch_round(window, b, b, art.clone(), Corners::all(r - px(1.)))
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        });
         div()
             .px_6()
             .pb_4()
             .child(
-                div()
-                    .rounded(theme::radius_2xl())
-                    .border_1()
-                    .border_color(border)
-                    .p_4()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_4()
-                    .child(art)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_family(theme::heading())
-                                    .text_2xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(t(if uploads {
-                                        "library.uploads_tab"
-                                    } else {
-                                        "common.songs"
-                                    })),
-                            )
-                            .child(div().mt_0p5().text_sm().text_color(muted).child(line))
-                            .child(
-                                div()
-                                    .mt_3()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(pill(
-                                        "shuffle-all",
-                                        "ShuffleIcon",
-                                        t("common.shuffle_all"),
-                                        true,
-                                    ))
-                                    .child(pill(
-                                        "play-all",
-                                        "PlayIcon",
-                                        t("common.play_all"),
-                                        false,
-                                    )),
-                            ),
-                    )
-                    .child(filter_input(&s.filter, cx)),
+                div().relative().rounded(r).border_1().border_color(border).children(wash).child(
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_4()
+                        .child(art)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .font_family(theme::heading())
+                                        .text_2xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(t(if uploads {
+                                            "library.uploads_tab"
+                                        } else {
+                                            "common.songs"
+                                        })),
+                                )
+                                .child(div().mt_0p5().text_sm().text_color(muted).child(line))
+                                .child(
+                                    div()
+                                        .mt_3()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(pill(
+                                            "shuffle-all",
+                                            "ShuffleIcon",
+                                            t("common.shuffle_all"),
+                                            true,
+                                        ))
+                                        .child(pill(
+                                            "play-all",
+                                            "PlayIcon",
+                                            t("common.play_all"),
+                                            false,
+                                        )),
+                                ),
+                        )
+                        .child(filter_input(&s.filter, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -736,7 +790,8 @@ impl LibraryPage {
                     .child(
                         button("rescan")
                             .custom(ghost(fg, cx))
-                            .small()
+                            .rounded_full()
+                            .px_3()
                             .icon(Icon::new(Hi("Refresh01Icon")))
                             .label(scan_label)
                             .disabled(l.scanning || l.lib.folders.is_empty())
@@ -746,7 +801,8 @@ impl LibraryPage {
                     .child(
                         button("add-folder")
                             .outline()
-                            .small()
+                            .rounded_full()
+                            .px_3()
                             .icon(Icon::new(Hi("Add01Icon")))
                             .label(t("local.add_folder"))
                             .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
@@ -808,8 +864,8 @@ impl LibraryPage {
             |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
                 button(id)
                     .map(|b| if shuffle { b.outline() } else { b.primary() })
-                    .small()
                     .rounded_full()
+                    .px_3()
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
                     .disabled(none)
@@ -856,8 +912,8 @@ impl LibraryPage {
                 song,
                 RowOpts {
                     index: Some(k),
-                    hide_thumb: false,
                     active: self.now.as_deref() == Some(song.video_id.as_str()),
+                    ..Default::default()
                 },
                 tracks::From::List,
                 cx,
@@ -875,7 +931,7 @@ impl LibraryPage {
 
     fn foot(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let note = |text: String| div().py_2().text_sm().text_color(muted).child(text);
+        let note = |text: String| div().text_sm().text_color(muted).child(text);
         let mut foot = div().px_6().pb_6().flex().flex_col();
         match self.tab {
             Tab::Songs | Tab::Uploads => {
@@ -917,15 +973,20 @@ impl LibraryPage {
                     }
                     if s.more_failed {
                         let label = t("common.try_again");
-                        foot = foot.child(div().p_3().flex().justify_center().child(
-                            button("more-retry").outline().small().label(label).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.list_of(uploads).more_failed = false;
-                                    this.more_songs(uploads, cx);
-                                    cx.notify();
-                                }),
+                        foot = foot.child(
+                            div().p_3().flex().justify_center().child(
+                                button("more-retry")
+                                    .outline()
+                                    .rounded_full()
+                                    .px_3()
+                                    .label(label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.list_of(uploads).more_failed = false;
+                                        this.more_songs(uploads, cx);
+                                        cx.notify();
+                                    })),
                             ),
-                        ));
+                        );
                     } else if s.loading_more {
                         foot = foot.children((0..4).map(|_| skeleton::row(true)));
                     }
@@ -1106,6 +1167,35 @@ fn mosaic(songs: &[SongItem], icon_name: &str, cx: &App) -> AnyElement {
     }
 }
 
+/// The Songs band's height at rest (`p-4` around the 112px covers): the wash is baked for it.
+const BAND_H: f32 = 144.;
+
+/// `LibrarySongs.svelte`'s wash as one small opaque picture for a band `width` wide: the cover at
+/// 60%, filling the band at 110% (so the band shows a stripe across its middle) and blurred as
+/// `blur-2xl` blurs it there, under the fade from the background on the left to 40% of it on the
+/// right. Stretched over the band; small, since nothing in it is sharp.
+fn wash(cover: &RgbaImage, bg: Rgba, width: f32) -> Arc<RenderImage> {
+    const W: u32 = 192;
+    const H: u32 = 24;
+    const SIDE: u32 = 96;
+    let n = SIDE as usize;
+    let shown = 1.1 * width.max(BAND_H);
+    let mut px = room::floats(&image::imageops::resize(cover, SIDE, SIDE, FilterType::Triangle));
+    room::blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
+    let back = [bg.r * 255., bg.g * 255., bg.b * 255.];
+    room::render(W, H, |i| {
+        let x = ((i as u32 % W) as f32 + 0.5) / W as f32 * width;
+        let y = ((i as u32 / W) as f32 + 0.5) / H as f32 * BAND_H;
+        let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
+        let mut c = back;
+        room::over(&mut c, room::sample(&px, n, to(x, width / 2.), to(y, BAND_H / 2.)), 0.6);
+        // from-background via-background/80 to-background/40, left to right
+        let u = x / width;
+        room::over(&mut c, back, if u < 0.5 { 1. - 0.4 * u } else { 0.8 - 0.8 * (u - 0.5) });
+        [c[0], c[1], c[2], 255.]
+    })
+}
+
 /// `filterTracks` (`TrackFilter.svelte`): the rows whose title, artists or album hold `q`
 /// (lowercased), all of them for an empty one.
 fn filter_tracks(items: &[SongItem], q: &str) -> Vec<usize> {
@@ -1172,7 +1262,8 @@ impl Render for LibraryPage {
             self.layout(false, cx);
         }
         div().size_full().child(
-            list(self.list.clone(), cx.processor(|this, ix, _, cx| this.row(ix, cx))).size_full(),
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+                .size_full(),
         )
     }
 }
@@ -1180,6 +1271,18 @@ impl Render for LibraryPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_band_wash_fades_in_from_the_background() {
+        let bg = Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1. };
+        let cover = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255]));
+        let art = wash(&cover, bg, 1280.);
+        let (w, bytes) = (art.size(0).width.0 as usize, art.as_bytes(0).unwrap());
+        let at = |x: usize| &bytes[(12 * w + x) * 4..(12 * w + x) * 4 + 4];
+        // BGRA. The left edge is the page's own colour; the right shows the cover at 60% under 40%.
+        assert!(at(0)[..3].iter().all(|c| c.abs_diff(26) <= 1) && at(0)[3] == 255, "{:?}", at(0));
+        assert!(at(w - 1)[0] > 100 && at(w - 1)[2] < 20, "{:?}", at(w - 1));
+    }
 
     #[test]
     fn a_page_landing_at_the_end_splices_only_the_new_rows() {

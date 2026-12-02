@@ -149,6 +149,9 @@ pub struct RowOpts {
     pub hide_thumb: bool,
     /// The playing song: drawn in the primary color, a speaker for its number.
     pub active: bool,
+    /// A shelf's row (`TrackRow`'s `compact`): the length after the artists. Otherwise it has a
+    /// column of its own at the row's end.
+    pub compact: bool,
 }
 
 /// A song row: number, cover, title over artists and length, the ⋯ menu. A click plays it through
@@ -224,10 +227,15 @@ pub(super) fn row_face(
     });
     let duration = song.duration.clone().unwrap_or_default();
     let second = match (song.artists.trim(), duration.as_str()) {
-        ("", d) => d.to_owned(),
+        ("", d) if opts.compact => d.to_owned(),
         (a, "") => a.to_owned(),
+        (a, _) if !opts.compact => a.to_owned(),
         (a, d) => format!("{a} · {d}"),
     };
+    // A fixed slot, `min-w-[5ch]`, so the ⋯ stays in its column whatever the digits (#463).
+    let length = (!opts.compact && !duration.is_empty()).then(|| {
+        div().flex_none().min_w(px(34.)).text_right().text_xs().text_color(muted).child(duration)
+    });
     let dots = div()
         .flex_none()
         .size_8()
@@ -279,5 +287,6 @@ pub(super) fn row_face(
                 )
                 .child(div().text_xs().text_color(muted).truncate().child(second)),
         )
+        .children(length)
         .child(more)
 }

@@ -38,7 +38,7 @@ pub fn card() -> Div {
 
 /// A grid of `n` cards (`.card-grid`).
 pub fn grid(n: usize) -> Div {
-    div().flex().flex_wrap().gap_2().children((0..n).map(|_| card()))
+    div().flex().flex_wrap().gap_4().children((0..n).map(|_| card()))
 }
 
 /// `n` shelves, each a heading over a row of six cards (Home's `shelfSkeletons`).
