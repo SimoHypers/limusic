@@ -8,6 +8,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString,
     Window,
 };
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon};
 use innertube::{BrowseItem, SongItem};
@@ -244,6 +245,8 @@ pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
             .group_hover(group.clone(), |s| s.visible())
             .child(
                 gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
+                    .ghost()
+                    .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
                     .tooltip(t("a11y.track_options"))
                     .dropdown_menu(move |menu, _, _| item_menu(menu, &it)),
