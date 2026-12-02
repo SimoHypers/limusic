@@ -26,7 +26,7 @@ use gpui_component::ActiveTheme as _;
 #[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
 /// Tailwind's `transition-colors`: every hover in the web UI.
 pub const HOVER: Duration = Duration::from_millis(150);
-/// A card's cover leaning in under the pointer (the zoom #341 took out of the web UI).
+/// A card's picture zooming inside its frame (the zoom #341 took out of the web UI).
 pub const ZOOM: Duration = Duration::from_millis(300);
 /// One cover giving way to the next.
 pub const CROSSFADE: Duration = Duration::from_millis(250);
@@ -227,9 +227,12 @@ pub fn reveal<E: Styled>(el: E, t: f32) -> E {
     }
 }
 
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
 /// A cover, as far as it has loaded: `Some(None)` is "no art" (none given, or it failed).
-fn resolve(src: &Option<ImageSource>, window: &mut Window, cx: &mut App) -> Option<Option<Art>> {
+pub fn resolve(
+    src: &Option<ImageSource>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Option<Art>> {
     let got = match src {
         None => return Some(None),
         Some(ImageSource::Resource(r)) => window.use_asset::<ImgResourceLoader>(r, cx),

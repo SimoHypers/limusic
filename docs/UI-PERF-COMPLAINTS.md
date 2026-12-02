@@ -229,3 +229,18 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
   both; naming every frame over 30 ms and every main-thread block over 50 ms found them in one run.
   The resting surfaces now hold bare hit areas and no hover style at all: 66 albums, sweeping over
   cards or song rows, no frame over 3.5 ms.
+
+### 2026-12-02: GPUI hover still choppy after the frame cost was fixed
+
+- Wanted: the card hover from the web (wash, 4% cover lift, play button rising 4px) in the GPUI
+  front-end at the monitor's 75 Hz.
+- Cost: none in frame time. A frame-by-frame read of the owner's screen recording showed the app
+  presenting at about 75 fps, but GPUI rounds every element to whole pixels, so the growing cover's
+  edge moved 9, 8, 7, 6 px, one jump every 3 to 6 frames, and the 4px rise was four jumps. A lit
+  copy also trailed its card by a frame on every scroll step.
+- Settled for: the picture zooms 105% inside its fixed frame, painted with `paint_image` so the
+  crop moves by a texel (about a third of a pixel); shadow and play button fade only; copies are
+  placed in the same frame as the page.
+- Wasted time: three rounds of cutting draw cost (13 ms to 3 ms a frame) that could not help, and
+  a probe that reported 30 fps frame gaps because GPUI throttles unfocused windows to 30 fps, which
+  read as "the test output is slow" instead of as a setting.

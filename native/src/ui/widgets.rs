@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, ClickEvent, Div, Entity,
-    FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, Pixels, RenderImage, SharedString,
-    SharedUri, Window,
+    canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
+    Corners, Div, Entity, FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, ObjectFit,
+    Pixels, RenderImage, SharedString, SharedUri, Window,
 };
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -103,6 +103,30 @@ pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &
         .object_fit(gpui::ObjectFit::Cover)
         .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
         .into_any_element()
+}
+
+/// A decoded cover zoomed `zoom` times about its centre inside its own frame, which stays put (the
+/// web's `group-hover:scale-105` under `overflow-hidden`). GPUI snaps every element to whole pixels,
+/// so a cover grown as an element steps a pixel at a time (the 4% lean it had was three visible
+/// jumps out and three back); zoomed inside its picture it moves a texel of the decoded image at a
+/// time, about a third of a pixel at 400 px drawn at 144, and reads as smooth.
+pub(super) fn zoomed_cover(
+    art: Arc<RenderImage>,
+    side: f32,
+    radius: Pixels,
+    zoom: f32,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |frame, _, window, _| {
+            let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
+            let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+            let _ = window.paint_image(frame, grown, Corners::all(radius), art.clone(), 0, false);
+        },
+    )
+    .size(px(side))
+    .flex_none()
+    .into_any_element()
 }
 
 /// A cover file decoded at the size it is asked for. The scan keeps a local file's art as the

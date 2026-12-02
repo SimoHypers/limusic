@@ -3,10 +3,11 @@
 //! (`browse.ts`: open it, play it, queue it).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton,
-    SharedString, Stateful, Window,
+    RenderImage, SharedString, Stateful, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon};
@@ -165,25 +166,37 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
 /// subtitle under it. A click opens it; a right-click or the ⋯ opens its menu.
 ///
 /// The page draws it at rest and never redraws it for the pointer: the hover (MediaCard.svelte,
-/// with what #341 took out of it there) is drawn over it by the hover layer (`hover.rs`): the
-/// wash fades in over 150 ms, the cover leans in to 104% with its shadow over 300 ms, the play
-/// button and the ⋯ fade in, the play button rising 4px into place. Where the buttons are drawn,
-/// the page's card keeps two bare, unseen hit areas: no kit button and no hover style, since
-/// either makes GPUI redraw the whole page when the pointer crosses it (D24).
+/// with the zoom #341 took out of it there) is drawn over it by the hover layer (`hover.rs`): the
+/// wash fades in over 150 ms, the picture zooms to 105% inside its frame as the frame's shadow
+/// fades in over 300 ms, the play button and the ⋯ fade in. Nothing moves as an element: GPUI
+/// draws elements on whole pixels, so a few pixels of travel is a few visible jumps (D25). Where
+/// the buttons are drawn, the page's card keeps two bare, unseen hit areas: no kit button and no
+/// hover style, since either makes GPUI redraw the whole page when the pointer crosses it (D24).
 pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let id: ElementId = id.into();
     let (copy, key) = (item.clone(), id.clone());
-    let draw: Draw = Rc::new(move |look, cx| face(&copy, &key, look, false, cx).into_any_element());
+    let draw: Draw = Rc::new(move |look, window, cx| {
+        let song = SongItem { thumbnail: copy.thumbnail.clone(), ..Default::default() };
+        let art = motion::resolve(&cover_src(&song, 400), window, cx).flatten();
+        face(&copy, &key, look, false, art, cx).into_any_element()
+    });
     let menu = item.clone();
-    hover::report(face(item, &id, Look::REST, true, cx), id, draw)
+    hover::report(face(item, &id, Look::REST, true, None, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 
 /// A card drawn at `look`. `live` is the page's card: it takes the clicks and holds the real
 /// buttons, see-through. Otherwise it is the hover layer's copy: opaque, so it covers the card under
-/// it exactly, and inert, its buttons only drawn.
-pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App) -> Stateful<Div> {
+/// it exactly, and inert, its buttons only drawn; `art` is its decoded cover, which it zooms.
+pub fn face(
+    item: &BrowseItem,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    art: Option<Arc<RenderImage>>,
+    cx: &App,
+) -> Stateful<Div> {
     let still = motion::still(cx);
     let theme = cx.theme();
     let (muted, wash) = (theme.muted_foreground, theme.accent);
@@ -191,13 +204,11 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
         (theme.primary, theme.primary_foreground, theme.background, theme.foreground);
     let round = item.kind == "artist";
     let side = CARD_W - 16.;
-    // The cover grows about its centre into the card's padding; the layout keeps its place.
-    let grown = side * if still { 1. } else { 1. + 0.04 * look.lean };
-    let inset = (grown - side) / 2.;
-    let radius = if round { px(grown / 2.) } else { theme::radius_lg() };
+    let radius = if round { px(side / 2.) } else { theme::radius_lg() };
+    let zoom = if still { 1. } else { 1. + 0.05 * look.zoom };
     let art = if item.id == ON_REPEAT_ID {
         div()
-            .size(px(grown))
+            .size(px(side))
             .rounded(radius)
             .bg(bg.blend(primary.opacity(0.1)))
             .flex()
@@ -205,11 +216,12 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
             .justify_center()
             .child(icon("ListRestartIcon").size(px(40.)).text_color(primary))
             .into_any_element()
+    } else if let Some(art) = art.filter(|_| zoom > 1.) {
+        zoomed_cover(art, side, radius, zoom)
     } else {
         let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-        cover(&song, grown, radius, 400, cx)
+        cover(&song, side, radius, 400, cx)
     };
-    let play_bottom = px(8. - if still { 0. } else { 4. * (1. - look.rise) });
     let play = (!round).then(|| {
         if live {
             let it = item.clone();
@@ -230,7 +242,7 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
             motion::reveal(
                 div()
                     .absolute()
-                    .bottom(play_bottom)
+                    .bottom_2()
                     .right_2()
                     .size_9()
                     .rounded_full()
@@ -240,7 +252,7 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
                     .items_center()
                     .justify_center()
                     .child(icon("PlayIcon").size(px(16.)).text_color(on_primary)),
-                look.rise,
+                look.play,
             )
             .into_any_element()
         }
@@ -282,20 +294,11 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
         .relative()
         .size(px(side))
         .flex_none()
-        // The lean's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
-        .when(look.lean > 0., |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(-inset))
-                    .left(px(-inset))
-                    .size(px(grown))
-                    .rounded(radius)
-                    .shadow_xl()
-                    .opacity(look.lean),
-            )
+        // The lift's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
+        .when(look.zoom > 0., |d| {
+            d.child(div().absolute().inset_0().rounded(radius).shadow_xl().opacity(look.zoom))
         })
-        .child(div().absolute().top(px(-inset)).left(px(-inset)).child(art))
+        .child(div().absolute().inset_0().child(art))
         .children(play);
     let open = item.clone();
     div()

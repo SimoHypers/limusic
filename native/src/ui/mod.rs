@@ -967,9 +967,7 @@ impl Render for Shell {
                 )
             })
             // Hovers over the page, under everything that covers it (D24).
-            .when(np < 1., |d| {
-                d.child(AnyView::from(cx.global::<Ui>().hover.clone()).cached(hover::style()))
-            })
+            .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
             .when(np > 0., |d| {
                 d.child(
                     div()

@@ -180,7 +180,7 @@ pub fn track_row(
     let id: ElementId = id.into();
     let (copy, key) = (song.clone(), id.clone());
     let draw: Draw =
-        Rc::new(move |look, cx| row_face(&key, &copy, opts, look, false, cx).into_any_element());
+        Rc::new(move |look, _, cx| row_face(&key, &copy, opts, look, false, cx).into_any_element());
     let menu_song = song.clone();
     let row = row_face(&id, song, opts, Look::REST, true, cx).on_click(move |_, _, cx| on_play(cx));
     hover::report(row, id, draw)
