@@ -244,3 +244,25 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
 - Wasted time: three rounds of cutting draw cost (13 ms to 3 ms a frame) that could not help, and
   a probe that reported 30 fps frame gaps because GPUI throttles unfocused windows to 30 fps, which
   read as "the test output is slow" instead of as a setting.
+
+### 2026-12-02: GPUI hovers above the page, and pages that grow with the library
+
+- Wanted: the 150 ms hover fade on queue rows, playlist picker rows and the Library folder row, the
+  web's 500 ms fade on lyric lines, and scrolling that costs the same however big the library is.
+- Cost: the hover layer sits under the side panels and dialogs, so queue rows, lyric lines and
+  the picker fade inside their own small views. Measured on the headless output at 75 Hz: queue
+  rows about 3 ms a frame, lyric lines 4.3 ms (5.0 ms p95), the folder row through the layer 3.0
+  to 3.6 ms. The picker built all 40 rows every frame, 9.5 ms p95, mostly layout. Library Local
+  built every card on every scroll step: 5 ms a frame at 66 albums, growing with the library.
+- Settled for: the picker builds only the rows on screen (5.5 ms p95). A card grid is one list
+  item per row of cards and a shelf builds only the cards its scroll shows, one spare each side:
+  Library Local scrolls at 4 to 5 ms a frame with 606 albums, the same as with 66, and a shelf
+  scrolls sideways at 3.6 to 3.9 ms.
+- Wasted time: queue rows read 9 ms at p95, twice a card hover, and looked like a reason to give
+  the panels their own hover layer. Logging which views drew in each slow frame showed the same
+  views as in the fast ones, every phase (layout, prepaint, paint) about 2.5 times slower, and
+  only in the first 3 or 4 frames after the pointer stopped on a row. That is the CPU coming back
+  up from idle under the `powersave` governor, not the rows. A sweep that pauses on each row hits
+  it every time; a continuous sweep does not. Before that, a guess that cards under the panel were
+  being lit through it led to the right fix (GPUI counts every hitbox under the pointer as hovered
+  unless one blocks, so the panels now occlude the page) but changed nothing in the numbers.
