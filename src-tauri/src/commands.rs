@@ -1465,6 +1465,18 @@ pub fn recap_hour_songs(
     songs
 }
 
+/// The Recap's day-by-day grid for its song of the year: plays of `video_id` per local day in
+/// `[since, until)`.
+#[tauri::command]
+pub fn recap_song_days(
+    state: St<'_>,
+    video_id: String,
+    since: i64,
+    until: i64,
+) -> Vec<(String, i64)> {
+    state.db.song_days(&video_id, since, until.min(now_secs()))
+}
+
 /// Home's Familiar Artists and the community shelf's seed (#497): the `limit` most played artists
 /// of all time, on the stats page's counts.
 #[tauri::command]
@@ -1740,11 +1752,12 @@ pub async fn sync_playlist_index(
             indexed.push(item.id);
             continue;
         };
-        // A collaborative playlist reads `owned: false` (YouTube drops the editable header on it)
-        // but is one you add to and remove from, so the membership index has to cover it too.
-        // Liked Music is exempt: YouTube sends it without the editable header, so it reads
-        // `owned: false` even though it is yours.
-        if item.id != LIKED_MUSIC_ID && !page.owned && !page.collaborative {
+        // A collaborative playlist you were invited to reads `owned: false` (YouTube drops the
+        // editable header on it) but is one you add to and remove from, so the membership index
+        // has to cover it too. One you only saved is collaborative as well, but not yours to add
+        // to (#546): `contributor` tells them apart. Liked Music is exempt: YouTube sends it
+        // without the editable header, so it reads `owned: false` even though it is yours.
+        if item.id != LIKED_MUSIC_ID && !page.owned && !page.contributor {
             readonly.push(item.id);
             continue;
         }

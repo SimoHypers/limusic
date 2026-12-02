@@ -48,7 +48,7 @@ export interface Draft {
 // --- Words ------------------------------------------------------------------------------------
 
 /** Scripts written without spaces between words: kana, Han, Thai, Lao, Myanmar, Khmer. */
-const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
+export const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
 
 /** Give every word but the last its trailing space. */
 const spaced = (tokens: string[][]): string[] =>

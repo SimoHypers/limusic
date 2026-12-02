@@ -1,7 +1,7 @@
 // The Recap: a look back at one calendar year of the plays counted for the stats page. Rust counts
 // (`listening_stats` with an end); this owns the calendar, for the same reason `stats.ts` does.
 // Pure, so `recap.check.ts` can pin the edges.
-import { DAYPARTS, dayparts, type Daypart } from './stats.ts';
+import { DAYPARTS, dayKey, dayparts, type Daypart } from './stats.ts';
 
 /** The year a Recap looks back on: this one in December, the one just ended in January. `null` the
  *  rest of the year, when the stats page shows no way in. */
@@ -9,6 +9,10 @@ export function recapYear(now = new Date()): number | null {
 	const m = now.getMonth();
 	return m === 11 ? now.getFullYear() : m === 0 ? now.getFullYear() - 1 : null;
 }
+
+/** localStorage: the last Recap year Home's popup offered (RecapPopup.svelte), or that was opened
+ *  from anywhere. Home offers each year's Recap once; the stats banner stays. */
+export const RECAP_SEEN_KEY = 'recap_seen';
 
 /** `[since, until)` in unix secs: local midnight on 1 January to the next one. */
 export function yearWindow(year: number): [number, number] {
@@ -33,6 +37,39 @@ export function longestRun(days: [string, number][]): number {
 		last = d;
 	}
 	return best;
+}
+
+/** Days with a play the song of the year needs before its slide shows its grid: fewer, and the
+ *  grid shows a week's obsession, not a habit. */
+export const SONG_DAYS_MIN = 20;
+
+export interface HeatWeek {
+	/** Plays per day, Sunday first; `null` outside the range. */
+	days: (number | null)[];
+	/** The month to name above this column: the one that starts in it. */
+	month: Date | null;
+}
+
+/** The song of the year's grid, GitHub style: a column per week (Sunday first) from `from` to `to`
+ *  (their local days), each cell that day's plays. `days` as Rust sends them, `[2026-10-17, n]`. */
+export function heatWeeks(days: [string, number][], from: Date, to: Date): HeatWeek[] {
+	const plays = new Map(days);
+	const first = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+	const last = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+	const at = new Date(first.getFullYear(), first.getMonth(), first.getDate() - first.getDay());
+	const weeks: HeatWeek[] = [];
+	while (at <= last) {
+		const week: HeatWeek = { days: [], month: null };
+		for (let i = 0; i < 7; i++, at.setDate(at.getDate() + 1)) {
+			const inside = at >= first && at <= last;
+			week.days.push(inside ? (plays.get(dayKey(at)) ?? 0) : null);
+			if (inside && at.getDate() === 1) week.month = new Date(at);
+		}
+		weeks.push(week);
+	}
+	// The first column names its month too, unless the next name would sit on top of it.
+	if (weeks.length && !weeks[0].month && !weeks.slice(1, 3).some((w) => w.month)) weeks[0].month = first;
+	return weeks;
 }
 
 /** The day with the most listening; the earlier one on a tie. */

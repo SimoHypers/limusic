@@ -298,6 +298,8 @@ export interface PlaylistPage {
 	owned: boolean;
 	/** Collaboration is on: others can add to it, and each person may remove only what they added. */
 	collaborative: boolean;
+	/** A collaborative playlist the user was invited to, so may add to (not one only saved). */
+	contributor: boolean;
 	/** Absent on lists YouTube will not reorder: albums, its own radio mixes, On Repeat. */
 	sortMenu?: SortMenu;
 	/** YouTube's own suggestions shelf (`getPlaylistSuggestions`), on playlists you own under 100
@@ -947,6 +949,10 @@ export const listeningStats = (since: number, until?: number, top?: number) =>
  *  from `from` up to `to` (round past midnight when `from` is the larger). */
 export const recapHourSongs = (since: number, until: number, from: number, to: number) =>
 	invoke<TopSong[]>('recap_hour_songs', { since, until, from, to });
+/** The Recap's song of the year, day by day: its plays per local day (`2026-10-17`) in
+ *  `[since, until)`, oldest first, days without one left out. */
+export const recapSongDays = (videoId: string, since: number, until: number) =>
+	invoke<[string, number][]>('recap_song_days', { videoId, since, until });
 /** The Recap's share card (a PNG) through a save dialog; `false` when it was cancelled. */
 export const saveRecapCard = (png: Uint8Array, name: string) =>
 	invoke<boolean>('save_recap_card', png, { headers: { 'x-file-name': encodeURIComponent(name) } });

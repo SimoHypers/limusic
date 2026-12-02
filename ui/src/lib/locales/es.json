@@ -46,7 +46,7 @@
 		"maximize": "Maximizar",
 		"try_again": "Intentar de nuevo",
 		"sign_in_google": "Iniciar sesión con Google",
-		"public": "Público",
+		"public": "Pública",
 		"sorting": "Ordenando…",
 		"type_to_search": "Escribe para buscar.",
 		"nothing_quick": "Nada rápido para eso.",
@@ -63,7 +63,7 @@
 		"play_all": "Reproducir todo",
 		"top_result": "Resultado principal",
 		"all_results_for": "Todos los resultados de \"{query}\"",
-		"refresh": "Actualizar",
+		"refresh": "Refrescar",
 		"videos": "Videos",
 		"restore": "Restaurar"
 	},
@@ -161,7 +161,7 @@
 		"skip_back": "Retroceder {seconds} segundos",
 		"skip_forward": "Avanzar {seconds} segundos",
 		"speed": "Velocidad de reproducción",
-		"live": "En directo",
+		"live": "En vivo",
 		"link_playing_on": "Reproduciendo en {name}",
 		"link_paused_on": "Pausado en {name}",
 		"link_continue_here": "Continuar aquí",
@@ -440,7 +440,7 @@
 			"app_icon_filter": "Imagen PNG",
 			"zoom": "Escala de la interfaz",
 			"zoom_hint": "Escala todo en la ventana. Los atajos para hacer zoom también lo cambian, y se recuerda entre reinicios.",
-			"mode": "Claro o oscuro",
+			"mode": "Claro u oscuro",
 			"mode_hint": "El sistema sigue la configuración de su equipo y cambia junto con ella.",
 			"mode_light": "Claro",
 			"mode_dark": "Oscuro",
@@ -553,7 +553,8 @@
 			"lyrics_prefer_words": "Preferir letras palabra por palabra",
 			"lyrics_prefer_words_hint": "Las letras palabra por palabra de cualquier fuente tienen prioridad sobre las sincronizadas línea por línea de una fuente situada por encima. La primera vez que suena una canción, sus letras pueden tardar unos segundos más en aparecer.",
 			"auto_pause_other_audio": "Pausar cuando otras aplicaciones reproducen medios",
-			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan."
+			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
+			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte."
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
@@ -845,7 +846,7 @@
 			"collaborate_off": "Permitir a otros agregar canciones con un enlace de invitación.",
 			"collaborate_private_note": "Otros pueden agregar canciones con un enlace de invitación. Activar esto hace que la playlist cambie a no listada.",
 			"get_invite_link": "Obtener enlace de invitación",
-			"invite_link": "Enlace the invitación"
+			"invite_link": "Enlace de invitación"
 		},
 		"share": {
 			"title": "Compartir",
@@ -1004,7 +1005,8 @@
 			"copy_code": "Copiar código",
 			"copied": "Copiado",
 			"auto_admit": "Dejar entrar a quien tenga el código",
-			"user_joined": "{user} se unió"
+			"user_joined": "{user} se unió",
+			"allow_guests": "Dejar que todos controlen la reproducción"
 		},
 		"new_playlist": {
 			"where": "Dónde guardarla",
@@ -1267,7 +1269,7 @@
 		"playlist_not_editable": "Solo el dueño de {playlist} puede agregar canciones.",
 		"collab_disabled": "Colaboración desactivada",
 		"collab_refused": "YouTube Music no dio un enlace de invitación para esta playlist.",
-		"collab_left_unlisted": "La colaboración no se activó, y la playlist ahora esta desenlistada en lugar de privada.",
+		"collab_left_unlisted": "La colaboración no se activó, y la playlist ahora está oculta en lugar de privada.",
 		"collab_joined": "Te uniste a una playlist colaborativa",
 		"collab_already_joined": "Ya eres colaborador en esta playlist.",
 		"collab_invite_invalid": "Este enlace de invitación ya no funciona. Es posible que el propietario haya desactivado la colaboración."
@@ -2059,5 +2061,9 @@
 		"stat_overturned_hint": "Aprobadas que fueron retiradas después",
 		"stat_last": "Ultima revisión",
 		"stat_never": "Nunca"
+	},
+	"recovery": {
+		"crashed": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose.",
+		"unresponsive": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose."
 	}
 }
