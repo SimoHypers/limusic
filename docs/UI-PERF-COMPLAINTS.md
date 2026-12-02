@@ -194,3 +194,31 @@ accent restyle that remains is the price of the feature: every element inherits 
   threshold, the accent on, Discord running.
 - `content-visibility: hidden` looked like the cheaper switch, with no rebuild on the way back.
   WebKitGTK resolves style under it anyway.
+
+### 2026-12-02, card hovers in the GPUI front-end were choppy (`feat/gpui-native`)
+
+**Wanted:** the card hover the web UI had before #341: the wash fading in, the cover leaning in
+with its shadow, the play button rising into place. GPUI draws on the GPU, so it looked free.
+
+**What it cost:** frames on Home missed at 75 Hz while the pointer crossed a shelf, with stalls of
+150-350 ms in a screen recording. Measured with the native app's frame probe
+(`LIMUSIC_FRAME_PROBE=1`, GPUI 0.3.12, i5-8400, GTX 1060): 11-15 ms per frame of build, layout and
+paint, 80-96 ms at worst. Release and dev builds cost about the same.
+
+**What we settled for:** the page draws its cards at rest and is never redrawn for the pointer. A
+hover layer over the page draws a lit copy of the one card under the pointer; the real buttons
+stay in the page's card, see-through, so clicks and menus are unchanged. The sidebar became its
+own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the sidebar.
+
+**What wasted time:**
+
+- Each card as its own cached view, the textbook fix, changed nothing. On a cache miss GPUI marks
+  everything under the redrawn view for refresh, so every cached view inside a page redraws with
+  the page, and a hover redraws its page because the page is above it. Counting card redraws per
+  frame showed it at once (20 per frame on Home, all 6 on the Library grid); the timings alone
+  did not.
+- Taking pieces out of the Library page one at a time while sweeping moved the cards out from under
+  the pointer, so those runs measured nothing. Forced full redraws with no pointer gave the steady
+  numbers.
+- The probe window runs on a headless output, where GPUI falls back to GLES and frames arrive every
+  40-50 ms. Its draw costs hold; its frame gaps say nothing about a real monitor.
