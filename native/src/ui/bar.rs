@@ -439,7 +439,7 @@ impl Render for PlayerBar {
             .text_xs()
             .text_color(muted)
             .child(div().min_w(px(40.)).text_right().child(clock(position)))
-            .child(range("seek", &self.seek, !can_seek, cx))
+            .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
             .child(div().min_w(px(40.)).child(clock(duration)));
 
         let st = self.state.clone();
@@ -492,7 +492,13 @@ impl Render for PlayerBar {
                     });
                 },
             ))
-            .child(div().w(px(96.)).flex().child(range("volume", &self.volume, false, cx)));
+            .child(div().w(px(96.)).flex().child(range(
+                "volume",
+                &self.volume,
+                false,
+                self.volume_held,
+                cx,
+            )));
         let buttons = div()
             .flex()
             .items_center()

@@ -291,11 +291,13 @@ pub(super) fn icon_button(
 }
 
 /// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color
-/// up to the value, a 12px thumb that shows only on hover. Holds its presses, like a button.
+/// up to the value, a 12px thumb that shows on hover and while `held`. Holds its presses, like a
+/// button.
 pub(super) fn range(
     id: &'static str,
     state: &Entity<SliderState>,
     disabled: bool,
+    held: bool,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -348,8 +350,11 @@ pub(super) fn range(
                                             .size(px(12.))
                                             .rounded_full()
                                             .bg(fill)
-                                            .invisible()
-                                            .group_hover(id, |s| s.visible()),
+                                            // Opacity, not `invisible()`: GPUI drops group hover
+                                            // while a drag is on, and a hidden element registers
+                                            // no listeners, so the thumb lost its own drag.
+                                            .opacity(if held { 1. } else { 0. })
+                                            .group_hover(id, |s| s.opacity(1.)),
                                     )
                                 }),
                         ),
