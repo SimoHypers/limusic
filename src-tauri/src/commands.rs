@@ -2237,13 +2237,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
 // edit, cover, delete), and each one answers it from SQLite before any of the YouTube path runs.
 // That is what lets every playlist surface in the UI take both kinds without branching.
 
-/// What a track keeps once it is in a playlist: the song, none of the context it was added from
-/// (`shed_queue_context`), and no snapshot of account state that would go stale behind it. The
-/// rating is read live (the override map, the saved-in index), and Library ▸ Songs tokens are
-/// minted per row for one account while these playlists belong to none.
-pub(crate) fn playlist_row(s: SongItem) -> SongItem {
-    SongItem { rating: None, library: None, ..shed_queue_context(s) }
-}
+pub(crate) use crate::writes::playlist_row;
 
 fn remove_local_rows(state: &Arc<AppState>, playlist_id: &str, rows: &[i64]) -> Result<(), String> {
     let key = local_key(playlist_id)?;
@@ -2268,16 +2262,7 @@ pub async fn add_to_local_playlist(
     playlist_id: String,
     items: Vec<SongItem>,
 ) -> Result<Vec<bool>, String> {
-    let key = local_key(&playlist_id)?;
-    let rows = items
-        .into_iter()
-        .map(|song| {
-            let song = playlist_row(song);
-            let json = serde_json::to_string(&song).map_err(|e| e.to_string())?;
-            Ok((song.video_id, json))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    state.db.add_local_playlist_tracks(key, &rows, crate::db::now_secs()).map_err(db_err)
+    writes::add_to_local_playlist(&state, &playlist_id, items)
 }
 
 #[tauri::command]

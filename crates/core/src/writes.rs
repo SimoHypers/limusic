@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use innertube::Rating;
+use innertube::{Rating, SongItem};
 
-use crate::pages::metadata_client;
+use crate::pages::{db_err, local_key, metadata_client, shed_queue_context};
 use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
 
 /// Liked Music. It is indexed like the rest, because a search row is the one place YouTube tells
@@ -78,4 +78,33 @@ pub async fn add_to_playlist(
     // exactly what the index should say. A stale index is how it got asked in the first place.
     state.db.add_playlist_track(playlist_id, video_id);
     Ok(added)
+}
+
+/// What a track keeps once it is in a playlist: the song, none of the context it was added from
+/// (`shed_queue_context`), and no snapshot of account state that would go stale behind it. The
+/// rating is read live (the override map, the saved-in index), and Library ▸ Songs tokens are
+/// minted per row for one account while these playlists belong to none.
+pub fn playlist_row(s: SongItem) -> SongItem {
+    SongItem { rating: None, library: None, ..shed_queue_context(s) }
+}
+
+/// Add tracks to a playlist on this machine, answering per track whether it went in (`false`: it
+/// was there already, refused the way YouTube refuses one). Whole `SongItem`s rather than the
+/// videoIds `add_to_playlist` takes, because nothing will ever fill in a title or artwork later:
+/// there is no YouTube playlist to re-read. Files on disk are welcome, unlike in a YouTube one.
+pub fn add_to_local_playlist(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    items: Vec<SongItem>,
+) -> Result<Vec<bool>, String> {
+    let key = local_key(playlist_id)?;
+    let rows = items
+        .into_iter()
+        .map(|song| {
+            let song = playlist_row(song);
+            let json = serde_json::to_string(&song).map_err(|e| e.to_string())?;
+            Ok((song.video_id, json))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    state.db.add_local_playlist_tracks(key, &rows, crate::db::now_secs()).map_err(db_err)
 }
