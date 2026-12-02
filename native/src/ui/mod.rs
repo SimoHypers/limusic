@@ -299,12 +299,11 @@ impl Shell {
         })];
         subs.push(cx.observe(&nav, |this, _, cx| this.show_page(cx)));
         // "System" follows the desktop when it switches between light and dark.
-        subs.push(cx.observe_window_appearance(window, |this, window, cx| {
+        subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
             if db.get_setting(crate::theme::MODE_KEY).as_deref() == Some("system") {
                 let preset = db.get_setting(crate::theme::THEME_KEY).unwrap_or_default();
                 crate::theme::apply(&preset, crate::theme::is_dark(Some("system"), cx), cx);
-                this.rebuild(window, cx);
             }
         }));
         subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));
@@ -369,9 +368,11 @@ impl Shell {
         settings::open(self.state.clone(), redraw, window, cx);
     }
 
-    /// Make every view again: cached views keep the strings and colors they were drawn with, so a
-    /// new language or theme reaches them only this way. The page, the panels and what plays stay,
-    /// and so does an open dialog (the kit's root holds it, and this Shell is replaced in place).
+    /// Make every view again, for a new language: strings stored when a view was made (input
+    /// placeholders) and pages YouTube answered in the old one. A theme needs none of this: the
+    /// kit's theme update repaints every view, cached ones included. The page, the panels and what
+    /// plays stay, and so does an open dialog (the kit's root holds it; this Shell is replaced in
+    /// place).
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.focus.clone();
         *self = Shell::new(self.models.clone(), window, cx);

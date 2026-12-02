@@ -27,7 +27,7 @@ const MODES: [(&str, &str, &str); 3] = [
     ("system", "settings.themes.mode_system", "ComputerIcon"),
 ];
 
-/// Makes every view again, for a change in language or theme.
+/// Makes every view again, for a change in language (stored strings, and YouTube answers in it).
 type Redraw = Rc<dyn Fn(&mut App)>;
 
 /// Settings over the window. A click outside, Esc or the close button shuts it.
@@ -88,19 +88,18 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
         .map(|(id, label)| (SharedString::from(*id), SharedString::from(*label)))
         .collect();
     let (st, set) = (state.clone(), state.clone());
-    let rd = redraw.clone();
     let preset = SettingField::dropdown(
         presets,
         move |_| st.db.get_setting(theme::THEME_KEY).unwrap_or_else(|| "default".into()).into(),
-        move |id, cx| set_theme(&set, theme::THEME_KEY, &id, &rd, cx),
+        move |id, cx| set_theme(&set, theme::THEME_KEY, &id, cx),
     );
 
-    let (st, rd) = (state.clone(), redraw.clone());
+    let st = state.clone();
     let mode = SettingField::render(move |_, _, _| {
         let current = st.db.get_setting(theme::MODE_KEY).unwrap_or_else(|| "dark".into());
         let items = MODES.iter().map(|(id, key, icon)| (*id, t(key), Some(*icon))).collect();
-        let (st, rd) = (st.clone(), rd.clone());
-        picker("mode", items, &current, move |id, cx| set_theme(&st, theme::MODE_KEY, id, &rd, cx))
+        let st = st.clone();
+        picker("mode", items, &current, move |id, cx| set_theme(&st, theme::MODE_KEY, id, cx))
     });
 
     let st = state.clone();
@@ -145,12 +144,13 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
     ]
 }
 
-fn set_theme(state: &AppState, key: &str, value: &str, redraw: &Redraw, cx: &mut App) {
+/// No rebuild: the kit's theme update repaints every view, cached ones included, and a rebuild
+/// would make Home fetch its shelves again.
+fn set_theme(state: &AppState, key: &str, value: &str, cx: &mut App) {
     state.db.set_setting(key, value);
     let preset = state.db.get_setting(theme::THEME_KEY).unwrap_or_else(|| "default".into());
     let dark = theme::is_dark(state.db.get_setting(theme::MODE_KEY).as_deref(), cx);
     theme::apply(&preset, dark, cx);
-    redraw(cx);
 }
 
 /// A few choices, one lit (the web UI's segmented pickers): the kit's segmented tab bar.
