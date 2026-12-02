@@ -302,8 +302,13 @@
 			run: longestRun(songDays)
 		};
 	});
-	/** Ink over the slide's colour for the grid's five shades: none, then 1-4 by `heat`. */
-	const SHADES = [14, 38, 58, 78, 100];
+	/** The grid's five shades by `heat`: a well a little darker than the slide for a day without
+	 *  it, then the ink turning into the pop colour (cream into lime on red). Ink thinned over the
+	 *  slide read as faint pink. */
+	const SHADES = [
+		'color-mix(in srgb, #000 18%, var(--bg))',
+		...[35, 60, 80, 100].map((p) => `color-mix(in srgb, var(--pop) ${p}%, var(--ink))`)
+	];
 	const repeats = $derived(stats && topSong ? backToBack(stats.secs, topSong.song.duration) : 0);
 	const kind = $derived(
 		stats
@@ -861,34 +866,34 @@
 							</p>
 							{#if songGrid}
 								{@const cols = `repeat(${songGrid.weeks.length},minmax(0,1fr))`}
-								<!-- 18px a week at most, so a short history doesn't blow up into big squares. -->
-								<div class="rise mt-8 max-w-full" style="--d:7;width:{songGrid.weeks.length * 18}px">
+								<div class="rise mt-8" style="--d:7">
 									<p class="text-xs font-extrabold uppercase tracking-[0.18em] opacity-75">{t('recap.song_grid')}</p>
-									<div class="mt-3 grid gap-x-[3px] text-[11px] font-bold opacity-75" style="grid-template-columns:{cols}" aria-hidden="true">
-										{#each songGrid.weeks as w, i (i)}
-											<span class="h-4 whitespace-nowrap">{w.month ? fmt({ month: 'short' }).format(w.month) : ''}</span>
-										{/each}
-									</div>
-									<div
-										class="mt-1 grid grid-flow-col gap-[3px]"
-										style="grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,1fr)"
-										aria-hidden="true"
-									>
-										{#each songGrid.weeks as w, i (i)}
-											{#each w.days as n, d (d)}
-												<span
-													class="aspect-square rounded-[2px]"
-													style={n === null
-														? undefined
-														: `background:color-mix(in srgb, var(--ink) ${SHADES[heat(n, songGrid.max)]}%, transparent)`}
-												></span>
+									<!-- 22px a week at most, so a short history doesn't blow up into big squares. -->
+									<div class="mt-3 max-w-full" style="width:{songGrid.weeks.length * 22}px" aria-hidden="true">
+										<div class="grid gap-x-[3px] text-[11px] font-bold opacity-75" style="grid-template-columns:{cols}">
+											{#each songGrid.weeks as w, i (i)}
+												<span class="h-4 whitespace-nowrap">{w.month ? fmt({ month: 'short' }).format(w.month) : ''}</span>
 											{/each}
-										{/each}
+										</div>
+										<div
+											class="mt-1 grid grid-flow-col gap-[3px]"
+											style="grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,1fr)"
+										>
+											{#each songGrid.weeks as w, i (i)}
+												{#each w.days as n, d (d)}
+													<span
+														class="aspect-square rounded-[3px]"
+														style={n === null ? undefined : `background:${SHADES[heat(n, songGrid.max)]}`}
+													></span>
+												{/each}
+											{/each}
+										</div>
 									</div>
-									<p class="mt-3 text-sm font-bold">
-										{t('recap.song_days', { days: long('day', songDays.length) })}{#if songGrid.run > 1}<span
-												class="opacity-75"> · {t('recap.song_streak', { days: long('day', songGrid.run) })}</span
-											>{/if}
+									<p class="mt-3 flex flex-wrap gap-x-3 text-sm font-bold">
+										<span>{t('recap.song_days', { days: long('day', songDays.length) })}</span>
+										{#if songGrid.run > 1}
+											<span class="opacity-75">{t('recap.song_streak', { days: long('day', songGrid.run) })}</span>
+										{/if}
 									</p>
 								</div>
 							{/if}
