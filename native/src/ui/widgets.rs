@@ -11,6 +11,7 @@ use gpui::{
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::slider::SliderState;
+use gpui_component::tab::Tab;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::SongItem;
 
@@ -187,6 +188,14 @@ pub(super) fn error_state(
                         .on_click(move |_, window, cx| retry(window, cx)),
                 ),
         )
+}
+
+/// A kit tab with its icon before the label, as the web's tab triggers draw them. The kit's own
+/// `.icon()` makes an icon-only tab and drops the label.
+pub(super) fn icon_tab(icon_name: &'static str, label: String) -> Tab {
+    Tab::new().aria_label(label.clone()).child(
+        div().flex().items_center().gap_2().child(Icon::new(Hi(icon_name)).size_4()).child(label),
+    )
 }
 
 /// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost

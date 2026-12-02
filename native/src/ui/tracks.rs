@@ -230,6 +230,9 @@ pub fn track_row(
     div()
         .id(id.clone())
         .group(group.clone())
+        // A uniform_list lays a row out as its own root: without this it is as wide as its text,
+        // so a long title runs past the list and takes the ⋯ with it.
+        .w_full()
         .h(px(56.))
         .p_2()
         .flex()

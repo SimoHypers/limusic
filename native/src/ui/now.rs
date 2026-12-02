@@ -11,11 +11,10 @@ use gpui::{
     div, img, prelude::*, px, relative, AnyView, Context, Entity, FontWeight, SharedUri,
     StyleRefinement, Window,
 };
-use gpui_component::tab::{Tab as KitTab, TabBar};
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::tab::TabBar;
+use gpui_component::ActiveTheme as _;
 use limusic_core::state::AppState;
 
-use super::tracks::Hi;
 use super::widgets::*;
 use super::{engine, CoverLyric, LyricsView, Models, Panels, QueueList, Tab, BAR_H};
 use crate::i18n::t;
@@ -293,9 +292,9 @@ impl Render for NowPlaying {
                                 cx.notify();
                             })
                         })
-                        .children(tabs.iter().map(|&(_, icon_name, key)| {
-                            KitTab::new().label(t(key)).icon(Icon::new(Hi(icon_name)))
-                        })),
+                        .children(
+                            tabs.iter().map(|&(_, icon_name, key)| icon_tab(icon_name, t(key))),
+                        ),
                 )
             })
             .children(enlarge);

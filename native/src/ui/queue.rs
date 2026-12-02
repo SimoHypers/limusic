@@ -95,6 +95,7 @@ impl QueueList {
             Row::Song(i) => i,
             Row::Autoplay => {
                 return div()
+                    .w_full()
                     .h(px(ROW))
                     .flex()
                     .flex_col()
@@ -172,6 +173,9 @@ impl QueueList {
         div()
             .id(("queue", ix))
             .group(group.clone())
+            // Its own root in the uniform_list: without a width it is as wide as its text (see
+            // `track_row`).
+            .w_full()
             .h(px(ROW))
             .p_2()
             .flex()

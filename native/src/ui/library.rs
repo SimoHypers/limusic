@@ -21,7 +21,7 @@ use limusic_core::state::AppState;
 use super::detail::{play_source, Source};
 use super::nav::{self, fetch};
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{cover, cover_src, error_state, ghost, icon, icon_button};
+use super::widgets::{cover, cover_src, error_state, ghost, icon, icon_button, icon_tab};
 use super::{cards, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
@@ -541,9 +541,7 @@ impl LibraryPage {
             .self_start()
             .selected_index(TABS.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0))
             .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_tab(TABS[*ix].0, cx)))
-            .children(TABS.iter().map(|&(_, key, icon_name)| {
-                KitTab::new().label(t(key)).icon(Icon::new(Hi(icon_name)))
-            }));
+            .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key))));
         div()
             .px_6()
             .pt_6()
