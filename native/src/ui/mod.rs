@@ -12,6 +12,7 @@ mod bar;
 mod cards;
 mod detail;
 mod home;
+mod hover;
 mod library;
 mod lyrics;
 pub mod motion;
@@ -81,12 +82,14 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     crate::theme::apply(&preset, dark, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::default());
+    let hover = cx.new(|_| hover::HoverLayer::new());
     cx.set_global(Ui {
         state: state.clone(),
         playback: playback.clone(),
         library: library.clone(),
         nav,
         panels,
+        hover,
     });
     cx.set_global(rating::Ratings::load(&state.db));
 
@@ -297,6 +300,7 @@ pub struct Shell {
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
     bar: Entity<PlayerBar>,
+    sidebar: Entity<Sidebar>,
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
@@ -328,6 +332,8 @@ impl Shell {
             )
         });
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
+        let me = cx.entity().downgrade();
+        let sidebar = cx.new(|cx| Sidebar::new(models.clone(), me, cx));
         let mut subs = vec![cx.observe(&panels, |this, _, cx| {
             this.want_lyrics(cx);
             cx.notify();
@@ -365,6 +371,7 @@ impl Shell {
             lyrics_view,
             now,
             bar,
+            sidebar,
             focus,
             showing,
             _subs: subs,
@@ -375,6 +382,11 @@ impl Shell {
 
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
     fn show_page(&mut self, cx: &mut Context<Self>) {
+        let layer = cx.global::<Ui>().hover.clone();
+        layer.update(cx, |l, cx| {
+            l.clear();
+            cx.notify();
+        });
         let page = self.nav.read(cx).page.clone();
         match &page {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
@@ -423,89 +435,6 @@ impl Shell {
         let Some(song) = self.models.playback.read(cx).now.clone() else { return };
         let state = self.state.clone();
         self.models.lyrics.update(cx, |l, cx| l.want(&state, &song, cx));
-    }
-
-    /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
-    /// left edge while that page is open. The tint and colour fade in 150 ms (`transition-colors`),
-    /// the bar grows in from 40% over 200 ms (its `transition:scale`), a hover washes in.
-    #[allow(clippy::too_many_arguments)]
-    fn nav_item(
-        &self,
-        id: &'static str,
-        icon_name: &str,
-        label: String,
-        active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let el: ElementId = id.into();
-        let lit = motion::follow(
-            motion::key(id, "lit"),
-            active,
-            motion::HOVER,
-            motion::hover_curve(),
-            false,
-            window,
-            cx,
-        );
-        let grow = motion::follow(
-            motion::key(id, "bar"),
-            active,
-            Duration::from_millis(200),
-            motion::enter(cx),
-            false,
-            window,
-            cx,
-        );
-        let hover = motion::Hover::new(&el, window, cx);
-        let theme = cx.theme();
-        let (primary, fg, wash) =
-            (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
-        let h = hover.t * (1. - lit);
-        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
-        let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
-        let item = div()
-            .id(el)
-            .relative()
-            .px_3()
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded(crate::theme::radius_lg())
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .text_color(color)
-            .bg(primary.opacity(0.1 * lit))
-            .when(h > 0., |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(crate::theme::radius_lg())
-                        .bg(wash)
-                        .opacity(h),
-                )
-            })
-            .when(grow > 0., |d| {
-                d.child(
-                    div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
-                        div()
-                            .h(px(20. * scale))
-                            .w(px(4. * scale))
-                            .rounded_tr_full()
-                            .rounded_br_full()
-                            .bg(primary)
-                            .opacity(grow),
-                    ),
-                )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-            .child(icon(icon_name).size(px(20.)).text_color(color))
-            .child(label);
-        hover.track(item)
     }
 
     /// The window's titlebar (`Titlebar.svelte`), on the kit's: the app's icon, back and forward,
@@ -597,6 +526,154 @@ impl Shell {
                     )
                 }),
         )
+    }
+
+    /// A side panel over the page's right edge: the card at 95%, a border and a shadow.
+    fn side_panel(
+        title: String,
+        body: AnyView,
+        extra: Option<gpui::AnyElement>,
+        cx: &App,
+    ) -> gpui::Div {
+        let theme = cx.theme();
+        let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        div()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(crate::theme::extra(cx).card.opacity(0.95))
+            .border_l_1()
+            .border_color(theme.border)
+            .shadow_2xl()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .font_family(crate::theme::heading())
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .children(extra),
+            )
+            .child(body.cached(fill))
+    }
+}
+
+/// The sidebar (`Sidebar.svelte`): the app's name, the nav, the library's playlists. Its own cached
+/// view: any animation re-renders every view above it, and the shell is above everything, so
+/// drawn inline the sidebar was rebuilt on every frame of a lyric sweep, a hover, a bar tick.
+pub struct Sidebar {
+    models: Models,
+    nav: Entity<Nav>,
+    panels: Entity<Panels>,
+    shell: gpui::WeakEntity<Shell>,
+    _subs: Vec<Subscription>,
+}
+
+impl Sidebar {
+    fn new(models: Models, shell: gpui::WeakEntity<Shell>, cx: &mut Context<Self>) -> Self {
+        let ui = cx.global::<Ui>();
+        let (nav, panels) = (ui.nav.clone(), ui.panels.clone());
+        let subs = vec![
+            cx.observe(&nav, |_, _, cx| cx.notify()),
+            cx.observe(&panels, |_, _, cx| cx.notify()),
+            cx.observe(&models.library, |_, _, cx| cx.notify()),
+            // Only whether something plays: the nav reads as lit unless the player covers it.
+            cx.observe(&models.playback, |_, _, cx| cx.notify()),
+        ];
+        Sidebar { models, nav, panels, shell, _subs: subs }
+    }
+
+    /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
+    /// left edge while that page is open. The tint and colour fade in 150 ms (`transition-colors`),
+    /// the bar grows in from 40% over 200 ms (its `transition:scale`), a hover washes in.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_item(
+        &self,
+        id: &'static str,
+        icon_name: &str,
+        label: String,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let el: ElementId = id.into();
+        let lit = motion::follow(
+            motion::key(id, "lit"),
+            active,
+            motion::HOVER,
+            motion::hover_curve(),
+            false,
+            window,
+            cx,
+        );
+        let grow = motion::follow(
+            motion::key(id, "bar"),
+            active,
+            Duration::from_millis(200),
+            motion::enter(cx),
+            false,
+            window,
+            cx,
+        );
+        let hover = motion::Hover::new(&el, window, cx);
+        let theme = cx.theme();
+        let (primary, fg, wash) =
+            (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
+        let h = hover.t * (1. - lit);
+        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
+        let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
+        let item = div()
+            .id(el)
+            .relative()
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(crate::theme::radius_lg())
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .text_color(color)
+            .bg(primary.opacity(0.1 * lit))
+            .when(h > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(crate::theme::radius_lg())
+                        .bg(wash)
+                        .opacity(h),
+                )
+            })
+            .when(grow > 0., |d| {
+                d.child(
+                    div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
+                        div()
+                            .h(px(20. * scale))
+                            .w(px(4. * scale))
+                            .rounded_tr_full()
+                            .rounded_br_full()
+                            .bg(primary)
+                            .opacity(grow),
+                    ),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+            .child(icon(icon_name).size(px(20.)).text_color(color))
+            .child(label);
+        hover.track(item)
     }
 
     fn go(page: Page) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
@@ -702,44 +779,80 @@ impl Shell {
             })
             .children(rows)
     }
+}
 
-    /// A side panel over the page's right edge: the card at 95%, a border and a shadow.
-    fn side_panel(
-        title: String,
-        body: AnyView,
-        extra: Option<gpui::AnyElement>,
-        cx: &App,
-    ) -> gpui::Div {
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
-        div()
-            .h_full()
+        let (sidebar, border) = (theme.sidebar, theme.sidebar_border);
+        let playing = self.models.playback.read(cx).now.is_some();
+        let player = self.panels.read(cx).player && playing;
+        let page = self.nav.read(cx).page.clone();
+        let on = |p: Page| !player && page == p;
+        let nav_items = div()
+            .mt_2()
             .flex()
             .flex_col()
-            .bg(crate::theme::extra(cx).card.opacity(0.95))
-            .border_l_1()
-            .border_color(theme.border)
-            .shadow_2xl()
+            .gap_1()
+            .child(self.nav_item(
+                "nav-home",
+                "Home01Icon",
+                t("nav.home"),
+                on(Page::Home),
+                window,
+                cx,
+                Self::go(Page::Home),
+            ))
+            .child(self.nav_item(
+                "nav-search",
+                "Search01Icon",
+                t("nav.search"),
+                on(Page::Search),
+                window,
+                cx,
+                Self::go(Page::Search),
+            ))
+            .child(self.nav_item(
+                "nav-library",
+                "LibraryIcon",
+                t("nav.library"),
+                on(Page::Library),
+                window,
+                cx,
+                Self::go(Page::Library),
+            ))
+            .child(self.nav_item(
+                "nav-settings",
+                "Settings01Icon",
+                t("nav.settings"),
+                false,
+                window,
+                cx,
+                |this, window, cx| {
+                    let _ = this.shell.update(cx, |s, cx| s.open_settings(window, cx));
+                },
+            ));
+        let side = div()
+            .w(px(240.))
+            .flex_none()
+            .p_3()
+            .flex()
+            .flex_col()
+            .bg(sidebar)
+            .border_r_1()
+            .border_color(border)
             .child(
                 div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .font_family(crate::theme::heading())
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .children(extra),
+                    .px_2()
+                    .py_2()
+                    .font_family(crate::theme::heading())
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Limusic"),
             )
-            .child(body.cached(fill))
+            .child(nav_items)
+            .child(self.playlists(&page, window, cx));
+        side.size_full()
     }
 }
 
@@ -747,8 +860,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::probe::begin();
         let theme = cx.theme();
-        let (bg, fg, sidebar, border) =
-            (theme.background, theme.foreground, theme.sidebar, theme.sidebar_border);
+        let (bg, fg) = (theme.background, theme.foreground);
         let muted = theme.muted_foreground;
         let fill = || StyleRefinement::default().flex_1().min_w_0().min_h_0().flex().flex_col();
         let playing = self.showing.is_some();
@@ -772,7 +884,6 @@ impl Render for Shell {
             }
             _ => AnyView::from(self.home.clone()),
         };
-        let on = |p: Page| !player && page == p;
 
         // The side panels slide 32px in from the right as they fade (`fly x: 32`), and back out.
         let q = motion::follow("queue-panel", show_queue, normal, enter.clone(), false, window, cx);
@@ -825,68 +936,6 @@ impl Render for Shell {
                 .opacity(q)
         });
 
-        let nav_items = div()
-            .mt_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(self.nav_item(
-                "nav-home",
-                "Home01Icon",
-                t("nav.home"),
-                on(Page::Home),
-                window,
-                cx,
-                Self::go(Page::Home),
-            ))
-            .child(self.nav_item(
-                "nav-search",
-                "Search01Icon",
-                t("nav.search"),
-                on(Page::Search),
-                window,
-                cx,
-                Self::go(Page::Search),
-            ))
-            .child(self.nav_item(
-                "nav-library",
-                "LibraryIcon",
-                t("nav.library"),
-                on(Page::Library),
-                window,
-                cx,
-                Self::go(Page::Library),
-            ))
-            .child(self.nav_item(
-                "nav-settings",
-                "Settings01Icon",
-                t("nav.settings"),
-                false,
-                window,
-                cx,
-                |this, window, cx| this.open_settings(window, cx),
-            ));
-        let side = div()
-            .w(px(240.))
-            .flex_none()
-            .p_3()
-            .flex()
-            .flex_col()
-            .bg(sidebar)
-            .border_r_1()
-            .border_color(border)
-            .child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .font_family(crate::theme::heading())
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Limusic"),
-            )
-            .child(nav_items)
-            .child(self.playlists(&page, window, cx));
-
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
         // leaves at once, as the web's does.
         let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
@@ -898,6 +947,12 @@ impl Render for Shell {
             .relative()
             .flex()
             .flex_col()
+            .child({
+                let origin = cx.global::<Ui>().hover.read(cx).origin.clone();
+                gpui::canvas(move |b, _, _| origin.set(b.origin), |_, _, _, _| {})
+                    .absolute()
+                    .size_full()
+            })
             // Under a view that covers it all, the page is not drawn at all.
             .when(np < 1., |d| {
                 d.child(
@@ -909,6 +964,10 @@ impl Render for Shell {
                         .opacity(arrive)
                         .child(page_view.cached(fill().relative().top(px(rise)))),
                 )
+            })
+            // Hovers over the page, under everything that covers it (D24).
+            .when(np < 1., |d| {
+                d.child(AnyView::from(cx.global::<Ui>().hover.clone()).cached(hover::style()))
             })
             .when(np > 0., |d| {
                 d.child(
@@ -1001,7 +1060,17 @@ impl Render for Shell {
             )
             .child(crate::probe::mark())
             .child(titlebar)
-            .child(div().flex_1().min_h_0().flex().child(side).child(main))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        AnyView::from(self.sidebar.clone())
+                            .cached(StyleRefinement::default().w(px(240.)).h_full().flex_none()),
+                    )
+                    .child(main),
+            )
             .when(playing, |d| {
                 d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
                     AnyView::from(self.bar.clone()).cached(

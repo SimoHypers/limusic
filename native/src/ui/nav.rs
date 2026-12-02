@@ -80,6 +80,7 @@ pub struct Ui {
     pub library: Entity<crate::model::Library>,
     pub nav: Entity<Nav>,
     pub panels: Entity<Panels>,
+    pub hover: Entity<super::hover::HoverLayer>,
 }
 
 impl Global for Ui {}

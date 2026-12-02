@@ -151,8 +151,10 @@ pub fn hash(key: impl Hash) -> u64 {
 
 /// A pointer over an element, faded: `t` runs 0..1 over [`HOVER`] as it comes and goes.
 pub struct Hover {
+    #[allow(dead_code)]
     pub on: bool,
     pub t: f32,
+    #[allow(dead_code)]
     id: ElementId,
     state: Entity<bool>,
 }
@@ -166,6 +168,7 @@ impl Hover {
     }
 
     /// Another value following the same pointer at its own pace (a cover's zoom).
+    #[allow(dead_code)] // the rows' pass uses it
     pub fn follow(
         &self,
         name: &'static str,

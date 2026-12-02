@@ -2,12 +2,12 @@
 //! song rows (`Shelf.svelte`), a grid of cards (`.card-grid`), and what a click on one does
 //! (`browse.ts`: open it, play it, queue it).
 
+use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString,
-    Window,
+    canvas, div, prelude::*, px, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight,
+    Pixels, SharedString, Stateful, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -165,33 +165,65 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
 /// A card: the cover (round for an artist) with a play button over it on hover, the title and the
 /// subtitle under it. A click opens it; a right-click or the ⋯ opens its menu.
 ///
-/// Under the pointer (MediaCard.svelte, with what #341 took out of it there): the card's wash fades
-/// in over 150 ms, the cover leans in to 104% with its shadow over 300 ms, and the play button and
-/// the ⋯ fade in, the play button rising 4px into place.
-pub fn card(item: &BrowseItem, id: impl Into<ElementId>, _cx: &App) -> AnyElement {
-    let item = item.clone();
+/// The page draws it at rest and never redraws it for the pointer: the hover (MediaCard.svelte,
+/// with what #341 took out of it there) is drawn over it by the hover layer (`hover.rs`): the
+/// wash fades in over 150 ms, the cover leans in to 104% with its shadow over 300 ms, the play
+/// button and the ⋯ fade in, the play button rising 4px into place. The buttons themselves stay
+/// here, see-through, so clicks and the ⋯ menu belong to the page.
+pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let id: ElementId = id.into();
-    motion::hovered(id.clone(), move |h, window, cx| card_body(&item, id, h, window, cx))
+    let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>> = Rc::default();
+    let seen = frame.clone();
+    let (key, moved_key, lit) = (id.clone(), id.clone(), item.clone());
+    let menu = item.clone();
+    face(item, &id, Look::REST, true, cx)
+        .child(
+            canvas(
+                move |bounds, window, cx| {
+                    let clip = window.content_mask().bounds;
+                    seen.set(Some((bounds, clip)));
+                    super::hover::moved(cx, &moved_key, bounds, clip);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .on_hover(move |on, _, cx| {
+            if let Some((bounds, clip)) = frame.get() {
+                super::hover::card(cx, key.clone(), &lit, bounds, clip, *on);
+            }
+        })
+        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 
-fn card_body(
-    item: &BrowseItem,
-    id: ElementId,
-    h: &motion::Hover,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+/// Where a card is between rest (0) and lit (1): its wash and ⋯, its cover's lean, its play
+/// button's rise.
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub t: f32,
+    pub lean: f32,
+    pub rise: f32,
+}
+
+impl Look {
+    const REST: Look = Look { t: 0., lean: 0., rise: 0. };
+}
+
+/// A card drawn at `look`. `live` is the page's card: it takes the clicks and holds the real
+/// buttons, see-through. Otherwise it is the hover layer's copy: opaque, so it covers the card under
+/// it exactly, and inert, its buttons only drawn.
+pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App) -> Stateful<Div> {
     let still = motion::still(cx);
-    let lean = h.follow("zoom", motion::ZOOM, motion::hover_curve(), false, window, cx);
-    let rise = h.follow("play", Duration::from_millis(200), motion::enter(cx), false, window, cx);
     let theme = cx.theme();
     let (muted, wash) = (theme.muted_foreground, theme.accent);
-    let (primary, on_primary, bg) = (theme.primary, theme.primary_foreground, theme.background);
+    let (primary, on_primary, bg, fg) =
+        (theme.primary, theme.primary_foreground, theme.background, theme.foreground);
     let round = item.kind == "artist";
     let side = CARD_W - 16.;
     // The cover grows about its centre into the card's padding; the layout keeps its place.
-    let grown = side * if still { 1. } else { 1. + 0.04 * lean };
+    let grown = side * if still { 1. } else { 1. + 0.04 * look.lean };
     let inset = (grown - side) / 2.;
     let radius = if round { px(grown / 2.) } else { theme::radius_lg() };
     let art = if item.id == ON_REPEAT_ID {
@@ -208,48 +240,79 @@ fn card_body(
         let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
         cover(&song, grown, radius, 400, cx)
     };
+    let play_bottom = px(8. - if still { 0. } else { 4. * (1. - look.rise) });
     let play = (!round).then(|| {
-        let it = item.clone();
-        let button = icon_button(
-            SharedString::from(format!("{id}-play")),
-            "PlayIcon",
-            16.,
-            t("player.play"),
-            on_primary,
-            cx,
-            move |_, _, cx| play_item(&it, false, cx),
-        )
-        .primary()
-        .size_9()
-        .absolute()
-        .bottom(px(8. - if still { 0. } else { 4. * (1. - rise) }))
-        .right_2()
-        .shadow_lg();
-        motion::reveal(button, rise)
+        if live {
+            let it = item.clone();
+            icon_button(
+                SharedString::from(format!("{id}-play")),
+                "PlayIcon",
+                16.,
+                t("player.play"),
+                on_primary,
+                cx,
+                move |_, _, cx| play_item(&it, false, cx),
+            )
+            .primary()
+            .size_9()
+            .absolute()
+            .bottom_2()
+            .right_2()
+            .opacity(0.)
+            .into_any_element()
+        } else {
+            motion::reveal(
+                div()
+                    .absolute()
+                    .bottom(play_bottom)
+                    .right_2()
+                    .size_9()
+                    .rounded_full()
+                    .bg(primary)
+                    .shadow_lg()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("PlayIcon").size(px(16.)).text_color(on_primary)),
+                look.rise,
+            )
+            .into_any_element()
+        }
     });
-    let more = {
+    let more = if live {
         let it = item.clone();
+        div()
+            .absolute()
+            .top_3()
+            .right_3()
+            .opacity(0.)
+            .child(
+                gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
+                    .custom(ghost(fg, cx))
+                    .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
+                    .icon(Icon::new(Hi("MoreHorizontalIcon")))
+                    .tooltip(t("a11y.track_options"))
+                    .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
+            )
+            .into_any_element()
+    } else {
         motion::reveal(
             div()
                 .absolute()
                 .top_3()
                 .right_3()
+                .size_8()
                 .rounded_full()
                 .bg(bg.opacity(0.9))
                 .shadow_md()
-                .child(
-                    gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
-                        .custom(ghost(theme.foreground, cx))
-                        .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
-                        .icon(Icon::new(Hi("MoreHorizontalIcon")))
-                        .tooltip(t("a11y.track_options"))
-                        .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
-                ),
-            h.t,
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg)),
+            look.t,
         )
+        .into_any_element()
     };
-    let open = item.clone();
-    let menu = item.clone();
     let text = div()
         .min_w_0()
         .when(round, |d| d.text_center())
@@ -261,8 +324,8 @@ fn card_body(
         .relative()
         .size(px(side))
         .flex_none()
-        // The lift's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
-        .when(lean > 0., |d| {
+        // The lean's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
+        .when(look.lean > 0., |d| {
             d.child(
                 div()
                     .absolute()
@@ -271,13 +334,14 @@ fn card_body(
                     .size(px(grown))
                     .rounded(radius)
                     .shadow_xl()
-                    .opacity(lean),
+                    .opacity(look.lean),
             )
         })
         .child(div().absolute().top(px(-inset)).left(px(-inset)).child(art))
         .children(play);
-    let card = div()
-        .id(id)
+    let open = item.clone();
+    div()
+        .id(id.clone())
         .relative()
         .w(px(CARD_W))
         .flex_none()
@@ -286,13 +350,11 @@ fn card_body(
         .flex_col()
         .gap_2()
         .rounded(theme::radius_xl())
-        .cursor_pointer()
-        .bg(wash.opacity(h.t))
-        .on_click(move |_, _, cx| open_item(&open, cx))
+        .when(!live, |d| d.bg(bg.blend(wash.opacity(look.t))))
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
         .child(text)
-        .child(more);
-    h.track(card).context_menu(move |m, _, cx| item_menu(m, &menu, cx)).into_any_element()
+        .child(more)
 }
 
 /// A section title (`SectionHeading.svelte`), with what sits at its right end.
