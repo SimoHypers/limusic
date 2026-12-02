@@ -48,7 +48,6 @@ use nav::{Nav, Page, Ui};
 pub use now::NowPlaying;
 pub use queue::QueueList;
 pub use search::SearchPage;
-use settings::{Redraw, SettingsView};
 use widgets::*;
 
 /// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
@@ -92,7 +91,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     };
     let window = cx
         .open_window(options, |window, cx| {
-            let shell = cx.new(|cx| Shell::new(models, false, window, cx));
+            let shell = cx.new(|cx| Shell::new(models, window, cx));
+            let focus = shell.read(cx).focus.clone();
+            window.focus(&focus, cx);
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .expect("could not open the window");
@@ -258,7 +259,6 @@ pub struct Shell {
     library: Entity<LibraryPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
-    settings: Option<(Entity<SettingsView>, Subscription)>,
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
@@ -266,17 +266,13 @@ pub struct Shell {
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
+    /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
+    _subs: Vec<Subscription>,
 }
 
 impl Shell {
-    /// Every view of the window, over the models that outlive them. `settings_open`: the window is
-    /// being made again from Settings (a new language or theme), which stays open.
-    fn new(
-        models: Models,
-        settings_open: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    /// Every view of the window, over the models that outlive them.
+    fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
         let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
@@ -297,34 +293,30 @@ impl Shell {
             )
         });
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
-        cx.observe(&panels, |this, _, cx| {
+        let mut subs = vec![cx.observe(&panels, |this, _, cx| {
             this.want_lyrics(cx);
             cx.notify();
-        })
-        .detach();
-        cx.observe(&nav, |this, _, cx| this.show_page(cx)).detach();
+        })];
+        subs.push(cx.observe(&nav, |this, _, cx| this.show_page(cx)));
         // "System" follows the desktop when it switches between light and dark.
-        cx.observe_window_appearance(window, |this, window, cx| {
+        subs.push(cx.observe_window_appearance(window, |this, window, cx| {
             let db = &this.state.db;
             if db.get_setting(crate::theme::MODE_KEY).as_deref() == Some("system") {
                 let preset = db.get_setting(crate::theme::THEME_KEY).unwrap_or_default();
                 crate::theme::apply(&preset, crate::theme::is_dark(Some("system"), cx), cx);
                 this.rebuild(window, cx);
             }
-        })
-        .detach();
-        cx.observe(&models.library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&models.playback, |this, pb, cx| {
+        }));
+        subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&models.playback, |this, pb, cx| {
             let id = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
             if id != this.showing {
                 this.showing = id;
                 this.want_lyrics(cx);
                 cx.notify();
             }
-        })
-        .detach();
+        }));
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         let showing = models.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
         let mut shell = Shell {
             state,
@@ -335,18 +327,15 @@ impl Shell {
             search,
             library,
             detail: None,
-            settings: None,
             queue_list,
             lyrics_view,
             now,
             bar,
             focus,
             showing,
+            _subs: subs,
         };
         shell.show_page(cx);
-        if settings_open {
-            shell.open_settings(window, cx);
-        }
         shell
     }
 
@@ -367,24 +356,27 @@ impl Shell {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|_| SettingsView::new(self.state.clone()));
-        let sub = cx.subscribe_in(&view, window, |this, _, _: &Redraw, window, cx| {
-            this.rebuild(window, cx)
-        });
-        self.settings = Some((view, sub));
-        cx.notify();
+        let (shell, win) = (cx.entity().downgrade(), window.window_handle());
+        let redraw = move |cx: &mut App| {
+            let shell = shell.clone();
+            // After the click that made the change: the window is busy until it returns.
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = shell.update(cx, |this, cx| this.rebuild(window, cx));
+                });
+            });
+        };
+        settings::open(self.state.clone(), redraw, window, cx);
     }
 
     /// Make every view again: cached views keep the strings and colors they were drawn with, so a
-    /// new language or theme reaches them only this way. The page, the panels and what plays stay.
+    /// new language or theme reaches them only this way. The page, the panels and what plays stay,
+    /// and so does an open dialog (the kit's root holds it, and this Shell is replaced in place).
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let models = self.models.clone();
-        window.defer(cx, move |window, cx| {
-            window.replace_root(cx, |window, cx| {
-                let shell = cx.new(|cx| Shell::new(models, true, window, cx));
-                Root::new(shell, window, cx)
-            });
-        });
+        let focus = self.focus.clone();
+        *self = Shell::new(self.models.clone(), window, cx);
+        self.focus = focus;
+        cx.notify();
     }
 
     /// Fetch the playing song's lyrics once something on screen shows them.
@@ -577,82 +569,6 @@ impl Shell {
             )
             .child(body.cached(fill))
     }
-
-    /// Settings as a dialog over everything (`SettingsDialog.svelte`): a click outside or Esc
-    /// closes it.
-    fn settings_dialog(
-        &self,
-        view: &Entity<SettingsView>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
-        let close = icon_button(
-            "settings-close",
-            "Cancel01Icon",
-            16.,
-            t("common.close"),
-            theme.muted_foreground,
-            cx,
-            {
-                let shell = cx.entity().downgrade();
-                move |_, _, cx| {
-                    let _ = shell.update(cx, |this, cx| {
-                        this.settings = None;
-                        cx.notify();
-                    });
-                }
-            },
-        );
-        div()
-            .id("settings-scrim")
-            .absolute()
-            .inset_0()
-            .bg(theme.overlay)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.settings = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("settings-dialog")
-                    .w(px(680.))
-                    .h(gpui::relative(0.8))
-                    .max_h(px(720.))
-                    .flex()
-                    .flex_col()
-                    .rounded(crate::theme::radius_2xl())
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .shadow_2xl()
-                    .overflow_hidden()
-                    // A click inside is not a click on the scrim.
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex_none()
-                            .px_6()
-                            .py_4()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .child(
-                                div()
-                                    .font_family(crate::theme::heading())
-                                    .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(t("settings.title")),
-                            )
-                            .child(close),
-                    )
-                    .child(div().flex_1().min_h_0().child(view.clone())),
-            )
-    }
 }
 
 impl Render for Shell {
@@ -776,7 +692,6 @@ impl Render for Shell {
             )
             .child(self.playlists(&page, cx));
 
-        let settings = self.settings.as_ref().map(|(v, _)| v.clone());
         div()
             .size_full()
             .relative()
@@ -788,10 +703,6 @@ impl Render for Shell {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let key = ev.keystroke.key.as_str();
                 if key == "escape" {
-                    if this.settings.take().is_some() {
-                        cx.notify();
-                        return cx.stop_propagation();
-                    }
                     let stepped = this.panels.update(cx, |p, cx| {
                         let stepped = p.back();
                         if stepped {
@@ -845,7 +756,6 @@ impl Render for Shell {
                         .cached(StyleRefinement::default().w_full().h(px(BAR_H)).flex_none()),
                 )
             })
-            .when_some(settings, |d, view| d.child(self.settings_dialog(&view, cx)))
     }
 }
 

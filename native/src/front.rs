@@ -93,7 +93,9 @@ icons!(
     MusicNote01Icon,
     MusicNoteSquare02Icon,
     NextIcon,
+    PaintBoardIcon,
     PauseIcon,
+    PlayCircleIcon,
     PlayIcon,
     Playlist02Icon,
     PreviousIcon,
@@ -103,6 +105,7 @@ icons!(
     RepeatOne01Icon,
     Search01Icon,
     Settings01Icon,
+    Settings02Icon,
     Share08Icon,
     ShuffleIcon,
     SquareStackIcon,
@@ -124,6 +127,7 @@ const KIT: &[(&str, &str)] = &[
     ("icons/chevron-right.svg", "icons/ArrowRight01Icon.svg"),
     ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
     ("icons/close.svg", "icons/Cancel01Icon.svg"),
+    ("icons/search.svg", "icons/Search01Icon.svg"),
 ];
 
 impl AssetSource for Assets {
