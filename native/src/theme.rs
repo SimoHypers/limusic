@@ -3,11 +3,12 @@
 //! color changed there changes here on the next build. Never a color literal in a view.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::RwLock;
 
 use gpui::{px, App, Global, Hsla, Pixels, SharedString};
-use gpui_component::{oklch, Theme, ThemeMode};
+use gpui_component::{oklch, Theme, ThemeConfig, ThemeMode};
 
 const CSS: &str = include_str!("../../ui/src/routes/layout.css");
 
@@ -210,44 +211,74 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     *HEADING.write().unwrap() = Some(heading.or(sans).unwrap_or(".SystemUIFont").into());
 
     cx.set_global(Extra { card: c("card") });
-    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+
+    // Through the kit's own theme file, so every color its controls derive (button hovers, tab
+    // bars, switches, the dialog overlay) follows ours. Setting `theme.colors` alone leaves those
+    // at the kit's defaults.
+    let (bg, fg, primary, secondary, muted, input) =
+        (c("background"), c("foreground"), c("primary"), c("secondary"), c("muted"), c("input"));
+    let wash = alpha(c("accent"), 0.1);
+    let mut cfg = ThemeConfig::default();
+    cfg.name = preset.into();
+    cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    cfg.font_family = Some(sans.unwrap_or(".SystemUIFont").into());
+    let k = &mut cfg.colors;
+    for (field, value) in [
+        (&mut k.background, bg),
+        (&mut k.foreground, fg),
+        (&mut k.border, c("border")),
+        (&mut k.input, input),
+        (&mut k.ring, c("ring")),
+        (&mut k.caret, fg),
+        (&mut k.selection, alpha(primary, 0.35)),
+        (&mut k.primary, primary),
+        (&mut k.primary_foreground, c("primary-foreground")),
+        // shadcn's `hover:bg-primary/80` and `hover:bg-secondary/80`.
+        (&mut k.primary_hover, bg.blend(alpha(primary, 0.8))),
+        (&mut k.secondary, secondary),
+        (&mut k.secondary_foreground, c("secondary-foreground")),
+        (&mut k.secondary_hover, bg.blend(alpha(secondary, 0.8))),
+        (&mut k.muted, muted),
+        (&mut k.muted_foreground, c("muted-foreground")),
+        // `accent` is the web UI's hover wash, `bg-accent/10` with the text left as it is: rows,
+        // cards and the kit's menu items all hover with it.
+        (&mut k.accent, wash),
+        (&mut k.accent_foreground, fg),
+        (&mut k.list_hover, wash),
+        (&mut k.list_active, wash),
+        (&mut k.danger, c("destructive")),
+        (&mut k.popover, c("popover")),
+        (&mut k.popover_foreground, c("popover-foreground")),
+        // shadcn's Tabs: a muted track, the open tab on the background, the others dimmed.
+        (&mut k.tab_bar_segmented, muted),
+        (&mut k.tab_foreground, c("muted-foreground")),
+        (&mut k.tab_active_foreground, fg),
+        // shadcn's Switch is `bg-input` until it is on; its Dialog overlay is `bg-black/80`.
+        (&mut k.switch, input),
+        (&mut k.overlay, Hsla { h: 0., s: 0., l: 0., a: 0.8 }),
+        (&mut k.sidebar, c("sidebar")),
+        (&mut k.sidebar_foreground, c("sidebar-foreground")),
+        (&mut k.sidebar_primary, c("sidebar-primary")),
+        (&mut k.sidebar_primary_foreground, c("sidebar-primary-foreground")),
+        (&mut k.sidebar_accent, c("sidebar-accent")),
+        (&mut k.sidebar_accent_foreground, c("sidebar-accent-foreground")),
+        (&mut k.sidebar_border, c("sidebar-border")),
+    ] {
+        *field = Some(hex(value));
+    }
     Theme::update(cx, |theme| {
-        theme.font_family = SharedString::from(sans.unwrap_or(".SystemUIFont"));
+        theme.apply_config(&Rc::new(cfg));
+        // The config takes whole pixels; the web UI's steps are fractional.
         theme.radius = radius_md();
         theme.radius_lg = radius_lg();
-        let t = &mut theme.colors;
-        t.background = c("background");
-        t.foreground = c("foreground");
-        t.popover = c("popover");
-        t.popover_foreground = c("popover-foreground");
-        t.primary = c("primary");
-        t.primary_foreground = c("primary-foreground");
-        t.secondary = c("secondary");
-        t.secondary_foreground = c("secondary-foreground");
-        t.muted = c("muted");
-        t.muted_foreground = c("muted-foreground");
-        t.accent = c("accent");
-        t.accent_foreground = c("accent-foreground");
-        t.danger = c("destructive");
-        t.border = c("border");
-        t.input = c("input");
-        t.ring = c("ring");
-        t.sidebar = c("sidebar");
-        t.sidebar_foreground = c("sidebar-foreground");
-        t.sidebar_primary = c("sidebar-primary");
-        t.sidebar_primary_foreground = c("sidebar-primary-foreground");
-        t.sidebar_accent = c("sidebar-accent");
-        t.sidebar_accent_foreground = c("sidebar-accent-foreground");
-        t.sidebar_border = c("sidebar-border");
-        t.caret = t.foreground;
-        t.selection = alpha(t.primary, 0.35);
-        // `accent` is the web UI's hover wash, `bg-accent/10` with the text left as it is: rows,
-        // cards and gpui-component's menu items all hover with it.
-        t.accent = alpha(t.accent, 0.1);
-        t.accent_foreground = t.foreground;
-        t.list_hover = t.accent;
-        t.list_active = t.accent;
     });
+}
+
+/// `#rrggbbaa`, the form the kit's theme file reads.
+fn hex(c: Hsla) -> SharedString {
+    let c = gpui::Rgba::from(c);
+    let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a)).into()
 }
 
 #[cfg(test)]
@@ -277,5 +308,8 @@ mod tests {
         assert_eq!(face("ui-sans-serif, system-ui"), None);
         let half = color("oklch(1 0 0 / 15%)", 0.).unwrap();
         assert!((half.a - 0.15).abs() < 1e-6);
+        // What `apply` hands the kit, the kit reads back.
+        let back = gpui_component::try_parse_color(&hex(half)).unwrap();
+        assert!((back.a - 0.15).abs() < 0.01 && back.l > 0.99);
     }
 }
