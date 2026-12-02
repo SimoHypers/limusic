@@ -167,6 +167,7 @@ impl DetailPage {
                     Err(e) => {
                         tracing::warn!("playlist: next page failed: {e}");
                         p.continuation = None;
+                        super::toast::error(cx, t("toasts.could_not_load_more"));
                     }
                 }
                 cx.notify();
@@ -348,14 +349,7 @@ impl DetailPage {
                             Some(Data::Artist(a)) => a.name.clone(),
                             _ => None,
                         };
-                        nav::open_player(cx);
-                        nav::run(cx, move |st| {
-                            Box::pin(async move {
-                                if let Err(e) = st.start_radio("artist", &id, name, None).await {
-                                    tracing::warn!("radio did not start: {e}");
-                                }
-                            })
-                        });
+                        nav::start_radio(cx, "artist", id, name);
                     },
                 ))
             } else {

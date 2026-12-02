@@ -51,8 +51,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
             &t("player.play_next"),
             "ArrowUpNarrowWideIcon",
             Rc::new(move |cx| {
-                let s = s.clone();
-                nav::run(cx, move |st| Box::pin(async move { st.play_next(vec![s], None).await }));
+                nav::enqueue(cx, vec![s.clone()], true, None, None);
             }),
         ))
         .item({
@@ -60,12 +59,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
             item(
                 &t("player.add_to_queue"),
                 "ArrowDownWideNarrowIcon",
-                Rc::new(move |cx| {
-                    let s = s.clone();
-                    nav::run(cx, move |st| {
-                        Box::pin(async move { st.add_to_queue(vec![s], None, None).await })
-                    });
-                }),
+                Rc::new(move |cx| nav::enqueue(cx, vec![s.clone()], false, None, None)),
             )
         });
     if !local {
@@ -74,15 +68,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From) -> PopupMenu {
             &t("player.start_radio"),
             "Radio02Icon",
             Rc::new(move |cx| {
-                let (id, name) = (s.video_id.clone(), s.title.clone());
-                nav::open_player(cx);
-                nav::run(cx, move |st| {
-                    Box::pin(async move {
-                        if let Err(e) = st.start_radio("song", &id, Some(name), None).await {
-                            tracing::warn!("radio did not start: {e}");
-                        }
-                    })
-                });
+                nav::start_radio(cx, "song", s.video_id.clone(), Some(s.title.clone()))
             }),
         ));
     }

@@ -8,6 +8,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global};
 use limusic_core::state::AppState;
 
 use super::Panels;
+use crate::i18n::{t, tf};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Page {
@@ -123,6 +124,61 @@ pub fn fetch<V: 'static, T: Send + 'static>(
 /// Run an engine call that answers through events, from anywhere.
 pub fn run(cx: &App, job: impl FnOnce(Arc<AppState>) -> super::BoxFuture + Send + 'static) {
     super::engine(&state(cx), job);
+}
+
+/// Run a fallible engine call from anywhere. `Ok(Some(msg))` shows a success toast, an error shows
+/// an error toast, `Ok(None)` shows nothing.
+pub fn try_run<F>(cx: &App, job: impl FnOnce(Arc<AppState>) -> F + Send + 'static)
+where
+    F: Future<Output = Result<Option<String>, String>> + Send + 'static,
+{
+    let st = state(cx);
+    let job = limusic_core::rt::spawn(async move { job(st).await });
+    cx.spawn(async move |cx| {
+        let answer = job.await;
+        let _ = cx.update(|cx| match answer {
+            Ok(Ok(Some(msg))) => super::toast::success(cx, msg),
+            Ok(Err(e)) => super::toast::error(cx, e),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+/// Start a radio and show the player (`startRadio`): a notice first, since it takes a moment.
+pub fn start_radio(cx: &mut App, kind: &'static str, id: String, name: Option<String>) {
+    super::toast::info(cx, t("toasts.starting_radio"));
+    open_player(cx);
+    try_run(cx, move |st| async move { st.start_radio(kind, &id, name, None).await.map(|_| None) });
+}
+
+/// "Play next" or "Add to queue" for songs already in hand, toasting what happened (`enqueue`).
+pub fn enqueue(
+    cx: &App,
+    songs: Vec<innertube::SongItem>,
+    next: bool,
+    from: Option<String>,
+    more: Option<String>,
+) {
+    try_run(cx, move |st| async move {
+        let n = songs.len();
+        if next {
+            st.play_next(songs, from).await;
+        } else {
+            st.add_to_queue(songs, from, more).await;
+        }
+        Ok(Some(queued_toast(n, next)))
+    });
+}
+
+pub fn queued_toast(n: usize, next: bool) -> String {
+    let count = n.to_string();
+    match (next, n) {
+        (true, 1) => t("toasts.playing_next_one"),
+        (true, _) => tf("toasts.playing_next", &[("count", &count)]),
+        (false, 1) => t("toasts.added_to_queue_one"),
+        (false, _) => tf("toasts.added_to_queue", &[("count", &count)]),
+    }
 }
 
 pub fn new_nav(cx: &mut App) -> Entity<Nav> {

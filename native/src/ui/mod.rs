@@ -19,6 +19,7 @@ mod now;
 mod queue;
 mod search;
 mod settings;
+mod toast;
 mod tracks;
 mod widgets;
 
@@ -125,6 +126,13 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                             cx.notify()
                         }
                     });
+                    // The web UI toasts both (`player.svelte.ts`): a track that failed, and one it
+                    // skipped because it could not play.
+                    match (name.as_str(), v["message"].as_str()) {
+                        ("playback-error", Some(m)) => toast::error(cx, m),
+                        ("playback-notice", Some(m)) => toast::info(cx, m.to_owned()),
+                        _ => {}
+                    }
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {

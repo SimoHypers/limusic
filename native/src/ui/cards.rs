@@ -69,67 +69,54 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, cx: &mut App) {
     }
     nav::open_player(cx);
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
-    nav::run(cx, move |st| {
-        Box::pin(async move {
-            let got = if kind == "album" {
-                limusic_core::pages::album(&st, id.clone())
-                    .await
-                    .map(|a| (a.items, a.playlist_id, a.continuation))
-            } else {
-                // On Repeat is built here: it has no radio to seed autoplay with.
-                let source = (id != ON_REPEAT_ID).then(|| id.clone());
-                limusic_core::pages::playlist(&st, id.clone(), None, None)
-                    .await
-                    .map(|p| (p.items, source, p.continuation))
-            };
-            match got {
-                Ok((items, source, more)) => {
-                    st.play_tracks(items, None, source, Some(title), shuffle, more, None).await
-                }
-                Err(e) => tracing::warn!("could not play {id}: {e}"),
-            }
-        })
+    nav::try_run(cx, move |st| async move {
+        let got = if kind == "album" {
+            limusic_core::pages::album(&st, id.clone())
+                .await
+                .map(|a| (a.items, a.playlist_id, a.continuation))
+        } else {
+            // On Repeat is built here: it has no radio to seed autoplay with.
+            let source = (id != ON_REPEAT_ID).then(|| id.clone());
+            limusic_core::pages::playlist(&st, id.clone(), None, None)
+                .await
+                .map(|p| (p.items, source, p.continuation))
+        };
+        let (items, source, more) = got.map_err(|e| {
+            tracing::warn!("could not play {id}: {e}");
+            t("toasts.could_not_play")
+        })?;
+        st.play_tracks(items, None, source, Some(title), shuffle, more, None).await;
+        Ok(None)
     });
 }
 
 /// Queue the whole thing without opening it (`enqueueItem`): next, or at the end.
 fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
     if item.kind == "song" {
-        let song = as_song(item);
-        return nav::run(cx, move |st| {
-            Box::pin(async move {
-                if next {
-                    st.play_next(vec![song], None).await
-                } else {
-                    st.add_to_queue(vec![song], None, None).await
-                }
-            })
-        });
+        return nav::enqueue(cx, vec![as_song(item)], next, None, None);
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
-    nav::run(cx, move |st| {
-        Box::pin(async move {
-            let got = if kind == "album" {
-                limusic_core::pages::album(&st, id.clone())
-                    .await
-                    .map(|a| (a.items, a.title, a.continuation))
-            } else {
-                limusic_core::pages::playlist(&st, id.clone(), None, None)
-                    .await
-                    .map(|p| (p.items, p.title, p.continuation))
-            };
-            match got {
-                Ok((items, name, more)) => {
-                    let from = Some(name.unwrap_or(title));
-                    if next {
-                        st.play_next(items, from).await
-                    } else {
-                        st.add_to_queue(items, from, more).await
-                    }
-                }
-                Err(e) => tracing::warn!("could not queue {id}: {e}"),
-            }
-        })
+    nav::try_run(cx, move |st| async move {
+        let got = if kind == "album" {
+            limusic_core::pages::album(&st, id.clone())
+                .await
+                .map(|a| (a.items, a.title, a.continuation))
+        } else {
+            limusic_core::pages::playlist(&st, id.clone(), None, None)
+                .await
+                .map(|p| (p.items, p.title, p.continuation))
+        };
+        let (items, name, more) = got.map_err(|e| {
+            tracing::warn!("could not queue {id}: {e}");
+            t("toasts.could_not_queue")
+        })?;
+        let (n, from) = (items.len(), Some(name.unwrap_or(title)));
+        if next {
+            st.play_next(items, from).await;
+        } else {
+            st.add_to_queue(items, from, more).await;
+        }
+        Ok(Some(nav::queued_toast(n, next)))
     });
 }
 
@@ -167,17 +154,7 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem) -> PopupMenu {
         menu = menu.item(entry(
             t("player.start_radio"),
             "Radio02Icon",
-            Rc::new(move |cx| {
-                let (id, name) = (id.clone(), name.clone());
-                nav::open_player(cx);
-                nav::run(cx, move |st| {
-                    Box::pin(async move {
-                        if let Err(e) = st.start_radio(kind, &id, Some(name), None).await {
-                            tracing::warn!("radio did not start: {e}");
-                        }
-                    })
-                });
-            }),
+            Rc::new(move |cx| nav::start_radio(cx, kind, id.clone(), Some(name.clone()))),
         ));
     }
     menu

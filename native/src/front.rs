@@ -72,16 +72,19 @@ macro_rules! icons {
 // HugeIcons, exported by `icons.mjs`. Add the name here and run the script. `LogoMark` is the app's
 // own logo (`LogoMark.svelte`), the cover placeholder.
 icons!(
+    AlertCircleIcon,
     ArrowDown01Icon,
     ArrowDownWideNarrowIcon,
     ArrowRight01Icon,
     ArrowUp01Icon,
     ArrowUpNarrowWideIcon,
     Cancel01Icon,
+    CheckmarkCircle02Icon,
     ComputerIcon,
     Delete02Icon,
     Home01Icon,
     InfinityIcon,
+    InformationCircleIcon,
     LibraryIcon,
     ListRestartIcon,
     LogoMark,
@@ -124,6 +127,9 @@ pub struct Assets;
 /// for, as the HugeIcons the rest of the app uses.
 const KIT: &[(&str, &str)] = &[
     ("icons/check.svg", "icons/Tick02Icon.svg"),
+    ("icons/circle-check.svg", "icons/CheckmarkCircle02Icon.svg"),
+    ("icons/circle-x.svg", "icons/AlertCircleIcon.svg"),
+    ("icons/info.svg", "icons/InformationCircleIcon.svg"),
     ("icons/chevron-right.svg", "icons/ArrowRight01Icon.svg"),
     ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
     ("icons/close.svg", "icons/Cancel01Icon.svg"),

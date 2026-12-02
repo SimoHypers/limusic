@@ -170,6 +170,7 @@ impl HomePage {
                     Err(e) => {
                         tracing::warn!("home: more shelves failed: {e}");
                         this.more_failed = true;
+                        super::toast::error(cx, t("toasts.could_not_load_more"));
                     }
                 }
                 cx.notify();

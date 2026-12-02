@@ -247,6 +247,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (&mut k.list_hover, wash),
         (&mut k.list_active, wash),
         (&mut k.danger, c("destructive")),
+        // The web UI's toast icons: success in primary, a notice in muted text.
+        (&mut k.success, primary),
+        (&mut k.info, c("muted-foreground")),
         (&mut k.popover, c("popover")),
         (&mut k.popover_foreground, c("popover-foreground")),
         // shadcn's Tabs: a muted track, the open tab on the background, the others dimmed.
@@ -271,6 +274,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // The config takes whole pixels; the web UI's steps are fractional.
         theme.radius = radius_md();
         theme.radius_lg = radius_lg();
+        // The web UI's toast: centred, `bottom-40` above the player bar.
+        theme.notification.placement = gpui::Anchor::BottomCenter;
+        theme.notification.margins.bottom = gpui::px(160.);
     });
 }
 
