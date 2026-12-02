@@ -280,3 +280,22 @@ own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the si
   crossfade at 3 to 4 ms; the dear frames were the position ticks, four a second, each redrawing
   the sidebar because its playback observer notified on every tick. It now notifies only when
   playback starts or stops, and a tick costs about 1 ms.
+
+### 2026-12-02: GPUI heart pop, play/pause flash and card loader
+
+- Wanted: the web's heart pop on a like, the play/pause flash over the now-playing cover (in from
+  70%, out to 130%), and the logo loader on a card's play button while its playlist starts.
+- Cost: nothing that misses a frame at 75 Hz on the headless output. Heart pop 1.3 ms a frame,
+  flash 2.2 to 2.5 ms, loader 1.0 to 3.5 ms (the higher figure with the CPU at idle clocks). The
+  first flash frame costs 32 to 40 ms, but toggling play from the bar's own button costs 22 to
+  25 ms too: that is the toggle, not the flash.
+- Settled for: scaled icons and the flash's plate are drawn with edges blurred to about a pixel
+  while they scale. GPUI rasterizes an SVG at twice its size and the GPU samples it at pixel
+  centres, so a scaled SVG's edges are about a third of a pixel wide and move in near steps: at
+  8x slow the plate's edge sat on a pixel for 10 frames, then crossed to the next in 3 or 4. With
+  soft edges it moves on every frame. The flash is its own small view drawn over the now-playing
+  view, and the loader is the card's copy in the hover layer, so neither redraws the view under it.
+- Wasted time: the first check summed the brightness of each frame, which changed on every frame
+  and read as smooth. Measuring where one edge sat, to a fraction of a pixel, showed the steps. A
+  copy kept past the pointer also hung where its card had been once the list scrolled it away and
+  the page stopped redrawing; it now stays hidden until its card is laid out again.
