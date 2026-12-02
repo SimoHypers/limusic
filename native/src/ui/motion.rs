@@ -30,8 +30,7 @@ pub const HOVER: Duration = Duration::from_millis(150);
 pub const ZOOM: Duration = Duration::from_millis(300);
 /// One cover giving way to the next.
 pub const CROSSFADE: Duration = Duration::from_millis(250);
-/// The now-playing cover settling in from 96% on a new song (`in:scale`, NowPlaying.svelte).
-#[allow(dead_code)]
+/// The now-playing cover settling in on a new song (`in:scale`, NowPlaying.svelte).
 pub const SETTLE: Duration = Duration::from_millis(360);
 /// The heart's pop on a like (`heart-pop`, layout.css).
 #[allow(dead_code)]
@@ -254,7 +253,20 @@ pub fn resolve(
 
 type Art = Arc<RenderImage>;
 
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
+/// The first of `srcs` (sharpest first) that has loaded, `Some(None)` when none has art (none
+/// given, or each failed), `None` while the ones left are still loading.
+fn best(srcs: &[Option<ImageSource>], window: &mut Window, cx: &mut App) -> Option<Option<Art>> {
+    let mut loading = false;
+    for src in srcs {
+        match resolve(src, window, cx) {
+            Some(Some(art)) => return Some(Some(art)),
+            Some(None) => {}
+            None => loading = true,
+        }
+    }
+    (!loading).then_some(None)
+}
+
 struct Faded {
     key: Option<u64>,
     now: Option<Art>,
@@ -265,18 +277,22 @@ struct Faded {
     waited: bool,
 }
 
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
-/// A cover that crossfades to the next one, starting once the next has loaded, so it never passes
-/// through the placeholder. `key` names the cover (a song id); `draw` paints one layer, `None` being
-/// the placeholder. Returns the layers stacked, and the fade's 0..1 (1 once settled).
+/// A cover that crossfades to the next one over `dur`, starting once the next has loaded, so it
+/// never passes through a blank or the placeholder. `key` names the cover (a song id); `srcs` are
+/// its sizes, sharpest first: a smaller one already loaded stands in until the sharp one lands.
+/// `draw` paints one layer (`None` is the placeholder) and gets how far that layer has arrived,
+/// eased 0..1 (1 for a settled cover), for anything that settles with the fade.
+#[allow(clippy::too_many_arguments)]
 pub fn crossfade(
     id: impl Into<ElementId>,
     key: impl Hash,
-    src: Option<ImageSource>,
+    srcs: &[Option<ImageSource>],
+    dur: Duration,
+    easing: &Easing,
     window: &mut Window,
     cx: &mut App,
-    draw: impl Fn(Option<Art>, &App) -> AnyElement,
-) -> (Div, f32) {
+    draw: impl Fn(Option<Art>, f32, &App) -> AnyElement,
+) -> Div {
     let key = hash(key);
     let st = window.use_keyed_state(id.into(), cx, |_, _| Faded {
         key: None,
@@ -285,8 +301,9 @@ pub fn crossfade(
         start: Instant::now(),
         waited: false,
     });
+    let got = best(srcs, window, cx);
     if st.read(cx).key != Some(key) {
-        match resolve(&src, window, cx) {
+        match got {
             // Still loading: keep what shows; GPUI redraws this view when it lands.
             None => st.update(cx, |s, _| s.waited = true),
             Some(art) => st.update(cx, |s, _| {
@@ -298,10 +315,19 @@ pub fn crossfade(
                 s.waited = false;
             }),
         }
+    } else if let Some(art) = got {
+        // The same cover, sharper (its big size landed) or gone (it failed): swap it in place.
+        let same = match (&st.read(cx).now, &art) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same {
+            st.update(cx, |s, _| s.now = art);
+        }
     }
     let s = st.read(cx);
-    let p = s.start.elapsed().as_secs_f32() / CROSSFADE.as_secs_f32();
-    let t = if s.before.is_none() || p >= 1. { 1. } else { hover_curve().sample(p) };
+    let p = s.start.elapsed().as_secs_f32() / dur.as_secs_f32().max(1e-3);
+    let t = if s.before.is_none() || p >= 1. { 1. } else { easing.sample(p) };
     let (now, before) = (s.now.clone(), s.before.clone());
     if t >= 1. && before.is_some() {
         st.update(cx, |s, _| s.before = None);
@@ -311,18 +337,22 @@ pub fn crossfade(
         Some(old) if t < 1. => {
             window.request_animation_frame();
             stack = stack
-                .child(draw(old, cx))
-                .child(div().absolute().inset_0().opacity(t).child(draw(now, cx)));
+                .child(draw(old, 1., cx))
+                .child(div().absolute().inset_0().opacity(t).child(draw(now, t, cx)));
         }
-        _ => stack = stack.child(draw(now, cx)),
+        _ => stack = stack.child(draw(now, 1., cx)),
     }
-    (stack, t)
+    stack
 }
 
-#[allow(dead_code)] // wired in by the screen passes (bar, now playing, lyrics)
 /// A decoded cover as an image element (what [`crossfade`] layers are drawn with).
 pub fn art(image: Art) -> gpui::Img {
     img(ImageSource::Render(image)).object_fit(gpui::ObjectFit::Cover)
+}
+
+/// Start loading a cover nothing shows yet (the next song's), so it is there when it is wanted.
+pub fn prefetch(src: &Option<ImageSource>, window: &mut Window, cx: &mut App) {
+    let _ = resolve(src, window, cx);
 }
 
 /// Eased mouse-wheel scrolling, for the whole window: a notch of a wheel (`ScrollDelta::Lines`)

@@ -580,6 +580,7 @@ pub struct Sidebar {
     nav: Entity<Nav>,
     panels: Entity<Panels>,
     shell: gpui::WeakEntity<Shell>,
+    playing: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -591,10 +592,18 @@ impl Sidebar {
             cx.observe(&nav, |_, _, cx| cx.notify()),
             cx.observe(&panels, |_, _, cx| cx.notify()),
             cx.observe(&models.library, |_, _, cx| cx.notify()),
-            // Only whether something plays: the nav reads as lit unless the player covers it.
-            cx.observe(&models.playback, |_, _, cx| cx.notify()),
+            // Only whether something plays: the nav reads as lit unless the player covers it. Not on
+            // every position tick, which redrew the whole sidebar four times a second.
+            cx.observe(&models.playback, |this, pb, cx| {
+                let playing = pb.read(cx).now.is_some();
+                if playing != this.playing {
+                    this.playing = playing;
+                    cx.notify();
+                }
+            }),
         ];
-        Sidebar { models, nav, panels, shell, _subs: subs }
+        let playing = models.playback.read(cx).now.is_some();
+        Sidebar { models, nav, panels, shell, playing, _subs: subs }
     }
 
     /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
@@ -789,8 +798,7 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (sidebar, border) = (theme.sidebar, theme.sidebar_border);
-        let playing = self.models.playback.read(cx).now.is_some();
-        let player = self.panels.read(cx).player && playing;
+        let player = self.panels.read(cx).player && self.playing;
         let page = self.nav.read(cx).page.clone();
         let on = |p: Page| !player && page == p;
         let nav_items = div()

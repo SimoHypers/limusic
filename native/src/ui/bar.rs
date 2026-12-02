@@ -12,7 +12,7 @@ use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
 use super::widgets::*;
-use super::{engine, BoxFuture, Models, Panels};
+use super::{engine, motion, BoxFuture, Models, Panels};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
@@ -127,7 +127,32 @@ impl PlayerBar {
 }
 
 impl Render for PlayerBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The next song's cover, fetched while this one plays, so the change shows it at once.
+        let next = self.queue.read(cx).items.get(self.queue.read(cx).current + 1).cloned();
+        if let Some(next) = next {
+            motion::prefetch(&cover_src(&next, 120), window, cx);
+        }
+        let art = self.playback.read(cx).now.clone().map(|s| {
+            // The old cover stays until the new one has loaded, then fades over it.
+            let easing = motion::hover_curve();
+            motion::crossfade(
+                "bar-cover",
+                &s.video_id,
+                &[cover_src(&s, 120)],
+                motion::CROSSFADE,
+                &easing,
+                window,
+                cx,
+                |art, _, cx| match art {
+                    Some(a) => {
+                        motion::art(a).size(px(48.)).rounded(theme::radius_lg()).into_any_element()
+                    }
+                    None => placeholder(px(48.), theme::radius_lg(), cx).into_any_element(),
+                },
+            )
+            .flex_none()
+        });
         let theme = cx.theme();
         let (fg, muted, primary, border, danger) =
             (theme.foreground, theme.muted_foreground, theme.primary, theme.border, theme.danger);
@@ -161,8 +186,8 @@ impl Render for PlayerBar {
             .flex()
             .items_center()
             .gap_3()
-            .child(match &now {
-                Some(s) => cover(s, 48., theme::radius_lg(), 120, cx),
+            .child(match art {
+                Some(art) => art.into_any_element(),
                 None => placeholder(px(48.), theme::radius_lg(), cx).into_any_element(),
             })
             .child(

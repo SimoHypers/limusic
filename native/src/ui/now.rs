@@ -8,15 +8,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, px, relative, AnyView, Context, Entity, FontWeight, SharedUri,
-    StyleRefinement, Window,
+    div, prelude::*, px, relative, AnyView, Context, Entity, FontWeight, StyleRefinement, Window,
 };
 use gpui_component::tab::TabBar;
 use gpui_component::ActiveTheme as _;
 use limusic_core::state::AppState;
 
 use super::widgets::*;
-use super::{engine, CoverLyric, LyricsView, Models, Panels, QueueList, Tab, BAR_H};
+use super::{engine, motion, CoverLyric, LyricsView, Models, Panels, QueueList, Tab, BAR_H};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
@@ -122,6 +121,10 @@ impl Render for NowPlaying {
             .filter(|r| Some(&r.video_id) == now.as_ref().map(|n| &n.video_id))
             .and_then(|r| r.year.clone());
         let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        // The next song's big cover, fetched while the view is open.
+        if let Some(next) = q.items.get(q.current + 1).cloned() {
+            motion::prefetch(&cover_src(&next, 720), window, cx);
+        }
 
         let stage_el = stage.then(|| {
             let panels = self.panels.clone();
@@ -140,32 +143,33 @@ impl Render for NowPlaying {
                 },
             )
             .size(px(36.));
-            let picture = match now
-                .as_ref()
-                .and_then(|s| s.thumbnail.clone())
-                .filter(|u| u.starts_with("http"))
-            {
-                // Google's CDN does not serve every size for every image: the 120 the bar has
-                // already loaded stands in when the big one fails.
-                Some(url) => {
-                    let small = SharedUri::from(thumb(&url, 120));
-                    let radius = theme::radius_2xl();
-                    img(SharedUri::from(thumb(&url, 720)))
-                        .size_full()
-                        .rounded(radius)
-                        .object_fit(gpui::ObjectFit::Cover)
-                        .with_fallback(move || {
-                            img(small.clone())
-                                .size_full()
-                                .rounded(radius)
-                                .object_fit(gpui::ObjectFit::Cover)
-                                .into_any_element()
-                        })
-                        .into_any_element()
-                }
-                None => {
-                    placeholder(px(side), theme::radius_2xl(), cx).size_full().into_any_element()
-                }
+            // A new song's cover fades in over the last one once it has loaded, settling from
+            // 104% to its size inside its frame as it does (the web's `in:scale` from 96%, turned
+            // inside out: GPUI draws a picture's edges on whole pixels, so a picture smaller than
+            // its frame would step; zoomed inside it, it moves by a fraction of a pixel). The 120
+            // the bar already has stands in until the 720 lands, or if Google has no 720.
+            let radius = theme::radius_2xl();
+            let still = motion::still(cx);
+            let picture = match &now {
+                Some(s) => motion::crossfade(
+                    "np-cover",
+                    &s.video_id,
+                    &[cover_src(s, 720), cover_src(s, 120)],
+                    motion::SETTLE,
+                    &motion::enter(cx),
+                    window,
+                    cx,
+                    move |art, arrived, cx| match art {
+                        Some(a) => {
+                            let zoom = if still { 1. } else { 1. + 0.04 * (1. - arrived) };
+                            zoomed_cover(a, side, radius, zoom)
+                        }
+                        None => placeholder(px(side), radius, cx).into_any_element(),
+                    },
+                )
+                .size_full()
+                .into_any_element(),
+                None => placeholder(px(side), radius, cx).size_full().into_any_element(),
             };
             let title_size = (side * 0.06).clamp(20., 32.);
             let dot = || div().flex_none().text_color(muted.opacity(0.6)).child("•");
