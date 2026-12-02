@@ -226,8 +226,8 @@ pub struct PlaylistPage {
     /// saved it. YouTube says so with a "You have permission to add songs and videos" banner
     /// (`alertWithActionsRenderer`, icon `PEOPLE`) heading the track list, which a non-member's
     /// page lacks although its facepile still opens the Collaborate panel (#546); failing that, the
-    /// up/down votes members get on each track. False on playlists the user owns, where `owned`
-    /// already says it.
+    /// up/down votes members get on each track. Can be true on one the user owns as well (its rows
+    /// carry the votes too); `owned` is what says it is theirs.
     pub contributor: bool,
     /// Absent on lists YouTube will not reorder at all: albums and its own radio mixes.
     pub sort_menu: Option<SortMenu>,
@@ -493,8 +493,9 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
     // Present only for playlists the signed-in user owns — the sole reliable ownership signal.
     let owned = !find_all(root, "musicEditablePlaylistDetailHeaderRenderer").is_empty();
     // The facepile is on every playlist header (the owner's avatar); only a collaborative one taps
-    // through to the Collaborate panel, and it also carries an avatar per contributor. Note a
-    // collaborative playlist you own has no editable header at all, so `owned` reads false on it.
+    // through to the Collaborate panel, and it also carries an avatar per contributor. A
+    // collaborative playlist you own keeps its editable header (checked 2026-12-02), so `owned`
+    // holds on it; one you were invited to has none.
     let collaborative = find_all(root, "facepile")
         .iter()
         .any(|f| find_all(f, "tag").iter().any(|t| t.as_str() == Some("PAplaylist_collaborate")));
