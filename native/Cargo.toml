@@ -30,6 +30,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"
 # The hour for Home's greeting. Already in the tree under the engine.
 chrono = "0.4"
+# Shrinking covers from disk (`widgets::cover`). GPUI's own image crate, so nothing new is built.
+image = { version = "0.25", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.

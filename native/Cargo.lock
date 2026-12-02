@@ -4695,6 +4695,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-http-client",
  "gpui-pre-platform",
+ "image",
  "innertube",
  "limusic-core",
  "serde_json",

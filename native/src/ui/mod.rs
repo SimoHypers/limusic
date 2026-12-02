@@ -300,7 +300,8 @@ impl Shell {
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
         let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
-        let library = cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), cx));
+        let library =
+            cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));

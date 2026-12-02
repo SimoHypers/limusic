@@ -88,6 +88,11 @@ pub fn detail(round: bool, thumbs: bool, rows: usize) -> Div {
         .child(div().px_4().children((0..rows).map(|_| row(thumbs))))
 }
 
+/// The band over Library ▸ Songs and Uploads (`h-36 rounded-2xl` in `LibrarySongs.svelte`).
+pub fn band() -> Div {
+    div().pb_4().child(Skeleton::new().h(px(144.)).rounded(theme::radius_2xl()))
+}
+
 /// A song row: the cover unless `thumb` is off, title over artists, the length.
 pub fn row(thumb: bool) -> Div {
     div()

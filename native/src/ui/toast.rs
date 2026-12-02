@@ -32,6 +32,23 @@ fn show(cx: &mut App, note: Notification) {
 /// whatever the caller put before the transport's words. Anything else passes through untouched,
 /// so a real error can still be copied into an issue.
 fn friendly(raw: &str, offline: &str) -> String {
+    let Some(at) = net_at(raw) else { return raw.to_owned() };
+    // The transport's own `http: ` / `json: ` prefix goes with it.
+    let head = raw[..at].trim_end();
+    let head = head.strip_suffix("http:").or_else(|| head.strip_suffix("json:")).unwrap_or(head);
+    match head.trim() {
+        "" => offline.to_owned(),
+        head => format!("{head} {offline}"),
+    }
+}
+
+/// A dead connection, rather than a refusal (`isUnreachable` in `neterr.ts`).
+pub fn is_unreachable(raw: &str) -> bool {
+    net_at(raw).is_some()
+}
+
+/// Where the transport's words for a dead connection start in `raw`.
+fn net_at(raw: &str) -> Option<usize> {
     const NET: &[&str] = &[
         "error sending request",
         "request or response body error",
@@ -47,16 +64,7 @@ fn friendly(raw: &str, offline: &str) -> String {
         "could not reach youtube",
     ];
     let lower = raw.to_ascii_lowercase(); // same byte offsets as `raw`
-    let Some(at) = NET.iter().filter_map(|n| lower.find(n)).min() else {
-        return raw.to_owned();
-    };
-    // The transport's own `http: ` / `json: ` prefix goes with it.
-    let head = raw[..at].trim_end();
-    let head = head.strip_suffix("http:").or_else(|| head.strip_suffix("json:")).unwrap_or(head);
-    match head.trim() {
-        "" => offline.to_owned(),
-        head => format!("{head} {offline}"),
-    }
+    NET.iter().filter_map(|n| lower.find(n)).min()
 }
 
 #[cfg(test)]

@@ -1,8 +1,12 @@
 //! Small pieces every view draws with: icons, covers, the icon button, the range slider, times.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use gpui::{
-    div, img, prelude::*, px, relative, svg, AnyElement, App, ClickEvent, Div, Entity, Hsla,
-    MouseButton, Pixels, SharedString, SharedUri, Window,
+    div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, ClickEvent, Div, Entity,
+    FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, Pixels, RenderImage, SharedString,
+    SharedUri, Window,
 };
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -11,6 +15,7 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::SongItem;
 
 use super::tracks::Hi;
+use crate::i18n::t;
 
 pub(super) fn icon(name: &str) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none()
@@ -67,20 +72,121 @@ fn logo_square(side: Pixels, radius: Pixels, bg: Hsla, fg: Hsla) -> Div {
         .child(icon("LogoMark").size(side * 0.75).text_color(fg.opacity(0.2)))
 }
 
+/// Where a song's cover comes from, asked for at `want` px: Google's CDN, or for a local file, a path
+/// on this disk.
+pub(super) fn cover_src(song: &SongItem, want: u32) -> Option<ImageSource> {
+    match song.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(SharedUri::from(thumb(url, want)).into()),
+        Some(path) if Path::new(path).is_absolute() => {
+            let key = (Arc::<Path>::from(Path::new(path)), want);
+            Some(
+                (move |window: &mut Window, cx: &mut App| window.use_asset::<DiskCover>(&key, cx))
+                    .into(),
+            )
+        }
+        _ => None,
+    }
+}
+
 /// The cover of a song at `side`, asked for at `want` px, or the placeholder.
 pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &App) -> AnyElement {
     let (bg, fg) = (cx.theme().muted, cx.theme().muted_foreground);
-    match song.thumbnail.as_deref().filter(|u| u.starts_with("http")) {
-        // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.
-        Some(url) => img(SharedUri::from(thumb(url, want)))
-            .size(px(side))
-            .flex_none()
-            .rounded(radius)
-            .object_fit(gpui::ObjectFit::Cover)
-            .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
-            .into_any_element(),
-        None => placeholder(px(side), radius, cx).into_any_element(),
+    let Some(src) = cover_src(song, want) else {
+        return placeholder(px(side), radius, cx).into_any_element();
+    };
+    // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.
+    img(src)
+        .size(px(side))
+        .flex_none()
+        .rounded(radius)
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
+        .into_any_element()
+}
+
+/// A cover file decoded at the size it is asked for. The scan keeps a local file's art as the
+/// full-size picture (megabytes once decoded), and GPUI's image cache never lets go of what it loads.
+enum DiskCover {}
+
+impl Asset for DiskCover {
+    type Source = (Arc<Path>, u32);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (path, px): Self::Source,
+        _cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        async move { Ok(Arc::new(RenderImage::new(vec![image::Frame::new(shrink(&path, px)?)]))) }
     }
+}
+
+/// The picture at `path`, cropped to a `px` square when it is bigger, in the BGRA GPUI draws (its
+/// own decoder swaps the same way).
+fn shrink(path: &Path, px: u32) -> Result<image::RgbaImage, ImageCacheError> {
+    let decoded = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(anyhow::Error::from)?;
+    let shrunk = if decoded.width() <= px && decoded.height() <= px {
+        decoded
+    } else {
+        decoded.resize_to_fill(px, px, image::imageops::FilterType::Triangle)
+    };
+    let mut bgra = shrunk.into_rgba8();
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Ok(bgra)
+}
+
+/// `ErrorState.svelte`: what went wrong in plain words, and a Try again that calls `retry`.
+// shortcut: no retry by itself when the connection comes back (`whenBackOnline`), only the button.
+pub(super) fn error_state(
+    id: impl Into<gpui::ElementId>,
+    msg: &str,
+    cx: &App,
+    retry: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let theme = cx.theme();
+    let offline = super::toast::is_unreachable(msg);
+    let (title, body) = if offline {
+        (t("errors.offline_title"), t("errors.offline_body"))
+    } else {
+        (t("errors.generic_title"), msg.to_owned())
+    };
+    div()
+        .py_6()
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(
+            div().mt_0p5().flex_none().rounded_full().bg(theme.muted).p_2().child(
+                icon(if offline { "NoInternetIcon" } else { "Alert02Icon" })
+                    .size_5()
+                    .text_color(theme.muted_foreground),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(
+                    div().max_w(px(448.)).text_sm().text_color(theme.muted_foreground).child(body),
+                )
+                .child(
+                    Button::new(id)
+                        .outline()
+                        .small()
+                        .mt_3()
+                        .icon(Icon::new(Hi("Refresh01Icon")))
+                        .label(t("common.try_again"))
+                        .on_click(move |_, window, cx| retry(window, cx)),
+                ),
+        )
 }
 
 /// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
@@ -193,7 +299,19 @@ pub(super) fn range(
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, thumb};
+    use super::{clock, shrink, thumb};
+
+    #[test]
+    fn a_big_disk_cover_comes_back_as_a_small_bgra_square() {
+        let path = std::env::temp_dir().join(format!("limusic-shrink-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(1600, 800, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let big = shrink(&path, 400).unwrap();
+        image::RgbaImage::from_pixel(100, 60, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let small = shrink(&path, 400).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!((big.dimensions(), small.dimensions()), ((400, 400), (100, 60)));
+        assert_eq!(big.get_pixel(200, 200).0, [0, 0, 255, 255]);
+    }
 
     #[test]
     fn thumb_resizes_google_art_only() {

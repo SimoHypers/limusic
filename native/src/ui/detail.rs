@@ -484,10 +484,11 @@ impl DetailPage {
     }
 }
 
-type Source = (Vec<SongItem>, Option<String>, String, Option<String>);
+/// Songs, the playlist behind them, the name "Playing from" shows, the rest of the list to walk.
+pub(super) type Source = (Vec<SongItem>, Option<String>, String, Option<String>);
 
 /// Play a page's songs from `start` (none: the top, or a random one when shuffled).
-fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: &mut App) {
+pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: &mut App) {
     let (items, source, name, more) = src;
     if items.is_empty() {
         return;
