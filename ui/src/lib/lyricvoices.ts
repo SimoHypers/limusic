@@ -2,6 +2,7 @@
 // lyrics only), `bg` on a word (Limusic's, and Apple's through Boidu, LyricsPlus and Unison), and
 // the singers' names Limusic gives (`turns`). Pure, so `lyricvoices.check.ts` can run it.
 import type { LyricLine, LyricWord, Singers } from './api';
+import { UNSPACED } from './lyricsedit.ts';
 
 /** A stretch of a line's words that are all lead vocals, or all background ones. */
 export interface VoiceRun {
@@ -19,10 +20,6 @@ export interface Voice {
 	 *  the next line, and the line stays lit until then. */
 	until: number;
 }
-
-// The same rule as the editor's `UNSPACED`: scripts written without spaces between words (kana,
-// Han, Thai, Lao, Myanmar, Khmer), whose word pieces may break anywhere, so they are never glued.
-const UNSPACED = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/;
 
 /** `v2` -> 2. Anything that isn't a singer's id (the group's `v1000` included) is null. */
 function singer(agent: string | undefined): number | null {
