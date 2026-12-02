@@ -2,19 +2,18 @@
 //! song rows (`Shelf.svelte`), a grid of cards (`.card-grid`), and what a click on one does
 //! (`browse.ts`: open it, play it, queue it).
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight,
-    Pixels, SharedString, Stateful, Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton,
+    SharedString, Stateful, Window,
 };
-use gpui_component::button::ButtonVariants as _;
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
 
+use super::hover::{self, Draw, Look};
 use super::motion;
 use super::nav::{self, Page};
 use super::tracks::{self, Hi, RowOpts};
@@ -168,47 +167,17 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
 /// The page draws it at rest and never redraws it for the pointer: the hover (MediaCard.svelte,
 /// with what #341 took out of it there) is drawn over it by the hover layer (`hover.rs`): the
 /// wash fades in over 150 ms, the cover leans in to 104% with its shadow over 300 ms, the play
-/// button and the ⋯ fade in, the play button rising 4px into place. The buttons themselves stay
-/// here, see-through, so clicks and the ⋯ menu belong to the page.
+/// button and the ⋯ fade in, the play button rising 4px into place. Where the buttons are drawn,
+/// the page's card keeps two bare, unseen hit areas: no kit button and no hover style, since
+/// either makes GPUI redraw the whole page when the pointer crosses it (D24).
 pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let id: ElementId = id.into();
-    let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>> = Rc::default();
-    let seen = frame.clone();
-    let (key, moved_key, lit) = (id.clone(), id.clone(), item.clone());
+    let (copy, key) = (item.clone(), id.clone());
+    let draw: Draw = Rc::new(move |look, cx| face(&copy, &key, look, false, cx).into_any_element());
     let menu = item.clone();
-    face(item, &id, Look::REST, true, cx)
-        .child(
-            canvas(
-                move |bounds, window, cx| {
-                    let clip = window.content_mask().bounds;
-                    seen.set(Some((bounds, clip)));
-                    super::hover::moved(cx, &moved_key, bounds, clip);
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
-        .on_hover(move |on, _, cx| {
-            if let Some((bounds, clip)) = frame.get() {
-                super::hover::card(cx, key.clone(), &lit, bounds, clip, *on);
-            }
-        })
+    hover::report(face(item, &id, Look::REST, true, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
-}
-
-/// Where a card is between rest (0) and lit (1): its wash and ⋯, its cover's lean, its play
-/// button's rise.
-#[derive(Clone, Copy)]
-pub struct Look {
-    pub t: f32,
-    pub lean: f32,
-    pub rise: f32,
-}
-
-impl Look {
-    const REST: Look = Look { t: 0., lean: 0., rise: 0. };
 }
 
 /// A card drawn at `look`. `live` is the page's card: it takes the clicks and holds the real
@@ -244,22 +213,19 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
     let play = (!round).then(|| {
         if live {
             let it = item.clone();
-            icon_button(
-                SharedString::from(format!("{id}-play")),
-                "PlayIcon",
-                16.,
-                t("player.play"),
-                on_primary,
-                cx,
-                move |_, _, cx| play_item(&it, false, cx),
-            )
-            .primary()
-            .size_9()
-            .absolute()
-            .bottom_2()
-            .right_2()
-            .opacity(0.)
-            .into_any_element()
+            div()
+                .id(SharedString::from(format!("{id}-play")))
+                .absolute()
+                .bottom_2()
+                .right_2()
+                .size_9()
+                .rounded_full()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    play_item(&it, false, cx)
+                })
+                .into_any_element()
         } else {
             motion::reveal(
                 div()
@@ -280,20 +246,12 @@ pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App)
         }
     });
     let more = if live {
-        let it = item.clone();
-        div()
+        hover::menu_spot(SharedString::from(format!("{id}-more")))
             .absolute()
             .top_3()
             .right_3()
-            .opacity(0.)
-            .child(
-                gpui_component::button::Button::new(SharedString::from(format!("{id}-more")))
-                    .custom(ghost(fg, cx))
-                    .rounded(gpui_component::button::ButtonRounded::Size(px(16.)))
-                    .icon(Icon::new(Hi("MoreHorizontalIcon")))
-                    .tooltip(t("a11y.track_options"))
-                    .dropdown_menu(move |menu, _, cx| item_menu(menu, &it, cx)),
-            )
+            .size_8()
+            .rounded_full()
             .into_any_element()
     } else {
         motion::reveal(

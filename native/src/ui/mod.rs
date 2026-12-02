@@ -123,6 +123,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         })
         .expect("could not open the window");
 
+    crate::probe::watch(cx);
     // No tray yet, so closing the window quits, and quitting saves where the song was.
     cx.on_window_closed(|cx, _| cx.quit()).detach();
     let st = state.clone();

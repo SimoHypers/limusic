@@ -88,7 +88,18 @@ pub fn end() -> impl IntoElement {
                     let now = Instant::now();
                     p.draws.push(ms(now - b));
                     if let (Some(l), Some(pp)) = (p.laid.take(), p.prepainted.take()) {
-                        p.phases.push([ms(l - b), ms(pp - l), ms(now - pp)]);
+                        let phase = [ms(l - b), ms(pp - l), ms(now - pp)];
+                        // One slow frame is the hitch someone sees: name it on the spot.
+                        if ms(now - b) > 30. {
+                            tracing::info!(
+                                "probe: slow frame {:.0} ms (layout {:.0} / prepaint {:.0} / paint {:.0})",
+                                ms(now - b),
+                                phase[0],
+                                phase[1],
+                                phase[2]
+                            );
+                        }
+                        p.phases.push(phase);
                     }
                 }
             })
@@ -96,6 +107,23 @@ pub fn end() -> impl IntoElement {
     )
     .absolute()
     .size_0()
+}
+
+/// Logs whenever the main thread was busy for more than 50 ms outside a frame too (an event handler,
+/// a decode, a lock): a 10 ms timer that wakes late by that much was blocked.
+pub fn watch(cx: &mut gpui::App) {
+    if !*ON {
+        return;
+    }
+    cx.spawn(async move |cx| loop {
+        let t = Instant::now();
+        cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+        let late = ms(t.elapsed()) - 10.;
+        if late > 50. {
+            tracing::info!("probe: main thread blocked {late:.0} ms");
+        }
+    })
+    .detach();
 }
 
 fn report(p: &mut Probe) {

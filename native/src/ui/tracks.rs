@@ -11,6 +11,8 @@ use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, Po
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
 use innertube::{Rating, SongItem};
 
+use super::hover::{self, Draw, Look};
+use super::motion;
 use super::nav::{self, Page};
 use super::widgets::*;
 use crate::i18n::t;
@@ -163,6 +165,10 @@ pub struct RowOpts {
 
 /// A song row: number, cover, title over artists and length, the ⋯ menu. A click plays it through
 /// `on_play`; a right-click opens the same menu as the ⋯.
+///
+/// The page draws it at rest; under the pointer the hover layer draws its lit copy over it (D24):
+/// the wash fades in over 150 ms with the ⋯, and the number gives way to a play button. Rows were
+/// the surface #311 took every transition off in the web UI.
 pub fn track_row(
     id: impl Into<ElementId>,
     song: &SongItem,
@@ -171,10 +177,32 @@ pub fn track_row(
     cx: &App,
     on_play: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let (muted, primary, hover) = (theme.muted_foreground, theme.primary, theme.accent);
     let id: ElementId = id.into();
-    let group = SharedString::from(format!("row-{id}"));
+    let (copy, key) = (song.clone(), id.clone());
+    let draw: Draw =
+        Rc::new(move |look, cx| row_face(&key, &copy, opts, look, false, cx).into_any_element());
+    let menu_song = song.clone();
+    let row = row_face(&id, song, opts, Look::REST, true, cx).on_click(move |_, _, cx| on_play(cx));
+    hover::report(row, id, draw)
+        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from, cx))
+        .into_any_element()
+}
+
+/// A row drawn at `look`: `live` is the page's (bare ⋯ spot, takes clicks), otherwise the layer's
+/// opaque, inert copy.
+fn row_face(
+    id: &ElementId,
+    song: &SongItem,
+    opts: RowOpts,
+    look: Look,
+    live: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let (muted, primary, wash, bg, fg) =
+        (theme.muted_foreground, theme.primary, theme.accent, theme.background, theme.foreground);
+    let t = look.t;
+    let centred = || div().absolute().inset_0().flex().items_center().justify_center();
     let number = opts.index.map(|ix| {
         let lit = opts.active;
         div()
@@ -186,39 +214,19 @@ pub fn track_row(
             .text_xs()
             .text_color(if lit { primary } else { muted })
             // Kept in the flow, invisible on the playing row: it sizes the column.
-            .child(
-                div()
-                    .when(lit, |d| d.invisible())
-                    .group_hover(group.clone(), |s| s.invisible())
-                    .child((ix + 1).to_string()),
-            )
+            .child(div().when(lit, |d| d.invisible()).opacity(1. - t).child((ix + 1).to_string()))
             .when(lit, |d| {
                 d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .group_hover(group.clone(), |s| s.invisible())
+                    centred()
+                        .opacity(1. - t)
                         .child(icon("VolumeHighIcon").size(px(14.)).text_color(primary)),
                 )
             })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .child(icon("PlayIcon").size(px(14.)).text_color(if lit {
-                        primary
-                    } else {
-                        muted
-                    })),
-            )
+            .when(t > 0., |d| {
+                d.child(centred().opacity(t).child(
+                    icon("PlayIcon").size(px(14.)).text_color(if lit { primary } else { muted }),
+                ))
+            })
     });
     let duration = song.duration.clone().unwrap_or_default();
     let second = match (song.artists.trim(), duration.as_str()) {
@@ -226,10 +234,27 @@ pub fn track_row(
         (a, "") => a.to_owned(),
         (a, d) => format!("{a} · {d}"),
     };
-    let menu_song = song.clone();
+    let more = if live {
+        hover::menu_spot(SharedString::from(format!("{id}-more")))
+            .flex_none()
+            .size_8()
+            .rounded_full()
+            .into_any_element()
+    } else {
+        motion::reveal(
+            div()
+                .flex_none()
+                .size_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg)),
+            t,
+        )
+        .into_any_element()
+    };
     div()
         .id(id.clone())
-        .group(group.clone())
         // A uniform_list lays a row out as its own root: without this it is as wide as its text,
         // so a long title runs past the list and takes the ⋯ with it.
         .w_full()
@@ -239,9 +264,8 @@ pub fn track_row(
         .items_center()
         .gap_3()
         .rounded(theme::radius_lg())
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| on_play(cx))
+        .when(live, |d| d.cursor_pointer())
+        .when(!live, |d| d.bg(bg.blend(wash.opacity(t))))
         .children(number)
         .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
         .child(
@@ -260,14 +284,5 @@ pub fn track_row(
                 )
                 .child(div().text_xs().text_color(muted).truncate().child(second)),
         )
-        .child(
-            div().flex_none().invisible().group_hover(group, |s| s.visible()).child(menu_button(
-                SharedString::from(format!("{id}-more")),
-                song,
-                from,
-                cx,
-            )),
-        )
-        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from, cx))
-        .into_any_element()
+        .child(more)
 }
