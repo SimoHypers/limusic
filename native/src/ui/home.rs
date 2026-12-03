@@ -177,6 +177,11 @@ impl HomePage {
         HEAD + self.sections.len() + 1
     }
 
+    /// The shelves again, under the same chip (F5).
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(self.selected.clone(), cx);
+    }
+
     fn load(&mut self, params: Option<String>, cx: &mut Context<Self>) {
         self.selected = params.clone();
         self.status = Status::Loading;

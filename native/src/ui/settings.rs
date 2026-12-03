@@ -121,12 +121,16 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
         page(
             t("settings.tabs.general"),
             "Settings02Icon",
-            SettingGroup::new().title(t("settings.sections.language")).item(item(
-                t("settings.general.language"),
-                Some(t("settings.general.language_hint")),
-                language,
-            )),
-        ),
+            // Bare, not a card: the web's chip sits above the sections.
+            SettingGroup::new()
+                .variant(gpui_component::group_box::GroupBoxVariant::Normal)
+                .item(super::keys::settings_item()),
+        )
+        .group(SettingGroup::new().title(t("settings.sections.language")).item(item(
+            t("settings.general.language"),
+            Some(t("settings.general.language_hint")),
+            language,
+        ))),
         page(
             t("settings.tabs.themes"),
             "PaintBoardIcon",

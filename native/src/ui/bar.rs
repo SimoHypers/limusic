@@ -64,6 +64,22 @@ pub(super) fn wheel_volume(
     }
 }
 
+/// Mute, or back to the level before it (the bar's speaker and Ctrl+M).
+pub(super) fn toggle_mute(st: &Arc<AppState>) {
+    let st = st.clone();
+    rt::spawn_blocking(move || {
+        st.change_volume(|v| {
+            if v > 0 {
+                0
+            } else {
+                limusic_core::state::LAST_NONZERO_VOLUME
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .max(1)
+            }
+        })
+    });
+}
+
 /// Whole notches in `acc` once `delta` is added, taken out of it. Rounded, not cut: the smooth
 /// wheel hands a notch over as small steps whose sum can land a hair under it, and cutting left
 /// almost a notch behind, so every turn back the other way was eaten by it. Rounded, a notch counts
@@ -497,20 +513,7 @@ impl Render for PlayerBar {
                 t(if volume == 0 { "player.unmute" } else { "player.mute" }),
                 muted,
                 cx,
-                move |_, _, _| {
-                    let st = st.clone();
-                    rt::spawn_blocking(move || {
-                        st.change_volume(|v| {
-                            if v > 0 {
-                                0
-                            } else {
-                                limusic_core::state::LAST_NONZERO_VOLUME
-                                    .load(std::sync::atomic::Ordering::Relaxed)
-                                    .max(1)
-                            }
-                        })
-                    });
-                },
+                move |_, _, _| toggle_mute(&st),
             ))
             .child(div().w(px(96.)).flex().child(range(
                 "volume",

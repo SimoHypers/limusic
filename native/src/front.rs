@@ -112,6 +112,7 @@ icons!(
     InfinityIcon,
     InformationCircleIcon,
     IterationCcwIcon,
+    KeyboardIcon,
     LibraryIcon,
     ListRestartIcon,
     Loading03Icon,
