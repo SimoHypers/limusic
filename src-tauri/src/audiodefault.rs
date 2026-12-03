@@ -125,7 +125,6 @@ mod macos {
             ) != 0
                 || uid.is_null()
             {
-                eprintln!("DBG stage2 uid_null={}", uid.is_null());
                 return None;
             }
 
