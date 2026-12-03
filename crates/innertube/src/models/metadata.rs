@@ -128,6 +128,11 @@ pub struct SongItem {
     /// files, On Repeat), where there is nothing to send.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<LibraryToggle>,
+    /// The history row's "Remove from history" action ([`history_token`]): the `feedbackToken`
+    /// that takes this play out of the account's `FEmusic_history`. Only History rows carry it;
+    /// `None` everywhere else, including rows this app builds itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_token: Option<String>,
 }
 
 /// One stretch of a song that plays in both versions: `start_ms` into this one, `twin_start_ms`
@@ -674,6 +679,7 @@ pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
         is_episode: is_episode_row(node),
         explicit: is_explicit(node),
         library: library_toggle(node),
+        history_token: history_token(node),
     })
 }
 
@@ -1020,6 +1026,21 @@ fn library_toggle(node: &Value) -> Option<LibraryToggle> {
     })
 }
 
+/// The row's "Remove from history" action, from the History page's own menu. It is a plain
+/// `menuServiceItemRenderer` — unlike the library action it has only one direction — whose icon
+/// is `REMOVE_FROM_HISTORY` and whose `feedbackEndpoint` carries the token. Scoped to the row's
+/// menu, since `find_all` would otherwise pick up feedback tokens for other items on the page.
+fn history_token(node: &Value) -> Option<String> {
+    let menu = node.get("menu").unwrap_or(node);
+    find_all(menu, "menuServiceItemRenderer").into_iter().find_map(|item| {
+        let icon = find_first_str(item.get("icon")?, "iconType")?;
+        if icon != "REMOVE_FROM_HISTORY" {
+            return None;
+        }
+        find_first_str(item.get("serviceEndpoint")?.get("feedbackEndpoint")?, "feedbackToken")
+    })
+}
+
 fn like_status(node: &Value) -> Option<Rating> {
     find_first_str(node, "likeStatus").map(|s| match s.as_str() {
         "LIKE" => Rating::Like,
@@ -1071,6 +1092,7 @@ fn parse_panel_video(node: &Value) -> Option<SongItem> {
         // flag up for free if YouTube ever adds one.
         explicit: is_explicit(node),
         library: library_toggle(node),
+        history_token: None,
     })
 }
 
@@ -2220,6 +2242,38 @@ mod tests {
         let share = json!({ "menuRenderer": { "items": [{ "menuNavigationItemRenderer": {} }] } });
         assert_eq!(parse_list_item(&row(remove)).unwrap().set_video_id.as_deref(), Some("SVID"));
         assert_eq!(parse_list_item(&row(share)).unwrap().set_video_id, None);
+    }
+
+    /// A History row's menu carries the token that removes that play from the account's history.
+    /// Only the `REMOVE_FROM_HISTORY` item counts: a library toggle's feedback token is a different
+    /// write and must not be mistaken for it.
+    #[test]
+    fn history_remove_token_only_comes_from_the_history_action() {
+        let row = |menu: serde_json::Value| {
+            json!({
+                "playlistItemData": { "videoId": "vid1" },
+                "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                    "text": { "runs": [{ "text": "Alpha" }] } } }],
+                "menu": menu
+            })
+        };
+        let action = |icon: &str, token: &str| {
+            json!({ "menuRenderer": { "items": [{ "menuServiceItemRenderer": {
+                "icon": { "iconType": icon },
+                "serviceEndpoint": { "feedbackEndpoint": { "feedbackToken": token } }
+            } }] } })
+        };
+        assert_eq!(
+            parse_list_item(&row(action("REMOVE_FROM_HISTORY", "HISTORY")))
+                .unwrap()
+                .history_token
+                .as_deref(),
+            Some("HISTORY")
+        );
+        assert_eq!(
+            parse_list_item(&row(action("LIBRARY_REMOVE", "LIBRARY"))).unwrap().history_token,
+            None
+        );
     }
 
     /// A collaborative playlist stamps each row with whoever added it.

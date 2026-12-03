@@ -26,7 +26,8 @@
 		Search01Icon,
 		ArrowRight01Icon,
 		Download04Icon,
-		Upload04Icon
+		Upload04Icon,
+		HistoryIcon
 	} from '@hugeicons/core-free-icons';
 	import { goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
@@ -41,7 +42,8 @@
 	import { copyText } from '$lib/clipboard';
 	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import * as api from '$lib/api';
-	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
+	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, clearListeningHistory, deleteKaraokeModel, forgetSongHistory, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
+	import { thumb } from '$lib/thumb';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
@@ -81,6 +83,7 @@
 		{ id: 'general', label: t('settings.tabs.general'), hint: t('settings.tabs.general_hint'), icon: Settings02Icon },
 		{ id: 'themes', label: t('settings.tabs.themes'), hint: t('settings.tabs.themes_hint'), icon: PaintBoardIcon },
 		{ id: 'playback', label: t('settings.tabs.playback'), hint: t('settings.tabs.playback_hint'), icon: PlayCircleIcon },
+		{ id: 'history', label: t('settings.tabs.history'), hint: t('settings.tabs.history_hint'), icon: HistoryIcon },
 		// Only once the service has said it takes contributions (`limusic.available`).
 		...(limusic.available
 			? [{ id: 'contributing' as const, label: t('settings.tabs.contributing'), hint: t('settings.tabs.contributing_hint'), icon: PencilEdit02Icon }]
@@ -142,6 +145,9 @@
 		if (!ui.settingsOpen) return;
 		untrack(() => {
 			query = '';
+			// A two-click confirmation does not survive closing the dialog.
+			clearHistoryConfirm = false;
+			if (clearHistoryTimeout) clearTimeout(clearHistoryTimeout);
 			// Opened on a section from elsewhere (the lyrics source picker): its tab, scrolled to it
 			// once the tab has rendered. The Last.fm menu and "Edit scrobble" open a whole tab.
 			if (ui.settingsFocus === 'scrobbling' || ui.settingsFocus === 'devices') {
@@ -238,6 +244,11 @@
 	let karaokeCacheBytes = $state(0);
 	let clearCacheConfirm = $state(false);
 	let clearCacheTimeout: ReturnType<typeof setTimeout> | null = null;
+	let clearHistoryConfirm = $state(false);
+	let clearHistoryTimeout: ReturnType<typeof setTimeout> | null = null;
+	let clearingHistory = $state(false);
+	let historySongs = $state<api.HistorySong[]>([]);
+	let historySongsLoading = $state(false);
 
 	function formatCacheSize(bytes: number): string {
 		if (bytes < 1024) return '0 KB';
@@ -304,6 +315,10 @@
 		if (ui.settingsOpen && tab === 'data') untrack(loadStorage);
 	});
 
+	$effect(() => {
+		if (ui.settingsOpen && tab === 'history') untrack(loadHistorySongs);
+	});
+
 	// Models are removed one by one in Playback > Karaoke, so the storage row links there.
 	function showKaraokeSettings() {
 		tab = 'playback';
@@ -353,6 +368,7 @@
 
 	onDestroy(() => {
 		if (clearCacheTimeout) clearTimeout(clearCacheTimeout);
+		if (clearHistoryTimeout) clearTimeout(clearHistoryTimeout);
 	});
 
 	async function setKaraokeCacheLimit(valStr: string) {
@@ -773,6 +789,55 @@
 			loadStorage();
 		}
 	}
+
+	async function loadHistorySongs() {
+		historySongsLoading = true;
+		try {
+			historySongs = await api.historySongs();
+		} catch (e) {
+			console.warn(e);
+		} finally {
+			historySongsLoading = false;
+		}
+	}
+
+	async function forgetHistorySong(entry: api.HistorySong) {
+		const previous = historySongs;
+		historySongs = previous.filter((h) => h.song.video_id !== entry.song.video_id);
+		try {
+			await forgetSongHistory(entry.song.video_id);
+			toast.success(t('toasts.removed_from_history'));
+		} catch (e) {
+			historySongs = previous;
+			toast.error(String(e));
+		}
+	}
+
+	// Same two-click confirmation as the karaoke cache: this deletes something the user cannot get
+	// back, so the first click only arms it.
+	async function doClearListeningHistory() {
+		if (!clearHistoryConfirm) {
+			clearHistoryConfirm = true;
+			if (clearHistoryTimeout) clearTimeout(clearHistoryTimeout);
+			clearHistoryTimeout = setTimeout(() => {
+				clearHistoryConfirm = false;
+			}, 3000);
+			return;
+		}
+		if (clearHistoryTimeout) clearTimeout(clearHistoryTimeout);
+		clearHistoryConfirm = false;
+		clearingHistory = true;
+		try {
+			await clearListeningHistory();
+			historySongs = [];
+			toast.success(t('toasts.listening_history_cleared'));
+		} catch (e) {
+			toast.error(String(e));
+		} finally {
+			clearingHistory = false;
+			loadStorage();
+		}
+	}
 </script>
 
 <!-- One row shape for the whole modal: label and description on the left, the control on the right,
@@ -1010,16 +1075,6 @@
 							</div>
 						</section>
 						<section class={GROUP}>
-							<h3 class={LABEL}>{t('settings.sections.activity')}</h3>
-							<div data-settings-card class={CARD}>
-								{@render row({
-									title: t('player.history'),
-									desc: t('settings.playback.play_history_hint'),
-									control: historySwitch
-								})}
-							</div>
-						</section>
-						<section class={GROUP}>
 							<h3 class={LABEL}>{t('settings.sections.system')}</h3>
 							<div data-settings-card class={CARD}>
 								{@render row({
@@ -1248,6 +1303,72 @@
 							<h3 class={LABEL}>{t('settings.sections.advanced')}</h3>
 							<div data-settings-card class={CARD}>
 								{@render row({ title: t('settings.general.stream_clients'), below: clientList })}
+							</div>
+						</section>
+					{:else if tab === 'history'}
+						<section class={GROUP}>
+							<h3 class={LABEL}>{t('settings.sections.youtube')}</h3>
+							<div data-settings-card class={CARD}>
+								{@render row({
+									title: t('settings.general.play_history'),
+									desc: t('settings.playback.play_history_hint'),
+									control: historySwitch
+								})}
+							</div>
+						</section>
+						<section class={GROUP}>
+							<h3 class={LABEL}>{t('settings.sections.listening_history')}</h3>
+							<div data-settings-card class={CARD}>
+								{@render row({
+									title: t('settings.history.title'),
+									desc: t('settings.history.clear_hint'),
+									control: clearHistoryButton
+								})}
+								<div>
+									<div class="px-4 pt-3 pb-1">
+										<p class="text-xs font-medium">{t('settings.history.on_device')}</p>
+									</div>
+									{#if historySongsLoading}
+										<p class="px-4 pb-3 text-xs text-muted-foreground">{t('common.loading')}</p>
+									{:else if historySongs.length}
+										<div class="max-h-72 overflow-y-auto pb-2">
+											{#each historySongs as h (h.song.video_id)}
+												<div class="flex items-center gap-3 px-4 py-1.5">
+													{#if h.song.thumbnail}
+														<img
+															src={thumb(h.song.thumbnail, 64)}
+															alt=""
+															class="size-8 shrink-0 rounded object-cover"
+															loading="lazy"
+														/>
+													{:else}
+														<span class="flex size-8 shrink-0 items-center justify-center rounded bg-muted">
+															<HugeiconsIcon icon={MusicNote01Icon} size={14} />
+														</span>
+													{/if}
+													<div class="min-w-0 flex-1">
+														<p class="truncate text-sm">{h.song.title}</p>
+														<p class="truncate text-xs text-muted-foreground">{h.song.artists}</p>
+													</div>
+													<span class="shrink-0 text-xs tabular-nums text-muted-foreground">
+														{t('settings.history.plays', { count: h.plays })}
+													</span>
+													<Button
+														variant="ghost"
+														size="icon"
+														class="size-7 shrink-0"
+														aria-label={t('settings.history.remove', { title: h.song.title })}
+														onclick={() => forgetHistorySong(h)}
+													>
+														<HugeiconsIcon icon={RemoveIcon} size={14} />
+													</Button>
+												</div>
+											{/each}
+										</div>
+									{:else}
+										<p class="px-4 pb-3 text-xs text-muted-foreground">{t('settings.history.empty')}</p>
+									{/if}
+								</div>
 							</div>
 						</section>
 					{:else if tab === 'contributing'}
@@ -1735,6 +1856,21 @@
 {#snippet clearButton()}
 	<Button variant="outline" size="xs" class="h-5 px-2" onclick={doClearCaches} disabled={clearing}>
 		{clearing ? t('common.loading') : t('settings.data.clear_cache_button')}
+	</Button>
+{/snippet}
+
+{#snippet clearHistoryButton()}
+	<Button
+		variant={clearHistoryConfirm ? 'destructive' : 'outline'}
+		size="sm"
+		onclick={doClearListeningHistory}
+		disabled={clearingHistory}
+	>
+		{clearingHistory
+			? t('common.loading')
+			: clearHistoryConfirm
+				? t('settings.history.clear_confirm')
+				: t('settings.history.clear_button')}
 	</Button>
 {/snippet}
 

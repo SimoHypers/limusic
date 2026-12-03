@@ -903,6 +903,32 @@ export function clearSearches() {
 }
 
 /**
+ * Clear the listening history Limusic keeps on this machine: the counted plays (On Repeat, Stats,
+ * Familiar Artists), the playlists/albums/artists behind Jump Back In, and the cached pages built
+ * from them. YouTube's own watch history stays on the account, so its recommendations can keep the
+ * signal it already has.
+ */
+export async function clearListeningHistory() {
+	await api.clearListeningHistory();
+	personal.recent = {};
+	savePersonal();
+	clearCached();
+}
+
+/** Forget one song's counted plays. Its page-level Jump Back In entries are not touched. */
+export async function forgetSongHistory(videoId: string) {
+	await api.forgetSongHistory(videoId);
+	clearCached();
+}
+
+/** Remove one row from the account's history; the local plays behind it go too. */
+export async function removeHistoryEntry(song: SongItem) {
+	if (!song.history_token) return;
+	await api.removeHistoryItem(song.history_token, song.video_id);
+	clearCached();
+}
+
+/**
  * Save a playlist/album/artist to the library from this machine, or take it back out. Returns the
  * new state. Not account-scoped and never cleared on sign-in: what a signed-out user saved is still
  * theirs afterwards, sitting next to whatever YouTube says their library holds.

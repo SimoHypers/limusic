@@ -359,6 +359,29 @@ jobs:
         shell: pwsh
         run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe
 
+      # The portable release is the same exe with its two runtime files and the marker that tells
+      # the app to keep every write beside itself. Its contents sit at the zip root, so Windows'
+      # Extract All puts the exe and portable.txt straight into one new folder.
+      - name: Build the portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:GITHUB_WORKSPACE "target\release\bundle\portable"
+          $stage = Join-Path $root "Limusic"
+          Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item "$env:GITHUB_WORKSPACE\target\release\limusic-app.exe" $stage
+          Copy-Item "$env:GITHUB_WORKSPACE\src-tauri\libmpv-2.dll" $stage
+          $crt = "$env:GITHUB_WORKSPACE\src-tauri\vcruntime"
+          if (-not (Test-Path $crt)) { throw "vcruntime folder missing, karaoke would not start" }
+          Copy-Item $crt (Join-Path $stage "vcruntime") -Recurse
+          New-Item -ItemType File -Path (Join-Path $stage "portable.txt") | Out-Null
+
+          $zip = Join-Path $root "limusic_$($env:VERSION)_x64-portable.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, Length
+
       - name: Dry run — built and signed, attaching nothing
         if: ${{ inputs.dry_run }}
         shell: bash
@@ -377,6 +400,7 @@ jobs:
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*.sig
+            target/release/bundle/portable/*-portable.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -467,6 +491,7 @@ jobs:
           EXE="target/release/bundle/nsis/limusic_${VERSION}_x64-setup.exe"
           SIG="$EXE.sig"
           MSI="$(ls target/release/bundle/msi/limusic_${VERSION}_*.msi 2>/dev/null | head -1 || true)"
+          PORTABLE="target/release/bundle/portable/limusic_${VERSION}_x64-portable.zip"
 
           if [ ! -f "$EXE" ]; then
             echo "::error::expected installer not found: $EXE"; find target/release/bundle -maxdepth 2; exit 1
@@ -475,7 +500,11 @@ jobs:
             echo "::error::no .sig next to the installer — signing key missing, or createUpdaterArtifacts got turned off"; exit 1
           fi
 
-          retry 5 upload "$EXE" "$SIG" ${MSI:+"$MSI"}
+          if [ ! -f "$PORTABLE" ]; then
+            echo "::error::expected portable zip not found: $PORTABLE"; find target/release/bundle -maxdepth 2; exit 1
+          fi
+
+          retry 5 upload "$EXE" "$SIG" "$PORTABLE" ${MSI:+"$MSI"}
 
           # latest.json is the one thing both release workflows write, and they now run in parallel.
           # There is no compare-and-swap on release assets, so: merge, upload, read back, and retry

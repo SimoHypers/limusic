@@ -23,6 +23,7 @@
 		UserBlock01Icon,
 		Vynil02Icon,
 		DashboardSquare02Icon,
+		HistoryIcon,
 		Share08Icon,
 		PreferenceVerticalIcon,
 		PencilEdit02Icon
@@ -66,6 +67,7 @@
 		triggerClass = '',
 		onAdd,
 		onRemove,
+		onRemoveHistory,
 		removeLabel = t('player.remove_from_playlist'),
 		playlistId,
 		queueIndex,
@@ -80,6 +82,8 @@
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
 		removeLabel?: string;
+		/** Adds "Remove from listening history" where the row can be forgotten. */
+		onRemoveHistory?: () => void;
 		/**
 		 * The playlist this row is *playing from* (the queue's `sourceId`), which gets the row its
 		 * own "Remove from this playlist" on top of whatever `onRemove` the host already spends on
@@ -433,6 +437,14 @@
 				onclick={(e) => run(e, onRemove)}
 			>
 				<HugeiconsIcon icon={PlayListRemoveIcon} class="h-4 w-4" /> {removeLabel}
+			</button>
+		{/if}
+		{#if onRemoveHistory}
+			<button
+				class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-destructive hover:bg-destructive/10"
+				onclick={(e) => run(e, onRemoveHistory)}
+			>
+				<HugeiconsIcon icon={HistoryIcon} class="h-4 w-4" /> {t('player.remove_from_history')}
 			</button>
 		{/if}
 		{#if removable}

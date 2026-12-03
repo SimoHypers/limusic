@@ -35,6 +35,8 @@ export interface SongItem {
 	thumbnail?: string;
 	/** Item id within a playlist — present only on playlist tracks; needed to remove them. */
 	set_video_id?: string;
+	/** The History row's "Remove from history" token. Only `get_history` rows carry it. */
+	history_token?: string;
 	/** Collaborative playlists only: who added this track, and one avatar per person (several on a
 	 * Taste Match row more than one member shares). */
 	added_by?: string;
@@ -982,8 +984,22 @@ export const previewStop = () => invoke<void>('preview_stop');
 export const previewVolume = (volume: number) => invoke<void>('preview_volume', { volume });
 /** The `limit` most played artists of all time, on the stats page's counts. Home's Familiar Artists. */
 export const topArtists = (limit: number) => invoke<TopArtist[]>('top_artists', { limit });
+
+/** Settings > History's per-song manager, most recently played first. */
+export interface HistorySong {
+	song: SongItem;
+	plays: number;
+}
+export const historySongs = (limit = 300) =>
+	invoke<HistorySong[]>('history_songs', { limit });
 /** Forget every counted play. On Repeat empties with it. */
 export const clearListeningHistory = () => invoke<void>('clear_listening_history');
+/** Forget one song's counted plays on this machine. */
+export const forgetSongHistory = (videoId: string) =>
+	invoke<void>('forget_song_history', { videoId });
+/** Remove one History row from the account's history; its local plays go with it. */
+export const removeHistoryItem = (feedbackToken: string, videoId: string) =>
+	invoke<void>('remove_history_item', { feedbackToken, videoId });
 /**
  * `start`: the clicked track index, or `null` for "just play it" (random opener under shuffle).
  * `sourceId`: the page's playlist/album playlist id — makes autoplay continue with that

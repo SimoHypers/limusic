@@ -11,6 +11,9 @@ use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager};
 const THEME_PATH: &str = "limusic/matugen.css";
 
 fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(config) = crate::portable::config_dir() {
+        return Ok(config.join(THEME_PATH));
+    }
     app.path().resolve(THEME_PATH, BaseDirectory::Config).map_err(|e| e.to_string())
 }
 

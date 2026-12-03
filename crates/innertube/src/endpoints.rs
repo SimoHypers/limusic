@@ -1085,13 +1085,13 @@ impl InnerTube {
         self.browse(client, Some(browse_id), None).await
     }
 
-    /// Add a track to the library, or take it out: `youtubei/v1/feedback` with a token minted on
-    /// the row itself ([`crate::models::LibraryToggle`]). Not the same thing as a like, which is
-    /// what `rate` does: Library ▸ Songs and Liked Music are separate lists on the account.
-    ///
-    /// YouTube answers 200 with a per-token result rather than an HTTP error, so a token that has
-    /// gone stale (the row was fetched long enough ago) surfaces here, not as a silent no-op.
-    pub async fn feedback(&self, client: &YouTubeClient, token: &str) -> Result<(), Error> {
+    /// One `feedback` write with a token minted on the row itself. Shared by the library toggle
+    /// and by removing a history row: both are the same endpoint, only the token's meaning differs.
+    async fn feedback_once(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+    ) -> Result<serde_json::Value, Error> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct FeedbackBody {
@@ -1102,7 +1102,17 @@ impl InnerTube {
             context: self.context_for(client),
             feedback_tokens: vec![token.to_owned()],
         };
-        let value = self.post("feedback", client, &body, true).await?;
+        self.post("feedback", client, &body, true).await
+    }
+
+    /// Add a track to the library, or take it out: `youtubei/v1/feedback` with a token minted on
+    /// the row itself ([`crate::models::LibraryToggle`]). Not the same thing as a like, which is
+    /// what `rate` does: Library ▸ Songs and Liked Music are separate lists on the account.
+    ///
+    /// YouTube answers 200 with a per-token result rather than an HTTP error, so a token that has
+    /// gone stale (the row was fetched long enough ago) surfaces here, not as a silent no-op.
+    pub async fn feedback(&self, client: &YouTubeClient, token: &str) -> Result<(), Error> {
+        let value = self.feedback_once(client, token).await?;
         let processed = value
             .pointer("/feedbackResponses/0/isProcessed")
             .and_then(serde_json::Value::as_bool)
@@ -1112,6 +1122,27 @@ impl InnerTube {
         } else {
             Err(Error::Other(
                 "YouTube turned down the library change — reopen the list and try again.".into(),
+            ))
+        }
+    }
+
+    /// Take one row out of the account's YouTube Music history (`FEmusic_history`). The token comes
+    /// from that row's own "Remove from history" menu item
+    /// ([`crate::models::SongItem::history_token`]). Not every feedback response spells out
+    /// `isProcessed`, so a missing result is read as success rather than failing an HTTP 200.
+    pub async fn remove_history_item(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+    ) -> Result<(), Error> {
+        let value = self.feedback_once(client, token).await?;
+        let processed =
+            value.pointer("/feedbackResponses/0/isProcessed").and_then(serde_json::Value::as_bool);
+        if processed.unwrap_or(true) {
+            Ok(())
+        } else {
+            Err(Error::Other(
+                "YouTube turned down the history removal — reopen History and try again.".into(),
             ))
         }
     }

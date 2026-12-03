@@ -75,7 +75,9 @@ pub fn report(app: &AppHandle, db: &Db) -> String {
     );
     out.push_str(&redact(&header(app, db)));
 
-    let dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let dir = crate::portable::data_dir()
+        .or_else(|| app.path().app_data_dir().ok())
+        .unwrap_or_else(std::env::temp_dir);
     let budget = MAX_CHARS.saturating_sub(out.chars().count() + 64);
     let log = redact(&log_text(&dir, budget, crate::uptime()));
     out.push_str("\n--- log ---\n");

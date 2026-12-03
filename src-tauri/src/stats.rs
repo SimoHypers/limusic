@@ -61,6 +61,14 @@ pub struct TopSong {
     pub secs: i64,
 }
 
+/// One row of Settings > History's per-song manager.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySong {
+    pub song: SongItem,
+    pub plays: i64,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirstSong {

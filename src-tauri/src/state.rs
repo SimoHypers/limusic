@@ -6780,6 +6780,8 @@ fn track_to_song(t: &Track) -> SongItem {
         explicit: false,
         // Same: no menu came with a mirrored row, so there is no library token to offer.
         library: None,
+        // Nor a history row's removal token.
+        history_token: None,
     }
 }
 

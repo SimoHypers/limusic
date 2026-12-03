@@ -41,7 +41,15 @@
 	import type { ListeningStats, TopArtist } from '$lib/api';
 	import { artistPage, hrefFor } from '$lib/browse';
 	import { thumb } from '$lib/thumb';
-	import { openAddToPlaylist, openPlayer, playback, toast, ui } from '$lib/player.svelte';
+	import {
+	clearListeningHistory,
+	forgetSongHistory,
+	openAddToPlaylist,
+	openPlayer,
+	playback,
+	toast,
+	ui
+} from '$lib/player.svelte';
 	import { recapYear, yearWindow } from '$lib/recap';
 	import {
 		RANGES,
@@ -176,7 +184,7 @@
 	async function clearHistory() {
 		clearing = true;
 		try {
-			await api.clearListeningHistory();
+			await clearListeningHistory();
 			confirming = false;
 			toast.success(t('stats.cleared'));
 			await load(range);
@@ -184,6 +192,18 @@
 			toast.error(String(e));
 		} finally {
 			clearing = false;
+		}
+	}
+
+	// Forget one song's counted plays. Reloading is what puts every derived number (plays, time,
+	// the chart, the top artists) back in step; a local query is cheap.
+	async function forget(song: { video_id: string }) {
+		try {
+			await forgetSongHistory(song.video_id);
+			toast.success(t('toasts.removed_from_history'));
+			await load(shown);
+		} catch (e) {
+			toast.error(String(e));
 		}
 	}
 </script>
@@ -498,6 +518,7 @@
 								active={song.video_id === nowId}
 								onplay={() => play(i)}
 								onAdd={() => openAddToPlaylist(song)}
+								onRemoveHistory={() => forget(song)}
 							/>
 						{/each}
 					</section>

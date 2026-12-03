@@ -1082,6 +1082,15 @@ impl Db {
         }
     }
 
+    /// Forget one song: every counted play and its cached metadata. Stats, On Repeat and Familiar
+    /// Artists read those same rows, so the song leaves all of them together. YouTube's own
+    /// history is separate; `remove_history_item` handles one of its rows.
+    pub fn forget_listen(&self, video_id: &str) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute("DELETE FROM listens WHERE video_id = ?1", [video_id]);
+        let _ = conn.execute("DELETE FROM listen_songs WHERE video_id = ?1", [video_id]);
+    }
+
     /// The most-played songs since `since`, as `(song_json, play_count)` ranked by plays and then
     /// by recency. Local files are left out: this is On Repeat, a YouTube Music playlist, and a row
     /// pointing at a path on this disk doesn't belong in it.
@@ -1103,6 +1112,22 @@ impl Db {
             }
         }
         out
+    }
+
+    /// Every song with a counted play, most recently played first, as `(song_json, plays)`. The
+    /// Settings history manager shows these rows; the cap keeps a long history from putting
+    /// thousands of covers on one screen.
+    pub fn history_songs(&self, limit: usize) -> Vec<(String, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT s.song_json, COUNT(*) AS plays
+             FROM listens l JOIN listen_songs s ON s.video_id = l.video_id
+             GROUP BY l.video_id
+             ORDER BY MAX(l.played_at) DESC
+             LIMIT ?1",
+            [limit as i64],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
     }
 
     /// Play count per videoId since `since`. [`Db::top_plays`] answers "what are my 20 most played
@@ -2387,6 +2412,31 @@ mod tests {
         songs.sort_by_key(|s| s.3);
         assert_eq!((songs[0].1, songs[0].2), (2, 185 + 90), "capped at 3:05, short play kept");
         assert_eq!(songs[1].2, 900, "no length, left alone");
+        drop(d);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Forgetting one song leaves every other song's plays and metadata alone.
+    #[test]
+    fn forgetting_one_song_leaves_the_others() {
+        let path = std::env::temp_dir().join("limusic-forget-listen-test.sqlite");
+        std::fs::remove_file(&path).ok();
+        let d = Db::open(&path).unwrap();
+        d.record_listen("a", r#"{"video_id":"a","title":"A"}"#, 100, 30);
+        d.record_listen("a", r#"{"video_id":"a","title":"A"}"#, 200, 40);
+        d.record_listen("b", r#"{"video_id":"b","title":"B"}"#, 300, 50);
+
+        d.forget_listen("a");
+
+        assert_eq!(d.play_counts(0), vec![("b".to_string(), 1)]);
+        let top = d.top_plays(0, 10);
+        assert_eq!(top.len(), 1);
+        assert!(top[0].0.contains(r#""video_id":"b""#));
+        assert!(d.listening(0, 1_000).songs.iter().all(|s| s.0 != "a"));
+        let history = d.history_songs(10);
+        assert_eq!(history.len(), 1);
+        assert!(history[0].0.contains(r#""video_id":"b""#));
+        assert_eq!(history[0].1, 1);
         drop(d);
         std::fs::remove_file(&path).ok();
     }

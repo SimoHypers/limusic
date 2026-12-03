@@ -329,6 +329,36 @@ cargo tauri build
 
 Windows and macOS instructions live in [docs/BUILD-PLATFORMS.md](docs/BUILD-PLATFORMS.md).
 
+### Portable mode
+
+Portable mode keeps Limusic's own files in one folder next to the executable. Turn it on with any
+of these:
+
+- create an empty file named `portable.txt` next to the executable (or, on Linux, next to the
+  AppImage);
+- launch with `--portable`;
+- set `LIMUSIC_PORTABLE=1`.
+
+Everything lands under `<executable folder>/LimusicData`: the SQLite database, settings, logs,
+audio and karaoke caches, album-cover cache, cipher/PoToken cache, the WebView profile (cookies,
+localStorage, IndexedDB), and temporary files. The folder has to be writable, so run a portable
+copy from somewhere you own rather than `Program Files`. Set `LIMUSIC_PORTABLE_DIR` to choose
+another root; a relative value is resolved against the executable's folder.
+
+Windows releases also include `limusic_<version>_x64-portable.zip`. Extract it and run the exe
+inside; the marker is already in place.
+
+Portable mode uses the normal single-instance guard, so close any other Limusic before launching
+it. To run two copies at once, set `LIMUSIC_MULTI=1` and give the second copy its own root with
+`LIMUSIC_PORTABLE_DIR`.
+
+It does not create a login-autostart entry, so the app never registers itself to start with the
+system. On Windows it turns off in-app update installation too: the NSIS installer would create a
+normal per-user copy. Use the download page and replace the portable folder instead. Files you explicitly
+export or download still go wherever you choose in the save dialog, and the existing data in the
+normal per-user folder is not moved automatically: copy it from `%APPDATA%\com.limusic.desktop`
+(Windows) or the equivalent into `LimusicData/data` before starting if you want to keep it.
+
 ---
 
 ## How It Works, Briefly

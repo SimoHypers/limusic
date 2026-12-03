@@ -487,6 +487,12 @@ pub async fn set_setting(
     // failure leaves the setting as it was. A dev build would register itself, and at login its
     // window needs a vite server that isn't running.
     if key == "autostart" {
+        if crate::portable::active().is_some() {
+            return Err(
+                "autostart: portable mode keeps everything in its own folder, so it cannot write a login entry"
+                    .into(),
+            );
+        }
         if tauri::is_dev() {
             return Err(
                 "autostart: a dev build can't register itself, use an installed build".into()
@@ -824,14 +830,25 @@ fn tally_data_dir(dir: &std::path::Path) -> StorageUsage {
 pub async fn storage_usage(app: tauri::AppHandle) -> Result<StorageUsage, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = app.path();
-        let data = p.app_data_dir().map_err(|e| e.to_string())?;
+        let data = crate::portable::data_dir()
+            .or_else(|| p.app_data_dir().ok())
+            .ok_or_else(|| "no app data directory".to_string())?;
         let mut u = tally_data_dir(&data);
         // The webview's folders outside the data dir: WebView2's under local data on Windows,
         // WKWebView's cache and website data on macOS. Same dir as `data` elsewhere, skipped.
-        #[allow(unused_mut)]
-        let mut extra = vec![p.app_local_data_dir(), p.app_cache_dir()];
-        #[cfg(target_os = "macos")]
-        extra.push(p.home_dir().map(|h| h.join("Library/WebKit").join(&app.config().identifier)));
+        let extra = if crate::portable::active().is_some() {
+            // Portable mode has one data dir and its own cache/webview dirs; `dirs` would still
+            // hand back the real per-user folders here.
+            vec![crate::portable::cache_dir(), crate::portable::webview_dir()]
+        } else {
+            #[allow(unused_mut)]
+            let mut dirs = vec![p.app_local_data_dir().ok(), p.app_cache_dir().ok()];
+            #[cfg(target_os = "macos")]
+            dirs.push(
+                p.home_dir().ok().map(|h| h.join("Library/WebKit").join(&app.config().identifier)),
+            );
+            dirs
+        };
         let mut seen = vec![data];
         for dir in extra.into_iter().flatten() {
             if !seen.contains(&dir) {
@@ -1580,11 +1597,50 @@ pub fn top_artists(state: St<'_>, limit: usize) -> Vec<crate::stats::TopArtist> 
     crate::stats::top_artists(state.db.listened_songs(0, now_secs()), limit)
 }
 
-/// "Clear listening history" on the stats page. On Repeat empties too: it is built from the same
-/// plays.
+/// "Clear history" on the stats page and in Settings > History. Only the plays counted on this
+/// machine: On Repeat, the stats and Familiar Artists empty because they read the same rows.
+/// YouTube's own watch history lives on the account and is not touched here.
 #[tauri::command]
 pub fn clear_listening_history(state: St<'_>) {
     state.db.clear_listens();
+}
+
+/// The rows behind Settings > History's per-song manager, most recently played first. A song
+/// whose stored JSON no longer parses is dropped rather than failing the whole list.
+#[tauri::command]
+pub fn history_songs(state: St<'_>, limit: Option<usize>) -> Vec<crate::stats::HistorySong> {
+    state
+        .db
+        .history_songs(limit.unwrap_or(300).min(1000))
+        .into_iter()
+        .filter_map(|(json, plays)| {
+            let song = serde_json::from_str(&json).ok()?;
+            Some(crate::stats::HistorySong { song: shed_queue_context(song), plays })
+        })
+        .collect()
+}
+
+/// "Remove from listening history" for one song. Local only: the rows behind Stats, On Repeat
+/// and Familiar Artists. The History page's own remove also goes through
+/// [`remove_history_item`], which takes the account's copy out too.
+#[tauri::command]
+pub fn forget_song_history(state: St<'_>, video_id: String) {
+    state.db.forget_listen(&video_id);
+}
+
+/// Remove one row from the signed-in account's YouTube Music history (`FEmusic_history`), using
+/// the token on that row's own menu. The song's local plays go with it, so the app's own
+/// recommendations forget it without a second click.
+#[tauri::command]
+pub async fn remove_history_item(
+    state: St<'_>,
+    feedback_token: String,
+    video_id: String,
+) -> Result<(), String> {
+    let client = require_login(&state)?;
+    state.it.remove_history_item(client, &feedback_token).await.map_err(|e| e.to_string())?;
+    state.db.forget_listen(&video_id);
+    Ok(())
 }
 
 /// The On Repeat track list: most-played first, over the trailing window. Rows whose stored JSON
@@ -1618,6 +1674,7 @@ fn shed_queue_context(s: SongItem) -> SongItem {
         added_by: None,
         added_by_avatars: Vec::new(),
         added_at: None,
+        history_token: None,
         ..s
     }
 }
@@ -3679,6 +3736,13 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
 /// Reads the same `Env::appimage` the updater plugin decides on, so the two cannot disagree.
 #[tauri::command]
 pub fn can_self_update(app: tauri::AppHandle) -> bool {
+    // Windows' updater runs the NSIS installer, which installs a normal per-user copy and writes
+    // its uninstall entry outside the portable folder. Portable users get the download page
+    // instead, so an update cannot silently create a second, non-portable install.
+    #[cfg(windows)]
+    if crate::portable::active().is_some() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         use tauri::Manager;

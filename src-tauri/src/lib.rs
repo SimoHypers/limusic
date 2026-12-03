@@ -40,6 +40,7 @@ mod nativevideo;
 mod nativevideo;
 mod notify;
 mod orchestrator;
+mod portable;
 mod potoken;
 mod preview;
 mod romanize;
@@ -832,6 +833,11 @@ pub fn run() {
     // Before anything else, the window and the single-instance guard included: once the user moved
     // to the new Limusic, this launch is its (D119).
     native::hand_over();
+    // Before Tauri, wry, WebKit or WebView2 reads a data directory. Portable mode is opt-in; see
+    // portable.rs for the marker/flag/env and the single root it uses.
+    if let Some(root) = portable::init() {
+        eprintln!("limusic: portable mode, keeping everything under {}", root.display());
+    }
     // Must happen before any webview exists: the limit is inherited by the web processes WebKit
     // forks, and cannot be raised for them afterwards.
     #[cfg(target_os = "linux")]
@@ -849,8 +855,11 @@ pub fn run() {
     // Not on a restart either: the relaunch replays argv, so the linked song would start over after
     // every update. `args_os`, because `args` panics on an argument that is not UTF-8.
     if std::env::var_os(RESTARTED_ENV).is_none() {
-        let args: Vec<String> =
-            std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .filter(|a| !portable::is_flag(a.as_str()))
+            .collect();
         // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
         if hotkeys::action_from_args(&args).is_none() {
             *LAUNCH_ARGS.lock().unwrap() = Some(args);
@@ -1000,6 +1009,26 @@ pub fn run() {
         }
     }
 
+    // Reopen at the size/position the window was left at. Only "main": the mini widget is
+    // fixed-size and the login/cipher/PoToken webviews are windows too. Size, position and
+    // maximized only — VISIBLE would restore a window hidden to the tray as invisible, and
+    // DECORATIONS would fight the custom titlebar. Portable mode passes an absolute filename, so
+    // the plugin's `app_config_dir().join(filename)` cannot escape the portable root even though
+    // `dirs` still reports the real per-user config folder.
+    let window_state = {
+        let b = tauri_plugin_window_state::Builder::new()
+            .with_state_flags(
+                tauri_plugin_window_state::StateFlags::SIZE
+                    | tauri_plugin_window_state::StateFlags::POSITION
+                    | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+            )
+            .with_filter(|label| label == "main");
+        match portable::window_state_file() {
+            Some(path) => b.with_filename(path.to_string_lossy().into_owned()),
+            None => b,
+        }
+    };
+
     let mut builder = tauri::Builder::default();
 
     // Must be the first plugin registered (its documented requirement). A second launch —
@@ -1021,8 +1050,11 @@ pub fn run() {
             }
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
-            if args.len() > 1 {
-                dispatch_open_links(app, args[1..].to_vec());
+            // A `--portable` from the second launch is not a link either.
+            let links: Vec<String> =
+                args[1..].iter().filter(|a| !portable::is_flag(a.as_str())).cloned().collect();
+            if !links.is_empty() {
+                dispatch_open_links(app, links);
             }
         }));
     }
@@ -1063,20 +1095,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
         ))
-        // Reopen at the size/position the window was left at. Only "main": the mini widget is
-        // fixed-size and the login/cipher/PoToken webviews are windows too. Size, position and
-        // maximized only — VISIBLE would restore a window hidden to the tray as invisible, and
-        // DECORATIONS would fight the custom titlebar.
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::SIZE
-                        | tauri_plugin_window_state::StateFlags::POSITION
-                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-                )
-                .with_filter(|label| label == "main")
-                .build(),
-        )
+        .plugin(window_state.build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -1098,7 +1117,9 @@ pub fn run() {
             }
 
             // App data dir for the SQLite file and mpv's on-disk audio cache.
-            let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+            let data_dir = portable::data_dir()
+                .or_else(|| app.path().app_data_dir().ok())
+                .unwrap_or_else(std::env::temp_dir);
             std::fs::create_dir_all(&data_dir).ok();
             init_logging(&data_dir);
             if let Some(why) = native::NOT_HANDED.get() {
@@ -1363,7 +1384,9 @@ pub fn run() {
             // Only an existing one: `is_enabled` is false after a Task Manager disable on Windows,
             // and that choice is the user's. The one exception is an entry the installer deleted
             // while the switch stayed on (`autostart_entry_lost`).
-            if !tauri::is_dev() {
+            // Portable mode does not touch the login registry: a self-contained folder must not
+            // leave an entry pointing at a path the user may move or delete.
+            if !tauri::is_dev() && portable::active().is_none() {
                 use tauri_plugin_autostart::ManagerExt;
                 let al = app.autolaunch();
                 #[cfg(windows)]
@@ -1719,7 +1742,10 @@ pub fn run() {
             preview::preview_stop,
             preview::preview_volume,
             commands::top_artists,
+            commands::history_songs,
             commands::clear_listening_history,
+            commands::forget_song_history,
+            commands::remove_history_item,
             commands::get_album,
             commands::get_blocked_artists,
             commands::block_artist,

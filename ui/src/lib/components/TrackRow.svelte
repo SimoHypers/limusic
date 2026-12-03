@@ -42,6 +42,7 @@
 		onplay,
 		onAdd,
 		onRemove,
+		onRemoveHistory,
 		removeLabel = t('player.remove_from_playlist'),
 		playlistId,
 		queueIndex,
@@ -89,6 +90,8 @@
 		/** Adds a remove menu item (label via `removeLabel`). */
 		onRemove?: () => void;
 		removeLabel?: string;
+		/** Adds "Remove from listening history" where the row can be forgotten. */
+		onRemoveHistory?: () => void;
 		/** The playlist this row is playing from — adds "Remove from this playlist" to its menu. */
 		playlistId?: string | null;
 		/** This row's index in the backend queue, where it is one (the queue panel). */
@@ -527,6 +530,7 @@
 			{song}
 			onAdd={rowAdd}
 			{onRemove}
+			{onRemoveHistory}
 			{removeLabel}
 			{playlistId}
 			{queueIndex}

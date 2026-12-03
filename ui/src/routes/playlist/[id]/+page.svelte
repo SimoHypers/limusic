@@ -84,6 +84,7 @@
 		openAddToPlaylist,
 		openAddManyToPlaylist,
 		openShare,
+		forgetSongHistory,
 		playFrom,
 		shuffleFrom,
 		shuffleModeFor,
@@ -1120,6 +1121,24 @@
 		}
 	}
 
+	// On Repeat's rows are a view of the local play counts, so "remove" means forget that song's
+	// plays rather than edit a YouTube playlist. The list is what the old count drew, so drop every
+	// row for it; the next visit recomputes from whatever plays are left.
+	async function forgetTrack(track: SongItem) {
+		if (!pl) return;
+		const prev = pl.items;
+		pl = { ...pl, items: prev.filter((t) => t.video_id !== track.video_id) };
+		try {
+			await forgetSongHistory(track.video_id);
+			cacheAfterRemoval();
+			toast.success(t('toasts.removed_from_history'));
+		} catch (e) {
+			pl = { ...pl, items: prev }; // revert
+			cacheCurrent();
+			toast.error(String(e));
+		}
+	}
+
 	// The liked-music auto-playlist can't be edited like a normal one — removing = un-liking.
 	async function removeTrack(track: SongItem) {
 		if (!pl) return;
@@ -1464,6 +1483,7 @@
 										onRemove={isLiked || item.set_video_id
 											? () => removeTrack(item)
 											: undefined}
+										onRemoveHistory={isOnRepeat ? () => forgetTrack(item) : undefined}
 									/>
 								</div>
 							{/each}

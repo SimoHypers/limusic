@@ -16,7 +16,14 @@
 	import type { HistoryGroup, SongItem } from '$lib/api';
 	import { getCached, putCached } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
-	import { auth, openAddToPlaylist, openPlayer, playback } from '$lib/player.svelte';
+	import {
+		auth,
+		openAddToPlaylist,
+		openPlayer,
+		playback,
+		removeHistoryEntry,
+		toast
+	} from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
 
 	const KEY = 'history';
@@ -108,6 +115,22 @@
 		if (!flat.length) return;
 		openPlayer();
 		api.playPlaylist(flat, start, undefined, t('history.title'), shuffle);
+	}
+
+	// One row out of the account's history. The local counted plays go with it (Rust does that in
+	// the same command), so Stats and On Repeat forget the song too. Only this occurrence leaves
+	// the list; the same song played on another day keeps its own row.
+	async function forget(song: SongItem) {
+		try {
+			await removeHistoryEntry(song);
+			groups = groups
+				.map((g) => ({ ...g, items: g.items.filter((s) => s !== song) }))
+				.filter((g) => g.items.length);
+			putCached(KEY, groups);
+			toast.success(t('toasts.removed_from_history'));
+		} catch (e) {
+			toast.error(String(e));
+		}
 	}
 </script>
 
@@ -207,6 +230,7 @@
 							active={song.video_id === nowId}
 							onplay={() => play(flat.indexOf(song))}
 							onAdd={() => openAddToPlaylist(song)}
+							onRemoveHistory={song.history_token ? () => forget(song) : undefined}
 						/>
 					{/each}
 				{/each}

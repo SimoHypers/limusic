@@ -13,6 +13,7 @@ export type SettingsTab =
 	| 'general'
 	| 'themes'
 	| 'playback'
+	| 'history'
 	| 'contributing'
 	| 'hotkeys'
 	| 'discord'
@@ -39,6 +40,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	['general', null, [['settings.tabs.general', 'settings.tabs.general_hint']]],
 	['themes', null, [['settings.tabs.themes', 'settings.tabs.themes_hint']]],
 	['playback', null, [['settings.tabs.playback', 'settings.tabs.playback_hint']]],
+	['history', null, [['settings.tabs.history', 'settings.tabs.history_hint']]],
 	['contributing', null, [['settings.tabs.contributing', 'settings.tabs.contributing_hint']]],
 	['hotkeys', null, [['settings.tabs.hotkeys', 'settings.tabs.hotkeys_hint']]],
 	['discord', null, [['settings.tabs.discord', 'settings.tabs.discord_hint']]],
@@ -48,7 +50,6 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	['about', null, [['settings.tabs.about', 'settings.tabs.about_hint']]],
 
 	['general', 'settings.sections.language', [['settings.general.language', 'settings.general.language_hint']]],
-	['general', 'settings.sections.activity', [['player.history', 'settings.playback.play_history_hint']]],
 	[
 		'general',
 		'settings.sections.system',
@@ -186,6 +187,17 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	],
 	['playback', 'settings.sections.advanced', [['settings.general.stream_clients']]],
 
+	[
+		'history',
+		'settings.sections.youtube',
+		[['settings.general.play_history', 'settings.playback.play_history_hint']]
+	],
+	[
+		'history',
+		'settings.sections.listening_history',
+		[['settings.history.title', 'settings.history.clear_hint']]
+	],
+
 	['contributing', 'limusic.drafts.title', [['limusic.drafts.title', 'limusic.drafts.hint']]],
 
 	['hotkeys', null, [['settings.hotkeys.enable', 'settings.hotkeys.description']]],
@@ -310,7 +322,6 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.data.auto_backup', 'settings.data.auto_backup_hint']
 		]
 	],
-
 	[
 		'about',
 		'settings.sections.support',

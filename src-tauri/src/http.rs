@@ -83,6 +83,14 @@ fn webview_url(proxy: &str) -> Option<tauri::Url> {
 pub fn proxied<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     b: tauri::WebviewWindowBuilder<'a, R, M>,
 ) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    // Portable mode puts the webview profile (cookies, localStorage, IndexedDB) under the same root
+    // as the database. `WEBVIEW2_USER_DATA_FOLDER` alone covers Windows; passing it to every
+    // builder also keeps WebView2 from inventing a second profile for a webview that skipped it.
+    #[cfg(any(windows, target_os = "linux"))]
+    let b = match crate::portable::webview_dir() {
+        Some(dir) => b.data_directory(dir),
+        None => b,
+    };
     #[cfg(windows)]
     if let Some(url) = webview_proxy() {
         return b.proxy_url(url);
