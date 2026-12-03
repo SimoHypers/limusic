@@ -80,18 +80,6 @@ export const HOTKEY_ACTIONS: HotkeyActionDef[] = [
 		hintKey: 'settings.hotkeys.action_toggle_playlist_hint',
 		section: 'library'
 	},
-	{
-		id: 'next_target_playlist',
-		titleKey: 'settings.hotkeys.action_next_target_playlist',
-		hintKey: 'settings.hotkeys.action_next_target_playlist_hint',
-		section: 'library'
-	},
-	{
-		id: 'prev_target_playlist',
-		titleKey: 'settings.hotkeys.action_prev_target_playlist',
-		hintKey: 'settings.hotkeys.action_prev_target_playlist_hint',
-		section: 'library'
-	},
 	// Window
 	{
 		id: 'show_app',
@@ -166,11 +154,6 @@ class HotkeysStore {
 		this.targetPlaylistId = id;
 		this.targetPlaylistName = name;
 		await this.save();
-	}
-
-	applyTargetPlaylist(id: string | null, name: string | null) {
-		this.targetPlaylistId = id;
-		this.targetPlaylistName = name;
 	}
 
 	async setNotifyPlaylistToggle(val: boolean) {

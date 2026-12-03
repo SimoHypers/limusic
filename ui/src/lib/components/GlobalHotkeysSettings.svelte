@@ -27,12 +27,6 @@
 	onMount(() => {
 		hotkeys.load();
 		if (!library.loaded) loadLibrary();
-		const unlisten = api.onHotkeysTargetChanged(({ id, name }) =>
-			hotkeys.applyTargetPlaylist(id, name)
-		);
-		return () => {
-			void unlisten.then((f) => f());
-		};
 	});
 
 	function handleKeyDown(e: KeyboardEvent) {

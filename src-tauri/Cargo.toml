@@ -96,11 +96,9 @@ objc2 = "0.6"
 # matching HWND.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
-  "Data_Xml_Dom",
   "Foundation",
   "Foundation_Collections",
   "Media_Control",
-  "UI_Notifications",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_System_Com",

@@ -955,7 +955,7 @@ pub async fn show_main(state: St<'_>, window: tauri::WebviewWindow) -> Result<bo
 
 // --- browse / library (context/08) ---------------------------------------------------------
 
-pub(crate) fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
+fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
     state.clients.get(innertube::METADATA_CLIENT).ok_or_else(|| "metadata client missing".into())
 }
 
@@ -1375,7 +1375,6 @@ pub async fn get_library(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
             item.thumbnail = Some(cover);
         }
     }
-    crate::hotkeys::cache_youtube_playlists(&state.app, &items);
     Ok(items)
 }
 
@@ -1832,7 +1831,7 @@ pub async fn start_radio(
 
 // --- write actions (context/01 ✎, context/15) ----------------------------------------------
 
-pub(crate) fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
+fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
     if !state.it.is_logged_in() {
         return Err("Sign in first to use this.".into());
     }
@@ -1843,17 +1842,27 @@ pub(crate) fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTube
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 #[tauri::command]
 pub async fn rate(state: St<'_>, video_id: String, rating: Rating) -> Result<(), String> {
-    let client = require_login(&state)?;
+    write_rating(&state, &video_id, rating).await
+}
+
+/// The rating write and what moves with it here: the Liked Music index and the queue's copies,
+/// which the toggle-playlist hotkey reads to decide between like and unlike.
+pub(crate) async fn write_rating(
+    state: &Arc<AppState>,
+    video_id: &str,
+    rating: Rating,
+) -> Result<(), String> {
+    let client = require_login(state)?;
     // Before the write, not after: a `refresh_from_next` round trip already in flight was asked
     // before this rating existed, so its answer is stale from here on either way (issue #93).
     state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, &video_id, rating).await.map_err(|e| e.to_string())?;
+    state.it.rate(client, video_id, rating).await.map_err(|e| e.to_string())?;
     if rating == Rating::Like {
-        state.db.add_playlist_track(LIKED_MUSIC_ID, &video_id);
+        state.db.add_playlist_track(LIKED_MUSIC_ID, video_id);
     } else {
-        state.db.remove_playlist_track(LIKED_MUSIC_ID, &video_id);
+        state.db.remove_playlist_track(LIKED_MUSIC_ID, video_id);
     }
-    state.set_queue_rating(&video_id, rating).await;
+    state.set_queue_rating(video_id, rating).await;
     Ok(())
 }
 
@@ -2143,9 +2152,7 @@ pub async fn create_playlist(
         return Ok(format!("{LOCAL_PLAYLIST_PREFIX}{id}"));
     }
     let client = require_login(&state)?;
-    let id = state.it.create_playlist(client, &title).await.map_err(|e| e.to_string())?;
-    crate::hotkeys::invalidate_youtube_playlists(&state.app);
-    Ok(id)
+    state.it.create_playlist(client, &title).await.map_err(|e| e.to_string())
 }
 
 /// Open a playlist you own to collaborators, or close it again. Opening answers a fresh invite
@@ -2294,7 +2301,6 @@ pub async fn edit_playlist_details(
     if privacy.as_deref() == Some("PRIVATE") {
         state.db.delete_setting(&collab_key(&playlist_id));
     }
-    crate::hotkeys::invalidate_youtube_playlists(&state.app);
     Ok(())
 }
 
@@ -2505,7 +2511,6 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
     state.db.forget_playlist(&playlist_id);
     state.db.delete_setting(&collab_key(&playlist_id));
     crate::import::forget_source(&state, &playlist_id);
-    crate::hotkeys::invalidate_youtube_playlists(&state.app);
     Ok(())
 }
 

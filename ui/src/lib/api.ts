@@ -1313,10 +1313,6 @@ export const onPlaylistToggled = (
 	cb: (e: PlaylistToggleEvent) => void
 ): Promise<UnlistenFn> =>
 	listen<PlaylistToggleEvent>('quick-playlist-toggled', (e) => cb(e.payload));
-export const onHotkeysTargetChanged = (
-	cb: (e: { id: string; name: string }) => void
-): Promise<UnlistenFn> =>
-	listen<{ id: string; name: string }>('hotkeys-target-changed', (e) => cb(e.payload));
 /**
  * Local music disappeared from disk. Fired when a play attempt finds nothing there, carrying the
  * song (and album, if that emptied it) so every view holding those ids can drop them at once.

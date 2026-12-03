@@ -14,11 +14,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::commands::{
-    db_err, editable_playlist, local_key, metadata_client, playlist_row, require_login, GONE,
-    LIKED_MUSIC_ID, PLAYLIST_INDEX_MAX_PAGES, PLAYLIST_INDEX_READONLY,
+    db_err, editable_playlist, local_key, playlist_row, write_rating, GONE, LIKED_MUSIC_ID,
+    PLAYLIST_INDEX_MAX_PAGES,
 };
 use crate::db::Db;
-use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID};
+use crate::state::{is_local_playlist, AppState};
 
 pub const SETTINGS_KEY: &str = "global_hotkeys";
 
@@ -41,8 +41,6 @@ pub enum HotkeyAction {
     ToggleShuffle,
     ToggleRepeat,
     TogglePlaylist,
-    NextTargetPlaylist,
-    PrevTargetPlaylist,
     ShowApp,
 }
 
@@ -115,16 +113,11 @@ pub fn parse_shortcut(input: &str) -> Result<Shortcut, String> {
 pub struct HotkeysManager {
     pub config: Mutex<HotkeysConfig>,
     pub registered: Mutex<HashMap<Shortcut, HotkeyAction>>,
-    yt_playlists: Mutex<Option<Vec<(String, String)>>>,
 }
 
 impl HotkeysManager {
     pub fn new(config: HotkeysConfig) -> Self {
-        Self {
-            config: Mutex::new(config),
-            registered: Mutex::new(HashMap::new()),
-            yt_playlists: Mutex::new(None),
-        }
+        Self { config: Mutex::new(config), registered: Mutex::new(HashMap::new()) }
     }
 
     /// Register all shortcuts from `new_config`, unregistering previous ones.
@@ -201,34 +194,6 @@ impl HotkeysManager {
     pub fn get_config(&self) -> HotkeysConfig {
         self.config.lock().unwrap().clone()
     }
-
-    pub fn set_target_playlist(&self, db: &Db, id: String, name: String) {
-        let mut cfg = self.config.lock().unwrap();
-        cfg.target_playlist_id = Some(id);
-        cfg.target_playlist_name = Some(name);
-        save_config(db, &cfg);
-    }
-}
-
-pub(crate) fn cache_youtube_playlists(app: &AppHandle, items: &[innertube::BrowseItem]) {
-    let Some(mgr) = app.try_state::<Arc<HotkeysManager>>() else { return };
-    let yt = items
-        .iter()
-        .filter(|i| i.id != ON_REPEAT_ID && !is_local_playlist(&i.id))
-        .map(|i| (i.id.clone(), i.title.clone()))
-        .collect();
-    *mgr.yt_playlists.lock().unwrap_or_else(|e| e.into_inner()) = Some(yt);
-}
-
-pub(crate) fn invalidate_youtube_playlists(app: &AppHandle) {
-    if let Some(mgr) = app.try_state::<Arc<HotkeysManager>>() {
-        *mgr.yt_playlists.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-}
-
-pub(crate) fn clear_account_caches(app: &AppHandle) {
-    invalidate_youtube_playlists(app);
-    recent_handles().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Execute a hotkey action on `AppState`.
@@ -273,12 +238,6 @@ pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
             }
             HotkeyAction::TogglePlaylist => {
                 toggle_current_in_playlist(&app, &state).await;
-            }
-            HotkeyAction::NextTargetPlaylist => {
-                cycle_target_playlist(&app, &state, 1).await;
-            }
-            HotkeyAction::PrevTargetPlaylist => {
-                cycle_target_playlist(&app, &state, -1).await;
             }
             HotkeyAction::ShowApp => {
                 crate::tray::show_main(&app);
@@ -343,85 +302,8 @@ fn find_row_handle(items: Vec<SongItem>, video_id: &str) -> Option<String> {
     items.into_iter().find(|s| s.video_id == video_id).and_then(|s| s.set_video_id)
 }
 
-// Serializes playlist target switches and track toggles so rapid presses never race.
+// Serializes toggles, so a quick double press adds and then removes instead of racing.
 static PLAYLIST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn step_target_playlist<'a>(
-    list: &'a [(String, String)],
-    current_id: Option<&str>,
-    delta: isize,
-) -> Option<(usize, &'a (String, String))> {
-    if list.is_empty() {
-        return None;
-    }
-    let idx = match current_id.and_then(|id| list.iter().position(|(p, _)| p == id)) {
-        Some(i) => (i as isize + delta).rem_euclid(list.len() as isize) as usize,
-        None if delta >= 0 => 0,
-        None => list.len() - 1,
-    };
-    Some((idx, &list[idx]))
-}
-
-async fn target_playlists(state: &Arc<AppState>, mgr: &HotkeysManager) -> Vec<(String, String)> {
-    let mut list: Vec<(String, String)> = state
-        .db
-        .local_playlists()
-        .into_iter()
-        .map(|p| (format!("{LOCAL_PLAYLIST_PREFIX}{}", p.id), p.title))
-        .collect();
-    if !state.it.is_logged_in() {
-        return list;
-    }
-    let cached = mgr.yt_playlists.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let yt = match cached {
-        Some(cached) => cached,
-        None => fetch_youtube_playlists(state, mgr).await,
-    };
-    let readonly: Vec<String> = state
-        .db
-        .get_setting(PLAYLIST_INDEX_READONLY)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    list.extend(yt.into_iter().filter(|(id, _)| id != ON_REPEAT_ID && !readonly.contains(id)));
-    list
-}
-
-async fn fetch_youtube_playlists(
-    state: &Arc<AppState>,
-    mgr: &HotkeysManager,
-) -> Vec<(String, String)> {
-    let Ok(client) = metadata_client(state) else { return Vec::new() };
-    let Ok(items) = state.it.library_playlists(client).await else { return Vec::new() };
-    let yt: Vec<(String, String)> =
-        items.into_iter().filter(|i| i.id != ON_REPEAT_ID).map(|i| (i.id, i.title)).collect();
-    *mgr.yt_playlists.lock().unwrap_or_else(|e| e.into_inner()) = Some(yt.clone());
-    yt
-}
-
-async fn cycle_target_playlist(app: &AppHandle, state: &Arc<AppState>, delta: isize) {
-    let _guard = PLAYLIST_LOCK.lock().await;
-    let Some(mgr) = app.try_state::<Arc<HotkeysManager>>() else { return };
-    let cfg = mgr.get_config();
-    let list = target_playlists(state, &mgr).await;
-    let Some((idx, (id, title))) =
-        step_target_playlist(&list, cfg.target_playlist_id.as_deref(), delta)
-    else {
-        if cfg.notify_playlist_toggle {
-            crate::notify::action(
-                app,
-                "No playlists available",
-                "Create a playlist or sign in first.",
-            );
-        }
-        return;
-    };
-    mgr.set_target_playlist(&state.db, id.clone(), title.clone());
-    let _ = app.emit("hotkeys-target-changed", serde_json::json!({ "id": id, "name": title }));
-    if cfg.notify_playlist_toggle {
-        let body = format!("{title} ({}/{})", idx + 1, list.len());
-        crate::notify::action(app, "Target playlist", &body);
-    }
-}
 
 async fn toggle_current_in_playlist(app: &AppHandle, state: &Arc<AppState>) {
     let _guard = PLAYLIST_LOCK.lock().await;
@@ -504,22 +386,14 @@ async fn toggle_liked_music(
     if crate::local::is_local_song(&song.video_id) {
         return Err("Local files can only be added to local playlists.".into());
     }
-    let client = require_login(state)?;
     let liked = match song.rating {
         Some(Rating::Like) => true,
         Some(_) => false,
         None => state.db.has_playlist_track(LIKED_MUSIC_ID, &song.video_id),
     };
     let next = if liked { Rating::Indifferent } else { Rating::Like };
-    state.rate_epoch.fetch_add(1, Ordering::SeqCst);
-    state.it.rate(client, &song.video_id, next).await.map_err(|e| e.to_string())?;
+    write_rating(state, &song.video_id, next).await?;
     let added = next == Rating::Like;
-    if added {
-        state.db.add_playlist_track(LIKED_MUSIC_ID, &song.video_id);
-    } else {
-        state.db.remove_playlist_track(LIKED_MUSIC_ID, &song.video_id);
-    }
-    state.set_queue_rating(&song.video_id, next).await;
     let _ = app.emit("rating", serde_json::json!({ "videoId": song.video_id, "rating": next }));
     emit_playlist_toggle(app, LIKED_MUSIC_ID, song, added, None);
     Ok((added, "Liked Music".into()))
@@ -538,8 +412,10 @@ async fn toggle_youtube_playlist(
     }
     let client = editable_playlist(state, playlist_id)?;
     let title = if playlist_name.is_empty() { "Playlist" } else { playlist_name };
+    // The index says whether it is there (a removal from the playlist page updates it too); a
+    // handle remembered from our own add only saves paging the playlist to find the row.
     let cached_handle = take_handle(playlist_id, vid);
-    let in_playlist = cached_handle.is_some() || state.db.has_playlist_track(playlist_id, vid);
+    let in_playlist = state.db.has_playlist_track(playlist_id, vid);
 
     if in_playlist {
         let removed = remove_youtube_track(state, client, playlist_id, vid, cached_handle).await?;
@@ -675,8 +551,6 @@ mod tests {
     fn toggle_playlist_starts_unbound_and_round_trips_target() {
         let mut cfg = HotkeysConfig::default();
         assert!(!cfg.bindings.contains_key(&HotkeyAction::TogglePlaylist));
-        assert!(!cfg.bindings.contains_key(&HotkeyAction::NextTargetPlaylist));
-        assert!(!cfg.bindings.contains_key(&HotkeyAction::PrevTargetPlaylist));
         assert!(cfg.notify_playlist_toggle);
         cfg.bindings.insert(HotkeyAction::TogglePlaylist, "Ctrl+Shift+P".into());
         cfg.target_playlist_id = Some("VLPL123".into());
@@ -688,17 +562,6 @@ mod tests {
         assert_eq!(back.target_playlist_id.as_deref(), Some("VLPL123"));
         assert_eq!(back.target_playlist_name.as_deref(), Some("Favorites"));
         assert!(!back.notify_playlist_toggle);
-    }
-
-    #[test]
-    fn step_target_playlist_wraps_both_directions() {
-        let list = vec![("a".into(), "One".into()), ("b".into(), "Two".into())];
-        assert_eq!(step_target_playlist(&[], None, 1), None);
-        assert_eq!(step_target_playlist(&list, None, 1).map(|(i, _)| i), Some(0));
-        assert_eq!(step_target_playlist(&list, None, -1).map(|(i, _)| i), Some(1));
-        assert_eq!(step_target_playlist(&list, Some("a"), 1).map(|(i, _)| i), Some(1));
-        assert_eq!(step_target_playlist(&list, Some("b"), 1).map(|(i, _)| i), Some(0));
-        assert_eq!(step_target_playlist(&list, Some("a"), -1).map(|(i, _)| i), Some(1));
     }
 
     #[test]

@@ -25,31 +25,14 @@ pub fn track_changed(app: &AppHandle, title: &str, artists: &str, even_focused: 
     send(app, title, artists, None);
 }
 
-/// Best-effort feedback notification for an explicit background action (such as a global hotkey),
-/// shown regardless of window focus or the track-change notification setting and auto-dismissed
-/// after ~3 seconds so it doesn't linger over full-screen games.
+/// Feedback for an action taken from outside the window (a global hotkey), so it ignores focus and
+/// the track-change setting. Linux daemons honour the 3 s timeout; Windows and macOS keep their own.
 pub fn action(app: &AppHandle, title: &str, body: &str) {
-    #[cfg(target_os = "windows")]
-    {
-        let app_id = if tauri::is_dev() {
-            POWERSHELL_AUMID.to_owned()
-        } else {
-            app.config().identifier.clone()
-        };
-        let (title, body) = (title.to_owned(), body.to_owned());
-        let fallback_app = app.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = show_windows_action(&app_id, &title, &body) {
-                tracing::debug!("winrt action toast failed, falling back: {e}");
-                send(&fallback_app, &title, &body, Some(3000));
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
     send(app, title, body, Some(3000));
 }
 
 fn send(app: &AppHandle, title: &str, body: &str, timeout_ms: Option<u32>) {
+    let _ = (app, timeout_ms); // each one is read on some platforms only
     let mut n = notify_rust::Notification::new();
     n.summary(title).body(body).appname("Limusic");
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -61,8 +44,6 @@ fn send(app: &AppHandle, title: &str, body: &str, timeout_ms: Option<u32>) {
             n.timeout(notify_rust::Timeout::Milliseconds(ms));
         }
     }
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    let _ = timeout_ms;
     // A toast is only delivered for an AppUserModelID that a Start menu shortcut registers, and the
     // NSIS installer registers the bundle identifier. A dev build has no shortcut, so it keeps
     // notify-rust's default (PowerShell's).
@@ -98,83 +79,6 @@ fn send(app: &AppHandle, title: &str, body: &str, timeout_ms: Option<u32>) {
             Err(e) => tracing::debug!("notification: {e}"),
         }
     });
-}
-
-#[cfg(target_os = "windows")]
-const POWERSHELL_AUMID: &str =
-    "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe";
-
-#[cfg(target_os = "windows")]
-static WIN_ACTION_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Show a silent WinRT toast and hide it after ~3 s (or sooner when a newer action toast arrives),
-/// since Windows has no native banner duration below 5 s.
-#[cfg(target_os = "windows")]
-fn show_windows_action(app_id: &str, title: &str, body: &str) -> windows::core::Result<()> {
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-    use windows::core::HSTRING;
-    use windows::Data::Xml::Dom::XmlDocument;
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
-
-    // SAFETY: initializes COM on this worker thread; paired with CoUninitialize below after all
-    // WinRT objects have been dropped.
-    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let res = (|| -> windows::core::Result<()> {
-        let xml = format!(
-            "<toast><audio silent=\"true\"/><visual><binding template=\"ToastGeneric\">\
-             <text>{}</text><text>{}</text></binding></visual></toast>",
-            xml_escape(title),
-            xml_escape(body),
-        );
-        let doc = XmlDocument::new()?;
-        doc.LoadXml(&HSTRING::from(xml))?;
-        let toast = ToastNotification::CreateToastNotification(&doc)?;
-        let id = HSTRING::from(app_id);
-        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id)?;
-        let gen = WIN_ACTION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        notifier.Show(&toast)?;
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(100));
-            if WIN_ACTION_GEN.load(Ordering::SeqCst) != gen {
-                break;
-            }
-        }
-        let _ = notifier.Hide(&toast);
-        Ok(())
-    })();
-    if com_ok {
-        // SAFETY: matched with a successful CoInitializeEx on this thread, after WinRT drops.
-        unsafe { CoUninitialize() };
-    }
-    res
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn xml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::xml_escape;
-
-    #[test]
-    fn escapes_xml_special_chars() {
-        assert_eq!(xml_escape("A&B <\"C\"> 'D'"), "A&amp;B &lt;&quot;C&quot;&gt; &apos;D&apos;");
-    }
 }
 
 /// AppKit hides a notification posted by the frontmost app unless the center's delegate answers

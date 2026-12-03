@@ -1190,7 +1190,6 @@ impl AppState {
         self.db.clear_playlist_index();
         self.db.delete_setting(crate::commands::PLAYLIST_INDEX_STAMP);
         self.db.delete_setting(crate::commands::PLAYLIST_INDEX_READONLY);
-        crate::hotkeys::clear_account_caches(&self.app);
     }
 
     fn restore_auth_transport(&self, cookie: Option<String>, data_sync_id: Option<String>) {
