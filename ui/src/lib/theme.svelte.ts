@@ -143,6 +143,8 @@ export const appearance = $state({
 	 *  script. Apart from the lyrics tab's Romanized switch: that one adds a reading under each line,
 	 *  this one swaps a line that only has room for one. */
 	coverLyricRomanized: false,
+	/** The new layout's album and release year after the artists (#664). */
+	playerAlbum: true,
 	/**
 	 * The now-playing view carries queue and lyrics itself, as tabs, and the player bar's two
 	 * buttons switch between them while it's open. Off, those buttons only ever open the floating
@@ -594,6 +596,7 @@ export function initTheme(): void {
 			'classicPlayer',
 			'coverLyric',
 			'coverLyricRomanized',
+			'playerAlbum',
 			'tabbedPlayer',
 			'openPlayerOnPlay',
 			'emptyClickTogglesPlayer',

@@ -63,6 +63,7 @@
 	import { HOTKEY_ACTIONS } from '$lib/hotkeys.svelte';
 	import GlobalHotkeysSettings from '$lib/components/GlobalHotkeysSettings.svelte';
 	import LimusicAccountSettings from './LimusicAccountSettings.svelte';
+	import LimusicNotes from './LimusicNotes.svelte';
 	import { limusic } from '$lib/limusic.svelte';
 	import LyricsSourcesSettings from '$lib/components/LyricsSourcesSettings.svelte';
 	import EnhancedLyricsSettings from '$lib/components/EnhancedLyricsSettings.svelte';
@@ -418,9 +419,6 @@
 		const secs = Number(settings.crossfade_secs ?? '5');
 		return Number.isFinite(secs) ? Math.min(10, Math.max(1, secs)) : 5;
 	});
-	// On unless turned off, and only offered with crossfade on. Rust reads it in
-	// `saved_manual_crossfade`.
-	const crossfadeManualOn = $derived(settings.crossfade_manual !== 'false');
 	const hideVideosOn = $derived(settings.hide_videos === 'true');
 	const preferWordsOn = $derived(settings.lyrics_prefer_words === 'true');
 	// Off until the setting is turned on: still experimental, so nobody gets video they didn't ask
@@ -592,11 +590,6 @@
 	async function setCrossfadeSecs(secs: number) {
 		settings.crossfade_secs = String(secs);
 		await api.setSetting('crossfade_secs', settings.crossfade_secs);
-	}
-
-	async function setCrossfadeManual(on: boolean) {
-		settings.crossfade_manual = on ? 'true' : 'false';
-		await api.setSetting('crossfade_manual', settings.crossfade_manual);
 	}
 
 	// Also lands in `prefs`, which is where the player view reads it: the switch has to take effect
@@ -859,6 +852,9 @@
 								class={active ? 'text-primary' : ''}
 							/>
 							<span class="truncate">{tb.label}</span>
+							{#if tb.id === 'contributing' && limusic.unreadNotes > 0}
+								<span class="ml-auto size-2 shrink-0 rounded-full bg-primary" aria-label={t('limusic.notes_unread')}></span>
+							{/if}
 						</button>
 					{/each}
 				</div>
@@ -1053,7 +1049,9 @@
 									badge: t('settings.themes.experimental'),
 									desc: crossfadeSuspended
 										? t('settings.playback.crossfade_lt_paused')
-										: t('settings.playback.crossfade_hint'),
+										: ui.crossfadeHeld
+											? t('settings.playback.crossfade_lyrics_paused')
+											: t('settings.playback.crossfade_hint'),
 									control: crossfadeSwitch,
 									tall: true
 								})}
@@ -1062,12 +1060,6 @@
 										title: t('settings.playback.crossfade_duration'),
 										desc: t('settings.playback.crossfade_duration_hint'),
 										control: crossfadeSlider,
-										tall: true
-									})}
-									{@render row({
-										title: t('settings.playback.crossfade_manual'),
-										desc: t('settings.playback.crossfade_manual_hint'),
-										control: crossfadeManualSwitch,
 										tall: true
 									})}
 								{/if}
@@ -1218,6 +1210,7 @@
 							<h3 class={LABEL}>{t('limusic.account')}</h3>
 							<LimusicAccountSettings />
 						</section>
+						<LimusicNotes group={GROUP} label={LABEL} />
 						<section class={GROUP}>
 							<h3 class={LABEL}>{t('limusic.how_title')}</h3>
 							<div data-settings-card class={CARD}>
@@ -1457,11 +1450,6 @@
 {#snippet autoplaySwitch()}<Switch checked={prefs.autoplay} onCheckedChange={setAutoplay} />{/snippet}
 
 {#snippet crossfadeSwitch()}<Switch checked={crossfadeOn} onCheckedChange={setCrossfade} />{/snippet}
-
-{#snippet crossfadeManualSwitch()}<Switch
-		checked={crossfadeManualOn}
-		onCheckedChange={setCrossfadeManual}
-	/>{/snippet}
 
 {#snippet crossfadeSlider()}
 	<div class="flex w-44 shrink-0 items-center gap-3">

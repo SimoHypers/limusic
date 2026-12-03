@@ -91,8 +91,9 @@ tauri = { version = "2", features = ["test"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 
-# Taskbar thumbnail toolbar (#47). Same `windows` version tauri-runtime-wry already pulls in, so
-# `Window::hwnd()` hands us a matching HWND.
+# Taskbar thumbnail toolbar (#47), and holding off sleep while playing (inhibit_windows.rs, #788).
+# Same `windows` version tauri-runtime-wry already pulls in, so `Window::hwnd()` hands us a
+# matching HWND.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
   "Foundation",
@@ -101,9 +102,13 @@ windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_System_Com",
+  "Win32_System_Power",
+  "Win32_System_Threading",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# The login entry's registry values (`autostart_entry_lost`). The version auto-launch already uses.
+winreg = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The music video's GL surface under the webview (nativevideo.rs). Same version tauri pulls in.

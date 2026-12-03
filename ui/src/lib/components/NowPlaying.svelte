@@ -25,6 +25,7 @@
 	import {
 		np,
 		openAddToPlaylist,
+		pageCover,
 		playback,
 		prefs,
 		toggleNowPlayingRating,
@@ -39,7 +40,8 @@
 		setHole,
 		showVideo,
 		video,
-		videoSide
+		videoSide,
+		view as windowView
 	} from '$lib/video.svelte';
 	import { artRoom } from '$lib/artroom.svelte';
 	import { typing } from '$lib/shortcuts';
@@ -184,6 +186,8 @@
 	});
 	const local = $derived(!!playback.now && api.isLocalId(playback.now.videoId));
 	const albumId = $derived(!local ? currentSong?.album_id : undefined);
+	const album = $derived(playback.now?.album ?? currentSong?.album);
+	const year = $derived(currentSong?.year);
 
 	// Pop the heart once on a like (not an unlike); the animation's end re-arms it.
 	let justLiked = $state(false);
@@ -209,16 +213,19 @@
 		// Mounted without a fly (the intro only plays when the view itself opens), so no introend
 		// is coming. By the first frame Svelte has started the fly if there is one.
 		const frame = requestAnimationFrame(() => {
-			if (!view.getAnimations().length) settled = true;
+			if (!view.getAnimations().length) settled = pageCover.player = true;
 		});
-		return () => cancelAnimationFrame(frame);
+		return () => {
+			cancelAnimationFrame(frame);
+			pageCover.player = false;
+		};
 	});
 
 	/** Report the hole's box whenever it moves, and none while the window is hidden (the tray, the
 	 *  mini player): mpv then stops decoding the picture, and picks it up in step on the way back. */
 	function holeFor(el: HTMLElement) {
 		// Theater mode paints over the whole window, so nobody would see the picture.
-		if (!settled || ui.theaterOpen) return;
+		if (!settled || ui.theaterOpen || !windowView.visible) return;
 		const measure = () => {
 			if (document.hidden) return setHole(null);
 			const r = el.getBoundingClientRect();
@@ -475,8 +482,8 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
 	transition:fly={{ y: '100%', duration: 320, easing: cubicOut }}
-	onoutrostart={() => ((settled = false), setHole(null))}
-	onintroend={() => (settled = true)}
+	onoutrostart={() => ((settled = pageCover.player = false), setHole(null))}
+	onintroend={() => (settled = pageCover.player = true)}
 	bind:this={view}
 	onpointerdown={(e) => ((pressedKeep = keeps(e.target)), (releasedKeep = false))}
 	onpointerup={(e) => (releasedKeep = keeps(e.target))}
@@ -612,11 +619,32 @@
 										<span class="line-clamp-2">{playback.now?.title ?? t('player.not_playing')}</span>
 									{/if}
 								</h1>
-								<ArtistLine
-									runs={playback.now?.artistRuns}
-									text={playback.now?.artists ?? ''}
-									class="mt-0.5 block text-base text-foreground/75"
-								/>
+								<!-- Artists, then the album and its year (#664, `playerAlbum`), as theater shows them. -->
+								<p class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
+									<ArtistLine
+										runs={playback.now?.artistRuns}
+										text={playback.now?.artists ?? ''}
+										class="text-muted-foreground"
+									/>
+									{#if album && appearance.playerAlbum}
+										<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
+										{#if albumId}
+											<button
+												type="button"
+												onclick={() => goto(`/album/${encodeURIComponent(albumId)}`)}
+												class="min-w-0 cursor-pointer truncate text-muted-foreground transition-colors hover:text-foreground hover:underline"
+											>
+												{album}
+											</button>
+										{:else}
+											<span class="min-w-0 truncate text-muted-foreground">{album}</span>
+										{/if}
+										{#if year}
+											<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
+											<span class="shrink-0 text-muted-foreground">{year}</span>
+										{/if}
+									{/if}
+								</p>
 							</div>
 							<!-- Like, and the same ⋮ menu as the player bar's (save to playlist, radio,
 							     go to, tempo). Right-clicking the picture or the title opens it too. -->

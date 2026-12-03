@@ -605,6 +605,7 @@ fn page_of(title: Option<String>, artist: Option<String>, tracks: &[LocalTrack])
         playlist_id: None,
         in_library: false,
         sections: Vec::new(),
+        moved_to: None,
     }
 }
 

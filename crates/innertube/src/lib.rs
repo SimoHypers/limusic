@@ -37,10 +37,10 @@ pub use models::metadata::{
     AccountIdentity, AccountInfo, NextResult, Rating, SearchResult, Segment, SongItem,
 };
 pub use models::player::{
-    find_format, find_video_format, pick_hls_variant, AudioQuality, Format, Live, PlaybackTracking,
-    PlayerResponse, StreamingData,
+    find_format, find_video_format, hls_audio_rendition, pick_hls_variant, AudioQuality, Format,
+    Live, PlaybackTracking, PlayerResponse, StreamingData,
 };
 pub use rustypipe_fallback::{FallbackError, StreamCandidate};
 pub use transport::{
-    cookie_sapisid, generate_cpn, without_healing, Error, Healing, InnerTube, Session,
+    cookie_sapisid, generate_cpn, without_healing, Error, Healing, InnerTube, Session, Watchtime,
 };

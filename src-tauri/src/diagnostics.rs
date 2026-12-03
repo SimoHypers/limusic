@@ -13,6 +13,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use tauri::{AppHandle, Manager};
@@ -24,9 +25,17 @@ use crate::db::Db;
 const MAX_CHARS: usize = 60_000;
 
 /// A current log shorter than this is a fresh launch, so the run that actually broke is the
-/// previous one — include it too rather than handing back six lines of startup. Covers the common
+/// previous one: include it too rather than handing back six lines of startup. Covers the common
 /// "it broke, I restarted, then I reported it".
 const FRESH_LOG_BYTES: u64 = 4096;
+
+/// A run younger than this also brings the previous one along, however much it has logged: a
+/// window that froze after hours is restarted and reported a few minutes later (#807), by which
+/// time startup alone can pass [`FRESH_LOG_BYTES`].
+const FRESH_RUN: Duration = Duration::from_secs(30 * 60);
+
+/// The most of the budget the previous run may take. This run gets the rest.
+const PREVIOUS_RUN_CHARS: usize = 20_000;
 
 /// Env vars worth knowing about in a report. Anything whose value can carry a credential is
 /// reported as `set` instead of printed.
@@ -43,6 +52,7 @@ const ENV_KEYS: &[&str] = &[
     "__NV_DISABLE_EXPLICIT_SYNC",
     "GDK_BACKEND",
     "LIMUSIC_GDK_BACKEND",
+    "LIMUSIC_WEB_RECOVERY",
     "APPIMAGE",
 ];
 
@@ -67,7 +77,7 @@ pub fn report(app: &AppHandle, db: &Db) -> String {
 
     let dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
     let budget = MAX_CHARS.saturating_sub(out.chars().count() + 64);
-    let log = redact(&log_text(&dir, budget));
+    let log = redact(&log_text(&dir, budget, crate::uptime()));
     out.push_str("\n--- log ---\n");
     // Redaction can grow the text (a short token becomes `<redacted>`), so trim again, from the
     // front: the lines nearest the failure are the last ones.
@@ -141,13 +151,14 @@ fn header(app: &AppHandle, db: &Db) -> String {
     let disabled = db.get_setting("disabled_stream_clients").unwrap_or_default();
     let _ = writeln!(
         out,
-        "Signed in: {} | Proxy: {} | Quality: {} | Normalize: {} | Crossfade: {} | Crossfade on skip: {} | Music videos: {} | Hide videos: {} | Disabled clients: {}",
+        "Signed in: {} | Language: {} | Proxy: {} | Quality: {} | Normalize: {} | Crossfade: {} | Music videos: {} | Hide videos: {} | Disabled clients: {}",
         yes_no(db.get_setting("session_cookie").is_some_and(|c| !c.is_empty())),
+        // The `hl` YouTube answers in, which decides which home shelves are recognised (#741).
+        db.get_setting("locale").unwrap_or_else(|| "en".into()),
         yes_no(db.get_setting("proxy").is_some_and(|p| !p.is_empty())),
         db.get_setting("quality").unwrap_or_else(|| "HIGH".into()),
         yes_no(db.get_setting("normalize_volume").as_deref() != Some("false")),
         crate::state::saved_crossfade(db).map_or_else(|| "off".into(), |s| format!("{s}s")),
-        yes_no(crate::state::saved_manual_crossfade(db)),
         yes_no(db.get_setting("music_videos").as_deref() == Some("true")),
         yes_no(db.get_setting("hide_videos").as_deref() == Some("true")),
         if disabled.is_empty() { "none".into() } else { disabled },
@@ -197,13 +208,20 @@ fn install_kind(app: &AppHandle) -> &'static str {
     "installed"
 }
 
+/// Whether the previous run's log belongs in the report: this run is under [`FRESH_RUN`] old, or
+/// has logged under [`FRESH_LOG_BYTES`]. `uptime` is `None` when unknown.
+fn include_previous(uptime: Option<Duration>, current_bytes: u64) -> bool {
+    uptime.is_some_and(|u| u < FRESH_RUN) || current_bytes < FRESH_LOG_BYTES
+}
+
 /// The log to include: this run, preceded by the previous one when this run has barely started.
-fn log_text(dir: &Path, budget: usize) -> String {
+fn log_text(dir: &Path, budget: usize, uptime: Option<Duration>) -> String {
     let current = dir.join("limusic.log");
     let previous = dir.join("limusic.log.1");
     let mut text = String::new();
-    if std::fs::metadata(&current).map(|m| m.len()).unwrap_or(0) < FRESH_LOG_BYTES {
-        if let Some(t) = tail(&previous, budget / 2) {
+    let current_bytes = std::fs::metadata(&current).map(|m| m.len()).unwrap_or(0);
+    if include_previous(uptime, current_bytes) {
+        if let Some(t) = tail(&previous, PREVIOUS_RUN_CHARS.min(budget / 2)) {
             text.push_str("=== previous run (limusic.log.1) ===\n");
             text.push_str(&t);
             text.push_str("\n=== this run (limusic.log) ===\n");
@@ -376,6 +394,37 @@ mod tests {
         assert!(out.starts_with("second line") || out.starts_with("third line"), "{out}");
         assert!(out.ends_with("third line\n"), "{out}");
         assert_eq!(tail(&path, 10_000).unwrap(), "first line\nsecond line\nthird line\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_previous_run_comes_along_while_this_one_is_young_or_short() {
+        let min = |m: u64| Some(Duration::from_secs(m * 60));
+        // A young run, however much it logged.
+        assert!(include_previous(min(5), 1_000_000));
+        assert!(!include_previous(min(30), 1_000_000));
+        // A short log, however old the run.
+        assert!(include_previous(min(600), 100));
+        assert!(include_previous(None, FRESH_LOG_BYTES - 1));
+        assert!(!include_previous(None, FRESH_LOG_BYTES));
+    }
+
+    #[test]
+    fn the_previous_run_takes_at_most_its_share() {
+        let dir = std::env::temp_dir().join("limusic-diag-prev-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "x".repeat(99) + "\n";
+        std::fs::write(dir.join("limusic.log.1"), line.repeat(1000)).unwrap();
+        std::fs::write(dir.join("limusic.log"), line.repeat(1000)).unwrap();
+
+        let young = log_text(&dir, 60_000, Some(Duration::from_secs(60)));
+        let (prev, this) = young.split_once("=== this run (limusic.log) ===").unwrap();
+        assert!(prev.starts_with("=== previous run (limusic.log.1) ===\n"), "{prev}");
+        assert!(prev.len() <= PREVIOUS_RUN_CHARS + 64, "{}", prev.len());
+        assert!(this.len() > 30_000, "{}", this.len());
+
+        let old = log_text(&dir, 60_000, Some(Duration::from_secs(3600)));
+        assert!(!old.contains("previous run"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

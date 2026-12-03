@@ -182,6 +182,15 @@ pub async fn toggle_shuffle(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Set shuffle on the playing queue without cycling: `mode` ∈ "off" | "on" | "dynamic". The page
+/// shuffle menu's pick when the queue already plays that page.
+#[tauri::command]
+pub async fn set_shuffle(state: St<'_>, mode: String) -> Result<(), String> {
+    let mode = crate::state::Shuffle::parse(&mode).ok_or("unknown shuffle mode")?;
+    state.inner().clone().set_shuffle_mode(mode).await;
+    Ok(())
+}
+
 /// `mode` ∈ "off" | "all" | "one".
 #[tauri::command]
 pub async fn set_repeat(state: St<'_>, mode: String) -> Result<(), String> {
@@ -239,6 +248,14 @@ pub async fn set_playback_params(
     state.set_playback_params(speed, semitones, reverb).await
 }
 
+/// Crossfade held off while the lyric editor is open or /review plays its song (#694). Session
+/// only: the crossfade setting is untouched.
+#[tauri::command]
+pub async fn set_crossfade_hold(state: St<'_>, on: bool) -> Result<(), String> {
+    state.set_crossfade_hold(on).await;
+    Ok(())
+}
+
 /// Vocal reduction. Session-only on purpose, never persisted, resets on restart like tempo/pitch.
 #[tauri::command]
 pub async fn set_karaoke(
@@ -279,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
 /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
 /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
 /// the webview can't overwrite them either.
-const UI_SETTINGS: [&str; 35] = [
+const UI_SETTINGS: [&str; 34] = [
     "volume",
     "proxy",
     "quality",
@@ -313,7 +330,6 @@ const UI_SETTINGS: [&str; 35] = [
     "lastfm_config",
     "crossfade",
     "crossfade_secs",
-    "crossfade_manual",
     "locale",
 ];
 
@@ -532,7 +548,7 @@ pub async fn set_setting(
     }
     // Both halves are one player setting. Applies from the next track change: the transition the
     // user is already hearing keeps the length it started with.
-    if key == "crossfade" || key == "crossfade_secs" || key == "crossfade_manual" {
+    if key == "crossfade" || key == "crossfade_secs" {
         state.apply_crossfade().await;
     }
     // The language YouTube answers in (#274). The SPA writes it whenever the two disagree, which is
@@ -909,6 +925,15 @@ pub async fn set_mini_compact(app: tauri::AppHandle, compact: bool) -> Result<()
 #[tauri::command]
 pub fn take_launch_args() -> Vec<String> {
     std::mem::take(&mut *crate::LAUNCH_ARGS.lock().unwrap())
+}
+
+/// The last time a window's web process died or hung and the page was reloaded (#807), handed
+/// over once so the main window can say so. Always `None` off Linux.
+#[tauri::command]
+pub fn take_web_recovery(
+    slot: State<'_, crate::webhealth::RecoverySlot>,
+) -> Option<crate::webhealth::WebRecovery> {
+    slot.take()
 }
 
 #[tauri::command]
@@ -1424,6 +1449,7 @@ pub async fn get_playlist(
             continuation: None,
             owned: false, // nothing to rename or delete; it rebuilds itself from what you play
             collaborative: false,
+            contributor: false,
             sort_menu: None, // built from local history, so YouTube has no order to give
             suggestions: None,
         });
@@ -1436,6 +1462,12 @@ pub async fn get_playlist(
     let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
     // Alongside YouTube's own thumbnail, not over it: the dialog offers to drop the custom one.
     page.cover = custom_cover(&state, &id);
+    // YouTube's header only calls a playlist collaborative once someone has joined it, so one
+    // opened from here reads closed until then. Read only: a private playlist can't take collaborators, so the
+    // mark doesn't count there, and only the commands that change it ever write it.
+    if !page.collaborative && page.privacy.as_deref() != Some("PRIVATE") {
+        page.collaborative = state.db.get_setting(&collab_key(&id)).is_some();
+    }
     Ok(page)
 }
 
@@ -1461,19 +1493,60 @@ pub fn play_counts(state: St<'_>) -> std::collections::HashMap<String, i64> {
     state.db.play_counts(0).into_iter().collect()
 }
 
-/// The stats page (#396): everything heard since `since` (unix secs, 0 for all time). The page
-/// picks the window, because the calendar it is drawn against is the webview's.
+/// The stats page (#396): everything heard since `since` (unix secs, 0 for all time), up to `until`
+/// or now. The page picks the window, because the calendar it is drawn against is the webview's.
+/// The Recap passes `until`, since in January it looks back at a year that has ended, and asks for
+/// more top songs (`top`, at most 100) to save as a playlist.
 #[tauri::command]
-pub fn listening_stats(state: St<'_>, since: i64) -> crate::stats::Stats {
-    let now = now_secs();
+pub fn listening_stats(
+    state: St<'_>,
+    since: i64,
+    until: Option<i64>,
+    top: Option<usize>,
+) -> crate::stats::Stats {
+    let now = until.map_or(now_secs(), |u| u.clamp(0, now_secs()));
     let since = since.clamp(0, now);
     let raw = state.db.listening(since, now);
     let all_time = !matches!(raw.first_at, Some(first) if since > first);
-    let mut stats = crate::stats::shape(raw, all_time);
+    let top = top.unwrap_or(crate::stats::TOP_SONGS).min(100);
+    let mut stats = crate::stats::shape(raw, all_time, top);
     for t in &mut stats.top_songs {
         t.song = shed_queue_context(std::mem::take(&mut t.song));
     }
+    if let Some(f) = &mut stats.first_song {
+        f.song = shed_queue_context(std::mem::take(&mut f.song));
+    }
     stats
+}
+
+/// The Recap's listening clock: the three songs played most in `[since, until)` at a local hour
+/// from `from` up to `to` (round past midnight when `from` is the larger).
+#[tauri::command]
+pub fn recap_hour_songs(
+    state: St<'_>,
+    since: i64,
+    until: i64,
+    from: i64,
+    to: i64,
+) -> Vec<crate::stats::TopSong> {
+    let rows = state.db.hour_songs(since, until.min(now_secs()), from, to);
+    let mut songs = crate::stats::hour_songs(rows, 3);
+    for t in &mut songs {
+        t.song = shed_queue_context(std::mem::take(&mut t.song));
+    }
+    songs
+}
+
+/// The Recap's day-by-day grid for its song of the year: plays of `video_id` per local day in
+/// `[since, until)`.
+#[tauri::command]
+pub fn recap_song_days(
+    state: St<'_>,
+    video_id: String,
+    since: i64,
+    until: i64,
+) -> Vec<(String, i64)> {
+    state.db.song_days(&video_id, since, until.min(now_secs()))
 }
 
 /// Home's Familiar Artists and the community shelf's seed (#497): the `limit` most played artists
@@ -1505,8 +1578,8 @@ fn on_repeat_songs(state: &Arc<AppState>) -> Vec<SongItem> {
 
 /// A play record is the whole `SongItem` as it sat in the queue, so it carries that slot's queue
 /// metadata: `queued`/`queued_by` when the track was "added to queue" (in a Listen Together session,
-/// stamped with who added it), `autoplay` when radio appended it, `set_video_id` from whatever
-/// playlist it was played from. None of that describes the song, so On Repeat sheds it: otherwise
+/// stamped with who added it), `autoplay` when radio appended it, `suggested` when dynamic shuffle
+/// lined it up, `set_video_id` from whatever playlist it was played from. None of that describes the song, so On Repeat sheds it: otherwise
 /// the row wears a session member's name forever, and playing On Repeat drops it into "Next in
 /// queue" instead of the playlist. Strips on read so rows already stored this way are fixed too.
 fn shed_queue_context(s: SongItem) -> SongItem {
@@ -1516,6 +1589,7 @@ fn shed_queue_context(s: SongItem) -> SongItem {
         queued_from: None,
         queued_by: None,
         autoplay: false,
+        suggested: false,
         set_video_id: None,
         added_by: None,
         added_by_avatars: Vec::new(),
@@ -1577,6 +1651,13 @@ pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
     }
     let client = metadata_client(&state)?;
     let mut page = state.it.album(client, &id).await.map_err(|e| e.to_string())?;
+    // No header and no tracks: YouTube took the album down, which it does when it re-releases one
+    // under a new id (#797). The old tracks still play and still link here.
+    if page.title.is_none() && page.items.is_empty() {
+        if let Some(moved) = relocate_album(&state, client, &id).await {
+            page = moved;
+        }
+    }
     // `album()` hands back the album audio for rows YouTube linked to a music video. With music
     // videos on, those rows play the video, as on YouTube Music, with the song a switch away (#442),
     // unless `videos_first` is off: some videos carry intros and extra scenes the song doesn't (#464).
@@ -1585,6 +1666,87 @@ pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
         crate::state::prefer_version(item, video);
     }
     Ok(page)
+}
+
+/// Where a taken-down album went, as `settings` remembers it: old browseId → new.
+const ALBUM_MOVED_PREFIX: &str = "album_moved:";
+
+/// The release that replaced album `id`, which YouTube took down (#797). Nothing about the album is
+/// left on YouTube, so the songs heard off it name it: a search for its title and artist finds the
+/// re-release. Their plays move onto its tracks, or the stats would count every song twice and the
+/// album twice, the old half stuck on a page that opens empty. The answer is kept for a playlist
+/// row that still links the old id once its plays are gone. `None` when nothing was heard off it
+/// or no release matches: the empty page stays.
+async fn relocate_album(
+    state: &AppState,
+    client: &innertube::YouTubeClient,
+    id: &str,
+) -> Option<AlbumPage> {
+    let heard: Vec<SongItem> =
+        state.db.album_listens(id).iter().filter_map(|j| serde_json::from_str(j).ok()).collect();
+    let key = format!("{ALBUM_MOVED_PREFIX}{id}");
+    let to = match state.db.get_setting(&key) {
+        Some(to) => to,
+        None => {
+            let first = heard.first()?;
+            let q = format!("{} {}", first.album.as_deref()?, first.artists);
+            let cards = state.it.search_cards(client, q.trim(), "albums").await.ok()?;
+            replacement(id, &heard, &cards)?.id.clone()
+        }
+    };
+    let mut page = state.it.album(client, &to).await.ok().filter(|p| !p.items.is_empty())?;
+    tracing::info!(from = id, to = %to, "album taken down; opening its re-release");
+    state.db.set_setting(&key, &to);
+    state.db.move_listens(&pair_tracks(&heard, &page.items));
+    page.moved_to = Some(to);
+    Some(page)
+}
+
+/// The search card that is `heard`'s album re-released: the same title, credited to an artist those
+/// songs credit, and explicit if they were, since a clean version has the same title and tracks.
+fn replacement<'a>(
+    id: &str,
+    heard: &[SongItem],
+    cards: &'a [BrowseItem],
+) -> Option<&'a BrowseItem> {
+    use crate::import::norm;
+    let title = norm(heard.first()?.album.as_deref()?);
+    let ids: Vec<&str> = heard.iter().filter_map(|s| s.artist_id.as_deref()).collect();
+    let names: Vec<String> = heard
+        .iter()
+        .filter_map(|s| s.artists.split([',', '&']).next().map(norm))
+        .filter(|n| !n.is_empty())
+        .collect();
+    let by = |c: &BrowseItem| {
+        let line = format!(" {} ", norm(c.subtitle.as_deref().unwrap_or_default()));
+        c.artist_runs.iter().any(|r| r.id.as_deref().is_some_and(|i| ids.contains(&i)))
+            || names.iter().any(|n| line.contains(&format!(" {n} ")))
+    };
+    let same: Vec<&BrowseItem> =
+        cards.iter().filter(|c| c.id != id && norm(&c.title) == title && by(c)).collect();
+    let explicit = heard.iter().any(|s| s.explicit);
+    same.iter().find(|c| c.explicit == explicit).or(same.first()).copied()
+}
+
+/// The plays to move, as [`Db::move_listens`] takes them: each song heard off the old album onto the
+/// new album's track of the same title, each track taken once. A music video is left alone (it isn't
+/// part of a release, so it keeps its id), and so is a song the re-release dropped.
+///
+/// [`Db::move_listens`]: crate::db::Db::move_listens
+fn pair_tracks(heard: &[SongItem], tracks: &[SongItem]) -> Vec<(String, String, String)> {
+    use crate::import::norm;
+    let mut free: Vec<&SongItem> = tracks.iter().collect();
+    heard
+        .iter()
+        .filter(|s| !s.is_video)
+        .filter_map(|s| {
+            let t = free.remove(free.iter().position(|t| norm(&t.title) == norm(&s.title))?);
+            if t.video_id == s.video_id {
+                return None;
+            }
+            Some((s.video_id.clone(), t.video_id.clone(), serde_json::to_string(t).ok()?))
+        })
+        .collect()
 }
 
 /// An artist page. `id` is the channel browseId (`UC…`).
@@ -1657,7 +1819,10 @@ pub async fn get_browse_grid(
 /// panel's "Next from" header; `shuffle: true` (page Shuffle buttons) turns shuffle on for
 /// this queue — pass the items in their real order, the backend shuffles. `continuation` is the
 /// page's next-page token when it has one: pass the tracks that are loaded and the backend walks
-/// the rest into the queue in the background, so playback starts on page 1.
+/// the rest into the queue in the background, so playback starts on page 1. `dynamic` is the page
+/// shuffle menu's pick: `true` starts dynamic shuffle (shuffle implied), `false` plain shuffle even
+/// when a sticky dynamic shuffle would carry over; omitted leaves it to the sticky rule.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn play_playlist(
     state: St<'_>,
@@ -1667,10 +1832,19 @@ pub async fn play_playlist(
     source_name: Option<String>,
     shuffle: Option<bool>,
     continuation: Option<String>,
+    dynamic: Option<bool>,
 ) -> Result<(), String> {
     let state = state.inner().clone();
     state
-        .play_tracks(items, start, source_id, source_name, shuffle.unwrap_or(false), continuation)
+        .play_tracks(
+            items,
+            start,
+            source_id,
+            source_name,
+            shuffle.unwrap_or(false),
+            continuation,
+            dynamic,
+        )
         .await;
     Ok(())
 }
@@ -1770,6 +1944,12 @@ pub(crate) const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
 /// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
 /// to someone else. A code, not a sentence: the UI words it in the user's language.
 const NOT_EDITABLE: &str = "not_editable";
+/// What the collaboration commands reject with, codes like [`NOT_EDITABLE`]: YouTube wouldn't
+/// open the playlist; it wouldn't and the playlist is left unlisted (the trip back to private
+/// failed too); the invite link no longer works.
+const COLLAB_REFUSED: &str = "collab_refused";
+const COLLAB_LEFT_UNLISTED: &str = "collab_left_unlisted";
+const INVITE_INVALID: &str = "invite_invalid";
 /// How long the membership index is trusted before a re-crawl. Adds and removes made in this app
 /// patch it as they happen, so this window only ever covers edits made somewhere else.
 const PLAYLIST_INDEX_TTL_SECS: i64 = 6 * 3600;
@@ -1832,11 +2012,12 @@ pub async fn sync_playlist_index(
             indexed.push(item.id);
             continue;
         };
-        // A collaborative playlist reads `owned: false` (YouTube drops the editable header on it)
-        // but is one you add to and remove from, so the membership index has to cover it too.
-        // Liked Music is exempt: YouTube sends it without the editable header, so it reads
-        // `owned: false` even though it is yours.
-        if item.id != LIKED_MUSIC_ID && !page.owned && !page.collaborative {
+        // A collaborative playlist you were invited to reads `owned: false` (YouTube drops the
+        // editable header on it) but is one you add to and remove from, so the membership index
+        // has to cover it too. One you only saved is collaborative as well, but not yours to add
+        // to (#546): `contributor` tells them apart. Liked Music is exempt: YouTube sends it
+        // without the editable header, so it reads `owned: false` even though it is yours.
+        if item.id != LIKED_MUSIC_ID && !page.owned && !page.contributor {
             readonly.push(item.id);
             continue;
         }
@@ -1996,17 +2177,120 @@ pub async fn create_playlist(
     state.it.create_playlist(client, &title).await.map_err(|e| e.to_string())
 }
 
+/// Open a playlist you own to collaborators, or close it again. Opening answers a fresh invite
+/// link; closing answers `None`.
+///
+/// `make_unlisted`: the playlist is private, which takes no collaborators, so it goes unlisted
+/// first, and back to private if collaboration still doesn't open.
+#[tauri::command]
+pub async fn set_playlist_collaboration(
+    state: St<'_>,
+    playlist_id: String,
+    enabled: bool,
+    make_unlisted: Option<bool>,
+) -> Result<Option<String>, String> {
+    let client = editable_playlist(&state, &playlist_id)?;
+    if !enabled {
+        state
+            .it
+            .playlist_disable_collaboration(client, &playlist_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        state.db.delete_setting(&collab_key(&playlist_id));
+        return Ok(None);
+    }
+    let unlisted = make_unlisted.unwrap_or(false);
+    if unlisted {
+        state
+            .it
+            .playlist_edit_details(client, &playlist_id, None, None, Some("UNLISTED"))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    match state.it.playlist_enable_collaboration(client, &playlist_id, unlisted).await {
+        Ok(link) => {
+            state.db.set_setting(&collab_key(&playlist_id), "1");
+            Ok(Some(link))
+        }
+        Err(e) => {
+            if unlisted {
+                let private = Some("PRIVATE");
+                if let Err(err) =
+                    state.it.playlist_edit_details(client, &playlist_id, None, None, private).await
+                {
+                    tracing::warn!(error = %err, "playlist left unlisted after collaboration failed");
+                    return Err(COLLAB_LEFT_UNLISTED.to_owned());
+                }
+            }
+            Err(match e {
+                innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
+                e => e.to_string(),
+            })
+        }
+    }
+}
+
+/// Another invite link for a playlist already open to collaborators. Never closes it, so a reply
+/// without a link leaves everyone who joined where they are.
+#[tauri::command]
+pub async fn playlist_invite_link(state: St<'_>, playlist_id: String) -> Result<String, String> {
+    let client = editable_playlist(&state, &playlist_id)?;
+    state.it.playlist_invite_link(client, &playlist_id).await.map_err(|e| match e {
+        innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
+        e => e.to_string(),
+    })
+}
+
+/// Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
+/// refused it in the way it refuses a collaborator already in (see
+/// `InnerTube::playlist_join_collaboration`), which the UI checks against the library.
+#[tauri::command]
+pub async fn join_playlist_collaboration(
+    state: St<'_>,
+    playlist_id: String,
+    token: String,
+) -> Result<bool, String> {
+    let client = editable_playlist(&state, &playlist_id)?;
+    let joined = match state.it.playlist_join_collaboration(client, &playlist_id, &token).await {
+        Ok(joined) => joined,
+        Err(innertube::Error::InviteInvalid) => return Err(INVITE_INVALID.to_owned()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !joined {
+        return Ok(false);
+    }
+    // Saved before as someone else's, the last crawl filed it as one the picker leaves out (#651).
+    // It takes songs from this account now, so take it off that list rather than wait on a crawl.
+    let bare = playlist_id.strip_prefix("VL").unwrap_or(&playlist_id);
+    let readonly: Option<Vec<String>> = state
+        .db
+        .get_setting(PLAYLIST_INDEX_READONLY)
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    if let Some(mut readonly) = readonly {
+        let before = readonly.len();
+        readonly.retain(|id| id.strip_prefix("VL").unwrap_or(id) != bare);
+        if readonly.len() != before {
+            state.db.set_setting(
+                PLAYLIST_INDEX_READONLY,
+                &serde_json::to_string(&readonly).unwrap_or_default(),
+            );
+        }
+    }
+    Ok(true)
+}
+
 /// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.
 ///
 /// Each field is `None` when the user left it alone, and only what changed is sent: an edit of
-/// the name must not blank a description we failed to read back off the page.
+/// the name must not blank a description we failed to read back off the page. `privacy` is
+/// YouTube's own word: `PUBLIC`, `UNLISTED` or `PRIVATE`.
 #[tauri::command]
 pub async fn edit_playlist_details(
     state: St<'_>,
     playlist_id: String,
     name: Option<String>,
     description: Option<String>,
-    public: Option<bool>,
+    privacy: Option<String>,
 ) -> Result<(), String> {
     // Nobody else can see a playlist on this machine, so there is no visibility to set.
     if is_local_playlist(&playlist_id) {
@@ -2020,9 +2304,10 @@ pub async fn edit_playlist_details(
             .edit_local_playlist(key, name, description.as_deref(), crate::db::now_secs())
             .map_err(db_err);
     }
+    if privacy.as_deref().is_some_and(|p| !matches!(p, "PUBLIC" | "UNLISTED" | "PRIVATE")) {
+        return Err(format!("Unknown playlist privacy {privacy:?}."));
+    }
     let client = editable_playlist(&state, &playlist_id)?;
-    // The switch is two-state; YouTube's third value (UNLISTED) is only ever left as it was.
-    let privacy = public.map(|p| if p { "PUBLIC" } else { "PRIVATE" });
     state
         .it
         .playlist_edit_details(
@@ -2030,10 +2315,15 @@ pub async fn edit_playlist_details(
             &playlist_id,
             name.as_deref(),
             description.as_deref(),
-            privacy,
+            privacy.as_deref(),
         )
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // A private playlist takes no collaborators.
+    if privacy.as_deref() == Some("PRIVATE") {
+        state.db.delete_setting(&collab_key(&playlist_id));
+    }
+    Ok(())
 }
 
 /// Custom playlist artwork, in both places it lives.
@@ -2208,6 +2498,11 @@ fn cover_key(playlist_id: &str) -> String {
     format!("playlist_cover:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
 }
 
+/// Set while a playlist was opened to collaborators from here. See `get_playlist`.
+fn collab_key(playlist_id: &str) -> String {
+    format!("playlist_collab:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
+}
+
 /// Set once a cover of ours has actually landed on the account, so a removal knows whether there
 /// is anything up there to warn about failing to clear.
 fn synced_key(playlist_id: &str) -> String {
@@ -2236,6 +2531,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
     let client = editable_playlist(&state, &playlist_id)?;
     state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
     state.db.forget_playlist(&playlist_id);
+    state.db.delete_setting(&collab_key(&playlist_id));
     crate::import::forget_source(&state, &playlist_id);
     Ok(())
 }
@@ -2311,6 +2607,7 @@ fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPage, 
         continuation: None, // it is all here: nothing to page through
         owned: true,
         collaborative: false,
+        contributor: false,
         sort_menu: None, // no server to keep an order, so every sort is done on the page
         suggestions: None, // YouTube suggests only for its own playlists
     })
@@ -2628,6 +2925,22 @@ pub async fn lt_set_server_url(state: St<'_>, url: String) -> Result<(), String>
     Ok(())
 }
 
+/// Host: let people in without asking. Persisted, so it holds for every room this user hosts.
+#[tauri::command]
+pub async fn lt_set_auto_admit(state: St<'_>, on: bool) -> Result<(), String> {
+    state.db.set_setting("lt_auto_admit", if on { "1" } else { "0" });
+    state.lt.set_auto_admit(on).await;
+    Ok(())
+}
+
+/// Host: let guests play, pause, skip, seek and edit the queue (#603). Persisted like auto-admit.
+#[tauri::command]
+pub async fn lt_set_allow_guests(state: St<'_>, on: bool) -> Result<(), String> {
+    state.db.set_setting("lt_guest_control", if on { "1" } else { "0" });
+    state.lt.set_allow_guests(on).await;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn lt_create_room(state: St<'_>, username: String) -> Result<(), String> {
     state.lt.create_room(username).await;
@@ -2743,8 +3056,13 @@ pub async fn choose_lyrics_source(
 }
 
 #[tauri::command]
-pub fn set_lyrics_offset(state: St<'_>, video_id: String, offset_ms: i64) {
-    crate::lyrics::set_offset(state.inner(), &video_id, offset_ms);
+pub async fn set_lyrics_offset(
+    state: St<'_>,
+    video_id: String,
+    offset_ms: i64,
+) -> Result<(), String> {
+    crate::lyrics::set_offset(state.inner(), &video_id, offset_ms).await;
+    Ok(())
 }
 
 /// Every lyrics provider in the user's order, for Settings and the source picker.
@@ -2848,8 +3166,8 @@ pub async fn limusic_rename(
 /// The song's live revision on the service now (`None`: no live lyric), for keeping a draft on top
 /// of a newer version.
 #[tauri::command]
-pub async fn limusic_live_revision(video_id: String) -> Result<Option<i64>, String> {
-    crate::limusic::live_revision(&video_id).await
+pub async fn limusic_live_revision(state: St<'_>, video_id: String) -> Result<Option<i64>, String> {
+    crate::limusic::live_revision(&crate::lyrics::filed_id(&state, &video_id)).await
 }
 
 /// The votes on the lyric Limusic has live for the song, this account's own, and whether the lyric
@@ -2859,6 +3177,7 @@ pub async fn limusic_lyric_state(
     state: St<'_>,
     video_id: String,
 ) -> Result<Option<crate::limusic::LyricState>, String> {
+    let video_id = crate::lyrics::filed_id(&state, &video_id);
     crate::limusic::lyric_state(state.inner(), &video_id).await
 }
 
@@ -2869,6 +3188,7 @@ pub async fn limusic_vote(
     video_id: String,
     value: i64,
 ) -> Result<crate::limusic::Votes, String> {
+    let video_id = crate::lyrics::filed_id(&state, &video_id);
     crate::limusic::vote(state.inner(), &video_id, value).await
 }
 
@@ -2880,6 +3200,7 @@ pub async fn limusic_report(
     reason: String,
     note: Option<String>,
 ) -> Result<(), String> {
+    let video_id = crate::lyrics::filed_id(&state, &video_id);
     crate::limusic::report(state.inner(), &video_id, &reason, note).await
 }
 
@@ -2901,7 +3222,7 @@ pub async fn limusic_review_claim(
     crate::limusic::review_claim(state.inner(), revision).await
 }
 
-/// One revision with its lines.
+/// One revision with its lines, for a reviewer or its author (the editor reopens a rejected one).
 #[tauri::command]
 pub async fn limusic_review_revision(
     state: St<'_>,
@@ -2918,7 +3239,7 @@ pub async fn limusic_live_lyrics(video_id: String) -> Option<crate::lyrics::Lyri
 }
 
 /// `verdict` is `approve` or `reject`. Resolves with the service's status for the revision.
-/// `lines` with an approval is the reviewer's fix (Fix before approving).
+/// `lines` with an approval is the reviewer's fix (Fix before approving), and `singers` its names.
 #[tauri::command]
 pub async fn limusic_review(
     state: St<'_>,
@@ -2927,9 +3248,10 @@ pub async fn limusic_review(
     verdict: String,
     reason: Option<String>,
     lines: Option<Vec<crate::lyrics::LyricLine>>,
+    singers: Option<std::collections::BTreeMap<String, String>>,
 ) -> Result<String, String> {
-    crate::limusic::review_verdict(state.inner(), revision, &video_id, &verdict, reason, lines)
-        .await
+    let s = state.inner();
+    crate::limusic::review_verdict(s, revision, &video_id, &verdict, reason, lines, singers).await
 }
 
 /// Why a reviewer rejected my latest version of the song, for the editor. `None` when there is
@@ -2939,10 +3261,23 @@ pub async fn limusic_my_rejection(
     state: St<'_>,
     video_id: String,
 ) -> Result<Option<crate::limusic::Rejection>, String> {
+    let video_id = crate::lyrics::filed_id(&state, &video_id);
     Ok(crate::limusic::my_rejection(state.inner(), &video_id).await)
 }
 
-/// The lyrics team (admins only): staff and contributors, or the handles holding `q`.
+/// Reviewers' notes on my lyrics, newest first.
+#[tauri::command]
+pub async fn limusic_notes(state: St<'_>) -> Result<Vec<crate::limusic::Note>, String> {
+    crate::limusic::notes(state.inner()).await
+}
+
+/// The notes up to `last` are read.
+#[tauri::command]
+pub async fn limusic_notes_seen(state: St<'_>, last: i64) -> Result<(), String> {
+    crate::limusic::notes_seen(state.inner(), last).await
+}
+
+/// The lyrics team (admins and leads): staff and contributors, or the handles holding `q`.
 #[tauri::command]
 pub async fn limusic_admin_accounts(
     state: St<'_>,
@@ -2951,7 +3286,7 @@ pub async fn limusic_admin_accounts(
     crate::limusic::admin_accounts(state.inner(), &q).await
 }
 
-/// Set a role, ban or unban (admins only).
+/// Set a role, ban or unban (admins; a lead only moves people between user and reviewer).
 #[tauri::command]
 pub async fn limusic_admin_update(
     state: St<'_>,
@@ -2986,6 +3321,84 @@ pub async fn limusic_submit(
 #[tauri::command]
 pub async fn lyrics_parse(text: String) -> Result<Vec<crate::lyrics::LyricLine>, String> {
     crate::lyrics::parse_file(&text)
+}
+
+/// Word-synced lines as an Enhanced LRC file, wherever the user picks in a save dialog. `false`
+/// when the dialog was cancelled and nothing was written. The lyrics footer offers it on the
+/// user's own Limusic lyric only (`LyricsFileButton.svelte`).
+#[tauri::command]
+pub async fn save_synced_lyrics(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    title: String,
+    artists: String,
+    lines: Vec<crate::lyrics::LyricLine>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let text = crate::lyrics::to_elrc(&lines);
+    // On the window, as the plugin's own `save()` does: on Windows a dialog with no owner can
+    // open behind the app.
+    let dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Enhanced LRC", &["lrc"])
+        .set_file_name(crate::lyrics::lrc_file_name(&title, &artists));
+    let Some(file) = dialog.blocking_save_file() else { return Ok(false) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The Recap's share card: a PNG the page drew, sent as the raw request body. Only a PNG: this
+/// writes wherever the user points the dialog, so it never writes anything else.
+fn recap_png(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+            Ok(bytes.clone())
+        }
+        _ => Err("not a png".into()),
+    }
+}
+
+/// Save the Recap's share card wherever the user picks, named by `x-file-name`. `false` when the
+/// dialog was cancelled. The dialog opens here, as for `save_synced_lyrics`, so the page never
+/// hands over a path to write to.
+#[tauri::command]
+pub async fn save_recap_card(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let png = recap_png(&request)?;
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| urlencoding::decode(v).ok())
+        .map_or_else(|| "limusic-recap.png".to_owned(), |v| v.into_owned());
+    let dialog =
+        app.dialog().file().set_parent(&window).add_filter("PNG", &["png"]).set_file_name(name);
+    let Some(file) = dialog.blocking_save_file() else { return Ok(false) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, png).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The Recap's share card onto the clipboard as an image, for pasting into a chat.
+#[tauri::command]
+pub async fn copy_recap_card(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+
+    let png = recap_png(&request)?;
+    let image = tauri::image::Image::from_bytes(&png).map_err(|e| e.to_string())?;
+    app.clipboard().write_image(&image).map_err(|e| e.to_string())
 }
 
 // --- Changelog ------------------------------------------------------------------------------
@@ -3724,5 +4137,94 @@ mod tests {
             SongItem { video_id: "abc".into(), title: "Grace".into(), ..Default::default() }
         );
         assert_eq!(row.title, played.title, "the song itself survives");
+    }
+
+    fn heard(id: &str, title: &str) -> SongItem {
+        SongItem {
+            video_id: id.into(),
+            title: title.into(),
+            artists: "underscores".into(),
+            artist_id: Some("UCunderscores".into()),
+            album: Some("fishmonger".into()),
+            album_id: Some("MPREb_old".into()),
+            explicit: true,
+            ..Default::default()
+        }
+    }
+
+    fn album_card(
+        id: &str,
+        title: &str,
+        by: &str,
+        by_id: Option<&str>,
+        explicit: bool,
+    ) -> BrowseItem {
+        BrowseItem {
+            kind: "album",
+            id: id.into(),
+            title: title.into(),
+            subtitle: Some(format!("Album • {by} • 2021")),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: vec![innertube::models::metadata::ArtistRun {
+                text: by.into(),
+                id: by_id.map(Into::into),
+            }],
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit,
+        }
+    }
+
+    /// #797: the re-release has the album's title and artist, and is as explicit as it was.
+    #[test]
+    fn a_taken_down_album_is_found_by_its_title_and_artist() {
+        let songs = [heard("a", "The fish song")];
+        let pick =
+            |cards: &[BrowseItem]| replacement("MPREb_old", &songs, cards).map(|c| c.id.clone());
+        let cards = [
+            album_card("MPREb_old", "fishmonger", "underscores", Some("UCunderscores"), true),
+            album_card(
+                "MPREb_bsides",
+                "fishmonger (b-sides and demos)",
+                "underscoresfan79",
+                None,
+                false,
+            ),
+            album_card("MPREb_clean", "Fishmonger", "underscores", Some("UCunderscores"), false),
+            album_card("MPREb_new", "fishmonger", "underscores", None, true),
+        ];
+        assert_eq!(pick(&cards).as_deref(), Some("MPREb_new"), "explicit, matched by name");
+        assert_eq!(pick(&cards[..3]).as_deref(), Some("MPREb_clean"), "clean when that's all");
+        assert_eq!(pick(&cards[..2]), None, "not itself, nor another title");
+        let tribute = [album_card("MPREb_t", "fishmonger", "Someone Else", Some("UCx"), true)];
+        assert_eq!(pick(&tribute), None, "another artist's album of the same name");
+    }
+
+    #[test]
+    fn plays_move_onto_the_track_of_the_same_title_once() {
+        let new = |id: &str, title: &str| SongItem {
+            album_id: Some("MPREb_new".into()),
+            ..heard(id, title)
+        };
+        let tracks = [new("n1", "The fish song"), new("n2", "70%"), new("same", "Bozo bozo bozo")];
+        let mv = SongItem { is_video: true, ..heard("mv", "The fish song") };
+        let moves = pair_tracks(
+            &[
+                mv,
+                heard("o1", "the FISH song"),
+                heard("o2", "70%"),
+                heard("o3", "70%"),
+                heard("same", "Bozo bozo bozo"),
+                heard("o4", "Dropped from the re-release"),
+            ],
+            &tracks,
+        );
+        let ids: Vec<_> = moves.iter().map(|(a, b, _)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(ids, [("o1", "n1"), ("o2", "n2")]);
+        let json: SongItem = serde_json::from_str(&moves[0].2).unwrap();
+        assert_eq!(json, tracks[0], "the new track is what the history shows from now on");
     }
 }

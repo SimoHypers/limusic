@@ -361,7 +361,7 @@ fn automatic_crossfade_runs_both_effected_decks_in_real_time() {
     }
 }
 
-/// A skip with the setting on plays both tracks at once for the fade length, and the app's queue
+/// A skip with crossfade on plays both tracks at once for the fade length, and the app's queue
 /// is left alone: a manual change has already moved it.
 #[test]
 fn manual_crossfade_overlaps_the_track_the_user_skipped_to() {
@@ -380,8 +380,7 @@ fn manual_crossfade_overlaps_the_track_the_user_skipped_to() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(1.5));
-    p.set_manual_crossfade(true);
-    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("first track playing", 5.0, || {
         p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2
@@ -389,7 +388,7 @@ fn manual_crossfade_overlaps_the_track_the_user_skipped_to() {
 
     // The skip itself. Nothing changes hands until mpv has the new file open, so the outgoing
     // track keeps playing through the resolve.
-    p.load(second.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(second.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("manual crossfade start", 5.0, || p.decks.fading.load(Ordering::Acquire));
     assert_eq!(p.decks.active.load(Ordering::Acquire), 1, "the new deck takes over");
     let (out, in_use) = (p.decks.mpv(0).unwrap(), p.decks.mpv(1).unwrap());
@@ -424,9 +423,10 @@ fn manual_crossfade_overlaps_the_track_the_user_skipped_to() {
     p.stop().unwrap();
 }
 
-/// Setting off: the old track is gone the moment the new one starts, with nothing to overlap.
+/// A plain load cuts straight over with crossfade on: a reload of the same song (karaoke, the
+/// song/video switch) must not overlap the song with itself.
 #[test]
-fn manual_crossfade_off_still_cuts_straight_over() {
+fn a_plain_load_still_cuts_straight_over() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("outgoing.wav");
     let second = dir.path().join("incoming.wav");
@@ -439,7 +439,6 @@ fn manual_crossfade_off_still_cuts_straight_over() {
         m.set_property("pause", true).unwrap();
     }
     p.set_crossfade(Some(1.5));
-    p.set_manual_crossfade(false);
     p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("first track playing", 5.0, || {
@@ -451,7 +450,7 @@ fn manual_crossfade_off_still_cuts_straight_over() {
         p.mpv().get_property::<String>("path").unwrap_or_default().ends_with("incoming.wav")
     });
     assert_eq!(p.decks.active.load(Ordering::Acquire), 0);
-    assert!(!p.decks.fading.load(Ordering::Acquire), "no overlap without the setting");
+    assert!(!p.decks.fading.load(Ordering::Acquire), "a plain load never overlaps");
     assert!(!p.decks.preloaded.load(Ordering::Acquire), "nothing was primed either");
     p.stop().unwrap();
 }
@@ -477,16 +476,15 @@ fn manual_crossfade_survives_a_second_skip() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(3.0));
-    p.set_manual_crossfade(true);
-    p.load(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("a playing", 5.0, || p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2);
 
-    p.load(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("first fade", 5.0, || p.is_crossfading());
     // Skip again while the first fade is still running. That fade must end, and a *new* one must
     // start from whatever is being heard by then.
-    p.load(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("first fade settled", 3.0, || !p.is_crossfading());
     wait_for("second fade", 6.0, || p.is_crossfading());
     let mut samples = 0;
@@ -532,15 +530,14 @@ fn manual_crossfade_survives_a_double_skip_before_the_fade_starts() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(3.0));
-    p.set_manual_crossfade(true);
-    p.load(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("a playing", 5.0, || p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2);
 
     // Two skips back to back, before the first one's file is open. The overlap that follows has
     // to be the one for the *last* skip: a `FileLoaded` from the abandoned load must not start it.
-    p.load(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
-    p.load(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("fade starts", 6.0, || p.is_crossfading());
     let incoming = p.decks.mpv(1).unwrap().get_property::<String>("path").unwrap_or_default();
     assert!(incoming.ends_with("c.wav"), "faded in the wrong track: {incoming}");
@@ -570,15 +567,14 @@ fn manual_crossfade_carries_repeat_one_over_to_the_new_deck() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(1.0));
-    p.set_manual_crossfade(true);
     p.set_loop_file(true).unwrap();
-    p.load(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("a playing", 5.0, || p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2);
 
     // `loop-file` lives on the deck, so the track the user skipped to has to be told about
     // repeat-one as well: otherwise it plays straight through a mode the app still reports as on.
-    p.load(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("first fade", 5.0, || p.is_crossfading());
     wait_for("first fade done", 6.0, || !p.is_crossfading());
     let second = p.mpv().get_property::<String>("loop-file").unwrap_or_default();
@@ -586,7 +582,7 @@ fn manual_crossfade_carries_repeat_one_over_to_the_new_deck() {
 
     // And off again: the deck holding an old `inf` from the track it faded out must not keep it.
     p.set_loop_file(false).unwrap();
-    p.load(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(c.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     wait_for("second fade", 5.0, || p.is_crossfading());
     wait_for("second fade done", 6.0, || !p.is_crossfading());
     let third = p.mpv().get_property::<String>("loop-file").unwrap_or_default();
@@ -613,15 +609,14 @@ fn manual_crossfade_honours_a_repeat_change_made_while_the_track_opens() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(1.0));
-    p.set_manual_crossfade(true);
     p.set_loop_file(true).unwrap();
-    p.load(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("a playing", 5.0, || p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2);
 
     // Repeat-one goes off while the picked track is still opening: the deck it lands on was set up
     // under the old value, so the swap has to write it again before that deck is heard.
-    p.load(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.set_loop_file(false).unwrap();
     wait_for("fade starts", 6.0, || p.is_crossfading());
     wait_for("fade done", 6.0, || !p.is_crossfading());
@@ -651,20 +646,124 @@ fn manual_crossfade_survives_a_queue_edit_while_the_track_is_opening() {
     }
     p.set_volume(100).unwrap();
     p.set_crossfade(Some(1.0));
-    p.set_manual_crossfade(true);
-    p.load(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(a.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.play().unwrap();
     wait_for("a playing", 5.0, || p.mpv().get_property::<f64>("time-pos").unwrap_or(0.0) > 0.2);
 
     // A queue edit drops the primed lookahead while the change the user already made is still
     // opening. That one is not a lookahead: dropping it would leave the app playing a track the
     // user never picked.
-    p.load(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.load_fading(b.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
     p.clear_playlist().unwrap();
     wait_for("fade starts", 6.0, || p.is_crossfading());
     wait_for("fade done", 6.0, || !p.is_crossfading());
     let playing = p.mpv().get_property::<String>("path").unwrap_or_default();
     assert!(playing.ends_with("b.wav"), "the queue edit dropped the picked track: {playing}");
+    p.stop().unwrap();
+}
+
+/// Null output in real time, paused, on both decks (the idle one is built here).
+fn two_null_decks(p: &Player) {
+    let idle = p.idle_mpv().unwrap();
+    for m in [p.mpv(), idle.as_ref()] {
+        m.set_property("ao", "null").unwrap();
+        m.set_property("ao-null-untimed", false).unwrap();
+        m.set_property("pause", true).unwrap();
+    }
+    p.set_volume(100).unwrap();
+}
+
+fn ended(events: &mut UnboundedReceiver<PlayerEvent>, count: &mut usize) {
+    while let Ok(event) = events.try_recv() {
+        match event {
+            PlayerEvent::TrackEnded => *count += 1,
+            PlayerEvent::Error(error)
+            | PlayerEvent::TrackFailed(error)
+            | PlayerEvent::LookaheadFailed(error) => panic!("playback: {error}"),
+            PlayerEvent::AudioDeviceLost => panic!("audio output lost"),
+            _ => {}
+        }
+    }
+}
+
+/// Crossfade turned off mid-song with the next track already preloaded on the other deck (the
+/// lyric editor opening, #694). `set_crossfade(None)` drops that preload, and the app re-primes:
+/// `clear_playlist` then `enqueue`, which must now append to the deck playing. The song then ends
+/// with no fade and mpv goes straight into the next one on the same deck, never idle.
+#[test]
+fn crossfade_turned_off_mid_song_reprimes_as_a_gapless_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.wav");
+    let second = dir.path().join("second.wav");
+    wav(&first, 2.5, |t| tone(440.0, t));
+    wav(&second, 2.5, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.set_crossfade(Some(1.5));
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    wait_for("incoming preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+
+    assert!(p.set_crossfade(None), "turning crossfade off is a flip");
+    assert!(!p.decks.preloaded.load(Ordering::Acquire), "the preload is dropped");
+    p.clear_playlist().unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2, "appended");
+
+    p.play().unwrap();
+    let (mut count, mut started) = (0, false);
+    wait_for("gapless advance into the second track", 6.0, || {
+        assert!(!p.decks.fading.load(Ordering::Acquire), "faded with crossfade off");
+        assert_eq!(p.decks.active.load(Ordering::Acquire), 0, "switched decks");
+        started |= p.mpv().get_property::<f64>("time-pos").is_ok();
+        assert!(!started || !p.is_idle(), "went idle instead of playing the appended track");
+        ended(&mut events, &mut count);
+        let on_second =
+            p.mpv().get_property::<String>("path").is_ok_and(|path| path.ends_with("second.wav"));
+        if count == 0 || !on_second {
+            return false;
+        }
+        p.mpv().get_property::<f64>("time-pos").is_ok_and(|t| t > 0.1)
+    });
+    assert_eq!(count, 1, "one queue advance");
+    assert!(!p.is_idle(), "went idle instead of playing the appended track");
+    assert!(!p.decks.preloaded.load(Ordering::Acquire));
+    p.stop().unwrap();
+}
+
+/// The reverse (leaving the editor mid-song): the next track was appended to mpv's playlist, and
+/// after the flip the re-prime puts it on the other deck, so the song fades into it.
+#[test]
+fn crossfade_turned_on_mid_song_reprimes_as_a_preload() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.wav");
+    let second = dir.path().join("second.wav");
+    wav(&first, 4.0, |t| tone(440.0, t));
+    wav(&second, 4.0, |t| tone(880.0, t));
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    let mut events = p.take_events().unwrap();
+    two_null_decks(&p);
+    p.load(first.to_str().unwrap(), &HashMap::new(), None, None, false).unwrap();
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 2, "appended");
+
+    assert!(p.set_crossfade(Some(1.5)), "turning crossfade on is a flip");
+    p.clear_playlist().unwrap();
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 1, "append dropped");
+    p.enqueue(second.to_str().unwrap()).unwrap();
+    wait_for("incoming preload", 5.0, || p.decks.preloaded.load(Ordering::Acquire));
+    assert_eq!(p.mpv().get_property::<i64>("playlist-count").unwrap(), 1, "not appended");
+
+    p.play().unwrap();
+    wait_for("crossfade start", 6.0, || p.decks.fading.load(Ordering::Acquire));
+    assert_eq!(p.decks.active.load(Ordering::Acquire), 1, "the preloaded deck took over");
+    let mut count = 0;
+    wait_for("fade start advance", 2.0, || {
+        ended(&mut events, &mut count);
+        count > 0
+    });
+    assert_eq!(count, 1, "one queue advance");
     p.stop().unwrap();
 }
 

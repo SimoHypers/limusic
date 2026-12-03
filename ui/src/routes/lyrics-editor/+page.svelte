@@ -21,6 +21,10 @@
 	//   - tempo: set while `active`, put back by the same effect's cleanup, which runs when the page
 	//     is left, another song starts, the window goes to the tray, the player view or theater
 	//     covers the page, or a Listen Together room is joined;
+	//   - crossfade: held off for as long as the page is open (#694), in every mode, under the
+	//     player view or theater, in the tray, across songs, and released when the page is left.
+	//     A fade swaps to the next song seconds before the end, where the last lines are. The
+	//     saved setting is untouched;
 	//   - position: the loop seeks. It is a timer on this page, so it stops with the page.
 	// Nothing else: it never pauses, and never touches the queue or repeat.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -55,6 +59,7 @@
 	} from '@hugeicons/core-free-icons';
 	import LimusicLoader from '$lib/components/LimusicLoader.svelte';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { Slider } from '$lib/components/ui/slider';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Textarea } from '$lib/components/ui/textarea';
@@ -68,7 +73,7 @@
 	import SongMap from '$lib/components/SongMap.svelte';
 	import * as api from '$lib/api';
 	import { isLocalId } from '$lib/api';
-	import { np, playAt, playback, seekTo, toast, ui } from '$lib/player.svelte';
+	import { holdCrossfade, np, playAt, playback, seekTo, toast, ui } from '$lib/player.svelte';
 	import { inRoom } from '$lib/lt.svelte';
 	import { link } from '$lib/link.svelte';
 	import { limusic, liveRevision, refreshAccount, submitLyrics } from '$lib/limusic.svelte';
@@ -79,13 +84,17 @@
 	import { keyOf, typing } from '$lib/shortcuts';
 	import { KIND_CLASS, KIND_LABEL } from '$lib/lyricsSources';
 	import {
+		NAME_MAX,
+		artistNames,
 		buildLines,
+		buildSingers,
 		draftKey,
 		estimateMs,
 		eventWallMs,
 		fieldText,
 		fromLyrics,
 		fromText,
+		namesFromArtists,
 		gapLine,
 		joinLines,
 		kindOf,
@@ -104,6 +113,7 @@
 		setLineText,
 		setLineTime,
 		splitLine,
+		singersOf,
 		stampTap,
 		startVoice,
 		toggleBg,
@@ -163,6 +173,9 @@
 	/** A reviewer fixing a submission before approving it (Fix before approving, on the review
 	 *  page): its lines are the start, and sending is the approval. Only for the song it is about. */
 	const fixing = limusic.fixing && track && limusic.fixing.videoId === track.videoId ? $state.snapshot(limusic.fixing) : null;
+	/** What the reviewer tells the author about the fix, sent with the approval. */
+	let fixNote = $state('');
+	const NOTE_PRESETS = ['review.note_preset_timing', 'review.note_preset_bg', 'review.note_preset_spelling', 'review.note_preset_split'] as const;
 	/** Why a reviewer turned down my last version of this song, said once at the top. */
 	let rejection = $state<api.LimusicRejection | null>(null);
 
@@ -180,6 +193,14 @@
 	let lines = $state.raw<EdLine[]>([]);
 	let nextId = 1;
 	let baseRevision: number | null = null;
+	/** The singers' names as typed (#768). Null for a draft saved before names: what is sent then
+	 *  leaves the live lyric's names as they are. */
+	let names = $state.raw<api.Singers | null>({});
+	/** Who the song is by, for naming singers nobody has named (`suggestNames`). */
+	const artists = opened ? artistNames(opened.artists, opened.artistRuns) : [];
+	/** The names were filled from the artists, or had no need to be: once per start, so names
+	 *  the user cleared stay cleared. */
+	let suggested = false;
 	let improving = $state(false);
 	let cur = $state(0);
 	let saveFailed = $state(false);
@@ -197,7 +218,7 @@
 		// ponytail: a fix lives on this page only, so it never overwrites the reviewer's own draft
 		// of the song. Leaving the page drops it; the submission is still in the queue.
 		if (!track || !lines.length || sent || fixing) return;
-		const json = packDraft({ v: 1, videoId: track.videoId, lines, nextId, baseRevision, improving });
+		const json = packDraft({ v: 1, videoId: track.videoId, lines, nextId, baseRevision, improving, singers: names ?? undefined });
 		saveFailed = !store(draftKey(track.videoId), json);
 	}
 
@@ -225,15 +246,20 @@
 			ls.findIndex((l) => l.words.length > 0 && !wordsTimed(l))
 		);
 
-	function begin(ls: EdLine[], isImproving: boolean) {
+	function begin(ls: EdLine[], isImproving: boolean, singers: api.Singers = {}) {
 		if (!ls.length) {
 			toast.error(t('lyrics_editor.start_failed'));
 			return;
 		}
 		nextId = Math.max(...ls.map((l) => l.id)) + 1;
 		improving = isImproving;
+		names = { ...singers };
+		// A reviewer's fix keeps the author's names: filling some in would change the submission.
+		suggested = !!fixing || Object.keys(singers).length > 0;
 		cur = firstTodo(ls);
 		setLines(ls);
+		// Unasked, only a lyric that is a duet already: a solo one stays unnamed.
+		if (singersOf(ls).length > 1) suggestNames(singersOf(ls));
 		flush();
 		mode = 'edit';
 		select(cur);
@@ -316,11 +342,28 @@
 		importText(await file.text());
 	}
 
+	/** The version a reviewer turned down, back on the stage to fix. Sending had cleared the draft,
+	 *  so the service's copy is the only one. It goes on top of what is live, like any start. */
+	let reopening = $state(false);
+	async function reopen() {
+		if (!rejection || reopening) return;
+		reopening = true;
+		try {
+			const rev = await api.limusicReviewRevision(rejection.revision);
+			// Started from something else, or left, while it was on its way.
+			if (alive && mode === 'start') begin(fromLyrics(rev.lyrics?.lines ?? []), false, rev.lyrics?.singers);
+		} catch {
+			toast.error(t('lyrics_editor.start_failed'));
+		} finally {
+			reopening = false;
+		}
+	}
+
 	let discardOpen = $state(false);
 	function discard() {
 		discardOpen = false;
 		// A fix starts over from the submission as it was sent.
-		if (fixing) return begin(fromLyrics(fixing.lines), false);
+		if (fixing) return begin(fromLyrics(fixing.lines), false, fixing.singers);
 		clearTimeout(saveTimer);
 		if (track) store(draftKey(track.videoId), null);
 		lines = [];
@@ -652,6 +695,28 @@
 		resetTake();
 	}
 
+	/** Singers nobody has named get the song's artists, Singer 1 the first: a duet when it starts,
+	 *  or the singers the Singer menu offers when it opens. Once, and never over a name. */
+	function suggestNames(singers: string[]) {
+		if (suggested || !names || Object.keys(names).length) return;
+		const s = namesFromArtists(singers, artists);
+		if (!Object.keys(s).length) return;
+		suggested = true;
+		names = s;
+		saveSoon();
+	}
+
+	/** A singer's name, typed. Saved with the draft like any other change. */
+	function setName(agent: string, name: string) {
+		names = { ...(names ?? {}), [agent]: name };
+		saveSoon();
+	}
+
+	function saveSoon() {
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(flush, 400);
+	}
+
 	/** Singer 1, singer 2, any other the lyric already names, and everyone together. */
 	const agents = $derived(
 		[
@@ -685,6 +750,8 @@
 
 	// --- Sending ---------------------------------------------------------------------------------
 	let sendOpen = $state(false);
+	/** The send dialog marks the song as instrumental instead of sending the draft. */
+	let marking = $state(false);
 	let submitting = $state(false);
 	/** What the service said to the last try, shown in the send dialog until the next one. */
 	let result = $state.raw<Message | null>(null);
@@ -693,29 +760,42 @@
 		if (fixing) return approveFix();
 		if (!track || !ready(miss)) return;
 		commitField();
+		marking = false;
 		result = null;
 		sendOpen = true;
 		// Who it goes out as, and whether it is reviewed first: fresh, it is on the dialog.
 		refreshAccount();
 	}
 
+	function openMark() {
+		if (!track) return;
+		marking = true;
+		result = null;
+		sendOpen = true;
+		refreshAccount();
+	}
+
 	async function submit() {
-		if (!track || !ready(miss) || submitting) return;
+		if (!track || !(marking || ready(miss)) || submitting) return;
 		commitField();
 		flush();
 		submitting = true;
 		result = null;
 		try {
+			const built = marking ? [] : buildLines(lines);
 			const outcome = await submitLyrics({
 				videoId: track.videoId,
-				lines: buildLines(lines),
+				lines: built,
 				title: track.title,
 				artist: track.artists,
 				album: track.album,
 				duration: track.duration,
-				baseRevision
+				baseRevision,
+				// `{}` lets a published mark land in the cache at once (`limusic::submit`).
+				singers: marking ? {} : names ? buildSingers(names, built) : undefined,
+				instrumental: marking
 			});
-			const m = submitMessage(outcome);
+			const m = submitMessage(outcome, marking);
 			if (m.sent) {
 				// It is on the service now: the draft has done its job.
 				clearTimeout(saveTimer);
@@ -737,7 +817,9 @@
 		commitField();
 		submitting = true;
 		try {
-			await api.limusicReview(fixing.revision, fixing.videoId, 'approve', undefined, buildLines(lines));
+			const built = buildLines(lines);
+			const singers = buildSingers(names ?? {}, built);
+			await api.limusicReview(fixing.revision, fixing.videoId, 'approve', fixNote.trim() || undefined, built, singers);
 			toast.success(t('review.approved_fixed'));
 			// Left while it was on its way: wherever the reviewer is now is not ours to move.
 			if (!alive) return;
@@ -778,14 +860,18 @@
 		history.back();
 	}
 
-	const previewLyrics = $derived<api.Lyrics>({
-		source: '',
-		provider: '',
-		synced: true,
-		instrumental: false,
-		pinned: false,
-		offset_ms: 0,
-		lines: buildLines(lines.filter((l) => l.time !== undefined || wordsTimed(l)))
+	const previewLyrics = $derived.by<api.Lyrics>(() => {
+		const shown = buildLines(lines.filter((l) => l.time !== undefined || wordsTimed(l)));
+		return {
+			source: '',
+			provider: '',
+			synced: true,
+			instrumental: false,
+			pinned: false,
+			offset_ms: 0,
+			lines: shown,
+			singers: buildSingers(names ?? {}, shown)
+		};
 	});
 	/** The preview as the player will show it: through `romanize::fill`, which also times a
 	 *  word-synced line's romanization by its words. The raw lines until it answers. */
@@ -819,14 +905,20 @@
 	// --- Keys -----------------------------------------------------------------------------------
 	// Unmodified, only ↑ / ↓ collide with the app's own keys (volume). This listens on the document,
 	// which a keydown reaches before the window, so it takes them first and the app-wide handler sees
-	// them already handled. Space stays play/pause here.
+	// them already handled. Space stays play/pause here. Every other app key needs Ctrl/Cmd, and a
+	// global hotkey needs Ctrl, Alt or Super (`parse_shortcut`), so bare letters and digits are ours.
 	function onKey(e: KeyboardEvent) {
 		if (mode !== 'edit' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+		// The now-playing view or theater mode over the page owns the keys: this handler runs before
+		// theirs (document before window), so it would take theater's F and the view's ↑ / ↓ volume.
+		if (np.open || ui.theaterOpen) return;
 		if (celebrate && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
 		const el = e.target;
 		if (typing(el)) return;
 		if (el instanceof HTMLElement && el.closest('[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=slider]')) return;
 		const k = keyOf(e);
+		// 1-9 and 0 by the key as well as by what it types: AZERTY's bare top row types & é " ...
+		const digit = /^[0-9]$/.test(e.key) ? e.key : /^Digit([0-9])$/.exec(e.code)?.[1];
 		if (k === 'f' || k === 'j') {
 			// A held key is one tap.
 			if (!e.repeat) tap(e);
@@ -836,9 +928,17 @@
 		else if (k === 'l') loopOn = !loopOn;
 		else if (k === 'b') bgMode = !bgMode;
 		else if (k === 'v') chooseVoice(!tapBg);
+		else if (k === 'e' && line) openText();
+		// Singer n, 0 for none, and only the singers the Singer menu offers: 9 must not invent a
+		// Singer 9. "Everyone" has no key: v1000 is not a digit.
+		else if (digit && line && (digit === '0' || agents.includes(`v${digit}`)))
+			updateLine(line.id, (l) => setAgent(l, digit === '0' ? undefined : `v${digit}`));
 		else return;
 		e.preventDefault();
 	}
+
+	// Its own onMount: the one below returns early without a track, and the hold is the page's.
+	onMount(() => holdCrossfade());
 
 	onMount(() => {
 		if (!track) {
@@ -860,11 +960,12 @@
 			})(),
 			track.videoId
 		);
-		if (fixing) begin(fromLyrics(fixing.lines), false);
+		if (fixing) begin(fromLyrics(fixing.lines), false, fixing.singers);
 		else if (draft) {
 			lines = draft.lines;
 			nextId = draft.nextId;
 			baseRevision = draft.baseRevision;
+			names = draft.singers ?? null;
 			improving = draft.improving;
 			cur = firstTodo(draft.lines);
 			tapBg = startVoice(draft.lines[cur].words);
@@ -897,8 +998,10 @@
 	});
 
 	const speedLabel = (s: number) => `${+s.toFixed(2)}x`;
-	const agentLabel = (a: string) =>
+	const singerN = (a: string) =>
 		a === 'v1000' ? t('lyrics_editor.singer_all') : t('lyrics_editor.singer_n', { n: Number(a.slice(1)) });
+	/** The singer's name where it has one, else "Singer 2". */
+	const agentLabel = (a: string) => names?.[a]?.trim() || singerN(a);
 
 	// --- Drawing ---------------------------------------------------------------------------------
 	/** The page's own width, from a ResizeObserver: the main area shrinks with the sidebar and the
@@ -1083,6 +1186,31 @@
 				title={fixing.author ? t('review.fixing_title', { handle: fixing.author }) : t('review.fixing_title_anonymous')}
 				body={t('review.fixing_body')}
 			/>
+			<!-- What the author reads about it, in Settings, without the reviewer's name. -->
+			<div class="mt-2 flex flex-col gap-2 rounded-xl border bg-card px-3.5 py-3">
+				<label class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+					<span class="text-sm font-semibold">{fixing.author ? t('review.note_for', { handle: fixing.author }) : t('review.note_for_anonymous')}</span>
+					<input
+						bind:value={fixNote}
+						maxlength="300"
+						placeholder={t('review.note_placeholder')}
+						class="min-w-48 flex-1 border-b border-border bg-transparent py-1 text-sm outline-none focus:border-primary"
+						onkeydown={(e) => (e.key === 'Enter' || e.key === 'Escape') && e.currentTarget.blur()}
+					/>
+				</label>
+				<div class="flex flex-wrap items-center gap-1.5">
+					{#each NOTE_PRESETS as key (key)}
+						<button
+							type="button"
+							class="h-7 cursor-pointer rounded-full border px-3 text-xs font-medium hover:bg-muted {fixNote === t(key) ? 'border-primary bg-primary/12' : ''}"
+							onclick={() => (fixNote = fixNote === t(key) ? '' : t(key))}
+						>
+							{t(key)}
+						</button>
+					{/each}
+				</div>
+				<p class="text-[12.5px] text-muted-foreground">{t('review.note_hint')}</p>
+			</div>
 		</div>
 	{:else if rejection && mode !== 'preview'}
 		<div class="px-6 pb-3">
@@ -1093,6 +1221,9 @@
 			>
 				{#snippet actions()}
 					<Button size="sm" variant="ghost" onclick={() => (rejection = null)}>{t('common.close')}</Button>
+					{#if mode === 'start'}
+						<Button size="sm" variant="outline" disabled={reopening} onclick={reopen}>{t('lyrics_editor.rejected_open')}</Button>
+					{/if}
 				{/snippet}
 			</LimusicNotice>
 		</div>
@@ -1214,7 +1345,7 @@
 							</Popover.Root>
 						{/if}
 						{#if startLines.length}
-							<Button onclick={() => begin(startLines, startKind === 'words')}>{t('lyrics_editor.start_use')}</Button>
+							<Button onclick={() => begin(startLines, startKind === 'words', start?.lyrics?.singers)}>{t('lyrics_editor.start_use')}</Button>
 						{/if}
 					</div>
 				</div>
@@ -1254,6 +1385,18 @@
 						<div class="mt-auto"><Button variant="outline" onclick={() => fileInput?.click()}>{t('lyrics_editor.start_file_go')}</Button></div>
 					</div>
 				</div>
+				{#if !fixing}
+					<div class="mt-3 flex flex-wrap items-center gap-3.5 rounded-xl border bg-card p-4">
+						<span class="flex size-[42px] shrink-0 items-center justify-center rounded-[11px] bg-muted">
+							<HugeiconsIcon icon={MusicNote01Icon} class="size-5" />
+						</span>
+						<div class="min-w-48 flex-1">
+							<p class="text-[15px] font-semibold">{t('lyrics_editor.start_mark')}</p>
+							<p class="mt-0.5 text-[13px] text-muted-foreground">{t('lyrics_editor.start_mark_hint')}</p>
+						</div>
+						<Button variant="outline" onclick={openMark}>{t('lyrics_editor.start_mark_go')}</Button>
+					</div>
+				{/if}
 			</div>
 		</div>
 	{:else if mode === 'preview'}
@@ -1358,13 +1501,14 @@
 							<Button variant="ghost" size="sm" class={textOpen ? 'bg-muted text-foreground' : 'text-muted-foreground'} aria-label={t('lyrics_editor.edit_text')} onclick={openText}>
 								<HugeiconsIcon icon={PencilEdit02Icon} class="size-4" />
 								<span class={wide ? '' : 'sr-only'}>{t('lyrics_editor.edit_text')}</span>
+								{#if wide}<kbd class={KEY}>E</kbd>{/if}
 							</Button>
-							<Popover.Root bind:open={singerOpen}>
+							<Popover.Root bind:open={singerOpen} onOpenChange={(o) => o && suggestNames(agents)}>
 								<Popover.Trigger class="{GHOST} {line?.agent ? 'text-foreground' : 'text-muted-foreground'}" aria-label={t('lyrics_editor.singer')} disabled={!line}>
 									<HugeiconsIcon icon={Mic01Icon} class="size-4" />
 									<span class={wide ? '' : 'sr-only'}>{line?.agent ? agentLabel(line.agent) : t('lyrics_editor.singer')}</span>
 								</Popover.Trigger>
-								<Popover.Content align="end" class="w-48 gap-0 p-1.5">
+								<Popover.Content align="end" class="w-56 gap-0 p-1.5">
 									<div role="radiogroup" aria-label={t('lyrics_editor.singer')}>
 										{#each [undefined, ...agents, 'v1000'] as a (a ?? '')}
 											{@const on = (line?.agent ?? undefined) === a}
@@ -1382,8 +1526,26 @@
 													{#if on}<HugeiconsIcon icon={Tick02Icon} class="size-3.5" />{/if}
 												</span>
 												{a ? agentLabel(a) : t('lyrics_editor.singer_none')}
+												{#if !a || /^v[1-9]$/.test(a)}<kbd class="{KEY} ml-auto">{a ? a.slice(1) : '0'}</kbd>{/if}
 											</button>
 										{/each}
+									</div>
+									<!-- Names for the whole song, not this line: the lyrics show one above each
+									     singer's turn. Enter is done, like picking a singer. -->
+									<div class="mt-1.5 flex flex-col gap-1.5 border-t px-1 pt-2.5 pb-1">
+										<span class="px-1 text-xs font-medium text-muted-foreground">{t('lyrics_editor.singer_names')}</span>
+										{#each [...agents, 'v1000'] as a (a)}
+											<Input
+												class="h-8"
+												value={names?.[a] ?? ''}
+												placeholder={singerN(a)}
+												maxlength={NAME_MAX}
+												aria-label={t('lyrics_editor.singer_name_of', { singer: singerN(a) })}
+												oninput={(e) => setName(a, e.currentTarget.value)}
+												onkeydown={(e) => e.key === 'Enter' && (singerOpen = false)}
+											/>
+										{/each}
+										<span class="px-1 text-xs text-muted-foreground">{t('lyrics_editor.singer_names_hint')}</span>
 									</div>
 								</Popover.Content>
 							</Popover.Root>
@@ -1747,6 +1909,9 @@
 					>
 						{t('lyrics_editor.done')}
 					</Button>
+				{:else if result.stale && marking}
+					<Button variant="ghost" onclick={() => (sendOpen = false)}>{t('common.close')}</Button>
+					<Button disabled={submitting} onclick={keepMine}>{t('lyrics_editor.stale_keep_mark')}</Button>
 				{:else if result.stale}
 					<Button
 						variant="outline"
@@ -1760,7 +1925,7 @@
 					<Button disabled={submitting} onclick={keepMine}>{t('lyrics_editor.stale_keep')}</Button>
 				{:else}
 					<Button variant="ghost" onclick={() => (sendOpen = false)}>{t('common.close')}</Button>
-					{#if result.key === 'lyrics_editor.err_unavailable' || result.key === 'lyrics_editor.err_signed_out'}
+					{#if /^lyrics_editor\.err_(unavailable|signed_out)(_mark)?$/.test(result.key)}
 						<Button disabled={submitting} onclick={submit}>{t('common.retry')}</Button>
 					{/if}
 				{/if}
@@ -1772,21 +1937,28 @@
 						<img src={thumb(cover, 120)} alt="" class="size-12 shrink-0 rounded-lg object-cover" draggable="false" />
 					{/if}
 					<div class="min-w-0">
-						<Dialog.Title class="font-heading text-lg leading-tight font-bold">{t('lyrics_editor.send_title')}</Dialog.Title>
+						<Dialog.Title class="font-heading text-lg leading-tight font-bold">
+							{marking ? t('lyrics_editor.send_mark_title') : t('lyrics_editor.send_title')}
+						</Dialog.Title>
 						<p class="truncate text-sm text-muted-foreground">{track.title}</p>
 					</div>
 				</div>
 			</Dialog.Header>
 			<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13.5px]">
-				<dt class="text-muted-foreground">{t('lyrics_editor.send_lines')}</dt>
-				<dd>{t('lyrics_editor.send_lines_value', { count: sung.length })}</dd>
+				{#if marking}
+					<dt class="text-muted-foreground">{t('lyrics_editor.send_mark_lyrics')}</dt>
+					<dd>{t('lyrics_editor.send_mark_lyrics_value')}</dd>
+				{:else}
+					<dt class="text-muted-foreground">{t('lyrics_editor.send_lines')}</dt>
+					<dd>{t('lyrics_editor.send_lines_value', { count: sung.length })}</dd>
+				{/if}
 				<dt class="text-muted-foreground">{t('lyrics_editor.send_as')}</dt>
 				<dd>{limusic.signedIn && !limusic.anonymous && limusic.handle ? limusic.handle : t('lyrics_editor.send_as_anonymous')}</dd>
 				<dt class="text-muted-foreground">{t('lyrics_editor.send_then')}</dt>
 				<dd>
 					{limusic.signedIn && !limusic.anonymous && limusic.account?.trusted
-						? t('lyrics_editor.send_then_live')
-						: t('lyrics_editor.send_then_review')}
+						? t(marking ? 'lyrics_editor.send_mark_then_live' : 'lyrics_editor.send_then_live')
+						: t(marking ? 'lyrics_editor.send_mark_then_review' : 'lyrics_editor.send_then_review')}
 				</dd>
 			</dl>
 			<Dialog.Footer>
@@ -1794,10 +1966,12 @@
 				<Button disabled={submitting} onclick={submit}>
 					{#if submitting}
 						<LimusicLoader class="size-4 text-current" />
+					{:else if marking}
+						<HugeiconsIcon icon={MusicNote01Icon} class="size-4" />
 					{:else}
 						<HugeiconsIcon icon={SentIcon} class="size-4" />
 					{/if}
-					{submitting ? t('lyrics_editor.sending') : t('lyrics_editor.submit')}
+					{submitting ? t('lyrics_editor.sending') : marking ? t('lyrics_editor.start_mark_go') : t('lyrics_editor.submit')}
 				</Button>
 			</Dialog.Footer>
 		{/if}

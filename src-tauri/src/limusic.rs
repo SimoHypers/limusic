@@ -12,6 +12,7 @@
 //! The HTTP half takes the server root and a token and knows nothing of `AppState`; the half
 //! below it is the glue that stores and emits.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -49,6 +50,9 @@ pub struct Account {
     pub trusted: bool,
     #[serde(default)]
     pub can_review: bool,
+    /// Reviewers' notes on this account's lyrics not read yet (`/v1/me` only).
+    #[serde(default)]
+    pub unread_notes: i64,
 }
 
 // --- HTTP ---------------------------------------------------------------------------------------
@@ -455,6 +459,13 @@ pub struct Submission {
     /// Seconds.
     pub duration: Option<f64>,
     pub base_revision: Option<i64>,
+    /// The singers' names (#768), `{}` for none. `None` (a draft from before names) leaves the
+    /// live lyric's names as they are.
+    #[serde(default)]
+    pub singers: Option<BTreeMap<String, String>>,
+    /// Marks the song as having no lyrics: sent with no lines, earns nothing.
+    #[serde(default)]
+    pub instrumental: bool,
 }
 
 /// What the service made of a submission. `Failed` carries its error code (`unauthorized`,
@@ -494,16 +505,23 @@ fn outcome(answer: Option<(u16, Value)>) -> Submitted {
 
 async fn post_revision(token: &str, s: &Submission) -> Submitted {
     let mut body = json!({
-        "lines": s.lines,
         "title": s.title.trim(),
         "artist": s.artist.trim(),
         "base_revision": s.base_revision,
     });
+    if s.instrumental {
+        body["instrumental"] = true.into();
+    } else {
+        body["lines"] = json!(s.lines);
+    }
     if let Some(album) = s.album.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         body["album"] = album.into();
     }
     if let Some(d) = s.duration.filter(|d| d.is_finite() && *d > 0.0) {
         body["duration"] = d.round().into();
+    }
+    if let Some(singers) = &s.singers {
+        body["singers"] = json!(singers);
     }
     let rb = crate::http::client()
         .post(url(&format!("/v1/lyrics/{}/revisions", s.video_id)))
@@ -511,7 +529,7 @@ async fn post_revision(token: &str, s: &Submission) -> Submitted {
     outcome(send(rb, Some(token)).await)
 }
 
-pub async fn submit(state: &AppState, s: Submission) -> Submitted {
+pub async fn submit(state: &AppState, mut s: Submission) -> Submitted {
     // The id goes into a path that carries the bearer token.
     if !plausible_id(&s.video_id) {
         return failed("invalid");
@@ -521,6 +539,9 @@ pub async fn submit(state: &AppState, s: Submission) -> Submitted {
         Ok(s) => s,
         Err(code) => return failed(&code),
     };
+    // Shown from another upload of the song: the edit is to that lyric. The cache stays the song's.
+    let filed = crate::lyrics::filed_id(state, &s.video_id);
+    let shown = std::mem::replace(&mut s.video_id, filed.clone());
     let mut result = post_revision(&t, &s).await;
     if result == failed("unauthorized") {
         // The service doesn't know the session any more. An anonymous account is replaced once and
@@ -534,21 +555,40 @@ pub async fn submit(state: &AppState, s: Submission) -> Submitted {
         }
     }
     if let Submitted::Published { revision } = &result {
-        // The lyric is live: the next look at this song shows it, not the old cached one.
+        // The lyric is live: the next look at this song shows it, not the old cached one. Sent
+        // without names, it kept the live lyric's, which only the service has: the next look asks.
+        let Some(singers) = s.singers else {
+            state.db.delete_lyrics(&shown);
+            return result;
+        };
         let answer = crate::lyrics::LimusicAnswer {
             origin: "community".into(),
             revision: Some(*revision),
+            authors: credit(&filed).await,
             lines: s.lines,
+            singers,
+            instrumental: s.instrumental,
             ..Default::default()
         };
         if let Some(mut l) = crate::lyrics::limusic_to_lyrics(answer) {
             l.provider = "limusic".into();
+            l.limusic_id = Some(filed);
             if let Ok(json) = serde_json::to_string(&l) {
-                state.db.put_lyrics(&s.video_id, Some(&json), crate::db::now_secs());
+                state.db.put_lyrics(&shown, Some(&json), crate::db::now_secs());
             }
         }
     }
     result
+}
+
+/// The live lyric's credit, from `/state` (never cached): every contributor of the song, oldest
+/// first. Empty when the service doesn't answer. A lyric cached without it shows no name (#744).
+async fn credit(video_id: &str) -> Vec<String> {
+    let rb = crate::http::client().get(url(&format!("/v1/lyrics/{video_id}/state")));
+    match send(rb, None).await {
+        Some((200, body)) => serde_json::from_value(body["authors"].clone()).unwrap_or_default(),
+        _ => vec![],
+    }
 }
 
 // --- Votes and reports --------------------------------------------------------------------------
@@ -738,6 +778,8 @@ pub(crate) async fn publish_for_test(admin: &str, video_id: &str) -> i64 {
         album: None,
         duration: Some(200.0),
         base_revision: live_revision(video_id).await.unwrap(),
+        singers: None,
+        instrumental: false,
     };
     match post_revision(admin, &s).await {
         Submitted::Published { revision } => revision,
@@ -800,6 +842,8 @@ pub struct Revision {
     pub note: Option<String>,
     pub created_at: i64,
     pub lyrics: Option<Lyrics>,
+    /// The revision marks the song as having no lyrics (`lyrics` is `None` then).
+    pub instrumental: bool,
     /// The author's revisions that went live and those a reviewer rejected; absent for mirrored ones.
     pub author_record: Option<Record>,
 }
@@ -818,6 +862,7 @@ struct RawRevision {
     kind: String,
     #[serde(default)]
     author: Option<String>,
+    #[serde(default)]
     lines: Vec<LyricLine>,
     title: String,
     artist: String,
@@ -832,14 +877,19 @@ struct RawRevision {
     created_at: i64,
     #[serde(default)]
     author_record: Option<Record>,
+    #[serde(default)]
+    singers: BTreeMap<String, String>,
 }
 
 fn parse_revision(body: Value) -> Option<Revision> {
     let r: RawRevision = serde_json::from_value(body).ok()?;
+    // Every stored lyric is word-synced, so no lines is an instrumental mark.
+    let instrumental = r.lines.is_empty();
     let answer = crate::lyrics::LimusicAnswer {
         origin: "community".into(),
         revision: Some(r.revision),
         lines: r.lines,
+        singers: r.singers,
         ..Default::default()
     };
     Some(Revision {
@@ -856,6 +906,7 @@ fn parse_revision(body: Value) -> Option<Revision> {
         note: r.note,
         created_at: r.created_at,
         lyrics: crate::lyrics::limusic_to_lyrics(answer),
+        instrumental,
         author_record: r.author_record,
     })
 }
@@ -913,6 +964,7 @@ async fn post_verdict(
     verdict: &str,
     reason: Option<&str>,
     lines: Option<&[LyricLine]>,
+    singers: Option<&BTreeMap<String, String>>,
 ) -> Result<String, String> {
     let mut body = json!({ "verdict": verdict });
     if let Some(r) = clip_reason(reason) {
@@ -920,6 +972,9 @@ async fn post_verdict(
     }
     if let Some(l) = lines {
         body["lines"] = json!(l);
+    }
+    if let Some(s) = singers {
+        body["singers"] = json!(s);
     }
     let rb =
         crate::http::client().post(url(&format!("/v1/revisions/{revision}/review"))).json(&body);
@@ -979,7 +1034,8 @@ pub async fn live_lyrics(video_id: &str) -> Option<Lyrics> {
 /// `rejected`, or `reverted` for a live lyric that was taken down. An approval puts the lyric in
 /// this device's cache in place of the old one, and a takedown forgets the cached one. `lines`,
 /// with an approval of a pending revision, is the reviewer's fix: it goes live in place of what
-/// was sent, still the author's.
+/// was sent, still the author's. `singers` go with it, the fix's names; without them the author's
+/// stay.
 pub async fn review_verdict(
     state: &AppState,
     revision: i64,
@@ -987,15 +1043,18 @@ pub async fn review_verdict(
     verdict: &str,
     reason: Option<String>,
     lines: Option<Vec<LyricLine>>,
+    singers: Option<BTreeMap<String, String>>,
 ) -> Result<String, String> {
     if !matches!(verdict, "approve" | "reject")
         || !plausible_id(video_id)
         || (lines.is_some() && verdict != "approve")
+        || (singers.is_some() && lines.is_none())
     {
         return Err("invalid".into());
     }
     let t = session(state)?;
-    let sent = post_verdict(&t, revision, verdict, reason.as_deref(), lines.as_deref()).await;
+    let (reason, lines) = (reason.as_deref(), lines.as_deref());
+    let sent = post_verdict(&t, revision, verdict, reason, lines, singers.as_ref()).await;
     let status = checked(state, &t, sent)?;
     if verdict == "approve" {
         // The lyric just went live: the next look at this song shows it, not the cached one. The
@@ -1003,6 +1062,7 @@ pub async fn review_verdict(
         state.db.delete_lyrics(video_id);
         if let Some(mut l) = get_revision(&t, revision).await.ok().and_then(|r| r.lyrics) {
             l.provider = "limusic".into();
+            l.authors = credit(video_id).await;
             if let Ok(json) = serde_json::to_string(&l) {
                 state.db.put_lyrics(video_id, Some(&json), crate::db::now_secs());
             }
@@ -1031,9 +1091,11 @@ pub async fn revert(
 }
 
 /// Why a reviewer rejected this account's latest version of the song, when that is the latest and
-/// nothing went live after it. `None` with no session, or nothing to say.
+/// nothing went live after it. `None` with no session, or nothing to say. `revision` is that version,
+/// which the service still serves to its author, so the editor can open it again.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Rejection {
+    pub revision: i64,
     pub reason: Option<String>,
     pub at: Option<i64>,
 }
@@ -1041,6 +1103,7 @@ pub struct Rejection {
 fn parse_rejection(body: &Value) -> Option<Rejection> {
     let r = body.get("my_rejected").filter(|r| r.is_object())?;
     Some(Rejection {
+        revision: r["revision"].as_i64()?,
         reason: r["reason"].as_str().map(str::to_owned).filter(|s| !s.trim().is_empty()),
         at: r["at"].as_i64(),
     })
@@ -1055,8 +1118,50 @@ pub async fn my_rejection(state: &AppState, video_id: &str) -> Option<Rejection>
     }
 }
 
+// --- Notes ---------------------------------------------------------------------------------------
+
+/// What a reviewer decided about this account's lyrics: a reject, a takedown, or an approval that
+/// fixed the lines or came with a word. Never who decided it.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub id: i64,
+    pub revision: i64,
+    pub video_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    /// `approve`, `reject` or `takedown`.
+    pub verdict: String,
+    #[serde(default)]
+    pub fixed: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub at: i64,
+    #[serde(default)]
+    pub unread: bool,
+}
+
+/// The 50 latest notes, newest first.
+pub async fn notes(state: &AppState) -> Result<Vec<Note>, String> {
+    let t = session(state)?;
+    let r = expect(send(crate::http::client().get(url("/v1/me/notes")), Some(&t)).await, 200)
+        .and_then(|b| serde_json::from_value(b["notes"].clone()).map_err(|_| "unavailable".into()));
+    checked(state, &t, r)
+}
+
+/// Every note up to `last` is read.
+pub async fn notes_seen(state: &AppState, last: i64) -> Result<(), String> {
+    let t = session(state)?;
+    let rb = crate::http::client().post(url("/v1/me/notes/seen")).json(&json!({ "last": last }));
+    let r = expect(send(rb, Some(&t)).await, 204).map(drop);
+    checked(state, &t, r)
+}
+
 // --- Admin ---------------------------------------------------------------------------------------
-// For `role: admin`: who reviews, and bans. The service refuses anyone else with `forbidden`.
+// For `role: admin`, and `lead` (who only makes and unmakes reviewers): who reviews, and bans. The
+// service refuses anyone else with `forbidden`.
 
 /// One linked account as the team page lists it.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -1077,6 +1182,24 @@ pub struct Member {
     pub joined_at: i64,
     #[serde(default)]
     pub you: bool,
+    /// How this account reviews. Absent from an older service.
+    #[serde(default)]
+    pub reviews: Option<ReviewStats>,
+}
+
+/// One account's verdicts, from the service's review log.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ReviewStats {
+    pub total: i64,
+    pub approved: i64,
+    pub fixed: i64,
+    pub rejected: i64,
+    pub taken_down: i64,
+    /// Its approvals that were taken down since.
+    pub overturned: i64,
+    pub last_30_days: i64,
+    pub last_at: Option<i64>,
 }
 
 /// Staff and the contributors with points for an empty `q`, else the handles that hold it.
@@ -1100,7 +1223,9 @@ pub async fn admin_update(
     // The handle goes into a path that carries the bearer token.
     let plausible = (3..=20).contains(&handle.len())
         && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    if !plausible || role.as_deref().is_some_and(|r| !matches!(r, "user" | "reviewer" | "admin")) {
+    if !plausible
+        || role.as_deref().is_some_and(|r| !matches!(r, "user" | "reviewer" | "lead" | "admin"))
+    {
         return Err("invalid".into());
     }
     let mut body = json!({});
@@ -1122,18 +1247,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn team_rows_and_notes_read_from_this_service_and_an_older_one() {
+        let old = json!({"handle": "kanade", "role": "reviewer"});
+        let m: Member = serde_json::from_value(old).unwrap();
+        assert_eq!(m.reviews, None);
+        let new = json!({"handle": "kanade", "role": "lead",
+            "reviews": {"total": 4, "fixed": 1, "overturned": 1, "last_at": null}});
+        let m: Member = serde_json::from_value(new).unwrap();
+        let r = m.reviews.unwrap();
+        assert_eq!(
+            (m.role.as_str(), r.total, r.fixed, r.approved, r.last_at),
+            ("lead", 4, 1, 0, None)
+        );
+        let n: Vec<Note> = serde_json::from_value(json!([{"id": 9, "revision": 3,
+            "video_id": "dQw4w9WgXcQ", "title": "T", "artist": "A", "verdict": "approve",
+            "fixed": true, "reason": null, "at": 5, "unread": true}]))
+        .unwrap();
+        assert!(n[0].fixed && n[0].unread && n[0].reason.is_none());
+    }
+
+    #[test]
     fn a_rejection_is_read_only_when_the_service_names_one() {
         assert_eq!(parse_rejection(&json!({"my_rejected": null})), None);
         assert_eq!(parse_rejection(&json!({})), None);
         assert_eq!(
             parse_rejection(&json!({"my_rejected": {"revision": 4, "reason": "timing", "at": 9}})),
-            Some(Rejection { reason: Some("timing".into()), at: Some(9) })
+            Some(Rejection { revision: 4, reason: Some("timing".into()), at: Some(9) })
         );
         // No reason given is still a rejection, with nothing to quote.
         assert_eq!(
             parse_rejection(&json!({"my_rejected": {"revision": 4, "reason": " "}})),
-            Some(Rejection { reason: None, at: None })
+            Some(Rejection { revision: 4, reason: None, at: None })
         );
+        // Nothing to open again, nothing to say.
+        assert_eq!(parse_rejection(&json!({"my_rejected": {"reason": "timing"}})), None);
     }
 
     #[test]
@@ -1249,6 +1396,8 @@ mod tests {
             album: None,
             duration: Some(200.4),
             base_revision: base,
+            singers: None,
+            instrumental: false,
         };
         let two = || vec![line(1000, &["hello", "there"]), line(3000, &["general", "kenobi"])];
 
@@ -1325,6 +1474,8 @@ mod tests {
             album: None,
             duration: Some(200.0),
             base_revision: None,
+            singers: None,
+            instrumental: false,
         };
         let sent = post_revision(&anon, &sub).await;
         assert!(matches!(sent, Submitted::Pending { .. }), "an anonymous submit waits: {sent:?}");
@@ -1370,6 +1521,8 @@ mod tests {
             album: None,
             duration: Some(120.0),
             base_revision: base,
+            singers: None,
+            instrumental: false,
         };
         let first = vec![line(1000, &["one", "two"]), line(3000, &["three", "four"])];
         let Submitted::Pending { revision } = post_revision(&anon, &sub(first.clone(), None)).await
@@ -1383,7 +1536,7 @@ mod tests {
         assert_eq!(r.lyrics.unwrap().lines.len(), 2);
         assert_eq!(get_revision(&user, revision).await.unwrap_err(), "forbidden");
         assert_eq!(
-            post_verdict(&admin, revision, "approve", None, None).await.unwrap(),
+            post_verdict(&admin, revision, "approve", None, None, None).await.unwrap(),
             "published"
         );
         assert!(get_queue(&admin, None)
@@ -1392,13 +1545,13 @@ mod tests {
             .items
             .iter()
             .all(|i| i.revision != revision));
-        // Approving the live revision again keeps it (it is how a reported one is cleared).
+        // Once live, it is reviewed again only for open reports: a second approval is refused.
         assert_eq!(
-            post_verdict(&admin, revision, "approve", None, None).await.unwrap(),
-            "published"
+            post_verdict(&admin, revision, "approve", None, None, None).await.unwrap_err(),
+            "not_reviewable"
         );
         assert_eq!(
-            post_verdict(&admin, 99999, "approve", None, None).await.unwrap_err(),
+            post_verdict(&admin, 99999, "approve", None, None, None).await.unwrap_err(),
             "not_found"
         );
         // An edit from the same anonymous account waits, and a reject carries a reason.
@@ -1411,12 +1564,77 @@ mod tests {
         };
         let q = get_queue(&admin, None).await.unwrap();
         assert_eq!(q.items.iter().find(|i| i.revision == edit).unwrap().kind, "edit");
-        let said = post_verdict(&admin, edit, "reject", Some("  the timing is wrong "), None).await;
+        let said =
+            post_verdict(&admin, edit, "reject", Some("  the timing is wrong "), None, None).await;
         assert_eq!(said.unwrap(), "rejected");
         // Revert to no lyric, then the live revision is gone.
         assert_eq!(post_revert(&admin, "CCCCCCCCCCC", None, Some("test")).await.unwrap(), None);
         assert_eq!(live_revision("CCCCCCCCCCC").await.unwrap(), None);
         assert_eq!(post_revert(&user, "CCCCCCCCCCC", None, None).await.unwrap_err(), "forbidden");
+    }
+
+    /// Same local service: singers' names (#768) go out with a submission and a fix, and come back
+    /// with the lyric. Needs LIMUSIC_TEST_ADMIN.
+    #[tokio::test]
+    #[ignore = "needs a local lyrics server"]
+    async fn local_service_singers() {
+        let admin = std::env::var("LIMUSIC_TEST_ADMIN").unwrap();
+        let id = "SSSSSSSSSSS";
+        let line = |t: u64, agent: &str| LyricLine {
+            time_ms: Some(t),
+            end_time_ms: Some(t + 900),
+            text: "la la".into(),
+            words: Some(
+                (0..2)
+                    .map(|i| crate::lyrics::LyricWord {
+                        text: "la ".into(),
+                        start_ms: t + i * 400,
+                        end_ms: t + i * 400 + 380,
+                        bg: false,
+                    })
+                    .collect(),
+            ),
+            agent: Some(agent.into()),
+            ..Default::default()
+        };
+        let names = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs.iter().map(|(a, n)| (a.to_string(), n.to_string())).collect()
+        };
+        let sub = |base, singers| Submission {
+            video_id: id.into(),
+            lines: vec![line(1000, "v1"), line(3000, "v2"), line(5000, "v1")],
+            title: "A duet".into(),
+            artist: "Two artists".into(),
+            album: None,
+            duration: Some(200.0),
+            base_revision: base,
+            singers,
+            instrumental: false,
+        };
+        let both = names(&[("v1", "Rick"), ("v2", "Ed"), ("v3", "Nobody")]);
+        let Submitted::Published { revision } = post_revision(&admin, &sub(None, Some(both))).await
+        else {
+            panic!("an admin publishes at once");
+        };
+        let shown = live(id).await.unwrap().lyrics.unwrap();
+        assert_eq!(shown.singers, names(&[("v1", "Rick"), ("v2", "Ed")]), "only singers it has");
+        // Without names the live ones stay, so the same lines are no change.
+        assert_eq!(post_revision(&admin, &sub(Some(revision), None)).await, failed("unchanged"));
+
+        // A pending edit that renames one, and a reviewer's fix of the name.
+        let anon = post_anonymous().await.unwrap();
+        let rik = names(&[("v1", "Rik"), ("v2", "Ed")]);
+        let Submitted::Pending { revision: edit } =
+            post_revision(&anon, &sub(Some(revision), Some(rik.clone()))).await
+        else {
+            panic!("an anonymous edit waits");
+        };
+        assert_eq!(get_revision(&admin, edit).await.unwrap().lyrics.unwrap().singers, rik);
+        let fixed = names(&[("v1", "Rick Astley"), ("v2", "Ed")]);
+        let lines = sub(None, None).lines;
+        let said = post_verdict(&admin, edit, "approve", None, Some(&lines), Some(&fixed)).await;
+        assert_eq!(said.unwrap(), "published");
+        assert_eq!(live(id).await.unwrap().lyrics.unwrap().singers, fixed);
     }
 
     #[test]

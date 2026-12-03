@@ -7,7 +7,12 @@ import type { BrowseItem } from './api';
 import { parseYtStart } from './timecode.ts';
 
 /** `start` is the `t=` / `start=` offset in seconds, and only ever set on a song. */
-export type LinkTarget = { kind: BrowseItem['kind']; id: string; start?: number };
+export type LinkTarget = {
+	kind: BrowseItem['kind'];
+	id: string;
+	start?: number;
+	collabToken?: string;
+};
 
 /** A song target, carrying the link's start time when it has a usable one. */
 function song(id: string, u: URL): LinkTarget {
@@ -44,7 +49,11 @@ export function parseYtLink(input: string): LinkTarget | null {
 	// Playlist browse ids carry a `VL` prefix that the URL doesn't (the mirror of ShareDialog).
 	// An album shared as its `OLAK5uy_…` audio playlist opens as a playlist of the same tracks;
 	// resolving it back to the `MPRE…` album page would cost a lookup for a near-identical page.
-	if (list) return { kind: 'playlist', id: `VL${list.replace(/^VL/, '')}` };
+	if (list) {
+		const jct = u.searchParams.get('jct')?.trim();
+		const id = `VL${list.replace(/^VL/, '')}`;
+		return jct ? { kind: 'playlist', id, collabToken: jct } : { kind: 'playlist', id };
+	}
 
 	if (seg === 'channel' && rest) return { kind: 'artist', id: rest };
 	// YTM's own pages: albums, playlists and artists all live under /browse, told apart by the id.

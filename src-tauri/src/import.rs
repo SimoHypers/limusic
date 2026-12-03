@@ -72,7 +72,7 @@ const VERSIONS: &[&str] = &[
 
 /// Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that
 /// isn't a letter or digit as a space. Letters of every script survive.
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.nfkd() {
         match c {

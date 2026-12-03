@@ -30,6 +30,10 @@ pub struct SongItem {
     /// The album's browseId (`MPRE…`), when the row links one — lets the UI navigate to the album.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album_id: Option<String>,
+    /// The release year ("2025"), from the queue byline's last segment or the album page header.
+    /// Absent on rows that don't carry one (search, playlists, local files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<String>,
     /// The row's play count as YouTube abbreviates it ("53M"), from an album page's plays column.
@@ -81,6 +85,11 @@ pub struct SongItem {
     /// "Autoplay" divider + player-bar badge. Pure queue metadata, never parsed.
     #[serde(default)]
     pub autoplay: bool,
+    /// Lined up by dynamic shuffle between the playlist's own tracks, off the playlist's radio.
+    /// Drives the queue panel's mark, and is what turning shuffle off takes back out. Pure queue
+    /// metadata, never parsed.
+    #[serde(default)]
+    pub suggested: bool,
     /// This row links a music video, not the audio track ([`is_video_row`]). Drives the
     /// "hide music videos" setting; computed once here, never re-derived downstream.
     #[serde(default)]
@@ -309,6 +318,9 @@ pub struct AccountIdentity {
     pub thumbnail: Option<String>,
     pub channel_id: Option<String>,
     pub data_sync_id: String,
+    /// `pageIdToken.pageId`: only a brand channel has one. The watch-history ping needs it as a
+    /// header, because a GET carries no `onBehalfOfUser` (#736).
+    pub page_id: Option<String>,
     /// YouTube's current/default marker. The app's persisted choice may deliberately differ.
     pub is_selected: bool,
 }
@@ -528,7 +540,7 @@ fn parse_account_identity(
     });
     let is_selected = item.get("isSelected").and_then(Value::as_bool).unwrap_or(false);
     let selected_response_id = is_selected.then_some(response_id).flatten().map(str::to_owned);
-    let data_sync_id = token_data_sync_id.or(page_id).or(selected_response_id)?;
+    let data_sync_id = token_data_sync_id.or_else(|| page_id.clone()).or(selected_response_id)?;
 
     Some(AccountIdentity {
         name,
@@ -537,6 +549,7 @@ fn parse_account_identity(
         thumbnail: last_thumbnail(item),
         channel_id: channel_browse_id(item),
         data_sync_id,
+        page_id,
         is_selected,
     })
 }
@@ -638,6 +651,7 @@ pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
         artist_runs: subtitle_runs.map(|r| artist_runs(r)).unwrap_or_default(),
         album,
         album_id: album_id(node),
+        year: None,
         duration,
         play_count: play_count(node),
         thumbnail: last_thumbnail(node),
@@ -651,6 +665,7 @@ pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
         queued_end: false,
         queued_from: None,
         autoplay: false,
+        suggested: false,
         is_video,
         counterpart: None,
         counterpart_thumbnail: None,
@@ -817,6 +832,19 @@ pub(crate) fn album_from_runs(runs: &[Value]) -> Option<String> {
     })
 }
 
+/// The release year off a byline ("Artist • Album • 2025"): its last segment, when that is a bare
+/// unlinked four-digit number. Unlinked, so an album named "1989" never reads as one.
+fn year_from_runs(runs: &[Value]) -> Option<String> {
+    let last = runs.last()?;
+    let text = last.get("text")?.as_str()?.trim();
+    (runs.len() > 1 && last.get("navigationEndpoint").is_none() && is_year(text))
+        .then(|| text.to_owned())
+}
+
+pub(crate) fn is_year(s: &str) -> bool {
+    s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The track's rating from its menu's `likeStatus` (`LIKE` / `INDIFFERENT` / `DISLIKE`).
 /// Tolerant: grabs the first `likeStatus` anywhere in the node, and reads anything it doesn't
 /// recognise as unrated rather than dropping the row. context/08.
@@ -950,6 +978,7 @@ fn parse_panel_video(node: &Value) -> Option<SongItem> {
         artist_runs: byline_runs.map(|r| artist_runs(r)).unwrap_or_default(),
         album: byline_runs.and_then(|r| album_from_runs(r)),
         album_id: album_id(node),
+        year: byline_runs.and_then(|r| year_from_runs(r)),
         duration,
         play_count: None,
         thumbnail: last_thumbnail(node),
@@ -963,6 +992,7 @@ fn parse_panel_video(node: &Value) -> Option<SongItem> {
         queued_end: false,
         queued_from: None,
         autoplay: false,
+        suggested: false,
         is_video: is_video_row(node),
         counterpart: None,
         counterpart_thumbnail: None,
@@ -1947,6 +1977,16 @@ mod tests {
         let items = parse_next(&root).items;
         assert_eq!(items[0].album.as_deref(), Some("Sjelen"));
         assert_eq!(items[1].album, None);
+        // #664: the byline's last segment is the year; a video's view count is not one.
+        assert_eq!(items[0].year.as_deref(), Some("2026"));
+        assert_eq!(items[1].year, None);
+        // A lone linked "1989" is the album, not a year.
+        let named = row(
+            "named",
+            json!([{ "text": "1989", "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_1989" } } }]),
+        );
+        let root = json!({ "contents": { "playlistPanelRenderer": { "contents": [named] } } });
+        assert_eq!(parse_next(&root).items[0].year, None);
     }
 
     #[test]
@@ -2000,7 +2040,9 @@ mod tests {
         let persisted = identities.iter().find(|i| i.data_sync_id == "brand-page-id").unwrap();
         assert_eq!(persisted.name, "Brand channel");
         assert_eq!(persisted.channel_id.as_deref(), Some("UCSANITIZEDBRAND"));
+        assert_eq!(persisted.page_id.as_deref(), Some("brand-page-id"));
         assert!(!persisted.is_selected);
+        assert_eq!(identities[0].page_id, None, "the account's own channel has no page id");
     }
 
     #[test]

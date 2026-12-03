@@ -12,7 +12,7 @@
 	import { browser } from '$app/environment';
 	import { afterNavigate } from '$app/navigation';
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
@@ -50,12 +50,14 @@
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
 	import NowPlaying from '$lib/components/NowPlaying.svelte';
 	import TheaterMode from '$lib/components/TheaterMode.svelte';
+	import Recap from '$lib/components/Recap.svelte';
 	import VideoSurface from '$lib/components/VideoSurface.svelte';
 	import CommandPalette from '$lib/components/CommandPalette.svelte';
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { auth, initApp, np, playback, prefs, ui } from '$lib/player.svelte';
-	import { isLocalId } from '$lib/api';
+	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
+	import { diagnostics, isLocalId } from '$lib/api';
+	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
 	import { initZoom } from '$lib/zoom.svelte';
@@ -77,13 +79,42 @@
 	// covers every route that scrolls `<main>` (`$lib/scrollrestore`); /playlist/[id] scrolls its
 	// own container and exports a snapshot of its own.
 	let scroller = $state<HTMLElement | null>(null);
+	/** Scroll offsets inside the page while it is out of rendering (below). */
+	let parked: [Element, number, number][] | null = null;
 	export const snapshot = {
-		capture: () => (scroller ? scroller.scrollTop : null),
+		capture: () =>
+			scroller ? (parked?.find(([el]) => el === scroller)?.[1] ?? scroller.scrollTop) : null,
 		restore: (y: unknown) => {
 			if (!scroller || typeof y !== 'number') return;
 			restoreTo(scroller, y);
 		}
 	};
+	// The page under the player view or theater is out of rendering while one of them covers it.
+	// Left in, it paid for every restyle nobody could see: a song change restyles the document, and
+	// with Home under the player view it took twice the main-thread time it does without
+	// (docs/UI-PERFORMANCE.md), which is what showed up as a hitch in a game on another monitor.
+	// display:none forgets every scroll offset inside, so the scrolled elements are parked and put
+	// back. Both views close on navigation; `snapshot.capture` reads the parked offset all the same.
+	$effect(() => {
+		const covered = pageCover.player || pageCover.theater || pageCover.recap;
+		untrack(() => {
+			const main = scroller;
+			if (!main || covered === (parked !== null)) return;
+			if (covered) {
+				parked = [main, ...main.querySelectorAll('*')]
+					.filter((el) => el.scrollTop || el.scrollLeft)
+					.map((el) => [el, el.scrollTop, el.scrollLeft]);
+				main.style.display = 'none';
+			} else {
+				main.style.display = '';
+				for (const [el, top, left] of parked!) {
+					el.scrollTop = top;
+					el.scrollLeft = left;
+				}
+				parked = null;
+			}
+		});
+	});
 	afterNavigate((nav) => {
 		if (!scroller || !nav.to) return;
 		// Kit invokes snapshot.restore after afterNavigate on its own, so back/forward needs
@@ -149,6 +180,21 @@
 		const q = playback.queue;
 		prewarmArtworkAccent(thumb(q.items[q.currentIndex + 1]?.thumbnail, 120));
 	});
+
+	// The recovery notice's copy button (#807): the same report as Settings > About. The reload
+	// kept the Rust process, so the log in it still holds the crash or the hang.
+	let recoveryCopy = $state<'idle' | 'busy' | 'copied'>('idle');
+	async function copyRecoveryDiagnostics() {
+		recoveryCopy = 'busy';
+		try {
+			await copyText(await diagnostics());
+			recoveryCopy = 'copied';
+			setTimeout(() => (recoveryCopy = 'idle'), 2500);
+		} catch (e) {
+			recoveryCopy = 'idle';
+			toast.error(String(e));
+		}
+	}
 
 	// The mini player runs this same SPA in a second window (Rust `mini.rs`), so the window label is
 	// what tells the two apart: `mini` gets the widget instead of the app chrome, and none of the
@@ -315,6 +361,7 @@
 	     long as it is mounted. Nothing playing means nothing to show, and that guard is also what
 	     closes it (and leaves fullscreen) when the queue runs out. -->
 	{#if ui.theaterOpen && playback.now}<TheaterMode />{/if}
+	{#if ui.recapOpen}<Recap />{/if}
 
 	<CommandPalette />
 	<KeyboardShortcuts />
@@ -329,13 +376,55 @@
 	<ImportDialog />
 	<KaraokeSetupDialog />
 
-	<!-- The two notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to
-	     <body>, so a z-50 banner loses the tie on DOM order and hides behind an open modal. The update
-	     banner also needs pointer-events-auto: an open dialog sets `pointer-events: none` on <body>,
-	     so without it the banner shows above the modal but its buttons can't be clicked.
-	     Both are centred by a full-width flex row, never left-1/2 + -translate-x-1/2: an odd width
+	<!-- The notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to
+	     <body>, so a z-50 banner loses the tie on DOM order and hides behind an open modal. A banner
+	     with buttons also needs pointer-events-auto: an open dialog sets `pointer-events: none` on
+	     <body>, so without it the banner shows above the modal but its buttons can't be clicked.
+	     All are centred by a full-width flex row, never left-1/2 + -translate-x-1/2: an odd width
 	     makes that a half-pixel offset and WebKitGTK resamples the layer, so the text goes soft
-	     (the dialog fix in #75). -->
+	     (the dialog fix in #75). Each has its own height so they can show together: update at
+	     bottom-24, toast at bottom-40, recovery at bottom-56. -->
+	<!-- The page was reloaded after its web process crashed or hung (#807). Never silent: it stays
+	     until closed. Above theater mode (z-40) too, since that covers the whole window. -->
+	{#if ui.webRecovery}
+		<div
+			transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
+			class="pointer-events-none fixed inset-x-0 bottom-56 z-[100] flex justify-center px-4"
+		>
+			<div
+				role="alert"
+				class="pointer-events-auto flex items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
+			>
+				<HugeiconsIcon icon={AlertCircleIcon} class="h-4 w-4 shrink-0 text-muted-foreground" />
+				<span class="min-w-0">
+					{ui.webRecovery.reason === 'unresponsive'
+						? t('recovery.unresponsive')
+						: t('recovery.crashed')}
+				</span>
+				<Button
+					size="sm"
+					variant="outline"
+					class="shrink-0"
+					disabled={recoveryCopy === 'busy'}
+					onclick={copyRecoveryDiagnostics}
+				>
+					{recoveryCopy === 'copied'
+						? t('settings.about.diagnostics_copied')
+						: t('settings.about.diagnostics')}
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="-mr-2 shrink-0 text-muted-foreground hover:text-foreground"
+					aria-label={t('common.close')}
+					onclick={() => (ui.webRecovery = null)}
+				>
+					<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+				</Button>
+			</div>
+		</div>
+	{/if}
+
 	{#if updateState.available}
 		<div
 			transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
@@ -391,6 +480,20 @@
 					/>
 				{/if}
 				{t.msg}
+				{#if t.action}
+					{@const action = t.action}
+					<Button
+						size="sm"
+						variant="outline"
+						class="-my-1 ml-1 h-7"
+						onclick={() => {
+							ui.toast = null;
+							action.run();
+						}}
+					>
+						{action.label}
+					</Button>
+				{/if}
 			</div>
 		</div>
 	{/if}

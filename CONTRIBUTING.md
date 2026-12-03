@@ -7,12 +7,18 @@ Thanks for wanting to help. This is a small project, so this is short.
 - **Downloads are out of scope.** The desktop app won't get offline downloads,
   and a PR adding them will be closed. The reasoning is in
   [this discussion](https://github.com/SimoHypers/limusic/discussions/291).
-- **Planning a big feature? Talk to me first.** Open an issue describing what
-  you want to build before you write any code, or comment on the issue if one
-  already exists. I'll tell you whether it's planned, and we can scope it out
-  together so the PR fits when it arrives. A new page, a new integration, or
-  anything that changes playback or extraction counts as big. Bug fixes don't
-  need this, send them straight in.
+- **Every PR needs an agreed issue first.** Link an issue labelled `accepted`,
+  or a bug that has a priority (`p0`, `p1` or `p2`), in the description, for
+  example `Closes #123`. PRs without one are closed automatically, so ask on the
+  issue or in [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas)
+  before you write any code. A bug fix over 400 changed lines needs `accepted`
+  too, so we can agree on the scope first.
+- **Two open PRs at a time.** A third is closed automatically. Wait until one of
+  yours is reviewed before opening another.
+- **Ideas go to Discussions, bugs to Issues.** Feature requests live in
+  [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas),
+  where people can upvote them. Issues are for bugs only.
+- **PRs are reviewed once a week.** Silence for a few days is normal, not a no.
 
 ## Getting set up
 
@@ -133,7 +139,8 @@ Adding a new language: Weblate creates the JSON file, then import it in
 
 - **Icons: [HugeIcons](https://hugeicons.com) only** (`@hugeicons/svelte` plus
   `@hugeicons/core-free-icons`). Not Lucide, not a second icon set, not inline
-  SVGs.
+  SVGs. Every icon draws at stroke 2 (one rule in `layout.css`); don't pass
+  `strokeWidth` unless an icon really needs a different weight.
 - **UI primitives: shadcn-svelte** before hand-rolling a component.
 - **The frontend never talks to YouTube.** Everything YouTube-shaped stays
   behind the Rust command boundary; the UI goes through Tauri commands and

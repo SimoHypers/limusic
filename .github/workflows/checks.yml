@@ -121,12 +121,20 @@ jobs:
       # The build half of linux-release.yml's list. The gstreamer and jack packages there exist for
       # the AppImage bundle, and patchelf/file/mold for bundling and linking speed; none of them is
       # needed to compile and run the tests.
+      #
+      # Ubuntu's mirrors answer 503 for minutes at a time now and then, past apt's own retries (two
+      # runs in a row failed that way on 2026-11-29). So the whole install is retried after a pause.
+      # What already downloaded stays in apt's cache, so another pass only fetches what was refused.
       - name: Build deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
-            libssl-dev libdbus-1-dev libmpv-dev
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+              libssl-dev libdbus-1-dev libmpv-dev && exit 0
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::apt failed on attempt $attempt, retrying in 60 s"
+            sleep 60
+          done
 
       # Offline only. The live YouTube smoke test and the lyrics API tests are #[ignore]d and stay
       # out of CI: they would fail on YouTube's schedule, not on the change under review.
