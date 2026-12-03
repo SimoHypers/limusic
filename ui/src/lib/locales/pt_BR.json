@@ -844,7 +844,7 @@
 			"collaborate": "Colaborar",
 			"collaborate_on": "Pessoas com o link de convite podem adicionar músicas a esta playlist.",
 			"collaborate_off": "Permita que outros adicionem músicas com um link de convite.",
-			"collaborate_private_note": "Outros podem adicionar músicas com um link de convite. Ligar isto torna a playlist não listada.",
+			"collaborate_private_note": "Outras pessoas podem adicionar músicas por meio de um link de convite. Ao ativar essa opção, a playlist ficará não listada.",
 			"get_invite_link": "Obter link de convite",
 			"invite_link": "Link de convite"
 		},
@@ -2030,5 +2030,31 @@
 		"stat_overturned_hint": "Aprovações que foram retiradas posteriormente",
 		"stat_last": "Última revisão",
 		"stat_never": "Nunca"
+	},
+	"recap": {
+		"banner_title": "Seu Recap de {year} chegou!",
+		"banner_body": "As músicas, os artistas e as horas que marcaram o seu ano no Limusic.",
+		"open": "Abrir Recap",
+		"title": "Recap {year}",
+		"close": "Fechar Recap",
+		"previous": "Anterior",
+		"next": "Próximo",
+		"go_to": "Slide {n}",
+		"sound_on": "Tocar a trilha sonora",
+		"sound_off": "Silenciar a trilha sonora",
+		"volume": "Volume da trilha sonora",
+		"intro_kicker": "Limusic Recap",
+		"intro_title": "Seu ano, em replay.",
+		"intro_partial": "Contabilizado desde a primeira reprodução do Limusic em {date}.",
+		"intro_sticker": "{count} músicas",
+		"start": "Vamos lá",
+		"first_kicker": "Dia um",
+		"first_lead": "Tudo começou com",
+		"time_lead": "Este ano você ouviu músicas por",
+		"time_repeat": "Tempo suficiente para ouvir \"{song}\" {count} vezes seguidas.",
+		"time_hours": "Isso é {hours} de música.",
+		"active_days": "Dias com música",
+		"active_days_of": "de {count}",
+		"every_day": "Todos os dias."
 	}
 }
