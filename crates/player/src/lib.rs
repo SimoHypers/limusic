@@ -894,6 +894,8 @@ impl Player {
     }
 
     pub fn play(&self) -> Result<(), Error> {
+        // Under the swap lock, like `pause` and `toggle`: see `start_crossfade`.
+        let _swap = self.decks.pending.lock().unwrap();
         self.mpv().set_property("pause", false)?;
         self.note_manual_fade_pause();
         Ok(())
@@ -904,6 +906,7 @@ impl Player {
     /// silence for the rest of the fade. Every pause in the app comes through here, media keys and
     /// MPRIS included.
     pub fn pause(&self) -> Result<(), Error> {
+        let _swap = self.decks.pending.lock().unwrap();
         self.cancel_fade();
         self.mpv().set_property("pause", true)?;
         self.note_manual_fade_pause();
@@ -913,6 +916,7 @@ impl Player {
     /// Play/pause. Same reason as [`Self::pause`]: only one deck would answer the cycle. (A fade
     /// can't be running while paused, so this is a no-op on the way back up.)
     pub fn toggle(&self) -> Result<(), Error> {
+        let _swap = self.decks.pending.lock().unwrap();
         self.cancel_fade();
         self.mpv().command("cycle", &["pause"])?;
         self.note_manual_fade_pause();
@@ -1783,11 +1787,14 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
     // Read before `fading` goes up, which is what lets a cancel bump it: taken afterwards, a
     // cancel landing in between would be captured as the current value and never noticed.
     let gen = decks.fade_gen.load(Ordering::SeqCst);
-    {
+    let play = {
         // Under the lock `enqueue` reads `fading` and the arm under: the arm has to stay up until
         // `fading` is, or a lookahead can preload over the track this swap is about to play.
         // `set_loop_file` writes the same property to the same deck under it, so a toggle landing
         // here is either seen by the read below or lands on the deck that is left playing.
+        // `pause`, `play` and `toggle` take it too, through the unpause below: a pause lands
+        // either before the swap, on the outgoing deck where `play` reads it, or after it, where
+        // it finds the fade running and the incoming deck already unpaused.
         let _swap = decks.pending.lock().unwrap();
         decks.manual_fade_ms.store(0, Ordering::Release);
         // Repeat-one can be switched while the track is still opening, so the deck taking over is
@@ -1795,31 +1802,34 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         if let Err(e) = set_deck_loop_file(&incoming, decks.loop_file.load(Ordering::Relaxed)) {
             tracing::warn!(error = %e, "incoming deck refused its loop setting");
         }
+        // A pause can have reached the outgoing deck after `start_manual_fade` built `t`.
+        let play = t.play && !out.get_property::<bool>("pause").unwrap_or(false);
         decks.active.store(1 - from, Ordering::SeqCst);
         // Last, and a release store: whoever sees `fading` set has already seen the swap. The loop
         // write above runs an mpv call, and publishing the fade before it left a window where
         // `is_crossfading()` was true while the old deck was still the live one.
         decks.fading.store(true, Ordering::Release);
-    }
-    video::deck_swapped(decks);
-    // Back on the real device (see `preload`). mpv reopens the output from where the null one had
-    // prefilled to, 0.2 s into the track, so seek back to where it starts: a preload never has a
-    // `start=`, and a manual change may have one. Measured on mpv 0.41: without the seek the
-    // incoming track lost its first 0.2 s.
-    //
-    // `cfg!`, not `#[cfg]`: the rewind target has no other reader on Windows or macOS.
-    if cfg!(target_os = "linux") {
-        // Normally empty (device autodetection). Preserve an explicitly selected output too,
-        // including the timed null output used by headless transition tests.
-        let ao = out.get_property::<String>("ao").unwrap_or_default();
-        if let Err(e) = incoming.set_property("ao", ao.as_str()) {
-            tracing::warn!(error = %e, "crossfade deck refused its audio device, it will be silent");
+        video::deck_swapped(decks);
+        // Back on the real device (see `preload`). mpv reopens the output from where the null one
+        // had prefilled to, 0.2 s into the track, so seek back to where it starts: a preload never
+        // has a `start=`, and a manual change may have one. Measured on mpv 0.41: without the
+        // seek the incoming track lost its first 0.2 s.
+        //
+        // `cfg!`, not `#[cfg]`: the rewind target has no other reader on Windows or macOS.
+        if cfg!(target_os = "linux") {
+            // Normally empty (device autodetection). Preserve an explicitly selected output too,
+            // including the timed null output used by headless transition tests.
+            let ao = out.get_property::<String>("ao").unwrap_or_default();
+            if let Err(e) = incoming.set_property("ao", ao.as_str()) {
+                tracing::warn!(error = %e, "crossfade deck refused its audio device, it will be silent");
+            }
+            let _ = incoming.command("seek", &[&t.rewind.to_string(), "absolute"]);
         }
-        let _ = incoming.command("seek", &[&t.rewind.to_string(), "absolute"]);
-    }
-    if t.play {
-        let _ = incoming.set_property("pause", false);
-    }
+        if play {
+            let _ = incoming.set_property("pause", false);
+        }
+        play
+    };
     if t.advance {
         let _ = decks.tx.send(PlayerEvent::TrackEnded);
     }
@@ -1838,7 +1848,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
             fade = fade.min(secs / speed / 2.0);
         }
     }
-    if !t.play {
+    if !play {
         // Nothing is being heard, so there is nothing to ramp: get the old track off the output
         // and leave the new one paused at full level, where it was loaded.
         tracing::info!(from, "switching decks to a paused track");
