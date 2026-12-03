@@ -86,7 +86,8 @@ pub fn can_switch(now: Option<&SongItem>, q: &Queue, v: &Videos) -> bool {
 pub fn pick(on: bool, videos: &Entity<Videos>, queue: &Entity<Queue>, cx: &mut App) {
     let now = cx.global::<Ui>().playback.read(cx).now.clone();
     let v = videos.read(cx);
-    if on == v.side(now.as_ref()) {
+    // One version change at a time: a second click while the first loads would be undone by it.
+    if v.switching.is_some() || on == v.side(now.as_ref()) {
         return;
     }
     let twin = counterpart(now.as_ref(), queue.read(cx)).is_some();
@@ -258,8 +259,9 @@ pub struct Picture {
     pub room: gpui::WeakEntity<room::Room>,
     queue: Entity<Queue>,
     /// The wheel over the box is turning the volume (the stage's level plate, drawn here over
-    /// the frame, which covers the stage).
-    level: bool,
+    /// the frame, which covers the stage), until this ends. Held here, not by the stage: a
+    /// rebuild of the views replaces the stage and keeps this.
+    level: Option<gpui::Task<()>>,
 }
 
 impl Picture {
@@ -291,12 +293,19 @@ impl Picture {
             painted: Rc::new(Cell::new(Instant::now())),
             room: gpui::WeakEntity::new_invalid(),
             queue,
-            level: false,
+            level: None,
         }
     }
 
-    pub fn set_level(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.level = on;
+    /// A notch of the wheel: the level shows until a second after the last.
+    pub fn wheel(&mut self, cx: &mut Context<Self>) {
+        self.level = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(super::now::LEVEL_HOLD).await;
+            let _ = this.update(cx, |p, cx| {
+                p.level = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -384,7 +393,7 @@ impl Render for Picture {
             let corner = classic.then(|| corner(now.as_ref(), true, &videos, &self.queue, cx));
             let shown = motion::follow(
                 "np-video-level",
-                self.level,
+                self.level.is_some(),
                 Duration::from_millis(120),
                 gpui_base::Easing::Linear,
                 false,

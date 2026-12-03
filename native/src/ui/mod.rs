@@ -1211,7 +1211,8 @@ impl Render for Shell {
                 let alt = ev.keystroke.modifiers.alt;
                 let v = this.videos.read(cx);
                 let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
-                let staged = v.on_stage(playing.as_ref()) && this.panels.read(cx).player;
+                let p = this.panels.read(cx);
+                let staged = v.on_stage(playing.as_ref()) && p.player && now::parts(p, window).0;
                 let plain = !ev.keystroke.modifiers.modified() && !ev.is_held;
                 // F: fullscreen video, while the video is on the stage (`(F)` in its tooltips).
                 if key == "f" && plain && (staged || cinema) {

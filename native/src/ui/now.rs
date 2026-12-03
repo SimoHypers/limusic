@@ -49,7 +49,7 @@ const TITLE_H: f32 = 36.;
 pub(super) const CLASSIC_KEY: &str = "native_classic_player";
 pub(super) const TABBED_KEY: &str = "native_tabbed_player";
 /// How long the volume level stays on the cover after the wheel stops.
-const LEVEL_HOLD: Duration = Duration::from_secs(1);
+pub(super) const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
 /// The stage shows from `md` up; narrower, the tabs take the whole view.
 fn has_stage(window: &Window) -> bool {
@@ -306,13 +306,12 @@ impl NowPlaying {
             cx.background_executor().timer(LEVEL_HOLD).await;
             let _ = this.update(cx, |this, cx| {
                 this.level = None;
-                this.pic.update(cx, |p, cx| p.set_level(false, cx));
                 cx.notify();
             });
         });
         let volume = self.playback.read(cx).volume;
         self.level = Some((volume, hide));
-        self.pic.update(cx, |p, cx| p.set_level(true, cx));
+        self.pic.update(cx, |p, cx| p.wheel(cx));
         cx.notify();
     }
 
