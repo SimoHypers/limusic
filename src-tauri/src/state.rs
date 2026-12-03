@@ -3015,6 +3015,31 @@ impl AppState {
         q.items.get(q.current).cloned()
     }
 
+    /// Write a rating onto every copy of the track in the queue, the pre-shuffle order included:
+    /// `remove_row` finds a row's copy there by equality, so a copy left stale would come back when
+    /// shuffle turns off. Answers whether a live row changed.
+    pub(crate) async fn set_queue_rating(&self, video_id: &str, rating: innertube::Rating) -> bool {
+        let mut q = self.queue.lock().await;
+        let q = &mut *q;
+        let mut changed = false;
+        for item in q.items.iter_mut().filter(|i| i.video_id == video_id) {
+            changed |= item.rating != Some(rating);
+            item.rating = Some(rating);
+        }
+        for item in q.shuffle_orig.iter_mut().flatten().filter(|i| i.video_id == video_id) {
+            item.rating = Some(rating);
+        }
+        changed
+    }
+
+    /// The track the windows show: another device's while they follow it, else the queue's.
+    pub(crate) async fn shown_item(&self) -> Option<SongItem> {
+        match self.link.remote_view().filter(|_| self.showing_remote()) {
+            Some(v) => Some(track_to_song(&v.track)),
+            None => self.current_item().await,
+        }
+    }
+
     /// [`loudness_gain`] for one track, honouring the `normalize_volume` setting. Off means mpv
     /// gets no `af` at all, so the master plays exactly as mastered: no attenuation, no boost and
     /// no limiter (#298). Every load path routes through here, so the switch cannot half-apply.
@@ -3709,16 +3734,7 @@ impl AppState {
             }
             // Write it back to every copy in the queue as well: that is what the queue panel
             // renders, what `persist_queue` saves, and what the next `now-playing` emits.
-            let changed = {
-                let mut q = me.queue.lock().await;
-                let mut changed = false;
-                for item in q.items.iter_mut().filter(|i| i.video_id == video_id) {
-                    changed |= item.rating != Some(rating);
-                    item.rating = Some(rating);
-                }
-                changed
-            };
-            if !changed {
+            if !me.set_queue_rating(&video_id, rating).await {
                 return;
             }
             // Not persisted on purpose: `persist_fingerprint` excludes `rating`, and this runs on
