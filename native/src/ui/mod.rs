@@ -13,6 +13,7 @@ mod bar;
 mod cards;
 mod detail;
 mod grid;
+mod history;
 mod home;
 mod hover;
 mod keys;
@@ -57,6 +58,7 @@ use crate::model::{Library, NowLyrics, Playback, Queue};
 pub use bar::PlayerBar;
 use detail::DetailPage;
 use grid::GridPage;
+use history::HistoryPage;
 use home::HomePage;
 use library::LibraryPage;
 pub use lyrics::{CoverLyric, LyricsView};
@@ -341,6 +343,7 @@ pub struct Shell {
     home: Entity<HomePage>,
     search: Entity<SearchPage>,
     library: Entity<LibraryPage>,
+    history: Entity<HistoryPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
@@ -383,6 +386,7 @@ impl Shell {
             });
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
+        let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
@@ -461,6 +465,7 @@ impl Shell {
             search,
             library,
             detail: None,
+            history,
             grid: None,
             queue_list,
             lyrics_view,
@@ -506,6 +511,7 @@ impl Shell {
                 }
             }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
+            Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Home | Page::Search => {}
         }
         cx.notify();
@@ -1068,6 +1074,7 @@ impl Render for Shell {
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
+            (Page::History, _) => AnyView::from(self.history.clone()),
             (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
                 AnyView::from(d.clone())
             }

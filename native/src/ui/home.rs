@@ -22,7 +22,7 @@ use innertube::models::browse::{HomeChip, Section};
 use innertube::SongItem;
 use limusic_core::state::AppState;
 
-use super::nav::fetch;
+use super::nav::{self, fetch, Page};
 use super::tracks::Hi;
 use super::widgets::{button, cover_src, error_state, icon, thumb};
 use super::{cards, hover, motion, room};
@@ -290,11 +290,29 @@ impl HomePage {
                 ),
             )
             .child(
-                div().flex_none().w(px(320.)).child(
-                    Input::new(&self.input)
-                        .rounded_full()
-                        .prefix(icon("Search01Icon").size_4().text_color(muted)),
-                ),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    // History is the page you reach for from here (`HomeHero.svelte`).
+                    .child(
+                        button("home-history")
+                            .outline()
+                            .icon(Icon::new(Hi("HistoryIcon")))
+                            .with_size(px(20. / 0.75))
+                            .size(px(36.))
+                            .rounded_full()
+                            .tooltip(t("nav.history"))
+                            .on_click(|_, _, cx| nav::go(Page::History, cx)),
+                    )
+                    .child(
+                        div().w(px(320.)).child(
+                            Input::new(&self.input)
+                                .rounded_full()
+                                .prefix(icon("Search01Icon").size_4().text_color(muted)),
+                        ),
+                    ),
             )
     }
 
