@@ -15,6 +15,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 mod video;
 pub use video::{GlDisplay, Thumbnail, VideoRenderer};
+mod frames;
+pub use frames::{VideoFrame, VideoFrames};
 
 mod decode;
 pub use decode::decode_to_wav;
