@@ -298,6 +298,8 @@ export interface PlaylistPage {
 	owned: boolean;
 	/** Collaboration is on: others can add to it, and each person may remove only what they added. */
 	collaborative: boolean;
+	/** A collaborative playlist the user was invited to, so may add to (not one only saved). */
+	contributor: boolean;
 	/** Absent on lists YouTube will not reorder: albums, its own radio mixes, On Repeat. */
 	sortMenu?: SortMenu;
 	/** YouTube's own suggestions shelf (`getPlaylistSuggestions`), on playlists you own under 100
@@ -934,15 +936,38 @@ export interface ListeningStats {
 	topSongs: TopSong[];
 	topArtists: TopArtist[];
 	topAlbums: TopAlbum[];
+	/** The first song heard in the window and when (unix secs). The Recap opens on it. */
+	firstSong: { song: SongItem; at: number } | null;
 	/** Unix secs of the oldest play on record; null when nothing has been counted yet. */
 	firstAt: number | null;
 	/** Days in a row with a play, up to today, and the longest run ever. Whole history. */
 	streak: number;
 	bestStreak: number;
 }
-/** `since`: unix secs where the window starts, 0 for all time. It always ends now. */
-export const listeningStats = (since: number) =>
-	invoke<ListeningStats>('listening_stats', { since });
+/** `since`: unix secs where the window starts, 0 for all time. It ends at `until`, or now. `top`:
+ *  how many top songs to answer (10 by default, at most 100). */
+export const listeningStats = (since: number, until?: number, top?: number) =>
+	invoke<ListeningStats>('listening_stats', { since, until, top });
+/** The Recap's listening clock: the three songs played most in `[since, until)` at a local hour
+ *  from `from` up to `to` (round past midnight when `from` is the larger). */
+export const recapHourSongs = (since: number, until: number, from: number, to: number) =>
+	invoke<TopSong[]>('recap_hour_songs', { since, until, from, to });
+/** The Recap's song of the year, day by day: its plays per local day (`2026-10-17`) in
+ *  `[since, until)`, oldest first, days without one left out. */
+export const recapSongDays = (videoId: string, since: number, until: number) =>
+	invoke<[string, number][]>('recap_song_days', { videoId, since, until });
+/** The Recap's share card (a PNG) through a save dialog; `false` when it was cancelled. */
+export const saveRecapCard = (png: Uint8Array, name: string) =>
+	invoke<boolean>('save_recap_card', png, { headers: { 'x-file-name': encodeURIComponent(name) } });
+/** The Recap's share card onto the clipboard as an image. */
+export const copyRecapCard = (png: Uint8Array) => invoke<void>('copy_recap_card', png);
+/** The Recap's soundtrack: `videoId` from `at` seconds on a preview player of its own, which no
+ *  queue, stat, scrobble or watch history sees. */
+export const previewPlay = (videoId: string, isUpload: boolean, durationSecs: number, at: number) =>
+	invoke<void>('preview_play', { videoId, isUpload, durationSecs, at });
+export const previewStop = () => invoke<void>('preview_stop');
+/** The soundtrack's own level, 0-100. The main player's volume is left alone. */
+export const previewVolume = (volume: number) => invoke<void>('preview_volume', { volume });
 /** The `limit` most played artists of all time, on the stats page's counts. Home's Familiar Artists. */
 export const topArtists = (limit: number) => invoke<TopArtist[]>('top_artists', { limit });
 /** Forget every counted play. On Repeat empties with it. */

@@ -928,7 +928,7 @@ pub async fn set_mini_compact(app: tauri::AppHandle, compact: bool) -> Result<()
 /// The arguments this process was launched with, handed over once (#348). See `LAUNCH_ARGS`.
 #[tauri::command]
 pub fn take_launch_args() -> Vec<String> {
-    std::mem::take(&mut *crate::LAUNCH_ARGS.lock().unwrap())
+    crate::LAUNCH_ARGS.lock().unwrap().take().unwrap_or_default()
 }
 
 /// The last time a window's web process died or hung and the page was reloaded (#807), handed
@@ -1453,6 +1453,7 @@ pub async fn get_playlist(
             continuation: None,
             owned: false, // nothing to rename or delete; it rebuilds itself from what you play
             collaborative: false,
+            contributor: false,
             sort_menu: None, // built from local history, so YouTube has no order to give
             suggestions: None,
         });
@@ -1496,19 +1497,60 @@ pub fn play_counts(state: St<'_>) -> std::collections::HashMap<String, i64> {
     state.db.play_counts(0).into_iter().collect()
 }
 
-/// The stats page (#396): everything heard since `since` (unix secs, 0 for all time). The page
-/// picks the window, because the calendar it is drawn against is the webview's.
+/// The stats page (#396): everything heard since `since` (unix secs, 0 for all time), up to `until`
+/// or now. The page picks the window, because the calendar it is drawn against is the webview's.
+/// The Recap passes `until`, since in January it looks back at a year that has ended, and asks for
+/// more top songs (`top`, at most 100) to save as a playlist.
 #[tauri::command]
-pub fn listening_stats(state: St<'_>, since: i64) -> crate::stats::Stats {
-    let now = now_secs();
+pub fn listening_stats(
+    state: St<'_>,
+    since: i64,
+    until: Option<i64>,
+    top: Option<usize>,
+) -> crate::stats::Stats {
+    let now = until.map_or(now_secs(), |u| u.clamp(0, now_secs()));
     let since = since.clamp(0, now);
     let raw = state.db.listening(since, now);
     let all_time = !matches!(raw.first_at, Some(first) if since > first);
-    let mut stats = crate::stats::shape(raw, all_time);
+    let top = top.unwrap_or(crate::stats::TOP_SONGS).min(100);
+    let mut stats = crate::stats::shape(raw, all_time, top);
     for t in &mut stats.top_songs {
         t.song = shed_queue_context(std::mem::take(&mut t.song));
     }
+    if let Some(f) = &mut stats.first_song {
+        f.song = shed_queue_context(std::mem::take(&mut f.song));
+    }
     stats
+}
+
+/// The Recap's listening clock: the three songs played most in `[since, until)` at a local hour
+/// from `from` up to `to` (round past midnight when `from` is the larger).
+#[tauri::command]
+pub fn recap_hour_songs(
+    state: St<'_>,
+    since: i64,
+    until: i64,
+    from: i64,
+    to: i64,
+) -> Vec<crate::stats::TopSong> {
+    let rows = state.db.hour_songs(since, until.min(now_secs()), from, to);
+    let mut songs = crate::stats::hour_songs(rows, 3);
+    for t in &mut songs {
+        t.song = shed_queue_context(std::mem::take(&mut t.song));
+    }
+    songs
+}
+
+/// The Recap's day-by-day grid for its song of the year: plays of `video_id` per local day in
+/// `[since, until)`.
+#[tauri::command]
+pub fn recap_song_days(
+    state: St<'_>,
+    video_id: String,
+    since: i64,
+    until: i64,
+) -> Vec<(String, i64)> {
+    state.db.song_days(&video_id, since, until.min(now_secs()))
 }
 
 /// Home's Familiar Artists and the community shelf's seed (#497): the `limit` most played artists
@@ -1991,11 +2033,12 @@ pub async fn sync_playlist_index(
             indexed.push(item.id);
             continue;
         };
-        // A collaborative playlist reads `owned: false` (YouTube drops the editable header on it)
-        // but is one you add to and remove from, so the membership index has to cover it too.
-        // Liked Music is exempt: YouTube sends it without the editable header, so it reads
-        // `owned: false` even though it is yours.
-        if item.id != LIKED_MUSIC_ID && !page.owned && !page.collaborative {
+        // A collaborative playlist you were invited to reads `owned: false` (YouTube drops the
+        // editable header on it) but is one you add to and remove from, so the membership index
+        // has to cover it too. One you only saved is collaborative as well, but not yours to add
+        // to (#546): `contributor` tells them apart. Liked Music is exempt: YouTube sends it
+        // without the editable header, so it reads `owned: false` even though it is yours.
+        if item.id != LIKED_MUSIC_ID && !page.owned && !page.contributor {
             readonly.push(item.id);
             continue;
         }
@@ -2585,6 +2628,7 @@ fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPage, 
         continuation: None, // it is all here: nothing to page through
         owned: true,
         collaborative: false,
+        contributor: false,
         sort_menu: None, // no server to keep an order, so every sort is done on the page
         suggestions: None, // YouTube suggests only for its own playlists
     })
@@ -3326,6 +3370,56 @@ pub async fn save_synced_lyrics(
     let path = file.into_path().map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// The Recap's share card: a PNG the page drew, sent as the raw request body. Only a PNG: this
+/// writes wherever the user points the dialog, so it never writes anything else.
+fn recap_png(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, String> {
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+            Ok(bytes.clone())
+        }
+        _ => Err("not a png".into()),
+    }
+}
+
+/// Save the Recap's share card wherever the user picks, named by `x-file-name`. `false` when the
+/// dialog was cancelled. The dialog opens here, as for `save_synced_lyrics`, so the page never
+/// hands over a path to write to.
+#[tauri::command]
+pub async fn save_recap_card(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let png = recap_png(&request)?;
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| urlencoding::decode(v).ok())
+        .map_or_else(|| "limusic-recap.png".to_owned(), |v| v.into_owned());
+    let dialog =
+        app.dialog().file().set_parent(&window).add_filter("PNG", &["png"]).set_file_name(name);
+    let Some(file) = dialog.blocking_save_file() else { return Ok(false) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(path, png).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The Recap's share card onto the clipboard as an image, for pasting into a chat.
+#[tauri::command]
+pub async fn copy_recap_card(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+
+    let png = recap_png(&request)?;
+    let image = tauri::image::Image::from_bytes(&png).map_err(|e| e.to_string())?;
+    app.clipboard().write_image(&image).map_err(|e| e.to_string())
 }
 
 // --- Changelog ------------------------------------------------------------------------------

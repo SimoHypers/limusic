@@ -1010,6 +1010,17 @@ impl Db {
         Listening {
             since,
             songs: songs(&conn, since, now),
+            // The window's earliest plays, for the Recap's first song. A few, not one: the first may
+            // be a stream or a podcast, which `stats.rs` passes over.
+            // shortcut: 200 non-songs in a row leave no first song; filter in SQL if that happens.
+            first: all(
+                &conn,
+                "SELECT s.song_json, l.played_at FROM listens l
+                 JOIN listen_songs s ON s.video_id = l.video_id
+                 WHERE l.played_at >= ?1 AND l.played_at < ?2 ORDER BY l.played_at LIMIT 200",
+                [since, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ),
             days: all(
                 &conn,
                 "SELECT date(played_at, 'unixepoch', 'localtime') AS d, SUM(secs)
@@ -1089,6 +1100,38 @@ impl Db {
     /// stats page. Home's Familiar Artists (#497).
     pub fn listened_songs(&self, since: i64, now: i64) -> Vec<(String, i64, i64, i64)> {
         songs(&self.0.lock().unwrap(), since, now)
+    }
+
+    /// The Recap's soundtrack for a part of the day: per song heard in `[since, now)` at a local
+    /// hour from `from` up to `to` (round past midnight when `from > to`), `(song_json, plays,
+    /// secs)`, most played first.
+    pub fn hour_songs(&self, since: i64, now: i64, from: i64, to: i64) -> Vec<(String, i64, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            // An hour is in the part when it is fewer hours past `from` than `to` is.
+            // shortcut: 100 rows, then `stats::hour_songs` keeps the songs among them; a part of
+            // the day made of 100 streams first would come back empty.
+            "SELECT s.song_json, COUNT(*) AS n, SUM(l.secs) AS t FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id
+             WHERE l.played_at >= ?1 AND l.played_at < ?2
+               AND (CAST(strftime('%H', l.played_at, 'unixepoch', 'localtime') AS INTEGER) + 24 - ?3)
+                   % 24 < (?4 + 24 - ?3) % 24
+             GROUP BY l.video_id ORDER BY n DESC, t DESC LIMIT 100",
+            [since, now, from, to],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
+    /// The Recap's song of the year, day by day: plays of `video_id` per local day (`2026-10-17`)
+    /// in `[since, now)`, oldest first, days without one left out.
+    pub fn song_days(&self, video_id: &str, since: i64, now: i64) -> Vec<(String, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT date(played_at, 'unixepoch', 'localtime') AS d, COUNT(*) FROM listens
+             WHERE video_id = ?1 AND played_at >= ?2 AND played_at < ?3 GROUP BY d ORDER BY d",
+            rusqlite::params![video_id, since, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
     }
 
     // --- playlist membership index (which of your playlists hold a track) ----------------------
@@ -1612,6 +1655,8 @@ pub struct Listening {
     pub since: i64,
     /// Per song played in the window: `(song_json, plays, secs, first play ever)`.
     pub songs: Vec<(String, i64, i64, i64)>,
+    /// The window's earliest plays, oldest first: `(song_json, played_at)`.
+    pub first: Vec<(String, i64)>,
     /// Seconds per local day (`2026-10-17`), oldest first, days with nothing left out.
     pub days: Vec<(String, i64)>,
     /// `(weekday, hour, secs)`, local, weekday 0 = Sunday. Hours with nothing left out.
@@ -2084,6 +2129,50 @@ mod tests {
         assert_eq!(l.hours.iter().map(|(_, _, s)| s).sum::<i64>(), 90);
         assert_eq!(l.day_numbers.len(), 4, "the whole history, not the window");
         assert_eq!(l.today, *l.day_numbers.last().unwrap() + 1);
+    }
+
+    /// The night (22 to 5) takes in both sides of midnight and stops short of five o'clock.
+    #[test]
+    fn hour_songs_go_round_midnight() {
+        let d = db();
+        // Local wall-clock times as instants, whatever zone the test runs in.
+        let at = |local: &str| -> i64 {
+            d.0.lock()
+                .unwrap()
+                .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [local], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        d.record_listen("late", "L", at("2026-03-01 23:30:00"), 60);
+        d.record_listen("late", "L", at("2026-03-02 01:10:00"), 30);
+        d.record_listen("dawn", "D", at("2026-03-02 05:00:00"), 60);
+        d.record_listen("noon", "N", at("2026-03-02 12:00:00"), 60);
+        assert_eq!(d.hour_songs(0, i64::MAX, 22, 5), vec![("L".to_string(), 2, 90)]);
+        assert_eq!(d.hour_songs(0, i64::MAX, 5, 12), vec![("D".to_string(), 1, 60)]);
+    }
+
+    /// One song's plays fold into local days; another song and the window's end stay out.
+    #[test]
+    fn song_days_count_one_song_per_local_day() {
+        let d = db();
+        let at = |local: &str| -> i64 {
+            d.0.lock()
+                .unwrap()
+                .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [local], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        d.record_listen("a", "A", at("2026-03-01 00:10:00"), 60);
+        d.record_listen("a", "A", at("2026-03-01 23:50:00"), 60);
+        d.record_listen("a", "A", at("2026-03-03 12:00:00"), 60);
+        d.record_listen("b", "B", at("2026-03-01 12:00:00"), 60);
+        d.record_listen("a", "A", at("2026-03-04 12:00:00"), 60);
+        assert_eq!(
+            d.song_days("a", 0, at("2026-03-04 00:00:00")),
+            vec![("2026-03-01".to_string(), 2), ("2026-03-03".to_string(), 1)]
+        );
     }
 
     /// On Repeat's old `plays` table moves into `listens`, length standing in for time heard.

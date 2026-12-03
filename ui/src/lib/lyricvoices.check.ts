@@ -1,5 +1,5 @@
 // Self-check for `lyricvoices.ts`: `node --experimental-strip-types ui/src/lib/lyricvoices.check.ts`
-import { turns, voices } from './lyricvoices.ts';
+import { groups, turns, voices } from './lyricvoices.ts';
 
 function ok(cond: boolean, what: string) {
 	if (!cond) throw new Error(`broken: ${what}`);
@@ -38,4 +38,12 @@ ok(labels(['v1', 'v1', 'v2', 'v2', 'v1']) === 'Rick,-,Ed,-,Rick', 'once at the s
 ok(labels(['v1', 'gap', 'v1', 'v1000']) === 'Rick,-,-,Both', 'a break does not end a turn');
 ok(labels(['v3', 'v1', undefined, 'v1']) === '-,Rick,-,Rick', 'a singer with no name, or none at all, has no label but ends the turn');
 ok(labels(['v3', 'v3']) === undefined, 'names for singers this lyric lacks draw nothing');
+// What a line break may not split: a word the editor split on `|` is one box.
+const boxes = (texts: string[]) => groups(texts.map((t) => w(t))).map((g) => g.map((x) => x.text.trim()).join('+')).join(' ');
+ok(boxes(['Psilo', 'cybin ']) === 'Psilo+cybin', 'the two halves of a `|`-split word travel together');
+ok(boxes(['side', 'kick', ' ring ', 'up ']) === 'side+kick ring up', 'a space between words still breaks');
+ok(boxes(['one ', 'two ']) === 'one two', 'a trailing space ends the box');
+ok(boxes(['one', ' two ']) === 'one two', 'a leading space ends it too, however a provider files the word');
+ok(boxes(['今日', 'は', '晴れ ']) === '今日 は 晴れ', 'a script written without spaces may break at its pieces');
+
 console.log('ok');

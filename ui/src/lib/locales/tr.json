@@ -1704,7 +1704,8 @@
 		"preset_timing": "Zamanlama yanlış",
 		"preset_words": "Bazı sözcükler yanlış",
 		"note_for": "{handle} için not",
-		"note_for_anonymous": "Yazar için not"
+		"note_for_anonymous": "Yazar için not",
+		"reviewing": "{name} denetliyor"
 	},
 	"lyrics_editor": {
 		"step_text": "Metin",
@@ -1882,7 +1883,25 @@
 		"sent_published": "Limusic Lyrics’e katkı sağladığınız için teşekkür ederiz.",
 		"err_signed_out_title": "Oturumunuz kapatıldı",
 		"err_signed_out": "Taslağınız kaydedildi. İsimsiz olarak göndermek için tekrar gönderin ya da önce ayarlardan hesabınızı bağlayın.",
-		"err_banned_title": "Bu hesap şarkı sözleri gönderemez"
+		"err_banned_title": "Bu hesap şarkı sözleri gönderemez",
+		"send_mark_lyrics": "Şarkı sözleri",
+		"send_mark_lyrics_value": "Yok. Oynatıcıda “Enstrümantal” olarak görünüyor.",
+		"send_mark_then_review": "Yayınlanmadan önce bir denetimci tarafından kontrol edilir.",
+		"send_mark_then_live": "Hemen yayınlanır.",
+		"sent_pending": "Şarkı sözleriniz bir denetimci tarafından onaylandıktan sonra yayınlanır. Limusic Lyrics’e katkıda bulunduğunuz için teşekkür ederiz.",
+		"sent_published_mark_title": "Enstrümantal olarak işaretlendi",
+		"sent_published_mark": "Şu anda bu şarkıyı dinleyen herkes, şarkı sözleri yerine \"Enstrümantal\" yazısını görüyor. Teşekkürler.",
+		"sent_pending_mark": "Bir denetimci bunu onayladığında enstrümantal olarak görünür. Teşekkürler.",
+		"err_banned_mark": "Şarkı olduğu gibi kalır.",
+		"err_invalid_mark_title": "Servis, işaretlemeyi reddetti",
+		"err_invalid_mark": "Şarkı olduğu gibi kalır.",
+		"err_invalid_detail_mark": "{detail}.",
+		"err_stale_mark_title": "Bu şarkının sözleri az önce değişti",
+		"err_stale_mark": "Birinin şarkı sözleri az önce yayınlandı. Yine de enstrümantal olarak işaretleyebilir ya da bunu kapatıp önce şarkı sözlerine göz atabilirsiniz.",
+		"stale_keep_mark": "Yine de işaretle",
+		"err_unchanged_mark": "Bu şarkı zaten enstrümantal olarak işaretlenmiş.",
+		"err_rate_limited_mark": "Daha sonra tekrar deneyin.",
+		"err_unavailable_mark": "Birazdan tekrar deneyin."
 	},
 	"limusic": {
 		"account": "Hesabınız",
@@ -1931,7 +1950,12 @@
 		"note_quote": "“{reason}”",
 		"note_fixed_silent": "Bir denetimci bunu onaylamadan önce düzeltme yaptı.",
 		"note_no_reason": "Sebep belirtilmedi.",
-		"none_hint": "İlk şarkı sözlerini göndermek, isimsiz birini yaratır."
+		"none_hint": "İlk şarkı sözlerini göndermek, isimsiz birini yaratır.",
+		"link_title": "Adınızın yazmasını ister misiniz?",
+		"link_shares": "Hesap bağlama işlemi sadece kullanıcı adınızı ve avatarınızı okur. Asla e-posta adresinizi, şifrenizi veya mesajlarınızı okumaz.",
+		"link_with": "{provider} ile bağla",
+		"notes_hint": "Denetimcilerin şarkı sözleriniz hakkında ne karar verdikleri. İsimleri gösterilmiyor.",
+		"note_fixed": "Düzeltildi ve onaylandı"
 	},
 	"team": {
 		"err_gone": "Bu hesap artık mevcut değil.",

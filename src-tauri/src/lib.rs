@@ -38,6 +38,7 @@ mod nativevideo;
 mod notify;
 mod orchestrator;
 mod potoken;
+mod preview;
 mod romanize;
 mod session;
 mod spotify;
@@ -697,11 +698,35 @@ fn fatal(what: &str, detail: &str) -> ! {
 static AUTOSTARTED: AtomicBool = AtomicBool::new(false);
 const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 
-/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` opens the
-/// link once the SPA has mounted (#348). Taken once by `take_launch_args`. A launch while we are
-/// already running reaches the single-instance callback instead, which emits `open-link`. Raw
-/// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
-pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` or a
+/// `limusic://…` deep link opens once the SPA has mounted (#348). Taken once by
+/// `take_launch_args`, which flips this to `None`; any link arriving after that is emitted
+/// directly as `open-link`. Raw strings either way: the UI decides what is a link, so there is
+/// one parser.
+pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Option<Vec<String>>> =
+    std::sync::Mutex::new(Some(Vec::new()));
+
+/// Hand external launch or deep-link arguments to the UI: queued in [`LAUNCH_ARGS`] until the SPA
+/// has taken its launch args, emitted as `open-link` after. Only the second case shows the window:
+/// before the SPA mounts, `show_main` would show it blank.
+fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
+    if args.is_empty() {
+        return;
+    }
+    let emit = {
+        let mut pending = LAUNCH_ARGS.lock().unwrap();
+        if let Some(buf) = pending.as_mut() {
+            buf.extend(args);
+            None
+        } else {
+            Some(args)
+        }
+    };
+    if let Some(args) = emit {
+        tray::show_main(app);
+        let _ = app.emit_to("main", "open-link", &args);
+    }
+}
 
 /// Raised by `show_main` once the SPA has mounted, whether it shows the window or stays in the
 /// tray. `play_on_start` waits for it: started off the setup timeline, the music began while the
@@ -772,7 +797,7 @@ pub fn run() {
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
         // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
         if hotkeys::action_from_args(&args).is_none() {
-            *LAUNCH_ARGS.lock().unwrap() = args;
+            *LAUNCH_ARGS.lock().unwrap() = Some(args);
         }
     }
     std::env::set_var(RESTARTED_ENV, "1");
@@ -932,7 +957,7 @@ pub fn run() {
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
             if args.len() > 1 {
-                let _ = app.emit_to("main", "open-link", &args[1..]);
+                dispatch_open_links(app, args[1..].to_vec());
             }
         }));
     }
@@ -1021,6 +1046,7 @@ pub fn run() {
             webhealth::log_fd_limit();
             // Every platform, so `take_web_recovery` always has its state; only Linux fills it.
             app.manage(webhealth::RecoverySlot::default());
+            app.manage(preview::Preview::default());
             let cache_dir = data_dir.join("audio-cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -1603,6 +1629,13 @@ pub fn run() {
             commands::sync_playlist_index,
             commands::play_counts,
             commands::listening_stats,
+            commands::recap_hour_songs,
+            commands::recap_song_days,
+            commands::save_recap_card,
+            commands::copy_recap_card,
+            preview::preview_play,
+            preview::preview_stop,
+            preview::preview_volume,
             commands::top_artists,
             commands::clear_listening_history,
             commands::get_album,
@@ -1771,6 +1804,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 tray::show_main(handle);
+            }
+
+            // macOS: custom-scheme links (`limusic://...`) arrive via Apple Events rather than argv.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                dispatch_open_links(handle, urls.iter().map(ToString::to_string).collect());
             }
 
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no
@@ -2020,6 +2059,16 @@ mod tests {
             mac["app"]["windows"][0].clone(),
         )
         .expect("macOS window config is not a valid WindowConfig");
+    }
+
+    #[test]
+    fn deep_link_registers_limusic_scheme() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
+        assert!(schemes.contains(&serde_json::json!("limusic")));
+        // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
+        assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
 
     #[test]
