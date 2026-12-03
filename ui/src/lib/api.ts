@@ -2,6 +2,7 @@
 // touches YouTube; everything here is a Tauri command or event payload.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { AudioDeviceState } from './audio-devices';
 import { t } from './i18n.svelte';
 
 /** How the signed-in user rated a track (innertube `Rating`). The three states are mutually
@@ -576,15 +577,6 @@ export const getPlayback = () => invoke<PlaybackSnapshot>('get_playback');
 
 // --- settings (context/11) -----------------------------------------------------------------
 export const getSettings = () => invoke<Record<string, string>>('get_settings');
-/** The audio outputs the OS offers, the one the player is on (`auto` is the system default), and
- *  the saved choice. Settings ▸ General ▸ System's picker draws this. */
-export type AudioDeviceState = {
-	devices: { name: string; description: string }[];
-	active: string;
-	preferred: string;
-	/** The mpv name of the device the OS routes to, `''` when the platform will not say. */
-	default: string;
-};
 export const getAudioDevices = () => invoke<AudioDeviceState>('get_audio_devices');
 /** A device was plugged in or removed, or the OS re-enumerated them: the list and the output. */
 export const onAudioDevicesChanged = (cb: (s: AudioDeviceState) => void): Promise<UnlistenFn> =>

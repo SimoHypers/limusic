@@ -2272,6 +2272,48 @@ impl AppState {
     /// the next song follows the switch, not the setting its album was opened under (#464). The
     /// playing row is left alone, it has its own Song/Video switch. Also run when a playlist's
     /// twins arrive (#542). True when a row moved, the queue then emitted and persisted.
+    pub async fn apply_version_preference(self: &std::sync::Arc<Self>) -> bool {
+        if self.lt.is_guest().await {
+            return false;
+        }
+        let video = wants_video(&self.db);
+        let stale_lookahead = {
+            let mut q = self.queue.lock().await;
+            let q = &mut *q;
+            let cur = q.current;
+            let primed_id = |q: &QueueState| {
+                q.lookahead_loaded.and_then(|i| q.items.get(i)).map(|i| i.video_id.clone())
+            };
+            let primed = primed_id(q);
+            let playing = q.items.get(cur).map(|i| i.video_id.clone());
+            let mut changed = false;
+            for (i, item) in q.items.iter_mut().enumerate() {
+                changed |= i != cur && prefer_version(item, video);
+            }
+            // Un-shuffling rebuilds the queue from this copy, which would bring the old ones back.
+            for item in q.shuffle_orig.iter_mut().flatten() {
+                changed |= Some(&item.video_id) != playing.as_ref() && prefer_version(item, video);
+            }
+            if !changed {
+                return false;
+            }
+            // mpv holds the old version as the gapless next.
+            let stale = primed.is_some() && primed != primed_id(q);
+            if stale {
+                q.lookahead_loaded = None;
+                let _ = self.player.clear_playlist();
+            }
+            stale
+        };
+        self.emit_queue().await;
+        self.persist_queue().await;
+        if stale_lookahead {
+            self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
+        }
+        self.lt_broadcast_queue().await;
+        true
+    }
+
     /// The output the settings ask for, whether or not the OS offers it right now. A saved device
     /// that is unplugged stays saved; the player just isn't on it until it comes back.
     fn preferred_audio_device(&self) -> Option<String> {
@@ -2387,48 +2429,6 @@ impl AppState {
         if listed || moved {
             let _ = self.app.emit("audio-devices-changed", self.audio_device_state());
         }
-    }
-
-    pub async fn apply_version_preference(self: &std::sync::Arc<Self>) -> bool {
-        if self.lt.is_guest().await {
-            return false;
-        }
-        let video = wants_video(&self.db);
-        let stale_lookahead = {
-            let mut q = self.queue.lock().await;
-            let q = &mut *q;
-            let cur = q.current;
-            let primed_id = |q: &QueueState| {
-                q.lookahead_loaded.and_then(|i| q.items.get(i)).map(|i| i.video_id.clone())
-            };
-            let primed = primed_id(q);
-            let playing = q.items.get(cur).map(|i| i.video_id.clone());
-            let mut changed = false;
-            for (i, item) in q.items.iter_mut().enumerate() {
-                changed |= i != cur && prefer_version(item, video);
-            }
-            // Un-shuffling rebuilds the queue from this copy, which would bring the old ones back.
-            for item in q.shuffle_orig.iter_mut().flatten() {
-                changed |= Some(&item.video_id) != playing.as_ref() && prefer_version(item, video);
-            }
-            if !changed {
-                return false;
-            }
-            // mpv holds the old version as the gapless next.
-            let stale = primed.is_some() && primed != primed_id(q);
-            if stale {
-                q.lookahead_loaded = None;
-                let _ = self.player.clear_playlist();
-            }
-            stale
-        };
-        self.emit_queue().await;
-        self.persist_queue().await;
-        if stale_lookahead {
-            self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
-        }
-        self.lt_broadcast_queue().await;
-        true
     }
 
     /// Advance the queue after a track ended (EOF) or died (load error). Don't assume mpv

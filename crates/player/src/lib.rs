@@ -2245,21 +2245,6 @@ mod tests {
     /// when it rejects a chain") are answered by mpv, not by us. Nothing is played, so no audio
     /// device is opened. Exercise changes and rollback on the same player instance.
     #[test]
-    fn probe_detected_device() {
-        let dir = std::env::temp_dir().join("limusic-detected-probe");
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = super::Player::new(dir.to_str().unwrap()).expect("libmpv");
-        let node = p.mpv().get_property::<super::MpvNode>("audio-device-list").unwrap();
-        for entry in node.array().into_iter().flatten() {
-            let mut pairs = Vec::new();
-            for (k, v) in entry.map().into_iter().flatten() {
-                pairs.push(format!("{k} = {:?}", v));
-            }
-            println!("ENTRY: {}", pairs.join(" | "));
-        }
-    }
-
-    #[test]
     fn mpv_keeps_the_gain_through_pitch_changes_and_failures() {
         use super::{Error, Player, NO_RUBBERBAND};
 
