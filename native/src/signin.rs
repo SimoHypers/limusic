@@ -63,8 +63,7 @@ pub async fn window(add_account: bool, look: Look) -> Window {
         Some(0 | CANCELLED) => Window::Cancelled,
         Some(CLEAR_FAILED) => Window::ClearFailed,
         status => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            tracing::warn!(?status, stderr = %stderr.trim(), "the sign-in window failed");
+            tracing::warn!(?status, "the sign-in window failed");
             Window::Failed
         }
     }
@@ -139,6 +138,16 @@ async fn run(args: &[&str], first_line: Option<String>) -> std::io::Result<Outpu
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let mut child = cmd.spawn()?;
+    // Its account of what it saw (pages by host, cookie names), into this app's log as it happens.
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt as _;
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::info!(target: "limusic_login", "{line}");
+            }
+        });
+    }
     let mut pipe = child.stdin.take();
     if let (Some(line), Some(pipe)) = (first_line, pipe.as_mut()) {
         pipe.write_all(format!("{line}\n").as_bytes()).await?;

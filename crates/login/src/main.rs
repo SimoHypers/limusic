@@ -72,8 +72,8 @@ enum Mode {
 }
 
 enum Ev {
-    /// A page finished loading on music.youtube.com.
-    Landed,
+    /// A page started or finished loading: on music.youtube.com or not.
+    Page(bool),
     /// Look at the jar again, for the round of polling that asked.
     Poll(u32),
     /// Refresh: the page never came.
@@ -131,9 +131,11 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
     let on_load = proxy.clone();
     let mut builder = WebViewBuilder::new_with_web_context(&mut context).with_on_page_load_handler(
         move |event, url| {
-            if matches!(event, PageLoadEvent::Finished) && host(&url) == Some("music.youtube.com") {
-                let _ = on_load.send_event(Ev::Landed);
-            }
+            // Hosts only, never the URL: Google's carry account and session parameters.
+            let finished = matches!(event, PageLoadEvent::Finished);
+            let host = host(&url).unwrap_or("?");
+            eprintln!("{} {host}", if finished { "loaded" } else { "loading" });
+            let _ = on_load.send_event(Ev::Page(host == "music.youtube.com"));
         },
     );
     if let Some(ua) = LOGIN_UA {
@@ -190,9 +192,12 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
         window.set_focus();
     }
 
-    // A landing starts a round of polls: the redirect sets the cookies, sometimes a beat after the
-    // page finishes. A later landing starts a new round and the old one's polls are dropped.
-    let (mut round, mut tries) = (0u32, 0u32);
+    // Every page event starts a round of polls, which runs while the window is on YouTube Music and
+    // stops when it leaves; the old round's polls are dropped. Polled rather than read once on
+    // arrival: YouTube Music can load signed out and sign itself in a moment later through a frame,
+    // with no page load of its own to say so (the owner's first Add account sat on a signed-in YTM).
+    let (mut round, mut tries, mut on_ytm) = (0u32, 0u32, false);
+    let mut seen = String::new();
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         // Owned by the loop so they live as long as it: the profile must outlast its webview.
@@ -204,11 +209,11 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
                 *flow = ControlFlow::ExitWithCode(CANCELLED);
                 false
             }
-            Event::UserEvent(Ev::Landed) => {
-                (round, tries) = (round + 1, 0);
-                true
+            Event::UserEvent(Ev::Page(ytm)) => {
+                (round, tries, on_ytm) = (round + 1, 0, ytm);
+                ytm
             }
-            Event::UserEvent(Ev::Poll(r)) => r == round,
+            Event::UserEvent(Ev::Poll(r)) => r == round && on_ytm,
             Event::UserEvent(Ev::GiveUp) => {
                 *flow = ControlFlow::ExitWithCode(NOTHING_NEW);
                 false
@@ -218,17 +223,26 @@ fn run(args: Args, current: String) -> Result<(), Box<dyn std::error::Error>> {
         if !poll {
             return;
         }
-        if let Some(code) = check(&jar(&webview), mode, &current) {
+        let jar = jar(&webview);
+        // Names only, never values, and only when they change: this lands in the app's log.
+        let names: Vec<&str> =
+            jar.split("; ").filter_map(|kv| kv.split_once('=')).map(|(k, _)| k).collect();
+        let names = names.join(" ");
+        if names != seen {
+            eprintln!("youtube.com cookies: {names}");
+            seen = names;
+        }
+        if let Some(code) = check(&jar, mode, &current) {
             *flow = ControlFlow::ExitWithCode(code);
             return;
         }
         tries += 1;
-        if tries < if mode == Mode::Refresh { 8 } else { 6 } {
+        // A refresh gives the page four seconds to rotate; a sign-in waits for as long as it takes.
+        if mode != Mode::Refresh || tries < 8 {
             poll_later(&proxy, round);
-        } else if mode == Mode::Refresh {
+        } else {
             *flow = ControlFlow::ExitWithCode(NOTHING_NEW);
         }
-        // Signing in: on YouTube Music but not signed in yet, so wait for the next page.
     });
 }
 
