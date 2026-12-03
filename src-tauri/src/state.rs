@@ -76,7 +76,8 @@ pub struct AppState {
     playback_effects: Mutex<()>,
     /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
     /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
-    /// (#694). Read by [`Self::apply_crossfade`]; the setting itself is never written.
+    /// (#694). Read by [`Self::apply_crossfade`], and by `hear` so editing time stays out of the
+    /// stats. The setting itself is never written.
     crossfade_hold: AtomicBool,
     /// One [`Self::apply_crossfade`] at a time. Each reads its inputs (the hold, the room, the
     /// setting) inside its turn, so the last one to write is also the last one to read.
@@ -4395,7 +4396,8 @@ impl AppState {
         // watch-history ping has always done the same). One extra count per launch, for one song.
         // If it ever skews the stats, pass the `pending_seek` offset into the latch and skip the
         // record when the play didn't start near zero.
-        if let Some(item) = played {
+        // Not while a lyrics page holds the player (see `hear`).
+        if let Some(item) = played.filter(|_| !self.crossfade_hold.load(Ordering::Relaxed)) {
             if let Ok(json) = serde_json::to_string(&item) {
                 let mut l = self.listen.lock().unwrap();
                 l.row = self.db.record_listen(&item.video_id, &json, now_secs(), l.heard as i64);
@@ -4998,7 +5000,12 @@ impl AppState {
         let mut l = self.listen.lock().unwrap();
         if let Some(last) = l.last_pos {
             let step = pos - last;
-            if step > 0.0 && step < 2.0 && self.is_playing.load(Ordering::Relaxed) {
+            // The lyric editor and /review loop lines over and over: that is work, not listening.
+            if step > 0.0
+                && step < 2.0
+                && self.is_playing.load(Ordering::Relaxed)
+                && !self.crossfade_hold.load(Ordering::Relaxed)
+            {
                 l.heard += step;
             }
         }
