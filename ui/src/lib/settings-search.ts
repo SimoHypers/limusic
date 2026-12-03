@@ -53,7 +53,6 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		'general',
 		'settings.sections.system',
 		[
-			['settings.general.audio_output', 'settings.general.audio_output_hint'],
 			['settings.general.close_to_tray', 'settings.general.close_to_tray_hint'],
 			['settings.general.track_notifications', 'settings.general.track_notifications_hint'],
 			[
