@@ -130,6 +130,20 @@ fn is_ao_init_failed(e: &libmpv2::Error) -> bool {
     }
 }
 
+/// The description mpv gives a device it cannot name. A paired Bluetooth headset that is switched
+/// off still enumerates on CoreAudio, and mpv lists it as `Unknown` while nothing can be played to
+/// it.
+const UNNAMED_DEVICE: &str = "Unknown";
+
+/// Whether mpv can play to an entry. It cannot name — so cannot open — a device that has gone, and
+/// an entry with no description at all is the same. Those are not offered and not chosen, so a saved
+/// device that went away lands on the system default instead of an output the app would keep
+/// re-applying. The choice stays saved and is taken up again the moment mpv names the device again.
+fn playable(description: &str) -> bool {
+    let description = description.trim();
+    !description.is_empty() && !description.eq_ignore_ascii_case(UNNAMED_DEVICE)
+}
+
 /// mpv's `audio-device-list` node as name/description pairs. An entry without a name is dropped:
 /// `audio-device` could not be set to it.
 fn audio_devices(node: &MpvNode) -> Vec<AudioDevice> {
@@ -147,7 +161,8 @@ fn audio_devices(node: &MpvNode) -> Vec<AudioDevice> {
                     _ => {}
                 }
             }
-            Some(AudioDevice { name: name?, description: description.unwrap_or_default() })
+            let device = AudioDevice { name: name?, description: description.unwrap_or_default() };
+            playable(&device.description).then_some(device)
         })
         .collect()
 }
@@ -2238,6 +2253,15 @@ mod tests {
         std::fs::write(&asset, &embedded[..44]).unwrap();
         p.set_playback_params(0.8, 0, reverb(3)).unwrap();
         assert!(std::fs::read(&asset).unwrap() == embedded, "truncated IR was not repaired");
+    }
+
+    #[test]
+    fn a_device_mpv_cannot_name_is_not_offered() {
+        assert!(super::playable("MacBook Pro Speakers"));
+        assert!(!super::playable(""));
+        assert!(!super::playable("   "));
+        assert!(!super::playable("Unknown"));
+        assert!(!super::playable("unknown"));
     }
 
     /// Everything above is string-building; this drives a real libmpv and reads `af` back out of
