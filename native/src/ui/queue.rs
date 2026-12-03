@@ -102,7 +102,8 @@ impl Render for Ghost {
             .rounded_full()
             .border_1()
             .border_color(theme.border)
-            .bg(theme.popover)
+            // Solid over the rows it passes, as the Now playing pill.
+            .bg(Hsla { a: 1., ..theme.popover })
             .shadow_lg()
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
