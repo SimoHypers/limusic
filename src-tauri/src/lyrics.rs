@@ -33,6 +33,7 @@
 //! (#722).
 //! Everything is best-effort: a lyrics failure is never a user error.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -159,7 +160,8 @@ pub struct LyricLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub romanized_words: Option<Vec<LyricWord>>,
     /// Which singer the line belongs to: `v1`, `v2`, ... and `v1000` for everyone together. Only
-    /// Limusic Lyrics sends it; the lyrics view puts a second singer on the opposite side.
+    /// Limusic Lyrics sends it; the lyrics view puts a second singer on the opposite side, and
+    /// names them from `Lyrics::singers`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
 }
@@ -205,6 +207,10 @@ pub struct Lyrics {
     /// there (`filed_id`). `None` from every other source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limusic_id: Option<String>,
+    /// Singers' names by the `agent` their lines carry (`{"v1": "Lady Gaga"}`), from Limusic only
+    /// (#768). The lyrics view puts a name above the first line of each of that singer's turns.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub singers: BTreeMap<String, String>,
 }
 
 pub struct LyricsRequest {
@@ -307,6 +313,105 @@ pub async fn editor_source(
 
 /// The most text `parse_file` reads. A long song word by word as TTML is about 100 KB.
 const FILE_MAX_BYTES: usize = 1024 * 1024;
+
+fn lrc_time(ms: u64) -> String {
+    let cs = ms / 10 + u64::from(ms % 10 >= 5);
+    format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+/// The words' text with the spaces put back where the line's own text has them between a word and
+/// the next one found in it. Some sources send bare words ("Hello", "world"), and a lyric improved
+/// from one keeps them in the lines nobody touched, which would read as one run-together word.
+/// Text the words don't have (a comma) has no timing and stays out, as in the editor's `wordsOf`.
+fn spaced_words(line: &LyricLine, words: &[LyricWord]) -> Vec<String> {
+    let collapse = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined: String = words.iter().map(|w| w.text.as_str()).collect();
+    if collapse(&joined) == collapse(&line.text) {
+        return words.iter().map(|w| w.text.clone()).collect();
+    }
+    // Where each word is in the line, in order: a start and an end, `None` when it isn't there.
+    let mut at = 0;
+    let found: Vec<Option<(usize, usize)>> = words
+        .iter()
+        .map(|w| {
+            let bare = w.text.trim();
+            let start = at + line.text[at..].find(bare).filter(|_| !bare.is_empty())?;
+            at = start + bare.len();
+            Some((start, at))
+        })
+        .collect();
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let Some((_, end)) = found[i] else { return w.text.clone() };
+            let next = found[i + 1..].iter().flatten().next().map_or(line.text.len(), |f| f.0);
+            let bare = w.text.trim();
+            if i + 1 < words.len() && line.text[end..next].contains(char::is_whitespace) {
+                format!("{bare} ")
+            } else {
+                bare.to_owned()
+            }
+        })
+        .collect()
+}
+
+/// Word-synced lines as Enhanced LRC: a `[mm:ss.cc]` row per line and a `<mm:ss.cc>` tag at each
+/// word, with a closing tag where a pause follows. Untimed lines are left out.
+pub fn to_elrc(lines: &[LyricLine]) -> String {
+    let mut rows = Vec::new();
+    for line in lines {
+        let Some(start) = line.time_ms else { continue };
+        let words = line.words.as_deref().unwrap_or_default();
+        if words.is_empty() {
+            rows.push((start, line.text.replace(['\r', '\n'], " ")));
+            continue;
+        }
+        let texts = spaced_words(line, words);
+        // LRC has one timing stream per row. Put overlapping backing vocals on their own row.
+        for bg in [false, true] {
+            let mut voice = words.iter().zip(&texts).filter(|(w, _)| w.bg == bg).peekable();
+            let Some((first, _)) = voice.peek() else { continue };
+            let cue = if bg { first.start_ms } else { start };
+            let mut body = String::new();
+            while let Some((word, text)) = voice.next() {
+                body.push_str(&format!("<{}>", lrc_time(word.start_ms)));
+                body.push_str(&text.replace(['\r', '\n'], " "));
+                // Without a closing tag a reader holds the word until the next word starts.
+                if voice.peek().map(|(w, _)| w.start_ms) != Some(word.end_ms) {
+                    body.push_str(&format!("<{}>", lrc_time(word.end_ms)));
+                }
+            }
+            rows.push((cue, body));
+        }
+    }
+    rows.sort_by_key(|(cue, _)| *cue);
+    rows.into_iter().map(|(cue, text)| format!("[{}]{}\n", lrc_time(cue), text)).collect()
+}
+
+/// "Artist - Title.lrc", the name players look for beside the audio file. Only what a file name
+/// can't hold is taken out (`<>:"/\|?*` and control characters), and it stays well under the 255
+/// bytes Linux allows, cut at a whole character.
+pub fn lrc_file_name(title: &str, artists: &str) -> String {
+    let clean = |s: &str| {
+        let s: String = s
+            .chars()
+            .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c })
+            .collect();
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let name =
+        [clean(artists), clean(title)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let mut out = String::new();
+    for c in name.join(" - ").chars() {
+        if out.len() + c.len_utf8() > 200 {
+            break;
+        }
+        out.push(c);
+    }
+    let out = out.trim_end();
+    format!("{}.lrc", if out.is_empty() { "lyrics" } else { out })
+}
 
 /// A lyric file's lines for the editor, by the same parsers the providers go through. Empty for
 /// plain text, which has nothing to parse: the editor takes it line by line as it is.
@@ -1207,6 +1312,12 @@ pub(crate) struct LimusicAnswer {
     /// The id the lyric is filed under, which is another upload's when the song's own had none.
     #[serde(default)]
     pub video_id: String,
+    /// Absent from a lyric that names no singer, and from a server from before names.
+    #[serde(default)]
+    pub singers: BTreeMap<String, String>,
+    /// A contributor marked the song as having no lyrics; `lines` is empty then.
+    #[serde(default)]
+    pub instrumental: bool,
 }
 
 /// What Limusic says about a song.
@@ -1301,7 +1412,13 @@ pub(crate) fn limusic_to_lyrics(a: LimusicAnswer) -> Option<Lyrics> {
         .then(|| provider_name(&a.origin).to_string());
     // The service sends five at most; no more than that is ever kept or shown.
     let authors = a.authors.into_iter().filter(|h| !h.trim().is_empty()).take(5).collect();
-    Some(Lyrics { revision: a.revision, authors, via, ..from_parsed("Limusic", a.lines)? })
+    let singers = a.singers;
+    // Instrumental settles the walk, so the providers below never put another song's words on it.
+    let parsed = match a.instrumental {
+        true => Lyrics { source: "Limusic".into(), instrumental: true, ..Default::default() },
+        false => from_parsed("Limusic", a.lines)?,
+    };
+    Some(Lyrics { revision: a.revision, authors, via, singers, ..parsed })
 }
 
 /// The Limusic source is switched on in Settings.
@@ -2488,7 +2605,8 @@ mod tests {
                 {{"time_ms":1000,"end_time_ms":2500,"text":"Baby love","agent":"v1","words":[
                   {{"text":"Baby ","start_ms":1000,"end_ms":1500,"bg":false}},
                   {{"text":"love","start_ms":1500,"end_ms":2500,"bg":true}}]}},
-                {{"time_ms":3000,"text":"(oh)","agent":"v2","romanized":"oh"}}]}}"#
+                {{"time_ms":3000,"text":"(oh)","agent":"v2","romanized":"oh"}}],
+                "singers":{{"v1":"Lady Gaga"}}}}"#
             )
         };
         let read = |origin: &str| {
@@ -2505,6 +2623,12 @@ mod tests {
         let words = l.lines[0].words.as_ref().unwrap();
         assert!(!words[0].bg && words[1].bg);
         assert_eq!(l.via, None);
+        // The names come through, and go into the cache with the lyric.
+        assert_eq!(l.singers.get("v1").map(String::as_str), Some("Lady Gaga"));
+        let cached = serde_json::to_value(&l).unwrap();
+        assert_eq!(cached["singers"]["v1"], "Lady Gaga");
+        let back: Lyrics = serde_json::from_value(cached).unwrap();
+        assert_eq!(back.singers, l.singers);
         let boidu = read("boidu");
         assert_eq!((boidu.source.as_str(), boidu.via.as_deref()), ("Limusic", Some("Boidu")));
         assert_eq!(read("unison").via.as_deref(), Some("Unison"));
@@ -2519,10 +2643,19 @@ mod tests {
         .unwrap();
         let l = limusic_to_lyrics(credited).unwrap();
         assert_eq!(l.authors, ["carla", "moss_fern", "a", "b", "c"], "five at most, no blanks");
+        assert!(l.singers.is_empty(), "no names in the answer, none kept");
+        assert!(serde_json::to_value(&l).unwrap().get("singers").is_none(), "nor cached");
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<Lyrics>(&json).unwrap().authors, l.authors, "cached");
         let empty = LimusicAnswer { origin: "community".into(), ..Default::default() };
         assert!(limusic_to_lyrics(empty).is_none());
+        let marked: LimusicAnswer = serde_json::from_str(
+            r#"{"origin":"community","revision":5,"authors":["carla"],"lines":[],"instrumental":true}"#,
+        )
+        .unwrap();
+        let l = limusic_to_lyrics(marked).unwrap();
+        assert!(l.instrumental && l.lines.is_empty() && settles(&l, true));
+        assert_eq!((l.source.as_str(), l.revision, l.authors.len()), ("Limusic", Some(5), 1));
     }
 
     /// `agent` and `bg` came later than the lyrics cache: what is stored without them still reads,
@@ -2540,6 +2673,57 @@ mod tests {
         assert_eq!(line.agent.as_deref(), Some("v2"));
         assert!(line.words.as_ref().unwrap()[0].bg);
         assert_eq!(serde_json::to_string(&line).unwrap(), new);
+    }
+
+    #[test]
+    fn to_elrc_round_trip() {
+        let mut line = LyricLine::simple(Some(59996), "Écho again".into());
+        let word = |text: &str, start_ms, end_ms, bg| LyricWord {
+            text: text.into(),
+            start_ms,
+            end_ms,
+            bg,
+        };
+        line.words = Some(vec![
+            word("Écho ", 60000, 60400, false),
+            word("again", 60800, 61100, false),
+            word("oh", 60100, 60600, true),
+        ]);
+        let lrc = to_elrc(&[line, LyricLine::simple(Some(63000), String::new())]);
+        assert_eq!(lrc, "[01:00.00]<01:00.00>Écho <01:00.40><01:00.80>again<01:01.10>\n[01:00.10]<01:00.10>oh<01:00.60>\n[01:03.00]\n");
+        let parsed = parse_elrc(&lrc);
+        let words = parsed[0].words.as_ref().unwrap();
+        assert_eq!((words[0].end_ms, words[1].start_ms, words[1].end_ms), (60400, 60800, 61100));
+        assert_eq!(parsed[0].text, "Écho again");
+        assert_eq!(parsed[1].text, "oh");
+        assert!(parsed[2].text.is_empty());
+    }
+
+    #[test]
+    fn to_elrc_puts_back_the_spaces_a_source_left_out() {
+        let w = |t: &str, a, b| LyricWord { text: t.into(), start_ms: a, end_ms: b, bg: false };
+        let mut bare = LyricLine::simple(Some(0), "Hello big world".into());
+        bare.words = Some(vec![w("Hello", 0, 500), w("big", 500, 900), w("world", 900, 1400)]);
+        let mut parts = LyricLine::simple(Some(2000), "dancing in".into());
+        parts.words = Some(vec![w("danc", 2000, 2200), w("ing ", 2200, 2500), w("in", 2500, 2800)]);
+        let mut comma = LyricLine::simple(Some(3000), "Hello, world!".into());
+        comma.words = Some(vec![w("Hello", 3000, 3400), w("world", 3400, 3900)]);
+        let lrc = to_elrc(&[bare, parts, comma]);
+        let parsed = parse_elrc(&lrc);
+        assert_eq!(parsed[0].text, "Hello big world", "{lrc}");
+        assert_eq!(parsed[1].text, "dancing in", "the parts of a word stay together: {lrc}");
+        assert_eq!(parsed[2].text, "Hello world", "a comma between them is still a break: {lrc}");
+    }
+
+    #[test]
+    fn lrc_file_name_keeps_what_a_file_system_takes() {
+        assert_eq!(lrc_file_name("Don't Stop Me Now", "Queen"), "Queen - Don't Stop Me Now.lrc");
+        assert_eq!(lrc_file_name("नमस्ते दुनिया", "स्वर"), "स्वर - नमस्ते दुनिया.lrc");
+        assert_eq!(lrc_file_name("T.N.T.", "AC/DC"), "AC DC - T.N.T..lrc");
+        assert_eq!(lrc_file_name("a\nb?", ""), "a b.lrc");
+        assert_eq!(lrc_file_name(" ", ""), "lyrics.lrc");
+        let long = lrc_file_name(&"😀".repeat(100), "");
+        assert!(long.len() <= 255 && long.trim_end_matches(".lrc").chars().all(|c| c == '😀'));
     }
 
     #[test]

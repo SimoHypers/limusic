@@ -46,7 +46,7 @@
 		"maximize": "Maximizar",
 		"try_again": "Intentar de nuevo",
 		"sign_in_google": "Iniciar sesión con Google",
-		"public": "Público",
+		"public": "Pública",
 		"sorting": "Ordenando…",
 		"type_to_search": "Escribe para buscar.",
 		"nothing_quick": "Nada rápido para eso.",
@@ -63,7 +63,7 @@
 		"play_all": "Reproducir todo",
 		"top_result": "Resultado principal",
 		"all_results_for": "Todos los resultados de \"{query}\"",
-		"refresh": "Actualizar",
+		"refresh": "Refrescar",
 		"videos": "Videos",
 		"restore": "Restaurar"
 	},
@@ -161,7 +161,7 @@
 		"skip_back": "Retroceder {seconds} segundos",
 		"skip_forward": "Avanzar {seconds} segundos",
 		"speed": "Velocidad de reproducción",
-		"live": "En directo",
+		"live": "En vivo",
 		"link_playing_on": "Reproduciendo en {name}",
 		"link_paused_on": "Pausado en {name}",
 		"link_continue_here": "Continuar aquí",
@@ -173,7 +173,11 @@
 		"devices_this_computer_hint": "Se reproduce aquí",
 		"devices_playing_here": "Reproduciendo aquí",
 		"devices_paused": "Pausado",
-		"karaoke": "Karaoke: eliminar voces"
+		"karaoke": "Karaoke: eliminar voces",
+		"shuffle_hint": "Estas canciones en orden aleatorio",
+		"dynamic_shuffle": "Aleatorio dinámico",
+		"dynamic_shuffle_hint": "Mezclado con canciones que te pueden gustar",
+		"suggested": "Sugeridos por el aleatorio dinámico"
 	},
 	"home": {
 		"good_morning": "Buenos días",
@@ -436,7 +440,7 @@
 			"app_icon_filter": "Imagen PNG",
 			"zoom": "Escala de la interfaz",
 			"zoom_hint": "Escala todo en la ventana. Los atajos para hacer zoom también lo cambian, y se recuerda entre reinicios.",
-			"mode": "Claro o oscuro",
+			"mode": "Claro u oscuro",
 			"mode_hint": "El sistema sigue la configuración de su equipo y cambia junto con ella.",
 			"mode_light": "Claro",
 			"mode_dark": "Oscuro",
@@ -490,7 +494,9 @@
 			"cover_lyric_romanized": "Letra romanizada bajo la carátula",
 			"cover_lyric_romanized_hint": "La línea de letra bajo la carátula muestra la romanización en lugar de la escritura original, en las canciones que la tienen. La pestaña de letras mantiene su propio interruptor Romanizada. Solo en el nuevo diseño.",
 			"cover_lyric": "Linea de letras debajo de la carátula",
-			"cover_lyric_hint": "Muestra la linea cantada entre la carátula y el título de la canción, para canciones con letras sincronizadas. Cliquearla abre las letras. Solo en el nuevo diseño."
+			"cover_lyric_hint": "Muestra la linea cantada entre la carátula y el título de la canción, para canciones con letras sincronizadas. Cliquearla abre las letras. Solo en el nuevo diseño.",
+			"player_album": "Álbum y año bajo el título",
+			"player_album_hint": "Muestra el álbum y fecha de lanzamiento de la canción después de los artistas. Cliquear el álbum lo abre. Solo en el nuevo diseño."
 		},
 		"playback": {
 			"audio_quality": "Calidad de audio",
@@ -547,7 +553,8 @@
 			"lyrics_prefer_words": "Preferir letras palabra por palabra",
 			"lyrics_prefer_words_hint": "Las letras palabra por palabra de cualquier fuente tienen prioridad sobre las sincronizadas línea por línea de una fuente situada por encima. La primera vez que suena una canción, sus letras pueden tardar unos segundos más en aparecer.",
 			"auto_pause_other_audio": "Pausar cuando otras aplicaciones reproducen medios",
-			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan."
+			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
+			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte."
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
@@ -685,7 +692,7 @@
 			"action_seek_backward": "Retroceder",
 			"action_seek_backward_hint": "Salta 10 segundos atrás en la pista.",
 			"action_toggle_shuffle": "Aleatorio",
-			"action_toggle_shuffle_hint": "Alterna el modo aleatorio para la cola.",
+			"action_toggle_shuffle_hint": "Cambia la cola entre aleatorio, aleatorio dinámico o desactivado.",
 			"action_toggle_repeat": "Repetición",
 			"action_toggle_repeat_hint": "Modo de repetición: desactivado, todo, uno.",
 			"action_show_app": "Mostrar la aplicación",
@@ -832,7 +839,14 @@
 			"artwork_note": "La portada se aplica aquí de inmediato y se sube a YouTube Music en segundo plano. JPEG o PNG cuadrados funcionan mejor.",
 			"pick_artwork": "Elegir portada de la lista",
 			"image_filter": "Imágenes",
-			"local_artwork_note": "La portada se mantiene en este dispositivo. Un JPEG o PNG cuadrado funciona mejor."
+			"local_artwork_note": "La portada se mantiene en este dispositivo. Un JPEG o PNG cuadrado funciona mejor.",
+			"public_unlisted": "Solo usuarios con el enlace pueden ver esta playlist.",
+			"collaborate": "Colaborar",
+			"collaborate_on": "Usuarios con el enlace de invitación pueden agregar canciones a esta playlist.",
+			"collaborate_off": "Permitir a otros agregar canciones con un enlace de invitación.",
+			"collaborate_private_note": "Otros pueden agregar canciones con un enlace de invitación. Activar esto hace que la playlist cambie a no listada.",
+			"get_invite_link": "Obtener enlace de invitación",
+			"invite_link": "Enlace de invitación"
 		},
 		"share": {
 			"title": "Compartir",
@@ -989,7 +1003,10 @@
 			"dismiss": "Descartar",
 			"alone_hint": "Nadie más aún. Comparte el código de arriba para llenar la sala.",
 			"copy_code": "Copiar código",
-			"copied": "Copiado"
+			"copied": "Copiado",
+			"auto_admit": "Dejar entrar a quien tenga el código",
+			"user_joined": "{user} se unió",
+			"allow_guests": "Dejar que todos controlen la reproducción"
 		},
 		"new_playlist": {
 			"where": "Dónde guardarla",
@@ -999,6 +1016,15 @@
 			"device_desc": "No se necesita cuenta, se mantiene en este equipo",
 			"device_only": "Se guarda en este equipo, no necesitas una cuenta. Inicia sesión si prefieres crear playlists directamente en YouTube Music.",
 			"local_files": "Canciones en tu equipo solo pueden guardase en playlists en este dispositivo."
+		},
+		"collab_invite": {
+			"desc": "Te han invitado a colaborar en esta playlist. Unirte te permite agregar canciones y la guarda en tu biblioteca.",
+			"fallback_title": "Playlist colaborativa",
+			"loading": "Cargando los detalles de la playlist…",
+			"sign_in_required": "Inicia sesión con tu cuenta de YouTube Music para unirte a esta playlist como un colaborador.",
+			"view_only": "Ver",
+			"join": "Unirse y colaborar",
+			"joining": "Uniéndose…"
 		}
 	},
 	"integrations": {
@@ -1060,7 +1086,8 @@
 		"show_video": "Mostrar video",
 		"zoom": "Escala de la interfaz",
 		"close_comments": "Cerrar comentarios",
-		"share_start_time": "Tiempo de inicio"
+		"share_start_time": "Tiempo de inicio",
+		"collaborate_playlist": "Colaborar en la playlist"
 	},
 	"lyrics": {
 		"title": "Letra",
@@ -1143,7 +1170,11 @@
 		"feedback_rate_limited": "Esto es mucho a la vez. Intenta otra vez después.",
 		"feedback_banned": "Esta cuenta no puede votar o reportar.",
 		"feedback_failed": "No se pudo conectar con Limusic Lyrics, entonces no se guardó.",
-		"via": "via {source}"
+		"via": "via {source}",
+		"save_lrc": "Guardar como un archivo LRC",
+		"save_lrc_hint": "Guarda tus letras como un archivo LRC, palabra por palabra, para otros reproductores y editores",
+		"save_lrc_done": "Letras guardadas",
+		"save_lrc_failed": "No se pudo guardar este archivo."
 	},
 	"queue": {
 		"title": "Cola"
@@ -1235,7 +1266,13 @@
 		"comment_posted": "Publicado. Se mostrará la siguiente vez que los comentarios carguen.",
 		"comment_delete_failed": "No se pudo eliminar. Revisa tu conexión e intenta otra vez.",
 		"comment_gone": "Ese comentario ya no existe.",
-		"playlist_not_editable": "Solo el dueño de {playlist} puede agregar canciones."
+		"playlist_not_editable": "Solo el dueño de {playlist} puede agregar canciones.",
+		"collab_disabled": "Colaboración desactivada",
+		"collab_refused": "YouTube Music no dio un enlace de invitación para esta playlist.",
+		"collab_left_unlisted": "La colaboración no se activó, y la playlist ahora está oculta en lugar de privada.",
+		"collab_joined": "Te uniste a una playlist colaborativa",
+		"collab_already_joined": "Ya eres colaborador en esta playlist.",
+		"collab_invite_invalid": "Este enlace de invitación ya no funciona. Es posible que el propietario haya desactivado la colaboración."
 	},
 	"history": {
 		"title": "Historial",
@@ -1809,7 +1846,32 @@
 		"rejected_title": "Un moderador rechazo tu ultima version",
 		"rejected_reason": "Su razón: \"{reason}\". Puedes arreglar y enviarla otra vez.",
 		"rejected_no_reason": "No dieron una razón. Puedes arreglarla y enviarla otra vez.",
-		"rejected_open": "Abrir mi versión"
+		"rejected_open": "Abrir mi versión",
+		"singer_names": "Nombres",
+		"singer_name_of": "Nombre para {singer}",
+		"singer_names_hint": "Mostrado encima de la parte de cada cantante en la letra.",
+		"start_mark": "Esta canción no tiene letra",
+		"start_mark_hint": "Marcala como instrumental y el reproductor mostrara eso en lugar la letra de otra canción. No se gana puntos.",
+		"start_mark_go": "Marcar como instrumental",
+		"send_mark_title": "¿Marcar como instrumental?",
+		"send_mark_lyrics": "Letra",
+		"send_mark_lyrics_value": "Ninguna. El reproductor muestra instrumental.",
+		"send_mark_then_review": "Un moderador la revisa antes de mostrarla.",
+		"send_mark_then_live": "Se muestra de inmediato.",
+		"sent_published_mark_title": "Marcada como instrumental",
+		"sent_published_mark": "Ahora todos los que la reproduzcan verán Instrumental en lugar de una letra. Gracias.",
+		"sent_pending_mark": "Aparecerá como instrumental una vez que un moderador lo apruebe. Gracias.",
+		"err_signed_out_mark": "Intenta marcarla sin un nombre, o vincula tu cuenta en Configuración primero.",
+		"err_banned_mark": "La canción permanece como está.",
+		"err_invalid_mark_title": "El servicio rechazo la marca",
+		"err_invalid_mark": "La canción permanece como está.",
+		"err_invalid_detail_mark": "{detail}.",
+		"err_stale_mark_title": "La letra de esta canción acaba de cambiar",
+		"err_stale_mark": "La letra de alguien más se publico hace un momento. Marca como instrumental de todas maneras o cierra esto y revisala primero.",
+		"stale_keep_mark": "Marcar de todas maneras",
+		"err_unchanged_mark": "Esta canción ya esta marcada como instrumental.",
+		"err_rate_limited_mark": "Intenta otra vez después.",
+		"err_unavailable_mark": "Intenta otra vez en un momento."
 	},
 	"limusic": {
 		"none_title": "No requiere cuenta",
@@ -1947,7 +2009,10 @@
 		"note_preset_timing": "Desfase ajustado",
 		"note_preset_bg": "Voces de fondo marcadas",
 		"note_preset_spelling": "La ortografía coincide con la letra oficial",
-		"note_preset_split": "Lineas largas divididas"
+		"note_preset_split": "Lineas largas divididas",
+		"sum_renamed": "nombres de cantante cambiados",
+		"change_renamed": "renombrado",
+		"instrumental": "Esta contribución marca la canción como instrumental. Aprobarla reemplaza cualquier letra con instrumental."
 	},
 	"team": {
 		"title": "Equipo de letras",
@@ -1996,5 +2061,9 @@
 		"stat_overturned_hint": "Aprobadas que fueron retiradas después",
 		"stat_last": "Ultima revisión",
 		"stat_never": "Nunca"
+	},
+	"recovery": {
+		"crashed": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose.",
+		"unresponsive": "La ventana de Limusic dejó de responder y se volvió a cargar. Tu música siguió reproduciéndose."
 	}
 }

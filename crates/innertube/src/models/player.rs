@@ -288,6 +288,34 @@ pub fn pick_hls_variant(master: &str, quality: AudioQuality) -> Option<&str> {
     lc.or_else(|| variants.iter().min_by_key(|v| v.0)).map(|v| v.2)
 }
 
+/// The audio-only rendition of a recording's HLS master playlist, as `(itag, media playlist URL)`
+/// (#802). VISIONOS lists two: 234, the AAC-LC of itag 140, and 233, HE-AAC at about a third of
+/// the bytes, which `Low` takes. Any audio rendition beats none, so an unknown group is the last
+/// pick rather than a miss. Within a group the `DEFAULT=YES` one goes first, in case a master ever
+/// lists a dub beside the original the way `adaptiveFormats` does.
+pub fn hls_audio_rendition(master: &str, quality: AudioQuality) -> Option<(i32, &str)> {
+    fn attr<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        let at = line.find(&format!("{key}=\""))? + key.len() + 2;
+        line[at..].split('"').next()
+    }
+    let mut renditions: Vec<(i32, &str, bool)> = master
+        .lines()
+        .filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO"))
+        .filter_map(|l| {
+            let itag = attr(l, "GROUP-ID").and_then(|g| g.parse().ok()).unwrap_or(0);
+            Some((itag, attr(l, "URI")?, l.contains("DEFAULT=YES")))
+        })
+        .collect();
+    // Stable, so the master's own order decides between equals.
+    renditions.sort_by_key(|r| !r.2);
+    let first = if quality == AudioQuality::Low { [233, 234] } else { [234, 233] };
+    first
+        .iter()
+        .find_map(|want| renditions.iter().find(|r| r.0 == *want))
+        .or(renditions.first())
+        .map(|r| (r.0, r.1))
+}
+
 /// Pick the best audio format for the requested quality. Port of `YTPlayerUtils.findFormat`,
 /// context/03. Returns a reference into `adaptive_formats`, or into `formats` when there is no
 /// adaptive audio: a podcast added to the library by RSS feed is not hosted by YouTube, and WEB_REMIX
@@ -546,6 +574,36 @@ mod tests {
             format!("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"https://x/a.m3u8\"\n{master}");
         assert_eq!(pick_hls_variant(&split, AudioQuality::Auto), None);
         assert_eq!(pick_hls_variant("#EXTM3U\n", AudioQuality::Auto), None);
+    }
+
+    /// A VISIONOS recording's master (captured 2026-11-30, URLs scrubbed, variants trimmed): two
+    /// audio renditions, then muxed variants that point at them.
+    #[test]
+    fn recording_master_picks_the_audio_rendition() {
+        let master = include_str!("../../tests/fixtures/hls_master_visionos_vod.m3u8");
+        let pick = |q| {
+            hls_audio_rendition(master, q)
+                .map(|(itag, url)| (itag, url.contains("/itag/") && url.ends_with(".m3u8")))
+        };
+        assert_eq!(pick(AudioQuality::Auto), Some((234, true)));
+        assert_eq!(pick(AudioQuality::High), Some((234, true)));
+        assert_eq!(pick(AudioQuality::Low), Some((233, true)));
+        let (_, url) = hls_audio_rendition(master, AudioQuality::Auto).unwrap();
+        assert!(url.contains("/itag/234/"), "{url}");
+        // A group this doesn't know is still audio, so it is played rather than nothing.
+        let odd = "#EXT-X-MEDIA:URI=\"https://x/a.m3u8\",TYPE=AUDIO,GROUP-ID=\"aac\"\n";
+        assert_eq!(hls_audio_rendition(odd, AudioQuality::Auto), Some((0, "https://x/a.m3u8")));
+        // Subtitles and a live master's muxed variants have no audio rendition.
+        let dub = "#EXT-X-MEDIA:URI=\"https://x/dub.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\"\n\
+                   #EXT-X-MEDIA:URI=\"https://x/orig.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",DEFAULT=YES\n";
+        assert_eq!(
+            hls_audio_rendition(dub, AudioQuality::Auto),
+            Some((234, "https://x/orig.m3u8"))
+        );
+        let subs = "#EXT-X-MEDIA:URI=\"https://x/s.m3u8\",TYPE=SUBTITLES,GROUP-ID=\"234\"\n";
+        assert_eq!(hls_audio_rendition(subs, AudioQuality::Auto), None);
+        let live = include_str!("../../tests/fixtures/hls_master_web_remix_live.m3u8");
+        assert_eq!(hls_audio_rendition(live, AudioQuality::Auto), None);
     }
 
     /// Audio-only response (the ordinary case for a song): no video, so the view keeps the artwork.

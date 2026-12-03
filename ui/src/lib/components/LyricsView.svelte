@@ -75,8 +75,9 @@
 	import * as Popover from '$lib/components/ui/popover';
 	import LyricsSourcePicker from './LyricsSourcePicker.svelte';
 	import KaraokeButton from './KaraokeButton.svelte';
+	import LyricsFileButton from './LyricsFileButton.svelte';
 	import { link } from '$lib/link.svelte';
-	import { voices } from '$lib/lyricvoices';
+	import { groups, turns, voices } from '$lib/lyricvoices';
 	import { durationSecs, lyricsFor, setNowLyrics } from '$lib/nowlyrics.svelte';
 	import { SCROLL_EASE, glowing, letters, scrollMs, sweep as sweepStyle } from '$lib/lyricmotion';
 
@@ -111,6 +112,9 @@
 	/** Two singers: where there is room (the enlarged views), each also keeps off the other's
 	 *  edge, so the turns read at a glance. A side panel is too narrow to give any width away. */
 	const duet = $derived(!!voice?.some((v) => v.far));
+	/** The singer's name above the first line of each turn (#768). Null for a lyric that names
+	 *  nobody, which is every lyric but some of Limusic's. */
+	const turn = $derived(lyrics?.synced ? turns(lyrics.lines, lyrics.singers) : null);
 	const enhanced = $derived(appearance.enhancedLyrics);
 	const animateSynced = $derived(enhanced && appearance.enhancedLyricsLineSync);
 	const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce');
@@ -577,6 +581,13 @@
 							? 'text-muted-foreground opacity-55 motion-safe:scale-[0.96] dark:opacity-40'
 							: 'text-muted-foreground opacity-90 motion-safe:scale-[0.96] dark:opacity-70'}"
 				>
+					{#if turn?.[i]}
+						<!-- Whose turn it is, part of the line: it sits on the line's side, dims and scales
+						     with it, and `glide` centres the two together. -->
+						<span class="mb-[0.15em] block text-[length:max(0.5em,10px)] font-semibold tracking-wide opacity-75">
+							{turn[i]}
+						</span>
+					{/if}
 					{#if v?.runs && words === line.words}
 						<!-- Background vocals are a quieter line of their own, under the lead they
 						     answer: smaller, and dimmed as a group (see the note on `opacity` above).
@@ -757,6 +768,8 @@
 				</Popover.Content>
 			</Popover.Root>
 		{/if}
+		<!-- Only on the user's own Limusic lyric, so most songs never show it. -->
+		<LyricsFileButton {lyrics} {track} />
 	</div>
 {/if}
 
@@ -782,21 +795,29 @@
      per frame instead. -->
 {#snippet sweep(words: api.LyricWord[], active: boolean, halo: boolean, far = false)}
 	<span class="inline-flex flex-wrap items-baseline {far ? 'justify-end' : ''}">
-		{#each words as word, wIdx (wIdx)}
+		{#each groups(words) as group, gIdx (gIdx)}
+			{@const end = group[group.length - 1]}
 			<!-- No gap after the last word: on a far-side line it would hold the text off the edge. -->
-			{@const gap = word.text.endsWith(' ') && wIdx < words.length - 1 ? 'mr-[0.26em]' : ''}
-			{@const held = enhanced ? null : letters(word)}
-			{#if held}
-				<span class="relative isolate inline-block whitespace-nowrap {gap}"
-					>{#if halo}{@render glow(held, word, posMs)}{/if}{#each held as l, k (k)}{@render glyph(
-							l,
-							active,
-							'lyric-held'
-						)}{/each}</span
-				>
-			{:else}
-				{@render glyph(word, active, gap)}
-			{/if}
+			{@const gap =
+				end !== words[words.length - 1] && end.text.endsWith(' ') ? 'mr-[0.26em]' : ''}
+			<!-- One box per word, or per `|`-split word (`lyricvoices.groups`): a break inside a box
+			     is impossible, so a line only ever wraps between words. -->
+			<span class="inline-flex items-baseline whitespace-nowrap {gap}">
+				{#each group as word, wIdx (wIdx)}
+					{@const held = enhanced ? null : letters(word)}
+					{#if held}
+						<span class="relative isolate inline-block whitespace-nowrap"
+							>{#if halo}{@render glow(held, word, posMs)}{/if}{#each held as l, k (k)}{@render glyph(
+									l,
+									active,
+									'lyric-held'
+								)}{/each}</span
+						>
+					{:else}
+						{@render glyph(word, active, '')}
+					{/if}
+				{/each}
+			</span>
 		{/each}
 	</span>
 {/snippet}

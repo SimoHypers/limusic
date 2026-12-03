@@ -197,7 +197,11 @@
 		"skip_back": "{seconds}초 뒤로",
 		"skip_forward": "{seconds}초 앞으로",
 		"speed": "재생 속도",
-		"scroll_to_end": "맨 아래로 스크롤"
+		"scroll_to_end": "맨 아래로 스크롤",
+		"shuffle_hint": "이 곡들을 무작위 순서로 재생합니다",
+		"dynamic_shuffle": "다이내믹 셔플",
+		"dynamic_shuffle_hint": "좋아할 만한 추천곡을 함께 섞어 재생합니다",
+		"suggested": "다이내믹 셔플 추천곡"
 	},
 	"home": {
 		"good_morning": "즐거운 아침이에요",
@@ -523,7 +527,9 @@
 			"preview": "미리보기",
 			"preview_hint": "슬라이더나 색상 선택기를 드래그하는 동안 이곳에 미리보기가 표시되며, 마우스를 놓으면 앱 전체에 적용됩니다.",
 			"cover_lyric": "앨범 아트 아래에 가사 한 줄 표시",
-			"cover_lyric_hint": "싱크 가사가 있는 곡의 경우 앨범 아트와 곡 제목 사이에 현재 부르는 가사 줄을 표시합니다. 클릭하면 가사 창이 열립니다. 새 레이아웃에서만 지원됩니다."
+			"cover_lyric_hint": "싱크 가사가 있는 곡의 경우 앨범 아트와 곡 제목 사이에 현재 부르는 가사 줄을 표시합니다. 클릭하면 가사 창이 열립니다. 새 레이아웃에서만 지원됩니다.",
+			"player_album": "제목 아래에 앨범 및 발매 연도 표시",
+			"player_album_hint": "아티스트 이름 뒤에 곡의 앨범과 발매 연도를 표시합니다. 앨범을 클릭하면 해당 앨범 페이지가 열립니다. 새 레이아웃에서만 지원됩니다."
 		},
 		"playback": {
 			"audio_quality": "오디오 음질",
@@ -580,7 +586,8 @@
 			"videos_first": "뮤직비디오 우선 재생",
 			"videos_first_hint": "뮤직비디오가 있는 앨범 및 재생목록 곡을 재생할 때 뮤직비디오부터 시작합니다. 끄면 일반 곡(오디오)으로 시작합니다. 설정 여부와 관계없이 플레이어 화면의 노래/동영상 전환 스위치를 통해 언제든 바꿀 수 있습니다.",
 			"lyrics_prefer_words": "단어별 싱크 가사 우선 사용",
-			"lyrics_prefer_words_hint": "가사 제공처 우선순위에서 아래에 있더라도 단어별 싱크가 포함된 가사를 줄 단위 싱크 가사보다 우선적으로 사용합니다. 곡을 처음 재생할 때는 가사가 표시되기까지 몇 초 정도 더 걸릴 수 있습니다."
+			"lyrics_prefer_words_hint": "가사 제공처 우선순위에서 아래에 있더라도 단어별 싱크가 포함된 가사를 줄 단위 싱크 가사보다 우선적으로 사용합니다. 곡을 처음 재생할 때는 가사가 표시되기까지 몇 초 정도 더 걸릴 수 있습니다.",
+			"crossfade_lyrics_paused": "가사를 편집하거나 검토하는 동안에는 곡의 끝부분이 잘리지 않도록 크로스페이드가 일시 중지됩니다."
 		},
 		"data": {
 			"clear_cache_button": "캐시 지우기",
@@ -716,7 +723,7 @@
 			"action_seek_backward": "뒤로 이동",
 			"action_seek_backward_hint": "현재 곡의 재생 위치를 10초 뒤로 이동합니다.",
 			"action_toggle_shuffle": "셔플 전환",
-			"action_toggle_shuffle_hint": "대기열의 셔플을 켜거나 끕니다.",
+			"action_toggle_shuffle_hint": "대기열의 재생 모드를 셔플, 다이내믹 셔플, 끄기 순으로 전환합니다.",
 			"action_toggle_repeat": "반복 재생 전환",
 			"action_toggle_repeat_hint": "반복 모드가 해제, 전체 반복, 한 곡 반복 순서로 전환됩니다.",
 			"action_show_app": "앱 화면 표시",
@@ -865,7 +872,14 @@
 			"artwork_note": "선택한 이미지는 즉시 반영되며, 백그라운드에서 YouTube Music에 자동으로 업로드됩니다. 정사각형 구조의 JPEG 또는 PNG 파일이 가장 잘 어울립니다.",
 			"pick_artwork": "재생목록 커버 이미지 선택",
 			"image_filter": "이미지",
-			"local_artwork_note": "이미지는 이 컴퓨터에만 저장됩니다. 정사각형 모양의 JPEG 또는 PNG 파일이 가장 잘 어울립니다."
+			"local_artwork_note": "이미지는 이 컴퓨터에만 저장됩니다. 정사각형 모양의 JPEG 또는 PNG 파일이 가장 잘 어울립니다.",
+			"public_unlisted": "링크가 있는 사용자만 이 재생목록을 볼 수 있습니다.",
+			"collaborate": "공동 작업",
+			"collaborate_on": "초대 링크가 있는 사용자가 이 재생목록에 곡을 추가할 수 있습니다.",
+			"collaborate_off": "다른 사용자가 초대 링크를 통해 곡을 추가할 수 있도록 허용합니다.",
+			"collaborate_private_note": "다른 사용자가 초대 링크를 통해 곡을 추가할 수 있습니다. 이 옵션을 켜면 재생목록이 일부 공개로 전환됩니다.",
+			"get_invite_link": "초대 링크 생성",
+			"invite_link": "초대 링크"
 		},
 		"share": {
 			"title": "공유",
@@ -1022,7 +1036,10 @@
 			"dismiss": "닫기",
 			"alone_hint": "아직 아무도 없습니다. 위의 코드를 공유하여 공간을 채워보세요.",
 			"copy_code": "코드 복사",
-			"copied": "복사됨"
+			"copied": "복사됨",
+			"auto_admit": "초대 코드가 있는 사람 모두 자동 수락",
+			"allow_guests": "모든 참여자에게 재생 제어 허용",
+			"user_joined": "{user} 님이 참여했습니다"
 		},
 		"new_playlist": {
 			"where": "저장 위치",
@@ -1032,6 +1049,15 @@
 			"device_desc": "계정 필요 없음, 이 컴퓨터에 유지됨",
 			"device_only": "이 컴퓨터에 유지되며 계정이 필요 없습니다. 대신 YouTube Music에서 재생목록을 만들려면 로그인하세요.",
 			"local_files": "컴퓨터의 곡은 이 기기의 재생목록에만 담을 수 있습니다."
+		},
+		"collab_invite": {
+			"desc": "이 재생목록의 공동 작업에 초대되었습니다. 참여하면 곡을 추가할 수 있으며 내 보관함에도 저장됩니다.",
+			"fallback_title": "공동 작업 재생목록",
+			"loading": "재생목록 정보를 불러오는 중…",
+			"sign_in_required": "이 재생목록에 공동 작업자로 참여하려면 YouTube Music 계정에 로그인하세요.",
+			"view_only": "보기만 하기",
+			"join": "참여 및 공동 작업",
+			"joining": "참여 중…"
 		}
 	},
 	"integrations": {
@@ -1093,7 +1119,8 @@
 		"show_video": "비디오 표시",
 		"zoom": "화면 배율",
 		"close_comments": "댓글 닫기",
-		"share_start_time": "시작 시간"
+		"share_start_time": "시작 시간",
+		"collaborate_playlist": "재생목록 공동 작업"
 	},
 	"lyrics": {
 		"title": "가사",
@@ -1176,7 +1203,11 @@
 		"text_size": "글자 크기",
 		"text_size_hint": "가사 글자 크기를 크게 또는 작게 조절합니다",
 		"text_size_larger": "글자 크게",
-		"text_size_smaller": "글자 작게"
+		"text_size_smaller": "글자 작게",
+		"save_lrc": "LRC 파일로 저장",
+		"save_lrc_hint": "다른 플레이어나 편집기에서 사용할 수 있도록 단어별 싱크가 포함된 LRC 파일로 가사를 저장합니다",
+		"save_lrc_done": "가사가 저장되었습니다",
+		"save_lrc_failed": "파일을 저장할 수 없습니다."
 	},
 	"queue": {
 		"title": "대기열"
@@ -1268,7 +1299,13 @@
 		"comment_posted": "등록되었습니다. 다음에 댓글을 새로 불러올 때 표시됩니다.",
 		"comment_delete_failed": "삭제하지 못했습니다. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
 		"comment_gone": "해당 댓글이 더 이상 존재하지 않습니다.",
-		"playlist_not_editable": "{playlist} 재생목록의 소유자만 곡을 추가할 수 있습니다."
+		"playlist_not_editable": "{playlist} 재생목록의 소유자만 곡을 추가할 수 있습니다.",
+		"collab_disabled": "공동 작업이 꺼졌습니다",
+		"collab_refused": "YouTube Music에서 이 재생목록의 초대 링크를 발급하지 못했습니다.",
+		"collab_left_unlisted": "공동 작업이 켜지지 않았지만, 재생목록 공개 상태가 비공개에서 일부 공개로 변경되었습니다.",
+		"collab_joined": "공동 작업 재생목록에 참여했습니다",
+		"collab_already_joined": "이미 이 재생목록의 공동 작업자로 참여 중입니다.",
+		"collab_invite_invalid": "이 초대 링크는 더 이상 유효하지 않습니다. 소유자가 공동 작업을 껐을 수 있습니다."
 	},
 	"errors": {
 		"unreachable": "YouTube Music에 연결할 수 없습니다. 네트워크 연결을 확인해 주세요.",
@@ -1691,7 +1728,32 @@
 		"rejected_title": "검토자가 마지막으로 제출한 버전을 반려했습니다",
 		"rejected_reason": "반려 사유: {reason}. 내용을 수정한 뒤 다시 제출할 수 있습니다.",
 		"rejected_no_reason": "반려 사유가 입력되지 않았습니다. 내용을 수정한 뒤 다시 제출할 수 있습니다.",
-		"rejected_open": "내 버전 열기"
+		"rejected_open": "내 버전 열기",
+		"start_mark": "가사가 없는 곡입니다",
+		"start_mark_hint": "연주곡으로 표시하면 다른 곡의 잘못된 가사 대신 연주곡 안내가 표시됩니다. 연주곡 표시에는 포인트가 지급되지 않습니다.",
+		"start_mark_go": "연주곡으로 표시",
+		"singer_names": "가창자 이름",
+		"singer_name_of": "{singer} 이름",
+		"singer_names_hint": "가사에서 각 가창자의 파트 위에 표시됩니다.",
+		"send_mark_title": "연주곡으로 표시할까요?",
+		"send_mark_lyrics": "가사",
+		"send_mark_lyrics_value": "없음. 플레이어에 '연주곡'으로 표시됩니다.",
+		"send_mark_then_review": "검토자의 확인을 거친 후 표시됩니다.",
+		"send_mark_then_live": "제출 즉시 바로 표시됩니다.",
+		"sent_published_mark_title": "연주곡으로 표시되었습니다",
+		"sent_published_mark": "이제 이 곡을 재생하는 모든 사용자에게 가사 대신 연주곡 안내가 표시됩니다. 감사합니다.",
+		"sent_pending_mark": "검토자가 승인하면 연주곡으로 표시됩니다. 감사합니다.",
+		"err_signed_out_mark": "익명으로 등록하려면 다시 시도하시고, 이름을 남기려면 먼저 설정에서 계정을 연결해 주세요.",
+		"err_banned_mark": "곡은 기존 상태 그대로 유지됩니다.",
+		"err_invalid_mark_title": "서버에서 연주곡 표시 요청을 거부했습니다",
+		"err_invalid_mark": "곡은 기존 상태 그대로 유지됩니다.",
+		"err_invalid_detail_mark": "{detail}.",
+		"err_stale_mark_title": "이 곡의 가사가 방금 변경되었습니다",
+		"err_stale_mark": "방금 다른 사용자의 가사가 공개되었습니다. 그래도 연주곡으로 표시하거나, 창을 닫고 먼저 가사를 확인해 보세요.",
+		"stale_keep_mark": "그래도 표시하기",
+		"err_unchanged_mark": "이 곡은 이미 연주곡으로 표시되어 있습니다.",
+		"err_rate_limited_mark": "나중에 다시 시도해 주세요.",
+		"err_unavailable_mark": "잠시 후 다시 시도해 주세요."
 	},
 	"stats": {
 		"title": "감상 통계",
@@ -1889,7 +1951,10 @@
 		"note_preset_timing": "가사 싱크를 조정했습니다",
 		"note_preset_bg": "코러스 보컬 구간을 표시했습니다",
 		"note_preset_spelling": "공식 가사 표기에 맞게 철자를 수정했습니다",
-		"note_preset_split": "긴 가사 줄을 나누었습니다"
+		"note_preset_split": "긴 가사 줄을 나누었습니다",
+		"instrumental": "이 곡을 연주곡으로 표시하는 요청입니다. 승인하면 기존 가사가 모두 '연주곡' 표시로 대체됩니다.",
+		"sum_renamed": "가창자 이름 변경됨",
+		"change_renamed": "이름 변경됨"
 	},
 	"team": {
 		"title": "가사 운영팀",
@@ -1996,5 +2061,9 @@
 		"plays": "재생 횟수",
 		"mine": "내 재생 횟수",
 		"duration": "재생 시간"
+	},
+	"recovery": {
+		"crashed": "• Limusic 창의 응답이 멈춰 다시 불러왔습니다. 음악 재생은 계속 유지되었습니다.",
+		"unresponsive": "Limusic 창의 응답이 멈춰 다시 불러왔습니다. 음악 재생은 계속 유지되었습니다."
 	}
 }
