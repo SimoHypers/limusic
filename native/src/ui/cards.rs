@@ -364,25 +364,58 @@ pub fn face(
         .child(more)
 }
 
+/// Where a heading's "See all" goes (`onMore`).
+pub type More = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// A section title (`SectionHeading.svelte`) after its icon, in the primary at 70%; what sits at
-/// its right end is the caller's.
-pub fn heading(title: String, mark: Option<&'static str>, cx: &App) -> Div {
+/// its right end is the caller's. With `more` the title is a second way to its See all.
+pub fn heading(title: String, mark: Option<&'static str>, more: Option<&More>, cx: &App) -> Div {
     let primary = cx.theme().primary;
+    let name = div()
+        .id(SharedString::from(format!("heading-{title}")))
+        .min_w_0()
+        .truncate()
+        .font_family(theme::heading())
+        .text_xl()
+        .font_weight(FontWeight::BOLD)
+        .child(title)
+        .when_some(more.cloned(), |d, more| {
+            d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, w, cx| more(w, cx))
+        });
     div()
         .mb_4()
         .flex()
         .items_center()
         .gap_2p5()
         .children(mark.map(|m| icon(m).size_5().flex_none().text_color(primary.opacity(0.7))))
+        .child(name)
+}
+
+/// A heading's "See all" with its arrow, muted until the pointer is on it. Its own hover: a heading
+/// is crossed once, not swept (D24).
+pub fn see_all(key: &str, more: More, cx: &App) -> impl IntoElement {
+    let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
+    let group = SharedString::from(format!("see-all-{key}"));
+    div()
+        .id(group.clone())
+        .group(group.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .cursor_pointer()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(muted)
+        .hover(move |s| s.text_color(fg))
+        .child(t("common.see_all"))
         .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_family(theme::heading())
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .child(title),
+            icon("ArrowRight01Icon")
+                .size_3p5()
+                .text_color(muted)
+                .group_hover(group, move |s| s.text_color(fg)),
         )
+        .on_click(move |_, w, cx| more(w, cx))
 }
 
 /// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte),
@@ -413,6 +446,7 @@ pub fn shelf(
     mark: Option<&'static str>,
     items: &[BrowseItem],
     now: Option<&str>,
+    more: Option<More>,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &App,
@@ -442,6 +476,7 @@ pub fn shelf(
             Some("playlist") => Some("PlayListIcon"),
             _ => None,
         }),
+        more.as_ref(),
         cx,
     );
     if !songs.is_empty() {
@@ -520,6 +555,12 @@ pub fn shelf(
                 .child(arrow(-1., can_left))
                 .child(arrow(1., can_right)),
         );
+    }
+    if let Some(more) = more {
+        // After the arrows, as the web's: a spacer only if neither Play all nor they left one.
+        let spaced = !songs.is_empty() || end > 0.;
+        head =
+            head.when(!spaced, |d| d.child(div().flex_1().min_w_6())).child(see_all(key, more, cx));
     }
     let row = if !songs.is_empty() {
         let cols: Vec<&[SongItem]> = songs.chunks(4).collect();

@@ -795,6 +795,7 @@ impl DetailPage {
                         None,
                         items,
                         self.now.as_deref(),
+                        None,
                         &scroll,
                         window,
                         cx,

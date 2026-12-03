@@ -12,7 +12,7 @@ use gpui::{
     ListOffset, ListState, Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
@@ -310,27 +310,12 @@ impl HomePage {
                 )
                 .into_any_element();
         }
-        let fg = cx.theme().foreground;
-        // The kit draws a custom colour at a fifth of itself: the resting fill is set on the button.
-        let tint = ButtonCustomVariant::new(cx)
-            .color(cx.theme().transparent)
-            .foreground(fg.opacity(0.75))
-            .hover(fg.opacity(0.1))
-            .active(fg.opacity(0.1));
         let chip = |key: SharedString, label: String, on: bool, params: Option<String>| {
-            button(key)
-                .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
-                .label(label)
-                .rounded_full()
-                .h_8()
-                .px(px(14.))
-                .flex_none()
-                .font_weight(FontWeight::MEDIUM)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.selected != params {
-                        this.load(params.clone(), cx);
-                    }
-                }))
+            super::widgets::chip(key, label, on, cx).on_click(cx.listener(move |this, _, _, cx| {
+                if this.selected != params {
+                    this.load(params.clone(), cx);
+                }
+            }))
         };
         div()
             .id("chips")
@@ -464,6 +449,7 @@ impl HomePage {
                         mark,
                         &s.items,
                         self.song.as_ref().map(|s| s.video_id.as_str()),
+                        None,
                         &scroll,
                         window,
                         cx,
@@ -549,7 +535,7 @@ impl Render for HomePage {
                 if let Some(art) = &art {
                     room::stretch(window, b, at, art.clone());
                 }
-                hover::BACKDROP.set(art.map(|a| (a, at)));
+                hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
             },
         )
         .absolute()

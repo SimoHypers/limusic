@@ -32,10 +32,11 @@ use super::motion;
 use super::nav::Ui;
 
 thread_local! {
-    /// Home's header canvas and where the page last drew it. A copy over it is painted on it, not
-    /// on `background`, or it would show as a plain box on the wash (D24).
-    pub static BACKDROP: RefCell<Option<(Arc<RenderImage>, Bounds<Pixels>)>> =
-        const { RefCell::new(None) };
+    /// The pictures a page painted under its surfaces (Home's header canvas, Search's wash and its
+    /// top result's light) and where it last drew each, bottom first. A copy over one is painted
+    /// on it, not on `background`, or it would show as a plain box on the wash (D24).
+    pub static BACKDROP: RefCell<Vec<(Arc<RenderImage>, Bounds<Pixels>)>> =
+        const { RefCell::new(Vec::new()) };
     static UNDER: Cell<bool> = const { Cell::new(false) };
     /// The fades at the ends of the rows the page drew, and whether each fades toward its left.
     /// A copy over one is faded the same, or a lit card at a row's end stands out of its fade. The
@@ -51,7 +52,8 @@ pub fn paint_fade(window: &mut Window, zone: Bounds<Pixels>, left: bool, bg: Hsl
         let (from, to) = (linear_color_stop(c, 0.), linear_color_stop(c.opacity(0.), 1.));
         window.paint_quad(gpui::fill(b, linear_gradient(if left { 90. } else { 270. }, from, to)));
     };
-    let backdrop = BACKDROP.with_borrow(|b| b.clone()).filter(|(_, at)| at.intersects(&zone));
+    let backdrop =
+        BACKDROP.with_borrow(|b| b.iter().rev().find(|(_, at)| at.intersects(&zone)).cloned());
     let Some((art, at)) = backdrop else { return band(window, zone, bg) };
     // The canvas changes colour downwards: a band every 4px, in the colour at its edge.
     let (top, bottom) = (f32::from(zone.top()), f32::from(zone.bottom()));
@@ -353,8 +355,7 @@ impl Render for HoverLayer {
                 // The loader turns.
                 window.request_animation_frame();
             }
-            let under = BACKDROP
-                .with_borrow(|b| b.as_ref().is_some_and(|(_, at)| at.intersects(&l.bounds)));
+            let under = BACKDROP.with_borrow(|b| b.iter().any(|(_, at)| at.intersects(&l.bounds)));
             UNDER.set(under);
             let face = (l.draw)(Look { t, zoom, play, busy: l.held }, window, cx);
             UNDER.set(false);
@@ -364,8 +365,12 @@ impl Render for HoverLayer {
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.paint_quad(gpui::fill(b, bg));
-                        if let Some((art, at)) = BACKDROP.with_borrow(|x| x.clone()) {
-                            super::room::stretch(window, b, at, art);
+                        for (art, at) in BACKDROP.with_borrow(|x| x.clone()) {
+                            // Clipped to the picture too: a top result's light ends at its card.
+                            let clip = b.intersect(&at);
+                            if !clip.is_empty() {
+                                super::room::stretch(window, clip, at, art);
+                            }
                         }
                     },
                 )

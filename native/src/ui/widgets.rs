@@ -262,6 +262,25 @@ pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
     Button::new(id).cursor_pointer()
 }
 
+/// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
+pub(super) fn chip(id: impl Into<gpui::ElementId>, label: String, on: bool, cx: &App) -> Button {
+    let fg = cx.theme().foreground;
+    // The kit draws a custom colour at a fifth of itself: the resting fill is set on the button.
+    let tint = ButtonCustomVariant::new(cx)
+        .color(cx.theme().transparent)
+        .foreground(fg.opacity(0.75))
+        .hover(fg.opacity(0.1))
+        .active(fg.opacity(0.1));
+    button(id)
+        .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
+        .label(label)
+        .rounded_full()
+        .h_8()
+        .px(px(14.))
+        .flex_none()
+        .font_weight(gpui::FontWeight::MEDIUM)
+}
+
 /// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
 /// button takes it: the kit's own ghost hovers with `accent`, which here is the rows' tinted wash.
 pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
