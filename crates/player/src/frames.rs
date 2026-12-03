@@ -10,7 +10,8 @@
 //! bigger video) and the window stretches it above that. Measured on Linux/NVIDIA, VP9 720p30:
 //! render and readback 12% of a core (progress/active/gpui-video.md).
 //!
-//! Without any GL context the software render API stands in, at about four times the CPU.
+//! Without a GL context mpv can use, the software render API stands in, at about four times the
+//! CPU.
 //!
 //! The same per-deck render contexts as [`crate::VideoRenderer`]: one per deck that exists, made
 //! when the thread starts or a crossfade deck appears, so a crossfade moves the picture with the
@@ -141,7 +142,8 @@ impl VideoFrames {
         let size = size.filter(|&(w, h)| w > 0 && h > 0);
         {
             let mut c = s.ctl.lock().unwrap();
-            if c.size == size {
+            // The same size again: nothing to do, unless the thread could not be started.
+            if c.size == size && (size.is_none() || c.running) {
                 return;
             }
             c.size = size;
@@ -169,7 +171,7 @@ fn run(s: Arc<Shared>) {
     loop {
         let mut out = Out::new(&s);
         s.ctl.lock().unwrap().ready = true;
-        s.sync_visible();
+        off_thread(&s, |s| s.sync_visible());
         out.pump(&s);
         drop(out);
         tracing::debug!("video frames: contexts released");
@@ -179,6 +181,13 @@ fn run(s: Arc<Shared>) {
             return;
         }
     }
+}
+
+/// Run `job` on a thread of its own. The render thread never calls mpv outside its render API:
+/// a property call waits on the core, which can be waiting on that thread (render.h, Threading).
+fn off_thread(s: &Arc<Shared>, job: impl FnOnce(&Shared) + Send + 'static) {
+    let s = s.clone();
+    let _ = std::thread::Builder::new().name("mpv-frames-call".into()).spawn(move || job(&s));
 }
 
 /// mpv's render context for one deck.
@@ -203,6 +212,9 @@ fn param(type_: sys::mpv_render_param_type, data: *const c_void) -> sys::mpv_ren
 
 const END: sys::mpv_render_param = sys::mpv_render_param { type_: 0, data: std::ptr::null_mut() };
 
+/// A video's size and the deck it was read on.
+type VideoSize = ((u32, u32), usize);
+
 /// The contexts and whatever they draw into. Field order is drop order: mpv's contexts go while
 /// the GL context they were made in is still current.
 struct Out {
@@ -210,10 +222,10 @@ struct Out {
     /// A deck whose context mpv refused, so it is not asked again on every wake.
     refused: [bool; 2],
     gl: Option<Gl>,
-    /// Software only: mpv's format name; `bgr0` (garbage alpha, fixed here) if `bgra` was refused.
-    sw_format: &'static CStr,
-    /// The video's own size, the deck it was read on and when.
-    video: Option<((u32, u32), usize, Instant)>,
+    /// The video's own size and the deck it was read on, read off this thread (`off_thread`), and
+    /// when it was last asked for.
+    video: Arc<Mutex<Option<VideoSize>>>,
+    asked: Option<(usize, Instant)>,
     last_glow: Option<Instant>,
 }
 
@@ -230,8 +242,8 @@ impl Out {
             ctx: [None, None],
             refused: [false; 2],
             gl,
-            sw_format: c"bgra",
-            video: None,
+            video: Arc::default(),
+            asked: None,
             last_glow: None,
         };
         out.ensure(s);
@@ -268,6 +280,15 @@ impl Out {
             let err = unsafe {
                 sys::mpv_render_context_create(&mut ctx, mpv.ctx.as_ptr(), params.as_mut_ptr())
             };
+            if err < 0 && self.gl.is_some() {
+                // A context too old for mpv (a generic Windows GL 1.1, say): software for both
+                // decks, the GL ones freed first while their context is still current.
+                let error = sys::mpv_error_str(err);
+                tracing::warn!(deck, error, "video frames: mpv refused GL, rendering in software");
+                self.ctx = [None, None];
+                self.gl = None;
+                return self.ensure(s);
+            }
             if err < 0 {
                 tracing::warn!(deck, error = sys::mpv_error_str(err), "video frames: no context");
                 self.refused[deck] = true;
@@ -287,7 +308,7 @@ impl Out {
 
     /// Wait for something to draw, draw it, hand it over; return once the picture has been off
     /// screen for [`IDLE_GRACE`].
-    fn pump(&mut self, s: &Shared) {
+    fn pump(&mut self, s: &Arc<Shared>) {
         let mut drawn: Option<(u32, u32)> = None;
         // A frame has gone out since the picture last came on screen.
         let mut have = false;
@@ -336,24 +357,30 @@ impl Out {
                 Some(gl) => gl.render(ctx, target, glow, &s.on_glow),
                 None => self.render_sw(ctx, target, glow, s),
             };
+            // No `report_swap`: once reported, mpv waits for a report after every frame, and a
+            // readback that fails would stall it to its timeout.
             if let Some(frame) = frame {
                 have = true;
                 (s.on_frame)(frame);
-                // SAFETY: as above.
-                unsafe { sys::mpv_render_context_report_swap(ctx) };
             }
         }
     }
 
-    /// `dwidth` x `dheight` of the deck's video (its display size), re-read now and then.
-    fn video_size(&mut self, s: &Shared, deck: usize) -> Option<(u32, u32)> {
-        let stale = self.video.is_none_or(|(_, d, at)| d != deck || at.elapsed() >= SIZE_EVERY);
+    /// `dwidth` x `dheight` of the deck's video (its display size), re-read now and then off this
+    /// thread; the last answer meanwhile, none until the first.
+    fn video_size(&mut self, s: &Arc<Shared>, deck: usize) -> Option<(u32, u32)> {
+        let stale = self.asked.is_none_or(|(d, at)| d != deck || at.elapsed() >= SIZE_EVERY);
         if stale {
-            let mpv = s.decks.mpv(deck)?;
-            let read = |k| mpv.get_property::<i64>(k).ok().filter(|&v| v > 0).map(|v| v as u32);
-            self.video = read("dwidth").zip(read("dheight")).map(|v| (v, deck, Instant::now()));
+            self.asked = Some((deck, Instant::now()));
+            let slot = self.video.clone();
+            off_thread(s, move |s| {
+                let Some(mpv) = s.decks.mpv(deck) else { return };
+                let read = |k| mpv.get_property::<i64>(k).ok().filter(|&v| v > 0).map(|v| v as u32);
+                *slot.lock().unwrap() = read("dwidth").zip(read("dheight")).map(|v| (v, deck));
+            });
         }
-        self.video.map(|(v, ..)| v)
+        let known = *self.video.lock().unwrap();
+        known.filter(|(_, d)| *d == deck).map(|(v, _)| v)
     }
 
     fn render_sw(
@@ -366,31 +393,21 @@ impl Out {
         let mut bgra = vec![0u8; w as usize * h as usize * 4];
         let mut size = [w as i32, h as i32];
         let mut stride = w as usize * 4;
-        let mut render = |format: &CStr, bgra: &mut Vec<u8>| {
-            let mut params = [
-                param(17, (&raw mut size).cast()),
-                param(18, format.as_ptr().cast()),
-                param(19, (&raw mut stride).cast()),
-                param(20, bgra.as_mut_ptr().cast()),
-                END,
-            ];
-            // SAFETY: the buffer holds `h` rows of `stride` bytes and outlives the call.
-            unsafe { sys::mpv_render_context_render(ctx, params.as_mut_ptr()) }
-        };
-        let mut err = render(self.sw_format, &mut bgra);
-        if err < 0 && self.sw_format == c"bgra" {
-            tracing::debug!("video frames: mpv has no bgra output, using bgr0");
-            self.sw_format = c"bgr0";
-            err = render(self.sw_format, &mut bgra);
-        }
-        if err < 0 {
+        let mut params = [
+            param(17, (&raw mut size).cast()),
+            param(18, c"bgr0".as_ptr().cast()),
+            param(19, (&raw mut stride).cast()),
+            param(20, bgra.as_mut_ptr().cast()),
+            END,
+        ];
+        // SAFETY: the buffer holds `h` rows of `stride` bytes and outlives the call.
+        if unsafe { sys::mpv_render_context_render(ctx, params.as_mut_ptr()) } < 0 {
             return None;
         }
-        if self.sw_format == c"bgr0" {
-            // Its fourth byte is garbage, and the window blends with it.
-            for px in bgra.as_chunks_mut::<4>().0 {
-                px[3] = 255;
-            }
+        // Its fourth byte is garbage, and the window blends with it. (`bgra` would not do: mpv
+        // does not promise opaque letterbox bars in it either.)
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px[3] = 255;
         }
         if glow {
             if let Some((gw, gh, rgba)) = shrink(&bgra, w as usize, h as usize, w as usize * 4, 128)
