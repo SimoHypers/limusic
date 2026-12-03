@@ -765,6 +765,8 @@ impl DetailPage {
                             index: (!artist).then_some(i),
                             hide_thumb: album,
                             active: self.now.as_deref() == Some(song.video_id.as_str()),
+                            plays: album || artist,
+                            wide: window.viewport_size().width >= px(1024.),
                             ..Default::default()
                         },
                         tracks::From::List,

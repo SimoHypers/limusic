@@ -1417,6 +1417,18 @@ mod tests {
         assert!(cards.iter().all(|c| c.kind == "album" && c.id.starts_with("MPRE")));
     }
 
+    // The same capture's rows carry YouTube's plays column, which song rows show.
+    #[test]
+    fn real_top_song_rows_keep_their_plays() {
+        let root: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/artist_top_songs_features.json"
+        ))
+        .unwrap();
+        let items = parse_playlist(&root).items;
+        let plays: Vec<_> = items.iter().take(3).map(|s| s.play_count.as_deref()).collect();
+        assert_eq!(plays, [Some("2.8M"), Some("1.6M"), Some("1.3M")]);
+    }
+
     // An artist radio id can't be built client-side (no `RD…` prefix trick) — it only exists in
     // the header's start-radio button, next to a pile of other playlist ids that aren't radios.
     #[test]

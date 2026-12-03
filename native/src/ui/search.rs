@@ -116,6 +116,8 @@ pub struct SearchPage {
     cards_error: Option<String>,
     rows: Vec<Row>,
     cols: usize,
+    /// The window is `lg`: song rows give their plays a column of their own.
+    wide: bool,
     list: ListState,
     shelf_scroll: Vec<ScrollHandle>,
     chip_scroll: ScrollHandle,
@@ -172,6 +174,7 @@ impl SearchPage {
             cards_error: None,
             rows: Vec::new(),
             cols: 1,
+            wide: false,
             list: ListState::new(0, ListAlignment::Top, px(800.)),
             shelf_scroll: Vec::new(),
             chip_scroll: ScrollHandle::new(),
@@ -518,7 +521,7 @@ impl SearchPage {
     fn song(&self, key: &str, ix: usize, song: &SongItem, compact: bool, cx: &App) -> AnyElement {
         let play = song.clone();
         let active = self.now.as_deref() == Some(song.video_id.as_str());
-        let opts = RowOpts { active, compact, ..RowOpts::default() };
+        let opts = RowOpts { active, compact, plays: true, wide: self.wide, ..RowOpts::default() };
         track_row(
             SharedString::from(format!("{key}-{ix}")),
             song,
@@ -839,6 +842,7 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
         let cols = cards::columns(Self::content_w(window));
+        self.wide = window.viewport_size().width >= px(1024.);
         if cols != self.cols {
             self.cols = cols;
             self.layout();
