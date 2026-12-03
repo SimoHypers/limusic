@@ -129,6 +129,10 @@ pub struct Queue {
     pub repeat: String,
     /// The playlist, album or radio the queue was started from ("Playing from").
     pub source_name: Option<String>,
+    /// The panel's Autoplay switch, as the engine last said.
+    pub autoplay: bool,
+    /// The title "Back to" names while the queue a song click replaced can still come back.
+    pub prev_track: Option<String>,
 }
 
 impl Queue {
@@ -171,6 +175,16 @@ impl Queue {
             self.source_name =
                 v["sourceName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         }
+        self.autoplay = v["autoplay"].as_bool().unwrap_or(self.autoplay);
+        if v.get("prevTrack").is_some() {
+            self.prev_track = v["prevTrack"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        }
+    }
+
+    /// Upcoming rows added by hand (Play next, Add to queue): what Clear queue takes out.
+    pub fn queued(&self) -> usize {
+        let upcoming = self.items.get(self.current + 1..).unwrap_or_default();
+        upcoming.iter().filter(|r| r.queued || r.queued_end).count()
     }
 
     /// Where autoplay's rows start (`queueView` in the web UI): the first upcoming row it added,

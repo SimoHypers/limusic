@@ -311,6 +311,8 @@
 		"autoplay": "Autoplay",
 		"songs_left": "{count} songs left",
 		"songs_left_one": "1 song left",
+		"left_hours": "{count} hr",
+		"left_minutes": "{count} min",
 		"queue_ends": "The queue ends after this song.",
 		"clear_queue": "Clear Queue",
 		"empty_queue": "Queue is empty",

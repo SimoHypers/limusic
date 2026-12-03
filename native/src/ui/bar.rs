@@ -245,10 +245,13 @@ impl Render for PlayerBar {
         let dynamic = shuffle && q.dynamic;
         // The ∞ by the title: autoplay added this track. Matched on the id, so a moment where the
         // queue and now-playing disagree (mid gapless advance) cannot mark the wrong song.
-        let autoplayed = q
+        let row = q
             .items
             .get(q.current)
-            .is_some_and(|r| r.autoplay && Some(&r.video_id) == now.as_ref().map(|n| &n.video_id));
+            .filter(|r| Some(&r.video_id) == now.as_ref().map(|n| &n.video_id));
+        let autoplayed = row.is_some_and(|r| r.autoplay);
+        // Or dynamic shuffle's star: it lined this track up between the playlist's own.
+        let suggested = !autoplayed && row.is_some_and(|r| r.suggested);
         let st = self.state.clone();
         let call = move |f: fn(Arc<AppState>) -> BoxFuture| {
             let st = st.clone();
@@ -318,6 +321,9 @@ impl Render for PlayerBar {
                             )
                             .when(autoplayed, |d| {
                                 d.child(icon("InfinityIcon").size(px(14.)).text_color(muted))
+                            })
+                            .when(suggested, |d| {
+                                d.child(tracks::suggested_mark(&gpui::ElementId::from("bar"), cx))
                             }),
                     )
                     .child(match &error {
