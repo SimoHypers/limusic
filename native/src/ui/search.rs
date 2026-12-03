@@ -5,10 +5,11 @@
 //! type, YouTube's own suggestions (`SearchSuggest.svelte`); under an empty field, the recent
 //! searches and Moods & Genres.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     anchored, canvas, deferred, div, img, linear_color_stop, linear_gradient, list, point,
@@ -221,7 +222,7 @@ pub struct SearchPage {
     /// Each tile's cover (by its `params`) and when it was fetched.
     art: HashMap<String, (String, u64)>,
     /// The Moods and Genres tiles' baked pictures, by `params`, under the key they were baked from.
-    tiles: HashMap<String, (u64, Arc<RenderImage>)>,
+    tiles: HashMap<String, (u64, Rc<TileBake>, Arc<RenderImage>)>,
     /// The typeahead, open while it is `Some`; the wait before it asks.
     suggest: Option<Suggest>,
     _debounce: Option<Task<()>>,
@@ -1074,18 +1075,45 @@ impl SearchPage {
             .iter()
             .zip(start..)
             .map(|(m, i)| {
-                let art = self.tile_art(m, kind, window, cx);
+                let (bake, art) = self.tile_art(m, kind, window, cx).unzip();
                 let uri = (kind == Kind::ForYou)
                     .then(|| self.art.get(&m.params).map(|(u, _)| SharedUri::from(thumb(u, 400))))
                     .flatten();
-                let key: gpui::ElementId = SharedString::from(format!("mood-{s}-{i}")).into();
-                let (copy, a, u) = (m.clone(), art.clone(), uri.clone());
-                let draw: Draw = Rc::new(move |look, _, cx| {
-                    tile(&copy, kind, w, look.t, a.clone(), u.clone(), cx).into_any_element()
+                let name = format!("mood-{s}-{i}");
+                let key: gpui::ElementId = SharedString::from(name.clone()).into();
+                let (copy, rest, u) = (m.clone(), art.clone(), uri.clone());
+                // The copy moves as the web's tile does under the pointer: the record turns once
+                // in 5 s for as long as it stays (and is back at rest when it goes), the sleeve
+                // straightens from 16 to 6 degrees as it rises 6 px, For you's cover grows to 106%.
+                let draw: Draw = Rc::new(move |look, window, cx| {
+                    let still = motion::still(cx);
+                    let at = match (&bake, kind) {
+                        (Some(b), Kind::Moods) => {
+                            let turn = look.since.filter(|_| !still).map(|since| {
+                                window.request_animation_frame();
+                                since.elapsed().as_secs_f32() * 72. % 360.
+                            });
+                            moving(&name, turn, window, |v| b.at(v))
+                        }
+                        (Some(b), Kind::Genres) => {
+                            let lift = (look.zoom > 0. && !still).then_some(look.zoom);
+                            moving(&name, lift, window, |v| b.at(v))
+                        }
+                        _ => None,
+                    };
+                    let zoomed = u
+                        .clone()
+                        .filter(|_| look.zoom > 0. && !still)
+                        .and_then(|u| motion::resolve(&Some(u.into()), window, cx).flatten())
+                        .map(|art| (art, 1. + 0.06 * look.zoom));
+                    let pic = at.or_else(|| rest.clone());
+                    tile(&copy, kind, w, look.t, pic, u.clone(), zoomed, cx).into_any_element()
                 });
                 let open = m.clone();
                 hover::report(
-                    tile(m, kind, w, Look::REST.t, art, uri, cx).id(key.clone()).cursor_pointer(),
+                    tile(m, kind, w, Look::REST.t, art, uri, None, cx)
+                        .id(key.clone())
+                        .cursor_pointer(),
                     key,
                     draw,
                 )
@@ -1124,7 +1152,7 @@ impl SearchPage {
         kind: Kind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<(Rc<TileBake>, Arc<RenderImage>)> {
         if kind == Kind::ForYou {
             return None;
         }
@@ -1147,23 +1175,24 @@ impl SearchPage {
             scale.to_bits(),
             radius.to_bits(),
         ));
-        if let Some((k, art)) = self.tiles.get(&m.params) {
+        if let Some((k, bake, art)) = self.tiles.get(&m.params) {
             if *k == key || cover.is_none() {
-                return Some(art.clone());
+                return Some((bake.clone(), art.clone()));
             }
         }
-        let rgba = cover.flatten().and_then(|c| room::rgba(&c));
+        let side = if kind == Kind::Moods { DISC_R * 2. } else { SLEEVE_HALF * 2. };
+        let n = (side * scale).round() as u32;
+        let px = cover.flatten().and_then(|c| room::rgba(&c)).map(|c| square(&c, n));
         // Inside the tile's border.
         let h = kind.height() - 2.;
-        let art = if kind == Kind::Moods {
-            disc(rgba.as_ref(), mood, bg, ring, h, radius, scale)
-        } else {
-            sleeve(rgba.as_ref(), mood, h, radius, scale)
-        };
-        if let Some((_, old)) = self.tiles.insert(m.params.clone(), (key, art.clone())) {
+        let bake = Rc::new(TileBake { kind, px, n, mood, bg, ring, h, radius, scale });
+        let art = bake.at(0.);
+        if let Some((_, _, old)) =
+            self.tiles.insert(m.params.clone(), (key, bake.clone(), art.clone()))
+        {
             self.retire(old, window);
         }
-        Some(art)
+        Some((bake, art))
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1563,6 +1592,7 @@ fn tile(
     t: f32,
     art: Option<Arc<RenderImage>>,
     uri: Option<SharedUri>,
+    zoomed: Option<(Arc<RenderImage>, f32)>,
     cx: &App,
 ) -> Div {
     static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
@@ -1615,20 +1645,36 @@ fn tile(
     };
     let panel = uri.map(|uri| {
         let pw = (w - 2.) * 0.58;
+        let round = r - px(1.);
+        let pic = match zoomed {
+            // Grown inside its frame, which stays put: a picture zooms a texel at a time (D25).
+            Some((art, zoom)) => canvas(
+                |_, _, _| {},
+                move |frame, _, window, _| {
+                    let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
+                    let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+                    let corners =
+                        Corners { top_right: round, bottom_right: round, ..Corners::default() };
+                    let _ = window.paint_image(frame, grown, corners, art.clone(), 0, false);
+                },
+            )
+            .size_full()
+            .into_any_element(),
+            None => img(uri)
+                .w(px(pw))
+                .h(px(h - 2.))
+                .object_fit(ObjectFit::Cover)
+                .rounded_tr(round)
+                .rounded_br(round)
+                .into_any_element(),
+        };
         div()
             .absolute()
             .top_0()
             .right_0()
             .w(px(pw))
             .h(px(h - 2.))
-            .child(
-                img(uri)
-                    .w(px(pw))
-                    .h(px(h - 2.))
-                    .object_fit(ObjectFit::Cover)
-                    .rounded_tr(r - px(1.))
-                    .rounded_br(r - px(1.)),
-            )
+            .child(pic)
             // `mask-image: linear-gradient(to right, transparent, #000 70%)`, over a flat card.
             .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(
                 90.,
@@ -1699,22 +1745,87 @@ fn square(cover: &image::RgbaImage, n: u32) -> Vec<f32> {
     room::floats(&image::imageops::resize(cover, n, n, image::imageops::FilterType::Triangle))
 }
 
-/// Moods & moments: the cover as a record 120 px across, its centre 32 px in from the tile's right
-/// edge, fading in from the left (`linear-gradient(to right, transparent, #000 60%)`), with a
-/// spindle hole in the tile's colour ringed in the foreground at 12%. No cover: the tile's colour
-/// at 45%.
-fn disc(
-    cover: Option<&image::RgbaImage>,
+/// The record's radius, and half the sleeve's side.
+const DISC_R: f32 = 60.;
+const SLEEVE_HALF: f32 = 42.;
+
+/// What a Moods or Genres tile's picture is baked from, kept to bake it again as it moves: its
+/// cover resampled to an `n` px square, the tile's colour, its card, the ring's colour, its height
+/// inside the border, the theme's radius, the window's scale.
+struct TileBake {
+    kind: Kind,
+    px: Option<Vec<f32>>,
+    n: u32,
     mood: Rgba,
     bg: Rgba,
     ring: Rgba,
     h: f32,
     radius: f32,
     scale: f32,
-) -> Arc<RenderImage> {
-    const R: f32 = 60.;
-    let n = (2. * R * scale).round() as u32;
-    let px = cover.map(|c| square(c, n));
+}
+
+impl TileBake {
+    /// The picture with the record turned `v` degrees, or the sleeve `v` of the way up (0: rest).
+    fn at(&self, v: f32) -> Arc<RenderImage> {
+        if self.kind == Kind::Moods {
+            disc(self, v)
+        } else {
+            sleeve(self, v)
+        }
+    }
+}
+
+thread_local! {
+    /// The frames the moving tiles show now (by tile, with what each was baked at), and frames
+    /// no longer shown, dropped once no frame on screen can still hold them.
+    static MOVING: RefCell<Vec<(String, f32, Arc<RenderImage>)>> = const { RefCell::new(Vec::new()) };
+    static SPENT: RefCell<Vec<(Instant, Arc<RenderImage>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tile `key`'s picture baked at `v`, the one from last frame when `v` has not changed; `None`
+/// puts the tile back at rest (its resting picture is the page's) and lets its last frame go.
+fn moving(
+    key: &str,
+    v: Option<f32>,
+    window: &mut Window,
+    bake: impl FnOnce(f32) -> Arc<RenderImage>,
+) -> Option<Arc<RenderImage>> {
+    // A frame is gone from the screen a frame after it was last drawn; 100 ms is several.
+    SPENT.with_borrow_mut(|s| {
+        s.retain(|(at, art)| {
+            let keep = at.elapsed() < Duration::from_millis(100);
+            if !keep {
+                let _ = window.drop_image(art.clone());
+            }
+            keep
+        })
+    });
+    MOVING.with_borrow_mut(|m| {
+        let i = m.iter().position(|e| e.0 == key);
+        if let (Some(i), Some(v)) = (i, v) {
+            if m[i].1 == v {
+                return Some(m[i].2.clone());
+            }
+        }
+        if let Some(i) = i {
+            let (_, _, old) = m.remove(i);
+            SPENT.with_borrow_mut(|s| s.push((Instant::now(), old)));
+        }
+        let v = v?;
+        let art = bake(v);
+        m.push((key.to_owned(), v, art.clone()));
+        Some(art)
+    })
+}
+
+/// Moods & moments: the cover as a record 120 px across, its centre 32 px in from the tile's right
+/// edge, fading in from the left (`linear-gradient(to right, transparent, #000 60%)`), with a
+/// spindle hole in the tile's colour ringed in the foreground at 12%, the cover turned `turn`
+/// degrees under the fade. No cover: the tile's colour at 45%.
+fn disc(b: &TileBake, turn: f32) -> Arc<RenderImage> {
+    const R: f32 = DISC_R;
+    let TileBake { mood, bg, ring, h, radius, scale, n, .. } = *b;
+    let (sin, cos) = turn.to_radians().sin_cos();
     bake(DISC_W, h, scale, |x, y| {
         // From the disc's centre, x growing leftwards.
         let (dx, dy) = (x - 32., y - h / 2.);
@@ -1726,9 +1837,12 @@ fn disc(
         let fade = (((R - dx) / (2. * R)) / 0.6).clamp(0., 1.);
         let mut c = [mood.r, mood.g, mood.b];
         let mut a = 0.45;
-        if let Some(px) = &px {
+        if let Some(px) = &b.px {
+            // Into the turned record's frame (CSS turns clockwise, y down).
+            let (sx, sy) = (-dx, dy);
+            let (u, v) = (sx * cos + sy * sin, -sx * sin + sy * cos);
             let at = |v: f32| (v + R) * scale - 0.5;
-            c = room::sample(px, n as usize, at(-dx), at(dy)).map(|v| v / 255.);
+            c = room::sample(px, n as usize, at(u), at(v)).map(|v| v / 255.);
             a = 1.;
         }
         // The ring (3 px around the 16 px hole), then the hole.
@@ -1746,27 +1860,21 @@ fn disc(
 /// bottom, turned 16 degrees and fading out to its left (`linear-gradient(to left, #000 45%,
 /// transparent)`), over the tile's colour glowing up from the corner behind it
 /// (`radial-gradient(55% 95% at 100% 100%, mood 50%, transparent 75%)`, its width taken at a
-/// 200 px tile). The tile's rounded bottom right corner is cut out of it. No cover: the tile's
-/// colour at 45%.
-fn sleeve(
-    cover: Option<&image::RgbaImage>,
-    mood: Rgba,
-    h: f32,
-    radius: f32,
-    scale: f32,
-) -> Arc<RenderImage> {
-    const HALF: f32 = 42.;
-    let n = (2. * HALF * scale).round() as u32;
-    let px = cover.map(|c| square(c, n));
+/// 200 px tile). `lift` of the way to the hover's `rotate(6deg) translateY(-0.375rem)`. The tile's
+/// rounded bottom right corner is cut out of it. No cover: the tile's colour at 45%.
+fn sleeve(b: &TileBake, lift: f32) -> Arc<RenderImage> {
+    const HALF: f32 = SLEEVE_HALF;
+    let TileBake { mood, h, radius, scale, n, .. } = *b;
     let rs = radius + 2.;
-    let (sin, cos) = 16f32.to_radians().sin_cos();
+    let (sin, cos) = (16. - 10. * lift).to_radians().sin_cos();
+    // The rise is along the turned sleeve's own up: its centre, 34 px in and 22 px up at rest.
+    let (cx, cy) = (34. - 6. * lift * sin, h - 22. - 6. * lift * cos);
     bake(SLEEVE_W, h, scale, |x, y| {
         let clip = corners(x, y, h, radius, scale);
         let e = (x / 110.).hypot((h - y) / (0.95 * h));
         let glow = 0.5 * (1. - e / 0.75).max(0.);
-        // Into the sleeve's own frame: its centre is 34 px in and 22 px up; screen x runs left
-        // here, so undo the turn with x flipped back.
-        let (dx, dy) = (34. - x, y - (h - 22.));
+        // Into the sleeve's own frame; screen x runs left here, so undo the turn with x flipped.
+        let (dx, dy) = (cx - x, y - cy);
         let (u, v) = (dx * cos + dy * sin, -dx * sin + dy * cos);
         let (ux, uy) = ((u.abs() - (HALF - rs)).max(0.), (v.abs() - (HALF - rs)).max(0.));
         let inside = (u.abs() - (HALF - rs)).max(v.abs() - (HALF - rs)).min(0.);
@@ -1775,7 +1883,7 @@ fn sleeve(
         let from_right = (HALF - u) / (2. * HALF);
         let fade = if from_right <= 0.45 { 1. } else { (1. - (from_right - 0.45) / 0.55).max(0.) };
         let (mut c, mut a) = ([mood.r, mood.g, mood.b], 0.45);
-        if let Some(px) = &px {
+        if let Some(px) = &b.px {
             let at = |v: f32| (v + HALF) * scale - 0.5;
             c = room::sample(px, n as usize, at(u), at(v)).map(|v| v / 255.);
             a = 1.;
@@ -1998,19 +2106,33 @@ mod tests {
             let s = art.size(0);
             art.as_bytes(0).unwrap()[((y * s.width.0 as u32 + x) * 4 + 3) as usize]
         };
-        let rec = disc(None, red, grey, grey, 110., 7.2, 1.);
+        let tile = |kind, h| TileBake {
+            kind,
+            px: None,
+            n: 0,
+            mood: red,
+            bg: grey,
+            ring: grey,
+            h,
+            radius: 7.2,
+            scale: 1.,
+        };
+        let rec = tile(Kind::Moods, 110.).at(0.);
         // Its right side is the tint at 45%, the spindle hole is filled in (under the fade, as
         // the web's mask covers it too), and both its far left and the top right corner are clear.
         assert!((110..120).contains(&alpha(&rec, 90, 55)));
         assert!(alpha(&rec, 96 - 32, 55) > 200);
         assert_eq!(alpha(&rec, 0, 55), 0);
         assert_eq!(alpha(&rec, 95, 0), 0);
-        let sl = sleeve(None, red, 98., 7.2, 1.);
+        let sl = tile(Kind::Genres, 98.).at(0.);
         // The tint over the glow near the corner, nothing at the top left.
         assert!(alpha(&sl, 100, 90) > 140);
         assert!(alpha(&sl, 119, 50) > 0);
         assert_eq!(alpha(&sl, 0, 0), 0);
         // The tile's rounded corner is cut out.
         assert_eq!(alpha(&sl, 119, 97), 0);
+        // Lifted and straighter, its top edge covers a point that was only glow at rest.
+        let up = tile(Kind::Genres, 98.).at(1.);
+        assert!(alpha(&sl, 97, 33) < 20 && alpha(&up, 97, 33) > 80);
     }
 }
