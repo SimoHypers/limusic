@@ -1130,7 +1130,6 @@
 		"translation": "Traducción",
 		"translation_hint": "Muestra la traducción que algunas fuentes agregan bajo cada línea",
 		"about": {
-			"boidu": "La base de datos Better Lyrics. Palabra por palabra, para canciones buscadas anteriormente.",
 			"lyricsplus": "Letras de Apple Music. Palabra por palabra, con la romanización oficial de Apple.",
 			"lrclib": "Biblioteca abierta de letras sincronizadas. La cobertura mas amplia.",
 			"youtube": "Letras oficiales de YouTube Music, cuando estén licenciadas.",
