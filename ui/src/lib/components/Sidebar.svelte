@@ -111,7 +111,12 @@
 	// breakpoint, so the button is hidden there and `wide()` has nothing to drop. Every expanded
 	// style is an `lg:` class, so collapsing is just not emitting them. The flag lives in `ui`
 	// because the overlays that offset by the sidebar's width read it too.
-	const collapsed = $derived(ui.sidebarCollapsed);
+	const large = new MediaQuery('(min-width: 64rem)');
+	// Collapsed whenever the rail is narrow, not only when the user collapsed it. `wide()` drops its
+	// `lg:` classes below lg by itself, but the one collapsed style that is not `lg:`-prefixed, the
+	// column of icon buttons at the top, read the preference alone — so a window narrowed below lg
+	// kept the row, and two 32px buttons plus the gap overflowed the 64px rail's 40px of padding box.
+	const collapsed = $derived(ui.sidebarCollapsed || !large.current);
 
 	// A Spotify import working in the background (#375): what it is doing, and how far along.
 	const importing = $derived.by(() => {
