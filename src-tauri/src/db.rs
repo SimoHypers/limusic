@@ -370,6 +370,15 @@ impl Db {
         if let Err(e) = migrate_plays(&mut conn) {
             tracing::warn!(error = %e, "moving plays into listens failed, will retry");
         }
+        // The lyric editor played through the counted player, so every loop over a line while
+        // syncing added to the song's time and the Recap filled up with the songs being synced.
+        // One play can't be heard for longer than the song, so cap the rows already written.
+        if version < 5 {
+            if let Err(e) = cap_listen_secs(&conn) {
+                tracing::warn!(error = %e, "capping listen times failed");
+            }
+            let _ = conn.execute_batch("PRAGMA user_version = 5");
+        }
         // One-time migration of the pre-multi-account single session into `accounts`. The legacy
         // settings rows stay in place as projections of the active account (see `StoredAccount`).
         let legacy_cookie = conn
@@ -1612,6 +1621,28 @@ fn all<T>(
 
 /// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
 /// do once it's gone, which is every launch but the first (see the call in `open`).
+/// Cut each `listens` row down to its song's length. A song with no known length is left alone.
+fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
+    let songs: Vec<(String, String)> = {
+        let mut stmt = conn.prepare("SELECT video_id, song_json FROM listen_songs")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (video_id, json) in songs {
+        let duration = serde_json::from_str::<serde_json::Value>(&json)
+            .ok()
+            .and_then(|v| v.get("duration")?.as_str().map(str::to_owned));
+        let len = crate::state::parse_duration_ms(duration.as_deref()) / 1000;
+        if len > 0 {
+            conn.execute(
+                "UPDATE listens SET secs = ?2 WHERE video_id = ?1 AND secs > ?2",
+                rusqlite::params![video_id, len],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
     let had: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plays')",
@@ -1991,6 +2022,27 @@ mod tests {
         assert_eq!(row["source"], "Limusic");
         assert_eq!(row["via"], "Boidu");
         assert_eq!(row["pinned"], true);
+        drop(d);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Time heard while syncing lyrics (a play far longer than its song) is cut to the song's length.
+    #[test]
+    fn opening_the_db_caps_listens_at_the_song_length() {
+        let path = std::env::temp_dir().join("limusic-listen-cap-test.sqlite");
+        std::fs::remove_file(&path).ok();
+        {
+            let d = Db::open(&path).unwrap();
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 100, 1800);
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 200, 90);
+            d.record_listen("b", r#"{"video_id":"b"}"#, 150, 900);
+            d.0.lock().unwrap().execute_batch("PRAGMA user_version = 4").unwrap();
+        }
+        let d = Db::open(&path).unwrap();
+        let mut songs = d.listening(0, 1_000).songs;
+        songs.sort_by_key(|s| s.3);
+        assert_eq!((songs[0].1, songs[0].2), (2, 185 + 90), "capped at 3:05, short play kept");
+        assert_eq!(songs[1].2, 900, "no length, left alone");
         drop(d);
         std::fs::remove_file(&path).ok();
     }
