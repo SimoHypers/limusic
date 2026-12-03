@@ -864,6 +864,7 @@ impl AppState {
                     // mpv scales whatever it gets; raise it if theater mode ever shows the video.
                     let disabled = st.disabled_clients();
                     let Some(u) = st.orchestrator.resolve_video(&id, 720, &disabled).await else {
+                        let _ = st.app.emit("video-failed", &id);
                         return;
                     };
                     st.put_video_url(&id, u.clone());
@@ -901,6 +902,9 @@ impl AppState {
         self.forget_video_url(&item.video_id);
         if self.orchestrator.mark_video_failed(&item.video_id) {
             self.attach_current_video().await;
+        } else {
+            // A window drawing the picture itself goes back to the artwork's layout.
+            let _ = self.app.emit("video-failed", &item.video_id);
         }
     }
 
