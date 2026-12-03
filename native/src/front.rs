@@ -154,6 +154,7 @@ icons!(
     SquareIcon,
     SquareStackIcon,
     StarAward02Icon,
+    SuggestedIcon,
     Sun01Icon,
     ThumbsUpIcon,
     ThumbsUpIconFill,

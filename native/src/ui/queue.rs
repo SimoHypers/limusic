@@ -7,10 +7,11 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     div, point, prelude::*, px, uniform_list, AnyElement, Context, DragMoveEvent, ElementId,
-    Entity, FontWeight, Hsla, MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    Entity, FontWeight, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::switch::Switch;
@@ -142,6 +143,30 @@ pub struct QueueList {
     /// The row being dragged, and the queue index it would land in front of.
     drag_from: Option<usize>,
     drop_at: Option<usize>,
+    /// The pill's glide back to the playing row, run a frame at a time from `render`.
+    glide: Option<Glide>,
+}
+
+/// A scroll from `from` to `to` (list offsets), started at `start`. `last` is the offset the
+/// previous frame set: a wheel or a drag of the scrollbar that moves the list off it ends the glide.
+#[derive(Clone, Copy)]
+struct Glide {
+    from: Pixels,
+    to: Pixels,
+    last: Pixels,
+    start: Instant,
+}
+
+/// Where a glide to `target` starts: where the list is, or a screen short of the target when the
+/// list is further away than two screens, so the glide never draws every row in between
+/// (`toPlaying`).
+fn glide_from(now: Pixels, target: Pixels, view: Pixels) -> Pixels {
+    let gap = now - target;
+    if gap.abs() > view * 2. {
+        target + if gap > px(0.) { view } else { -view }
+    } else {
+        now
+    }
 }
 
 impl QueueList {
@@ -164,6 +189,7 @@ impl QueueList {
             placed: false,
             drag_from: None,
             drop_at: None,
+            glide: None,
         }
     }
 
@@ -239,7 +265,7 @@ impl QueueList {
         // The playing row can't be taken out, and only upcoming rows move.
         let from = if current { From::List } else { From::Queue(ix) };
         let movable = ix > q.current;
-        let opts = RowOpts { index: Some(ix), active: current, ..Default::default() };
+        let opts = RowOpts { index: Some(ix), active: current, queue: true, ..Default::default() };
         let state = self.state.clone();
         let id = ElementId::from(("queue", ix));
         let (list, title) = (cx.entity().downgrade(), SharedString::from(song.title.clone()));
@@ -326,16 +352,45 @@ impl QueueList {
         self.end_drag(cx);
     }
 
-    /// The pill: the playing row at the top, with what plays next under it. The offset is set
-    /// here rather than through `scroll_to_item`, which waits for the next layout: this render
-    /// already sees the row in view, so the pill goes in the same frame as the jump.
+    /// The pill: glide to the playing row at the top, with what plays next under it. Reduced
+    /// motion jumps there.
     fn to_playing(&mut self, cx: &mut Context<Self>) {
         let q = self.queue.read(cx);
         let top = px(list_index(q.current, q.autoplay_from()) as f32 * ROW);
         let handle = &self.scroll.0.borrow().base_handle;
-        let y = (-top).clamp(-handle.max_offset().y, px(0.));
-        handle.set_offset(point(handle.offset().x, y));
+        let to = (-top).clamp(-handle.max_offset().y, px(0.));
+        let now = handle.offset().y;
+        if motion::still(cx) {
+            handle.set_offset(point(handle.offset().x, to));
+        } else {
+            let from = glide_from(now, to, handle.bounds().size.height);
+            self.glide = Some(Glide { from, to, last: now, start: Instant::now() });
+        }
         cx.notify();
+    }
+
+    /// One frame of the glide: sets the offset before the list lays out, so this frame draws it.
+    fn step_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut g) = self.glide else { return };
+        let handle = &self.scroll.0.borrow().base_handle;
+        let at = handle.offset();
+        if at.y != g.last {
+            // The wheel took over.
+            self.glide = None;
+            return;
+        }
+        let p = g.start.elapsed().as_secs_f32() / motion::slow(cx).as_secs_f32();
+        let y = if p >= 1. {
+            g.to
+        } else {
+            g.from + (g.to - g.from) * motion::moving(cx).sample(p)
+        };
+        handle.set_offset(point(at.x, y));
+        g.last = y;
+        self.glide = (p < 1.).then_some(g);
+        if p < 1. {
+            window.request_animation_frame();
+        }
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
@@ -453,7 +508,8 @@ impl QueueList {
 }
 
 impl Render for QueueList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.step_glide(window, cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let q = self.queue.read(cx);
@@ -592,6 +648,14 @@ mod tests {
         assert_eq!(rows(2, None, false).0, 2);
         let (count, at) = rows(2, None, true);
         assert_eq!((count, at(2)), (3, Row::Ends));
+    }
+
+    #[test]
+    fn a_far_glide_starts_a_screen_short() {
+        let view = px(500.);
+        assert_eq!(glide_from(px(-300.), px(-100.), view), px(-300.), "near: from where it is");
+        assert_eq!(glide_from(px(-5000.), px(-100.), view), px(-600.), "far below: a screen under");
+        assert_eq!(glide_from(px(0.), px(-4000.), view), px(-3500.), "far above: a screen over");
     }
 
     #[test]

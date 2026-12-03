@@ -156,6 +156,8 @@ pub struct RowOpts {
     pub plays: bool,
     /// The window is `lg` (1024px or more): the plays take a centred column as wide as the title's.
     pub wide: bool,
+    /// A queue row: a track dynamic shuffle lined up wears its mark before the artist.
+    pub queue: bool,
 }
 
 /// A song row: number, cover, title over artists and length, the ⋯ menu. A click plays it through
@@ -300,9 +302,32 @@ pub(super) fn row_face(
                         .when(opts.active, |d| d.text_color(primary))
                         .child(song.title.clone()),
                 )
-                .child(div().text_xs().text_color(muted).truncate().child(second)),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(muted)
+                        // In front of the artist, where the explicit mark goes: it says where the
+                        // track came from, and the title keeps its whole width to truncate in.
+                        .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
+                        .child(div().min_w_0().truncate().child(second)),
+                ),
         )
         .children(plays)
         .children(length)
         .child(more)
+}
+
+/// Dynamic shuffle's star (`SuggestedIcon`), in the primary colour, saying so on hover.
+pub(super) fn suggested_mark(id: &ElementId, cx: &App) -> impl IntoElement {
+    div()
+        .id(ElementId::from(SharedString::from(format!("{id}-suggested"))))
+        .flex_none()
+        .child(icon("SuggestedIcon").size(px(12.)).text_color(cx.theme().primary))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(t("player.suggested")).build(window, cx)
+        })
 }
