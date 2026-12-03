@@ -140,9 +140,12 @@ impl HistoryPage {
             self.flat.extend(g.items);
             self.days.push((g.title, at..self.flat.len()));
         }
+        // The first answer replaces the lone skeleton row: a splice would keep that row in view,
+        // which is now the last one, and open the page at the bottom.
+        let first = !self.loaded;
         self.loaded = true;
         self.error = None;
-        self.layout(false, cx);
+        self.layout(first, cx);
     }
 
     /// A day heading and its songs for each day the filter leaves any in. A reset scrolls back to
@@ -185,7 +188,7 @@ impl HistoryPage {
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Band => self.band(window, cx),
-            Row::Day(d) => div().px_6().child(self.day(d, cx)).into_any_element(),
+            Row::Day(d) => div().w_full().px_6().child(self.day(d, cx)).into_any_element(),
             Row::Song(k) => self.song(k, cx),
             Row::Foot => self.foot(cx),
         }
@@ -219,6 +222,7 @@ impl HistoryPage {
                 }))
         };
         div()
+            .w_full()
             .px_6()
             .pt_6()
             .pb_6()
@@ -308,6 +312,7 @@ impl HistoryPage {
         let Some(song) = self.flat.get(k) else { return div().into_any_element() };
         let this = cx.entity().downgrade();
         div()
+            .w_full()
             .px_6()
             .child(tracks::track_row(
                 SharedString::from(format!("history-song-{k}")),
@@ -330,7 +335,8 @@ impl HistoryPage {
 
     fn foot(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let foot = div().px_6().pb_6().flex().flex_col();
+        // Every row root is `w_full` (D20), or a skeleton with no width of its own shrinks to nothing.
+        let foot = div().w_full().px_6().pb_6().flex().flex_col();
         let body = if let (Some(e), false) = (&self.error, self.loaded) {
             let this = cx.entity().downgrade();
             error_state("history-retry", e, cx, move |_, cx| {
