@@ -15,6 +15,7 @@ pub enum Page {
     Home,
     Search,
     Library,
+    History,
     Album(String),
     Artist(String),
     Playlist(String),

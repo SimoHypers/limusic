@@ -176,10 +176,7 @@ pub struct LibraryPage {
     grid: (&'static str, Vec<BrowseItem>),
     cols: usize,
     now: Option<String>,
-    /// The Songs band's wash and what it was baked from, and the one it replaced (dropped a bake
-    /// later, once no frame draws it).
-    wash: Option<(u64, Arc<RenderImage>)>,
-    spent: Option<Arc<RenderImage>>,
+    wash: BandWash,
     _subs: Vec<Subscription>,
 }
 
@@ -258,8 +255,7 @@ impl LibraryPage {
             grid: ("lib", Vec::new()),
             cols: page_columns(window),
             now,
-            wash: None,
-            spent: None,
+            wash: BandWash::default(),
             _subs: subs,
         };
         me.layout(true, cx);
@@ -614,37 +610,17 @@ impl LibraryPage {
         div().px_6().child(body).into_any_element()
     }
 
-    /// The band's wash for the first cover in the list, the theme and the page's width, baked when
-    /// one of them changed and the cover has loaded (until then, the last one stays). None without
-    /// a cover, or when it failed, as the web drops it.
     fn wash_art(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
-        let first =
-            self.tab_songs()?.items.iter().take(60).find(|s| s.thumbnail.is_some())?.clone();
-        let bg = cx.theme().background.to_rgb();
-        // In steps: it is stretched over the band, and its blur hides the rest.
-        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
-            / 128.)
-            .round()
-            .max(4.)
-            * 128.;
-        let key =
-            motion::hash((&first.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
-        let stale = self.wash.as_ref().is_none_or(|(k, _)| *k != key);
-        // None while it loads: the last one stays.
-        let cover = stale.then(|| motion::resolve(&cover_src(&first, 120), window, cx)).flatten();
-        if let Some(cover) = cover {
-            let art = cover.and_then(|c| room::rgba(&c)).map(|c| (key, wash(&c, bg, width)));
-            if let Some((_, old)) = std::mem::replace(&mut self.wash, art) {
-                if let Some(older) = self.spent.replace(old) {
-                    let _ = window.drop_image(older);
-                }
-            }
-        }
-        self.wash.as_ref().map(|(_, a)| a.clone())
+        let items = match self.tab {
+            Tab::Songs => &self.songs.items,
+            Tab::Uploads => &self.uploads.items,
+            _ => return None,
+        };
+        self.wash.get(items, window, cx)
     }
 
     /// The face of Songs and Uploads (`LibrarySongs.svelte`): covers from the top of the list, what
@@ -683,19 +659,7 @@ impl LibraryPage {
             };
         let art = mosaic(&s.items, if uploads { "CloudUploadIcon" } else { "MusicNote01Icon" }, cx);
         let r = theme::radius_2xl();
-        // Inside the border, as the web's `absolute inset-0` sits.
-        let wash = wash.map(|art| {
-            canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
-                    room::stretch_round(window, b, b, art.clone(), Corners::all(r - px(1.)))
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-        });
+        let wash = wash.map(wash_canvas);
         div()
             .px_6()
             .pb_4()
@@ -1092,12 +1056,12 @@ fn remove_face(t: f32, cx: &App) -> gpui::Div {
         .child(icon("Delete02Icon").size_4().text_color(motion::mix(muted, danger, t)))
 }
 
-fn query(input: &Entity<InputState>, cx: &App) -> String {
+pub(super) fn query(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_lowercase()
 }
 
 /// `TrackFilter.svelte`: a round box with a search icon, cleared with its ✕.
-fn filter_input(state: &Entity<InputState>, cx: &App) -> Input {
+pub(super) fn filter_input(state: &Entity<InputState>, cx: &App) -> Input {
     Input::new(state)
         .prefix(icon("SearchList01Icon").size_4().text_color(cx.theme().muted_foreground))
         .cleanable(true)
@@ -1166,6 +1130,64 @@ fn mosaic(songs: &[SongItem], icon_name: &str, cx: &App) -> AnyElement {
     }
 }
 
+/// A band's wash (Library ▸ Songs and Uploads, History) and what it was baked from, and the one it
+/// replaced (dropped a bake later, once no frame draws it).
+#[derive(Default)]
+pub(super) struct BandWash {
+    art: Option<(u64, Arc<RenderImage>)>,
+    spent: Option<Arc<RenderImage>>,
+}
+
+impl BandWash {
+    /// The wash for the first cover in `songs`, the theme and the page's width, baked when one of
+    /// them changed and the cover has loaded (until then, the last one stays). None without a
+    /// cover, or when it failed, as the web drops it.
+    pub(super) fn get(
+        &mut self,
+        songs: &[SongItem],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let first = songs.iter().take(60).find(|s| s.thumbnail.is_some())?;
+        let bg = cx.theme().background.to_rgb();
+        // In steps: it is stretched over the band, and its blur hides the rest.
+        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+            / 128.)
+            .round()
+            .max(4.)
+            * 128.;
+        let key =
+            motion::hash((&first.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let stale = self.art.as_ref().is_none_or(|(k, _)| *k != key);
+        // None while it loads: the last one stays.
+        let cover = stale.then(|| motion::resolve(&cover_src(first, 120), window, cx)).flatten();
+        if let Some(cover) = cover {
+            let art = cover.and_then(|c| room::rgba(&c)).map(|c| (key, wash(&c, bg, width)));
+            if let Some((_, old)) = std::mem::replace(&mut self.art, art) {
+                if let Some(older) = self.spent.replace(old) {
+                    let _ = window.drop_image(older);
+                }
+            }
+        }
+        self.art.as_ref().map(|(_, a)| a.clone())
+    }
+}
+
+/// The band's wash painted inside its border, as the web's `absolute inset-0` sits.
+pub(super) fn wash_canvas(art: Arc<RenderImage>) -> impl IntoElement {
+    let r = theme::radius_2xl();
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            room::stretch_round(window, b, b, art.clone(), Corners::all(r - px(1.)))
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// The Songs band's height at rest (`p-4` around the 112px covers): the wash is baked for it.
 const BAND_H: f32 = 144.;
 
@@ -1186,7 +1208,7 @@ fn wash(cover: &RgbaImage, bg: Rgba, width: f32) -> Arc<RenderImage> {
 
 /// `filterTracks` (`TrackFilter.svelte`): the rows whose title, artists or album hold `q`
 /// (lowercased), all of them for an empty one.
-fn filter_tracks(items: &[SongItem], q: &str) -> Vec<usize> {
+pub(super) fn filter_tracks(items: &[SongItem], q: &str) -> Vec<usize> {
     let holds = |s: &SongItem| {
         [Some(&s.title), Some(&s.artists), s.album.as_ref()]
             .into_iter()
@@ -1229,7 +1251,7 @@ fn ranked<T: Clone>(items: &[T], q: &str, text: impl Fn(&T) -> (String, String))
 
 /// The rows that changed between `old` and `new`: the run between their common head and tail, as
 /// the range it replaces in `old` and how many rows take its place.
-fn changed(old: &[Row], new: &[Row]) -> (Range<usize>, usize) {
+pub(super) fn changed<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
     let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let tail =
         old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
