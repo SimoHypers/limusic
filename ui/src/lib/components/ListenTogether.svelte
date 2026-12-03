@@ -32,8 +32,7 @@
 	let showServer = $state(false);
 	let inviteInput = $state('');
 	let busy = $state(false);
-	let copied = $state(false);
-	let copiedLink = $state(false);
+	let copied = $state<'' | 'code' | 'link'>('');
 
 	// Seed inputs when the modal opens: remembered name + the persisted server URL. `serverUrl` is
 	// empty on the default server, which is the whole point: the address only appears once the user
@@ -43,12 +42,11 @@
 			name = localStorage.getItem('lt_name') ?? '';
 			serverUrl = lt.serverUrl;
 			showServer = false;
-			copied = false;
-			copiedLink = false;
+			copied = '';
 		}
 	});
 
-	// Deep link (`limusic://listen/...`): switch to Join and pre-fill the invite.
+	// A room link opened from outside (see `openRoom` in LinkDialog): Join, with the invite filled in.
 	$effect(() => {
 		if (ui.ltPendingInvite) {
 			mode = 'join';
@@ -133,22 +131,11 @@
 		await api.ltLeave();
 	}
 
-	function copyInvite() {
-		copyText(invite).then(
+	function copy(what: 'code' | 'link') {
+		copyText(what === 'link' ? inviteLink : invite).then(
 			() => {
-				copied = true;
-				setTimeout(() => (copied = false), 1600);
-			},
-			() => toast.error(t('dialogs.listen_together.invite_copy_failed'))
-		);
-	}
-
-	function copyLink() {
-		if (!inviteLink) return;
-		copyText(inviteLink).then(
-			() => {
-				copiedLink = true;
-				setTimeout(() => (copiedLink = false), 1600);
+				copied = what;
+				setTimeout(() => (copied = ''), 1600);
 			},
 			() => toast.error(t('dialogs.listen_together.invite_copy_failed'))
 		);
@@ -324,34 +311,28 @@
 					{/if}
 
 					<div class="mt-4 flex gap-2">
-						<Button variant="outline" size="sm" class="flex-1" onclick={copyInvite}>
+						<Button variant="outline" size="sm" class="flex-1" onclick={() => copy('code')}>
 							<!-- icon swap via altIcon/showAlt: `icon` is frozen at mount -->
 							<HugeiconsIcon
 								icon={Copy01Icon}
 								altIcon={Tick02Icon}
-								showAlt={copied}
+								showAlt={copied === 'code'}
 								class="h-4 w-4"
 							/>
-							{copied
+							{copied === 'code'
 								? t('dialogs.listen_together.copied')
 								: onCustomServer
 									? t('dialogs.listen_together.copy_invite')
 									: t('dialogs.listen_together.copy_code')}
 						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							class="flex-1"
-							disabled={!inviteLink}
-							onclick={copyLink}
-						>
+						<Button variant="outline" size="sm" class="flex-1" onclick={() => copy('link')}>
 							<HugeiconsIcon
 								icon={Link01Icon}
 								altIcon={Tick02Icon}
-								showAlt={copiedLink}
+								showAlt={copied === 'link'}
 								class="h-4 w-4"
 							/>
-							{copiedLink
+							{copied === 'link'
 								? t('dialogs.listen_together.copied')
 								: t('dialogs.listen_together.copy_link')}
 						</Button>

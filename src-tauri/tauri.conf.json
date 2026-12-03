@@ -54,9 +54,11 @@
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "limusic.desktop",
         "depends": ["libwebkit2gtk-4.1-0", "libmpv2", "libc6 (>= 2.39)"]
       },
       "rpm": {
+        "desktopTemplate": "limusic.desktop",
         "depends": [
           "libappindicator-gtk3",
           "mpv-libs",

@@ -18,16 +18,13 @@
 		getPlaylist,
 		INVITE_INVALID,
 		joinPlaylistCollaboration,
-		ltGetState,
-		ltJoinRoom,
-		ltSetServerUrl,
 		onOpenLink,
 		takeLaunchArgs,
 		type PlaylistPage
 	} from '$lib/api';
 	import { hrefFor } from '$lib/browse';
 	import { makeInvite, parseInviteLink } from '$lib/invite';
-	import { applyLtState, lt } from '$lib/lt.svelte';
+	import { lt } from '$lib/lt.svelte';
 	import { parseYtLink, type LinkTarget } from '$lib/ytlink';
 	import { invalidateCachedPrefix } from '$lib/pagecache';
 	import { thumb } from '$lib/thumb';
@@ -128,37 +125,23 @@
 		else goto(hrefFor({ ...target, title: '' }));
 	}
 
-	async function openListenInvite(invite: { server: string; code: string }) {
-		if (!lt.defaultServerUrl) {
-			await ltGetState().then(applyLtState).catch(() => {});
-		}
-		if (lt.role !== 'none' || lt.requesting) {
-			ui.ltOpen = true;
-			if (lt.roomCode?.toUpperCase() !== invite.code) {
-				toast.error(t('dialogs.listen_together.err_already_in_room'));
-			}
-			return;
-		}
-		const server = invite.server && invite.server !== lt.defaultServerUrl ? invite.server : '';
-		ui.ltPendingInvite = makeInvite(server, invite.code);
+	// A room link only fills in the Join form. Joining hands the host your player, and a link to a
+	// self-hosted room points at someone else's server, so the click on Join stays the user's, the
+	// way a playlist invite waits for its own Join.
+	function openRoom(room: { server: string; code: string }) {
 		ui.ltOpen = true;
-		const savedName = (localStorage.getItem('lt_name') ?? '').trim();
-		if (!savedName) return;
-		try {
-			if (server !== lt.serverUrl) await ltSetServerUrl(server);
-			await ltJoinRoom(invite.code, savedName);
-		} catch (e) {
-			toast.error(String(e));
-		}
+		if (lt.role === 'none' && !lt.requesting) ui.ltPendingInvite = makeInvite(room.server, room.code);
+		else if (lt.roomCode?.toUpperCase() !== room.code)
+			toast.error(t('dialogs.listen_together.err_already_in_room'));
 	}
 
 	function submit(e: Event) {
 		e.preventDefault();
-		const invite = parseInviteLink(url);
-		if (invite) {
+		const room = parseInviteLink(url);
+		if (room) {
 			ui.linkOpen = false;
 			url = '';
-			void openListenInvite(invite);
+			openRoom(room);
 			return;
 		}
 		// A Spotify link opens its YouTube Music counterpart, or the import for a playlist (#375).
@@ -185,8 +168,8 @@
 		const fromArgs = (args: string[]) => {
 			const given = args.filter((a) => !a.startsWith('-'));
 			if (!given.length) return;
-			const invite = given.map(parseInviteLink).find((x) => x);
-			if (invite) return void openListenInvite(invite);
+			const room = given.map(parseInviteLink).find((x) => x);
+			if (room) return openRoom(room);
 			const spotify = given.find(isSpotifyLink);
 			if (spotify) return openSpotifyLink(spotify);
 			const target = given.map(parseYtLink).find((x) => x);

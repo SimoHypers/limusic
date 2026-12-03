@@ -706,8 +706,9 @@ const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Option<Vec<String>>> =
     std::sync::Mutex::new(Some(Vec::new()));
 
-/// Hand external launch or deep-link arguments to the UI: queue them in [`LAUNCH_ARGS`] until
-/// `take_launch_args` drains startup args, then emit `open-link` directly to the main window.
+/// Hand external launch or deep-link arguments to the UI: queued in [`LAUNCH_ARGS`] until the SPA
+/// has taken its launch args, emitted as `open-link` after. Only the second case shows the window:
+/// before the SPA mounts, `show_main` would show it blank.
 fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
     if args.is_empty() {
         return;
@@ -722,6 +723,7 @@ fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
         }
     };
     if let Some(args) = emit {
+        tray::show_main(app);
         let _ = app.emit_to("main", "open-link", &args);
     }
 }
@@ -1798,7 +1800,6 @@ pub fn run() {
             // macOS: custom-scheme links (`limusic://...`) arrive via Apple Events rather than argv.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
-                tray::show_main(handle);
                 dispatch_open_links(handle, urls.iter().map(ToString::to_string).collect());
             }
 
@@ -2057,6 +2058,8 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
         assert!(schemes.contains(&serde_json::json!("limusic")));
+        // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
+        assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
 
     #[test]
