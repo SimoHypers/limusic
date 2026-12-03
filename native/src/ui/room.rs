@@ -195,6 +195,37 @@ pub(super) fn glow(side: f32, art: Arc<RenderImage>, dark: bool) -> impl IntoEle
         )
 }
 
+/// A cover blurred into a small opaque picture for a `w` by `h` box (the web's `object-cover
+/// scale-110 blur-2xl` at `alpha`, under a fade of the background): the cover fills the box at 110%,
+/// blurred as 40px blurs it there, then `fade(u, v)` of the background goes over it (`u`, `v` from
+/// the top left, 0 to 1). Stretched over the box; small, since nothing in it is sharp.
+pub(super) fn wash(
+    cover: &RgbaImage,
+    bg: Rgba,
+    w: f32,
+    h: f32,
+    alpha: f32,
+    fade: impl Fn(f32, f32) -> f32,
+) -> Arc<RenderImage> {
+    const W: u32 = 192;
+    const SIDE: u32 = 96;
+    let rows = ((W as f32 * h / w).round() as u32).clamp(8, W);
+    let n = SIDE as usize;
+    let shown = 1.1 * w.max(h);
+    let mut px = floats(&image::imageops::resize(cover, SIDE, SIDE, FilterType::Triangle));
+    blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
+    let back = [bg.r * 255., bg.g * 255., bg.b * 255.];
+    render(W, rows, |i| {
+        let u = ((i as u32 % W) as f32 + 0.5) / W as f32;
+        let v = ((i as u32 / W) as f32 + 0.5) / rows as f32;
+        let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
+        let mut c = back;
+        over(&mut c, sample(&px, n, to(u * w, w / 2.), to(v * h, h / 2.)), alpha);
+        over(&mut c, back, fade(u, v));
+        [c[0], c[1], c[2], 255.]
+    })
+}
+
 /// `art` stretched over `b` and drawn inside `clip`, its outermost texels cut off. GPUI samples a stretched picture
 /// linearly, and at its edge that reaches into whatever sits beside it in the GPU's atlas: a line
 /// of some other picture down each side.

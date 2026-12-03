@@ -16,7 +16,6 @@ use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab as KitTab, TabBar};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
-use image::imageops::FilterType;
 use image::RgbaImage;
 use innertube::{BrowseItem, SongItem};
 use limusic_core::local::LocalLibrary;
@@ -1175,24 +1174,13 @@ const BAND_H: f32 = 144.;
 /// `blur-2xl` blurs it there, under the fade from the background on the left to 40% of it on the
 /// right. Stretched over the band; small, since nothing in it is sharp.
 fn wash(cover: &RgbaImage, bg: Rgba, width: f32) -> Arc<RenderImage> {
-    const W: u32 = 192;
-    const H: u32 = 24;
-    const SIDE: u32 = 96;
-    let n = SIDE as usize;
-    let shown = 1.1 * width.max(BAND_H);
-    let mut px = room::floats(&image::imageops::resize(cover, SIDE, SIDE, FilterType::Triangle));
-    room::blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
-    let back = [bg.r * 255., bg.g * 255., bg.b * 255.];
-    room::render(W, H, |i| {
-        let x = ((i as u32 % W) as f32 + 0.5) / W as f32 * width;
-        let y = ((i as u32 / W) as f32 + 0.5) / H as f32 * BAND_H;
-        let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
-        let mut c = back;
-        room::over(&mut c, room::sample(&px, n, to(x, width / 2.), to(y, BAND_H / 2.)), 0.6);
-        // from-background via-background/80 to-background/40, left to right
-        let u = x / width;
-        room::over(&mut c, back, if u < 0.5 { 1. - 0.4 * u } else { 0.8 - 0.8 * (u - 0.5) });
-        [c[0], c[1], c[2], 255.]
+    // from-background via-background/80 to-background/40, left to right
+    room::wash(cover, bg, width, BAND_H, 0.6, |u, _| {
+        if u < 0.5 {
+            1. - 0.4 * u
+        } else {
+            0.8 - 0.8 * (u - 0.5)
+        }
     })
 }
 
