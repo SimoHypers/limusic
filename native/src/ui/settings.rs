@@ -1,21 +1,22 @@
 //! Settings (`SettingsDialog.svelte`): GPUI Kit's Settings in a kit Dialog, one page per web UI tab
 //! the first beta has. General: the language. Appearance: the theme, light or dark, and the player
-//! view's layout. Playback: the audio quality.
+//! view's layout. Playback: the audio quality and switches, crossfade, music videos.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, SharedString, Window};
+use gpui::{div, prelude::*, px, App, Entity, FontWeight, SharedString, Window};
 use gpui_component::setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings};
+use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{Icon, Sizable as _, WindowExt as _};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _};
 use limusic_core::state::AppState;
 
 use super::nav::Ui;
 use super::now::{CLASSIC_KEY, TABBED_KEY};
 use super::tracks::Hi;
 use super::Panels;
-use crate::i18n::{self, t};
+use crate::i18n::{self, t, tf};
 use crate::theme;
 
 const QUALITIES: [(&str, &str); 3] = [
@@ -41,11 +42,15 @@ pub(super) fn open(
     cx: &mut App,
 ) {
     let redraw: Redraw = Rc::new(redraw);
+    // Lives as long as the dialog: its pages are built again on every draw.
+    let fade = crossfade_slider(&state, cx);
     window.open_dialog(cx, move |dialog, _, _| {
         dialog.title(t("settings.title")).w(px(760.)).child(
             // A height of its own: the kit's Settings fills what it is given.
             div().h(px(560.)).child(
-                Settings::new("settings").sidebar_width(px(200.)).pages(pages(&state, &redraw)),
+                Settings::new("settings")
+                    .sidebar_width(px(200.))
+                    .pages(pages(&state, &redraw, &fade)),
             ),
         )
     });
@@ -63,7 +68,7 @@ fn item(title: String, hint: Option<String>, field: SettingField<SharedString>) 
     }
 }
 
-fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
+fn pages(state: &Arc<AppState>, redraw: &Redraw, fade: &Entity<SliderState>) -> Vec<SettingPage> {
     let languages = i18n::locales()
         .into_iter()
         .map(|(id, native, english)| {
@@ -151,16 +156,8 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
                 )),
         )
         .group(clock_group(state)),
-        page(
-            t("settings.tabs.playback"),
-            "PlayCircleIcon",
-            SettingGroup::new().title(t("settings.sections.audio")).item(item(
-                t("settings.playback.audio_quality"),
-                Some(t("settings.playback.audio_quality_hint")),
-                quality,
-            )),
-        )
-        .group(video_group(state)),
+        page(t("settings.tabs.playback"), "PlayCircleIcon", audio_group(state, quality, fade))
+            .group(video_group(state)),
     ]
 }
 
@@ -211,13 +208,139 @@ fn video_group(state: &Arc<AppState>) -> SettingGroup {
         SettingItem::new(t(&format!("settings.playback.{key}")), field)
             .description(SharedString::from(t(&format!("settings.playback.{key}_hint"))))
     };
-    let group = SettingGroup::new()
+    let mut group = SettingGroup::new()
         .title(t("settings.sections.video"))
         .item(switch("music_videos", videos));
-    if state.db.get_setting("music_videos").as_deref() != Some("true") {
-        return group;
+    if state.db.get_setting("music_videos").as_deref() == Some("true") {
+        group = group.item(switch("videos_first", first));
     }
-    group.item(switch("videos_first", first))
+    // Applies to what is fetched from here on: the live queue keeps what is already in it.
+    group.item(toggle(state, "hide_videos", false, |st, on, _| st.it.set_hide_videos(on)))
+}
+
+/// Settings ▸ Audio: quality, then the web's playback switches. Each takes effect at once, as the
+/// Tauri app's `set_setting` makes it.
+// shortcut: no "paused in a Listen Together room" or "while you edit lyrics" crossfade hints, and
+// no Experimental badge: native has neither feature yet, and the kit's row has no badge.
+fn audio_group(
+    state: &Arc<AppState>,
+    quality: SettingField<SharedString>,
+    fade: &Entity<SliderState>,
+) -> SettingGroup {
+    let mut group = SettingGroup::new()
+        .title(t("settings.sections.audio"))
+        .item(item(
+            t("settings.playback.audio_quality"),
+            Some(t("settings.playback.audio_quality_hint")),
+            quality,
+        ))
+        // Retunes the track that is playing, so the same loud part can be heard both ways (#298).
+        .item(toggle(state, "normalize_volume", true, |_, _, cx| {
+            super::nav::run(cx, |st| Box::pin(async move { st.reapply_gain().await }))
+        }))
+        // The queue panel's switch follows through the queue event this sends.
+        .item(toggle(state, "autoplay", true, |_, on, cx| {
+            super::nav::run(cx, move |st| Box::pin(async move { st.autoplay_changed(on).await }))
+        }))
+        .item(toggle(state, "crossfade", false, |_, _, cx| {
+            apply_crossfade(cx);
+            // The duration row shows only while crossfade is on.
+            cx.refresh_windows();
+        }));
+    if state.db.get_setting("crossfade").as_deref() == Some("true") {
+        let fade = fade.clone();
+        let duration = SettingField::render(move |_, _, cx| {
+            let secs = fade.read(cx).value().start().to_string();
+            div()
+                .w(px(176.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(super::widgets::range("crossfade-secs", &fade, false, false, cx))
+                .child(
+                    div()
+                        .w(px(32.))
+                        .flex_none()
+                        .text_right()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tf("settings.playback.crossfade_seconds", &[("secs", &secs)])),
+                )
+        });
+        group = group.item(item(
+            t("settings.playback.crossfade_duration"),
+            Some(t("settings.playback.crossfade_duration_hint")),
+            duration,
+        ));
+    }
+    group = group.item(toggle(state, "prevent_duplicates", false, |_, _, _| {}));
+    // No media watcher on macOS, so the web does not offer it there.
+    if !cfg!(target_os = "macos") {
+        group = group.item(toggle(state, "auto_pause_other_audio", false, |st, on, _| {
+            st.set_auto_pause_enabled(on)
+        }));
+    }
+    group.item(toggle(state, "sticky_shuffle", false, |_, _, _| {})).item(toggle(
+        state,
+        "shuffle_whole_queue",
+        false,
+        |_, _, _| {},
+    ))
+}
+
+/// Both crossfade settings are one player setting; it applies from the next track change.
+fn apply_crossfade(cx: &App) {
+    super::nav::run(cx, |st| {
+        Box::pin(async move {
+            st.apply_crossfade().await;
+        })
+    });
+}
+
+/// A Playback switch kept under its own setting key, with the row's words at
+/// `settings.playback.<key>` and `<key>_hint`. `default` is what an unset key means.
+fn toggle(
+    state: &Arc<AppState>,
+    key: &'static str,
+    default: bool,
+    apply: impl Fn(&Arc<AppState>, bool, &mut App) + 'static,
+) -> SettingItem {
+    let (get, set) = (state.clone(), state.clone());
+    let field = SettingField::switch(
+        move |_| match get.db.get_setting(key).as_deref() {
+            Some(v) => v == "true",
+            None => default,
+        },
+        move |on, cx| {
+            set.db.set_setting(key, if on { "true" } else { "false" });
+            apply(&set, on, cx);
+        },
+    );
+    SettingItem::new(t(&format!("settings.playback.{key}")), field)
+        .description(SharedString::from(t(&format!("settings.playback.{key}_hint"))))
+}
+
+/// The crossfade length, 1 to 10 seconds, saved when the thumb is let go. The player clamps a
+/// stored value the same way (`saved_crossfade`), so the number shown is the one heard.
+fn crossfade_slider(state: &Arc<AppState>, cx: &mut App) -> Entity<SliderState> {
+    let secs = state
+        .db
+        .get_setting("crossfade_secs")
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| s.is_finite())
+        .map_or(5., |s| s.clamp(1., 10.));
+    let fade = cx.new(|_| SliderState::new().min(1.).max(10.).step(1.).default_value(secs));
+    let st = state.clone();
+    cx.subscribe(&fade, move |_, ev: &SliderEvent, cx| {
+        if let SliderEvent::Release(v) = ev {
+            st.db.set_setting("crossfade_secs", &(v.start() as u32).to_string());
+            apply_crossfade(cx);
+        }
+    })
+    .detach();
+    fade
 }
 
 /// Theater mode's clock (`theaterClock`), and its corner and format while it is on.

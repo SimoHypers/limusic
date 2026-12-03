@@ -3,6 +3,7 @@
 //! hands the engine an [`host::App`]; everything the engine wants from a window goes through that.
 
 pub mod audioproxy;
+pub mod autopause;
 pub mod blocked;
 pub mod boot;
 pub mod cipher;

@@ -18,8 +18,8 @@ use crate::orchestrator::Orchestrator;
 use crate::potoken::PoTokenGenerator;
 use crate::state::{self, AppState};
 use crate::{
-    audioproxy, blocked, devicelink, discord, http, karaoke, karaoke_model, lastfm, listentogether,
-    local, media, rt, videoproxy,
+    audioproxy, autopause, blocked, devicelink, discord, http, karaoke, karaoke_model, lastfm,
+    listentogether, local, media, rt, videoproxy,
 };
 
 /// Startup failed in a way the app cannot run without: what failed, and the detail for the log.
@@ -222,6 +222,7 @@ pub fn build(
     state.set_auto_pause_enabled(
         state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
     );
+    autopause::spawn(state.clone());
 
     // The player view's <video> pulls its bytes from Rust over loopback, so the webview never sees
     // a googlevideo URL (context/11). videoproxy.rs explains why a socket and not a custom scheme.
