@@ -1,42 +1,128 @@
 //! The queue (`QueueList.svelte`), shown in the queue side panel and in the now-playing view's
-//! Queue tab: where it plays from and what is left, then the rows, autoplay's under a divider.
+//! Queue tab: where it plays from and what is left, the Autoplay switch, Back to and Clear queue,
+//! then the rows, autoplay's under a divider. Upcoming rows drag to a new place; a pill leads back
+//! to the playing row once it scrolls away.
+// shortcut: no row arrive/leave/flip motion and no shuffle settle; rows snap into place. Add them
+// as the web's (`motion.rows`, `settle`) if the snap reads as abrupt.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    div, point, prelude::*, px, uniform_list, AnyElement, Context, ElementId, Entity, FontWeight,
-    ScrollStrategy, UniformListScrollHandle, Window,
+    div, point, prelude::*, px, uniform_list, AnyElement, Context, DragMoveEvent, ElementId,
+    Entity, FontWeight, MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::switch::Switch;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::state::AppState;
 
 use super::hover::Look;
-use super::tracks::{self, From, RowOpts};
+use super::tracks::{self, From, Hi, RowOpts};
 use super::widgets::*;
-use super::{engine, motion};
+use super::{engine, motion, nav};
 use crate::i18n::{t, tf};
 use crate::model::Queue;
 use gpui_component::menu::ContextMenuExt as _;
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
 const ROW: f32 = 56.;
+/// The list's `pt_1`: where row 0 starts in the scrolled content.
+const ROW0: f32 = 4.;
+/// How close to the list's top or bottom edge a dragged row pulls it along, and how far a move
+/// scrolls it (`dragScroll`).
+const EDGE: f32 = 40.;
+const PULL: f32 = 12.;
 
-/// What a list row is: a queue row by its index in the queue, or the autoplay divider.
+/// What a list row is: a queue row by its index in the queue, the autoplay divider, or the line
+/// saying the queue ends.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Row {
     Song(usize),
     Autoplay,
+    Ends,
 }
 
-/// The list's rows: the queue in order, with the divider before autoplay's first track.
-fn rows(len: usize, autoplay_from: Option<usize>) -> (usize, impl Fn(usize) -> Row) {
-    let count = len + autoplay_from.is_some() as usize;
+/// The list's rows: the queue in order, with the divider before autoplay's first track, and the
+/// end line last when `ends`.
+fn rows(len: usize, autoplay_from: Option<usize>, ends: bool) -> (usize, impl Fn(usize) -> Row) {
+    let count = len + autoplay_from.is_some() as usize + ends as usize;
     (count, move |ix| match autoplay_from {
+        _ if ends && ix == count - 1 => Row::Ends,
         Some(a) if ix == a => Row::Autoplay,
         Some(a) if ix > a => Row::Song(ix - 1),
         _ => Row::Song(ix),
     })
+}
+
+/// The queue index a row dropped `y` px into the list's content goes in front of, kept to the
+/// upcoming rows: the playing track and what came before it stay put (the engine clamps the same).
+fn drop_slot(
+    y: f32,
+    (count, row_at): (usize, impl Fn(usize) -> Row),
+    current: usize,
+    len: usize,
+) -> usize {
+    let at = (y / ROW).max(0.);
+    let (ix, lower) = (at as usize, at.fract() >= 0.5);
+    let slot = match (ix < count).then(|| row_at(ix)) {
+        Some(Row::Song(i)) => Some(i + lower as usize),
+        // In front of autoplay's first track, which the divider sits on.
+        Some(Row::Autoplay) => (ix..count).find_map(|j| match row_at(j) {
+            Row::Song(i) => Some(i),
+            _ => None,
+        }),
+        _ => None,
+    }
+    .unwrap_or(len);
+    slot.clamp(current + 1, len)
+}
+
+/// Where a row dragged from `from` and dropped in front of `slot` ends up, or None when it would
+/// not move (`moveTarget`).
+fn move_target(from: usize, slot: usize) -> Option<usize> {
+    let to = if slot > from { slot - 1 } else { slot };
+    (to != from).then_some(to)
+}
+
+/// A queue row being dragged, by its index.
+#[derive(Clone, Copy)]
+struct Dragged(usize);
+
+/// What follows the pointer while a row is dragged: its title on a pill.
+struct Ghost(SharedString);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .max_w(px(240.))
+            .px_3()
+            .py_1p5()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_lg()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.popover_foreground)
+            .truncate()
+            .child(self.0.clone())
+    }
+}
+
+/// "48 min", "1 hr 5 min": how long the rest of the queue plays (`formatLeft`); empty under a
+/// minute.
+fn format_left(secs: f64) -> String {
+    let mins = (secs / 60.).round() as u64;
+    let (h, m) = (mins / 60, mins % 60);
+    let unit = |key, n: u64| (n > 0).then(|| tf(key, &[("count", &n.to_string())]));
+    [unit("player.left_hours", h), unit("player.left_minutes", m)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Where queue row `i` sits in the list.
@@ -52,6 +138,9 @@ pub struct QueueList {
     current: usize,
     /// The list has been put on the playing row once.
     placed: bool,
+    /// The row being dragged, and the queue index it would land in front of.
+    drag_from: Option<usize>,
+    drop_at: Option<usize>,
 }
 
 impl QueueList {
@@ -66,7 +155,15 @@ impl QueueList {
         })
         .detach();
         let current = queue.read(cx).current;
-        QueueList { state, queue, scroll: UniformListScrollHandle::new(), current, placed: false }
+        QueueList {
+            state,
+            queue,
+            scroll: UniformListScrollHandle::new(),
+            current,
+            placed: false,
+            drag_from: None,
+            drop_at: None,
+        }
     }
 
     /// The playing row keeps its place on screen when the track changes: the list scrolls by the
@@ -89,9 +186,21 @@ impl QueueList {
 
     fn row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let (muted, border, primary) = (theme.muted_foreground, theme.border, theme.primary);
         let ix = match row {
             Row::Song(i) => i,
+            // Said once, where the list stops, rather than leaving it to look unfinished.
+            Row::Ends => {
+                return div()
+                    .w_full()
+                    .h(px(ROW))
+                    .px_2()
+                    .pt_3()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(t("player.queue_ends"))
+                    .into_any_element();
+            }
             Row::Autoplay => {
                 return div()
                     .w_full()
@@ -124,36 +233,222 @@ impl QueueList {
             }
         };
         let q = self.queue.read(cx);
-        let song = q.items[ix].clone();
+        let (len, song) = (q.items.len(), q.items[ix].clone());
         let current = ix == q.current;
-        // The playing row can't be taken out.
+        // The playing row can't be taken out, and only upcoming rows move.
         let from = if current { From::List } else { From::Queue(ix) };
+        let movable = ix > q.current;
         let opts = RowOpts { index: Some(ix), active: current, ..Default::default() };
         let state = self.state.clone();
         let id = ElementId::from(("queue", ix));
+        let (list, title) = (cx.entity().downgrade(), SharedString::from(song.title.clone()));
         // A TrackRow like any other, faded in place: this list is a small view of its own, so a
         // hover frame redraws only it and the shell (D24).
-        motion::hovered(id.clone(), move |h, _, cx| {
+        let face = motion::hovered(id.clone(), move |h, _, cx| {
             let look = Look { t: h.t, ..Look::REST };
-            let row = tracks::row_face(&id, &song, opts, look, true, None, cx).on_click(
-                move |_, _, _| {
+            let row = tracks::row_face(&id, &song, opts, look, true, None, cx)
+                .on_click(move |_, _, _| {
                     engine(&state, move |st| {
                         Box::pin(async move { st.play_index_at(ix, None).await })
                     });
-                },
-            );
+                })
+                .when(movable, |r| {
+                    r.on_drag(Dragged(ix), move |d, _, _, cx| {
+                        let from = d.0;
+                        list.update(cx, |this, cx| {
+                            this.drag_from = Some(from);
+                            cx.notify();
+                        })
+                        .ok();
+                        cx.new(|_| Ghost(title.clone()))
+                    })
+                });
             h.track(row)
                 .context_menu(move |m, _, cx| tracks::track_menu(m, &song, from, cx))
                 .into_any_element()
+        });
+        // Where the drop lands: a bar across the edge of the row it goes in front of. The last
+        // row also draws one below itself: nothing else can show a drop at the end.
+        let bar = match self.drop_at {
+            Some(at) if at == ix => Some(div().top_0()),
+            Some(at) if at == len && ix + 1 == len => Some(div().bottom_0()),
+            _ => None,
+        };
+        div()
+            .relative()
+            .w_full()
+            .when(self.drag_from == Some(ix), |d| d.opacity(0.4))
+            .child(face)
+            .children(bar.map(|b| {
+                b.absolute().left_2().right_2().h_0p5().rounded_full().bg(primary)
+            }))
+            .into_any_element()
+    }
+
+    /// A dragged row moves over the list: mark where it would land, and pull the list along at
+    /// its edges.
+    // shortcut: the edge pulls once per pointer move, not on a timer; a row held still at the edge
+    // stops scrolling. A timer loop if long queues need it.
+    fn drag_move(&mut self, ev: &DragMoveEvent<Dragged>, cx: &mut Context<Self>) {
+        let (pos, b) = (ev.event.position, ev.bounds);
+        let at = if b.contains(&pos) {
+            let handle = &self.scroll.0.borrow().base_handle;
+            let mut offset = handle.offset();
+            if pos.y < b.top() + px(EDGE) {
+                offset.y = (offset.y + px(PULL)).min(px(0.));
+            } else if pos.y > b.bottom() - px(EDGE) {
+                offset.y = (offset.y - px(PULL)).max(-handle.max_offset().y);
+            }
+            if offset != handle.offset() {
+                handle.set_offset(offset);
+                cx.notify();
+            }
+            let q = self.queue.read(cx);
+            let y = f32::from(pos.y - b.top() - offset.y) - ROW0;
+            // Without the end line: a drop on it lands at the end all the same.
+            let len = q.items.len();
+            Some(drop_slot(y, rows(len, q.autoplay_from(), false), q.current, len))
+        } else {
+            None
+        };
+        if at != self.drop_at {
+            self.drop_at = at;
+            cx.notify();
+        }
+    }
+
+    /// The row lets go over the list: it moves where the bar was.
+    fn drop(&mut self, from: usize, cx: &mut Context<Self>) {
+        if let Some(to) = self.drop_at.and_then(|slot| move_target(from, slot)) {
+            engine(&self.state, move |st| Box::pin(async move { st.move_in_queue(from, to).await }));
+        }
+        self.end_drag(cx);
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag_from.take().is_some() | self.drop_at.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The header: where it plays from, what is left, the Autoplay switch; under it Back to and
+    /// Clear queue when there is something for them to do.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let q = self.queue.read(cx);
+        let (count, secs) = q.left();
+        // "12 songs left · 48 min": what plays before the queue ends or autoplay takes over.
+        let left = match count {
+            0 => None,
+            1 => Some(t("player.songs_left_one")),
+            n => Some(tf("player.songs_left", &[("count", &n.to_string())])),
+        }
+        .map(|songs| match format_left(secs) {
+            time if time.is_empty() => songs,
+            time => format!("{songs} · {time}"),
+        });
+        let (on, queue) = (q.autoplay, self.queue.clone());
+        let autoplay = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .child(t("player.autoplay"))
+            .child(
+                Switch::new("queue-autoplay")
+                    .checked(on)
+                    .small()
+                    .tooltip(t("settings.playback.autoplay_hint"))
+                    .on_click(move |&on, _, cx| {
+                        queue.update(cx, |q, cx| {
+                            q.autoplay = on;
+                            cx.notify();
+                        });
+                        // shortcut: always this desktop's autoplay; the Tauri command flips a
+                        // linked phone's while the bar shows it. Native has no phone link yet.
+                        nav::run(cx, move |st| {
+                            Box::pin(async move {
+                                st.db.set_setting("autoplay", if on { "true" } else { "false" });
+                                st.autoplay_changed(on).await
+                            })
+                        });
+                    }),
+            );
+        let top = div()
+            .flex_none()
+            .px_4()
+            .pt_3()
+            .pb_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .when_some(q.source_name.clone(), |d, name| {
+                        d.child(div().text_xs().text_color(muted).child(t("player.playing_from")))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(name),
+                            )
+                    })
+                    .when_some(left, |d, left| {
+                        d.child(div().text_xs().text_color(muted).truncate().child(left))
+                    }),
+            )
+            .child(autoplay);
+        let small = |id: &'static str| {
+            super::widgets::button(id)
+                .custom(ghost(muted, cx))
+                .xsmall()
+                .h_7()
+                .px_2()
+                .rounded(crate::theme::radius_md())
+        };
+        let back = q.prev_track.clone().map(|title| {
+            small("queue-back")
+                .min_w_0()
+                .flex_shrink(1.)
+                .icon(Icon::new(Hi("ArrowTurnBackwardIcon")))
+                .label(tf("player.back_to", &[("title", &title)]))
+                .on_click(|_, _, cx| {
+                    nav::run(cx, |st| Box::pin(async move { st.restore_prev_context().await; }))
+                })
+        });
+        // Only what was added by hand: Play next and Add to queue, not the playlist.
+        let clear = (q.queued() > 0).then(|| {
+            small("queue-clear").ml_auto().flex_none().label(t("player.clear_queue")).on_click(
+                |_, _, cx| nav::run(cx, |st| Box::pin(async move { st.clear_queued().await })),
+            )
+        });
+        div().flex_none().flex().flex_col().child(top).when(back.is_some() || clear.is_some(), |d| {
+            d.child(
+                div().flex_none().flex().items_center().gap_2().px_2().pb_1().children(back).children(clear),
+            )
         })
-        .into_any_element()
     }
 }
 
 impl Render for QueueList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let (muted, popover, fg, wash, border) = (
+            theme.muted_foreground,
+            theme.popover,
+            theme.popover_foreground,
+            theme.accent,
+            theme.border,
+        );
         let q = self.queue.read(cx);
         if q.items.is_empty() {
             return div()
@@ -165,34 +460,50 @@ impl Render for QueueList {
                 .into_any_element();
         }
         let autoplay_from = q.autoplay_from();
-        let (count, row_at) = rows(q.items.len(), autoplay_from);
+        let ends = q.left().0 == 0 && autoplay_from.is_none() && !q.autoplay && q.repeat == "off";
+        let (count, row_at) = rows(q.items.len(), autoplay_from, ends);
+        let playing = list_index(q.current, autoplay_from);
         if !self.placed {
             // Opened: the playing row at the top, with what plays next under it.
             self.placed = true;
-            self.scroll.scroll_to_item(list_index(q.current, autoplay_from), ScrollStrategy::Top);
+            self.scroll.scroll_to_item(playing, ScrollStrategy::Top);
         }
-        let (left, _secs) = q.left();
-        // shortcut: the count only; the web UI adds "· 48 min" through Intl's unit format, which
-        // needs a per-locale formatter here.
-        let left = match left {
-            0 => String::new(),
-            1 => t("player.songs_left_one"),
-            n => tf("player.songs_left", &[("count", &n.to_string())]),
+        // The playing row is off screen: a pill offers the way back. Scrolling notifies this
+        // view, so the arithmetic runs once a scroll frame.
+        let away = {
+            let handle = &self.scroll.0.borrow().base_handle;
+            let (top, view) = (-handle.offset().y, handle.bounds().size.height);
+            let y = px(ROW0 + playing as f32 * ROW);
+            let above = y < top;
+            (self.drag_from.is_none() && view > px(0.) && (y + px(ROW) <= top || y >= top + view))
+                .then_some(above)
         };
-        let header = div()
-            .flex_none()
-            .px_4()
-            .pt_3()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .when_some(q.source_name.clone(), |d, name| {
-                d.child(div().text_xs().text_color(muted).child(t("player.playing_from")))
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-            })
-            .when(!left.is_empty(), |d| {
-                d.child(div().text_xs().text_color(muted).truncate().child(left))
-            });
+        let pill = away.map(|above| {
+            let face = ButtonCustomVariant::new(cx).color(popover).foreground(fg).hover(wash).active(wash);
+            div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(
+                super::widgets::button("queue-pill")
+                    .custom(face)
+                    // The kit draws a custom colour at a fifth (D32): the fill goes on itself.
+                    .bg(popover)
+                    .border_1()
+                    .border_color(border)
+                    .shadow_lg()
+                    .rounded_full()
+                    .small()
+                    .px_3()
+                    .icon(Icon::new(Hi(if above { "ArrowUp01Icon" } else { "ArrowDown01Icon" })))
+                    .label(t("player.now_playing"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scroll.scroll_to_item(playing, ScrollStrategy::Top);
+                        cx.notify();
+                    })),
+            )
+        });
+        if !cx.has_active_drag() && self.drag_from.is_some() {
+            // A drag that ended anywhere this list did not hear about.
+            self.drag_from = None;
+            self.drop_at = None;
+        }
         let list = uniform_list(
             "queue",
             count,
@@ -203,13 +514,29 @@ impl Render for QueueList {
         .track_scroll(&self.scroll)
         .flex_1()
         .px_2()
-        .pt_1();
+        .pt_1()
+        // The pill's height and offset, so at the end of the list it covers no row.
+        .pb_12();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(header)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(list))
+            .child(self.header(cx))
+            .child(
+                div()
+                    .id("queue-rows")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .on_drag_move(cx.listener(|this, ev, _, cx| this.drag_move(ev, cx)))
+                    .on_drop(cx.listener(|this, d: &Dragged, _, cx| this.drop(d.0, cx)))
+                    // Let go outside the list, or the drop went nowhere: the bar goes.
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+                    .children(pill),
+            )
             .into_any_element()
     }
 }
@@ -220,7 +547,7 @@ mod tests {
 
     #[test]
     fn divider_sits_before_autoplay() {
-        let (count, at) = rows(5, Some(3));
+        let (count, at) = rows(5, Some(3), false);
         assert_eq!(count, 6);
         let all: Vec<Row> = (0..count).map(at).collect();
         assert_eq!(
@@ -229,6 +556,24 @@ mod tests {
         );
         assert_eq!(list_index(4, Some(3)), 5);
         assert_eq!(list_index(2, Some(3)), 2);
-        assert_eq!(rows(2, None).0, 2);
+        assert_eq!(rows(2, None, false).0, 2);
+        let (count, at) = rows(2, None, true);
+        assert_eq!((count, at(2)), (3, Row::Ends));
+    }
+
+    #[test]
+    fn drops_land_among_the_upcoming_rows() {
+        let half = ROW / 2.;
+        // Six rows, the third playing, autoplay from the fifth: list rows 0 1 2 3 [div] 4 5.
+        let at = |y: f32| drop_slot(y, rows(6, Some(4), false), 2, 6);
+        assert_eq!(at(0.), 3, "never in front of the playing row");
+        assert_eq!(at(3. * ROW + 1.), 3, "upper half of row 3: in front of it");
+        assert_eq!(at(3. * ROW + half + 1.), 4, "lower half: after it");
+        assert_eq!(at(4. * ROW + 1.), 4, "the divider: in front of autoplay's first");
+        assert_eq!(at(99. * ROW), 6, "past the end: the end");
+        assert_eq!(move_target(3, 5), Some(4));
+        assert_eq!(move_target(4, 3), Some(3));
+        assert_eq!(move_target(3, 3), None);
+        assert_eq!(move_target(3, 4), None);
     }
 }

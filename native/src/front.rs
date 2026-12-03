@@ -91,6 +91,7 @@ icons!(
     ArrowDownWideNarrowIcon,
     ArrowLeft01Icon,
     ArrowRight01Icon,
+    ArrowTurnBackwardIcon,
     ArrowUp01Icon,
     ArrowUpBigIcon,
     ArrowUpNarrowWideIcon,
