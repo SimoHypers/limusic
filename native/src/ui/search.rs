@@ -316,7 +316,7 @@ impl SearchPage {
 
     /// The three searches the web's page runs at once: the unfiltered one (the one that goes to the
     /// account's history, #203), and songs and videos filtered, which may fail on their own.
-    fn search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().trim().to_owned();
         if query.is_empty() {
             return;

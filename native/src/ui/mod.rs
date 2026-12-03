@@ -16,6 +16,7 @@ mod grid;
 mod history;
 mod home;
 mod hover;
+mod keys;
 mod library;
 mod lyrics;
 pub mod motion;
@@ -127,6 +128,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         .open_window(options, |window, cx| {
             video::init(&st, &pb, &q, window, cx);
             let shell = cx.new(|cx| Shell::new(models, window, cx));
+            keys::init(shell.downgrade(), cx);
             let focus = shell.read(cx).focus.clone();
             window.focus(&focus, cx);
             cx.new(|cx| Root::new(shell, window, cx))
