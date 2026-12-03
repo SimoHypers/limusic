@@ -466,8 +466,8 @@ pub async fn get_settings(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(serde_json::Value::Object(map))
 }
 
-/// The outputs the OS offers, the one the player is on, and the saved choice: what Settings ▸
-/// General ▸ System's picker draws.
+/// The outputs the OS offers, the one the player is on, and the saved choice: what the picker
+/// behind the player bar's "This computer" arrow draws.
 #[tauri::command]
 pub async fn get_audio_devices(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(state.audio_device_state())

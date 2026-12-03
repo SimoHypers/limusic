@@ -42,7 +42,7 @@
 		}
 	}
 
-	/// The same `audio_device` setting the General ▸ System row writes, applied at once.
+	/// The same `audio_device` setting, applied at once.
 	async function pickAudio(value: string) {
 		if (!audioOutput || value === audioOutput.active) return;
 		audioOutput = { ...audioOutput, active: value };
@@ -155,7 +155,8 @@
 	>
 		<!-- Two columns: the list, then the outputs flush against its right edge. This panel hangs off
 		     the bar's rightmost button, so a panel opened outside it has nowhere to go but left; the
-		     outputs get room by taking the right-hand column and pushing the list over. -->
+		     outputs get room by taking the right-hand column and pushing the list over. The open width
+		     is the two columns added up (w-80 is 20rem, w-56 is 14rem): widen one, widen this. -->
 		<div class="flex items-stretch">
 			<div class="w-80 max-w-[calc(100vw-2rem)] shrink-0">
 				<div class="flex items-start gap-3 border-b px-4 pb-3 pt-3.5">

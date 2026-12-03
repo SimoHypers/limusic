@@ -1,8 +1,8 @@
-//! The OS's default output device, as the mpv name `audio-device-list` lists it. Settings ▸ General ▸
-//! System shows it beside "System default", because "default" is the one row whose answer depends on
-//! what the OS is routing to, and mpv will not say which device that is: `audio-device` reads back
-//! the literal `auto` it was set to, and the `audio-out-detected-device` property older builds
-//! carried is gone from libmpv 0.42.
+//! The OS's default output device, as the mpv name `audio-device-list` lists it. The picker on the
+//! player bar's "This computer" row names it in its "System default" entry, because "default" is the
+//! one row whose answer depends on what the OS is routing to, and mpv will not say which device that
+//! is: `audio-device` reads back the literal `auto` it was set to, and the `audio-out-detected-device`
+//! property older builds carried is gone from libmpv 0.42.
 //!
 //! Every platform answers with `None` when it cannot, and the row then reads "System default" plain
 //! rather than naming the wrong device.

@@ -63,11 +63,23 @@ const headsetAvf: AudioDevice = { name: 'avfoundation/40-72-18-58-02-03:output',
 	ok(dup[2].label === 'USB Audio DAC (USB-DAC-B)', 'the second one too');
 }
 
-// A device with no description falls back to its name, and a nameless entry is not offered.
+// What mpv cannot name is not offered: a nameless entry, and the `Unknown` description it gives a
+// paired headset that went away. Rust drops both before the payload is built; this holds a caller
+// to the same rule, so no row ever reads `Unknown` or a bare UID.
 {
-	const bare = deviceOptions([{ name: 'coreaudio/Bare', description: '' }], 'System default');
-	ok(bare[1].label === 'coreaudio/Bare', 'no description falls back to the name');
-	ok(deviceOptions([{ name: '', description: 'Ghost' }], 'System default').length === 1, 'nameless dropped');
+	const ghost = deviceOptions(
+		[
+			{ name: 'coreaudio/40-72-18-58-02-03:output', description: 'Unknown' },
+			{ name: 'coreaudio/Bare', description: '' },
+			{ name: '', description: 'Ghost' },
+			speakers
+		],
+		'System default',
+		'coreaudio/40-72-18-58-02-03:output'
+	);
+	ok(ghost.length === 2, 'only the named device follows the default');
+	ok(ghost[0].label === 'System default', 'a default mpv cannot name stays unnamed');
+	ok(ghost[1].label === 'MacBook Pro Speakers', 'the named device is offered');
 }
 
 // The Windows and Linux spellings go through the same rule: the backend is the part before the

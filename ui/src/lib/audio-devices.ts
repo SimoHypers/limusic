@@ -1,6 +1,5 @@
-// The audio output picker's option list (Settings ▸ General ▸ System). Pure so
-// `audio-devices.check.ts` can verify the order, the deduplication and the default's name under
-// plain Node.
+// The option list behind the player bar's "This computer" arrow. Pure so `audio-devices.check.ts`
+// can verify the order, the deduplication and the default's name under plain Node.
 
 /** mpv's name for "whatever the OS is using". Also the value a picker row with no device saves. */
 export const SYSTEM_DEFAULT = 'auto';
@@ -34,6 +33,10 @@ export interface AudioDeviceOption {
  * `avfoundation/UID` for the same speakers, which read as two identical rows. Devices are keyed by
  * what follows the backend (`UID`), so the first backend mpv listed wins and the twin is dropped.
  * A backend mpv lists under the name `auto` is dropped too: the first row already says that.
+ *
+ * A device mpv cannot name is dropped as well (no description, or the `Unknown` it gives a headset
+ * that went away): `audio-devices` in `crates/player` does not list one, so this only holds a caller
+ * to the same rule, and a row never reads `Unknown` or a bare UID.
  */
 export function deviceOptions(
 	devices: readonly AudioDevice[],
@@ -44,6 +47,7 @@ export function deviceOptions(
 	const seen = new Set<string>();
 	for (const d of devices) {
 		if (!d.name || d.name === SYSTEM_DEFAULT) continue;
+		if (!d.description || d.description.toLowerCase() === 'unknown') continue;
 		const key = identity(d.name);
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -60,9 +64,8 @@ export function deviceOptions(
 
 	const options: AudioDeviceOption[] = [{ value: SYSTEM_DEFAULT, label }];
 	for (const d of unique) {
-		const plain = d.description || d.name;
 		const tag = (counts.get(d.description) ?? 0) > 1 ? ` (${tail(d.name)})` : '';
-		options.push({ value: d.name, label: `${plain}${tag}` });
+		options.push({ value: d.name, label: `${d.description}${tag}` });
 	}
 	return options;
 }
