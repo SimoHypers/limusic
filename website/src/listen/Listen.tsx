@@ -63,19 +63,19 @@ export default function Listen() {
               <p className="mt-8 text-sm text-muted-foreground">
                 Didn't open? In Limusic, open Listen Together, choose Join and enter this code:
               </p>
-              <button
-                type="button"
-                onClick={copy}
-                className="mt-3 inline-flex max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border px-4 py-2 font-mono text-lg tracking-wider transition-colors hover:bg-muted"
-              >
-                <span className="truncate">{invite}</span>
-                <HugeiconsIcon
-                  icon={copied ? Tick02Icon : Copy01Icon}
-                  size={16}
-                  strokeWidth={2}
-                  className="shrink-0 text-muted-foreground"
-                />
-              </button>
+              {/* Selectable text, in full, so a refused clipboard or a long self-hosted invite still
+                  leaves the user something to copy by hand. */}
+              <div className="mt-3 flex max-w-full items-center gap-3 rounded-lg border border-border px-4 py-2">
+                <code className="font-mono text-lg tracking-wider break-all select-all">{invite}</code>
+                <button
+                  type="button"
+                  onClick={copy}
+                  aria-label="Copy code"
+                  className="shrink-0 cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <HugeiconsIcon icon={copied ? Tick02Icon : Copy01Icon} size={16} strokeWidth={2} />
+                </button>
+              </div>
               <p className="mt-8 text-sm text-muted-foreground">
                 Don't have Limusic?{' '}
                 <a href="../#download" className="text-foreground underline underline-offset-4">

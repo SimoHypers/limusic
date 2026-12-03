@@ -19,7 +19,13 @@ eq(
 eq(makeInviteLink('', ''), '', 'no room, no link');
 
 // Every server shape survives the link, in both forms.
-for (const server of ['', 'wss://sync.example.com/ws', 'ws://127.0.0.1:8080/ws', 'wss://h.example/x/y']) {
+for (const server of [
+	'',
+	'wss://sync.example.com/ws',
+	'ws://127.0.0.1:8080/ws',
+	'wss://h.example/x/y',
+	'wss://h.example/proxy/ws'
+]) {
 	const link = makeInviteLink(server, 'K7QX2M');
 	eq(parseInviteLink(link), room(server, 'K7QX2M'), `https round trip ${server}`);
 	const deep = 'limusic://listen/' + encodeURIComponent(makeInvite(server, 'K7QX2M'));

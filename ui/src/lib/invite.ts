@@ -8,7 +8,8 @@
 // bare code: a host on the default never shares a hostname, and a guest never types one.
 export function makeInvite(server: string, code: string): string {
 	if (!server) return code;
-	return code + '@' + server.replace(/^wss:\/\//, '').replace(/\/ws$/, '');
+	// `/ws` is dropped only when it is the whole path: `parseInvite` adds it back only to a bare host.
+	return code + '@' + server.replace(/^wss:\/\//, '').replace(/^([^/]+)\/ws$/, '$1');
 }
 
 // A room as a link, because chat apps only make https clickable: limusic.app/listen/ shows the
