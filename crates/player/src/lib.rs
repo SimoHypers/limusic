@@ -34,6 +34,18 @@ pub enum Error {
     InvalidParams,
 }
 
+/// One audio output mpv can play to, from its `audio-device-list` property.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AudioDevice {
+    /// mpv's own name (`coreaudio/…`, `wasapi/…) — the value `audio-device` takes. Stable per
+    /// device, so it is what a saved preference stores rather than the description, which a user
+    /// can rename in the OS.
+    pub name: String,
+    /// The label the OS gives it ("MacBook Pro Speakers"). Not unique: two identical USB DACs
+    /// report the same one.
+    pub description: String,
+}
+
 /// Events pumped from mpv's event thread. context/14 §player surface.
 #[derive(Debug, Clone)]
 pub enum PlayerEvent {
@@ -65,6 +77,11 @@ pub enum PlayerEvent {
     /// Kept apart from [`PlayerEvent::TrackFailed`] because the two want opposite handling, see
     /// `AppState::on_audio_device_lost`.
     AudioDeviceLost,
+    /// The outputs mpv can play to changed: a device was plugged in, removed, or the OS
+    /// re-enumerated them on waking. Carries the new list so nothing has to read the property
+    /// back on the core lock. Only the live deck publishes it (both observe it, and both see the
+    /// same devices).
+    AudioDevicesChanged(Vec<AudioDevice>),
     /// The crossfade preload deck failed to open the *next* track (dead or 403 URL). Kept apart
     /// from [`PlayerEvent::TrackFailed`] because reporting it as that would skip the track the
     /// user is hearing; what is owed is evicting the next track's cached URL, see
@@ -111,6 +128,28 @@ fn is_ao_init_failed(e: &libmpv2::Error) -> bool {
         libmpv2::Error::Raw(code) => *code == mpv_error::AoInitFailed,
         _ => false,
     }
+}
+
+/// mpv's `audio-device-list` node as name/description pairs. An entry without a name is dropped:
+/// `audio-device` could not be set to it.
+fn audio_devices(node: &MpvNode) -> Vec<AudioDevice> {
+    let Some(items) = node.clone().array() else {
+        return Vec::new();
+    };
+    items
+        .filter_map(|item| {
+            let mut name = None;
+            let mut description = None;
+            for (key, value) in item.map()? {
+                match key.as_str() {
+                    "name" => name = value.str().map(str::to_string),
+                    "description" => description = value.str().map(str::to_string),
+                    _ => {}
+                }
+            }
+            Some(AudioDevice { name: name?, description: description.unwrap_or_default() })
+        })
+        .collect()
 }
 
 /// The player. Wraps `Arc<Mpv>` (Send+Sync); an event loop runs on a dedicated OS thread per deck
@@ -426,6 +465,9 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
+    // The outputs the OS offers. Event-driven, not polled: a plug, an unplug or a wake that
+    // re-enumerates CoreAudio/WASAPI/PipeWire moves the list, and mpv says so.
+    ev.observe_property("audio-device-list", Format::Node, 5)?;
     std::thread::Builder::new()
         .name(format!("mpv-events-{deck}"))
         .spawn(move || event_loop(ev, deck, decks))
@@ -1020,6 +1062,27 @@ impl Player {
         Ok(())
     }
 
+    /// The outputs mpv can play to right now. Reads the property on mpv's core lock, so it belongs
+    /// in a command handler rather than the event pump (see the note in [`event_loop`]).
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.mpv()
+            .get_property::<MpvNode>("audio-device-list")
+            .map(|node| audio_devices(&node))
+            .unwrap_or_default()
+    }
+
+    /// Route audio to one output, by mpv's own device name; `None` is the system default. Both
+    /// decks are written: the crossfade deck is what fades the next track in, and it has to come
+    /// in on the same output as the one going out.
+    pub fn set_audio_device(&self, device: Option<&str>) -> Result<(), Error> {
+        for deck in 0..2 {
+            if let Some(mpv) = self.decks.mpv(deck) {
+                mpv.set_property("audio-device", device.unwrap_or("auto"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn apply_headers(&self, headers: &HashMap<String, String>) -> Result<(), Error> {
         set_headers(self.mpv(), headers)
     }
@@ -1464,6 +1527,13 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         on_air = decks.live_url.lock().unwrap().as_deref() == Some(p);
                         None
                     }
+                    // The outputs on offer changed. Both decks observe it and see the same list,
+                    // so only the live one speaks, like every other event here.
+                    Event::PropertyChange {
+                        name: "audio-device-list",
+                        change: PropertyData::Node(node),
+                        ..
+                    } => live().then(|| PlayerEvent::AudioDevicesChanged(audio_devices(&node))),
                     Event::PropertyChange {
                         name: "pause", change: PropertyData::Flag(p), ..
                     } => {
@@ -2174,6 +2244,21 @@ mod tests {
     /// it, because the questions that matter ("is the gain still in the chain", "what does mpv keep
     /// when it rejects a chain") are answered by mpv, not by us. Nothing is played, so no audio
     /// device is opened. Exercise changes and rollback on the same player instance.
+    #[test]
+    fn probe_detected_device() {
+        let dir = std::env::temp_dir().join("limusic-detected-probe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = super::Player::new(dir.to_str().unwrap()).expect("libmpv");
+        let node = p.mpv().get_property::<super::MpvNode>("audio-device-list").unwrap();
+        for entry in node.array().into_iter().flatten() {
+            let mut pairs = Vec::new();
+            for (k, v) in entry.map().into_iter().flatten() {
+                pairs.push(format!("{k} = {:?}", v));
+            }
+            println!("ENTRY: {}", pairs.join(" | "));
+        }
+    }
+
     #[test]
     fn mpv_keeps_the_gain_through_pitch_changes_and_failures() {
         use super::{Error, Player, NO_RUBBERBAND};

@@ -38,6 +38,7 @@
 	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
 	import { copyText } from '$lib/clipboard';
 	import * as api from '$lib/api';
+	import { SYSTEM_DEFAULT, deviceOptions, type AudioDeviceState } from '$lib/audio-devices';
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
@@ -104,6 +105,9 @@
 	let langOpen = $state(false);
 	let settings = $state<Record<string, string>>({});
 	let clients = $state<string[]>([]);
+	/// The outputs the OS offers, the one the player is on and the saved choice (General ▸ System).
+	/// Loaded on open and pushed by Rust when a device is plugged in or removed.
+	let audioOutput = $state<AudioDeviceState | null>(null);
 	let proxyInput = $state('');
 	/// How many blocked artists the section shows before the "show all" toggle. The list is never
 	/// truncated, only collapsed: a long one would otherwise push Lyrics and Advanced off the tab.
@@ -352,6 +356,13 @@
 		return base;
 	});
 
+	// One listener for the window's life: a device plugged in or removed moves the list under the
+	// picker, and a saved device coming back switches the player to it on its own. No timer.
+	$effect(() => {
+		const sub = api.onAudioDevicesChanged((s) => (audioOutput = s));
+		return () => void sub.then((u) => u());
+	});
+
 	onDestroy(() => {
 		if (clearCacheTimeout) clearTimeout(clearCacheTimeout);
 	});
@@ -429,12 +440,14 @@
 
 	async function load() {
 		try {
-			const [s, c] = await Promise.all([
+			const [s, c, a] = await Promise.all([
 				api.getSettings(),
-				api.getStreamClients()
+				api.getStreamClients(),
+				api.getAudioDevices()
 			]);
 			settings = s;
 			clients = c;
+			audioOutput = a;
 			proxyInput = s.proxy ?? '';
 		} catch (e) {
 			toast.error(String(e));
@@ -443,6 +456,34 @@
 	}
 
 	const quality = $derived(settings.quality ?? 'HIGH');
+
+	const audioOutputOptions = $derived(
+		deviceOptions(
+			audioOutput?.devices ?? [],
+			t('settings.general.audio_output_default'),
+			audioOutput?.default ?? ''
+		)
+	);
+
+	/// The picker is live: the player moves now, and Rust answers with what it actually landed
+	/// on — a saved device that went away falls back to the system default and says so.
+	async function setAudioOutput(value: string) {
+		if (!audioOutput || value === audioOutput.active) return;
+		audioOutput = { ...audioOutput, active: value };
+		try {
+			await api.setSetting('audio_device', value);
+		} catch (e) {
+			toast.error(String(e));
+		}
+	}
+
+	async function refreshAudioOutput() {
+		try {
+			audioOutput = await api.getAudioDevices();
+		} catch (e) {
+			console.warn(e);
+		}
+	}
 	const historyOn = $derived(settings.enable_history !== 'false');
 	// On unless turned off: loudness matching is what YTM does, and it's what most people want.
 	// Off gives the untouched master, limiter included (#298, #300).
@@ -1022,6 +1063,13 @@
 						<section class={GROUP}>
 							<h3 class={LABEL}>{t('settings.sections.system')}</h3>
 							<div data-settings-card class={CARD}>
+								<!-- First: it is the one row here that changes what you hear, and the one
+								     you come back to when a headset is plugged in. -->
+								{@render row({
+									title: t('settings.general.audio_output'),
+									desc: t('settings.general.audio_output_hint'),
+									control: audioOutputControl
+								})}
 								{@render row({
 									title: t('settings.general.close_to_tray'),
 									desc: t('settings.general.close_to_tray_hint'),
@@ -1583,6 +1631,28 @@
 {#snippet betaSwitch()}<Switch checked={betaOn} onCheckedChange={setBeta} />{/snippet}
 
 <!-- Segmented, not three buttons: the options are one exclusive choice and should look like it. -->
+{#snippet audioOutputControl()}
+	<div class="flex flex-col items-end gap-1">
+		<Select.Root
+			type="single"
+			value={audioOutput?.active ?? SYSTEM_DEFAULT}
+			onValueChange={(v) => void setAudioOutput(v)}
+		>
+			<Select.Trigger class="w-56 shrink-0" aria-label={t('settings.general.audio_output')}>
+				<span class="flex-1 truncate text-left">
+					{audioOutputOptions.find((o) => o.value === (audioOutput?.active ?? SYSTEM_DEFAULT))
+						?.label ?? t('settings.general.audio_output_default')}
+				</span>
+			</Select.Trigger>
+			<Select.Content>
+				{#each audioOutputOptions as opt (opt.value)}
+					<Select.Item value={opt.value} label={opt.label}>{opt.label}</Select.Item>
+				{/each}
+			</Select.Content>
+		</Select.Root>
+	</div>
+{/snippet}
+
 {#snippet qualityPicker()}
 	<div class="flex rounded-lg bg-muted p-0.5">
 		{#each QUALITIES as q (q.id)}
