@@ -12,6 +12,7 @@ mod account;
 mod bar;
 mod cards;
 mod detail;
+mod grid;
 mod home;
 mod hover;
 mod library;
@@ -54,6 +55,7 @@ use crate::i18n::t;
 use crate::model::{Library, NowLyrics, Playback, Queue};
 pub use bar::PlayerBar;
 use detail::DetailPage;
+use grid::GridPage;
 use home::HomePage;
 use library::LibraryPage;
 pub use lyrics::{CoverLyric, LyricsView};
@@ -339,6 +341,8 @@ pub struct Shell {
     library: Entity<LibraryPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
+    /// The browse grid on screen, or the last one shown.
+    grid: Option<Entity<GridPage>>,
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
@@ -455,6 +459,7 @@ impl Shell {
             search,
             library,
             detail: None,
+            grid: None,
             queue_list,
             lyrics_view,
             now,
@@ -490,6 +495,12 @@ impl Shell {
                 if self.detail.as_ref().is_none_or(|d| *d.read(cx).page() != page) {
                     let (state, pb) = (self.state.clone(), self.models.playback.clone());
                     self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, cx)));
+                }
+            }
+            Page::Grid { .. } => {
+                if self.grid.as_ref().is_none_or(|g| *g.read(cx).page() != page) {
+                    let state = self.state.clone();
+                    self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
                 }
             }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
@@ -1057,6 +1068,9 @@ impl Render for Shell {
             (Page::Library, _) => AnyView::from(self.library.clone()),
             (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
                 AnyView::from(d.clone())
+            }
+            (Page::Grid { .. }, _) => {
+                self.grid.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             _ => AnyView::from(self.home.clone()),
         };

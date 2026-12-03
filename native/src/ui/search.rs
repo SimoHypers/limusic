@@ -1,30 +1,35 @@
 //! Search (`routes/search/+page.svelte`, `TopResult.svelte`): the title on the primary's wash, the
 //! field pinned to the top once the title has scrolled away, the category chips, and the results:
 //! on All the top result beside the first songs, then shelves of albums and artists, the videos
-//! and the playlists; each category on its own as a list or a card grid.
+//! and the playlists; each category on its own as a list or a card grid. Under the field as you
+//! type, YouTube's own suggestions (`SearchSuggest.svelte`); under an empty field, the recent
+//! searches and Moods & Genres.
 
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, size,
-    Anchor, AnyElement, App, Bounds, Context, Corners, Div, Entity, FontWeight, ListAlignment,
-    ListState, Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Window,
+    anchored, canvas, deferred, div, img, linear_color_stop, linear_gradient, list, point,
+    prelude::*, px, relative, size, Anchor, AnyElement, App, Bounds, Context, Corners, Div, Entity,
+    FontWeight, ImageSource, ListAlignment, ListState, MouseButton, ObjectFit, Pixels, RenderImage,
+    Rgba, ScrollHandle, SharedString, SharedUri, Task, Window,
 };
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::menu::DropdownMenu as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use innertube::models::browse::SearchResults;
+use innertube::models::browse::{Mood, MoodSection, SearchResults, SearchSuggestions};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::AppState;
 
 use super::cards::{self, as_song, More};
-use super::nav::{self, fetch};
+use super::hover::{self, Draw, Look};
+use super::nav::{self, fetch, Page};
 use super::tracks::{track_row, From, Hi, RowOpts};
-use super::widgets::{button, cover_src, error_state, ghost, icon, icon_button};
+use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_button, thumb};
 use super::{motion, room, skeleton};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -89,7 +94,82 @@ enum Row {
     Videos,
     Song(usize),
     Grid(usize),
+    /// Under an empty field: the recent searches, then Moods & Genres (a skeleton while they load,
+    /// then each section's tiles a row at a time, its heading on its first row).
+    Recent,
+    MoodsLoading,
+    Moods(usize, usize),
     End,
+}
+
+/// Where a search started from the field is kept, newest first (`personal.searches` in the web
+/// UI, which keeps it in the webview's storage, out of reach here).
+const RECENT_KEY: &str = "native_recent_searches";
+const MAX_RECENT: usize = 10;
+/// Each mood tile's cover and when it was fetched (`limusic:mood-art` in the web UI).
+const ART_KEY: &str = "native_mood_art";
+/// A category's first playlist changes over weeks: a cover is fetched again after a week.
+const ART_TTL: u64 = 7 * 24 * 3600;
+/// The browse id every Moods & Genres tile opens with its own `params`.
+const MOODS_CATEGORY: &str = "FEmusic_moods_and_genres_category";
+
+/// The three Moods & Genres sections, told apart by position: YouTube ends on Moods & moments, then
+/// Genres; anything before is "For you", which only a signed-in account gets.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    ForYou,
+    Moods,
+    Genres,
+}
+
+impl Kind {
+    fn of(i: usize, n: usize) -> Kind {
+        if i + 1 == n {
+            Kind::Genres
+        } else if i + 2 == n {
+            Kind::Moods
+        } else {
+            Kind::ForYou
+        }
+    }
+
+    /// The narrowest a tile gets (`.mood-grid`'s `minmax`) and its height.
+    fn min_w(self) -> f32 {
+        [272., 216., 184.][self as usize]
+    }
+
+    fn height(self) -> f32 {
+        [136., 112., 100.][self as usize]
+    }
+
+    fn mark(self) -> &'static str {
+        ["StarAward02Icon", "SmileIcon", "GuitarIcon"][self as usize]
+    }
+}
+
+/// The gap between mood tiles (`gap-3`).
+const TILE_GAP: f32 = 12.;
+
+/// How many tiles of `kind` go across `width`, as `repeat(auto-fill, minmax(min, 1fr))` fills it,
+/// and how wide each is.
+fn tile_grid(kind: Kind, width: f32) -> (usize, f32) {
+    let cols = (((width + TILE_GAP) / (kind.min_w() + TILE_GAP)).floor() as usize).max(1);
+    (cols, (width - TILE_GAP * (cols - 1) as f32) / cols as f32)
+}
+
+/// The typeahead under the field: what YouTube suggests for `query`, the row the arrow keys are on.
+#[derive(Default)]
+struct Suggest {
+    query: String,
+    loading: bool,
+    found: SearchSuggestions,
+    active: Option<usize>,
+}
+
+impl Suggest {
+    fn len(&self) -> usize {
+        self.found.items.len() + self.found.queries.len()
+    }
 }
 
 /// The wash behind the title (`h-72`).
@@ -132,6 +212,19 @@ pub struct SearchPage {
     field_h: Pixels,
     stuck: bool,
     fill: f32,
+    /// The results' width last laid out, which the mood tiles are cut to.
+    width: f32,
+    recent: Vec<String>,
+    /// Moods & Genres: none until asked for, which waits for the page to show without a search.
+    moods: Option<Vec<MoodSection>>,
+    moods_asked: bool,
+    /// Each tile's cover (by its `params`) and when it was fetched.
+    art: HashMap<String, (String, u64)>,
+    /// The Moods and Genres tiles' baked pictures, by `params`, under the key they were baked from.
+    tiles: HashMap<String, (u64, Arc<RenderImage>)>,
+    /// The typeahead, open while it is `Some`; the wait before it asks.
+    suggest: Option<Suggest>,
+    _debounce: Option<Task<()>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -145,8 +238,20 @@ impl SearchPage {
                 InputEvent::PressEnter { .. } => this.search(cx),
                 // Emptying the field by hand is the X (#647): back to the start, not the old
                 // results under an empty box.
-                InputEvent::Change if input.read(cx).value().is_empty() => this.clear(cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change if input.read(cx).value().is_empty() => {
+                    this.close_suggest();
+                    this.clear(cx)
+                }
+                InputEvent::Change => {
+                    let typed = input.read(cx).value().trim().to_owned();
+                    this.typed(typed, cx);
+                    cx.notify()
+                }
+                // Clicking anywhere else moves the focus away, which is when the panel goes.
+                InputEvent::Blur if this.suggest.is_some() => {
+                    this.close_suggest();
+                    cx.notify()
+                }
                 _ => {}
             }),
             cx.observe(&playback, |this, pb, cx| {
@@ -158,6 +263,8 @@ impl SearchPage {
             }),
         ];
         let now = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let recent = state.db.get_setting(RECENT_KEY).and_then(|v| serde_json::from_str(&v).ok());
+        let art = state.db.get_setting(ART_KEY).and_then(|v| serde_json::from_str(&v).ok());
         let mut me = SearchPage {
             state,
             input,
@@ -186,6 +293,14 @@ impl SearchPage {
             field_h: px(0.),
             stuck: false,
             fill: 0.,
+            width: 0.,
+            recent: recent.unwrap_or_default(),
+            moods: None,
+            moods_asked: false,
+            art: art.unwrap_or_default(),
+            tiles: HashMap::new(),
+            suggest: None,
+            _debounce: None,
             _subs: subs,
         };
         me.layout();
@@ -205,6 +320,8 @@ impl SearchPage {
         if query.is_empty() {
             return;
         }
+        self.close_suggest();
+        self.note_recent(&query);
         self.latest = query.clone();
         self.searching = true;
         self.error = None;
@@ -266,6 +383,180 @@ impl SearchPage {
         self.cards_for = None;
         self.layout();
         cx.notify();
+    }
+
+    /// The field's text changed by hand: the typeahead opens from two characters, and asks once
+    /// typing has paused for 300 ms. Its rows clear as soon as the text moves on, or the old ones
+    /// read as the answer for the whole wait.
+    fn typed(&mut self, query: String, cx: &mut Context<Self>) {
+        if query.chars().count() < 2 {
+            self.close_suggest();
+            return;
+        }
+        let s = self.suggest.get_or_insert_with(Suggest::default);
+        if s.query == query {
+            return;
+        }
+        *s = Suggest { query: query.clone(), loading: true, ..Suggest::default() };
+        let st = self.state.clone();
+        self._debounce = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let want = query.clone();
+            let job = async move {
+                let client = st.clients.get(innertube::METADATA_CLIENT)?;
+                st.it.search_suggestions(client, &query).await.ok()
+            };
+            let _ = this.update(cx, |_, cx| {
+                fetch(cx, job, move |this: &mut Self, got, cx| {
+                    let Some(s) = this.suggest.as_mut().filter(|s| s.query == want) else { return };
+                    s.loading = false;
+                    s.found = got.unwrap_or_default();
+                    cx.notify();
+                })
+            });
+        }));
+    }
+
+    fn close_suggest(&mut self) {
+        self.suggest = None;
+        self._debounce = None;
+    }
+
+    /// The arrow keys walk the panel's rows, items first and then the completions, and wrap.
+    fn step(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.suggest.as_mut().filter(|s| s.len() > 0) else { return false };
+        let n = s.len();
+        s.active = Some(match (s.active, down) {
+            (None, true) => 0,
+            (None, false) => n - 1,
+            (Some(i), true) => (i + 1) % n,
+            (Some(i), false) => (i + n - 1) % n,
+        });
+        cx.notify();
+        true
+    }
+
+    /// A suggested item: a song plays, anything else opens its page; what was typed is a search
+    /// made all the same.
+    fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().trim().to_owned();
+        self.close_suggest();
+        self.note_recent(&typed);
+        cx.notify();
+        cards::open_item(item, cx);
+    }
+
+    /// A completion runs as if it had been typed.
+    fn take_query(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.search(cx);
+    }
+
+    /// The highlighted row, as Enter takes it. False with none, and Enter is the field's search.
+    fn take_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = &self.suggest else { return false };
+        let Some(i) = s.active else { return false };
+        let items = s.found.items.len();
+        if let Some(item) = s.found.items.get(i).cloned() {
+            self.take_item(&item, cx);
+        } else if let Some(q) = s.found.queries.get(i - items) {
+            let text = q.text.clone();
+            self.take_query(text, window, cx);
+        }
+        true
+    }
+
+    fn note_recent(&mut self, query: &str) {
+        if note(&mut self.recent, query) {
+            self.save_recent();
+        }
+    }
+
+    fn save_recent(&self) {
+        let v = serde_json::to_string(&self.recent).unwrap_or_default();
+        self.state.db.set_setting(RECENT_KEY, &v);
+    }
+
+    fn forget(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.recent.retain(|q| q != query);
+        self.save_recent();
+        self.layout();
+        cx.notify();
+    }
+
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        self.recent.clear();
+        self.save_recent();
+        self.layout();
+        cx.notify();
+    }
+
+    /// Moods & Genres, asked for once the page shows with nothing searched. A failure leaves no
+    /// tiles; the recent searches still show.
+    fn load_moods(&mut self, cx: &mut Context<Self>) {
+        self.moods_asked = true;
+        let st = self.state.clone();
+        let job = async move {
+            let client = st.clients.get(innertube::METADATA_CLIENT)?;
+            st.it.moods(client).await.ok()
+        };
+        fetch(cx, job, |this, got, cx| {
+            this.moods = Some(got.unwrap_or_default());
+            this.layout();
+            this.load_art(0, cx);
+            cx.notify();
+        });
+    }
+
+    /// Covers for section `sec`'s tiles that have none or a stale one, then the next section's, so
+    /// the ones on screen land first. YouTube draws the tiles without art: each cover is the first
+    /// playlist in that tile's category, six asked at a time. One that fails keeps its tint.
+    fn load_art(&mut self, sec: usize, cx: &mut Context<Self>) {
+        let Some(section) = self.moods.as_ref().and_then(|m| m.get(sec)) else {
+            // Done: whatever YouTube no longer lists ages out of the store.
+            let now = limusic_core::db::now_secs() as u64;
+            self.art.retain(|_, (_, at)| now.saturating_sub(*at) <= ART_TTL);
+            let v = serde_json::to_string(&self.art).unwrap_or_default();
+            self.state.db.set_setting(ART_KEY, &v);
+            return;
+        };
+        let now = limusic_core::db::now_secs() as u64;
+        let due: Vec<String> = section
+            .items
+            .iter()
+            .map(|m| m.params.clone())
+            .filter(|p| self.art.get(p).is_none_or(|(_, at)| now.saturating_sub(*at) > ART_TTL))
+            .collect();
+        if due.is_empty() {
+            return self.load_art(sec + 1, cx);
+        }
+        let st = self.state.clone();
+        let job = async move {
+            let mut got = Vec::new();
+            for chunk in due.chunks(6) {
+                let mut set = tokio::task::JoinSet::new();
+                for p in chunk.iter().cloned() {
+                    let st = st.clone();
+                    set.spawn(async move {
+                        let client = st.clients.get(innertube::METADATA_CLIENT)?;
+                        let items =
+                            st.it.browse_grid(client, MOODS_CATEGORY, Some(&p)).await.ok()?;
+                        Some((p, items.into_iter().find_map(|i| i.thumbnail)?))
+                    });
+                }
+                while let Some(r) = set.join_next().await {
+                    got.extend(r.ok().flatten());
+                }
+            }
+            got
+        };
+        fetch(cx, job, move |this, got, cx| {
+            for (p, url) in got {
+                this.art.insert(p, (url, now));
+            }
+            cx.notify();
+            this.load_art(sec + 1, cx);
+        });
     }
 
     fn pick(&mut self, cat: Cat, cx: &mut Context<Self>) {
@@ -380,6 +671,25 @@ impl SearchPage {
                 }
                 _ => rows.extend((0..self.cards.len().div_ceil(self.cols)).map(Row::Grid)),
             },
+            None if self.browsing() => {
+                if !self.recent.is_empty() {
+                    rows.push(Row::Recent);
+                }
+                match &self.moods {
+                    None => rows.push(Row::MoodsLoading),
+                    Some(m) => {
+                        for (s, sec) in m.iter().enumerate() {
+                            let (cols, _) = tile_grid(Kind::of(s, m.len()), self.width);
+                            rows.extend(
+                                (0..sec.items.len().div_ceil(cols)).map(|r| Row::Moods(s, r)),
+                            );
+                        }
+                        if m.is_empty() && self.recent.is_empty() {
+                            rows.push(Row::Body);
+                        }
+                    }
+                }
+            }
             _ => rows.push(Row::Body),
         }
         rows.push(Row::End);
@@ -387,6 +697,11 @@ impl SearchPage {
             self.rows = rows;
             self.list.reset(self.rows.len());
         }
+    }
+
+    /// Nothing searched: the page under an empty field.
+    fn browsing(&self) -> bool {
+        self.found.is_none() && !self.searching && self.error.is_none()
     }
 
     fn title(&self) -> Div {
@@ -403,7 +718,7 @@ impl SearchPage {
 
     /// The field and, once there is a search, the chips; `fill` of the page's background under
     /// them (opaque once pinned, over the wash at rest).
-    fn field(&self, cx: &mut Context<Self>) -> Div {
+    fn field(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (muted, bg) = (theme.muted_foreground, theme.background);
         let card = theme::extra(cx).card;
@@ -448,19 +763,48 @@ impl SearchPage {
             .pb_3()
             .when(self.fill > 0., |d| d.bg(bg.opacity(self.fill)))
             .child(
-                div().max_w(px(672.)).child(
-                    Input::new(&self.input)
-                        .rounded_full()
-                        // Not `h`: the kit's Input takes that as a multi-line box's height.
-                        .min_h(px(48.))
-                        .pl_4()
-                        .pr_2()
-                        .bg(card.opacity(0.8))
-                        .shadow_sm()
-                        .text_base()
-                        .prefix(icon("Search01Icon").size_5().mr_2().text_color(muted))
-                        .when(typed, |i| i.suffix(clear)),
-                ),
+                div()
+                    .id("search-field")
+                    .relative()
+                    .max_w(px(672.))
+                    // Ahead of the field's own bindings, while the panel is open: the arrows walk
+                    // its rows, Enter takes the highlighted one, Escape closes it.
+                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                        if this.step(true, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                        if this.step(false, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                        if this.take_active(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                        if this.suggest.is_some() {
+                            this.close_suggest();
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .children(self.suggest.as_ref().map(|s| self.panel(s, window, cx)))
+                    .child(
+                        Input::new(&self.input)
+                            .rounded_full()
+                            // Not `h`: the kit's Input takes that as a multi-line box's height.
+                            .min_h(px(48.))
+                            .pl_4()
+                            .pr_2()
+                            .bg(card.opacity(0.8))
+                            .shadow_sm()
+                            .text_base()
+                            .prefix(icon("Search01Icon").size_5().mr_2().text_color(muted))
+                            .when(typed, |i| i.suffix(clear)),
+                    ),
             )
             .children(chips)
     }
@@ -468,6 +812,358 @@ impl SearchPage {
     /// The width the results get: the sidebar and the page's padding come off.
     fn content_w(window: &Window) -> f32 {
         f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.
+    }
+
+    /// The typeahead's panel under the field (`SearchSuggest.svelte`): a few matching songs, artists
+    /// and albums, then completions, then "All results". Drawn above the page; rows act on press,
+    /// before the field's blur could close the panel under them.
+    fn panel(&self, s: &Suggest, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border, pop, fg) =
+            (theme.muted_foreground, theme.border, theme.popover, theme.foreground);
+        let (accent, muted_bg) = (theme.accent, theme.muted);
+        let width = Self::content_w(window).min(672.);
+        // `accent` is the accent at a tenth: the web's `bg-accent/60` for the arrow keys' row and
+        // `bg-accent/40` under the pointer.
+        let active = s.active;
+        let lit =
+            move |i: usize, t: f32| accent.opacity(if active == Some(i) { 6. } else { 4. * t });
+        let this = cx.entity().downgrade();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let items = &s.found.items;
+        if s.loading && s.len() == 0 {
+            let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(4.));
+            rows.extend((0..4).map(|_| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .child(Skeleton::new().size_10().rounded(theme::radius_md()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(line(160., 12.))
+                            .child(line(96., 10.)),
+                    )
+                    .into_any_element()
+            }));
+        } else if s.len() == 0 {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_3()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(t("common.nothing_quick"))
+                    .into_any_element(),
+            );
+        }
+        for (i, item) in items.iter().enumerate() {
+            let (take, this) = (item.clone(), this.clone());
+            let round = item.kind == "artist";
+            let r = if round { px(20.) } else { theme::radius_md() };
+            let meta = row_meta(item);
+            let title = item.title.clone();
+            let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+            let pic = cover(&song, 40., r, 400, cx);
+            rows.push(
+                motion::hovered(("suggest-item", i), move |h, _, cx| {
+                    let row = div()
+                        .id(("suggest-item", i))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_1p5()
+                        .cursor_pointer()
+                        .bg(lit(i, h.t))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = this.update(cx, |this, cx| this.take_item(&take, cx));
+                        })
+                        .child(pic)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(div().truncate().text_sm().child(title))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(meta),
+                                ),
+                        );
+                    h.track(row).into_any_element()
+                })
+                .into_any_element(),
+            );
+        }
+        for (j, q) in s.found.queries.iter().enumerate() {
+            let i = items.len() + j;
+            let (text, this) = (q.text.clone(), this.clone());
+            let mark = if q.history { "HistoryIcon" } else { "Search01Icon" };
+            let first = j == 0 && !items.is_empty();
+            rows.push(
+                motion::hovered(("suggest-query", j), move |h, _, _| {
+                    let label = text.clone();
+                    let row = div()
+                        .id(("suggest-query", j))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .text_sm()
+                        .cursor_pointer()
+                        .bg(lit(i, h.t))
+                        .when(first, |d| d.border_t_1().border_color(border))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cx.stop_propagation();
+                            let text = text.clone();
+                            let _ = this.update(cx, |this, cx| this.take_query(text, window, cx));
+                        })
+                        .child(icon(mark).size_4().text_color(muted))
+                        .child(div().min_w_0().truncate().child(label));
+                    h.track(row).into_any_element()
+                })
+                .into_any_element(),
+            );
+        }
+        let all = tf("common.all_results_for", &[("query", &s.query)]);
+        let footer = motion::hovered("suggest-all", move |h, _, _| {
+            let colour = motion::mix(muted, fg, h.t);
+            let row = div()
+                .id("suggest-all")
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_t_1()
+                .border_color(border)
+                .bg(muted_bg.opacity(0.3))
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colour)
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = this.update(cx, |this, cx| this.search(cx));
+                })
+                .child(icon("Search01Icon").size_3p5().text_color(colour))
+                .child(all.clone());
+            h.track(row).into_any_element()
+        });
+        div()
+            .absolute()
+            .top_full()
+            .left_0()
+            .child(deferred(
+                anchored().child(
+                    div()
+                        .id("search-suggest")
+                        .occlude()
+                        .mt_2()
+                        .w(px(width))
+                        .overflow_hidden()
+                        .rounded(theme::radius_xl())
+                        .border_1()
+                        .border_color(border)
+                        .bg(pop)
+                        .shadow_xl()
+                        // The pointer takes over from the arrow keys, and never arms Enter: a row
+                        // left lit on the way back to the field played instead of searching (#334).
+                        .on_mouse_move(cx.listener(|this, _, _, cx| {
+                            if let Some(s) = this.suggest.as_mut().filter(|s| s.active.is_some()) {
+                                s.active = None;
+                                cx.notify();
+                            }
+                        }))
+                        .children(rows)
+                        .child(footer),
+                ),
+            ))
+            .into_any_element()
+    }
+
+    /// The recent searches (`RECENT_KEY`): each a chip that searches it again, with an X that
+    /// forgets it, under a heading that clears them all.
+    fn recent_row(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let clear = div()
+            .id("recent-clear")
+            .flex_none()
+            .cursor_pointer()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .hover(move |s| s.text_color(fg))
+            .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx)))
+            .child(t("search.clear_recent"));
+        let head = cards::heading(t("search.recent"), Some("Clock01Icon"), None, cx)
+            .child(div().flex_1().min_w_6())
+            .child(clear);
+        let chips = self.recent.iter().enumerate().map(|(i, q)| {
+            let (again, gone) = (q.clone(), q.clone());
+            let forget = tf("search.forget", &[("query", q)]);
+            div()
+                .id(("recent", i))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(fg.opacity(0.05))
+                .hover(move |s| s.bg(fg.opacity(0.1)))
+                .text_sm()
+                .child(
+                    div()
+                        .id(("recent-run", i))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .py_1p5()
+                        .pl(px(14.))
+                        .pr_1p5()
+                        .cursor_pointer()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(fg.opacity(0.8))
+                        .hover(move |s| s.text_color(fg))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.take_query(again.clone(), window, cx)
+                        }))
+                        .child(icon("Search01Icon").size_3p5().text_color(muted))
+                        .child(q.clone()),
+                )
+                .child(
+                    div()
+                        .id(("recent-forget", i))
+                        .mr_1()
+                        .size_6()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(fg.opacity(0.1)))
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(forget.clone()).build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.forget(&gone, cx)))
+                        .child(icon("Cancel01Icon").size_3().text_color(muted)),
+                )
+        });
+        div().child(head).child(div().flex().flex_wrap().gap_2().children(chips))
+    }
+
+    /// Row `r` of section `s`'s mood tiles; its first row carries the section's heading.
+    fn mood_row(&mut self, s: usize, r: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(moods) = &self.moods else { return div() };
+        let kind = Kind::of(s, moods.len());
+        let sec = &moods[s];
+        let (cols, w) = tile_grid(kind, self.width);
+        let start = (r * cols).min(sec.items.len());
+        let items: Vec<Mood> = sec.items[start..(start + cols).min(sec.items.len())].to_vec();
+        let head = (r == 0).then(|| cards::heading(sec.title.clone(), Some(kind.mark()), None, cx));
+        let tiles: Vec<AnyElement> = items
+            .iter()
+            .zip(start..)
+            .map(|(m, i)| {
+                let art = self.tile_art(m, kind, window, cx);
+                let uri = (kind == Kind::ForYou)
+                    .then(|| self.art.get(&m.params).map(|(u, _)| SharedUri::from(thumb(u, 400))))
+                    .flatten();
+                let key: gpui::ElementId = SharedString::from(format!("mood-{s}-{i}")).into();
+                let (copy, a, u) = (m.clone(), art.clone(), uri.clone());
+                let draw: Draw = Rc::new(move |look, _, cx| {
+                    tile(&copy, kind, w, look.t, a.clone(), u.clone(), cx).into_any_element()
+                });
+                let open = m.clone();
+                hover::report(
+                    tile(m, kind, w, Look::REST.t, art, uri, cx).id(key.clone()).cursor_pointer(),
+                    key,
+                    draw,
+                )
+                .on_click(move |_, _, cx| {
+                    let page = Page::Grid {
+                        id: MOODS_CATEGORY.into(),
+                        params: Some(open.params.clone()),
+                        title: open.title.clone(),
+                    };
+                    nav::go(page, cx)
+                })
+                .into_any_element()
+            })
+            .collect();
+        // Sections stand 40px apart (`gap-10`), rows of tiles 12px.
+        let top = if r > 0 {
+            TILE_GAP
+        } else if s > 0 || !self.recent.is_empty() {
+            40.
+        } else {
+            16.
+        };
+        div()
+            .w_full()
+            .px_6()
+            .pt(px(top))
+            .children(head)
+            .child(div().flex().gap(px(TILE_GAP)).children(tiles))
+    }
+
+    /// A Moods or Genres tile's picture, baked once its cover has loaded (or without one), again
+    /// when the theme's colours change. For you draws its cover as an image and needs none.
+    fn tile_art(
+        &mut self,
+        m: &Mood,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        if kind == Kind::ForYou {
+            return None;
+        }
+        let src =
+            self.art.get(&m.params).map(|(u, _)| ImageSource::from(SharedUri::from(thumb(u, 200))));
+        // Still loading: whatever was baked before stands in.
+        let cover = motion::resolve(&src, window, cx);
+        let card = theme::extra(cx).card;
+        let theme = cx.theme();
+        let mood = hex(&m.color).unwrap_or(theme.primary.to_rgb());
+        let bg = card.blend(gpui::Hsla::from(mood).opacity(0.14)).to_rgb();
+        let ring = theme.foreground.to_rgb();
+        let scale = window.scale_factor();
+        let radius = f32::from(theme::radius_lg());
+        let loaded = matches!(cover, Some(Some(_)));
+        let key = motion::hash((
+            &m.params,
+            loaded,
+            [bg, ring, mood].map(|c| [c.r, c.g, c.b].map(f32::to_bits)),
+            scale.to_bits(),
+            radius.to_bits(),
+        ));
+        if let Some((k, art)) = self.tiles.get(&m.params) {
+            if *k == key || cover.is_none() {
+                return Some(art.clone());
+            }
+        }
+        let rgba = cover.flatten().and_then(|c| room::rgba(&c));
+        // Inside the tile's border.
+        let h = kind.height() - 2.;
+        let art = if kind == Kind::Moods {
+            disc(rgba.as_ref(), mood, bg, ring, h, radius, scale)
+        } else {
+            sleeve(rgba.as_ref(), mood, h, radius, scale)
+        };
+        if let Some((_, old)) = self.tiles.insert(m.params.clone(), (key, art.clone())) {
+            self.retire(old, window);
+        }
+        Some(art)
     }
 
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -760,7 +1456,7 @@ impl SearchPage {
             Row::Title => self.title().into_any_element(),
             // Pinned: the overlay draws it, and this keeps its room.
             Row::Field if self.stuck => div().h(self.field_h).into_any_element(),
-            Row::Field => self.field(cx).into_any_element(),
+            Row::Field => self.field(window, cx).into_any_element(),
             Row::Body => pad(div().pt_4().child(self.body(cx))),
             Row::TopSongs => {
                 let width = Self::content_w(window);
@@ -833,19 +1529,332 @@ impl SearchPage {
                 self.cols,
                 cx,
             ))),
+            Row::Recent => pad(div().pt_4().child(self.recent_row(cx))),
+            Row::MoodsLoading => {
+                let (cols, w) = tile_grid(Kind::Moods, self.width);
+                let top = if self.recent.is_empty() { 16. } else { 40. };
+                pad(div()
+                    .pt(px(top))
+                    .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(px(4.)))
+                    .children((0..2).map(|r| {
+                        div().flex().gap(px(TILE_GAP)).when(r > 0, |d| d.pt(px(TILE_GAP))).children(
+                            (0..cols).map(|_| {
+                                Skeleton::new().w(px(w)).h(px(112.)).rounded(theme::radius_2xl())
+                            }),
+                        )
+                    })))
+            }
+            Row::Moods(s, r) => self.mood_row(s, r, window, cx).into_any_element(),
             Row::End => div().h_10().into_any_element(),
         }
     }
 }
 
+/// A mood tile (`.mood` in layout.css) `w` wide: YouTube's colour for it mixed into the card so the
+/// name stays legible on every theme, the name top left, and its cover fading into the card on the
+/// right: a panel and the app's mark for For you, a record half off the edge for Moods & moments, a
+/// tilted sleeve lit from behind for Genres (`art`, baked). `t` lights its border in the tile's
+/// colour. The web spins the record and straightens the sleeve under the pointer; here nothing in a
+/// page moves on hover (D25), the border carries it.
+fn tile(
+    m: &Mood,
+    kind: Kind,
+    w: f32,
+    t: f32,
+    art: Option<Arc<RenderImage>>,
+    uri: Option<SharedUri>,
+    cx: &App,
+) -> Div {
+    static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
+        ))
+    });
+    let theme = cx.theme();
+    let (fg, back) = (theme.foreground, theme.background);
+    let mood: gpui::Hsla = hex(&m.color).map(Into::into).unwrap_or(theme.primary);
+    let bg = theme::extra(cx).card.blend(mood.opacity(0.14));
+    let h = kind.height();
+    // `calc(var(--radius) * 2 + 0.375rem)`, and the same less the border inside it.
+    let r = theme::radius_lg() * 2. + px(6.);
+    let (size, share) = match kind {
+        Kind::ForYou => (20., 0.58),
+        Kind::Moods => (17., 0.58),
+        Kind::Genres => (15.6, 0.62),
+    };
+    let name = div()
+        .max_w(relative(share))
+        .font_family(theme::heading())
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(size))
+        .line_height(px(size * 1.15))
+        .text_color(fg)
+        .when(kind == Kind::Genres, |d| {
+            d.flex()
+                .items_start()
+                .gap_2()
+                .child(div().mt(px(size * 0.32)).size_2().flex_none().rounded_full().bg(mood))
+        })
+        .child(div().min_w_0().child(m.title.clone()));
+    let foot = match kind {
+        Kind::ForYou => Some(
+            div()
+                .size(px(30.))
+                .rounded_full()
+                .bg(back.opacity(0.7))
+                .border_1()
+                .border_color(mood.opacity(0.5))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(ImageSource::Image(ICON.clone())).size(px(18.))),
+        ),
+        Kind::Moods => Some(div().w(px(28.)).h(px(5.)).rounded_full().bg(mood)),
+        Kind::Genres => None,
+    };
+    let panel = uri.map(|uri| {
+        let pw = (w - 2.) * 0.58;
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(pw))
+            .h(px(h - 2.))
+            .child(
+                img(uri)
+                    .w(px(pw))
+                    .h(px(h - 2.))
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_tr(r - px(1.))
+                    .rounded_br(r - px(1.)),
+            )
+            // `mask-image: linear-gradient(to right, transparent, #000 70%)`, over a flat card.
+            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(
+                90.,
+                linear_color_stop(bg, 0.),
+                linear_color_stop(bg.opacity(0.), 0.7),
+            )))
+    });
+    let baked = art.map(|art| {
+        let aw = if kind == Kind::Moods { DISC_W } else { SLEEVE_W };
+        canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(aw))
+            .h(px(h - 2.))
+    });
+    div()
+        .relative()
+        .flex_none()
+        .w(px(w))
+        .h(px(h))
+        .overflow_hidden()
+        .rounded(r)
+        .border_1()
+        .border_color(motion::mix(fg.opacity(0.07), mood.opacity(0.5), t))
+        .bg(bg)
+        .children(panel)
+        .children(baked)
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .px(px(18.))
+                .py_4()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .items_start()
+                .child(name)
+                .children(foot),
+        )
+}
+
+/// The width of the picture a Moods tile's record is baked into, and a Genres tile's sleeve and
+/// glow: both sit at the tile's right edge, so neither depends on the tile's width.
+const DISC_W: f32 = 96.;
+const SLEEVE_W: f32 = 120.;
+
+/// A picture `w` by `h` (inside the tile's border) at `scale`, from straight RGBA at each point's
+/// distance from the right edge (`x`) and from the top (`y`).
+fn bake(w: f32, h: f32, scale: f32, pixel: impl Fn(f32, f32) -> [f32; 4]) -> Arc<RenderImage> {
+    let (pw, ph) = ((w * scale).round() as u32, (h * scale).round() as u32);
+    room::render(pw, ph, |i| {
+        let x = w - ((i as u32 % pw) as f32 + 0.5) / scale;
+        let y = ((i as u32 / pw) as f32 + 0.5) / scale;
+        let [r, g, b, a] = pixel(x, y);
+        [r * 255., g * 255., b * 255., a * 255.]
+    })
+}
+
+/// How much of a pixel `d` px inside a shape's edge (negative: outside) the shape covers.
+fn cover_of(d: f32, scale: f32) -> f32 {
+    (d * scale + 0.5).clamp(0., 1.)
+}
+
+/// A cover resampled to an `n` px square for `room::sample`.
+fn square(cover: &image::RgbaImage, n: u32) -> Vec<f32> {
+    room::floats(&image::imageops::resize(cover, n, n, image::imageops::FilterType::Triangle))
+}
+
+/// Moods & moments: the cover as a record 120 px across, its centre 32 px in from the tile's right
+/// edge, fading in from the left (`linear-gradient(to right, transparent, #000 60%)`), with a
+/// spindle hole in the tile's colour ringed in the foreground at 12%. No cover: the tile's colour
+/// at 45%.
+fn disc(
+    cover: Option<&image::RgbaImage>,
+    mood: Rgba,
+    bg: Rgba,
+    ring: Rgba,
+    h: f32,
+    radius: f32,
+    scale: f32,
+) -> Arc<RenderImage> {
+    const R: f32 = 60.;
+    let n = (2. * R * scale).round() as u32;
+    let px = cover.map(|c| square(c, n));
+    bake(DISC_W, h, scale, |x, y| {
+        // From the disc's centre, x growing leftwards.
+        let (dx, dy) = (x - 32., y - h / 2.);
+        let d = dx.hypot(dy);
+        let shown = cover_of(R - d, scale);
+        if shown <= 0. {
+            return [0.; 4];
+        }
+        let fade = (((R - dx) / (2. * R)) / 0.6).clamp(0., 1.);
+        let mut c = [mood.r, mood.g, mood.b];
+        let mut a = 0.45;
+        if let Some(px) = &px {
+            let at = |v: f32| (v + R) * scale - 0.5;
+            c = room::sample(px, n as usize, at(-dx), at(dy)).map(|v| v / 255.);
+            a = 1.;
+        }
+        // The ring (3 px around the 16 px hole), then the hole.
+        let ring_a = 0.12 * cover_of(11. - d, scale);
+        c = mix3(c, [ring.r, ring.g, ring.b], ring_a);
+        let hole = cover_of(8. - d, scale);
+        c = mix3(c, [bg.r, bg.g, bg.b], hole);
+        a += (1. - a) * hole.max(ring_a);
+        let a = a * fade * shown * corners(x, y, h, radius, scale);
+        [c[0], c[1], c[2], a]
+    })
+}
+
+/// Genres: the cover as an 84 px sleeve in the corner, 8 px past the right edge and 20 px past the
+/// bottom, turned 16 degrees and fading out to its left (`linear-gradient(to left, #000 45%,
+/// transparent)`), over the tile's colour glowing up from the corner behind it
+/// (`radial-gradient(55% 95% at 100% 100%, mood 50%, transparent 75%)`, its width taken at a
+/// 200 px tile). The tile's rounded bottom right corner is cut out of it. No cover: the tile's
+/// colour at 45%.
+fn sleeve(
+    cover: Option<&image::RgbaImage>,
+    mood: Rgba,
+    h: f32,
+    radius: f32,
+    scale: f32,
+) -> Arc<RenderImage> {
+    const HALF: f32 = 42.;
+    let n = (2. * HALF * scale).round() as u32;
+    let px = cover.map(|c| square(c, n));
+    let rs = radius + 2.;
+    let (sin, cos) = 16f32.to_radians().sin_cos();
+    bake(SLEEVE_W, h, scale, |x, y| {
+        let clip = corners(x, y, h, radius, scale);
+        let e = (x / 110.).hypot((h - y) / (0.95 * h));
+        let glow = 0.5 * (1. - e / 0.75).max(0.);
+        // Into the sleeve's own frame: its centre is 34 px in and 22 px up; screen x runs left
+        // here, so undo the turn with x flipped back.
+        let (dx, dy) = (34. - x, y - (h - 22.));
+        let (u, v) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        let (ux, uy) = ((u.abs() - (HALF - rs)).max(0.), (v.abs() - (HALF - rs)).max(0.));
+        let inside = (u.abs() - (HALF - rs)).max(v.abs() - (HALF - rs)).min(0.);
+        let sdf = ux.hypot(uy) + inside - rs;
+        let shown = cover_of(-sdf, scale);
+        let from_right = (HALF - u) / (2. * HALF);
+        let fade = if from_right <= 0.45 { 1. } else { (1. - (from_right - 0.45) / 0.55).max(0.) };
+        let (mut c, mut a) = ([mood.r, mood.g, mood.b], 0.45);
+        if let Some(px) = &px {
+            let at = |v: f32| (v + HALF) * scale - 0.5;
+            c = room::sample(px, n as usize, at(u), at(v)).map(|v| v / 255.);
+            a = 1.;
+        }
+        let sa = a * shown * fade;
+        let out = sa + glow * (1. - sa);
+        if out <= 0. {
+            return [0.; 4];
+        }
+        let m = [mood.r, mood.g, mood.b];
+        let rgb = [0, 1, 2].map(|i| (c[i] * sa + m[i] * glow * (1. - sa)) / out);
+        [rgb[0], rgb[1], rgb[2], out * clip]
+    })
+}
+
+/// The tile's rounded right corners, inside its border, cut out of a picture at its right edge:
+/// a tile clips its children to a plain box.
+fn corners(x: f32, y: f32, h: f32, radius: f32, scale: f32) -> f32 {
+    let corner = radius * 2. + 6. - 1.;
+    let (qx, qy) = ((corner - x).max(0.), (corner - y.min(h - y)).max(0.));
+    cover_of(corner - qx.hypot(qy), scale)
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// YouTube's `#rrggbb` for a tile.
+fn hex(s: &str) -> Option<Rgba> {
+    let v = u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)?;
+    Some(gpui::rgb(v))
+}
+
+/// A suggested item's second line (`rowMeta`): a song says so before its artist, anything else
+/// shows its subtitle or what kind it is.
+fn row_meta(i: &BrowseItem) -> String {
+    let sub = i.subtitle.clone().filter(|s| !s.is_empty());
+    match i.kind {
+        "song" => [Some(t("common.song_singular")), sub]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" • "),
+        "album" => sub.unwrap_or_else(|| t("common.album_singular")),
+        "artist" => sub.unwrap_or_else(|| t("common.artist_singular")),
+        "playlist" => sub.unwrap_or_else(|| t("common.playlist_singular")),
+        _ => sub.unwrap_or_default(),
+    }
+}
+
+/// `noteSearch`: `query` to the front of `list`, its runs of spaces collapsed, an earlier copy in
+/// any case dropped, at most [`MAX_RECENT`]. False for a blank one.
+fn note(list: &mut Vec<String>, query: &str) -> bool {
+    let q = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    if q.is_empty() {
+        return false;
+    }
+    let key = q.to_lowercase();
+    list.retain(|s| s.to_lowercase() != key);
+    list.insert(0, q);
+    list.truncate(MAX_RECENT);
+    true
+}
+
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
-        let cols = cards::columns(Self::content_w(window));
+        let width = Self::content_w(window);
+        let cols = cards::columns(width);
         self.wide = window.viewport_size().width >= px(1024.);
-        if cols != self.cols {
+        let tiles = |w: f32| [Kind::ForYou, Kind::Moods, Kind::Genres].map(|k| tile_grid(k, w).0);
+        if cols != self.cols || tiles(width) != tiles(self.width) {
             self.cols = cols;
+            self.width = width;
             self.layout();
+        }
+        self.width = width;
+        if self.browsing() && !self.moods_asked {
+            self.load_moods(cx);
         }
         if let Some(b) = self.list.bounds_for_item(0) {
             self.head_h = b.size.height;
@@ -897,7 +1906,7 @@ impl Render for SearchPage {
                 .top_0()
                 .left_0()
                 .right_0()
-                .child(self.field(cx))
+                .child(self.field(window, cx))
                 .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
         });
         div()
@@ -950,5 +1959,58 @@ mod tests {
         assert!(at(9, 0)[2] > 30, "{:?}", at(9, 0));
         assert!(at(9, s.height.0 as u32 - 1)[2] < 4);
         assert!(at(95, 0)[2] < at(9, 0)[2]);
+    }
+
+    #[test]
+    fn a_recent_search_moves_to_the_front_once_and_the_list_stays_short() {
+        let mut list = Vec::new();
+        assert!(!note(&mut list, "   "), "a blank query is not a search");
+        note(&mut list, "radiohead");
+        note(&mut list, "daft punk");
+        note(&mut list, "  RadioHead ");
+        assert_eq!(list, ["RadioHead", "daft punk"]);
+        note(&mut list, "lo   fi  beats");
+        assert_eq!(list[0], "lo fi beats");
+        for i in 0..30 {
+            note(&mut list, &format!("q{i}"));
+        }
+        assert_eq!((list.len(), list[0].as_str()), (MAX_RECENT, "q29"));
+    }
+
+    #[test]
+    fn mood_sections_are_told_apart_from_the_end_and_fill_the_width() {
+        assert!(Kind::of(0, 3) == Kind::ForYou && Kind::of(1, 3) == Kind::Moods);
+        assert!(Kind::of(0, 2) == Kind::Moods && Kind::of(1, 2) == Kind::Genres);
+        // minmax(13.5rem, 1fr) with a 12px gap.
+        assert_eq!(tile_grid(Kind::Moods, 215.).0, 1);
+        let (cols, w) = tile_grid(Kind::Moods, 900.);
+        assert_eq!(cols, 4);
+        assert!((w * 4. + 36. - 900.).abs() < 0.01);
+        assert_eq!(hex("#ff8000").map(|c| (c.r, c.b)), Some((1., 0.)));
+        assert!(hex("ff8000").is_none() && hex("#ff80").is_none());
+    }
+
+    #[test]
+    fn a_record_and_a_sleeve_sit_at_the_right_edge_and_fade_out_to_the_left() {
+        let red = Rgba { r: 1., g: 0., b: 0., a: 1. };
+        let grey = Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1. };
+        let alpha = |art: &RenderImage, x: u32, y: u32| {
+            let s = art.size(0);
+            art.as_bytes(0).unwrap()[((y * s.width.0 as u32 + x) * 4 + 3) as usize]
+        };
+        let rec = disc(None, red, grey, grey, 110., 7.2, 1.);
+        // Its right side is the tint at 45%, the spindle hole is filled in (under the fade, as
+        // the web's mask covers it too), and both its far left and the top right corner are clear.
+        assert!((110..120).contains(&alpha(&rec, 90, 55)));
+        assert!(alpha(&rec, 96 - 32, 55) > 200);
+        assert_eq!(alpha(&rec, 0, 55), 0);
+        assert_eq!(alpha(&rec, 95, 0), 0);
+        let sl = sleeve(None, red, 98., 7.2, 1.);
+        // The tint over the glow near the corner, nothing at the top left.
+        assert!(alpha(&sl, 100, 90) > 140);
+        assert!(alpha(&sl, 119, 50) > 0);
+        assert_eq!(alpha(&sl, 0, 0), 0);
+        // The tile's rounded corner is cut out.
+        assert_eq!(alpha(&sl, 119, 97), 0);
     }
 }
