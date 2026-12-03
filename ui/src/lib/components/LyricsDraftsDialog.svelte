@@ -189,21 +189,21 @@
 >
 	<Dialog.Content class="sm:max-w-lg">
 		<Dialog.Header>
-			<Dialog.Title>{t('settings.data.drafts')}</Dialog.Title>
-			<Dialog.Description>{t('settings.data.drafts_hint')}</Dialog.Description>
+			<Dialog.Title>{t('limusic.drafts.title')}</Dialog.Title>
+			<Dialog.Description>{t('limusic.drafts.hint')}</Dialog.Description>
 		</Dialog.Header>
 
 		{#if drafts.length === 0}
 			<div class="rounded-xl border border-border/60 bg-muted/40 px-4 py-6 text-center">
-				<p class="text-sm font-medium">{t('settings.data.drafts_empty')}</p>
-				<p class="mt-1 text-xs text-muted-foreground">{t('settings.data.drafts_empty_hint')}</p>
+				<p class="text-sm font-medium">{t('limusic.drafts.empty')}</p>
+				<p class="mt-1 text-xs text-muted-foreground">{t('limusic.drafts.empty_hint')}</p>
 			</div>
 		{:else}
 			<div class="max-h-[60vh] divide-y divide-border/60 overflow-y-auto rounded-xl border">
 				{#each pageDrafts as d (d.videoId)}
 					{@const art = displayThumb(d)}
 					{@const artistText = displayArtists(d)}
-					{@const progress = t('settings.data.draft_progress', {
+					{@const progress = t('limusic.drafts.progress', {
 						timed: String(d.timedLines),
 						total: String(d.totalLines)
 					})}
@@ -217,20 +217,21 @@
 								{/if}
 							</div>
 							<div class="min-w-0 flex-1">
-								<div class="flex items-center gap-2">
-									<p class="truncate text-sm font-medium">{displayTitle(d)}</p>
-									<span
-										class="shrink-0 rounded-full bg-primary/12 px-2 py-0.5 text-[10px] font-medium text-primary"
-									>
-										{d.improving ? t('settings.data.draft_improving') : t('settings.data.draft_syncing')}
-									</span>
-								</div>
+								<p class="truncate text-sm font-medium">{displayTitle(d)}</p>
 								<p class="truncate text-xs text-muted-foreground">
 									{[artistText, progress].filter(Boolean).join(' • ')}
 								</p>
 							</div>
 						</div>
 						<div class="flex shrink-0 items-center gap-1.5">
+							<!-- Status hues, not theme tokens: green is lyrics already approved, blue is new ones. -->
+							<span
+								class="mr-1.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium {d.improving
+									? 'bg-emerald-500/15 text-emerald-500'
+									: 'bg-sky-500/15 text-sky-500'}"
+							>
+								{d.improving ? t('limusic.drafts.editing_published') : t('limusic.drafts.new')}
+							</span>
 							<Button
 								variant="outline"
 								size="sm"
@@ -238,8 +239,8 @@
 								onclick={() => openDraft(d)}
 							>
 								{openingId === d.videoId
-									? t('settings.data.draft_opening')
-									: t('settings.data.draft_open')}
+									? t('limusic.drafts.opening')
+									: t('limusic.drafts.open')}
 							</Button>
 							<Button
 								variant="ghost"
@@ -261,14 +262,14 @@
 					<Button
 						variant="outline"
 						size="icon-sm"
-						aria-label={t('settings.data.drafts_prev_page')}
+						aria-label={t('limusic.drafts.prev_page')}
 						disabled={pageIndex === 0}
 						onclick={() => (pageIndex = Math.max(0, pageIndex - 1))}
 					>
 						<HugeiconsIcon icon={ArrowLeft01Icon} class="size-4" />
 					</Button>
 					<span class="text-xs text-muted-foreground tabular-nums">
-						{t('settings.data.drafts_page', {
+						{t('limusic.drafts.page', {
 							page: String(pageIndex + 1),
 							total: String(totalPages)
 						})}
@@ -276,7 +277,7 @@
 					<Button
 						variant="outline"
 						size="icon-sm"
-						aria-label={t('settings.data.drafts_next_page')}
+						aria-label={t('limusic.drafts.next_page')}
 						disabled={pageIndex >= totalPages - 1}
 						onclick={() => (pageIndex = Math.min(totalPages - 1, pageIndex + 1))}
 					>
@@ -299,17 +300,17 @@
 			<AlertDialog.Media class="bg-destructive/10 text-destructive">
 				<HugeiconsIcon icon={Delete02Icon} />
 			</AlertDialog.Media>
-			<AlertDialog.Title>{t('settings.data.draft_delete_title')}</AlertDialog.Title>
+			<AlertDialog.Title>{t('limusic.drafts.delete_title')}</AlertDialog.Title>
 			<AlertDialog.Description>
 				{confirmDelete
-					? t('settings.data.draft_delete_desc', { title: displayTitle(confirmDelete) })
+					? t('limusic.drafts.delete_desc', { title: displayTitle(confirmDelete) })
 					: ''}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>{t('common.cancel')}</AlertDialog.Cancel>
 			<AlertDialog.Action variant="destructive" onclick={deleteConfirmed}>
-				{t('settings.data.draft_delete_confirm')}
+				{t('limusic.drafts.delete_confirm')}
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

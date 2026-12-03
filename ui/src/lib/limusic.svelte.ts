@@ -37,7 +37,7 @@ export const limusic = $state({
 	reviewAt: null as number | null,
 	/** Reviewers' notes on my lyrics not read yet: a dot on the Contributing tab. */
 	unreadNotes: 0,
-	/** Handed from Settings (Data & storage -> Lyrics drafts) to the lyric editor so opening a
+	/** Handed from Settings (Contributing -> Lyric drafts) to the lyric editor so opening a
 	 *  draft works immediately before playback finishes switching tracks. Cleared on editor mount. */
 	openingDraft: null as {
 		videoId: string;

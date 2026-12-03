@@ -1250,14 +1250,14 @@
 						</section>
 						<LimusicNotes group={GROUP} label={LABEL} />
 						<section class={GROUP}>
-							<h3 class={LABEL}>{t('settings.data.drafts')}</h3>
+							<h3 class={LABEL}>{t('limusic.drafts.title')}</h3>
 							<div data-settings-card class={CARD}>
 								{@render row({
-									title: t('settings.data.drafts'),
+									title: t('limusic.drafts.title'),
 									desc:
 										draftCount > 0
-											? t('settings.data.drafts_count', { count: String(draftCount) })
-											: t('settings.data.drafts_hint'),
+											? t('limusic.drafts.count', { count: String(draftCount) })
+											: t('limusic.drafts.hint'),
 									control: draftsManageButton
 								})}
 							</div>

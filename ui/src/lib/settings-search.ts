@@ -177,7 +177,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	],
 	['playback', 'settings.sections.advanced', [['settings.general.stream_clients']]],
 
-	['contributing', 'settings.data.drafts', [['settings.data.drafts', 'settings.data.drafts_hint']]],
+	['contributing', 'limusic.drafts.title', [['limusic.drafts.title', 'limusic.drafts.hint']]],
 
 	['hotkeys', null, [['settings.hotkeys.enable', 'settings.hotkeys.description']]],
 
