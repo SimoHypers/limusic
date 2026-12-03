@@ -480,8 +480,9 @@ impl Render for QueueList {
         };
         let pill = away.map(|above| {
             let face = ButtonCustomVariant::new(cx).color(popover).foreground(fg).hover(wash).active(wash);
+            // `occlude`: a click on the pill stays with it, and never also plays the row under it.
             div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(
-                super::widgets::button("queue-pill")
+                div().occlude().child(super::widgets::button("queue-pill")
                     .custom(face)
                     // The kit draws a custom colour at a fifth (D32): the fill goes on itself.
                     .bg(popover)
@@ -497,26 +498,32 @@ impl Render for QueueList {
                         this.scroll.scroll_to_item(playing, ScrollStrategy::Top);
                         cx.notify();
                     })),
-            )
+            ))
         });
         if !cx.has_active_drag() && self.drag_from.is_some() {
             // A drag that ended anywhere this list did not hear about.
             self.drag_from = None;
             self.drop_at = None;
         }
+        // One empty row after the last, so at the end of the list the pill covers no row. Not
+        // bottom padding: a uniform_list draws rows only down to its padding, which left an empty
+        // band under the pill while scrolling.
         let list = uniform_list(
             "queue",
-            count,
+            count + 1,
             cx.processor(move |this, range: Range<usize>, _, cx| {
-                range.map(|ix| this.row(row_at(ix), cx)).collect::<Vec<_>>()
+                range
+                    .map(|ix| match ix < count {
+                        true => this.row(row_at(ix), cx),
+                        false => div().w_full().h(px(ROW)).into_any_element(),
+                    })
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.scroll)
         .flex_1()
         .px_2()
-        .pt_1()
-        // The pill's height and offset, so at the end of the list it covers no row.
-        .pb_12();
+        .pt_1();
         div()
             .size_full()
             .flex()
