@@ -123,6 +123,8 @@ pub struct Queue {
     pub items: Vec<SongItem>,
     pub current: usize,
     pub shuffle: bool,
+    /// Shuffle is dynamic: it keeps adding songs like the playing ones.
+    pub dynamic: bool,
     /// "off" | "all" | "one"
     pub repeat: String,
     /// The playlist, album or radio the queue was started from ("Playing from").
@@ -161,6 +163,7 @@ impl Queue {
     fn header(&mut self, v: &Value) {
         self.current = v["currentIndex"].as_u64().map_or(self.current, |i| i as usize);
         self.shuffle = v["shuffle"].as_bool().unwrap_or(self.shuffle);
+        self.dynamic = v["dynamic"].as_bool().unwrap_or(self.dynamic);
         if let Some(r) = v["repeat"].as_str() {
             self.repeat = r.to_owned();
         }

@@ -242,6 +242,7 @@ impl Render for PlayerBar {
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
+        let dynamic = shuffle && q.dynamic;
         // The ∞ by the title: autoplay added this track. Matched on the id, so a moment where the
         // queue and now-playing disagree (mid gapless advance) cannot mark the wrong song.
         let autoplayed = q
@@ -415,9 +416,9 @@ impl Render for PlayerBar {
             .gap_1()
             .child(icon_button(
                 "shuffle",
-                "ShuffleIcon",
+                if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
                 16.,
-                t("player.shuffle"),
+                t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
                 if shuffle { primary } else { muted },
                 cx,
                 call(|st| Box::pin(async move { st.toggle_shuffle().await })),

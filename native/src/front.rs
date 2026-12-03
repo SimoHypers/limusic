@@ -103,6 +103,7 @@ icons!(
     CopyIconFlip,
     Delete02Icon,
     DriveIcon,
+    DynamicShuffleIcon,
     FavouriteIcon,
     FavouriteIconFill,
     FullScreenIcon,
