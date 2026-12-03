@@ -334,7 +334,7 @@ async fn toggle_current_in_playlist(app: &AppHandle, state: &Arc<AppState>) {
         return;
     }
 
-    let Some(song) = state.current_item().await else {
+    let Some(song) = state.shown_item().await else {
         notify_if("Nothing is playing", "Start a song to add it to a playlist.");
         return;
     };
@@ -467,13 +467,17 @@ async fn remove_youtube_track(
     video_id: &str,
     cached_handle: Option<String>,
 ) -> Result<Option<String>, String> {
+    let mut cached_err = None;
     if let Some(svi) = cached_handle {
-        if state.it.playlist_remove(client, playlist_id, video_id, &svi).await.is_ok() {
-            return Ok(Some(svi));
+        match state.it.playlist_remove(client, playlist_id, video_id, &svi).await {
+            Ok(_) => return Ok(Some(svi)),
+            Err(e) => cached_err = Some(e.to_string()),
         }
     }
     let Some(svi) = find_set_video_id(state, client, playlist_id, video_id).await? else {
-        return Ok(None);
+        // Gone after a removal that errored may mean the removal landed: report the error rather
+        // than let the caller read "not there" as a stale index and add the track back.
+        return cached_err.map_or(Ok(None), Err);
     };
     state
         .it
