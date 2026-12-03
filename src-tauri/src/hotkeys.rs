@@ -196,6 +196,14 @@ impl HotkeysManager {
     }
 }
 
+/// The action in `limusic-app --hotkey <action>`, sent to the running instance. Wayland compositors
+/// don't pass keys to the X11 grab the shortcuts use unless a Limusic window has focus (Hyprland,
+/// GNOME), so there the desktop binds the key to this command instead.
+pub fn action_from_args(args: &[String]) -> Option<HotkeyAction> {
+    let i = args.iter().position(|a| a == "--hotkey")?;
+    serde_json::from_value(serde_json::Value::String(args.get(i + 1)?.clone())).ok()
+}
+
 /// Execute a hotkey action on `AppState`.
 pub fn execute_action(app: &AppHandle, action: HotkeyAction) {
     let app = app.clone();
@@ -562,6 +570,18 @@ mod tests {
         assert_eq!(back.target_playlist_id.as_deref(), Some("VLPL123"));
         assert_eq!(back.target_playlist_name.as_deref(), Some("Favorites"));
         assert!(!back.notify_playlist_toggle);
+    }
+
+    #[test]
+    fn hotkey_flag_names_an_action() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            action_from_args(&args(&["limusic-app", "--hotkey", "toggle_playlist"])),
+            Some(HotkeyAction::TogglePlaylist)
+        );
+        assert_eq!(action_from_args(&args(&["limusic-app", "--hotkey", "nope"])), None);
+        assert_eq!(action_from_args(&args(&["limusic-app", "--hotkey"])), None);
+        assert_eq!(action_from_args(&args(&["limusic-app", "https://music.youtube.com"])), None);
     }
 
     #[test]

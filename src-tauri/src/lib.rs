@@ -768,8 +768,12 @@ pub fn run() {
     // Not on a restart either: the relaunch replays argv, so the linked song would start over after
     // every update. `args_os`, because `args` panics on an argument that is not UTF-8.
     if std::env::var_os(RESTARTED_ENV).is_none() {
-        *LAUNCH_ARGS.lock().unwrap() =
+        let args: Vec<String> =
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
+        if hotkeys::action_from_args(&args).is_none() {
+            *LAUNCH_ARGS.lock().unwrap() = args;
+        }
     }
     std::env::set_var(RESTARTED_ENV, "1");
 
@@ -920,6 +924,11 @@ pub fn run() {
     //     LIMUSIC_MULTI=1 XDG_DATA_HOME=/tmp/limusic-b ./target/debug/limusic-app
     if std::env::var_os("LIMUSIC_MULTI").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A hotkey bound in the desktop's own settings: run it, leave the window where it is.
+            if let Some(action) = hotkeys::action_from_args(&args) {
+                hotkeys::execute_action(app, action);
+                return;
+            }
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
             if args.len() > 1 {

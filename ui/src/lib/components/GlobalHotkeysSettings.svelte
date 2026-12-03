@@ -255,6 +255,11 @@
 			<div class="min-w-0 flex-1">
 				<div class="text-sm font-medium leading-snug">{t(action.titleKey)}</div>
 				<div class="mt-0.5 text-xs text-muted-foreground leading-relaxed">{t(action.hintKey)}</div>
+				{#if hotkeys.wayland}
+					<code class="mt-1 block select-all font-mono text-xs text-muted-foreground"
+						>limusic-app --hotkey {action.id}</code
+					>
+				{/if}
 			</div>
 
 			<div class="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
