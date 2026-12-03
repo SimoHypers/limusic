@@ -374,10 +374,14 @@ impl Db {
         // syncing added to the song's time and the Recap filled up with the songs being synced.
         // One play can't be heard for longer than the song, so cap the rows already written.
         if version < 5 {
-            if let Err(e) = cap_listen_secs(&conn) {
-                tracing::warn!(error = %e, "capping listen times failed");
+            // Marked done only once it worked: it runs in one transaction, so a failure leaves
+            // nothing half-capped and the next launch tries again.
+            match cap_listen_secs(&conn) {
+                Ok(()) => {
+                    let _ = conn.execute_batch("PRAGMA user_version = 5");
+                }
+                Err(e) => tracing::warn!(error = %e, "capping listen times failed, will retry"),
             }
-            let _ = conn.execute_batch("PRAGMA user_version = 5");
         }
         // One-time migration of the pre-multi-account single session into `accounts`. The legacy
         // settings rows stay in place as projections of the active account (see `StoredAccount`).

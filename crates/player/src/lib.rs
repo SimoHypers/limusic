@@ -1719,8 +1719,6 @@ struct Transition {
     advance: bool,
     /// Linux only: where the incoming track starts, for the switch back from the null output.
     rewind: f64,
-    /// Whether the incoming deck starts playing. False when the user paused while it was opening.
-    play: bool,
 }
 
 /// Called on every position tick of the active deck. Everything has to line up: crossfading is on,
@@ -1738,7 +1736,7 @@ fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
     let Some(fade) = fade_due(decks.crossfade_secs(), pos / speed, duration / speed) else {
         return;
     };
-    start_crossfade(decks, deck, Transition { fade, advance: true, rewind: 0.0, play: true });
+    start_crossfade(decks, deck, Transition { fade, advance: true, rewind: 0.0 });
 }
 
 /// Start the armed overlap, once the deck really holds the file it was armed for. The `path` read
@@ -1766,7 +1764,6 @@ fn start_manual_fade(decks: &Arc<Decks>, deck: usize, armed: u64) {
                 fade: armed as f64 / 1000.0,
                 advance: false,
                 rewind: f64::from_bits(decks.manual_fade_rewind.load(Ordering::Relaxed)),
-                play: !decks.manual_fade_paused.swap(false, Ordering::AcqRel),
             },
         );
     });
@@ -1802,8 +1799,11 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         if let Err(e) = set_deck_loop_file(&incoming, decks.loop_file.load(Ordering::Relaxed)) {
             tracing::warn!(error = %e, "incoming deck refused its loop setting");
         }
-        // A pause can have reached the outgoing deck after `start_manual_fade` built `t`.
-        let play = t.play && !out.get_property::<bool>("pause").unwrap_or(false);
+        // A manual change leaves the incoming deck paused when the user paused while it was
+        // opening. Read here, under the lock `play` and `pause` update it under: read earlier, a
+        // play pressed in between was lost and the picked track stayed silent.
+        let paused = !t.advance && decks.manual_fade_paused.swap(false, Ordering::AcqRel);
+        let play = !paused && !out.get_property::<bool>("pause").unwrap_or(false);
         decks.active.store(1 - from, Ordering::SeqCst);
         // Last, and a release store: whoever sees `fading` set has already seen the swap. The loop
         // write above runs an mpv call, and publishing the fade before it left a window where

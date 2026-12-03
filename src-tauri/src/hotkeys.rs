@@ -314,6 +314,9 @@ fn find_row_handle(items: Vec<SongItem>, video_id: &str) -> Option<String> {
 static PLAYLIST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn toggle_current_in_playlist(app: &AppHandle, state: &Arc<AppState>) {
+    // The song on screen at the press: a second press can wait on the first one's request while
+    // the track changes, and it should still undo the first.
+    let shown = state.shown_item().await;
     let _guard = PLAYLIST_LOCK.lock().await;
 
     let Some(mgr) = app.try_state::<Arc<HotkeysManager>>() else { return };
@@ -334,7 +337,7 @@ async fn toggle_current_in_playlist(app: &AppHandle, state: &Arc<AppState>) {
         return;
     }
 
-    let Some(song) = state.shown_item().await else {
+    let Some(song) = shown else {
         notify_if("Nothing is playing", "Start a song to add it to a playlist.");
         return;
     };
