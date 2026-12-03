@@ -1619,8 +1619,6 @@ fn all<T>(
     out
 }
 
-/// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
-/// do once it's gone, which is every launch but the first (see the call in `open`).
 /// Cut each `listens` row down to its song's length. A song with no known length is left alone.
 fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
     let songs: Vec<(String, String)> = {
@@ -1628,21 +1626,35 @@ fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    for (video_id, json) in songs {
-        let duration = serde_json::from_str::<serde_json::Value>(&json)
-            .ok()
-            .and_then(|v| v.get("duration")?.as_str().map(str::to_owned));
-        let len = crate::state::parse_duration_ms(duration.as_deref()) / 1000;
-        if len > 0 {
-            conn.execute(
-                "UPDATE listens SET secs = ?2 WHERE video_id = ?1 AND secs > ?2",
-                rusqlite::params![video_id, len],
-            )?;
+    // One UPDATE against a temp table of lengths: `listens` has no index on video_id, so an
+    // UPDATE per song scanned the whole table each time (46 s for 10k songs over 100k listens).
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE listen_caps (video_id TEXT PRIMARY KEY, len INTEGER NOT NULL)",
+    )?;
+    {
+        let mut insert = tx.prepare("INSERT OR REPLACE INTO listen_caps VALUES (?1, ?2)")?;
+        for (video_id, json) in songs {
+            let duration = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.get("duration")?.as_str().map(str::to_owned));
+            let len = crate::state::parse_duration_ms(duration.as_deref()) / 1000;
+            if len > 0 {
+                insert.execute(rusqlite::params![video_id, len])?;
+            }
         }
     }
-    Ok(())
+    tx.execute(
+        "UPDATE listens SET secs = (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)
+         WHERE secs > (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)",
+        [],
+    )?;
+    tx.execute_batch("DROP TABLE temp.listen_caps")?;
+    tx.commit()
 }
 
+/// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
+/// do once it's gone, which is every launch but the first (see the call in `open`).
 fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
     let had: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plays')",
