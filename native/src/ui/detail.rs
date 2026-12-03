@@ -282,6 +282,7 @@ impl DetailPage {
         let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
+        let on_primary = theme.primary_foreground;
         let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
         let r = theme::radius_xl();
         let art = div().flex_none().rounded(r).shadow_2xl().child(cover(&song, 112., r, 400, cx));
@@ -337,7 +338,8 @@ impl DetailPage {
             .items_center()
             .gap_3()
             .child(
-                solid("play", "PlayIcon", t("player.play"), primary, fg, 24., cx)
+                // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
+                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
                     .disabled(none)
                     .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
             )
@@ -460,7 +462,7 @@ impl DetailPage {
                 .py_0p5()
                 .text_size(px(10.))
                 .text_color(primary)
-                .children(icon_name.map(|n| icon(n).size_3()))
+                .children(icon_name.map(|n| icon(n).size_3().text_color(primary)))
                 .child(label.to_uppercase())
         };
         let kicker = div()
@@ -576,9 +578,10 @@ impl DetailPage {
         let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, fg, bg) = (theme.muted_foreground, theme.foreground, theme.background);
-        let picture = a.thumbnail.clone().and_then(|t| {
-            let song = SongItem { thumbnail: Some(t), ..Default::default() };
-            cover_src(&song, 1200)
+        // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
+        let picture = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
+            true => Some(gpui::SharedUri::from(t).into()),
+            false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
         });
         let picture = picture.map(|src| backdrop_img(src));
         let audience = [a.subscribers.clone(), a.monthly_listeners.clone()];
@@ -715,6 +718,7 @@ impl DetailPage {
                 d.child(
                     div()
                         .id("see-all")
+                        .group("see-all")
                         .flex_none()
                         .flex()
                         .items_center()
@@ -725,7 +729,12 @@ impl DetailPage {
                         .text_color(muted)
                         .hover(move |s| s.text_color(fg))
                         .child(t("common.see_all"))
-                        .child(icon("ArrowRight01Icon").size_3p5())
+                        .child(
+                            icon("ArrowRight01Icon")
+                                .size_3p5()
+                                .text_color(muted)
+                                .group_hover("see-all", move |s| s.text_color(fg)),
+                        )
                         .on_click(open(id)),
                 )
             })
@@ -930,10 +939,16 @@ fn fade(up: bool, [from, via, to]: [Hsla; 3]) -> [Div; 2] {
     }
 }
 
-/// A picture across its box (`absolute inset-0 h-full w-full object-cover`). Inside a box of its own:
-/// an absolute `img` sized in percentages took the picture's own proportions instead.
+/// A picture across its box (`absolute inset-0 h-full w-full object-cover`). An `img` takes its
+/// picture's proportions for any size that isn't fixed (a percentage height counts), so it grows
+/// into a flex column here, with no minimum, where nothing but the box's height is left to it.
 fn backdrop_img(src: gpui::ImageSource) -> Div {
-    div().absolute().inset_0().child(img(src).size_full().object_fit(gpui::ObjectFit::Cover))
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .child(img(src).w_full().flex_1().min_h_0().object_fit(gpui::ObjectFit::Cover))
 }
 
 /// YouTube's 2x2 collage of a playlist's first songs (`COLLAGE` in routes/playlist): off yt3 with an
