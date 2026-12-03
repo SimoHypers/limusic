@@ -1088,7 +1088,6 @@
 		"translation": "歌詞翻譯",
 		"translation_hint": "在每行歌詞下方顯示翻譯文字（需來源支援）",
 		"about": {
-			"boidu": "Better Lyrics 歌詞庫。收錄社群查詢過的逐字歌詞。",
 			"lyricsplus": "Apple Music 歌詞，支援高精準度逐字滾動與 Apple 官方羅馬拼音。",
 			"lrclib": "開放原始碼同步歌詞庫，覆蓋全球音樂範圍最廣。",
 			"youtube": "YouTube Music 官方授權的歌詞來源。",
