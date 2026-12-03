@@ -1101,19 +1101,15 @@ impl SearchPage {
                         }
                         _ => None,
                     };
-                    let zoomed = u
-                        .clone()
-                        .filter(|_| look.zoom > 0. && !still)
-                        .and_then(|u| motion::resolve(&Some(u.into()), window, cx).flatten())
-                        .map(|art| (art, 1. + 0.06 * look.zoom));
+                    let zoom = if still { 1. } else { 1. + 0.06 * look.zoom };
+                    let cover = decoded(&u, window, cx).map(|art| (art, zoom));
                     let pic = at.or_else(|| rest.clone());
-                    tile(&copy, kind, w, look.t, pic, u.clone(), zoomed, cx).into_any_element()
+                    tile(&copy, kind, w, look.t, pic, cover, cx).into_any_element()
                 });
                 let open = m.clone();
+                let cover = decoded(&uri, window, cx).map(|art| (art, 1.));
                 hover::report(
-                    tile(m, kind, w, Look::REST.t, art, uri, None, cx)
-                        .id(key.clone())
-                        .cursor_pointer(),
+                    tile(m, kind, w, Look::REST.t, art, cover, cx).id(key.clone()).cursor_pointer(),
                     key,
                     draw,
                 )
@@ -1183,8 +1179,7 @@ impl SearchPage {
         let side = if kind == Kind::Moods { DISC_R * 2. } else { SLEEVE_HALF * 2. };
         let n = (side * scale).round() as u32;
         let px = cover.flatten().and_then(|c| room::rgba(&c)).map(|c| square(&c, n));
-        // Inside the tile's border.
-        let h = kind.height() - 2.;
+        let h = kind.height();
         let bake = Rc::new(TileBake { kind, px, n, mood, bg, ring, h, radius, scale });
         let art = bake.at(0.);
         if let Some((_, _, old)) =
@@ -1591,8 +1586,7 @@ fn tile(
     w: f32,
     t: f32,
     art: Option<Arc<RenderImage>>,
-    uri: Option<SharedUri>,
-    zoomed: Option<(Arc<RenderImage>, f32)>,
+    cover: Option<(Arc<RenderImage>, f32)>,
     cx: &App,
 ) -> Div {
     static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
@@ -1643,44 +1637,28 @@ fn tile(
         Kind::Moods => Some(div().w(px(28.)).h(px(5.)).rounded_full().bg(mood)),
         Kind::Genres => None,
     };
-    let panel = uri.map(|uri| {
-        let pw = (w - 2.) * 0.58;
-        let round = r - px(1.);
-        let pic = match zoomed {
-            // Grown inside its frame, which stays put: a picture zooms a texel at a time (D25).
-            Some((art, zoom)) => canvas(
-                |_, _, _| {},
-                move |frame, _, window, _| {
-                    let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
-                    let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
-                    let corners =
-                        Corners { top_right: round, bottom_right: round, ..Corners::default() };
-                    let _ = window.paint_image(frame, grown, corners, art.clone(), 0, false);
-                },
-            )
-            .size_full()
-            .into_any_element(),
-            None => img(uri)
-                .w(px(pw))
-                .h(px(h - 2.))
-                .object_fit(ObjectFit::Cover)
-                .rounded_tr(round)
-                .rounded_br(round)
-                .into_any_element(),
-        };
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .w(px(pw))
-            .h(px(h - 2.))
-            .child(pic)
+    // For you's cover, the right 58% of the tile to its outer edge, its right corners the tile's,
+    // `zoom` times its size inside that frame (the hover's 106%, D25: no element grows).
+    let panel = cover.map(|(art, zoom)| {
+        let pw = (w - 2.) * 0.58 + 1.;
+        let pic = canvas(
+            |_, _, _| {},
+            move |frame, _, window, _| {
+                let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
+                let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+                let corners = Corners { top_right: r, bottom_right: r, ..Corners::default() };
+                let _ = window.paint_image(frame, grown, corners, art.clone(), 0, false);
+            },
+        )
+        .size_full();
+        div().absolute().top_0().right_0().w(px(pw)).h(px(h)).child(pic).child(
             // `mask-image: linear-gradient(to right, transparent, #000 70%)`, over a flat card.
-            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(
+            div().absolute().top_0().left_0().size_full().bg(linear_gradient(
                 90.,
                 linear_color_stop(bg, 0.),
                 linear_color_stop(bg.opacity(0.), 0.7),
-            )))
+            )),
+        )
     });
     let baked = art.map(|art| {
         let aw = if kind == Kind::Moods { DISC_W } else { SLEEVE_W };
@@ -1689,8 +1667,18 @@ fn tile(
             .top_0()
             .right_0()
             .w(px(aw))
-            .h(px(h - 2.))
+            .h(px(h))
     });
+    // Drawn last, over the pictures: GPUI places a child from the tile's outer edge, so a
+    // picture at the right edge would cover the border.
+    let border = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(r)
+        .border_1()
+        .border_color(motion::mix(fg.opacity(0.07), mood.opacity(0.5), t));
     div()
         .relative()
         .flex_none()
@@ -1698,8 +1686,6 @@ fn tile(
         .h(px(h))
         .overflow_hidden()
         .rounded(r)
-        .border_1()
-        .border_color(motion::mix(fg.opacity(0.07), mood.opacity(0.5), t))
         .bg(bg)
         .children(panel)
         .children(baked)
@@ -1707,8 +1693,8 @@ fn tile(
             div()
                 .relative()
                 .size_full()
-                .px(px(18.))
-                .py_4()
+                .px(px(19.))
+                .py(px(17.))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -1716,6 +1702,13 @@ fn tile(
                 .child(name)
                 .children(foot),
         )
+        .child(border)
+}
+
+/// A cover from `uri` once it has loaded.
+fn decoded(uri: &Option<SharedUri>, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let src = uri.clone().map(ImageSource::from);
+    motion::resolve(&src, window, cx).flatten()
 }
 
 /// The width of the picture a Moods tile's record is baked into, and a Genres tile's sleeve and
@@ -1723,7 +1716,7 @@ fn tile(
 const DISC_W: f32 = 96.;
 const SLEEVE_W: f32 = 120.;
 
-/// A picture `w` by `h` (inside the tile's border) at `scale`, from straight RGBA at each point's
+/// A picture `w` by `h` (the tile's height, from its outer edge) at `scale`, from straight RGBA at each point's
 /// distance from the right edge (`x`) and from the top (`y`).
 fn bake(w: f32, h: f32, scale: f32, pixel: impl Fn(f32, f32) -> [f32; 4]) -> Arc<RenderImage> {
     let (pw, ph) = ((w * scale).round() as u32, (h * scale).round() as u32);
@@ -1827,8 +1820,8 @@ fn disc(b: &TileBake, turn: f32) -> Arc<RenderImage> {
     let TileBake { mood, bg, ring, h, radius, scale, n, .. } = *b;
     let (sin, cos) = turn.to_radians().sin_cos();
     bake(DISC_W, h, scale, |x, y| {
-        // From the disc's centre, x growing leftwards.
-        let (dx, dy) = (x - 32., y - h / 2.);
+        // From the disc's centre (32 px inside the border), x growing leftwards.
+        let (dx, dy) = (x - 33., y - h / 2.);
         let d = dx.hypot(dy);
         let shown = cover_of(R - d, scale);
         if shown <= 0. {
@@ -1867,11 +1860,12 @@ fn sleeve(b: &TileBake, lift: f32) -> Arc<RenderImage> {
     let TileBake { mood, h, radius, scale, n, .. } = *b;
     let rs = radius + 2.;
     let (sin, cos) = (16. - 10. * lift).to_radians().sin_cos();
-    // The rise is along the turned sleeve's own up: its centre, 34 px in and 22 px up at rest.
-    let (cx, cy) = (34. - 6. * lift * sin, h - 22. - 6. * lift * cos);
+    // The rise is along the turned sleeve's own up: its centre, 34 px in and 22 px up from inside
+    // the border at rest.
+    let (cx, cy) = (35. - 6. * lift * sin, h - 23. - 6. * lift * cos);
     bake(SLEEVE_W, h, scale, |x, y| {
         let clip = corners(x, y, h, radius, scale);
-        let e = (x / 110.).hypot((h - y) / (0.95 * h));
+        let e = ((x - 1.) / 110.).hypot((h - 1. - y) / (0.95 * (h - 2.)));
         let glow = 0.5 * (1. - e / 0.75).max(0.);
         // Into the sleeve's own frame; screen x runs left here, so undo the turn with x flipped.
         let (dx, dy) = (cx - x, y - cy);
@@ -1899,10 +1893,10 @@ fn sleeve(b: &TileBake, lift: f32) -> Arc<RenderImage> {
     })
 }
 
-/// The tile's rounded right corners, inside its border, cut out of a picture at its right edge:
-/// a tile clips its children to a plain box.
+/// The tile's rounded right corners cut out of a picture at its right edge: a tile clips its
+/// children to a plain box.
 fn corners(x: f32, y: f32, h: f32, radius: f32, scale: f32) -> f32 {
-    let corner = radius * 2. + 6. - 1.;
+    let corner = radius * 2. + 6.;
     let (qx, qy) = ((corner - x).max(0.), (corner - y.min(h - y)).max(0.));
     cover_of(corner - qx.hypot(qy), scale)
 }
