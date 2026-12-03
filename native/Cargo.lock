@@ -4696,6 +4696,8 @@ dependencies = [
  "image",
  "innertube",
  "limusic-core",
+ "player",
+ "raw-window-handle",
  "serde_json",
  "tokio",
  "tracing",
@@ -6456,6 +6458,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "windows 0.61.3",
 ]
 
 [[package]]

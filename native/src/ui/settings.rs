@@ -154,8 +154,65 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
                 Some(t("settings.playback.audio_quality_hint")),
                 quality,
             )),
-        ),
+        )
+        .group(video_group(state)),
     ]
+}
+
+/// Settings ▸ Video: music videos on or off, and whether a song with a video starts as it
+/// (`setMusicVideos`, `setVideosFirst`). The second only while the first is on, as the web's.
+// shortcut: no ambient light switch: the room always takes the video's colours (room.rs), which
+// costs a bake four times a second rather than the web's WebGL glow.
+fn video_group(state: &Arc<AppState>) -> SettingGroup {
+    let st = state.clone();
+    let videos = SettingField::switch(
+        |cx| super::video::videos(cx).read(cx).music_videos,
+        move |on, cx| {
+            st.db.set_setting("music_videos", if on { "true" } else { "false" });
+            super::video::videos(cx).update(cx, |v, cx| {
+                v.music_videos = on;
+                cx.notify();
+            });
+            // The dialog shows the second switch only while this one is on.
+            cx.refresh_windows();
+            // The track already playing gets its picture now, and the queue moves to the
+            // version the settings now pick.
+            super::nav::run(cx, move |st| {
+                Box::pin(async move {
+                    if on {
+                        st.attach_current_video().await;
+                    }
+                    st.apply_version_preference().await;
+                })
+            });
+        },
+    );
+    let st = state.clone();
+    let first = SettingField::switch(
+        move |_| st.db.get_setting("videos_first").as_deref() != Some("false"),
+        {
+            let st = state.clone();
+            move |on, cx| {
+                st.db.set_setting("videos_first", if on { "true" } else { "false" });
+                super::nav::run(cx, |st| {
+                    Box::pin(async move {
+                        st.apply_version_preference().await;
+                    })
+                });
+            }
+        },
+    );
+    let switch = |key: &str, field| {
+        SettingItem::new(t(&format!("settings.playback.{key}")), field)
+            .description(SharedString::from(t(&format!("settings.playback.{key}_hint"))))
+    };
+    let group = SettingGroup::new()
+        .title(t("settings.sections.video"))
+        .item(switch("music_videos", videos));
+    if state.db.get_setting("music_videos").as_deref() != Some("true") {
+        return group;
+    }
+    group.item(switch("videos_first", first))
 }
 
 /// A player view layout switch (`settings.themes.<name>`): the window's panels follow it at once,

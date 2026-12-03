@@ -36,6 +36,11 @@ impl Frontend for NativeFront {
     ) -> host::BoxFuture {
         Box::pin(crate::signin::heal(state))
     }
+
+    /// mpv renders music videos off screen for the window to draw (ui/video.rs).
+    fn native_video(&self) -> bool {
+        true
+    }
 }
 
 /// GPUI's `img(url)` loads through this.
@@ -99,6 +104,7 @@ icons!(
     DriveIcon,
     FavouriteIcon,
     FavouriteIconFill,
+    FullScreenIcon,
     Home01Icon,
     InfinityIcon,
     InformationCircleIcon,
@@ -111,6 +117,7 @@ icons!(
     Maximize01Icon,
     Mic01Icon,
     Minimize01Icon,
+    MinimizeScreenIcon,
     MinusSignIcon,
     Moon02Icon,
     MoreHorizontalIcon,
@@ -151,6 +158,7 @@ icons!(
     UserMultiple02Icon,
     UserSharingIcon,
     Video01Icon,
+    VideoOffIcon,
     VolumeHighIcon,
     VolumeMute02Icon,
     Vynil02Icon,

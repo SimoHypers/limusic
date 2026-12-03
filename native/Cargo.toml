@@ -32,6 +32,10 @@ dirs = "6"
 chrono = "0.4"
 # Shrinking covers from disk (`widgets::cover`). GPUI's own image crate, so nothing new is built.
 image = { version = "0.25", default-features = false }
+# Music video frames (ui/video.rs): the engine's player crate, and the window's display connection
+# for mpv's VA-API decoding. Both already in the tree.
+player = { path = "../crates/player" }
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.

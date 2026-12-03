@@ -5,9 +5,10 @@
 //! playing; or the classic cover alone), and the queue and lyrics as tabs beside it. Siblings,
 //! because a cached view that redraws redraws every cached view under it (D24): a hover on the
 //! stage, the heart, a new lyric line or the room's fade would otherwise redraw the queue too.
-// shortcut: no video (the Song/Video switch, fullscreen), no comments tab, no theater mode or
-// mini player; the web's switches for the lyric line, the album and year, the lit room and the
-// empty-space click are always on here.
+// shortcut: no comments tab, no theater mode or mini player (the web's theater shows the video
+// edge to edge in cinema; here fullscreen video covers the window above the bar, video.rs); the
+// web's switches for the lyric line, the album and year, the lit room and the empty-space click
+// are always on here.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -32,7 +33,9 @@ use limusic_core::state::AppState;
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{bar, engine, motion, room, CoverLyric, LyricsView, Models, Panels, QueueList, Tab};
+use super::{
+    bar, engine, motion, room, video, CoverLyric, LyricsView, Models, Panels, QueueList, Tab,
+};
 use super::{BAR_H, PANEL_W};
 use crate::i18n::t;
 use crate::model::{Playback, Queue};
@@ -96,7 +99,7 @@ pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
 
 /// What the view shows: the picture (the stage or the classic one), and the tabs. Enlarged
 /// lyrics, or a window under `md`, leave the tabs alone.
-fn parts(p: &Panels, window: &Window) -> (bool, bool) {
+pub(super) fn parts(p: &Panels, window: &Window) -> (bool, bool) {
     let tabbed = !p.untabbed;
     (!tabbed || (!p.big && has_stage(window)), tabbed)
 }
@@ -120,6 +123,25 @@ pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
     // The titlebar, the bar, the stage's `pt-4 pb-6`, and the 40px row with the way out.
     let height = h - TITLE_H - BAR_H - 16. - 24. - 40.;
     width.min(height - 176.).min(704.).max(120.)
+}
+
+/// A video's width in place of [`art_side`]: the height a square would get, spent at 16:9
+/// (`VIDEO_SIDE`, `--vid`), capped wider than a cover since a video this wide never drifts into
+/// an empty half.
+pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
+    let vp = window.viewport_size();
+    let (w, h) = (f32::from(vp.width), f32::from(vp.height));
+    let view = w - SIDEBAR_W - inset(p, window);
+    let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
+    if p.classic {
+        let (x, _, gap) = classic_spacing(window);
+        let row = (view - 2. * x).min(1600.);
+        let room = row - column - if column > 0. { gap } else { 0. };
+        return room.min((h - 176.) * 0.85 * 16. / 9.).max(160.);
+    }
+    let width = view - column - 2. * stage_pad(window);
+    let height = h - TITLE_H - BAR_H - 16. - 24. - 40.;
+    width.min((height - 176.) * 16. / 9.).clamp(160., 1280.)
 }
 
 /// The view as the shell lays it out. A click on its empty space closes it, the way a dialog's
@@ -179,12 +201,20 @@ pub(super) fn view(
                 .child(AnyView::from(room.clone()).cached(StyleRefinement::default().size_full())),
         );
     if classic {
-        // Capped and centred, so a wide window does not park the picture in an empty half.
+        // Capped and centred, so a wide window does not park the picture in an empty half; wider
+        // for a video, which fills its side.
         let (x, y, gap) = classic_spacing(window);
-        root.justify_center()
-            .px(px(x))
-            .py(px(y))
-            .child(div().relative().flex().w_full().max_w(px(1280.)).gap(px(gap)).children(kids))
+        let pb = cx.global::<super::nav::Ui>().playback.read(cx);
+        let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
+        root.justify_center().px(px(x)).py(px(y)).child(
+            div()
+                .relative()
+                .flex()
+                .w_full()
+                .max_w(px(if wide { 1600. } else { 1280. }))
+                .gap(px(gap))
+                .children(kids),
+        )
     } else {
         root.children(kids)
     }
@@ -208,6 +238,10 @@ pub struct NowPlaying {
     /// would redraw this view on every frame of it.
     flash_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     glow: room::Glow,
+    videos: Entity<video::Videos>,
+    /// The video's picture, drawn above this view: where the box is, and the wheel's level.
+    pic: Entity<video::Picture>,
+    video_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The song drawn and its rating, so a position tick does not re-render the stage.
     showing: Option<(String, Option<String>, Option<Rating>)>,
     /// The wheel over the cover is the volume: travel not yet a step, and the level while it shows.
@@ -216,6 +250,7 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         state: Arc<AppState>,
         models: &Models,
@@ -223,9 +258,13 @@ impl NowPlaying {
         cover_lyric: Entity<CoverLyric>,
         flash: Entity<Flash>,
         glow: room::Glow,
+        videos: Entity<video::Videos>,
+        pic: Entity<video::Picture>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let video_at = pic.read(cx).stage_at.clone();
         let flash_at = flash.read(cx).at.clone();
+        cx.observe(&videos, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.playback, |this, pb, cx| {
             let pb = pb.read(cx);
             let now = pb.now.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone(), s.rating));
@@ -249,6 +288,9 @@ impl NowPlaying {
             flash,
             flash_at,
             glow,
+            videos,
+            pic,
+            video_at,
             showing: None,
             wheel: px(0.),
             level: None,
@@ -264,25 +306,31 @@ impl NowPlaying {
             cx.background_executor().timer(LEVEL_HOLD).await;
             let _ = this.update(cx, |this, cx| {
                 this.level = None;
+                this.pic.update(cx, |p, cx| p.set_level(false, cx));
                 cx.notify();
             });
         });
         let volume = self.playback.read(cx).volume;
         self.level = Some((volume, hide));
+        self.pic.update(cx, |p, cx| p.set_level(true, cx));
         cx.notify();
     }
 
     /// The cover, which plays or pauses on a click and flashes which, and turns the volume under
     /// the wheel. New layout: lit from behind, settling in on a new song, a hairline at its edge.
-    /// Classic: a deep shadow under it.
+    /// Classic: a deep shadow under it. A video (`video`: its box's width) gets a 16:9 box instead,
+    /// the cover in its middle until the picture drawn above this view has fades in over it.
     fn picture(
         &mut self,
         now: Option<&SongItem>,
         side: f32,
+        video: Option<f32>,
         classic: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let (w, h) = video.map_or((side, side), |w| (w, w * 9. / 16.));
+        let side = h;
         let theme = cx.theme();
         let (fg, dark) = (theme.foreground, theme.is_dark());
         let radius = theme::radius_2xl();
@@ -324,15 +372,29 @@ impl NowPlaying {
             window,
             cx,
         );
-        let glow = if classic { None } else { self.glow.borrow().clone() };
+        let glow = if classic || video.is_some() { None } else { self.glow.borrow().clone() };
         let at = self.flash_at.clone();
+        let video_at = self.video_at.clone();
+        if video.is_none() {
+            video_at.set(None);
+        }
+        // Over a video these are drawn by the picture, which covers this view.
+        let corner = (classic && video.is_none())
+            .then(|| video::corner(now, false, &self.videos, &self.queue, cx))
+            .flatten();
         let st = self.state.clone();
         let (flash, pb) = (self.flash.clone(), self.playback.clone());
+        let picture = if video.is_some() {
+            div().size_full().flex().justify_center().child(div().size(px(side)).child(picture))
+        } else {
+            div().size_full().child(picture)
+        };
         div()
             .id("np-art")
             .relative()
             .flex_none()
-            .size(px(side))
+            .w(px(w))
+            .h(px(h))
             .cursor_pointer()
             .on_click(move |_, _, cx| {
                 // Read before the toggle: its event is a round trip away.
@@ -346,6 +408,13 @@ impl NowPlaying {
             .on_scroll(cx.listener(Self::on_wheel))
             .children(glow.map(|g| room::glow(side, g, dark)))
             .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            .when(video.is_some(), |d| {
+                d.child(
+                    canvas(move |b, _, _| video_at.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+            })
             .child(if classic {
                 div()
                     .size_full()
@@ -360,11 +429,11 @@ impl NowPlaying {
                     .child(picture)
                     .into_any_element()
             } else {
-                picture
+                picture.into_any_element()
             })
             // A hairline inside the picture's edge, so a cover the colour of the room keeps its
             // shape.
-            .when(!classic, |d| {
+            .when(!classic && video.is_none(), |d| {
                 d.child(
                     div()
                         .absolute()
@@ -374,7 +443,10 @@ impl NowPlaying {
                         .border_color(fg.opacity(0.1)),
                 )
             })
-            .when(shown > 0., |d| d.child(level_plate(level.unwrap_or(0), shown, cx)))
+            .when(shown > 0. && video.is_none(), |d| {
+                d.child(level_plate(level.unwrap_or(0), shown, cx))
+            })
+            .children(corner)
     }
 
     /// What is playing, under the stage's cover: the title (a link to its album), the artists,
@@ -384,6 +456,7 @@ impl NowPlaying {
         now: &SongItem,
         song: &SongItem,
         side: f32,
+        video: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
@@ -486,6 +559,21 @@ impl NowPlaying {
                     }),
                 )
             })
+            .when(video, |d| {
+                let videos = self.videos.clone();
+                d.child(
+                    icon_button(
+                        "np-fullscreen",
+                        "FullScreenIcon",
+                        20.,
+                        format!("{} (F)", t("player.fullscreen_video")),
+                        muted,
+                        cx,
+                        move |_, window, cx| video::set_cinema(true, &videos, window, cx),
+                    )
+                    .size(px(40.)),
+                )
+            })
             .child(more);
         div()
             .mt_3()
@@ -505,6 +593,8 @@ impl Render for NowPlaying {
         let side = art_side(window, p);
         let now = self.playback.read(cx).now.clone();
         let q = self.queue.read(cx);
+        let vid = self.videos.read(cx).on_stage(now.as_ref()).then(|| video_w(window, p));
+        let switch = video::can_switch(now.as_ref(), q, self.videos.read(cx));
         // The queue's row for what is playing carries the album link, the year and the artist
         // links the now-playing event does not. Matched on the id, so a moment where the two
         // disagree (mid gapless advance) cannot show the last song's.
@@ -519,7 +609,8 @@ impl Render for NowPlaying {
         if let Some(next) = q.items.get(q.current + 1).cloned() {
             motion::prefetch(&cover_src(&next, 720), window, cx);
         }
-        let picture = self.picture(now.as_ref(), side, classic, window, cx);
+        let width = vid.unwrap_or(side);
+        let picture = self.picture(now.as_ref(), side, vid, classic, window, cx);
         // The cover and what is playing hold their clicks, and right-clicking them opens the ⋮
         // menu (`data-ctx`).
         let group = |el: Stateful<Div>| match song.clone() {
@@ -557,12 +648,12 @@ impl Render for NowPlaying {
         )
         .size(px(36.));
         let info = match (&now, &song) {
-            (Some(n), Some(s)) => Some(self.info(n, s, side, window, cx)),
+            (Some(n), Some(s)) => Some(self.info(n, s, width, vid.is_some(), window, cx)),
             _ => None,
         };
         let stage = div()
             .id("np-keep")
-            .w(px(side))
+            .w(px(width))
             .flex()
             .flex_col()
             .child(picture)
@@ -575,7 +666,19 @@ impl Render for NowPlaying {
             .px(px(stage_pad(window)))
             .pt_4()
             .pb_6()
-            .child(div().h_10().flex_none().flex().items_center().child(way_out))
+            // The way out on the left, the Song/Video switch in the middle.
+            .child(
+                div()
+                    .h_10()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().child(way_out))
+                    .when(switch, |d| {
+                        d.child(keep(div().child(video::switch(&self.videos, &self.queue, cx))))
+                    })
+                    .child(div().flex_1()),
+            )
             .child(
                 div().flex_1().min_h_0().flex().items_center().justify_center().child(group(stage)),
             )
@@ -584,7 +687,7 @@ impl Render for NowPlaying {
 
 /// The volume while the wheel turns it, middle left of the cover, on a plate of its own so it
 /// reads over any picture.
-fn level_plate(volume: i64, shown: f32, cx: &App) -> Div {
+pub(super) fn level_plate(volume: i64, shown: f32, cx: &App) -> Div {
     let theme = cx.theme();
     let fill = 96. * volume.clamp(0, 100) as f32 / 100.;
     div().absolute().top_0().bottom_0().left_3().flex().items_center().opacity(shown).child(

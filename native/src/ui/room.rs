@@ -5,11 +5,14 @@
 //! Classic layout: the cover lightly blurred, cropped to the view, at 30% (40% in dark).
 //!
 //! A view of its own under the stage and the tabs column, so its 700 ms fade on a new song redraws
-//! neither. Baked from the 120 the player bar already has, on a background thread.
+//! neither. Baked from the 120 the player bar already has, on a background thread. While a music
+//! video plays, the wash (or the classic blur) is baked again from the video's own small frames a
+//! few times a second (video.rs), each blended into the last so a cut eases in; the mesh keeps the
+//! cover's colour, so the room does not change hue with every shot.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
@@ -22,7 +25,7 @@ use image::imageops::FilterType;
 use image::RgbaImage;
 
 use super::widgets::cover_src;
-use super::{motion, now, Panels};
+use super::{motion, now, video, Panels};
 use crate::model::Playback;
 
 /// The wash's side and blur (`WASH`, `WASH_BLUR`): big enough that stretching it across the
@@ -41,11 +44,20 @@ const NO_HUE: f32 = 265.;
 /// a read of this view: the stage would then redraw on every frame of the room's fade (D28).
 pub type Glow = Rc<RefCell<Option<Arc<RenderImage>>>>;
 
+/// The newest small frame of the playing video, from mpv's render thread.
+pub type VideoGlow = Arc<Mutex<Option<player::VideoFrame>>>;
+
+/// How much of a new video bake shows over the last one: at four bakes a second, a cut lands in
+/// about half a second.
+const VIDEO_BLEND: f32 = 0.5;
+
 struct Baked {
     /// The room (new layout) or the blurred cover (classic); none for a classic view of a song
     /// without art.
     image: Option<Arc<RenderImage>>,
     glow: Arc<RenderImage>,
+    /// The cover's own hue, kept for the bakes from the video.
+    hue: f32,
 }
 
 pub struct Room {
@@ -53,9 +65,15 @@ pub struct Room {
     panels: Entity<Panels>,
     stage: WeakEntity<now::NowPlaying>,
     glow: Glow,
+    videos: Entity<video::Videos>,
+    video_glow: VideoGlow,
     showing: Option<(String, Option<String>)>,
     baked: Option<(u64, Baked)>,
     baking: Option<(u64, Task<()>)>,
+    /// While a video is the picture: the bake's key and what it bakes for.
+    video: Option<(u64, Rgba, bool, bool)>,
+    /// A bake from the video, waiting for the next video frame to show.
+    landed: Option<(u64, Arc<RenderImage>)>,
     /// Pictures already handed to the GPU: dropped from its atlas two bakes later, once neither
     /// the fade nor the stage can still be drawing them.
     spent: Vec<Arc<RenderImage>>,
@@ -67,6 +85,8 @@ impl Room {
         panels: Entity<Panels>,
         stage: WeakEntity<now::NowPlaying>,
         glow: Glow,
+        videos: Entity<video::Videos>,
+        video_glow: VideoGlow,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |this, pb, cx| {
@@ -78,14 +98,19 @@ impl Room {
         })
         .detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
+        cx.observe(&videos, |_, _, cx| cx.notify()).detach();
         Room {
             playback,
             panels,
             stage,
             glow,
+            videos,
+            video_glow,
             showing: None,
             baked: None,
             baking: None,
+            video: None,
+            landed: None,
             spent: Vec::new(),
         }
     }
@@ -103,6 +128,64 @@ impl Room {
         }
         cx.notify();
     }
+
+    /// The video sent a small frame: bake it, when the room is showing this song's video and no
+    /// bake is running. Off the render, so a frame arriving draws nothing by itself.
+    pub fn video_frame(&mut self, cx: &mut Context<Self>) {
+        let Some((key, bg, dark, classic)) = self.video else { return };
+        let Some((_, baked)) = self.baked.as_ref().filter(|(k, _)| *k == key) else { return };
+        if self.baking.is_some() {
+            return;
+        }
+        let Some(frame) = self.video_glow.lock().unwrap().take() else { return };
+        let hue = baked.hue;
+        let last = baked.image.as_ref().and_then(|i| i.as_bytes(0).map(<[u8]>::to_vec));
+        let job = cx.background_spawn(async move {
+            let mut px = frame.bgra;
+            for p in px.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
+            }
+            let img = RgbaImage::from_raw(frame.width, frame.height, px)?;
+            let image = if classic { classic_blur(&img) } else { room(Some(&img), bg, dark, hue) };
+            Some(blend(image, last.as_deref(), VIDEO_BLEND))
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let image = job.await;
+            let _ = this.update(cx, |this, _| {
+                this.baking = None;
+                this.landed = image.map(|i| (key, i));
+            });
+        });
+        self.baking = Some((key, task));
+    }
+
+    /// A video frame is being drawn: a bake that has landed since swaps in with it, so the room
+    /// costs that frame a redraw of this view, never a frame of its own. In place, as the same
+    /// song's (no fade); the stage, which draws no glow around a video, is left alone.
+    pub fn show_landed(&mut self, cx: &mut Context<Self>) {
+        let Some((key, image)) = self.landed.take() else { return };
+        let Some((k, b)) = &mut self.baked else { return };
+        if *k == key {
+            self.spent.extend(b.image.replace(image));
+            cx.notify();
+        }
+    }
+}
+
+/// `image` over `last` (the same size, BGRA) at `a`.
+fn blend(image: Arc<RenderImage>, last: Option<&[u8]>, a: f32) -> Arc<RenderImage> {
+    let Some(last) = last.filter(|l| Some(l.len()) == image.as_bytes(0).map(<[u8]>::len)) else {
+        return image;
+    };
+    let size = image.size(0);
+    let mut px = image.as_bytes(0).map(<[u8]>::to_vec).unwrap_or_default();
+    for (n, o) in px.iter_mut().zip(last) {
+        *n = (*o as f32 + (*n as f32 - *o as f32) * a).round() as u8;
+    }
+    match RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, px) {
+        Some(img) => Arc::new(RenderImage::new(vec![image::Frame::new(img)])),
+        None => image,
+    }
 }
 
 impl Render for Room {
@@ -112,8 +195,9 @@ impl Render for Room {
         let classic = self.panels.read(cx).classic;
         let now = self.playback.read(cx).now.clone();
         let id = now.as_ref().map(|s| s.video_id.clone());
-        let key =
-            motion::hash((&id, classic, dark, bg.r.to_bits(), bg.g.to_bits(), bg.b.to_bits()));
+        // In the key, so the room goes back to the cover's when the video does.
+        let video = self.videos.read(cx).on_stage(now.as_ref());
+        let key = motion::hash((&id, classic, dark, video, [bg.r, bg.g, bg.b].map(f32::to_bits)));
         let ready = self.baked.as_ref().is_some_and(|(k, _)| *k == key);
         if !ready && self.baking.as_ref().is_none_or(|(k, _)| *k != key) {
             // The bar's 120, once it has loaded (or failed: then the room is lit by the mesh alone).
@@ -132,6 +216,12 @@ impl Render for Room {
                 });
                 self.baking = Some((key, task));
             }
+        }
+        self.video = (video && ready).then_some((key, bg, dark, classic));
+        // The ones the last two bakes replaced may still show (the fade's lower layer, the
+        // stage's glow, the video's last frame).
+        while self.spent.len() > 2 {
+            let _ = window.drop_image(self.spent.remove(0));
         }
 
         // Still baking: the last room stays up (the fade starts once the new one is there).
@@ -265,16 +355,20 @@ fn bake(cover: Option<Arc<RenderImage>>, bg: Rgba, dark: bool, classic: bool) ->
         .and_then(|c| accent_hue(&image::imageops::resize(c, 32, 32, FilterType::Triangle)))
         .unwrap_or(NO_HUE);
     let image = if classic {
-        cover.map(|c| {
-            let side = c.width().clamp(1, 160);
-            let mut px = floats(&image::imageops::resize(&c, side, side, FilterType::Triangle));
-            blur(&mut px, side as usize, CLASSIC_BLUR);
-            render(side, side, |i| [px[i * 3], px[i * 3 + 1], px[i * 3 + 2], 255.])
-        })
+        cover.as_ref().map(classic_blur)
     } else {
         Some(room(cover.as_ref(), bg, dark, hue))
     };
-    Baked { image, glow: glow_image(hue) }
+    Baked { image, glow: glow_image(hue), hue }
+}
+
+/// The classic layout's lightly blurred cover (a video frame is squared like a cover: blurred and
+/// cropped to the view, the stretch does not show).
+fn classic_blur(c: &RgbaImage) -> Arc<RenderImage> {
+    let side = c.width().clamp(1, 160);
+    let mut px = floats(&image::imageops::resize(c, side, side, FilterType::Triangle));
+    blur(&mut px, side as usize, CLASSIC_BLUR);
+    render(side, side, |i| [px[i * 3], px[i * 3 + 1], px[i * 3 + 2], 255.])
 }
 
 /// A decoded cover's first frame, which GPUI keeps as BGRA, back in RGBA.

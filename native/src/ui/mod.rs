@@ -28,6 +28,7 @@ mod settings;
 mod skeleton;
 mod toast;
 mod tracks;
+mod video;
 mod widgets;
 
 use std::sync::Arc;
@@ -117,8 +118,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         lyrics: lyrics.clone(),
         library: library.clone(),
     };
+    let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
     let window = cx
         .open_window(options, |window, cx| {
+            video::init(&st, &pb, &q, window, cx);
             let shell = cx.new(|cx| Shell::new(models, window, cx));
             let focus = shell.read(cx).focus.clone();
             window.focus(&focus, cx);
@@ -172,6 +175,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                             l.load(&state, cx);
                         });
                         cx.set_global(rating::Ratings::load(&state.db));
+                    }
+                    if name.starts_with("video-") {
+                        video::on_event(&video::videos(cx), &name, v.as_str(), cx);
                     }
                     if name == "rating" {
                         if let Some(id) = v["videoId"].as_str() {
@@ -341,6 +347,9 @@ pub struct Shell {
     room: Entity<room::Room>,
     /// The play or pause flashed over the stage's cover, drawn above the view.
     flash: Entity<now::Flash>,
+    /// The music video's picture, drawn above the view at the stage's box, or over the window.
+    picture: Entity<video::Picture>,
+    videos: Entity<video::Videos>,
     bar: Entity<PlayerBar>,
     sidebar: Entity<Sidebar>,
     focus: FocusHandle,
@@ -373,6 +382,9 @@ impl Shell {
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
         let flash = cx.new(|_| now::Flash::new());
         let glow = room::Glow::default();
+        let vh = cx.global::<video::Handle>();
+        let (videos, picture, video_glow) =
+            (vh.videos.clone(), vh.picture.clone(), vh.glow.clone());
         let now = cx.new(|cx| {
             NowPlaying::new(
                 state.clone(),
@@ -381,6 +393,8 @@ impl Shell {
                 cover_lyric,
                 flash.clone(),
                 glow.clone(),
+                videos.clone(),
+                picture.clone(),
                 cx,
             )
         });
@@ -388,7 +402,10 @@ impl Shell {
             now::NpColumn::new(panels.clone(), queue_list.clone(), lyrics_view.clone(), cx)
         });
         let (pb, stage) = (models.playback.clone(), now.downgrade());
-        let room = cx.new(|cx| room::Room::new(pb, panels.clone(), stage, glow, cx));
+        let room = cx.new(|cx| {
+            room::Room::new(pb, panels.clone(), stage, glow, videos.clone(), video_glow, cx)
+        });
+        picture.update(cx, |p, _| p.room = room.downgrade());
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| Sidebar::new(models.clone(), me, cx));
@@ -397,6 +414,7 @@ impl Shell {
             cx.notify();
         })];
         subs.push(cx.observe(&nav, |this, _, cx| this.show_page(cx)));
+        subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
@@ -443,6 +461,8 @@ impl Shell {
             np_column,
             room,
             flash,
+            picture,
+            videos,
             bar,
             sidebar,
             focus,
@@ -518,6 +538,66 @@ impl Shell {
     /// the name in the middle; the window buttons are the kit's, drawn only where the app draws
     /// its own frame, and the account at the right (`AccountMenu.svelte`). Theater, mini player,
     /// Listen Together, Discord and Last.fm come with those features.
+    /// Where the music video shows this frame, and whether anyone can see it (`np`: how far the
+    /// now-playing view is open). Whether it fills the window, returned. Nothing shows it: mpv
+    /// stops decoding, and the picture fades in again when it is back.
+    fn video(&mut self, np: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let v = self.videos.read(cx);
+        let on_stage = v.on_stage(self.models.playback.read(cx).now.as_ref());
+        let (asked, frames) = (v.cinema, v.frames.clone());
+        // The video went (Song picked, a song without one): fullscreen goes with it.
+        if asked && !on_stage {
+            let videos = self.videos.clone();
+            cx.defer_in(window, move |_, window, cx| video::set_cinema(false, &videos, window, cx));
+        }
+        let cinema = asked && on_stage;
+        let staged = np > 0. && on_stage && now::parts(self.panels.read(cx), window).0;
+        // The room only shows past the view's fly.
+        frames.set_glow(staged && !cinema && np >= 1.);
+        let pic = self.picture.read(cx);
+        if !staged {
+            pic.stage_at.set(None);
+        }
+        if !cinema {
+            pic.full_at.set(None);
+        }
+        if !staged && !cinema {
+            self.picture.update(cx, |p, _| p.hide());
+        }
+        cinema
+    }
+
+    /// Fullscreen video: the picture over the window above the player bar, letterboxed on black,
+    /// a click playing or pausing it. The web's theater cinema floats its own transport over the
+    /// picture; here the bar stays, so seeking needs nothing new.
+    // shortcut: the way out stays on screen; the web hides it and the pointer after 3.5 s still.
+    // Add that calm if the owner finds the button in the way.
+    fn cinema(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let full = self.picture.read(cx).full_at.clone();
+        let (videos, st) = (self.videos.clone(), self.state.clone());
+        let label = format!("{} (F)", t("player.exit_fullscreen_video"));
+        div()
+            .id("cinema")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(px(BAR_H))
+            .bg(gpui::black())
+            .on_click(move |_, _, _| {
+                engine(&st, |st| Box::pin(async move { st.resume_or_toggle().await }))
+            })
+            .child(gpui::canvas(move |b, _, _| full.set(Some(b)), |_, _, _, _| {}).size_full())
+            .child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
+            .child(div().absolute().top_3().right_3().child(video::plate_button(
+                "exit-fullscreen",
+                "MinimizeScreenIcon",
+                20.,
+                label,
+                move |window, cx| video::set_cinema(false, &videos, window, cx),
+            )))
+    }
+
     fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
             Arc::new(gpui::Image::from_bytes(
@@ -971,6 +1051,7 @@ impl Render for Shell {
         let np_inset = now::inset(self.panels.read(cx), window);
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
+        let cinema = self.video(np, window, cx);
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
@@ -1078,6 +1159,9 @@ impl Render for Shell {
                         .flex_col()
                         .children(np_view),
                 )
+                .when(!cinema, |d| {
+                    d.child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
+                })
                 .child(div().absolute().size_0().child(AnyView::from(self.flash.clone())))
             })
             .when(scrim > 0., |d| {
@@ -1122,10 +1206,21 @@ impl Render for Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
                 let alt = ev.keystroke.modifiers.alt;
-                if key == "escape" {
+                let v = this.videos.read(cx);
+                let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
+                let staged = v.on_stage(playing.as_ref()) && this.panels.read(cx).player;
+                let plain = !ev.keystroke.modifiers.modified() && !ev.is_held;
+                // F: fullscreen video, while the video is on the stage (`(F)` in its tooltips).
+                if key == "f" && plain && (staged || cinema) {
+                    video::set_cinema(!cinema, &this.videos, window, cx);
+                    cx.stop_propagation();
+                } else if key == "escape" && cinema {
+                    video::set_cinema(false, &this.videos, window, cx);
+                    cx.stop_propagation();
+                } else if key == "escape" {
                     let stepped = this.panels.update(cx, |p, cx| {
                         let stepped = p.back();
                         if stepped {
@@ -1168,6 +1263,7 @@ impl Render for Shell {
                     )
                     .child(main),
             )
+            .when(cinema, |d| d.child(self.cinema(cx)))
             .when(playing, |d| {
                 d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
                     AnyView::from(self.bar.clone()).cached(

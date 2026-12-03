@@ -113,6 +113,7 @@ fn now_playing(v: &Value) -> Option<SongItem> {
         thumbnail: text("thumbnail"),
         duration: text("duration"),
         rating: serde_json::from_value(v["rating"].clone()).ok(),
+        is_video: v["isVideo"].as_bool() == Some(true),
         ..Default::default()
     })
 }
