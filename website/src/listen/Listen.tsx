@@ -2,7 +2,7 @@
 // clickable, so the app copies this, and the page hands the invite on to limusic://listen/<invite>,
 // which the installers register. The invite stays in the fragment, so it never reaches a server.
 // Without the app installed, or on an AppImage that registers nothing, the code is right here.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowUpRight01Icon, Copy01Icon, Tick02Icon, UserGroupIcon } from '@hugeicons/core-free-icons'
 import logo from '@/assets/logo.png'
@@ -16,8 +16,14 @@ function readInvite(): string {
 }
 
 export default function Listen() {
-  const invite = readInvite()
+  const [invite, setInvite] = useState(readInvite)
   const [copied, setCopied] = useState(false)
+  // A second room link opened in this tab only changes the fragment, which keeps the page.
+  useEffect(() => {
+    const onHash = () => setInvite(readInvite())
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [])
 
   const copy = () =>
     navigator.clipboard.writeText(invite).then(() => {
