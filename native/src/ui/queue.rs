@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use gpui::{
     div, point, prelude::*, px, uniform_list, AnyElement, Context, DragMoveEvent, ElementId,
-    Entity, FontWeight, MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    Entity, FontWeight, Hsla, MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
-use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use limusic_core::state::AppState;
@@ -325,6 +325,18 @@ impl QueueList {
         self.end_drag(cx);
     }
 
+    /// The pill: the playing row at the top, with what plays next under it. The offset is set
+    /// here rather than through `scroll_to_item`, which waits for the next layout: this render
+    /// already sees the row in view, so the pill goes in the same frame as the jump.
+    fn to_playing(&mut self, cx: &mut Context<Self>) {
+        let q = self.queue.read(cx);
+        let top = px(list_index(q.current, q.autoplay_from()) as f32 * ROW);
+        let handle = &self.scroll.0.borrow().base_handle;
+        let y = (-top).clamp(-handle.max_offset().y, px(0.));
+        handle.set_offset(point(handle.offset().x, y));
+        cx.notify();
+    }
+
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         if self.drag_from.take().is_some() | self.drop_at.take().is_some() {
             cx.notify();
@@ -442,13 +454,7 @@ impl QueueList {
 impl Render for QueueList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (muted, popover, fg, wash, border) = (
-            theme.muted_foreground,
-            theme.popover,
-            theme.popover_foreground,
-            theme.accent,
-            theme.border,
-        );
+        let muted = theme.muted_foreground;
         let q = self.queue.read(cx);
         if q.items.is_empty() {
             return div()
@@ -478,27 +484,46 @@ impl Render for QueueList {
             (self.drag_from.is_none() && view > px(0.) && (y + px(ROW) <= top || y >= top + view))
                 .then_some(above)
         };
+        let list_view = cx.entity().downgrade();
         let pill = away.map(|above| {
-            let face = ButtonCustomVariant::new(cx).color(popover).foreground(fg).hover(wash).active(wash);
-            // `occlude`: a click on the pill stays with it, and never also plays the row under it.
-            div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(
-                div().occlude().child(super::widgets::button("queue-pill")
-                    .custom(face)
-                    // The kit draws a custom colour at a fifth (D32): the fill goes on itself.
-                    .bg(popover)
-                    .border_1()
-                    .border_color(border)
-                    .shadow_lg()
-                    .rounded_full()
-                    .small()
+            let id = ElementId::from("queue-pill");
+            let face = motion::hovered(id.clone(), move |h, _, cx| {
+                let theme = cx.theme();
+                // Solid, whatever the theme: rows scroll under it. The hover wash is see-through,
+                // so it is mixed over the fill, never put in its place.
+                let fill = Hsla { a: 1., ..theme.popover };
+                let fg = theme.popover_foreground;
+                let pill = div()
+                    .id(id)
+                    // A click stays with the pill, and never also plays the row under it.
+                    .occlude()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
                     .px_3()
-                    .icon(Icon::new(Hi(if above { "ArrowUp01Icon" } else { "ArrowDown01Icon" })))
-                    .label(t("player.now_playing"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.scroll.scroll_to_item(playing, ScrollStrategy::Top);
-                        cx.notify();
-                    })),
-            ))
+                    .py_1p5()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(fill.blend(theme.accent.opacity(h.t)))
+                    .shadow_lg()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(
+                        icon(if above { "ArrowUp01Icon" } else { "ArrowDown01Icon" })
+                            .size(px(14.))
+                            .text_color(fg),
+                    )
+                    .child(t("player.now_playing"))
+                    .on_click(move |_, _, cx| {
+                        list_view.update(cx, |this, cx| this.to_playing(cx)).ok();
+                    });
+                h.track(pill).into_any_element()
+            });
+            // Centred by a flex row, not a half-width shift: a half pixel blurs the text (#75).
+            div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(face)
         });
         if !cx.has_active_drag() && self.drag_from.is_some() {
             // A drag that ended anywhere this list did not hear about.
