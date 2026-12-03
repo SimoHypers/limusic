@@ -174,6 +174,13 @@ fn run(s: Arc<Shared>) {
         off_thread(&s, |s| s.sync_visible());
         out.pump(&s);
         drop(out);
+        // glibc keeps what the frames and the contexts freed, and its arenas only shrink from the
+        // top: about 40 MB more resident after every video, until exit (measured, D44).
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: takes no pointer; it only hands free pages back to the system.
+        unsafe {
+            libc::malloc_trim(0);
+        }
         tracing::debug!("video frames: contexts released");
         let mut c = s.ctl.lock().unwrap();
         if c.size.is_none() {
