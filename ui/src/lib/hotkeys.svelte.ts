@@ -93,7 +93,8 @@ class HotkeysStore {
 	loaded = $state(false);
 	saving = $state(false);
 	enabled = $state(false);
-	wayland = $state(false);
+	/** Set on Wayland only, where a key bound in the desktop runs this program. */
+	wayland = $state<{ program: string; hyprland: boolean } | null>(null);
 	bindings = $state<Record<string, string>>({});
 	targetPlaylistId = $state<string | null>(null);
 	targetPlaylistName = $state<string | null>(null);

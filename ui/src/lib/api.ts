@@ -609,7 +609,9 @@ export interface HotkeyRegisterResult {
 }
 
 export const getGlobalHotkeys = () => invoke<HotkeysConfig>('get_global_hotkeys');
-export const globalHotkeysOnWayland = () => invoke<boolean>('global_hotkeys_on_wayland');
+/** Null off Wayland. `program` is what a desktop key binding runs with `--hotkey <action>`. */
+export const globalHotkeysOnWayland = () =>
+	invoke<{ program: string; hyprland: boolean } | null>('global_hotkeys_on_wayland');
 export const setGlobalHotkeys = (config: HotkeysConfig) =>
 	invoke<HotkeyRegisterResult>('set_global_hotkeys', { config });
 export const resetGlobalHotkeys = () => invoke<HotkeyRegisterResult>('reset_global_hotkeys');

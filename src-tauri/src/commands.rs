@@ -585,11 +585,31 @@ pub async fn get_global_hotkeys(
     Ok(hotkeys.get_config())
 }
 
+/// What a desktop key binding runs for `--hotkey`, on Wayland only.
+#[derive(serde::Serialize)]
+pub struct HotkeyCommand {
+    /// The program to run: the AppImage file itself (its inner binary moves on every launch), else
+    /// this executable. `limusic-app` alone is on PATH only for the deb and rpm.
+    program: String,
+    /// Hyprland has no keyboard settings page, so Settings shows the config line to add.
+    hyprland: bool,
+}
+
 /// A Wayland session, where the X11 grab the hotkeys use only fires if the compositor passes keys
 /// on to XWayland (KDE Plasma does, GNOME does not). The GDK backend doesn't matter, the session does.
 #[tauri::command]
-pub fn global_hotkeys_on_wayland() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+pub fn global_hotkeys_on_wayland() -> Option<HotkeyCommand> {
+    if !cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let program = std::env::var("APPIMAGE")
+        .ok()
+        .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "limusic-app".into());
+    // Pasted into a shell command line, so a path with a space needs its quotes.
+    let program = if program.contains(' ') { format!("'{program}'") } else { program };
+    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+    Some(HotkeyCommand { program, hyprland })
 }
 
 #[tauri::command]

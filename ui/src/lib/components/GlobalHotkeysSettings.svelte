@@ -107,6 +107,14 @@
 						<div class="text-xs text-muted-foreground leading-relaxed">
 							{t('settings.hotkeys.wayland_hint')}
 						</div>
+						{#if hotkeys.wayland.hyprland}
+							<div class="text-xs text-muted-foreground leading-relaxed">
+								{t('settings.hotkeys.hyprland_hint')}
+							</div>
+							<code class="block select-all font-mono text-xs text-muted-foreground break-all"
+								>{`hl.bind("SUPER + SHIFT + K", hl.dsp.exec_cmd("${hotkeys.wayland.program} --hotkey toggle_playlist"))`}</code
+							>
+						{/if}
 					{/if}
 				</div>
 				<div class="shrink-0">
@@ -256,8 +264,8 @@
 				<div class="text-sm font-medium leading-snug">{t(action.titleKey)}</div>
 				<div class="mt-0.5 text-xs text-muted-foreground leading-relaxed">{t(action.hintKey)}</div>
 				{#if hotkeys.wayland}
-					<code class="mt-1 block select-all font-mono text-xs text-muted-foreground"
-						>limusic-app --hotkey {action.id}</code
+					<code class="mt-1 block select-all font-mono text-xs text-muted-foreground break-all"
+						>{hotkeys.wayland.program} --hotkey {action.id}</code
 					>
 				{/if}
 			</div>
