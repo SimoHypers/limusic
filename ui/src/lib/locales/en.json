@@ -1358,6 +1358,7 @@
 		"timing_reset": "Reset timing",
 		"search_open": "Wrong song? Search by title",
 		"unison_rate": "Rate these lyrics on Unison",
+		"lrcred_view": "Lyrics from Lrc.Red",
 		"rate": "Are these lyrics good?",
 		"rate_hint": "Private, no sign-in needed.",
 		"vote_up": "Good lyrics",
@@ -1399,7 +1400,6 @@
 		"draft_hint": "{done} of {total} lines timed.",
 		"about": {
 			"limusic": "Limusic's own lyrics, always word by word, timed to the exact video.",
-			"boidu": "The Better Lyrics database. Word by word, for songs someone has looked up before.",
 			"unison": "Better Lyrics' community lyrics, mostly word by word, timed to the exact video.",
 			"lyricsplus": "Apple Music lyrics, word by word, with Apple's own romanization.",
 			"lrcred": "Per-track synced lyrics, word by word where it has them.",

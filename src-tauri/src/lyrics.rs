@@ -4,19 +4,18 @@
 //! read by `provider_order`). A fresh install asks them in `PROVIDERS` order:
 //!
 //! 0. **Limusic** (`lyrics.limusic.app`, our own): word-timed lyrics filed by video id. It fills
-//!    itself from Boidu, Unison and LyricsPlus (`send_hint`), so it answers for those songs first.
-//! 1. **Boidu** (`lyrics-api.boidu.dev`, the Better Lyrics API): Apple's TTML with word timings,
-//!    only for songs its cache already holds.
-//! 2. **Unison** (Better Lyrics' crowdsourced database, #342): community syncs, mostly word-timed
+//!    itself from Unison and LyricsPlus (`send_hint`), so it answers for those songs first.
+//! 1. **Unison** (Better Lyrics' crowdsourced database, #342): community syncs, mostly word-timed
 //!    TTML, filed by video id, so timed to the exact upload playing.
-//! 3. **LyricsPlus** (YouLyPlus' backend): Apple Music lyrics as KPOE JSON, word-timed, with
+//! 2. **LyricsPlus** (YouLyPlus' backend): Apple Music lyrics as KPOE JSON, word-timed, with
 //!    Apple's own romanization. Checked against our length, since its search strays.
-//! 4. **Lrc.Red**: a per-track catalogue keyed by ISRC. Word-timed for a slice of its songs and
-//!    line-timed for many more, so it only wins where the sources above it have nothing.
-//! 5. **LRCLIB**: `/api/get` (exact), then `/api/search` (fuzzy, ±5s). Free, no key, best coverage.
-//! 6. **YouTube Music**: `next(videoId)` → lyrics browseId → mobile-client browse
+//! 3. **Lrc.Red**: Apple's catalogue keyed by ISRC, word-timed for most popular songs, some of
+//!    them by a model rather than by Apple. It took Boidu's place (#814): Boidu only answered from
+//!    a cache, and refused 7 of 16 less-known songs, 5 of which Lrc.Red has word-timed.
+//! 4. **LRCLIB**: `/api/get` (exact), then `/api/search` (fuzzy, ±5s). Free, no key, best coverage.
+//! 5. **YouTube Music**: `next(videoId)` → lyrics browseId → mobile-client browse
 //!    (`timedLyricsData`), else the plain text with YouTube's attribution.
-//! 7. **Netease / QQ / Kugou**: synced LRC, plus translations from Netease. Search hits are matched
+//! 6. **Netease / QQ / Kugou**: synced LRC, plus translations from Netease. Search hits are matched
 //!    on length (`best_by_duration`); these catalogues rank remixes next to originals.
 //!
 //! Synced beats plain: the first synced answer down the list wins, and only when none is synced
@@ -70,23 +69,14 @@ const LRCLIB_ROOT: &str = "https://lrclib.net/api";
 
 /// Every provider, in the order a fresh install asks them. The user's order lives in the
 /// `lyrics_providers` setting; this is the default and the list of what exists.
-pub const PROVIDERS: [&str; 10] = [
-    "limusic",
-    "boidu",
-    "unison",
-    "lyricsplus",
-    "lrcred",
-    "lrclib",
-    "youtube",
-    "netease",
-    "qq",
-    "kugou",
-];
+pub const PROVIDERS: [&str; 9] =
+    ["limusic", "unison", "lyricsplus", "lrcred", "lrclib", "youtube", "netease", "qq", "kugou"];
 
 /// The attribution a provider's lyrics carry (`Lyrics::source`), also its name in Settings.
 pub fn provider_name(id: &str) -> &'static str {
     match id {
         "limusic" => "Limusic",
+        // No longer asked, but lyrics Limusic mirrored from it still name it.
         "boidu" => "Boidu",
         "unison" => "Unison",
         "lyricsplus" => "LyricsPlus",
@@ -643,8 +633,7 @@ async fn preview_as(
 /// via its seed item, the exact length of the cut this videoId plays. The queue item often has no
 /// duration (card plays; stream-cache replays skip /player entirely), and duration is what keeps
 /// the fuzzy providers from matching a differently-timed cut, so resolve it here where it's always
-/// available. Same for the album: a play from search has none, and Boidu's cache and LRCLIB's exact
-/// match both key on it.
+/// available. Same for the album: a play from search has none, and LRCLIB's exact match keys on it.
 ///
 /// `Ok(None)` for a local file: its duration came off the file itself, and YouTube has nothing for
 /// it. `Err` when `next()` failed, which is not the same as YouTube having no lyrics.
@@ -675,7 +664,6 @@ async fn ask(
     let e = |e: reqwest::Error| e.to_string();
     let hit = match id {
         "limusic" => limusic_get(req).await.map_err(e),
-        "boidu" => boidu_get(req).await.map_err(e),
         "unison" => unison_get(req).await.map_err(e),
         "lyricsplus" => lyricsplus_get(req).await.map_err(e),
         "lrcred" => lrcred_get(req).await.map_err(e),
@@ -1130,6 +1118,18 @@ fn lrclib_to_lyrics(t: &LrclibTrack) -> Option<Lyrics> {
 /// query lands nothing of our length, the cleaned title is asked again on its own.
 const LRCRED_ROOT: &str = "https://lrc.red";
 
+/// Lrc.Red's terms want a User-Agent naming the app with a link and a contact email, and a link
+/// back wherever its lyrics show (the source picker's row).
+const LRCRED_UA: &str = concat!(
+    "Limusic v",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/SimoHypers/limusic; contact@limusic.app)"
+);
+
+fn lrcred(url: String) -> reqwest::RequestBuilder {
+    crate::http::client().get(url).header("User-Agent", LRCRED_UA)
+}
+
 #[derive(Deserialize)]
 struct LrcRedHit {
     isrc: String,
@@ -1141,7 +1141,9 @@ struct LrcRedHit {
 async fn lrcred_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Error> {
     let mut hits = lrcred_search(&format!("{} {}", req.title, req.artists)).await?;
     let mut hit = best_by_duration(req.duration, &hits, |h| h.duration).map(|h| h.isrc.clone());
-    if hit.is_none() {
+    // Only with a known length: the title alone finds other artists' songs, and the ±5s window is
+    // what keeps it on ours (`lrclib_search` holds back for the same reason).
+    if hit.is_none() && req.duration.is_some_and(|d| d > 0.0) {
         let title = search_title(&req.title);
         if !title.is_empty() && title != req.title {
             hits = lrcred_search(&title).await?;
@@ -1152,7 +1154,10 @@ async fn lrcred_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Erro
         return Ok(None);
     };
 
-    let resp = get(format!("{LRCRED_ROOT}/s/{isrc}.lrc")).send().await?;
+    let resp = lrcred(format!("{LRCRED_ROOT}/s/{isrc}.lrc"))
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -1163,7 +1168,7 @@ async fn lrcred_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Erro
 /// The catalogue's name search: an empty list for a query it knows nothing about.
 async fn lrcred_search(q: &str) -> Result<Vec<LrcRedHit>, reqwest::Error> {
     let answer =
-        get_json(get(format!("{LRCRED_ROOT}/search.json?q={}", urlencoding::encode(q)))).await?;
+        get_json(lrcred(format!("{LRCRED_ROOT}/search.json?q={}", urlencoding::encode(q)))).await?;
     Ok(answer.get("hits").and_then(|h| serde_json::from_value(h.clone()).ok()).unwrap_or_default())
 }
 
@@ -1276,70 +1281,6 @@ fn now_secs() -> i64 {
 /// `Err`: neither is the provider saying it has no lyrics.
 async fn get_json(rb: reqwest::RequestBuilder) -> Result<serde_json::Value, reqwest::Error> {
     rb.timeout(Duration::from_secs(8)).send().await?.error_for_status()?.json().await
-}
-
-/// Boidu provider (boidu.dev / Better Lyrics API)
-///
-/// Without an API key (none are being issued) Boidu answers only from its cache and 401s a miss.
-/// The cache key is title, artist, album and duration: with no duration it never hits, and a track
-/// may be cached with its album or without one ("Spring Day" only with, NewJeans' "Ditto" only
-/// without). So the album form first, then the bare one, the second only after a 401.
-async fn boidu_get(req: &LyricsRequest) -> Result<Option<Lyrics>, reqwest::Error> {
-    let Some(d) = req.duration.filter(|d| *d > 0.0) else {
-        return Ok(None);
-    };
-    let base: Vec<(&str, String)> = vec![
-        ("s", req.title.clone()),
-        ("a", req.artists.clone()),
-        ("d", format!("{}", d.round() as i64)),
-    ];
-    let forms = if req.album.is_some() { 2 } else { 1 };
-
-    let url = "https://lyrics-api.boidu.dev/getLyrics";
-    tracing::debug!(title = %req.title, artist = %req.artists, "lyrics: querying Boidu provider");
-    let mut resp = serde_json::Value::Null;
-    for album in [req.album.as_ref(), None].into_iter().take(forms) {
-        let mut q = base.clone();
-        if let Some(al) = album {
-            q.push(("al", al.clone()));
-        }
-        let r = crate::http::client()
-            .get(url)
-            .query(&q)
-            .header("User-Agent", LRCLIB_UA)
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await?;
-        if r.status() == reqwest::StatusCode::UNAUTHORIZED {
-            continue; // not cached under this key
-        }
-        resp = r.error_for_status()?.json().await?;
-        break;
-    }
-
-    let lrc_str = resp
-        .get("ttml")
-        .or_else(|| resp.get("syncedLyrics"))
-        .or_else(|| resp.get("lyrics"))
-        .or_else(|| resp.get("lrc"))
-        .and_then(|v| {
-            if let Some(s) = v.as_str() {
-                if !s.trim().is_empty() {
-                    return Some(s.to_string());
-                }
-            }
-            if v.is_array() {
-                return serde_json::to_string(v).ok();
-            }
-            None
-        });
-
-    let hit = lrc_str.and_then(|lrc| from_parsed("Boidu", parse_lrc_or_ttml(&lrc)));
-    match &hit {
-        Some(l) => tracing::debug!(count = l.lines.len(), synced = l.synced, "lyrics: Boidu hit"),
-        None => tracing::debug!("lyrics: Boidu returned no lines"),
-    }
-    Ok(hit)
 }
 
 /// Limusic Lyrics (`lyrics.limusic.app`): our own word-timed lyrics, filed by video id. `origin`
@@ -1491,7 +1432,7 @@ fn limusic_on(state: &AppState) -> bool {
 /// which is all it stores; never for a search (not the video's own lyrics) or a local file; and
 /// not when the user has switched the Limusic source off, which is the off switch.
 fn hint_due(l: &Lyrics, limusic_on: bool, req: &LyricsRequest) -> bool {
-    matches!(l.provider.as_str(), "boidu" | "unison" | "lyricsplus")
+    matches!(l.provider.as_str(), "unison" | "lyricsplus")
         && word_timed(l)
         && limusic_on
         && !req.searched
@@ -2661,22 +2602,22 @@ mod tests {
         assert_eq!(ids(provider_order(None)), PROVIDERS.join(","));
         // Unknown and repeated ids are dropped; the ones it doesn't name follow, switched on.
         assert_eq!(
-            ids(provider_order(Some("lrclib, -boidu,gone,lrclib"))),
-            "limusic,lrclib,-boidu,unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
+            ids(provider_order(Some("lrclib, -unison,boidu,gone,lrclib"))),
+            "limusic,lrclib,-unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
         );
         // Named, Limusic stays where the user put it, on or off.
         assert_eq!(
-            ids(provider_order(Some("lrclib,limusic,boidu"))),
-            "lrclib,limusic,boidu,unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
+            ids(provider_order(Some("lrclib,limusic,unison"))),
+            "lrclib,limusic,unison,lyricsplus,lrcred,youtube,netease,qq,kugou"
         );
         assert_eq!(
-            ids(provider_order(Some("boidu,-limusic"))),
-            "boidu,-limusic,unison,lyricsplus,lrcred,lrclib,youtube,netease,qq,kugou"
+            ids(provider_order(Some("unison,-limusic"))),
+            "unison,-limusic,lyricsplus,lrcred,lrclib,youtube,netease,qq,kugou"
         );
         // Every source off stays every source off when a release adds one, Limusic included.
         assert_eq!(
-            ids(provider_order(Some("-boidu,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou"))),
-            "-limusic,-boidu,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou,-unison,-lrcred"
+            ids(provider_order(Some("-unison,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou"))),
+            "-limusic,-unison,-lyricsplus,-lrclib,-youtube,-netease,-qq,-kugou,-lrcred"
         );
     }
 
@@ -3041,13 +2982,16 @@ mod tests {
     #[test]
     fn limusic_holds_no_source_back() {
         let slots = |s| start_slots(provider_order(s));
-        assert_eq!(slots(None)[..3], [("limusic", 0), ("boidu", 0), ("unison", 1)]);
+        assert_eq!(slots(None)[..3], [("limusic", 0), ("unison", 0), ("lyricsplus", 1)]);
         // Lower down it shares the slot of the source after it; switched off it isn't asked.
         assert_eq!(
-            slots(Some("boidu,limusic,unison"))[..3],
-            [("boidu", 0), ("limusic", 1), ("unison", 1)]
+            slots(Some("unison,limusic,lyricsplus"))[..3],
+            [("unison", 0), ("limusic", 1), ("lyricsplus", 1)]
         );
-        assert_eq!(slots(Some("-limusic,boidu,unison"))[..2], [("boidu", 0), ("unison", 1)]);
+        assert_eq!(
+            slots(Some("-limusic,unison,lyricsplus"))[..2],
+            [("unison", 0), ("lyricsplus", 1)]
+        );
     }
 
     #[test]
@@ -3072,9 +3016,10 @@ mod tests {
             searched,
         };
         let plain = req("FkxEE7wZ83c", false);
-        for p in ["boidu", "unison", "lyricsplus"] {
+        for p in ["unison", "lyricsplus"] {
             assert!(hint_due(&lyrics(p, true), true, &plain), "{p}");
         }
+        assert!(!hint_due(&lyrics("lrcred", true), true, &plain), "its terms want a link back");
         assert!(!hint_due(&lyrics("lrclib", true), true, &plain));
         assert!(!hint_due(&lyrics("limusic", true), true, &plain), "its own answer");
         assert!(!hint_due(&lyrics("unison", false), true, &plain), "no words");
@@ -3253,7 +3198,6 @@ mod tests {
         };
         let mut alive = 0;
         for (name, hit) in [
-            ("Boidu", boidu_get(&req).await),
             ("LyricsPlus", lyricsplus_get(&req).await),
             ("Lrc.Red", lrcred_get(&req).await),
             ("Netease Cloud Music", netease_get(&req).await),
@@ -3274,12 +3218,12 @@ mod tests {
         }
         assert!(alive > 0, "no lyrics from any provider (offline?)");
 
-        // Boidu is the only provider carrying per-word timings, and the karaoke sweep renders
+        // Lrc.Red's word timings come in its own LRC dialect, and the karaoke sweep renders
         // nothing without them. Checked here rather than in its own test: a second live test runs
         // concurrently with this one, and the added latency alone was enough to trip another
         // provider's 8s timeout and fail the run.
-        let boidu = boidu_get(&req).await.unwrap().expect("Boidu hit");
-        assert!(boidu.lines.iter().any(|l| l.words.is_some()));
+        let lrcred = lrcred_get(&req).await.unwrap().expect("Lrc.Red hit");
+        assert!(lrcred.lines.iter().any(|l| l.words.is_some()));
 
         // #329: neither title matches an LRCLIB track name, so only the free-text retries find
         // them. The second is what YouTube Music actually sends for a fan lyric video.
