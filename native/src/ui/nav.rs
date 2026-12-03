@@ -18,6 +18,13 @@ pub enum Page {
     Album(String),
     Artist(String),
     Playlist(String),
+    /// A browse grid (`/list` in the web UI): a title over the cards a browse id answers with,
+    /// such as one Moods & Genres tile's playlists.
+    Grid {
+        id: String,
+        params: Option<String>,
+        title: String,
+    },
 }
 
 /// The page on screen and the way back to the ones before it, and forward again, as a browser's

@@ -100,17 +100,19 @@ pub fn under() -> bool {
 
 /// Where a surface is between rest (0) and lit (1): its wash and revealed controls (`t`), a card
 /// cover's zoom and shadow, a card play button's fade. `busy`: since when it is held (a card whose
-/// playlist is starting), its play button the loader.
+/// playlist is starting), its play button the loader. `since`: since when the pointer is on it,
+/// for a copy that keeps moving while it stays (a mood tile's record).
 #[derive(Clone, Copy)]
 pub struct Look {
     pub t: f32,
     pub zoom: f32,
     pub play: f32,
     pub busy: Option<Instant>,
+    pub since: Option<Instant>,
 }
 
 impl Look {
-    pub const REST: Look = Look { t: 0., zoom: 0., play: 0., busy: None };
+    pub const REST: Look = Look { t: 0., zoom: 0., play: 0., busy: None, since: None };
 }
 
 /// Draws a surface's copy at a [`Look`]: opaque, inert, filling the surface's bounds. It gets the
@@ -123,6 +125,8 @@ struct Lit {
     bounds: Bounds<Pixels>,
     clip: Bounds<Pixels>,
     on: bool,
+    /// When the pointer came, while it stays.
+    since: Option<Instant>,
     /// Held lit past the pointer (see [`hold`]), since when.
     held: Option<Instant>,
     /// Just added: its fades still have to be seeded at rest, or they would start lit.
@@ -260,6 +264,9 @@ fn show(
     layer.update(cx, |l, cx| {
         match l.lit.iter_mut().find(|x| x.key == key) {
             Some(x) => {
+                if x.on != on {
+                    x.since = on.then(Instant::now);
+                }
                 x.on = on;
                 x.bounds = bounds;
                 x.clip = clip;
@@ -275,7 +282,19 @@ fn show(
                         && b.bottom() <= bounds.bottom()
                 };
                 let at = l.lit.iter().position(|x| inside(&x.bounds)).unwrap_or(l.lit.len());
-                l.lit.insert(at, Lit { key, draw, bounds, clip, on, held: None, fresh: true });
+                l.lit.insert(
+                    at,
+                    Lit {
+                        key,
+                        draw,
+                        bounds,
+                        clip,
+                        on,
+                        since: Some(Instant::now()),
+                        held: None,
+                        fresh: true,
+                    },
+                );
             }
             None => return,
         }
@@ -357,7 +376,7 @@ impl Render for HoverLayer {
             }
             let under = BACKDROP.with_borrow(|b| b.iter().any(|(_, at)| at.intersects(&l.bounds)));
             UNDER.set(under);
-            let face = (l.draw)(Look { t, zoom, play, busy: l.held }, window, cx);
+            let face = (l.draw)(Look { t, zoom, play, busy: l.held, since: l.since }, window, cx);
             UNDER.set(false);
             let bg = cx.theme().background;
             let base = under.then(|| {
