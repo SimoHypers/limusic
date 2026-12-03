@@ -247,7 +247,9 @@ pub async fn refresh_session(app: AppHandle, state: Arc<AppState>) {
             return;
         };
         let cookie = read_login_cookies(&app, REFRESH_LABEL).await;
-        if innertube::cookie_sapisid(&cookie) == Some(account) && !same_jar(&cookie, &current) {
+        if innertube::cookie_sapisid(&cookie) == Some(account)
+            && !innertube::same_jar(&cookie, &current)
+        {
             // The switch could still land during the export above, so the account is checked once
             // more under `AppState::auth`, where nothing can move underneath it.
             match state.sign_in(cookie, Some(account)).await {
@@ -261,18 +263,6 @@ pub async fn refresh_session(app: AppHandle, state: Arc<AppState>) {
     }
     tracing::debug!("session refresh: the login webview had nothing fresher to offer");
     close(&app, REFRESH_LABEL);
-}
-
-/// Same cookies, whatever order they came out in. The stored header is rebuilt by two different
-/// paths (the webview export sorts, the transport's rotation merge appends), so comparing the
-/// strings would report a change on every launch.
-fn same_jar(a: &str, b: &str) -> bool {
-    let pairs = |s: &str| {
-        let mut v: Vec<String> = s.split(';').map(|kv| kv.trim().to_owned()).collect();
-        v.sort();
-        v
-    };
-    pairs(a) == pairs(b)
 }
 
 /// One refresh at a time, and not more than one per [`REFRESH_COOLDOWN`]: a stale session throws
@@ -339,68 +329,12 @@ fn youtube_cookies(app: &AppHandle, label: &str) -> String {
     youtube_cookie_header(cookies)
 }
 
-/// Domain-match by hand rather than with `cookies_for_url`: WKWebView's implementation compares the
-/// cookie's domain to the URL's host with `==`, so YouTube's `.youtube.com` cookies never match
-/// music.youtube.com and macOS got an empty jar (no SAPISID, so sign-in gave up silently).
-/// WebKitGTK matches domains properly, which is why Linux never saw it.
-///
-/// Anything outside youtube.com is dropped, google.com cookies included: this becomes a `Cookie`
-/// header sent to YouTube, and a cookie without a domain we recognise doesn't belong in it.
-fn youtube_cookie_header(mut cookies: Vec<Cookie<'static>>) -> String {
-    // `Cookie::domain()` has already stripped the leading dot. Sorting means the most specific
-    // domain is inserted last and so wins a name collision, the way a browser resolves one.
-    cookies.sort_by_key(|c| c.domain().unwrap_or_default().len());
-    let mut jar = std::collections::BTreeMap::new();
-    for c in cookies {
-        let domain = c.domain().unwrap_or_default();
-        if domain == "youtube.com" || domain.ends_with(".youtube.com") {
-            jar.insert(c.name().to_string(), c.value().to_string());
-        }
-    }
-    jar.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cookie(s: &str) -> Cookie<'static> {
-        Cookie::parse(s.to_string()).unwrap()
-    }
-
-    #[test]
-    fn keeps_the_youtube_jar_and_drops_everything_else() {
-        // `.youtube.com` is where the auth cookies actually live, and the domain WKWebView refuses
-        // to match against music.youtube.com.
-        let header = youtube_cookie_header(vec![
-            cookie("SAPISID=abc; Domain=.youtube.com"),
-            cookie("SID=def; Domain=.youtube.com"),
-            cookie("VISITOR_INFO1_LIVE=xyz; Domain=music.youtube.com"),
-            cookie("SAPISID=notthisone; Domain=.google.com"),
-            cookie("nodomain=1"),
-        ]);
-        assert_eq!(header, "SAPISID=abc; SID=def; VISITOR_INFO1_LIVE=xyz");
-        // The check open_login gates on: no SAPISID means sign-in silently gives up.
-        assert_eq!(innertube::cookie_sapisid(&header), Some("abc"));
-    }
-
-    #[test]
-    fn the_most_specific_domain_wins_a_name_collision() {
-        let header = youtube_cookie_header(vec![
-            cookie("PREF=broad; Domain=.youtube.com"),
-            cookie("PREF=specific; Domain=music.youtube.com"),
-        ]);
-        assert_eq!(header, "PREF=specific");
-    }
-
-    #[test]
-    fn a_reordered_jar_is_not_a_fresher_one() {
-        // The webview export sorts and the transport's rotation merge appends, so the same
-        // cookies routinely arrive in a different order. Calling that "changed" would re-sign-in
-        // on every launch; missing a real rotation would leave the session dead.
-        assert!(same_jar("SAPISID=a; SID=b", "SID=b; SAPISID=a"));
-        assert!(!same_jar("SAPISID=a; __Secure-3PSIDTS=new", "SAPISID=a; __Secure-3PSIDTS=old"));
-    }
+/// The youtube.com cookies as a `Cookie` header (`innertube::youtube_cookie_header` says why it
+/// matches domains by hand).
+fn youtube_cookie_header(cookies: Vec<Cookie<'static>>) -> String {
+    innertube::youtube_cookie_header(
+        cookies.iter().map(|c| (c.domain().unwrap_or_default(), c.name(), c.value())),
+    )
 }
 
 fn close_login(app: &AppHandle) {

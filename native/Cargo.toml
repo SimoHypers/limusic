@@ -23,7 +23,7 @@ http_client = { package = "gpui-pre-http-client", version = "=0.3.12" }
 anyhow = "1"
 limusic-core = { path = "../crates/core" }
 innertube = { path = "../crates/innertube" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -3613,6 +3613,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "limusic-login"
+version = "1.5.0-rc.5"
+dependencies = [
+ "dirs 6.0.0",
+ "innertube",
+ "muda",
+ "png 0.17.16",
+ "tao",
+ "webkit2gtk",
+ "wry",
+]
+
+[[package]]
 name = "lindera"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

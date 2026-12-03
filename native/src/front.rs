@@ -8,7 +8,7 @@ use std::pin::Pin;
 
 use gpui::{AssetSource, SharedString};
 use http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
-use limusic_core::host::Frontend;
+use limusic_core::host::{self, Frontend};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// What the engine tells the window.
@@ -28,6 +28,13 @@ impl Frontend for NativeFront {
 
     fn raise(&self) {
         let _ = self.0.send(Msg::Raise);
+    }
+
+    fn heal_session(
+        &self,
+        state: std::sync::Arc<limusic_core::state::AppState>,
+    ) -> host::BoxFuture {
+        Box::pin(crate::signin::heal(state))
     }
 }
 
@@ -100,6 +107,7 @@ icons!(
     ListRestartIcon,
     Loading03Icon,
     LogoMark,
+    Logout01Icon,
     Maximize01Icon,
     Mic01Icon,
     Minimize01Icon,
@@ -137,7 +145,9 @@ icons!(
     ThumbsUpIcon,
     ThumbsUpIconFill,
     Tick02Icon,
+    UserCircleIcon,
     UserListIcon,
+    UserMinus01Icon,
     UserMultiple02Icon,
     UserSharingIcon,
     Video01Icon,

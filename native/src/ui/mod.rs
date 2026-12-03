@@ -8,6 +8,7 @@
 //! re-renders its ancestors with it, so those stay cheap: the shell and the now-playing view hold
 //! little more than cached children.
 
+mod account;
 mod bar;
 mod cards;
 mod detail;
@@ -93,6 +94,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         hover,
     });
     cx.set_global(rating::Ratings::load(&state.db));
+    let account = account::init(cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let options = WindowOptions {
@@ -123,6 +125,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
             cx.new(|cx| Root::new(shell, window, cx))
         })
         .expect("could not open the window");
+    // A sign-in left waiting for its channel when the app last closed.
+    let _ = window.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
     // No tray yet, so closing the window quits, and quitting saves where the song was.
@@ -158,6 +162,16 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         ("playback-error", Some(m)) => toast::error(cx, m),
                         ("playback-notice", Some(m)) => toast::info(cx, m.to_owned()),
                         _ => {}
+                    }
+                    // Someone signed in, out or switched: the library, the likes and every page are
+                    // the new account's (`onAuthChanged`).
+                    if name == "auth-changed" {
+                        account.update(cx, |a, cx| a.changed(cx));
+                        library.update(cx, |l, cx| {
+                            *l = Library::default();
+                            l.load(&state, cx);
+                        });
+                        cx.set_global(rating::Ratings::load(&state.db));
                     }
                     if name == "rating" {
                         if let Some(id) = v["videoId"].as_str() {
@@ -332,6 +346,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
+    /// The account the pages were made for (`account::Account::epoch`).
+    epoch: u32,
     /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
     _subs: Vec<Subscription>,
 }
@@ -401,6 +417,17 @@ impl Shell {
         }));
         let focus = cx.focus_handle();
         let showing = models.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let account = account::entity(cx);
+        let epoch = account.read(cx).epoch;
+        subs.push(cx.observe_in(&account, window, |this, account, window, cx| {
+            let epoch = account.read(cx).epoch;
+            if epoch != this.epoch {
+                this.epoch = epoch;
+                // Afterwards: making the views again drops the subscription running this.
+                cx.defer_in(window, |this, window, cx| this.rebuild(window, cx));
+            }
+            cx.notify();
+        }));
         let mut shell = Shell {
             state,
             models,
@@ -420,6 +447,7 @@ impl Shell {
             sidebar,
             focus,
             showing,
+            epoch,
             _subs: subs,
         };
         shell.show_page(cx);
@@ -488,8 +516,8 @@ impl Shell {
 
     /// The window's titlebar (`Titlebar.svelte`), on the kit's: the app's icon, back and forward,
     /// the name in the middle; the window buttons are the kit's, drawn only where the app draws
-    /// its own frame. Theater, mini player, Listen Together, Discord and Last.fm come with those
-    /// features.
+    /// its own frame, and the account at the right (`AccountMenu.svelte`). Theater, mini player,
+    /// Listen Together, Discord and Last.fm come with those features.
     fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
             Arc::new(gpui::Image::from_bytes(
@@ -573,7 +601,10 @@ impl Shell {
                             .text_color(muted)
                             .child("Limusic"),
                     )
-                }),
+                })
+                // After the name, so it draws over it in a narrow window.
+                .child(div().flex_1())
+                .child(account::control(window, cx)),
         )
     }
 

@@ -378,16 +378,18 @@ impl HomePage {
                     .child(div().max_w(px(384.)).text_sm().text_center().text_color(muted).child(
                         t(if signed_in { "home.feed_empty" } else { "home.signed_out_hint" }),
                     ))
-                    // shortcut: no "Sign in with Google" when signed out, the native app has no
-                    // sign-in yet; add it with sign-in.
-                    .when(signed_in, |d| {
-                        d.child(
-                            button("home-retry")
-                                .outline()
-                                .small()
-                                .label(t("common.try_again"))
-                                .on_click(move |_, window, cx| reload(window, cx)),
-                        )
+                    .child(if signed_in {
+                        button("home-retry")
+                            .outline()
+                            .small()
+                            .label(t("common.try_again"))
+                            .on_click(move |_, window, cx| reload(window, cx))
+                    } else {
+                        button("home-sign-in")
+                            .primary()
+                            .small()
+                            .label(t("common.sign_in_google"))
+                            .on_click(|_, window, cx| super::account::sign_in(false, window, cx))
                     })
                     .into_any_element()
             }
