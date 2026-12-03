@@ -5,8 +5,7 @@
 //! playing; or the classic cover alone), and the queue and lyrics as tabs beside it. Siblings,
 //! because a cached view that redraws redraws every cached view under it (D24): a hover on the
 //! stage, the heart, a new lyric line or the room's fade would otherwise redraw the queue too.
-// shortcut: no comments tab, no theater mode or mini player (the web's theater shows the video
-// edge to edge in cinema; here fullscreen video covers the window above the bar, video.rs); the
+// shortcut: no comments tab or mini player (fullscreen video is theater's cinema, theater.rs); the
 // web's switches for the lyric line, the album and year, the lit room and the empty-space click
 // are always on here.
 
@@ -849,7 +848,7 @@ pub struct Flash {
     /// When it came in, the last click, and whether that click played.
     shown: Option<(Instant, Instant, bool)>,
     /// The cover's bounds as last laid out, in window coordinates.
-    at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) at: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 const FLASH_IN: Duration = Duration::from_millis(150);
@@ -865,7 +864,7 @@ impl Flash {
     }
 
     /// A click while it shows keeps it up with the new icon; once it is leaving, it comes back in.
-    fn start(&mut self, play: bool) {
+    pub(super) fn start(&mut self, play: bool) {
         let now = Instant::now();
         let came = self.shown.filter(|s| now - s.1 < FLASH_HOLD).map_or(now, |s| s.0);
         self.shown = Some((came, now, play));

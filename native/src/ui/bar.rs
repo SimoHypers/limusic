@@ -29,12 +29,12 @@ pub struct PlayerBar {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     panels: Entity<Panels>,
-    seek: Entity<SliderState>,
-    volume: Entity<SliderState>,
+    pub(super) seek: Entity<SliderState>,
+    pub(super) volume: Entity<SliderState>,
     /// A thumb is held: position ticks leave it alone until it is let go, or they would pull it
     /// back to where the song or the saved volume was, four times a second.
-    seeking: bool,
-    volume_held: bool,
+    pub(super) seeking: bool,
+    pub(super) volume_held: bool,
     /// Wheel travel over the volume not yet turned into a step.
     wheel: Pixels,
 }

@@ -149,7 +149,8 @@ fn pages(state: &Arc<AppState>, redraw: &Redraw) -> Vec<SettingPage> {
                     |p| !p.untabbed,
                     |p, on| p.untabbed = !on,
                 )),
-        ),
+        )
+        .group(clock_group(state)),
         page(
             t("settings.tabs.playback"),
             "PlayCircleIcon",
@@ -217,6 +218,57 @@ fn video_group(state: &Arc<AppState>) -> SettingGroup {
         return group;
     }
     group.item(switch("videos_first", first))
+}
+
+/// Theater mode's clock (`theaterClock`), and its corner and format while it is on.
+fn clock_group(state: &Arc<AppState>) -> SettingGroup {
+    use super::theater::{CLOCK_FORMAT_KEY, CLOCK_KEY, CLOCK_SIDE_KEY};
+    let (st, set) = (state.clone(), state.clone());
+    let on = SettingField::switch(
+        move |_| st.db.get_setting(CLOCK_KEY).as_deref() == Some("1"),
+        move |on, cx| {
+            set.db.set_setting(CLOCK_KEY, if on { "1" } else { "0" });
+            // The dialog shows the other two only while this is on.
+            cx.refresh_windows();
+        },
+    );
+    let group = SettingGroup::new().item(
+        SettingItem::new(t("settings.themes.theater_clock"), on)
+            .description(SharedString::from(t("settings.themes.theater_clock_hint"))),
+    );
+    if state.db.get_setting(CLOCK_KEY).as_deref() != Some("1") {
+        return group;
+    }
+    let choice = |key: &'static str, fallback: &'static str, ids: &'static [&'static str]| {
+        let st = state.clone();
+        SettingField::render(move |_, _, _| {
+            let current = st.db.get_setting(key).unwrap_or_else(|| fallback.into());
+            let items = ids
+                .iter()
+                .map(|id| {
+                    let name = if key == CLOCK_SIDE_KEY {
+                        "theater_clock"
+                    } else {
+                        "theater_clock_format"
+                    };
+                    (*id, t(&format!("settings.themes.{name}_{id}")), None)
+                })
+                .collect();
+            let st = st.clone();
+            picker(key, items, &current, move |v, _| st.db.set_setting(key, v))
+        })
+    };
+    group
+        .item(item(
+            t("settings.themes.theater_clock_side"),
+            None,
+            choice(CLOCK_SIDE_KEY, "right", &["left", "right"]),
+        ))
+        .item(item(
+            t("settings.themes.theater_clock_format"),
+            None,
+            choice(CLOCK_FORMAT_KEY, "auto", &["auto", "12", "24"]),
+        ))
 }
 
 /// A player view layout switch (`settings.themes.<name>`): the window's panels follow it at once,

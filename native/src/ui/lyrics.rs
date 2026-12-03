@@ -265,7 +265,9 @@ impl Render for LyricsView {
         let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
         let skeleton = theme.muted;
         let (dim, lit) = sweep_colors(cx);
-        let expanded = self.panels.read(cx).big;
+        let p = self.panels.read(cx);
+        // Theater shows them at the enlarged size, read from across the room.
+        let expanded = p.big || p.theater;
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let song_secs = pb.song_secs();

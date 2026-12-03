@@ -48,10 +48,8 @@ pub struct Videos {
     pub switching: Option<bool>,
     /// Videos the engine gave up on: their track is drawn as a song.
     failed: HashSet<String>,
-    /// The picture fills the window (above the player bar), and whether that made the window
-    /// fullscreen, so leaving puts it back.
+    /// Theater's cinema: the picture fills the screen, the strip and the dock over it.
     pub cinema: bool,
-    went_fullscreen: bool,
     pub frames: VideoFrames,
 }
 
@@ -116,19 +114,16 @@ pub fn pick(on: bool, videos: &Entity<Videos>, queue: &Entity<Queue>, cx: &mut A
     .detach();
 }
 
-/// Fullscreen video on or off. The window goes fullscreen with it, and back only if it was not
-/// already.
+/// Fullscreen video on or off: theater's cinema. From the player view it opens theater straight
+/// into it, as the web's does; off, theater stays in its normal layout.
 pub fn set_cinema(on: bool, videos: &Entity<Videos>, window: &mut Window, cx: &mut App) {
-    let (went, was) = (videos.read(cx).went_fullscreen, window.is_fullscreen());
-    if (on && !was) || (!on && went && was) {
-        window.toggle_fullscreen();
-    }
     videos.update(cx, |v, cx| {
-        // Read before the toggle: the platform answers it later.
-        v.went_fullscreen = on && (went || !was);
         v.cinema = on;
         cx.notify();
     });
+    if on {
+        super::theater::set_open(true, window, cx);
+    }
 }
 
 /// The video model, the picture view and the glow's frames, made once for the window (a rebuild
@@ -189,7 +184,6 @@ pub fn init(
         switching: None,
         failed: HashSet::new(),
         cinema: false,
-        went_fullscreen: false,
         frames: frames.clone(),
     });
     let picture = cx.new(|cx| Picture::new(frames, playback, queue.clone(), cx));
@@ -386,7 +380,8 @@ impl Render for Picture {
         // At the box as last laid out (anchored to the window), so a frame late while it moves.
         let over = self.stage_at.get().filter(|_| self.full_at.get().is_none()).map(|b| {
             let ui = cx.global::<Ui>();
-            let (classic, playback) = (ui.panels.read(cx).classic, ui.playback.clone());
+            let p = ui.panels.read(cx);
+            let (classic, playback) = (p.classic && !p.theater, ui.playback.clone());
             let pb = playback.read(cx);
             let (now, volume) = (pb.now.clone(), pb.volume);
             let videos = videos(cx);
