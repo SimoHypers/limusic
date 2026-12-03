@@ -1728,6 +1728,24 @@
 		"rejected_open": "Open my version"
 	},
 	"limusic": {
+		"drafts": {
+			"title": "Lyric drafts",
+			"hint": "Unfinished lyric edits saved on this device.",
+			"count": "{count} saved on this device",
+			"empty": "No lyric drafts",
+			"empty_hint": "Lyrics you start in the editor are saved here until you send them.",
+			"open": "Open",
+			"opening": "Opening…",
+			"progress": "{timed}/{total} lines timed",
+			"editing_published": "Editing published",
+			"new": "New",
+			"delete_title": "Delete this draft?",
+			"delete_desc": "Your unfinished lyric edits for “{title}” will be removed from this device.",
+			"delete_confirm": "Delete draft",
+			"page": "Page {page} of {total}",
+			"prev_page": "Previous page",
+			"next_page": "Next page"
+		},
 		"none_title": "No account needed",
 		"none_hint": "Sending your first lyrics makes one, without a name.",
 		"account": "Your account",
@@ -2027,6 +2045,7 @@
 		"collab_refused": "YouTube Music didn't give an invite link for this playlist.",
 		"collab_left_unlisted": "Collaboration didn't turn on, and the playlist is now unlisted instead of private.",
 		"collab_joined": "Joined collaborative playlist",
+		"draft_deleted": "Draft deleted",
 		"collab_already_joined": "You're already a collaborator on this playlist.",
 		"collab_invite_invalid": "This invite link doesn't work anymore. The owner may have turned collaboration off.",
 		"playlist_deleted": "Playlist deleted",
