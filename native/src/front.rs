@@ -3,8 +3,10 @@
 //! so they honour the proxy setting), and the bundled icons.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Mutex;
 
 use gpui::{AssetSource, SharedString};
 use http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
@@ -59,16 +61,61 @@ impl HttpClient for Http {
 
     fn send(&self, req: Request<AsyncBody>) -> BoxFuture<anyhow::Result<Response<AsyncBody>>> {
         let url = req.uri().to_string();
+        if let Some(body) = FETCHED.lock().unwrap().get(&url) {
+            return Box::pin(async move { Ok(Response::builder().status(200).body(body.into())?) });
+        }
         // reqwest needs tokio; GPUI's executor is not one.
         let job = limusic_core::rt::spawn(async move {
             let resp = limusic_core::http::client().get(&url).send().await?;
             let status = resp.status().as_u16();
-            anyhow::Ok((status, resp.bytes().await?))
+            anyhow::Ok((url, status, resp.bytes().await?.to_vec()))
         });
         Box::pin(async move {
-            let (status, bytes) = job.await??;
-            Ok(Response::builder().status(status).body(AsyncBody::from(bytes.to_vec()))?)
+            let (url, status, body) = job.await??;
+            if status == 200 {
+                FETCHED.lock().unwrap().put(url, body.clone());
+            }
+            Ok(Response::builder().status(status).body(AsyncBody::from(body))?)
         })
+    }
+}
+
+/// Pictures as they came off the network, the newest up to `KEEP_FETCHED`: a cover the cover cache
+/// let go (`ui/covers.rs`, D51) decodes again from here instead of downloading again. A 400 px
+/// cover is tens of KB here and 640 KB decoded.
+static FETCHED: Mutex<Fetched> = Mutex::new(Fetched { by_url: None, bytes: 0, tick: 0 });
+const KEEP_FETCHED: usize = 24 << 20;
+
+struct Fetched {
+    by_url: Option<HashMap<String, (Vec<u8>, u64)>>,
+    bytes: usize,
+    tick: u64,
+}
+
+impl Fetched {
+    fn get(&mut self, url: &str) -> Option<Vec<u8>> {
+        self.tick += 1;
+        let (body, used) = self.by_url.as_mut()?.get_mut(url)?;
+        *used = self.tick;
+        Some(body.clone())
+    }
+
+    fn put(&mut self, url: String, body: Vec<u8>) {
+        self.tick += 1;
+        let map = self.by_url.get_or_insert_with(HashMap::new);
+        self.bytes += body.len();
+        if let Some((old, _)) = map.insert(url, (body, self.tick)) {
+            self.bytes -= old.len();
+        }
+        while self.bytes > KEEP_FETCHED {
+            let Some(oldest) =
+                map.iter().min_by_key(|(_, (_, used))| *used).map(|(u, _)| u.clone())
+            else {
+                break;
+            };
+            let (body, _) = map.remove(&oldest).expect("found above");
+            self.bytes -= body.len();
+        }
     }
 }
 

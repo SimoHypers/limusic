@@ -11,6 +11,7 @@
 mod account;
 mod bar;
 mod cards;
+mod covers;
 mod detail;
 mod grid;
 mod history;

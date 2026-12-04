@@ -238,6 +238,9 @@ pub fn resolve(
 ) -> Option<Option<Art>> {
     let got = match src {
         None => return Some(None),
+        Some(ImageSource::Resource(gpui::Resource::Uri(u))) => {
+            super::covers::load(&super::covers::Key::Net(u.clone()), window, cx)
+        }
         Some(ImageSource::Resource(r)) => window.use_asset::<ImgResourceLoader>(r, cx),
         Some(ImageSource::Custom(f)) => f(window, cx),
         Some(ImageSource::Render(r)) => Some(Ok(r.clone())),

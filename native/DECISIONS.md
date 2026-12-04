@@ -224,6 +224,8 @@ already pays for.
 native app never starts a playlist-index crawl of its own.
 
 ### D18. Covers from disk are decoded at the size they are drawn (2026-12-02)
+Extended by D51 (2026-12-04): web art no longer keeps GPUI's own loader as is, every picture loads
+through `ui/covers.rs`.
 **Decision:** a thumbnail that is an absolute path (local music art) loads through
 `widgets::DiskCover`, a GPUI `Asset` that decodes the file and crops it to the size the caller
 asks for; web art keeps GPUI's own loader with Google's sized URLs. Every cover goes through
@@ -823,6 +825,41 @@ The checklist is already the agreed list of work, so an issue per item would onl
 **Binds:** D36 still holds. The artifacts are test builds: no signing, installer, updater,
 `latest.json` or release, and nobody announces them as a beta. Every PR that finishes or finds an
 item updates PARITY.md in the same PR. The branch is long-lived and shared: never force-push it.
+
+### D51. Every picture loads through one cover cache that lets go of what the window no longer draws (2026-12-04, memory growth)
+**Decision:** covers, banners, backdrops and avatars, from the network or from disk, load only
+through `ui/covers.rs` (`cover_src`, `covers::net`, `motion::resolve`). It counts what each holds.
+Every 16 MB of new covers, once none has landed for a second (or after five, for a list scrolled
+without a pause), it sweeps: `window.refresh()` makes
+every view draw again, cached ones included, so each cover on screen passes through it in that
+frame; the frame after, every cover that did not gives up its GPU texture, and the decoded ones
+past the newest 64 MB are dropped from GPUI's cache, then `malloc_trim`. A cover something else
+still holds (a crossfade's last song) counts as drawn. The HTTP client keeps the last 24 MB of
+pictures as downloaded, so a cover let go decodes again without a download.
+**Why:** GPUI's asset cache keeps every picture it decodes, in RAM and as a texture, until the app
+quits: about 11 MB of RAM and 16 MiB of GPU memory per new page of covers, never returned
+(measured, 20 pages: RAM 102 to 322 MB, GPU 96 to 416 MiB). With the cache, the same run levels at
+150 to 185 MB and 160 MiB with nothing downloaded twice. A texture can only be freed when no frame
+can replay it: a cached view repaints its last frame's primitives, so the sweep trusts only a frame
+where everything drew again. A texture dropped from a cover still held is uploaded again in the
+frame that draws it (no blank; going back measured no slower frame than a first visit). Only a page
+past the newest 64 MB shows its covers once they have decoded again from the kept downloads.
+**Binds:** never `img(url)` or `img(path)`: go through `cover_src` or `covers::net`. Never keep a
+cover's `Arc<RenderImage>` across renders to paint it later; resolve it in each render
+(`motion::resolve`). Something that must (a crossfade) keeps the `Arc` itself and is safe.
+
+### D52. Memory budget: 250 to 450 MB in normal use, and back to the baseline when done (2026-12-05, maintainer)
+**Decision:** playing songs and browsing, the native app stays between 250 and 450 MB resident
+(Mission Center's number: resident memory minus file pages). Anything above that without a music
+video playing is a bug. Memory and GPU memory used by something (a page, a long list, a video, a
+song's lyrics) go back to the baseline once it is done, within about a minute; nothing grows with how
+long the app has run.
+**Why:** the port exists to be lighter than the Tauri app (about 520 MB in the same use); a native
+app that keeps growing loses its reason to exist. After D51 the owner's own session still reached
+600 to 700 MB and 379 MiB of GPU memory at idle.
+**Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
+holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
+and the level a minute after. A video may go above the budget only while it plays.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
     Corners, Div, Entity, FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, ObjectFit,
-    Pixels, RenderImage, SharedString, SharedUri, Window,
+    Pixels, RenderImage, SharedString, Window,
 };
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -104,13 +104,9 @@ fn logo_square(side: Pixels, radius: Pixels, bg: Hsla, fg: Hsla) -> Div {
 /// on this disk.
 pub(super) fn cover_src(song: &SongItem, want: u32) -> Option<ImageSource> {
     match song.thumbnail.as_deref() {
-        Some(url) if url.starts_with("http") => Some(SharedUri::from(thumb(url, want)).into()),
+        Some(url) if url.starts_with("http") => Some(super::covers::net(thumb(url, want))),
         Some(path) if Path::new(path).is_absolute() => {
-            let key = (Arc::<Path>::from(Path::new(path)), want);
-            Some(
-                (move |window: &mut Window, cx: &mut App| window.use_asset::<DiskCover>(&key, cx))
-                    .into(),
-            )
+            Some(super::covers::src(super::covers::Key::Disk(Arc::from(Path::new(path)), want)))
         }
         _ => None,
     }
@@ -156,9 +152,9 @@ pub(super) fn zoomed_cover(
     .into_any_element()
 }
 
-/// A cover file decoded at the size it is asked for. The scan keeps a local file's art as the
-/// full-size picture (megabytes once decoded), and GPUI's image cache never lets go of what it loads.
-enum DiskCover {}
+/// A cover file decoded at the size it is asked for: the scan keeps a local file's art as the
+/// full-size picture, megabytes once decoded. Loaded through `covers` (D18, D51).
+pub(super) enum DiskCover {}
 
 impl Asset for DiskCover {
     type Source = (Arc<Path>, u32);

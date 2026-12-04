@@ -574,7 +574,7 @@ fn link(
 /// A round picture, or the person icon where there is none.
 fn avatar(url: Option<&str>, side: f32, cx: &App) -> AnyElement {
     match url.filter(|u| !u.is_empty()) {
-        Some(u) => img(thumb(u, (side * 3.) as u32))
+        Some(u) => img(super::covers::net(thumb(u, (side * 3.) as u32)))
             .size(px(side))
             .flex_none()
             .rounded_full()
@@ -699,7 +699,7 @@ impl Channels {
             let t_hover = if idle { h.t } else { 0. };
             let (pick_key, pick_name) = (key.clone(), name.clone());
             let picture = match thumb_url.as_deref().filter(|u| !u.is_empty()) {
-                Some(u) => img(thumb(u, 96))
+                Some(u) => img(super::covers::net(thumb(u, 96)))
                     .size_10()
                     .flex_none()
                     .rounded_full()

@@ -59,7 +59,7 @@ the pinned crate.
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
-| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes. Never `img(path)` from disk (D18) |
+| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
@@ -112,6 +112,10 @@ the pinned crate.
 12. **A control floating over content is a solid `div` in an `.occlude()`** (D47): opaque
     `Hsla { a: 1., ..theme.popover }` fill, the accent wash blended over it, never a kit Button's
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
+13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
+    `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
+    frees the texture and the decoded picture of what no frame drew, so a cover kept from an
+    earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
 
 ## 5. Recipe: porting a page
 
@@ -133,8 +137,8 @@ the pinned crate.
 - Compared side by side with the Tauri screen: spacing, type, hover and press states,
   transitions, loading, empty and error states. Every visible difference named in the PR,
   each either fixed or argued as an improvement (D14, D39).
-- No hardcoded colour, string, `Button::new`, `img(path)`, `Tab::icon()`, `invisible()` on a
-  control, or uncoloured `icon(..)`.
+- No hardcoded colour, string, `Button::new`, `img(path)`, `img(url)`, `Tab::icon()`, `invisible()`
+  on a control, or uncoloured `icon(..)`.
 - Hover surfaces and scroll probed, numbers in the PR.
 - Section 7 is done: anything you learned is written down before you stop.
 
@@ -173,6 +177,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Compare CPU cost in instructions, never in "% of a core".** The clock this box runs a light
   load at swings 0.9-3.8 GHz with whatever else is busy: one music video read 14%, 25% and 39%
   with the same 295 M instructions/s. Count with `perf stat -e instructions:u` (D44 correction).
+- **`window.refresh()` makes every view draw again next frame, `AnyView::cached` ones too**, and an
+  `on_next_frame` callback runs at the start of the next frame, before it draws. A callback
+  registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
 - **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
   the process grew about 40 MB per video and never shrank (D44).
 - **`.dropdown_menu_with_anchor(..)` returns `DropdownMenuPopover<Button>`**, not `Button`: a

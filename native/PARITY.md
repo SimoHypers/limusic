@@ -56,6 +56,11 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Play, skip, seek, queue
 - [x] OS media keys and now playing
 - [x] Toasts and loading skeletons
+- [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
+      (05506d35, D51)
+- [ ] Memory comes back down after a music video (about 200 MB stays for minutes after it ends)
+- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
+- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
 
 ### Shell and navigation
 
