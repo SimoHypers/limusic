@@ -32,6 +32,8 @@ dirs = "6"
 chrono = "0.4"
 # Shrinking covers from disk (`widgets::cover`). GPUI's own image crate, so nothing new is built.
 image = { version = "0.25", default-features = false }
+# Glyph outlines for the lyrics' glow (`lyrics/sweep.rs`). GPUI's SVG renderer already builds it.
+ttf-parser = "0.25"
 # Music video frames (ui/video.rs): the engine's player crate, and the window's display connection
 # for mpv's VA-API decoding. Both already in the tree.
 player = { path = "../crates/player" }

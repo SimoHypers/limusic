@@ -164,35 +164,57 @@ macro_rules! fonts {
     };
 }
 
+/// Each bundled family's bold face, which the lyrics also read glyph outlines from (their glow).
+const BOLD: [(&str, &[u8]); 6] = [
+    ("Oxanium", include_bytes!("../assets/fonts/Oxanium-700.ttf")),
+    ("IBM Plex Sans", include_bytes!("../assets/fonts/IBMPlexSans-700.ttf")),
+    ("Montserrat", include_bytes!("../assets/fonts/Montserrat-700.ttf")),
+    ("Outfit", include_bytes!("../assets/fonts/Outfit-700.ttf")),
+    ("DM Sans", include_bytes!("../assets/fonts/DMSans-700.ttf")),
+    ("Google Sans", include_bytes!("../assets/fonts/GoogleSans-700.ttf")),
+];
+
+/// Each bundled family's semibold face: the background vocals' and readings' outlines.
+const SEMIBOLD: [(&str, &[u8]); 6] = [
+    ("Oxanium", include_bytes!("../assets/fonts/Oxanium-600.ttf")),
+    ("IBM Plex Sans", include_bytes!("../assets/fonts/IBMPlexSans-600.ttf")),
+    ("Montserrat", include_bytes!("../assets/fonts/Montserrat-600.ttf")),
+    ("Outfit", include_bytes!("../assets/fonts/Outfit-600.ttf")),
+    ("DM Sans", include_bytes!("../assets/fonts/DMSans-600.ttf")),
+    ("Google Sans", include_bytes!("../assets/fonts/GoogleSans-600.ttf")),
+];
+
+/// The bold face of `family`, or IBM Plex Sans's for a family that is not bundled.
+fn bold_face(family: &str) -> &'static [u8] {
+    BOLD.iter().find(|(f, _)| *f == family).unwrap_or(&BOLD[1]).1
+}
+
+/// The semibold face of `family` below bold, its bold face from there up.
+pub fn outline_face(family: &str, weight: gpui::FontWeight) -> &'static [u8] {
+    if weight.0 >= 700. {
+        return bold_face(family);
+    }
+    SEMIBOLD.iter().find(|(f, _)| *f == family).unwrap_or(&SEMIBOLD[1]).1
+}
+
 /// Load the bundled faces. Once, at startup.
 pub fn load_fonts(cx: &mut App) {
     let fonts = fonts!(
         "Oxanium-400.ttf",
         "Oxanium-500.ttf",
-        "Oxanium-600.ttf",
-        "Oxanium-700.ttf",
         "IBMPlexSans-400.ttf",
         "IBMPlexSans-500.ttf",
-        "IBMPlexSans-600.ttf",
-        "IBMPlexSans-700.ttf",
         "Montserrat-400.ttf",
         "Montserrat-500.ttf",
-        "Montserrat-600.ttf",
-        "Montserrat-700.ttf",
         "Outfit-400.ttf",
         "Outfit-500.ttf",
-        "Outfit-600.ttf",
-        "Outfit-700.ttf",
         "DMSans-400.ttf",
         "DMSans-500.ttf",
-        "DMSans-600.ttf",
-        "DMSans-700.ttf",
         "GoogleSans-400.ttf",
         "GoogleSans-500.ttf",
-        "GoogleSans-600.ttf",
-        "GoogleSans-700.ttf",
     );
-    if let Err(e) = cx.text_system().add_fonts(fonts.into()) {
+    let bold = BOLD.iter().chain(&SEMIBOLD).map(|(_, b)| Cow::Borrowed(*b));
+    if let Err(e) = cx.text_system().add_fonts(fonts.into_iter().chain(bold).collect()) {
         tracing::warn!("bundled fonts not loaded, using the system's: {e}");
     }
 }
