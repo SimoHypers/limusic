@@ -1,8 +1,8 @@
 //! Romanized lyrics (issue #202): a Latin-script reading under each line of a song in a script the
 //! listener may not read.
 //!
-//! Apple Music's own pronunciation lines come first. Boidu serves Apple's TTML, which carries a
-//! human-written, word-timed `<transliteration>`; `lyrics::parse_ttml_aaml` keeps it, and a song
+//! Apple Music's own pronunciation lines come first. Apple's lyrics carry a human-written,
+//! word-timed transliteration (LyricsPlus sends it, `lyrics::parse_ttml_aaml` keeps it), and a song
 //! that has it is left alone here. Everything else goes through a local engine, offline and
 //! deterministic:
 //!

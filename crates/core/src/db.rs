@@ -370,6 +370,19 @@ impl Db {
         if let Err(e) = migrate_plays(&mut conn) {
             tracing::warn!(error = %e, "moving plays into listens failed, will retry");
         }
+        // The lyric editor played through the counted player, so every loop over a line while
+        // syncing added to the song's time and the Recap filled up with the songs being synced.
+        // One play can't be heard for longer than the song, so cap the rows already written.
+        if version < 5 {
+            // Marked done only once it worked: it runs in one transaction, so a failure leaves
+            // nothing half-capped and the next launch tries again.
+            match cap_listen_secs(&conn) {
+                Ok(()) => {
+                    let _ = conn.execute_batch("PRAGMA user_version = 5");
+                }
+                Err(e) => tracing::warn!(error = %e, "capping listen times failed, will retry"),
+            }
+        }
         // One-time migration of the pre-multi-account single session into `accounts`. The legacy
         // settings rows stay in place as projections of the active account (see `StoredAccount`).
         let legacy_cookie = conn
@@ -1171,6 +1184,16 @@ impl Db {
         );
     }
 
+    pub fn has_playlist_track(&self, playlist_id: &str, video_id: &str) -> bool {
+        let conn = self.0.lock().unwrap();
+        conn.query_row(
+            "SELECT 1 FROM playlist_track WHERE playlist_id = ?1 AND video_id = ?2",
+            [playlist_id, video_id],
+            |_| Ok(()),
+        )
+        .is_ok()
+    }
+
     pub fn forget_playlist(&self, playlist_id: &str) {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
@@ -1293,6 +1316,17 @@ impl Db {
             }
         }
         out
+    }
+
+    /// Row id of `video_id` in a local playlist, if present.
+    pub fn local_playlist_row_for_video(&self, id: i64, video_id: &str) -> Option<i64> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row(
+            "SELECT id FROM local_playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2",
+            rusqlite::params![id, video_id],
+            |r| r.get(0),
+        )
+        .ok()
     }
 
     /// Append `(video_id, song_json)` rows, answering per row whether it went in: `false` is a
@@ -1587,6 +1621,40 @@ fn all<T>(
     let Ok(mut stmt) = conn.prepare(sql) else { return Vec::new() };
     let out = stmt.query_map(args, map).map(|rows| rows.flatten().collect()).unwrap_or_default();
     out
+}
+
+/// Cut each `listens` row down to its song's length. A song with no known length is left alone.
+fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
+    let songs: Vec<(String, String)> = {
+        let mut stmt = conn.prepare("SELECT video_id, song_json FROM listen_songs")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    // One UPDATE against a temp table of lengths: `listens` has no index on video_id, so an
+    // UPDATE per song scanned the whole table each time (46 s for 10k songs over 100k listens).
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE listen_caps (video_id TEXT PRIMARY KEY, len INTEGER NOT NULL)",
+    )?;
+    {
+        let mut insert = tx.prepare("INSERT OR REPLACE INTO listen_caps VALUES (?1, ?2)")?;
+        for (video_id, json) in songs {
+            let duration = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.get("duration")?.as_str().map(str::to_owned));
+            let len = crate::state::parse_duration_ms(duration.as_deref()) / 1000;
+            if len > 0 {
+                insert.execute(rusqlite::params![video_id, len])?;
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE listens SET secs = (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)
+         WHERE secs > (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)",
+        [],
+    )?;
+    tx.execute_batch("DROP TABLE temp.listen_caps")?;
+    tx.commit()
 }
 
 /// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
@@ -1970,6 +2038,27 @@ mod tests {
         assert_eq!(row["source"], "Limusic");
         assert_eq!(row["via"], "Boidu");
         assert_eq!(row["pinned"], true);
+        drop(d);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// Time heard while syncing lyrics (a play far longer than its song) is cut to the song's length.
+    #[test]
+    fn opening_the_db_caps_listens_at_the_song_length() {
+        let path = std::env::temp_dir().join("limusic-listen-cap-test.sqlite");
+        std::fs::remove_file(&path).ok();
+        {
+            let d = Db::open(&path).unwrap();
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 100, 1800);
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 200, 90);
+            d.record_listen("b", r#"{"video_id":"b"}"#, 150, 900);
+            d.0.lock().unwrap().execute_batch("PRAGMA user_version = 4").unwrap();
+        }
+        let d = Db::open(&path).unwrap();
+        let mut songs = d.listening(0, 1_000).songs;
+        songs.sort_by_key(|s| s.3);
+        assert_eq!((songs[0].1, songs[0].2), (2, 185 + 90), "capped at 3:05, short play kept");
+        assert_eq!(songs[1].2, 900, "no length, left alone");
         drop(d);
         std::fs::remove_file(&path).ok();
     }

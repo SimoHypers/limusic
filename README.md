@@ -202,8 +202,8 @@ Open the panel with the microphone button in the player bar, next to the queue
 button. It takes the same side of the window as the queue, so opening one closes
 the other.
 
-Nine sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/), [Boidu](https://boidu.dev),
-Unison, LyricsPlus, [LRCLIB](https://lrclib.net), YouTube Music's own lyrics,
+Nine sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/), Unison,
+LyricsPlus, [Lrc.Red](https://lrc.red), [LRCLIB](https://lrclib.net), YouTube Music's own lyrics,
 then Netease, QQ Music and Kugou. Synced lyrics from any of them beat plain
 text from one higher up, and plain text is the fallback when nobody has a
 synced version. Matching is keyed on the track's exact length, because popular

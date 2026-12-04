@@ -1011,7 +1011,6 @@
 		"translation": "Traduction",
 		"translation_hint": "Afficher la traduction sous chaque ligne si la source la propose",
 		"about": {
-			"boidu": "Base de données Better Lyrics. Paroles mot à mot pour les titres déjà consultés par la communauté.",
 			"lyricsplus": "Paroles Apple Music, mot à mot, avec la romanisation officielle Apple.",
 			"lrclib": "Bibliothèque libre et ouverte de paroles synchronisées. Offre la plus large couverture.",
 			"youtube": "Paroles officielles intégrées à YouTube Music sous licence.",

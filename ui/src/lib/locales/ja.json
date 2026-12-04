@@ -901,7 +901,6 @@
 		"translation": "翻訳",
 		"translation_hint": "一部の提供元が提供する各行の下の対訳を表示",
 		"about": {
-			"boidu": "Better Lyricsデータベース。検索実績のある楽曲の単語単位の同期歌詞を提供します。",
 			"lyricsplus": "Apple Musicの歌詞。単語単位の同期とApple独自のローマ字表記に対応しています。",
 			"lrclib": "同期歌詞のオープンライブラリ。最も幅広い楽曲を網羅しています。",
 			"youtube": "ライセンス許諾されたYouTube Music公式の歌詞。",

@@ -1,5 +1,5 @@
 // Singers and background vocals as the lyrics view lays them out: `agent` on a line (Limusic's
-// lyrics only), `bg` on a word (Limusic's, and Apple's through Boidu, LyricsPlus and Unison), and
+// lyrics only), `bg` on a word (Limusic's, and Apple's through LyricsPlus and Unison), and
 // the singers' names Limusic gives (`turns`). Pure, so `lyricvoices.check.ts` can run it.
 import type { LyricLine, LyricWord, Singers } from './api';
 import { UNSPACED } from './lyricsedit.ts';
