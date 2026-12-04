@@ -27,8 +27,8 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
   `t("key")` with the English text added to `ui/src/lib/locales/en.json` only (the other locale
   files belong to Weblate); HugeIcons through `native/icons.mjs`.
 - Use `Button::new` (use `widgets::button`), `img(path)` on a file from disk or `img(url)` (use
-  `widgets::cover_src` or `covers::net`, D51), `Tab::icon()` (use `widgets::icon_tab`), `invisible()` on a control, or
-  `icon(..)` without a colour. SCREENS.md section 6 has the full list.
+  `widgets::cover_src` or `covers::net`, D51), `Tab::icon()` (use `widgets::icon_tab`),
+  `invisible()` on a control, or `icon(..)` without a colour. SCREENS.md section 6 has the full list.
 - Make a cached view inside a page, or animate inside a page (D24, D42). SCREENS.md section 4.
 - Let `crates/innertube` know about the UI or the OS, or let the UI talk to YouTube directly.
 - Send YouTube requests in loops or over many videos while testing. The user's IP gets flagged.
