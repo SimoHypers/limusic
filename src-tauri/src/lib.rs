@@ -1,7 +1,6 @@
 //! Limusic Tauri app. Wires transport + player + db + orchestrator behind the command boundary.
 
 mod appicon;
-mod autopause;
 mod commands;
 mod diagnostics;
 mod hotkeys;
@@ -1075,7 +1074,6 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             taskbar::init(&handle);
 
-            autopause::spawn(app_state.clone());
             import::spawn_auto_updates(app_state.clone());
 
             // The login entry runs whichever binary last wrote it. A dev build that wrote it leaves
