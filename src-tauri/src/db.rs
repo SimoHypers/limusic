@@ -601,9 +601,39 @@ impl Db {
 
     /// Insert or refresh a saved account. `added_at` is deliberately not updated on conflict: a
     /// re-login refreshes the cookie and identity, not the account's place in the list order.
+    ///
+    /// The id follows the SAPISID, which Google mints anew on every fresh sign-in, so signing back
+    /// into an expired account arrives under a new id (#801). Any other row with the same email is
+    /// that account's dead session: it is replaced, and its place in the list is kept.
     pub fn upsert_account(&self, account: &StoredAccount) -> rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
-        conn.execute(
+        let email = account
+            .account_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+            .and_then(|info| info.get("email")?.as_str().map(str::to_owned))
+            .filter(|email| !email.is_empty());
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut added_at = account.added_at;
+        if let Some(email) = &email {
+            const SAME: &str = "id <> ?1 AND json_valid(account_json) \
+                 AND lower(json_extract(account_json, '$.email')) = lower(?2)";
+            let older: Option<i64> = tx.query_row(
+                &format!("SELECT MIN(added_at) FROM accounts WHERE {SAME}"),
+                [&account.id, email],
+                |r| r.get(0),
+            )?;
+            if let Some(older) = older {
+                added_at = added_at.min(older);
+                tx.execute(&format!("DELETE FROM accounts WHERE {SAME}"), [&account.id, email])?;
+                // The surviving row may predate the stale one (an earlier upsert), so move it up.
+                tx.execute(
+                    "UPDATE accounts SET added_at = MIN(added_at, ?2) WHERE id = ?1",
+                    rusqlite::params![account.id, older],
+                )?;
+            }
+        }
+        tx.execute(
             "INSERT INTO accounts(id, session_cookie, data_sync_id, selected_identity_json, \
              account_json, visitor_data, added_at) \
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7) \
@@ -620,10 +650,10 @@ impl Db {
                 account.selected_identity_json,
                 account.account_json,
                 account.visitor_data,
-                account.added_at
+                added_at
             ],
         )?;
-        Ok(())
+        tx.commit()
     }
 
     /// Saved accounts, oldest first. No raw auth material leaves this function's callers except
@@ -2352,6 +2382,42 @@ mod tests {
         d.remove_account(&a.id);
         assert!(d.get_account(&a.id).is_none());
         assert_eq!(d.list_accounts().len(), 1);
+    }
+
+    /// #801: signing back into an expired account mints a new SAPISID, so a new id. The dead row
+    /// with the same email goes, the new one takes its place in the list, other accounts stay.
+    #[test]
+    fn a_fresh_sign_in_replaces_the_same_accounts_dead_row() {
+        let d = db();
+        let row = |sapisid: &str, json: &str, added_at| StoredAccount {
+            id: account_key(&format!("SAPISID={sapisid}")).unwrap(),
+            session_cookie: format!("SAPISID={sapisid}"),
+            data_sync_id: None,
+            selected_identity_json: None,
+            account_json: Some(json.into()),
+            visitor_data: None,
+            added_at,
+        };
+        d.upsert_account(&row("old", r#"{"name":"A","email":"a@x.com"}"#, 100)).unwrap();
+        d.upsert_account(&row("b", r#"{"name":"B","email":"b@x.com"}"#, 200)).unwrap();
+        d.upsert_account(&row("noemail", r#"{"name":"C"}"#, 300)).unwrap();
+        let fresh = row("new", r#"{"name":"A","email":"A@x.com"}"#, 900);
+        d.upsert_account(&fresh).unwrap();
+
+        let accounts = d.list_accounts();
+        let ids: Vec<_> = accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                fresh.id.as_str(),
+                &account_key("SAPISID=b").unwrap(),
+                &account_key("SAPISID=noemail").unwrap()
+            ]
+        );
+        assert_eq!(accounts[0].added_at, 100, "keeps the replaced row's place");
+        // A row without an email is never folded into another.
+        d.upsert_account(&row("noemail2", r#"{"name":"C"}"#, 400)).unwrap();
+        assert_eq!(d.list_accounts().len(), 4);
     }
 
     /// Switching to a saved account flips the `active_account` pointer in the same transaction as
