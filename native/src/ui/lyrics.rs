@@ -123,9 +123,10 @@ impl Glide {
     }
 }
 
-/// What the lines were laid out for: song, enlarged, theater, romanized, translated, size, width.
+/// What the lines were laid out for: song, enlarged, theater, romanized, translated, size, width,
+/// height.
 /// Another layout places the line again with a jump.
-type Placed = (String, bool, bool, bool, bool, u32, u32);
+type Placed = (String, bool, bool, bool, bool, u32, u32, u32);
 
 pub struct LyricsView {
     state: Arc<AppState>,
@@ -391,9 +392,13 @@ impl Render for LyricsView {
                 let n = ly.lines.len();
                 // Theater moves the view into another column, and the size, the width and the
                 // romanized or translated lines move every line: place the line again there.
-                let width = f32::from(self.scroll.bounds().size.width).round() as u32;
+                let view = self.scroll.bounds().size;
+                let width = f32::from(view.width).round() as u32;
+                // The height too: the line lands at 37% of it.
+                let height = f32::from(view.height).round() as u32;
                 let size_key = (prefs.size * 100.).round() as u32;
-                let key = (id.clone(), expanded, theater, show_rom, show_tr, size_key, width);
+                let key =
+                    (id.clone(), expanded, theater, show_rom, show_tr, size_key, width, height);
                 let geom = self.geometry(n).filter(|_| self.laid_out.as_ref() == Some(&key));
                 self.follow(key.clone(), scroll_to, geom.as_deref(), window, cx);
                 self.laid_out = Some(key);

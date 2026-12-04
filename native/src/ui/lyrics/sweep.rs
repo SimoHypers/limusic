@@ -135,10 +135,12 @@ pub fn progress(w: &LyricWord, ms: f64) -> f32 {
 /// The words of a line are being sung, or a held note in them still crests or glows: the line
 /// needs every frame.
 pub fn busy(words: &[LyricWord], ms: f64) -> bool {
-    let (Some(a), Some(b)) = (words.first(), words.last()) else { return false };
+    let Some(a) = words.first() else { return false };
+    // The last to end, not the last listed: background vocals can outlast the lead.
+    let end = words.iter().map(|w| w.end_ms).max().unwrap_or(a.end_ms);
     let tail =
         if words.iter().any(|w| letters(w).is_some()) { HALO_HOLD_MS + HALO_OUT_MS } else { 50. };
-    ms >= a.start_ms as f64 - 50. && ms <= b.end_ms as f64 + tail
+    ms >= a.start_ms as f64 - 50. && ms <= end as f64 + tail
 }
 
 /// How far into its crest a held letter is at `ms`: 0 to 1 at 40% and back to 0, on the crest's
@@ -223,6 +225,8 @@ pub fn run(
             let lr = at..at + l.text.len();
             at = lr.end;
             let letter = l.text.chars().next();
+            // A letter with a combining mark sweeps as shaped text: the crest draws one character.
+            let single = l.text.chars().nth(1).is_none();
             if glow && ink.dark {
                 let t = halo(l, w, ms, ink);
                 if let Some(letter) = letter.filter(|_| t > 0.) {
@@ -233,7 +237,7 @@ pub fn run(
                 continue;
             }
             let p = progress(l, ms);
-            match crest(l, ms, ink).zip(letter) {
+            match crest(l, ms, ink).zip(letter.filter(|_| single)) {
                 Some(c) => {
                     marks.push((lr.clone(), clear));
                     over.push(Over { range: lr, p, crest: Some(c), rtl });

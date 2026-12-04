@@ -62,7 +62,9 @@ pub fn turns(
     let out = lines
         .iter()
         .map(|l| {
-            if l.text.trim().is_empty() && l.words.as_ref().is_none_or(|w| w.is_empty()) {
+            // A break as the view draws one: no words, and no text or a lone note.
+            let text = l.text.trim();
+            if (text.is_empty() || text == "♪") && l.words.as_ref().is_none_or(|w| w.is_empty()) {
                 return None;
             }
             let agent = l.agent.as_deref();
@@ -197,9 +199,12 @@ mod tests {
 
         let names =
             BTreeMap::from([("v1".to_owned(), "Ana".to_owned()), ("v2".into(), " ".into())]);
-        let t =
-            turns(&[line(Some("v1"), &[]), line(Some("v1"), &[]), line(Some("v2"), &[])], &names);
-        assert_eq!(t, Some(vec![Some("Ana".into()), None, None]));
+        let note = LyricLine { text: "♪".into(), ..Default::default() };
+        let t = turns(
+            &[line(Some("v1"), &[]), note, line(Some("v1"), &[]), line(Some("v2"), &[])],
+            &names,
+        );
+        assert_eq!(t, Some(vec![Some("Ana".into()), None, None, None]), "a break keeps the turn");
         assert_eq!(turns(&plain, &BTreeMap::new()), None);
     }
 
