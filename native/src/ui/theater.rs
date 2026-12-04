@@ -217,7 +217,7 @@ impl Calm {
             }
         })
         .detach();
-        Calm {
+        let mut calm = Calm {
             playing: playback.read(cx).playing,
             idle: false,
             over_dock: false,
@@ -227,7 +227,12 @@ impl Calm {
             on: false,
             free: false,
             free_timer: None,
+        };
+        // A rebuild of the views (an account switch) keeps theater open: count from here.
+        if open {
+            calm.wake(cx);
         }
+        calm
     }
 
     pub fn wake(&mut self, cx: &mut Context<Self>) {
@@ -801,7 +806,9 @@ impl Render for Chrome {
         let (fg, muted) =
             if cinema { (gpui::white(), gpui::white().opacity(0.8)) } else { (tfg, tmuted) };
         let p = self.panels.read(cx);
-        let s = sides(p, &g, false);
+        let mut s = sides(p, &g, false);
+        // Cinema draws no column, so the strip and Up next speak for the queue.
+        s.queue &= !cinema;
         let speed = pb.speed.max(0.01);
         let (position, duration) = (pb.position / speed, pb.duration / speed);
         let pct = if duration > 0. { (position / duration).clamp(0., 1.) as f32 } else { 0. };
@@ -871,9 +878,18 @@ impl Render for Chrome {
                     )
                 })
                 .child(
-                    canvas(move |b, _, _| text_w.set(f32::from(b.size.width)), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
+                    canvas(
+                        move |b, window, _| {
+                            let w = f32::from(b.size.width);
+                            // The clock after it was placed with last frame's width.
+                            if text_w.replace(w) != w {
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 )
                 .relative()
         });
@@ -1185,6 +1201,7 @@ impl Render for Chrome {
                 ),
         );
 
+        let live_card = up.is_some();
         let up_next = self.up_next.clone().filter(|_| up_t > 0.).map(|n| {
             let title = SharedString::from(n.title.clone());
             div()
@@ -1204,13 +1221,12 @@ impl Render for Chrome {
                 .border_1()
                 .border_color(tfg.opacity(0.1))
                 .bg(gpui::Hsla { a: 0.8, ..bg })
-                .hover(move |s| s.bg(bg))
-                .cursor_pointer()
-                .on_click({
+                // Leaving, it names a song that may already play: a click then would skip it.
+                .when(live_card, |d| {
                     let st = self.state.clone();
-                    move |_, _, _| {
+                    d.hover(move |s| s.bg(bg)).cursor_pointer().on_click(move |_, _, _| {
                         engine(&st, |st| Box::pin(async move { st.next_in_queue().await }))
-                    }
+                    })
                 })
                 .child(cover(&n, 48., theme::radius_lg(), 120, cx))
                 .child(

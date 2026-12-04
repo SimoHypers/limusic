@@ -149,10 +149,10 @@ pub struct LyricsView {
     /// The line the view was last moved to, and what it was placed for (song, enlarged): a new
     /// song or a new size jumps instead of gliding.
     scrolled: Option<isize>,
-    placed_for: Option<(String, bool)>,
+    placed_for: Option<(String, bool, bool)>,
     /// What the last frame laid out: until it is these lyrics, a line's bounds are another
     /// layout's (the loading skeleton's), and aiming at them would miss.
-    laid_out: Option<(String, bool)>,
+    laid_out: Option<(String, bool, bool)>,
     glide: Option<Glide>,
     /// The user scrolled: the view stays where they put it until then.
     hands_off_until: Instant,
@@ -213,7 +213,7 @@ impl LyricsView {
     }
 
     /// Move the view to the line about to be sung: a jump on a new song, a glide after that.
-    fn follow(&mut self, key: (String, bool), to: isize, window: &mut Window) {
+    fn follow(&mut self, key: (String, bool, bool), to: isize, window: &mut Window) {
         let ready = self.laid_out.as_ref() == Some(&key);
         if self.placed_for.as_ref() != Some(&key) {
             self.placed_for = Some(key);
@@ -267,7 +267,7 @@ impl Render for LyricsView {
         let (dim, lit) = sweep_colors(cx);
         let p = self.panels.read(cx);
         // Theater shows them at the enlarged size, read from across the room.
-        let expanded = p.big || p.theater;
+        let (expanded, theater) = (p.big || p.theater, p.theater);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let song_secs = pb.song_secs();
@@ -336,8 +336,9 @@ impl Render for LyricsView {
                 // The view moves to a line before it is sung, so it lands as the singer reaches it.
                 let scroll_to = line_at(&ly.lines, ms + 500.);
                 self.drawn = (active, scroll_to, playing);
-                self.follow((id.clone(), expanded), scroll_to, window);
-                self.laid_out = Some((id.clone(), expanded));
+                // Theater moves the view into another column: place the line again there.
+                self.follow((id.clone(), expanded, theater), scroll_to, window);
+                self.laid_out = Some((id.clone(), expanded, theater));
                 let size = if expanded { 30. } else { 20. };
                 let view_h =
                     self.scroll.bounds().size.height.max(window.viewport_size().height * 0.5);
