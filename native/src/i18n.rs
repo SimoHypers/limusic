@@ -101,6 +101,33 @@ pub fn t(key: &str) -> String {
         .to_owned()
 }
 
+/// The English string for `key`, whatever the window speaks: Settings search matches both, so an
+/// English word still finds a row in another language (`tEn`).
+pub fn t_en(key: &str) -> String {
+    if CATALOG.read().unwrap().is_none() {
+        init(None);
+    }
+    let c = CATALOG.read().unwrap();
+    lookup(&c.as_ref().expect("set above").en, key).unwrap_or(key).to_owned()
+}
+
+/// How much of English a catalog has translated, 0..1 (the web's `COVERAGE`): Weblate writes an
+/// untranslated string as "".
+pub fn coverage(id: &str) -> f32 {
+    fn count(v: &Value, filled: bool) -> usize {
+        match v {
+            Value::Object(m) => m.values().map(|v| count(v, filled)).sum(),
+            Value::String(s) => usize::from(!filled || !s.is_empty()),
+            _ => 0,
+        }
+    }
+    static ALL: std::sync::LazyLock<Vec<(&'static str, f32)>> = std::sync::LazyLock::new(|| {
+        let en = count(&parse(CATALOGS[0].1), false).max(1) as f32;
+        CATALOGS.iter().map(|(id, json)| (*id, count(&parse(json), true) as f32 / en)).collect()
+    });
+    ALL.iter().find(|(l, _)| *l == id).map_or(1., |(_, c)| c.min(1.))
+}
+
 /// [`t`] with `{name}` placeholders filled; an unknown one is left as written.
 pub fn tf(key: &str, params: &[(&str, &str)]) -> String {
     let mut s = t(key);

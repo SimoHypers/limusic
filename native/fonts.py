@@ -24,7 +24,7 @@ FONTS = [
         'ibm-plex-sans',
         'IBM Plex Sans',
         ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'greek', 'vietnamese'],
-        [600, 700],
+        [400, 500, 600, 700],
     ),
     # The preset themes' faces (layout.css `.theme-*`), each both body and heading there.
     (
@@ -36,6 +36,8 @@ FONTS = [
     ),
     ('outfit', 'outfit', 'Outfit', ['latin', 'latin-ext'], [400, 500, 600, 700]),
     ('dm-sans', 'dm-sans', 'DM Sans', ['latin', 'latin-ext'], [400, 500, 600, 700]),
+    # Material You's face, and a choice in Settings > Appearance > Typography.
+    ('google-sans', 'google-sans', 'Google Sans', ['latin', 'latin-ext'], [400, 500, 600, 700]),
 ]
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -47,8 +49,14 @@ for package, prefix, family, subsets, weights in FONTS:
         with tempfile.TemporaryDirectory() as tmp:
             parts = []
             for subset in subsets:
-                font = TTFont(files / f'{prefix}-{subset}-wght-normal.woff2')
-                static = instantiateVariableFont(font, {'wght': weight}, updateFontNames=True)
+                path = files / f'{prefix}-{subset}-wght-normal.woff2'
+                try:
+                    static = instantiateVariableFont(
+                        TTFont(path), {'wght': weight}, updateFontNames=True
+                    )
+                except ValueError:
+                    # Google Sans's STAT names only some weights; the names are set below anyway.
+                    static = instantiateVariableFont(TTFont(path), {'wght': weight})
                 static.flavor = None
                 part = pathlib.Path(tmp) / f'{subset}.ttf'
                 static.save(part)

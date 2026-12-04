@@ -255,6 +255,22 @@ pub(super) fn icon_tab(icon_name: &'static str, label: String, gap: f32) -> Tab 
     )
 }
 
+/// Every dialog's presentation: centred, as the web's flex wrapper puts it, fading in as it
+/// settles a few pixels (the kit's default slides down from the window's top edge), on the web's
+/// `bg-popover` with its faint `ring-foreground/5` edge.
+pub(super) fn dialog(
+    d: gpui_component::dialog::Dialog,
+    _: &mut gpui::Window,
+    cx: &App,
+) -> gpui_component::dialog::Dialog {
+    use gpui_component::dialog::DialogEntrance;
+    let theme = cx.theme();
+    d.centered()
+        .entrance(DialogEntrance::FadeSlide)
+        .bg(theme.popover)
+        .border_color(theme.foreground.opacity(0.05))
+}
+
 /// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
 /// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
 /// arrow back with `.when(off, |b| b.cursor_default())`.

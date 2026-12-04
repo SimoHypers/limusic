@@ -49,6 +49,8 @@ fn main() {
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
         ui::open(state, rx, cx);
+        // The window is up: a restored queue may start now (Settings ▸ Resume playback on open).
+        limusic_core::state::UI_MOUNTED.notify_one();
         cx.activate(true);
     });
 }

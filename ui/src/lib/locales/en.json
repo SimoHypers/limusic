@@ -1015,6 +1015,7 @@
 		},
 		"about": {
 			"description": "A beautiful, fast, and lightweight desktop music player powered by Tauri and Svelte.",
+			"description_native": "A beautiful, fast, and lightweight desktop music player, drawn natively on the GPU.",
 			"version": "Version {version}",
 			"check_updates": "Check for updates",
 			"checking_updates": "Checking for updates...",
