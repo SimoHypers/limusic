@@ -315,4 +315,4 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Song notifications
 - [ ] Global hotkeys
 - [ ] Phone device link
-- [ ] Updater and packaging (after parity, D36; CI test builds stand in until then)
+- [ ] Updater and packaging (after parity, D36; CI test builds stand in until then, D50)

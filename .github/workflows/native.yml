@@ -1,7 +1,7 @@
 name: Native app
 
 # The GPUI front-end (native/) on its branch, feat/gpui-native, while it grows toward parity with
-# the Tauri app (native/DECISIONS.md D36). Not a release: nothing here signs, bundles, publishes or
+# the Tauri app (native/DECISIONS.md D36, D50). Not a release: nothing here signs, bundles, publishes or
 # touches latest.json. checks.yml still runs on pull requests into the branch and keeps the Tauri
 # app honest (D1: it must behave the same at every commit).
 #
