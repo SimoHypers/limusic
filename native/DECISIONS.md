@@ -812,6 +812,18 @@ anywhere starts from `widgets::dialog`. Not copied, each waiting on its native f
 notifications, autostart, system titlebar, updater, Contributing, Hotkeys, Devices, Scrobbling,
 karaoke, ambient light, lyric sources, matugen, artwork accent, app icon, zoom, diagnostics.
 
+### D50. The port is open for testing and contributions; its test builds are not a beta (2026-12-04, maintainer)
+**Decision:** `feat/gpui-native` is public, with a draft PR into `dev` that tracks it and carries
+PARITY.md as its body. It is never merged piece by piece. Contributions are PRs into the branch,
+one checklist item each, with no issue (`pr-gate.yml` exempts that base; the open-PR cap still
+holds). `native.yml` builds unsigned Linux, Windows and macOS binaries on every push and PR into
+the branch and keeps them as 14-day Actions artifacts.
+**Why:** the app had only ever run on Linux, and testers on Windows and macOS need something to run.
+The checklist is already the agreed list of work, so an issue per item would only repeat it.
+**Binds:** D36 still holds. The artifacts are test builds: no signing, installer, updater,
+`latest.json` or release, and nobody announces them as a beta. Every PR that finishes or finds an
+item updates PARITY.md in the same PR. The branch is long-lived and shared: never force-push it.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
