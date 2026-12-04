@@ -42,6 +42,18 @@ export type Personal = {
 	saved: Saved[];
 	/** Pinned sidebar playlists, at most MAX_PINS; array order is display order. */
 	pins: string[];
+	/**
+	 * Sidebar chrome switched off, by id: `title` (the app's name), `theme` (the light/dark switch)
+	 * and `discord` (the invite button), tested in `Sidebar.svelte` and switched in Settings ▸ General
+	 * ▸ Sidebar. The rail itself is never one of these: collapsing it is the toggle button's job, and
+	 * hiding that button would strand anyone who did.
+	 */
+	hiddenParts: string[];
+	/**
+	 * Playlists kept out of the sidebar's list, by browseId. Nothing is deleted: the library still
+	 * has them, and home, search and the playlist page don't look at this.
+	 */
+	hiddenPlaylists: string[];
 	/** Last time each playlist/album/artist was played from, keyed by browseId. */
 	recent: Record<string, RecentEntry>;
 	/**
@@ -83,6 +95,8 @@ export function empty(): Personal {
 		picks: [],
 		saved: [],
 		pins: [],
+		hiddenParts: [],
+		hiddenPlaylists: [],
 		recent: {},
 		dismissedSeeds: [],
 		home: defaultHome(),
@@ -108,6 +122,14 @@ export function hydrate(raw: unknown): Personal {
 	}
 	if (Array.isArray(o.pins)) {
 		base.pins = o.pins.filter((p) => typeof p === 'string').slice(0, MAX_PINS);
+	}
+	// Not checked against `SIDEBAR_PARTS`: an id this build doesn't know hides nothing, and dropping
+	// it would forget a part added by a newer build the moment an older one wrote the blob.
+	if (Array.isArray(o.hiddenParts)) {
+		base.hiddenParts = o.hiddenParts.filter((k) => typeof k === 'string');
+	}
+	if (Array.isArray(o.hiddenPlaylists)) {
+		base.hiddenPlaylists = o.hiddenPlaylists.filter((k) => typeof k === 'string');
 	}
 	if (o.recent && typeof o.recent === 'object') base.recent = o.recent;
 	if (Array.isArray(o.dismissedSeeds)) {
@@ -315,6 +337,26 @@ export function togglePin(p: Personal, id: string): 'pinned' | 'unpinned' | 'ful
 	p.pins.push(id);
 	return 'pinned';
 }
+
+/** Flip one sidebar part on or off. Returns whether it is hidden now. */
+export function toggleSidebarPart(p: Personal, id: string): boolean {
+	const hidden = p.hiddenParts.includes(id);
+	p.hiddenParts = hidden ? p.hiddenParts.filter((x) => x !== id) : [...p.hiddenParts, id];
+	return !hidden;
+}
+
+/** Show or hide one playlist in the rail's list. Returns whether it is hidden now. */
+export function toggleHiddenPlaylist(p: Personal, id: string): boolean {
+	const hidden = p.hiddenPlaylists.includes(id);
+	p.hiddenPlaylists = hidden ? p.hiddenPlaylists.filter((x) => x !== id) : [...p.hiddenPlaylists, id];
+	return !hidden;
+}
+
+/** The sidebar parts switched off, as a set the rail tests one element at a time. */
+export const hiddenParts = (p: Personal): Set<string> => new Set(p.hiddenParts);
+
+/** The playlists the rail's list leaves out. */
+export const hiddenPlaylistIds = (p: Personal): Set<string> => new Set(p.hiddenPlaylists);
 
 /**
  * Pinned first in pin order, then everything else by last played (ties and never-played items keep

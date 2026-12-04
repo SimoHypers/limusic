@@ -731,6 +731,7 @@
 			"system": "System",
 			"theme": "Theme",
 			"typography": "Typography",
+			"sidebar": "Sidebar",
 			"player_view": "Player view",
 			"audio": "Audio",
 			"video": "Video",
@@ -779,6 +780,17 @@
 			"proxy_placeholder": "http://host:port (blank = none)",
 			"stream_clients": "Stream clients",
 			"stream_clients_hint": "Turn a client off to skip it when resolving streams. Overridden by the {var} env var."
+		},
+		"sidebar": {
+			"name": "Limusic name",
+			"name_hint": "Hide the app's name from the top of the sidebar.",
+			"theme": "Theme switcher",
+			"theme_hint": "Hide the light and dark switch. Themes are still in the Appearance tab.",
+			"discord": "Discord button",
+			"discord_hint": "Hide the Discord invite button.",
+			"playlists": "Playlists in the sidebar",
+			"playlists_hint": "Switch one off to leave it out of the sidebar. It stays in your library.",
+			"playlist_switch": "Show {title} in the sidebar"
 		},
 		"themes": {
 			"interface_font": "Interface font",

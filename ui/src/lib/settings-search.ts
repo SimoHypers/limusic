@@ -51,6 +51,16 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 	['general', 'settings.sections.activity', [['player.history', 'settings.playback.play_history_hint']]],
 	[
 		'general',
+		'settings.sections.sidebar',
+		[
+			['settings.sidebar.name', 'settings.sidebar.name_hint'],
+			['settings.sidebar.theme', 'settings.sidebar.theme_hint'],
+			['settings.sidebar.discord', 'settings.sidebar.discord_hint'],
+			['settings.sidebar.playlists', 'settings.sidebar.playlists_hint']
+		]
+	],
+	[
+		'general',
 		'settings.sections.system',
 		[
 			['settings.general.close_to_tray', 'settings.general.close_to_tray_hint'],
