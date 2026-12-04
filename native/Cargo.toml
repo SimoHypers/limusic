@@ -1,0 +1,69 @@
+[package]
+name = "limusic-native"
+version = "1.5.0-rc.4"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
+publish = false
+
+# Its own workspace and lockfile: in the app's workspace, GPUI's dependencies move about 35 packages
+# the Tauri app also builds (futures, icu, wasm-bindgen, toml). The lockfile started as a copy of the
+# app's, so the engine here builds on the same versions where GPUI allows. Same target dir as the
+# app (.cargo/config.toml), so one `cargo clean` covers both.
+[workspace]
+
+[dependencies]
+# Pinned exactly: GPUI moves fast and breaks between releases. Bump on purpose.
+gpui = { package = "gpui-pre", version = "=0.3.12" }
+gpui-component = "=0.9.1"
+# gpui-component's unstyled primitives (the slider's track and thumb), drawn in the app's look.
+gpui-base = "=0.9.1"
+# GPUI's HTTP client trait, implemented over the engine's reqwest client (front.rs).
+http_client = { package = "gpui-pre-http-client", version = "=0.3.12" }
+anyhow = "1"
+limusic-core = { path = "../crates/core" }
+innertube = { path = "../crates/innertube" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dirs = "6"
+# The hour for Home's greeting. Already in the tree under the engine.
+chrono = "0.4"
+# Shrinking covers from disk (`widgets::cover`). GPUI's own image crate, so nothing new is built.
+image = { version = "0.25", default-features = false }
+# Glyph outlines for the lyrics' glow (`lyrics/sweep.rs`). GPUI's SVG renderer already builds it.
+ttf-parser = "0.25"
+# Music video frames (ui/video.rs): the engine's player crate, and the window's display connection
+# for mpv's VA-API decoding. Both already in the tree.
+player = { path = "../crates/player" }
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
+# The single-instance name the Tauri app claims (tauri-plugin-single-instance), so the two never run
+# on one profile at once.
+zbus = "5"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
+
+# GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+# The app's release profile, so Phase 4 compares like with like.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# GPUI Kit with its tabs drawn as the web's (native/DECISIONS.md D34): segmented tabs are the web's pill
+# tabs (`Small`: its segmented picker), underline tabs its line tabs. Every change is marked
+# `LIMUSIC` in vendor/gpui-component/src/tab/; a kit bump re-vendors the new version and carries
+# them over.
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }

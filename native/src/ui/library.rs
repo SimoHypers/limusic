@@ -1,0 +1,1344 @@
+//! Library (`routes/library/+page.svelte`): the account's playlists, albums and artists as card
+//! grids, the saved songs and the uploads as track lists (`LibrarySongs.svelte`), and the music on
+//! this machine (`LocalMusic.svelte`). One `list`: the title and the tabs scroll away with what is
+//! under them, and a library of thousands of songs only draws the rows on screen.
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    canvas, div, img, list, prelude::*, px, AnyElement, App, Context, Corners, ElementId, Entity,
+    FontWeight, ListAlignment, ListState, PathPromptOptions, RenderImage, Rgba, SharedString,
+    Subscription, Window,
+};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::tab::{Tab as KitTab, TabBar};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
+use image::RgbaImage;
+use innertube::{BrowseItem, SongItem};
+use limusic_core::local::LocalLibrary;
+use limusic_core::state::AppState;
+
+use super::detail::{play_source, Source};
+use super::hover::{self, Draw};
+use super::nav::{self, fetch};
+use super::tracks::{self, Hi, RowOpts};
+use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_tab};
+use super::{cards, motion, room, skeleton, toast};
+use crate::i18n::{t, tf};
+use crate::model::Library;
+use crate::theme;
+
+/// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
+/// playlist with no header and page the same way.
+const LIBRARY_SONGS_ID: &str = "FEmusic_liked_videos";
+const LIBRARY_UPLOADS_ID: &str = "FEmusic_library_privately_owned_tracks";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    All,
+    Playlists,
+    Albums,
+    Artists,
+    Songs,
+    Uploads,
+    Local,
+}
+
+// shortcut: no new-playlist or import buttons, no Artists / Subscriptions split, and Uploads has no
+// albums sub-tab (owner, 2026-12-02).
+const TABS: [(Tab, &str, &str); 7] = [
+    (Tab::All, "common.all", "SquareStackIcon"),
+    (Tab::Playlists, "library.playlists_tab", "Playlist02Icon"),
+    (Tab::Albums, "library.albums_tab", "MusicNoteSquare02Icon"),
+    (Tab::Artists, "library.artists_tab", "UserSharingIcon"),
+    (Tab::Songs, "library.songs_tab", "MusicNote01Icon"),
+    (Tab::Uploads, "library.uploads_tab", "CloudUploadIcon"),
+    (Tab::Local, "library.local_tab", "DriveIcon"),
+];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Row {
+    /// The title and the tabs.
+    Head,
+    /// A grid with no cards: loading, failed or empty.
+    Grid,
+    /// The n-th row of the grid's cards. Its own item, so only the rows on screen are built.
+    Cards(usize),
+    /// Songs and Uploads: the covers, the play buttons and the filter over the list.
+    Band,
+    /// Local: the folders card.
+    Folders,
+    /// Local: the play buttons, the three views and the filter.
+    LocalBar,
+    /// The n-th song the filter lets through.
+    Song(usize),
+    /// Under it all: a note, a skeleton, the next page loading, a retry.
+    Foot,
+}
+
+/// Library ▸ Songs or Uploads: the pages loaded so far, and what the filter lets through.
+struct Songs {
+    id: &'static str,
+    filter: Entity<InputState>,
+    items: Vec<SongItem>,
+    /// The next page.
+    more: Option<String>,
+    /// Indexes into `items`.
+    shown: Vec<usize>,
+    loading: bool,
+    loaded: bool,
+    error: Option<String>,
+    loading_more: bool,
+    more_failed: bool,
+    /// The filter was opened. It can only match rows that have arrived, so from then on every
+    /// page comes in behind it (#316).
+    walk: bool,
+}
+
+impl Songs {
+    fn new(id: &'static str, window: &mut Window, cx: &mut App) -> Self {
+        Songs {
+            id,
+            filter: cx
+                .new(|cx| InputState::new(window, cx).placeholder(t("common.search_your_songs"))),
+            items: Vec::new(),
+            more: None,
+            shown: Vec::new(),
+            loading: false,
+            loaded: false,
+            error: None,
+            loading_more: false,
+            more_failed: false,
+            walk: false,
+        }
+    }
+
+    fn refilter(&mut self, cx: &App) {
+        self.shown = filter_tracks(&self.items, &query(&self.filter, cx));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Albums,
+    Artists,
+    Songs,
+}
+
+/// The Local tab: the last scan, and what the filter lets through.
+struct Local {
+    filter: Entity<InputState>,
+    lib: LocalLibrary,
+    scanned: bool,
+    scanning: bool,
+    /// Asked again while a scan ran (a folder was added): one more when it ends.
+    again: bool,
+    error: Option<String>,
+    view: View,
+    albums: Vec<BrowseItem>,
+    artists: Vec<BrowseItem>,
+    songs: Vec<SongItem>,
+}
+
+impl Local {
+    fn refilter(&mut self, cx: &App) {
+        let q = query(&self.filter, cx);
+        let card = |c: &BrowseItem| {
+            let name = c.title.to_lowercase();
+            let hay = format!("{name} {}", c.subtitle.as_deref().unwrap_or("").to_lowercase());
+            (name, hay)
+        };
+        self.albums = ranked(&self.lib.albums, &q, card);
+        self.artists = ranked(&self.lib.artists, &q, card);
+        self.songs = ranked(&self.lib.songs, &q, |s| {
+            let name = s.title.to_lowercase();
+            let rest = format!("{} {}", s.artists, s.album.as_deref().unwrap_or(""));
+            let hay = format!("{name} {}", rest.to_lowercase());
+            (name, hay)
+        });
+    }
+}
+
+pub struct LibraryPage {
+    state: Arc<AppState>,
+    library: Entity<Library>,
+    tab: Tab,
+    songs: Songs,
+    uploads: Songs,
+    local: Local,
+    rows: Vec<Row>,
+    list: ListState,
+    /// The grid's cards and the key their ids are made from, as last laid out, and how many fit
+    /// across the page.
+    grid: (&'static str, Vec<BrowseItem>),
+    cols: usize,
+    now: Option<String>,
+    wash: BandWash,
+    _subs: Vec<Subscription>,
+}
+
+impl LibraryPage {
+    pub(super) fn new(
+        state: Arc<AppState>,
+        library: Entity<Library>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let playback = cx.global::<nav::Ui>().playback.clone();
+        let songs = Songs::new(LIBRARY_SONGS_ID, window, cx);
+        let uploads = Songs::new(LIBRARY_UPLOADS_ID, window, cx);
+        let local_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search_your_music")));
+        let mut subs = vec![
+            cx.observe(&library, |this, _, cx| {
+                this.layout(false, cx);
+                cx.notify();
+            }),
+            cx.observe(&playback, |this, pb, cx| {
+                let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
+                if now != this.now {
+                    this.now = now;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&local_filter, |this, _, ev: &InputEvent, cx| {
+                if let InputEvent::Change = ev {
+                    this.local.refilter(cx);
+                    this.layout(false, cx);
+                    cx.notify();
+                }
+            }),
+        ];
+        for (uploads, input) in [(false, &songs.filter), (true, &uploads.filter)] {
+            subs.push(cx.subscribe(input, move |this, _, ev: &InputEvent, cx| {
+                this.filter_songs(uploads, ev, cx)
+            }));
+        }
+        let list = ListState::new(1, ListAlignment::Top, px(800.));
+        let this = cx.entity().downgrade();
+        list.set_scroll_handler(move |ev, _, cx| {
+            if ev.visible_range.end + 20 >= ev.count {
+                let _ = this.update(cx, |this, cx| match this.tab {
+                    Tab::Songs => this.more_songs(false, cx),
+                    Tab::Uploads => this.more_songs(true, cx),
+                    _ => {}
+                });
+            }
+        });
+        let now = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let mut me = LibraryPage {
+            local: Local {
+                filter: local_filter,
+                lib: LocalLibrary {
+                    folders: limusic_core::local::folders(&state.db),
+                    ..Default::default()
+                },
+                scanned: false,
+                scanning: false,
+                again: false,
+                error: None,
+                view: View::Albums,
+                albums: Vec::new(),
+                artists: Vec::new(),
+                songs: Vec::new(),
+            },
+            state,
+            library,
+            tab: Tab::All,
+            songs,
+            uploads,
+            rows: Vec::new(),
+            list,
+            grid: ("lib", Vec::new()),
+            cols: page_columns(window),
+            now,
+            wash: BandWash::default(),
+            _subs: subs,
+        };
+        me.layout(true, cx);
+        me
+    }
+
+    /// Opening the page asks again, as the web UI does: a playlist made or saved elsewhere shows,
+    /// and the Local tab rescans.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        self.library.update(cx, |l, cx| l.load(&st, cx));
+        self.enter(cx);
+    }
+
+    fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.layout(true, cx);
+        self.enter(cx);
+        cx.notify();
+    }
+
+    /// What opening the tab asks for. Songs and Uploads load once and keep their pages (the web UI
+    /// caches them); files come and go while the app runs, so Local scans every time (a scan of an
+    /// unchanged collection is a stat per file).
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Songs => self.load_songs(false, cx),
+            Tab::Uploads => self.load_songs(true, cx),
+            Tab::Local => self.rescan(cx),
+            _ => {}
+        }
+    }
+
+    fn list_of(&mut self, uploads: bool) -> &mut Songs {
+        if uploads {
+            &mut self.uploads
+        } else {
+            &mut self.songs
+        }
+    }
+
+    /// The song list the tab shows, for Songs and Uploads.
+    fn tab_songs(&self) -> Option<&Songs> {
+        match self.tab {
+            Tab::Songs => Some(&self.songs),
+            Tab::Uploads => Some(&self.uploads),
+            _ => None,
+        }
+    }
+
+    fn load_songs(&mut self, uploads: bool, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let s = self.list_of(uploads);
+        if s.loaded || s.loading || !st.it.is_logged_in() {
+            return;
+        }
+        s.loading = true;
+        s.error = None;
+        let id = s.id;
+        self.layout(false, cx);
+        fetch(
+            cx,
+            async move { limusic_core::pages::playlist(&st, id.to_owned(), None, None).await },
+            move |this, got, cx| {
+                let s = this.list_of(uploads);
+                s.loading = false;
+                match got {
+                    Ok(page) => {
+                        s.items = page.items;
+                        s.more = page.continuation;
+                        s.loaded = true;
+                        s.refilter(cx);
+                    }
+                    Err(e) => s.error = Some(e),
+                }
+                let walk = s.walk;
+                this.layout(false, cx);
+                if walk {
+                    this.more_songs(uploads, cx);
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The next page, as the end comes into view or the filter walks. One at a time.
+    fn more_songs(&mut self, uploads: bool, cx: &mut Context<Self>) {
+        let s = self.list_of(uploads);
+        let Some(token) = s.more.clone() else { return };
+        if !s.loaded || s.loading_more || s.more_failed {
+            return;
+        }
+        s.loading_more = true;
+        let st = self.state.clone();
+        self.layout(false, cx);
+        fetch(
+            cx,
+            async move {
+                let client = limusic_core::pages::metadata_client(&st)?;
+                st.it.playlist_continuation(client, &token).await.map_err(|e| e.to_string())
+            },
+            move |this, got, cx| {
+                let s = this.list_of(uploads);
+                s.loading_more = false;
+                match got {
+                    Ok(more) => {
+                        // An empty page would leave the end in view with nothing to show: that is
+                        // the end.
+                        s.more = if more.items.is_empty() { None } else { more.continuation };
+                        s.items.extend(more.items);
+                        s.refilter(cx);
+                    }
+                    // Stops loading by itself and offers a retry, rather than asking again
+                    // while the end stays in view.
+                    Err(e) => {
+                        tracing::warn!("library songs: next page failed: {e}");
+                        s.more_failed = true;
+                    }
+                }
+                let walk = s.walk;
+                this.layout(false, cx);
+                if walk {
+                    this.more_songs(uploads, cx);
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn filter_songs(&mut self, uploads: bool, ev: &InputEvent, cx: &mut Context<Self>) {
+        let s = self.list_of(uploads);
+        match ev {
+            InputEvent::Change => s.refilter(cx),
+            // The walk starts when the box takes focus, so it runs while the query is typed.
+            InputEvent::Focus => {}
+            _ => return,
+        }
+        s.walk = true;
+        self.more_songs(uploads, cx);
+        self.layout(false, cx);
+        cx.notify();
+    }
+
+    fn rescan(&mut self, cx: &mut Context<Self>) {
+        if self.local.scanning {
+            self.local.again = true;
+            return;
+        }
+        self.local.scanning = true;
+        let st = self.state.clone();
+        fetch(cx, async move { limusic_core::local::rescan(&st).await }, |this, got, cx| {
+            let l = &mut this.local;
+            l.scanning = false;
+            match got {
+                Ok(lib) => {
+                    l.lib = lib;
+                    l.scanned = true;
+                    l.error = None;
+                    l.refilter(cx);
+                }
+                Err(e) => l.error = Some(e),
+            }
+            let again = std::mem::take(&mut l.again);
+            this.layout(false, cx);
+            if again {
+                this.rescan(cx);
+            }
+            cx.notify();
+        });
+        self.layout(false, cx);
+        cx.notify();
+    }
+
+    fn add_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t("local.add_folder").into()),
+        });
+        let st = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let path = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Err(e)) => {
+                    let msg = e.to_string();
+                    cx.update(|cx| toast::error(cx, msg));
+                    None
+                }
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            limusic_core::local::add_folder(&st.db, path.to_string_lossy().into_owned());
+            let _ = this.update(cx, |this, cx| this.rescan(cx));
+        })
+        .detach();
+    }
+
+    fn remove_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        // Nothing on disk is touched: the folder's tracks leave the library on the rescan, and come
+        // back if it is added again.
+        limusic_core::local::remove_folder(&self.state.db, path);
+        toast::success(cx, t("toasts.folder_removed"));
+        self.rescan(cx);
+    }
+
+    /// What the tab's play buttons play. The names are the words the web UI hands the engine, which
+    /// "Playing from" shows; the queue is shared between the two apps.
+    // shortcut: those names are English in both apps; translate them once, engine side.
+    fn source(&self) -> Source {
+        match self.tab {
+            Tab::Local => (self.local.songs.clone(), None, "Local music".into(), None),
+            Tab::Uploads => {
+                (self.uploads.items.clone(), None, "Your uploads".into(), self.uploads.more.clone())
+            }
+            _ => (self.songs.items.clone(), None, "Your songs".into(), self.songs.more.clone()),
+        }
+    }
+
+    /// What song row `k` plays: the whole list from that song, never only the filtered view (a
+    /// filter finds a song, it does not decide what plays after it). Local plays what it shows.
+    fn row_source(&self, k: usize) -> Option<(Source, usize)> {
+        let start = self.tab_songs().map_or(Some(k), |s| s.shown.get(k).copied())?;
+        Some((self.source(), start))
+    }
+
+    /// The rows for the tab and what it has loaded. A reset scrolls back to the top; otherwise
+    /// only the run that changed is measured again, so a page landing at the end keeps the
+    /// scroll where it is.
+    fn layout(&mut self, reset: bool, cx: &App) {
+        let mut rows = vec![Row::Head];
+        let mut grid = None;
+        match self.tab {
+            Tab::Songs | Tab::Uploads => {
+                let s = self.tab_songs().expect("a song tab");
+                if s.loaded {
+                    rows.push(Row::Band);
+                    rows.extend((0..s.shown.len()).map(Row::Song));
+                }
+            }
+            Tab::Local => {
+                let l = &self.local;
+                rows.push(Row::Folders);
+                if l.error.is_none() && !l.lib.songs.is_empty() {
+                    rows.push(Row::LocalBar);
+                    match l.view {
+                        View::Albums => grid = Some(("local-albums", l.albums.clone())),
+                        View::Artists => grid = Some(("local-artists", l.artists.clone())),
+                        View::Songs => rows.extend((0..l.songs.len()).map(Row::Song)),
+                    }
+                }
+            }
+            _ => grid = Some(("lib", self.cards(cx).0)),
+        }
+        if let Some((key, items)) = grid {
+            if items.is_empty() {
+                rows.push(Row::Grid);
+            } else {
+                rows.extend((0..items.len().div_ceil(self.cols)).map(Row::Cards));
+            }
+            self.grid = (key, items);
+        }
+        rows.push(Row::Foot);
+        if reset {
+            self.list.reset(rows.len());
+        } else {
+            let (old, n) = changed(&self.rows, &rows);
+            if !old.is_empty() || n > 0 {
+                self.list.splice(old, n);
+            }
+        }
+        self.rows = rows;
+    }
+
+    /// The cards of a grid tab, and what to say when there are none.
+    fn cards(&self, cx: &App) -> (Vec<BrowseItem>, &'static str) {
+        let lib = self.library.read(cx);
+        let signed_out = !self.state.it.is_logged_in();
+        match self.tab {
+            Tab::Playlists => (lib.playlists.clone(), "library.no_saved_playlists"),
+            Tab::Albums => (lib.albums.clone(), "library.no_saved_albums"),
+            Tab::Artists => (lib.artists.clone(), "library.no_saved_artists"),
+            _ => (
+                lib.playlists.iter().chain(&lib.albums).chain(&lib.artists).cloned().collect(),
+                if signed_out { "library.empty_signed_out" } else { "library.empty" },
+            ),
+        }
+    }
+
+    fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
+            Row::Head => self.head(cx),
+            Row::Grid => self.grid(cx),
+            Row::Cards(r) => {
+                let (key, items) = &self.grid;
+                div().px_6().child(cards::grid_row(key, items, r, self.cols, cx)).into_any_element()
+            }
+            Row::Band => self.band(window, cx),
+            Row::Folders => self.folders(cx),
+            Row::LocalBar => self.local_bar(cx),
+            Row::Song(k) => self.song(k, cx),
+            Row::Foot => self.foot(cx),
+        }
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = TabBar::new("library-tabs")
+            .segmented()
+            .mb_4()
+            .self_start()
+            .selected_index(TABS.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0))
+            .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_tab(TABS[*ix].0, cx)))
+            .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key), 6.)));
+        div()
+            .px_6()
+            .pt_6()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .mb_6()
+                    .font_family(theme::heading())
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(t("library.title")),
+            )
+            .child(tabs)
+            .into_any_element()
+    }
+
+    /// A grid with no cards to show: the skeleton while the library loads, the error, or the note
+    /// for an empty tab (a filter that leaves Local with none shows nothing).
+    fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.tab == Tab::Local {
+            return div().into_any_element();
+        }
+        let muted = cx.theme().muted_foreground;
+        let lib = self.library.read(cx);
+        let body = if lib.loading && !lib.loaded {
+            skeleton::grid(12).into_any_element()
+        } else if let (Some(e), false) = (&lib.error, lib.loaded) {
+            let st = self.state.clone();
+            let library = self.library.clone();
+            error_state("lib-retry", e, cx, move |_, cx| {
+                library.update(cx, |l, cx| l.load(&st, cx))
+            })
+            .into_any_element()
+        } else {
+            let empty = self.cards(cx).1;
+            div().text_sm().text_color(muted).child(t(empty)).into_any_element()
+        };
+        div().px_6().child(body).into_any_element()
+    }
+
+    fn wash_art(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let items = match self.tab {
+            Tab::Songs => &self.songs.items,
+            Tab::Uploads => &self.uploads.items,
+            _ => return None,
+        };
+        self.wash.get(items, window, cx)
+    }
+
+    /// The face of Songs and Uploads (`LibrarySongs.svelte`): covers from the top of the list, what
+    /// it is, the play buttons and the filter, over the first cover's wash.
+    fn band(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let wash = self.wash_art(window, cx);
+        let uploads = self.tab == Tab::Uploads;
+        let Some(s) = self.tab_songs() else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let line = if query(&s.filter, cx).is_empty() {
+            t(if uploads { "library.every_upload" } else { "library.every_song_saved" })
+        } else {
+            // A count of the pages walked so far says so: it grows until the walk ends.
+            let so_far = s.more.is_some() && !s.more_failed;
+            let key =
+                if so_far { "library.matching_songs_so_far" } else { "library.matching_songs" };
+            tf(key, &[("count", &s.shown.len().to_string())])
+        };
+        let none = s.items.is_empty();
+        // Shuffle all leads (primary), Play all follows.
+        let pill =
+            |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
+                button(id)
+                    .map(|b| if shuffle { b.primary() } else { b.outline() })
+                    .icon(Icon::new(Hi(icon_name)))
+                    .label(label)
+                    .rounded_full()
+                    .h(px(36.))
+                    .px_3()
+                    .disabled(none)
+                    .when(none, |b| b.cursor_default())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        play_source(this.source(), None, shuffle, cx)
+                    }))
+            };
+        let art = mosaic(&s.items, if uploads { "CloudUploadIcon" } else { "MusicNote01Icon" }, cx);
+        let r = theme::radius_2xl();
+        let wash = wash.map(wash_canvas);
+        div()
+            .px_6()
+            .pb_4()
+            .child(
+                div().relative().rounded(r).border_1().border_color(border).children(wash).child(
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_4()
+                        .child(art)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .font_family(theme::heading())
+                                        .text_2xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(t(if uploads {
+                                            "library.uploads_tab"
+                                        } else {
+                                            "common.songs"
+                                        })),
+                                )
+                                .child(div().mt_0p5().text_sm().text_color(muted).child(line))
+                                .child(
+                                    div()
+                                        .mt_3()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(pill(
+                                            "shuffle-all",
+                                            "ShuffleIcon",
+                                            t("common.shuffle_all"),
+                                            true,
+                                        ))
+                                        .child(pill(
+                                            "play-all",
+                                            "PlayIcon",
+                                            t("common.play_all"),
+                                            false,
+                                        )),
+                                ),
+                        )
+                        .child(filter_input(&s.filter, cx)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn folders(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let card = theme::extra(cx).card;
+        let l = &self.local;
+        let scan_label = t(if l.scanning { "local.scanning" } else { "local.rescan" });
+        let header = div()
+            .mb_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(icon("DriveIcon").size_4().text_color(fg))
+                            .child(t("local.folders")),
+                    )
+                    .child(
+                        div().mt_0p5().text_xs().text_color(muted).child(t("local.folders_hint")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(
+                        button("rescan")
+                            .custom(ghost(fg, cx))
+                            .rounded_full()
+                            .px_3()
+                            .icon(Icon::new(Hi("Refresh01Icon")))
+                            .label(scan_label)
+                            .disabled(l.scanning || l.lib.folders.is_empty())
+                            .when(l.scanning || l.lib.folders.is_empty(), |b| b.cursor_default())
+                            .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),
+                    )
+                    .child(
+                        button("add-folder")
+                            .outline()
+                            .rounded_full()
+                            .px_3()
+                            .icon(Icon::new(Hi("Add01Icon")))
+                            .label(t("local.add_folder"))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                    ),
+            );
+        let body = if l.lib.folders.is_empty() {
+            div().text_sm().text_color(muted).child(t("local.no_folders"))
+        } else {
+            let this = cx.entity().downgrade();
+            div().flex().flex_col().gap_1().children(l.lib.folders.iter().enumerate().map(
+                |(i, folder)| {
+                    let (this, path) = (this.clone(), folder.clone());
+                    folder_row(i, folder, cx, move |cx| {
+                        let _ = this.update(cx, |this, cx| this.remove_folder(&path, cx));
+                    })
+                },
+            ))
+        };
+        div()
+            .px_6()
+            .pb_5()
+            .child(
+                div()
+                    .rounded(theme::radius_xl())
+                    .border_1()
+                    .border_color(border)
+                    .bg(card.opacity(0.4))
+                    .p_4()
+                    .child(header)
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// Local's play buttons over the views (on Albums and Artists too, #95), and the filter. The
+    /// counts follow the filter, so the tabs say where the matches are.
+    fn local_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let l = &self.local;
+        let none = l.songs.is_empty();
+        let count = |key: &str, n: usize| tf(key, &[("count", &n.to_string())]);
+        let views = [
+            (View::Albums, count("local.albums_count", l.albums.len())),
+            (View::Artists, count("local.artists_count", l.artists.len())),
+            (View::Songs, count("local.songs_count", l.songs.len())),
+        ];
+        let selected = views.iter().position(|(v, _)| *v == l.view).unwrap_or(0);
+        let tabs = TabBar::new("local-views")
+            .segmented()
+            .selected_index(selected)
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                this.local.view = [View::Albums, View::Artists, View::Songs][*ix];
+                this.layout(false, cx);
+                cx.notify();
+            }))
+            .children(
+                views.into_iter().map(|(_, label)| KitTab::new().cursor_pointer().label(label)),
+            );
+        let pill =
+            |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
+                button(id)
+                    .map(|b| if shuffle { b.outline() } else { b.primary() })
+                    .rounded_full()
+                    .px_3()
+                    .icon(Icon::new(Hi(icon_name)))
+                    .label(label)
+                    .disabled(none)
+                    .when(none, |b| b.cursor_default())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        play_source(this.source(), None, shuffle, cx)
+                    }))
+            };
+        div()
+            .px_6()
+            .child(
+                div()
+                    .mb_3()
+                    .flex()
+                    .gap_2()
+                    .child(pill("local-play", "PlayIcon", t("common.play_all"), false))
+                    .child(pill("local-shuffle", "ShuffleIcon", t("common.shuffle"), true)),
+            )
+            .child(
+                div()
+                    .mb_4()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(tabs)
+                    .child(filter_input(&l.filter, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn song(&self, k: usize, cx: &mut Context<Self>) -> AnyElement {
+        let song = match self.tab_songs() {
+            Some(s) => s.shown.get(k).and_then(|&i| s.items.get(i)),
+            None => self.local.songs.get(k),
+        };
+        let Some(song) = song else { return div().into_any_element() };
+        let this = cx.entity().downgrade();
+        div()
+            .px_6()
+            .child(tracks::track_row(
+                SharedString::from(format!("lib-song-{k}")),
+                song,
+                RowOpts {
+                    index: Some(k),
+                    active: self.now.as_deref() == Some(song.video_id.as_str()),
+                    ..Default::default()
+                },
+                tracks::From::List,
+                cx,
+                move |cx| {
+                    let Some(this) = this.upgrade() else { return };
+                    if let Some((src, start)) = this.read(cx).row_source(k) {
+                        play_source(src, Some(start), false, cx);
+                    }
+                },
+            ))
+            // shortcut: no "Remove from library" on Songs rows yet (a library-toggle write, or an
+            // unlike); it comes with the track menu's Save to library.
+            .into_any_element()
+    }
+
+    fn foot(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let note = |text: String| div().text_sm().text_color(muted).child(text);
+        let mut foot = div().px_6().pb_6().flex().flex_col();
+        match self.tab {
+            Tab::Songs | Tab::Uploads => {
+                let uploads = self.tab == Tab::Uploads;
+                let Some(s) = self.tab_songs() else { return div().into_any_element() };
+                if !self.state.it.is_logged_in() && !s.loaded {
+                    let key = if uploads {
+                        "library.uploads_signed_out"
+                    } else {
+                        "library.songs_signed_out"
+                    };
+                    foot = foot.child(note(t(key)));
+                } else if let (Some(e), false) = (&s.error, s.loaded) {
+                    let this = cx.entity().downgrade();
+                    foot = foot.child(error_state("songs-retry", e, cx, move |_, cx| {
+                        let _ = this.update(cx, |this, cx| this.load_songs(uploads, cx));
+                    }));
+                } else if !s.loaded {
+                    foot =
+                        foot.child(skeleton::band()).children((0..8).map(|_| skeleton::row(true)));
+                } else {
+                    let q = query(&s.filter, cx);
+                    let walking = s.more.is_some() && !s.more_failed;
+                    if s.shown.is_empty() && !q.is_empty() {
+                        let still =
+                            if walking { t("library.still_loading") } else { String::new() };
+                        let text = tf(
+                            "library.no_tracks_match_loading",
+                            &[
+                                ("query", self.filter_text(&s.filter, cx).as_str()),
+                                ("loading", &still),
+                            ],
+                        );
+                        foot = foot.child(note(text));
+                    } else if s.shown.is_empty() {
+                        let key =
+                            if uploads { "library.no_uploads" } else { "library.no_library_songs" };
+                        foot = foot.child(note(t(key)));
+                    }
+                    if s.more_failed {
+                        let label = t("common.try_again");
+                        foot = foot.child(
+                            div().p_3().flex().justify_center().child(
+                                button("more-retry")
+                                    .outline()
+                                    .rounded_full()
+                                    .px_3()
+                                    .label(label)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.list_of(uploads).more_failed = false;
+                                        this.more_songs(uploads, cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                        );
+                    } else if s.loading_more {
+                        foot = foot.children((0..4).map(|_| skeleton::row(true)));
+                    }
+                }
+            }
+            Tab::Local => {
+                let l = &self.local;
+                if let Some(e) = &l.error {
+                    let this = cx.entity().downgrade();
+                    foot = foot.child(error_state("local-retry", e, cx, move |_, cx| {
+                        let _ = this.update(cx, |this, cx| this.rescan(cx));
+                    }));
+                } else if l.scanning && !l.scanned {
+                    foot = foot.child(skeleton::grid(6));
+                } else if !l.lib.songs.is_empty() {
+                    let q = self.filter_text(&l.filter, cx);
+                    let nothing = l.songs.is_empty() && l.albums.is_empty() && l.artists.is_empty();
+                    if nothing && !q.is_empty() {
+                        foot =
+                            foot.child(note(tf("local.nothing_matches_device", &[("query", &q)])));
+                    }
+                } else if !l.lib.folders.is_empty() && l.scanned {
+                    foot = foot.child(note(t("local.nothing_playable")));
+                }
+            }
+            _ => {}
+        }
+        foot.into_any_element()
+    }
+
+    /// What was typed, trimmed but as typed (the notes quote it).
+    fn filter_text(&self, input: &Entity<InputState>, cx: &App) -> String {
+        input.read(cx).value().trim().to_owned()
+    }
+}
+
+/// The lowercased query in a filter box.
+/// A folder row (`LocalMusic.svelte`): the path, and the remove button at its end. The page draws it
+/// at rest; its wash, and the remove button's red one, are the hover layer's copies (D24).
+fn folder_row(i: usize, path: &str, cx: &App, remove: impl Fn(&mut App) + 'static) -> AnyElement {
+    let id = ElementId::from(("folder", i));
+    let (copy, key) = (path.to_owned(), id.clone());
+    let draw: Draw =
+        Rc::new(move |look, _, cx| folder_face(&key, &copy, look.t, None, cx).into_any_element());
+    let spot_id = ElementId::from(("remove-folder", i));
+    // See-through, over the row's copy: the same icon is under it.
+    let spot_draw: Draw = Rc::new(|look, _, cx| remove_face(look.t, cx).into_any_element());
+    let spot = div()
+        .id(spot_id.clone())
+        .flex_none()
+        .rounded_full()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| remove(cx))
+        .child(remove_face(0., cx));
+    let spot = hover::report(spot, spot_id, spot_draw).into_any_element();
+    hover::report(folder_face(&id, path, 0., Some(spot), cx), id, draw).into_any_element()
+}
+
+/// A folder row at `t`. With the page's remove `spot` it is the resting row; without, the layer's
+/// opaque copy, on the panel's tint.
+fn folder_face(
+    id: &ElementId,
+    path: &str,
+    t: f32,
+    spot: Option<AnyElement>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let base = theme.background.blend(theme::extra(cx).card.opacity(0.4));
+    let copy = spot.is_none();
+    div()
+        .id(id.clone())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .rounded(theme::radius_lg())
+        .px_2()
+        .py_1p5()
+        .when(copy, |d| d.bg(base.blend(theme.accent.opacity(t))))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(path.to_owned()),
+        )
+        .child(spot.unwrap_or_else(|| remove_face(0., cx).into_any_element()))
+}
+
+/// The remove button's face, its red wash and colour at `t`.
+fn remove_face(t: f32, cx: &App) -> gpui::Div {
+    let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
+    div()
+        .size(px(28.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(t > 0., |d| d.bg(danger.opacity(0.1 * t)))
+        .child(icon("Delete02Icon").size_4().text_color(motion::mix(muted, danger, t)))
+}
+
+pub(super) fn query(input: &Entity<InputState>, cx: &App) -> String {
+    input.read(cx).value().trim().to_lowercase()
+}
+
+/// `TrackFilter.svelte`: a round box with a search icon, cleared with its ✕.
+pub(super) fn filter_input(state: &Entity<InputState>, cx: &App) -> Input {
+    Input::new(state)
+        .prefix(icon("SearchList01Icon").size_4().text_color(cx.theme().muted_foreground))
+        .cleanable(true)
+        .rounded_full()
+        .w(px(240.))
+}
+
+/// Four different covers from the top of the list in a square, one when there are fewer, the
+/// tab's icon on a tinted square when there are none.
+fn mosaic(songs: &[SongItem], icon_name: &str, cx: &App) -> AnyElement {
+    let (side, r) = (112., theme::radius_xl());
+    let mut seen: Vec<&str> = Vec::new();
+    let mut faces: Vec<&SongItem> = Vec::new();
+    for s in songs.iter().take(60) {
+        let Some(thumb) = s.thumbnail.as_deref() else { continue };
+        if !seen.contains(&thumb) && cover_src(s, 400).is_some() {
+            seen.push(thumb);
+            faces.push(s);
+            if faces.len() == 4 {
+                break;
+            }
+        }
+    }
+    let theme = cx.theme();
+    match faces.as_slice() {
+        [] => div()
+            .size(px(side))
+            .flex_none()
+            .rounded(r)
+            .bg(theme.primary.opacity(0.1))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(icon_name).size_10().text_color(theme.primary))
+            .into_any_element(),
+        [one, _, _] | [one, _] | [one] => div()
+            .flex_none()
+            .rounded(r)
+            .shadow_lg()
+            .child(cover(one, side, r, 400, cx))
+            .into_any_element(),
+        four => {
+            let muted = theme.muted;
+            div()
+                .size(px(side))
+                .flex_none()
+                .flex()
+                .flex_wrap()
+                .rounded(r)
+                .shadow_lg()
+                .children(four.iter().enumerate().filter_map(|(i, s)| {
+                    let tile = img(cover_src(s, 400)?)
+                        .size(px(side / 2.))
+                        .object_fit(gpui::ObjectFit::Cover)
+                        .with_fallback(move || div().size_full().bg(muted).into_any_element());
+                    // Rounded on its outer corner only: a clip on the square would be square.
+                    Some(match i {
+                        0 => tile.rounded_tl(r),
+                        1 => tile.rounded_tr(r),
+                        2 => tile.rounded_bl(r),
+                        _ => tile.rounded_br(r),
+                    })
+                }))
+                .into_any_element()
+        }
+    }
+}
+
+/// A band's wash (Library ▸ Songs and Uploads, History) and what it was baked from, and the one it
+/// replaced (dropped a bake later, once no frame draws it).
+#[derive(Default)]
+pub(super) struct BandWash {
+    art: Option<(u64, Arc<RenderImage>)>,
+    spent: Option<Arc<RenderImage>>,
+}
+
+impl BandWash {
+    /// The wash for the first cover in `songs`, the theme and the page's width, baked when one of
+    /// them changed and the cover has loaded (until then, the last one stays). None without a
+    /// cover, or when it failed, as the web drops it.
+    pub(super) fn get(
+        &mut self,
+        songs: &[SongItem],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let first = songs.iter().take(60).find(|s| s.thumbnail.is_some())?;
+        let bg = cx.theme().background.to_rgb();
+        // In steps: it is stretched over the band, and its blur hides the rest.
+        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+            / 128.)
+            .round()
+            .max(4.)
+            * 128.;
+        let key =
+            motion::hash((&first.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let stale = self.art.as_ref().is_none_or(|(k, _)| *k != key);
+        // None while it loads: the last one stays.
+        let cover = stale.then(|| motion::resolve(&cover_src(first, 120), window, cx)).flatten();
+        if let Some(cover) = cover {
+            let art = cover.and_then(|c| room::rgba(&c)).map(|c| (key, wash(&c, bg, width)));
+            if let Some((_, old)) = std::mem::replace(&mut self.art, art) {
+                if let Some(older) = self.spent.replace(old) {
+                    let _ = window.drop_image(older);
+                }
+            }
+        }
+        self.art.as_ref().map(|(_, a)| a.clone())
+    }
+}
+
+/// The band's wash painted inside its border, as the web's `absolute inset-0` sits.
+pub(super) fn wash_canvas(art: Arc<RenderImage>) -> impl IntoElement {
+    let r = theme::radius_2xl();
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            room::stretch_round(window, b, b, art.clone(), Corners::all(r - px(1.)))
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The Songs band's height at rest (`p-4` around the 112px covers): the wash is baked for it.
+const BAND_H: f32 = 144.;
+
+/// `LibrarySongs.svelte`'s wash as one small opaque picture for a band `width` wide: the cover at
+/// 60%, filling the band at 110% (so the band shows a stripe across its middle) and blurred as
+/// `blur-2xl` blurs it there, under the fade from the background on the left to 40% of it on the
+/// right. Stretched over the band; small, since nothing in it is sharp.
+fn wash(cover: &RgbaImage, bg: Rgba, width: f32) -> Arc<RenderImage> {
+    // from-background via-background/80 to-background/40, left to right
+    room::wash(cover, bg, width, BAND_H, 0.6, |u, _| {
+        if u < 0.5 {
+            1. - 0.4 * u
+        } else {
+            0.8 - 0.8 * (u - 0.5)
+        }
+    })
+}
+
+/// `filterTracks` (`TrackFilter.svelte`): the rows whose title, artists or album hold `q`
+/// (lowercased), all of them for an empty one.
+pub(super) fn filter_tracks(items: &[SongItem], q: &str) -> Vec<usize> {
+    let holds = |s: &SongItem| {
+        [Some(&s.title), Some(&s.artists), s.album.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|f| f.to_lowercase().contains(q))
+    };
+    (0..items.len()).filter(|&i| q.is_empty() || holds(&items[i])).collect()
+}
+
+/// `match` in `localsearch.ts`: every word of `q` (lowercased) somewhere in an item, best first:
+/// the title is the query, starts with it, holds it, then a match only elsewhere. Stable, so equal
+/// ranks keep library order. An empty query lets everything through. `text` gives an item's
+/// lowercased title and everything worth matching.
+fn ranked<T: Clone>(items: &[T], q: &str, text: impl Fn(&T) -> (String, String)) -> Vec<T> {
+    if q.is_empty() {
+        return items.to_vec();
+    }
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let mut hits: Vec<(u8, &T)> = items
+        .iter()
+        .filter_map(|item| {
+            let (name, hay) = text(item);
+            terms.iter().all(|w| hay.contains(w)).then(|| {
+                let rank = if name == q {
+                    0
+                } else if name.starts_with(q) {
+                    1
+                } else if name.contains(q) {
+                    2
+                } else {
+                    3
+                };
+                (rank, item)
+            })
+        })
+        .collect();
+    hits.sort_by_key(|(rank, _)| *rank);
+    hits.into_iter().map(|(_, item)| item.clone()).collect()
+}
+
+/// The rows that changed between `old` and `new`: the run between their common head and tail, as
+/// the range it replaces in `old` and how many rows take its place.
+pub(super) fn changed<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let tail =
+        old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    (head..old.len() - tail, new.len() - head - tail)
+}
+
+/// How many cards fit across the page in `window`: the sidebar and the page's padding come off.
+fn page_columns(window: &Window) -> usize {
+    cards::columns(f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+}
+
+impl Render for LibraryPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A resize redraws a cached view, so this is where the grid learns the page's new width.
+        let cols = page_columns(window);
+        if cols != self.cols {
+            self.cols = cols;
+            self.layout(false, cx);
+        }
+        div().size_full().child(
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+                .size_full(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_band_wash_fades_in_from_the_background() {
+        let bg = Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1. };
+        let cover = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255]));
+        let art = wash(&cover, bg, 1280.);
+        let (w, bytes) = (art.size(0).width.0 as usize, art.as_bytes(0).unwrap());
+        let at = |x: usize| &bytes[(12 * w + x) * 4..(12 * w + x) * 4 + 4];
+        // BGRA. The left edge is the page's own colour; the right shows the cover at 60% under 40%.
+        assert!(at(0)[..3].iter().all(|c| c.abs_diff(26) <= 1) && at(0)[3] == 255, "{:?}", at(0));
+        assert!(at(w - 1)[0] > 100 && at(w - 1)[2] < 20, "{:?}", at(w - 1));
+    }
+
+    #[test]
+    fn a_page_landing_at_the_end_splices_only_the_new_rows() {
+        let old = [Row::Head, Row::Band, Row::Song(0), Row::Song(1), Row::Foot];
+        let new = [Row::Head, Row::Band, Row::Song(0), Row::Song(1), Row::Song(2), Row::Foot];
+        assert_eq!(changed(&old, &new), (4..4, 1));
+        assert_eq!(changed(&new, &new), (6..6, 0));
+        // A narrower filter drops rows from the end of the run.
+        assert_eq!(changed(&new, &old), (4..5, 0));
+        // A grid one row longer adds that row only.
+        let grid = [Row::Head, Row::Cards(0), Row::Foot];
+        assert_eq!(
+            changed(&grid, &[Row::Head, Row::Cards(0), Row::Cards(1), Row::Foot]),
+            (2..2, 1)
+        );
+    }
+
+    #[test]
+    fn local_search_needs_every_word_and_ranks_the_title_first() {
+        let songs =
+            ["Yellow Submarine|beatles", "Yellow|coldplay", "Submarine Song|beatles yellow"];
+        let text = |s: &&str| {
+            let (title, rest) = s.split_once('|').unwrap();
+            (title.to_lowercase(), format!("{} {rest}", title.to_lowercase()))
+        };
+        assert_eq!(ranked(&songs, "beatles yellow", text), [songs[0], songs[2]]);
+        assert_eq!(ranked(&songs, "yellow", text), [songs[1], songs[0], songs[2]]);
+        assert_eq!(ranked(&songs, "", text), songs);
+        assert!(ranked(&songs, "nothing", text).is_empty());
+    }
+
+    #[test]
+    fn the_song_filter_reads_title_artists_and_album() {
+        let song = |title: &str, artists: &str, album: Option<&str>| SongItem {
+            title: title.into(),
+            artists: artists.into(),
+            album: album.map(Into::into),
+            ..Default::default()
+        };
+        let items = [
+            song("One", "U2", Some("Achtung Baby")),
+            song("Two", "Someone", None),
+            song("x", "y", None),
+        ];
+        assert_eq!(filter_tracks(&items, "achtung"), [0]);
+        assert_eq!(filter_tracks(&items, "some"), [1]);
+        assert_eq!(filter_tracks(&items, ""), [0, 1, 2]);
+    }
+}

@@ -1,0 +1,444 @@
+//! Small pieces every view draws with: icons, covers, the icon button, the range slider, times.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{
+    canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
+    Corners, Div, Entity, FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, ObjectFit,
+    Pixels, RenderImage, SharedString, SharedUri, Window,
+};
+use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::slider::SliderState;
+use gpui_component::tab::Tab;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::SongItem;
+
+use super::tracks::Hi;
+use crate::i18n::t;
+
+pub(super) fn icon(name: &str) -> gpui::Svg {
+    svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none()
+}
+
+/// Google's art at `px`, as the web UI's `thumb()` asks for it: `=w<n>-h<n>` or `=s<n>`.
+pub(super) fn thumb(url: &str, px: u32) -> String {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    if let Some(at) = url.find("=w") {
+        let rest = &url[at + 2..];
+        let w = digits(rest);
+        if w > 0 && rest[w..].starts_with("-h") {
+            let h = digits(&rest[w + 2..]);
+            if h > 0 {
+                return format!("{}=w{px}-h{px}{}", &url[..at], &rest[w + 2 + h..]);
+            }
+        }
+    }
+    if let Some(at) = url.find("=s") {
+        let rest = &url[at + 2..];
+        let n = digits(rest);
+        if n > 0 {
+            return format!("{}=s{px}{}", &url[..at], &rest[n..]);
+        }
+    }
+    url.to_owned()
+}
+
+/// m:ss, or h:mm:ss from an hour; 0:00 for nothing yet.
+pub(super) fn clock(secs: f64) -> String {
+    let s = if secs.is_finite() { secs.max(0.) as u64 } else { 0 };
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// The artist line (`ArtistLine.svelte`): each artist with a channel links to its page (lit and
+/// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
+/// line too long for its box is cut at the end.
+pub(super) fn artist_line(id: &'static str, song: &SongItem, cx: &App) -> Div {
+    let line = div().min_w_0().flex().overflow_hidden().whitespace_nowrap();
+    let runs = &song.artist_runs;
+    if !runs.iter().any(|r| r.id.is_some()) {
+        return line.child(div().min_w_0().truncate().child(song.artists.clone()));
+    }
+    let fg = cx.theme().foreground;
+    line.children(runs.iter().enumerate().map(|(i, r)| {
+        let d = div().id((id, i)).child(r.text.clone());
+        let d = if i + 1 == runs.len() { d.min_w_0().truncate() } else { d.flex_none() };
+        match r.id.clone() {
+            Some(artist) => d
+                .cursor_pointer()
+                .hover(move |s| s.text_color(fg).underline())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
+                }),
+            None => d,
+        }
+    }))
+}
+
+/// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
+pub(super) fn placeholder(side: Pixels, radius: Pixels, cx: &App) -> Div {
+    let theme = cx.theme();
+    logo_square(side, radius, theme.muted, theme.muted_foreground)
+}
+
+fn logo_square(side: Pixels, radius: Pixels, bg: Hsla, fg: Hsla) -> Div {
+    div()
+        .size(side)
+        .flex_none()
+        .rounded(radius)
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon("LogoMark").size(side * 0.75).text_color(fg.opacity(0.2)))
+}
+
+/// Where a song's cover comes from, asked for at `want` px: Google's CDN, or for a local file, a path
+/// on this disk.
+pub(super) fn cover_src(song: &SongItem, want: u32) -> Option<ImageSource> {
+    match song.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(SharedUri::from(thumb(url, want)).into()),
+        Some(path) if Path::new(path).is_absolute() => {
+            let key = (Arc::<Path>::from(Path::new(path)), want);
+            Some(
+                (move |window: &mut Window, cx: &mut App| window.use_asset::<DiskCover>(&key, cx))
+                    .into(),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// The cover of a song at `side`, asked for at `want` px, or the placeholder.
+pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &App) -> AnyElement {
+    let (bg, fg) = (cx.theme().muted, cx.theme().muted_foreground);
+    let Some(src) = cover_src(song, want) else {
+        return placeholder(px(side), radius, cx).into_any_element();
+    };
+    // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.
+    img(src)
+        .size(px(side))
+        .flex_none()
+        .rounded(radius)
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
+        .into_any_element()
+}
+
+/// A decoded cover zoomed `zoom` times about its centre inside its own frame, which stays put (the
+/// web's `group-hover:scale-105` under `overflow-hidden`). GPUI snaps every element to whole pixels,
+/// so a cover grown as an element steps a pixel at a time (the 4% lean it had was three visible
+/// jumps out and three back); zoomed inside its picture it moves a texel of the decoded image at a
+/// time, about a third of a pixel at 400 px drawn at 144, and reads as smooth.
+pub(super) fn zoomed_cover(
+    art: Arc<RenderImage>,
+    side: f32,
+    radius: Pixels,
+    zoom: f32,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |frame, _, window, _| {
+            let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
+            let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+            let _ = window.paint_image(frame, grown, Corners::all(radius), art.clone(), 0, false);
+        },
+    )
+    .size(px(side))
+    .flex_none()
+    .into_any_element()
+}
+
+/// A cover file decoded at the size it is asked for. The scan keeps a local file's art as the
+/// full-size picture (megabytes once decoded), and GPUI's image cache never lets go of what it loads.
+enum DiskCover {}
+
+impl Asset for DiskCover {
+    type Source = (Arc<Path>, u32);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (path, px): Self::Source,
+        _cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        async move { Ok(Arc::new(RenderImage::new(vec![image::Frame::new(shrink(&path, px)?)]))) }
+    }
+}
+
+/// The picture at `path`, cropped to a `px` square when it is bigger, in the BGRA GPUI draws (its
+/// own decoder swaps the same way).
+fn shrink(path: &Path, px: u32) -> Result<image::RgbaImage, ImageCacheError> {
+    let decoded = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(anyhow::Error::from)?;
+    let shrunk = if decoded.width() <= px && decoded.height() <= px {
+        decoded
+    } else {
+        decoded.resize_to_fill(px, px, image::imageops::FilterType::Triangle)
+    };
+    let mut bgra = shrunk.into_rgba8();
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Ok(bgra)
+}
+
+/// `ErrorState.svelte`: what went wrong in plain words, and a Try again that calls `retry`.
+// shortcut: no retry by itself when the connection comes back (`whenBackOnline`), only the button.
+pub(super) fn error_state(
+    id: impl Into<gpui::ElementId>,
+    msg: &str,
+    cx: &App,
+    retry: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let theme = cx.theme();
+    let offline = super::toast::is_unreachable(msg);
+    let (title, body) = if offline {
+        (t("errors.offline_title"), t("errors.offline_body"))
+    } else {
+        (t("errors.generic_title"), msg.to_owned())
+    };
+    div()
+        .py_6()
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(
+            div().mt_0p5().flex_none().rounded_full().bg(theme.muted).p_2().child(
+                icon(if offline { "NoInternetIcon" } else { "Alert02Icon" })
+                    .size_5()
+                    .text_color(theme.muted_foreground),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(
+                    div().max_w(px(448.)).text_sm().text_color(theme.muted_foreground).child(body),
+                )
+                .child(
+                    button(id)
+                        .outline()
+                        .small()
+                        .mt_3()
+                        .icon(Icon::new(Hi("Refresh01Icon")))
+                        .label(t("common.try_again"))
+                        .on_click(move |_, window, cx| retry(window, cx)),
+                ),
+        )
+}
+
+/// A kit tab with its icon before the label, `gap` apart, as the web's tab triggers draw them (its
+/// own `gap-1.5`, the player's `gap-2` or `gap-2.5`). The kit's `.icon()` makes an icon-only tab
+/// and drops the label.
+pub(super) fn icon_tab(icon_name: &'static str, label: String, gap: f32) -> Tab {
+    Tab::new().cursor_pointer().aria_label(label.clone()).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(gap))
+            .child(Icon::new(Hi(icon_name)).size_4())
+            .child(label),
+    )
+}
+
+/// Every dialog's presentation: centred, as the web's flex wrapper puts it, fading in as it
+/// settles a few pixels (the kit's default slides down from the window's top edge), on the web's
+/// `bg-popover` with its faint `ring-foreground/5` edge.
+pub(super) fn dialog(
+    d: gpui_component::dialog::Dialog,
+    _: &mut gpui::Window,
+    cx: &App,
+) -> gpui_component::dialog::Dialog {
+    use gpui_component::dialog::DialogEntrance;
+    let theme = cx.theme();
+    d.centered()
+        .entrance(DialogEntrance::FadeSlide)
+        .bg(theme.popover)
+        .border_color(theme.foreground.opacity(0.05))
+}
+
+/// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
+/// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
+/// arrow back with `.when(off, |b| b.cursor_default())`.
+pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
+    Button::new(id).cursor_pointer()
+}
+
+/// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
+pub(super) fn chip(id: impl Into<gpui::ElementId>, label: String, on: bool, cx: &App) -> Button {
+    let fg = cx.theme().foreground;
+    // The kit draws a custom colour at a fifth of itself: the resting fill is set on the button.
+    let tint = ButtonCustomVariant::new(cx)
+        .color(cx.theme().transparent)
+        .foreground(fg.opacity(0.75))
+        .hover(fg.opacity(0.1))
+        .active(fg.opacity(0.1));
+    button(id)
+        .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
+        .label(label)
+        .rounded_full()
+        .h_8()
+        .px(px(14.))
+        .flex_none()
+        .font_weight(gpui::FontWeight::MEDIUM)
+}
+
+/// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
+/// button takes it: the kit's own ghost hovers with `accent`, which here is the rows' tinted wash.
+pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let hover = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(color)
+        .hover(hover)
+        .active(theme.muted)
+}
+
+/// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px circle, the icon at
+/// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
+/// it) to itself, so the bar or card under it does not also take it. A caller can still turn it
+/// into another variant (`.primary()`, `.secondary()`) or size.
+pub(super) fn icon_button(
+    id: impl Into<gpui::ElementId>,
+    name: &'static str,
+    icon_px: f32,
+    label: String,
+    color: Hsla,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    button(id)
+        .custom(ghost(color, cx))
+        .icon(Icon::new(Hi(name)))
+        // The kit draws a button's icon at 3/4 of the button's size: ask for that, then set the
+        // box back to 32px.
+        .with_size(px(icon_px / 0.75))
+        .size(px(32.))
+        .rounded_full()
+        .tooltip(label)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |ev, window, cx| {
+            cx.stop_propagation();
+            on_click(ev, window, cx)
+        })
+}
+
+/// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color
+/// up to the value, a 12px thumb that shows on hover and while `held`. Holds its presses, like a
+/// button.
+pub(super) fn range(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let (fill, rest) = (theme.primary, theme.muted);
+    let pct = state.read(cx).percentage().end;
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(16.))
+        .group(id)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Slider::new(state)
+                .disabled(disabled)
+                .size_full()
+                .flex()
+                .items_center()
+                .when(!disabled, |s| s.cursor_pointer())
+                .child(
+                    SliderTrack::new(state)
+                        .disabled(disabled)
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .child(
+                            SliderIndicator::new(state)
+                                .relative()
+                                .w_full()
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(rest)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .h_full()
+                                        .w(relative(pct))
+                                        .rounded_full()
+                                        .bg(fill),
+                                )
+                                .when(!disabled, |d| {
+                                    d.child(
+                                        SliderThumb::new(state)
+                                            .absolute()
+                                            .top(px(-4.))
+                                            .left(relative(pct))
+                                            .ml(px(-6.))
+                                            .size(px(12.))
+                                            .rounded_full()
+                                            .bg(fill)
+                                            // Opacity, not `invisible()`: GPUI drops group hover
+                                            // while a drag is on, and a hidden element registers
+                                            // no listeners, so the thumb lost its own drag.
+                                            .opacity(if held { 1. } else { 0. })
+                                            .group_hover(id, |s| s.opacity(1.)),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clock, shrink, thumb};
+
+    #[test]
+    fn a_big_disk_cover_comes_back_as_a_small_bgra_square() {
+        let path = std::env::temp_dir().join(format!("limusic-shrink-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(1600, 800, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let big = shrink(&path, 400).unwrap();
+        image::RgbaImage::from_pixel(100, 60, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let small = shrink(&path, 400).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!((big.dimensions(), small.dimensions()), ((400, 400), (100, 60)));
+        assert_eq!(big.get_pixel(200, 200).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn thumb_resizes_google_art_only() {
+        assert_eq!(
+            thumb("https://lh3.x/a=w60-h60-l90-rj", 120),
+            "https://lh3.x/a=w120-h120-l90-rj"
+        );
+        assert_eq!(thumb("https://yt3.x/a=s88-c-k", 120), "https://yt3.x/a=s120-c-k");
+        assert_eq!(
+            thumb("https://i.ytimg.com/vi/x/hq.jpg", 120),
+            "https://i.ytimg.com/vi/x/hq.jpg"
+        );
+        assert_eq!(clock(125.9), "2:05");
+        assert_eq!(clock(3725.), "1:02:05");
+        assert_eq!(clock(f64::NAN), "0:00");
+    }
+}

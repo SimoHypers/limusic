@@ -1,0 +1,262 @@
+//! What the engine and GPUI need from this app: the engine's [`Frontend`] (UI events into a
+//! channel the window drains), GPUI's HTTP client (covers fetched through the engine's own client,
+//! so they honour the proxy setting), and the bundled icons.
+
+use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
+
+use gpui::{AssetSource, SharedString};
+use http_client::{http::HeaderValue, AsyncBody, HttpClient, Request, Response, Url};
+use limusic_core::host::{self, Frontend};
+use tokio::sync::mpsc::UnboundedSender;
+
+/// What the engine tells the window.
+pub enum Msg {
+    /// A UI event by name, its payload as JSON (the same ones the web UI listens to).
+    Event(String, String),
+    /// Show and focus the window: an MPRIS Raise, or a second launch handing off to us.
+    Raise,
+}
+
+pub struct NativeFront(pub UnboundedSender<Msg>);
+
+impl Frontend for NativeFront {
+    fn emit_json(&self, event: &str, json: String) {
+        let _ = self.0.send(Msg::Event(event.to_owned(), json));
+    }
+
+    fn raise(&self) {
+        let _ = self.0.send(Msg::Raise);
+    }
+
+    fn heal_session(
+        &self,
+        state: std::sync::Arc<limusic_core::state::AppState>,
+    ) -> host::BoxFuture {
+        Box::pin(crate::signin::heal(state))
+    }
+
+    /// mpv renders music videos off screen for the window to draw (ui/video.rs).
+    fn native_video(&self) -> bool {
+        true
+    }
+}
+
+/// GPUI's `img(url)` loads through this.
+pub struct Http;
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+impl HttpClient for Http {
+    fn user_agent(&self) -> Option<&HeaderValue> {
+        None
+    }
+
+    fn proxy(&self) -> Option<&Url> {
+        None
+    }
+
+    fn send(&self, req: Request<AsyncBody>) -> BoxFuture<anyhow::Result<Response<AsyncBody>>> {
+        let url = req.uri().to_string();
+        // reqwest needs tokio; GPUI's executor is not one.
+        let job = limusic_core::rt::spawn(async move {
+            let resp = limusic_core::http::client().get(&url).send().await?;
+            let status = resp.status().as_u16();
+            anyhow::Ok((status, resp.bytes().await?))
+        });
+        Box::pin(async move {
+            let (status, bytes) = job.await??;
+            Ok(Response::builder().status(status).body(AsyncBody::from(bytes.to_vec()))?)
+        })
+    }
+}
+
+macro_rules! icons {
+    ($($name:ident),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[$(
+            (concat!("icons/", stringify!($name), ".svg"),
+             include_bytes!(concat!("../assets/icons/", stringify!($name), ".svg"))),
+        )*];
+    };
+}
+
+// HugeIcons, exported by `icons.mjs`. Add the name here and run the script. `LogoMark` is the app's
+// own logo (`LogoMark.svelte`), the cover placeholder.
+icons!(
+    Add01Icon,
+    Alert02Icon,
+    AlertCircleIcon,
+    ArrowDown01Icon,
+    ArrowDownWideNarrowIcon,
+    ArrowLeft01Icon,
+    ArrowRight01Icon,
+    ArrowTurnBackwardIcon,
+    ArrowUp01Icon,
+    ArrowUpBigIcon,
+    ArrowUpNarrowWideIcon,
+    CameraVideoIcon,
+    Cancel01Icon,
+    CdIcon,
+    CheckmarkCircle02Icon,
+    Clock01Icon,
+    CloudUploadIcon,
+    Coffee02Icon,
+    ComputerIcon,
+    Copy01Icon,
+    CopyIconFlip,
+    Database02Icon,
+    Delete02Icon,
+    DiscordIcon,
+    DriveIcon,
+    DynamicShuffleIcon,
+    FavouriteIcon,
+    FavouriteIconFill,
+    FullScreenIcon,
+    Globe02Icon,
+    GuitarIcon,
+    HistoryIcon,
+    Home01Icon,
+    InfinityIcon,
+    InformationCircleIcon,
+    IterationCcwIcon,
+    KeyboardIcon,
+    LastFmIcon,
+    LibraryIcon,
+    LinkSquare02Icon,
+    ListRestartIcon,
+    Loading03Icon,
+    LogoMark,
+    Logout01Icon,
+    Maximize01Icon,
+    Mic01Icon,
+    Minimize01Icon,
+    MinimizeScreenIcon,
+    MinusSignIcon,
+    Moon02Icon,
+    MoreHorizontalIcon,
+    MoreVerticalIcon,
+    MusicNote01Icon,
+    MusicNoteSquare02Icon,
+    NextIcon,
+    NoInternetIcon,
+    PaintBoardIcon,
+    PauseIcon,
+    PlayCircleIcon,
+    PlayIcon,
+    PlayListAddIcon,
+    PlayListIcon,
+    Playlist02Icon,
+    PlusSignIcon,
+    PreviousIcon,
+    Queue01Icon,
+    Radio02Icon,
+    Refresh01Icon,
+    RepeatIcon,
+    RepeatOne01Icon,
+    Search01Icon,
+    SearchList01Icon,
+    Settings01Icon,
+    Settings02Icon,
+    Share08Icon,
+    ShuffleIcon,
+    SmileIcon,
+    SparklesIcon,
+    SquareIcon,
+    SquareStackIcon,
+    StarAward02Icon,
+    SuggestedIcon,
+    Sun01Icon,
+    ThumbsUpIcon,
+    ThumbsUpIconFill,
+    Tick02Icon,
+    TranslateIcon,
+    UserCircleIcon,
+    UserListIcon,
+    UserMinus01Icon,
+    UserMultiple02Icon,
+    UserSharingIcon,
+    Video01Icon,
+    VideoOffIcon,
+    VolumeHighIcon,
+    VolumeMute02Icon,
+    Vynil02Icon,
+);
+
+pub struct Assets;
+
+/// The icons gpui-component draws inside its own menus, dialogs and inputs, by the path it asks
+/// for, as the HugeIcons the rest of the app uses.
+const KIT: &[(&str, &str)] = &[
+    ("icons/check.svg", "icons/Tick02Icon.svg"),
+    ("icons/circle-check.svg", "icons/CheckmarkCircle02Icon.svg"),
+    ("icons/circle-x.svg", "icons/AlertCircleIcon.svg"),
+    ("icons/info.svg", "icons/InformationCircleIcon.svg"),
+    ("icons/loader.svg", "icons/Loading03Icon.svg"),
+    ("icons/chevron-right.svg", "icons/ArrowRight01Icon.svg"),
+    ("icons/chevron-down.svg", "icons/ArrowDown01Icon.svg"),
+    ("icons/close.svg", "icons/Cancel01Icon.svg"),
+    ("icons/search.svg", "icons/Search01Icon.svg"),
+    // The titlebar's window buttons, as the web titlebar draws them.
+    ("icons/window-minimize.svg", "icons/MinusSignIcon.svg"),
+    ("icons/window-maximize.svg", "icons/SquareIcon.svg"),
+    ("icons/window-restore.svg", "icons/CopyIconFlip.svg"),
+    ("icons/window-close.svg", "icons/Cancel01Icon.svg"),
+];
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(path) = path.strip_prefix("soft/") {
+            return Ok(self.load(path)?.map(|svg| Cow::Owned(soften(&svg))));
+        }
+        let path = KIT.iter().find(|(kit, _)| *kit == path).map_or(path, |(_, ours)| ours);
+        Ok(ICONS.iter().find(|(p, _)| *p == path).map(|(_, b)| Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ICONS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| (*p).into()).collect())
+    }
+}
+
+/// An icon to draw while it scales (`soft/icons/...`): blurred by 0.4 of its 24 units (a quarter to
+/// half a pixel at 16 to 28 px), so its edges are about a pixel wide. GPUI rasterizes an SVG at twice
+/// its size and scales it on the GPU, sampling at pixel centres: its own edges, a third of a pixel
+/// wide, cross each pixel in a jump and a slow scale reads as steps.
+fn soften(svg: &[u8]) -> Vec<u8> {
+    let svg = String::from_utf8_lossy(svg);
+    let (Some(open), Some(close)) = (svg.find('>'), svg.rfind("</svg>")) else {
+        return svg.into_owned().into_bytes();
+    };
+    let blur = r#"<defs><filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="0.4"/></filter></defs>"#;
+    format!(r#"{}{blur}<g filter="url(#soft)">{}</g></svg>"#, &svg[..=open], &svg[open + 1..close])
+        .into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_icon_loads() {
+        use gpui::AssetSource;
+        for (path, _) in super::ICONS {
+            let svg = super::Assets.load(path).unwrap().unwrap();
+            assert!(svg.starts_with(b"<svg"), "{path}");
+            let soft = super::Assets.load(&format!("soft/{path}")).unwrap().unwrap();
+            assert!(soft.starts_with(b"<svg") && soft.ends_with(b"</g></svg>"), "{path}");
+        }
+        assert!(super::Assets.load("icons/Nope.svg").unwrap().is_none());
+        for (kit, _) in super::KIT {
+            assert!(super::Assets.load(kit).unwrap().is_some(), "{kit}");
+        }
+    }
+
+    /// An exported icon left out of `icons!` draws nothing, with no error anywhere.
+    #[test]
+    fn every_exported_icon_is_listed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let path = format!("icons/{name}");
+            assert!(super::ICONS.iter().any(|(p, _)| *p == path), "{name} is not in icons!()");
+        }
+    }
+}
