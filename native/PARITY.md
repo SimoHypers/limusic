@@ -56,6 +56,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Play, skip, seek, queue
 - [x] OS media keys and now playing
 - [x] Toasts and loading skeletons
+- [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
+      (05506d35, D51)
 
 ### Shell and navigation
 
