@@ -38,7 +38,13 @@ const FACES: &[(&str, &str)] = &[
     ("Montserrat Variable", "Montserrat"),
     ("Outfit Variable", "Outfit"),
     ("DM Sans Variable", "DM Sans"),
+    ("Google Sans Variable", "Google Sans"),
 ];
+
+/// The bundled faces by name, in the web's font list order (`FONTS` in theme.svelte.ts).
+pub fn bundled_faces() -> impl Iterator<Item = &'static str> {
+    FACES.iter().map(|(_, ours)| *ours)
+}
 
 static RADIUS: AtomicU32 = AtomicU32::new(0);
 static HEADING: RwLock<Option<SharedString>> = RwLock::new(None);
@@ -167,6 +173,8 @@ pub fn load_fonts(cx: &mut App) {
         "Oxanium-500.ttf",
         "Oxanium-600.ttf",
         "Oxanium-700.ttf",
+        "IBMPlexSans-400.ttf",
+        "IBMPlexSans-500.ttf",
         "IBMPlexSans-600.ttf",
         "IBMPlexSans-700.ttf",
         "Montserrat-400.ttf",
@@ -181,6 +189,10 @@ pub fn load_fonts(cx: &mut App) {
         "DMSans-500.ttf",
         "DMSans-600.ttf",
         "DMSans-700.ttf",
+        "GoogleSans-400.ttf",
+        "GoogleSans-500.ttf",
+        "GoogleSans-600.ttf",
+        "GoogleSans-700.ttf",
     );
     if let Err(e) = cx.text_system().add_fonts(fonts.into()) {
         tracing::warn!("bundled fonts not loaded, using the system's: {e}");
@@ -258,7 +270,8 @@ pub fn on_accent(c: Hsla) -> Hsla {
     }
 }
 
-/// The colours a preview needs, for a preset in light or dark with a custom layer on top.
+/// The colours, corner and faces a preview needs, for a preset in light or dark with a custom
+/// layer on top: what [`apply`] would draw the app in.
 pub struct Palette {
     pub background: Hsla,
     pub foreground: Hsla,
@@ -269,7 +282,14 @@ pub struct Palette {
     pub primary_foreground: Hsla,
     pub border: Hsla,
     pub sidebar: Hsla,
+    pub sidebar_accent: Hsla,
+    pub sidebar_border: Hsla,
+    /// `--radius` in pixels.
     pub radius: f32,
+    /// `--hue`: what tints the default palette's neutrals.
+    pub hue: f32,
+    pub sans: SharedString,
+    pub heading: SharedString,
 }
 
 pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
@@ -278,9 +298,7 @@ pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
     let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
     let accent = custom.accent.as_deref().and_then(parse_hex);
-    let rem = custom
-        .radius
-        .or_else(|| get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok()));
+    let (sans, heading) = faces(&get, custom);
     Palette {
         background: c("background"),
         foreground: c("foreground"),
@@ -291,8 +309,48 @@ pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
         primary_foreground: accent.map_or_else(|| c("primary-foreground"), on_accent),
         border: c("border"),
         sidebar: c("sidebar"),
-        radius: rem.unwrap_or(0.45) * 16.,
+        sidebar_accent: c("sidebar-accent"),
+        sidebar_border: c("sidebar-border"),
+        radius: rem(&get, custom) * 16.,
+        hue,
+        sans: sans.unwrap_or_else(|| SYSTEM_FACE.into()),
+        heading,
     }
+}
+
+/// GPUI's name for the system's interface face.
+const SYSTEM_FACE: &str = ".SystemUIFont";
+
+/// `--radius` in rem: the custom one, else the preset's.
+fn rem<'a>(get: &impl Fn(&str) -> Option<&'a str>, custom: &Custom) -> f32 {
+    custom
+        .radius
+        .or_else(|| get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok()))
+        .unwrap_or(0.45)
+}
+
+/// The interface face (None: the system's) and the heading face, the custom ones over the
+/// preset's. A heading the preset leaves out is the interface face.
+fn faces<'a>(
+    get: &impl Fn(&str) -> Option<&'a str>,
+    custom: &Custom,
+) -> (Option<SharedString>, SharedString) {
+    let pick = |mine: &Option<String>, token: &str| {
+        mine.as_deref().map_or_else(|| get(token).and_then(face).map(SharedString::from), family)
+    };
+    let sans = pick(&custom.sans, "font-sans");
+    let heading = pick(&custom.heading, "font-heading")
+        .or_else(|| sans.clone())
+        .unwrap_or_else(|| SYSTEM_FACE.into());
+    (sans, heading)
+}
+
+/// The bundled faces a preset names for its interface and headings, None for the system's: what
+/// a font picker shows while no face of the user's own is set.
+pub fn preset_faces(preset: &str) -> (Option<&'static str>, Option<&'static str>) {
+    let all = tokens(preset, false);
+    let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    (get("font-sans").and_then(face), get("font-heading").and_then(face))
 }
 
 /// A preset's own background and accent, for its chip.
@@ -358,20 +416,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
     let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
 
-    let rem = custom
-        .radius
-        .or_else(|| get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok()));
-    RADIUS.store((rem.unwrap_or(0.45) * 16.).to_bits(), Ordering::Relaxed);
-    let sans: Option<SharedString> = custom
-        .sans
-        .as_deref()
-        .map_or_else(|| get("font-sans").and_then(face).map(SharedString::from), family);
-    let heading: Option<SharedString> = custom
-        .heading
-        .as_deref()
-        .map_or_else(|| get("font-heading").and_then(face).map(SharedString::from), family);
-    *HEADING.write().unwrap() =
-        Some(heading.or_else(|| sans.clone()).unwrap_or_else(|| ".SystemUIFont".into()));
+    RADIUS.store((rem(&get, &custom) * 16.).to_bits(), Ordering::Relaxed);
+    let (sans, heading) = faces(&get, &custom);
+    *HEADING.write().unwrap() = Some(heading);
     // The custom accent replaces the primary and its hover wash (`setAccentVars`).
     let accent = custom.accent.as_deref().and_then(parse_hex);
 
@@ -388,7 +435,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let mut cfg = ThemeConfig::default();
     cfg.name = preset.into();
     cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
-    cfg.font_family = Some(sans.unwrap_or_else(|| ".SystemUIFont".into()));
+    cfg.font_family = Some(sans.unwrap_or_else(|| SYSTEM_FACE.into()));
     let k = &mut cfg.colors;
     for (field, value) in [
         (&mut k.background, bg),

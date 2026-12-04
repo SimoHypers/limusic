@@ -96,7 +96,7 @@ impl Settings {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(widgets::range("crossfade-secs", &self.fade, false, false, cx))
+                            .child(widgets::range("crossfade-secs", &self.fade, false, true, cx))
                             .child(
                                 div()
                                     .w(px(32.))

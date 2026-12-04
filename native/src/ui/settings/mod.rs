@@ -68,10 +68,6 @@ impl Tab {
         }
     }
 
-    fn from_id(id: &str) -> Option<Tab> {
-        Tab::ALL.into_iter().find(|t| t.id() == id)
-    }
-
     /// The dialog's width on this tab (`sm:max-w-3xl`, and `5xl` where a preview sits beside the
     /// rows). Not animated: the rows would reflow on every frame of it.
     fn width(self) -> Pixels {
@@ -161,7 +157,7 @@ impl Settings {
         let fade = playback::crossfade_slider(&state, cx);
         let look = appearance::Look::new(&state, window, cx);
         let mut subs = vec![cx.observe(&fade, |_, _, cx| cx.notify())];
-        subs.extend(look.subscriptions(cx));
+        subs.extend(look.subscriptions(window, cx));
         let mut this = Settings {
             state,
             redraw,
@@ -250,13 +246,23 @@ impl Settings {
         }
     }
 
+    /// Whether a field has the keyboard: "/" is a character there, not the search key.
+    fn typing(&self, window: &Window, cx: &App) -> bool {
+        [&self.query, &self.lang_query, &self.proxy]
+            .iter()
+            .any(|s| gpui::Focusable::focus_handle(s.read(cx), cx).is_focused(window))
+            || self.look.typing(window, cx)
+    }
+
     fn searching(&self, cx: &App) -> bool {
         !self.query.read(cx).value().trim().is_empty()
     }
 
-    /// The first Esc clears the search, then shuts the language list; only then the dialog.
+    /// The first Esc shuts an open picker or list, then clears the search, then shuts the language
+    /// list; only then the dialog.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.searching(cx) {
+        if self.look.close_popups() {
+        } else if self.searching(cx) {
             self.clear_query(window, cx);
         } else if self.lang_open {
             self.lang_open = false;
@@ -487,20 +493,28 @@ impl Render for Settings {
             window,
             cx,
         );
-        let pane = div().flex_1().min_w_0().flex().flex_col().child(header).child(
-            div().relative().flex_1().min_h_0().child(
-                div()
-                    .id("settings-scroll")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(div().px_6().py_5().opacity(arrive).child(body))
-                    .vertical_scrollbar(&self.scroll),
-            ),
+        // Appearance's preview stands beside its rows and does not scroll with them.
+        let aside = (self.tab == Tab::Themes && !searching)
+            .then(|| div().h_full().opacity(arrive).child(self.preview(cx)));
+        let scroller = div().relative().flex_1().min_w_0().child(
+            div()
+                .id("settings-scroll")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().px_6().py_5().opacity(arrive).child(body))
+                .vertical_scrollbar(&self.scroll),
         );
+        let pane = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(div().flex_1().min_h_0().flex().child(scroller).children(aside));
         div()
             .id("settings")
             .key_context("Settings")
@@ -520,7 +534,11 @@ impl Render for Settings {
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
-                if k.key == "/" && !k.modifiers.control && !k.modifiers.platform && !k.modifiers.alt
+                if k.key == "/"
+                    && !k.modifiers.control
+                    && !k.modifiers.platform
+                    && !k.modifiers.alt
+                    && !this.typing(window, cx)
                 {
                     this.query.update(cx, |s, cx| s.focus(window, cx));
                     cx.stop_propagation();

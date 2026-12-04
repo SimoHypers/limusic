@@ -14,7 +14,7 @@ use gpui::{
 use gpui_base::ElementExt as _;
 use gpui_component::switch::Switch;
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_component::{ActiveTheme as _, Sizable as _};
 
 use super::super::widgets;
 use crate::theme;
@@ -52,10 +52,6 @@ impl Row {
             wide_desc: false,
             untitled: false,
         }
-    }
-    pub fn title(mut self, title: String) -> Self {
-        self.title = title;
-        self
     }
     pub fn desc(mut self, desc: impl Into<String>) -> Self {
         self.desc = Some(desc.into());
@@ -275,11 +271,6 @@ pub(super) fn switch(
     set: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> Switch {
     Switch::new(id).checked(on).on_change(move |v, window, cx| set(*v, window, cx))
-}
-
-/// A switch greyed out and still: what it controls waits on another setting.
-pub(super) fn switch_off(id: impl Into<ElementId>, on: bool) -> Switch {
-    Switch::new(id).checked(on).disabled(true)
 }
 
 /// A few choices, one lit (the web's segmented pickers: audio quality, light or dark).
