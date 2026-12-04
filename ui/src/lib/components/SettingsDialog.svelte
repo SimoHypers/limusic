@@ -38,8 +38,7 @@
 	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
 	import { copyText } from '$lib/clipboard';
 	import * as api from '$lib/api';
-	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, library, personal, playback, prefs, refreshLanguage, setAutoplay, togglePlaylistInSidebar, toggleSidebarPart, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
-	import { mergeSaved, orderLibrary } from '$lib/personal';
+	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, personal, playback, prefs, refreshLanguage, setAutoplay, toggleSidebarPart, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
@@ -489,11 +488,6 @@
 	// traffic lights are fixed at window creation and there is nothing to offer the user (#65).
 	const systemTitlebarOn = $derived(settings.native_chrome !== 'off');
 	const systemTitlebarFixed = $derived(settings.native_chrome === 'overlay');
-	// Every playlist the rail could show, hidden ones included: this list is how a hidden playlist
-	// comes back, so it must not filter the way the rail does.
-	const sidebarPlaylists = $derived(
-		orderLibrary(mergeSaved(personal, library.items, 'playlist'), personal)
-	);
 	const disabled = $derived(
 		new Set(
 			(settings.disabled_stream_clients ?? '')
@@ -1029,11 +1023,6 @@
 							<h3 class={LABEL}>{t('settings.sections.sidebar')}</h3>
 							<div data-settings-card class={CARD}>
 								{@render row({
-									title: t('settings.sidebar.name'),
-									desc: t('settings.sidebar.name_hint'),
-									control: sidebarNameSwitch
-								})}
-								{@render row({
 									title: t('settings.sidebar.theme'),
 									desc: t('settings.sidebar.theme_hint'),
 									control: sidebarThemeSwitch
@@ -1045,35 +1034,6 @@
 								})}
 							</div>
 						</section>
-						{#if sidebarPlaylists.length}
-							<!-- One switch per playlist rather than a picker: the point is leaving rows out of
-							     the rail, and every library playlist is a row there. -->
-							<section class={GROUP}>
-								<h3 class={LABEL}>{t('settings.sidebar.playlists')}</h3>
-								<p class="mb-2 px-1 text-xs leading-relaxed text-muted-foreground">
-									{t('settings.sidebar.playlists_hint')}
-								</p>
-								<div data-settings-card class={CARD}>
-									{#each sidebarPlaylists as pl (pl.id)}
-										<!-- Not the shared `row` snippet: it takes translated keys, and these titles come
-										     from YouTube. -->
-										<div data-setting-row class="flex items-center justify-between gap-6 px-4 py-3.5">
-											<div class="min-w-0">
-												<span class="block truncate text-sm font-medium" title={pl.title}>{pl.title}</span>
-												{#if pl.subtitle}
-													<p class="mt-1 truncate text-xs text-muted-foreground">{pl.subtitle}</p>
-												{/if}
-											</div>
-											<Switch
-												checked={!personal.hiddenPlaylists.includes(pl.id)}
-												onCheckedChange={() => togglePlaylistInSidebar(pl.id)}
-												aria-label={t('settings.sidebar.playlist_switch', { title: pl.title })}
-											/>
-										</div>
-									{/each}
-								</div>
-							</section>
-						{/if}
 						<section class={GROUP}>
 							<h3 class={LABEL}>{t('settings.sections.system')}</h3>
 							<div data-settings-card class={CARD}>
@@ -1542,10 +1502,6 @@
 {/snippet}
 
 {#snippet historySwitch()}<Switch checked={historyOn} onCheckedChange={setHistory} />{/snippet}
-{#snippet sidebarNameSwitch()}<Switch
-		checked={!personal.hiddenParts.includes('title')}
-		onCheckedChange={() => toggleSidebarPart('title')}
-	/>{/snippet}
 {#snippet sidebarThemeSwitch()}<Switch
 		checked={!personal.hiddenParts.includes('theme')}
 		onCheckedChange={() => toggleSidebarPart('theme')}

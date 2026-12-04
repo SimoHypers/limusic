@@ -158,16 +158,8 @@
 		'lg:w-60'
 	)}"
 >
-	<!-- The buttons stay right of the bar whether or not the name is: without it, `justify-between`
-	     pins a lone group to the left edge, which is where nothing else in the rail sits. -->
-	<div
-		class="flex items-center justify-center px-2 py-2 {wide(
-			hidden.has('title') ? 'lg:justify-end' : 'lg:justify-between'
-		)}"
-	>
-		{#if !hidden.has('title')}
-			<span class="hidden font-heading text-lg font-bold tracking-tight {wide('lg:block')}">Limusic</span>
-		{/if}
+	<div class="flex items-center justify-center px-2 py-2 {wide('lg:justify-between')}">
+		<span class="hidden font-heading text-lg font-bold tracking-tight {wide('lg:block')}">Limusic</span>
 		<!-- Column when collapsed: the two buttons don't fit side by side in the 64px rail. -->
 		<div class="flex items-center gap-1 {collapsed ? 'flex-col' : ''}">
 			<Button

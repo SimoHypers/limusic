@@ -429,9 +429,8 @@ const range = (n: number, prefix: string) => Array.from({ length: n }, (_, i) =>
 	ok(toggleSidebarPart(p, 'theme') === false, 'switching it back reports it shown');
 	ok(p.hiddenParts.length === 0, 'with nothing left behind');
 
-	toggleSidebarPart(p, 'title');
 	toggleSidebarPart(p, 'discord');
-	ok(p.hiddenParts.join() === 'title,discord', 'each part is its own entry');
+	ok(p.hiddenParts.join() === 'discord', 'each part is its own entry');
 
 	ok(!hiddenPlaylistIds(p).has('LM'), 'the list starts with every playlist in it');
 	toggleHiddenPlaylist(p, 'LM');
