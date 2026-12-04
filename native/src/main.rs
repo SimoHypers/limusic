@@ -2,6 +2,9 @@
 //! a webview. It shares the Tauri app's profile (data dir, SQLite, accounts), so the two never run
 //! at once: each claims the same single-instance name and hands a second launch to the one running.
 
+// No console window behind the app in a Windows release build, as the Tauri app and limusic-login.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod front;
 mod i18n;
 mod model;

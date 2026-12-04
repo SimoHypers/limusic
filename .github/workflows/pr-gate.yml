@@ -53,10 +53,15 @@ jobs:
               } catch { /* not an issue in this repo */ }
             }
             const lines = pr.additions + pr.deletions;
+            // The GPUI port's checklist (native/PARITY.md) is the agreed list for PRs into its
+            // branch, so those skip the issue rules; the open-PR cap still holds.
+            const native = pr.base.ref === 'feat/gpui-native';
 
             let reason = null;
             if (others >= MAX_OPEN) {
               reason = `you already have ${others} other PRs open here. Please wait until those are reviewed before opening another one.`;
+            } else if (native) {
+              // nothing more to check
             } else if (!accepted && !triaged) {
               reason = "it doesn't link an issue we've agreed on.";
             } else if (!accepted && lines > MAX_LINES) {
