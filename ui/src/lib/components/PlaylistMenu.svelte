@@ -259,8 +259,9 @@
 			</button>
 		{/if}
 		<!-- Off the rail, never out of the library: the playlist keeps its page, its pins and its
-		     place in Library, and this row is how it comes back. -->
-		{#if item.kind === 'playlist'}
+		     place in Library, and this row is how it comes back. Only for a playlist the rail can
+		     show at all — one from a search result that was never saved has no row to hide. -->
+		{#if item.kind === 'playlist' && (inLib || owned)}
 			<button
 				class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				onclick={(e) => run(e, () => togglePlaylistInSidebar(item.id))}
