@@ -206,6 +206,8 @@ pub(super) fn card(children: Vec<AnyElement>, cx: &App) -> Div {
 /// What a tab is made of: sections, each an optional label over a card.
 pub(super) struct Section {
     label: Option<String>,
+    /// A line between the label and the card (the web's Discord links and buttons).
+    note: Option<String>,
     rows: Vec<Row>,
     /// Drawn in place of the card (the About hero, a bare chip).
     bare: Option<AnyElement>,
@@ -213,10 +215,18 @@ pub(super) struct Section {
 
 impl Section {
     pub fn new(label_key: &str, rows: Vec<Row>) -> Self {
-        Section { label: Some(crate::i18n::t(label_key)), rows, bare: None }
+        Section { label: Some(crate::i18n::t(label_key)), note: None, rows, bare: None }
+    }
+    /// A card with no label over it.
+    pub fn plain(rows: Vec<Row>) -> Self {
+        Section { label: None, note: None, rows, bare: None }
     }
     pub fn bare(el: impl IntoElement) -> Self {
-        Section { label: None, rows: Vec::new(), bare: Some(el.into_any_element()) }
+        Section { label: None, note: None, rows: Vec::new(), bare: Some(el.into_any_element()) }
+    }
+    pub fn note(mut self, key: &str) -> Self {
+        self.note = Some(crate::i18n::t(key));
+        self
     }
 }
 
@@ -260,7 +270,20 @@ pub(super) fn sections(
             )
             .into_any_element(),
         };
-        div().children(s.label.map(|l| label(l, cx))).child(body)
+        let muted = cx.theme().muted_foreground;
+        div()
+            .children(s.label.map(|l| label(l, cx)))
+            .children(s.note.map(|n| {
+                div()
+                    .mb_2()
+                    .px_1()
+                    .max_w(px(560.))
+                    .text_xs()
+                    .line_height(px(19.5))
+                    .text_color(muted)
+                    .child(n)
+            }))
+            .child(body)
     }))
 }
 

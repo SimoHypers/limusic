@@ -11,7 +11,7 @@ use gpui::{
     div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, Anchor, AnyElement,
     App, Bounds, Context, CursorStyle, DragMoveEvent, Empty, Entity, FontWeight, Hsla, ImageSource,
     MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, RenderImage, Rgba, SharedString,
-    Subscription, Task, Window,
+    Subscription, Window,
 };
 use gpui_base::{ElementExt as _, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
@@ -72,8 +72,9 @@ struct FontRow {
     /// The family typed while the row sits on Custom.
     input: Entity<InputState>,
     custom: bool,
-    /// Applying a face redraws the whole app: it waits for the typing to pause (#97).
-    typing: Option<Task<()>>,
+    /// Applying a face redraws the whole app: it waits for the typing to pause (#97). The count
+    /// lets only the last keystroke's wait save, even after the dialog has closed.
+    typed: u64,
 }
 
 /// What the tab keeps between draws: its sliders and fields, made once, as the tab is built again
@@ -114,7 +115,7 @@ impl Look {
                 }
                 s
             });
-            FontRow { input, custom, typing: None }
+            FontRow { input, custom, typed: 0 }
         };
         let fonts = [font(&custom.sans), font(&custom.heading)];
         Look {
@@ -196,13 +197,19 @@ impl Look {
                     }
                     // Blank clears the face, so the preset's comes back.
                     let name = input.read(cx).value().trim().to_owned();
-                    this.look.fonts[i].typing = Some(cx.spawn(async move |this, cx| {
+                    this.look.fonts[i].typed += 1;
+                    let (gen, st) = (this.look.fonts[i].typed, this.state.clone());
+                    cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_millis(300)).await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.save(FONT_ROWS[i].0, &name, cx);
-                            cx.notify();
-                        });
-                    }));
+                        let newer = this.update(cx, |this, _| this.look.fonts[i].typed != gen);
+                        if newer.unwrap_or(false) {
+                            return;
+                        }
+                        st.db.set_setting(FONT_ROWS[i].0, &name);
+                        cx.update(|cx| theme::apply_saved(&st.db, cx));
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
                     cx.notify();
                 },
             ));
@@ -941,7 +948,7 @@ impl Settings {
         theme::apply_saved(&self.state.db, cx);
         for f in &mut self.look.fonts {
             f.custom = false;
-            f.typing = None;
+            f.typed += 1;
             f.input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.look.close_popups();

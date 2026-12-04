@@ -29,6 +29,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (Tab::General, None, &[("settings.tabs.general", Some("settings.tabs.general_hint"), None)]),
     (Tab::Themes, None, &[("settings.tabs.themes", Some("settings.tabs.themes_hint"), None)]),
     (Tab::Playback, None, &[("settings.tabs.playback", Some("settings.tabs.playback_hint"), None)]),
+    (Tab::Discord, None, &[("settings.tabs.discord", Some("settings.tabs.discord_hint"), None)]),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (Tab::About, None, &[("settings.tabs.about", Some("settings.tabs.about_hint"), None)]),
     (
@@ -170,6 +171,64 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[("settings.general.stream_clients", None, None)],
     ),
     (
+        Tab::Discord,
+        Some("settings.tabs.discord"),
+        &[
+            ("settings.discord.enable", Some("settings.discord.enable_hint"), None),
+            ("settings.discord.show_paused", Some("settings.discord.show_paused_hint"), None),
+            ("settings.discord.hide_details", Some("settings.discord.hide_details_hint"), None),
+        ],
+    ),
+    (
+        Tab::Discord,
+        Some("settings.sections.discord_status"),
+        &[
+            ("settings.discord.status_line", Some("settings.discord.status_line_hint"), None),
+            ("settings.discord.app_name", Some("settings.discord.app_name_hint"), None),
+        ],
+    ),
+    (
+        Tab::Discord,
+        Some("settings.sections.discord_card"),
+        &[
+            ("settings.discord.line1", Some("settings.discord.line1_hint"), None),
+            ("settings.discord.line2", Some("settings.discord.line2_hint"), None),
+            ("settings.discord.cover", Some("settings.discord.cover_hint"), None),
+            (
+                "settings.discord.badge",
+                Some("settings.discord.badge_hint"),
+                Some("settings.discord.cover"),
+            ),
+            (
+                "settings.discord.line3",
+                Some("settings.discord.line3_hint"),
+                Some("settings.discord.cover"),
+            ),
+            ("settings.discord.timestamps", Some("settings.discord.timestamps_hint"), None),
+        ],
+    ),
+    (
+        Tab::Discord,
+        Some("settings.sections.discord_links"),
+        &[
+            ("settings.discord.link_line1", Some("settings.discord.links_hint"), None),
+            ("settings.discord.link_line2", Some("settings.discord.links_hint"), None),
+            (
+                "settings.discord.link_cover",
+                Some("settings.discord.links_hint"),
+                Some("settings.discord.cover"),
+            ),
+        ],
+    ),
+    (
+        Tab::Discord,
+        Some("settings.sections.discord_buttons"),
+        &[
+            ("settings.discord.button1", Some("settings.discord.buttons_hint"), None),
+            ("settings.discord.button2", Some("settings.discord.buttons_hint"), None),
+        ],
+    ),
+    (
         Tab::Data,
         Some("settings.sections.network"),
         &[("settings.general.proxy", Some("settings.general.proxy_hint"), None)],
@@ -289,6 +348,7 @@ impl Settings {
             "settings.themes.theater_clock" => {
                 self.state.db.get_setting(CLOCK_KEY).as_deref() == Some("1")
             }
+            "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
             _ => true,
         }
     }
@@ -444,6 +504,7 @@ mod tests {
             include_str!("appearance.rs"),
             include_str!("playback.rs"),
             include_str!("data.rs"),
+            include_str!("discord.rs"),
             include_str!("about.rs"),
         ]
         .concat();

@@ -117,7 +117,7 @@ const MAX_BUTTON_URL: usize = 512;
 /// before any of this was configurable, with one deliberate exception: [`Self::badge`] is on, so an
 /// existing install that never opens the tab gains the corner icon the way Spotify's and Apple
 /// Music's cards have one.
-#[derive(Clone, PartialEq, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct RpcConfig {
     /// Which slot Discord renders after "Listening to": `app` | `line1` | `line2`.

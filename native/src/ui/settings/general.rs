@@ -308,6 +308,8 @@ impl Settings {
         self.query = fresh("settings.search.placeholder", q, window, cx);
         self.lang_query = fresh("settings.general.language_search", String::new(), window, cx);
         self.proxy = fresh("settings.general.proxy_placeholder", p, window, cx);
+        let name = self.rpc_name.read(cx).value().to_string();
+        self.rpc_name = fresh("settings.discord.app_name_placeholder", name, window, cx);
         self.subscribe_inputs(cx);
     }
 }

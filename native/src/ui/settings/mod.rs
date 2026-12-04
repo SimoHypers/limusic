@@ -6,6 +6,7 @@
 mod about;
 mod appearance;
 mod data;
+mod discord;
 mod general;
 mod playback;
 mod rows;
@@ -40,12 +41,14 @@ pub(super) enum Tab {
     General,
     Themes,
     Playback,
+    Discord,
     Data,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [Tab::General, Tab::Themes, Tab::Playback, Tab::Data, Tab::About];
+    const ALL: [Tab; 6] =
+        [Tab::General, Tab::Themes, Tab::Playback, Tab::Discord, Tab::Data, Tab::About];
 
     /// The web's tab id: `settings.tabs.<id>` and `<id>_hint`.
     fn id(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Tab {
             Tab::General => "general",
             Tab::Themes => "themes",
             Tab::Playback => "playback",
+            Tab::Discord => "discord",
             Tab::Data => "data",
             Tab::About => "about",
         }
@@ -63,6 +67,7 @@ impl Tab {
             Tab::General => "Settings02Icon",
             Tab::Themes => "PaintBoardIcon",
             Tab::Playback => "PlayCircleIcon",
+            Tab::Discord => "DiscordIcon",
             Tab::Data => "Database02Icon",
             Tab::About => "InformationCircleIcon",
         }
@@ -72,7 +77,7 @@ impl Tab {
     /// rows). Not animated: the rows would reflow on every frame of it.
     fn width(self) -> Pixels {
         match self {
-            Tab::Themes => px(1024.),
+            Tab::Themes | Tab::Discord => px(1024.),
             _ => px(768.),
         }
     }
@@ -133,6 +138,12 @@ pub(super) struct Settings {
     clearing: bool,
     /// Appearance: the tint, roundness and font sliders and inputs.
     look: appearance::Look,
+    /// Discord: the card's layout as core keeps it, its app name field, the edit count that lets
+    /// only the last edit save, and the dropdown open.
+    rpc: serde_json::Value,
+    rpc_name: Entity<InputState>,
+    rpc_gen: u64,
+    open_select: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
 
@@ -152,6 +163,13 @@ impl Settings {
             let mut s =
                 InputState::new(window, cx).placeholder(t("settings.general.proxy_placeholder"));
             s.set_value(state.db.get_setting("proxy").unwrap_or_default(), window, cx);
+            s
+        });
+        let rpc = discord::load(&state);
+        let rpc_name = cx.new(|cx| {
+            let mut s =
+                InputState::new(window, cx).placeholder(t("settings.discord.app_name_placeholder"));
+            s.set_value(rpc["app_name"].as_str().unwrap_or("").to_owned(), window, cx);
             s
         });
         let fade = playback::crossfade_slider(&state, cx);
@@ -176,6 +194,10 @@ impl Settings {
             usage: None,
             clearing: false,
             look,
+            rpc,
+            rpc_name,
+            rpc_gen: 0,
+            open_select: None,
             _subs: subs,
         };
         this.subscribe_inputs(cx);
@@ -196,6 +218,15 @@ impl Settings {
                 cx.notify();
             }
         }));
+        self._subs.push(cx.subscribe(
+            &self.rpc_name,
+            |this: &mut Self, input, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let name = input.read(cx).value().to_string();
+                    this.set_rpc("app_name", serde_json::Value::String(name), cx);
+                }
+            },
+        ));
     }
 
     /// The setting at `key`, `default` when it was never written.
@@ -248,7 +279,7 @@ impl Settings {
 
     /// Whether a field has the keyboard: "/" is a character there, not the search key.
     fn typing(&self, window: &Window, cx: &App) -> bool {
-        [&self.query, &self.lang_query, &self.proxy]
+        [&self.query, &self.lang_query, &self.proxy, &self.rpc_name]
             .iter()
             .any(|s| gpui::Focusable::focus_handle(s.read(cx), cx).is_focused(window))
             || self.look.typing(window, cx)
@@ -261,7 +292,7 @@ impl Settings {
     /// The first Esc shuts an open picker or list, then clears the search, then shuts the language
     /// list; only then the dialog.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.look.close_popups() {
+        if self.look.close_popups() || self.open_select.take().is_some() {
         } else if self.searching(cx) {
             self.clear_query(window, cx);
         } else if self.lang_open {
@@ -432,6 +463,7 @@ impl Settings {
             Tab::General => self.general(window, cx),
             Tab::Themes => self.appearance(window, cx),
             Tab::Playback => self.playback(window, cx),
+            Tab::Discord => self.discord(window, cx),
             Tab::Data => self.data(window, cx),
             Tab::About => self.about(window, cx),
         }
@@ -453,7 +485,12 @@ impl Settings {
     fn land(&mut self, window: &mut Window) {
         let Some(key) = self.land.clone() else { return };
         let Some(at) = self.places.borrow().get(&key).copied() else {
-            window.request_animation_frame();
+            // The tab has not drawn yet; once it has, a row it did not draw is not coming.
+            if self.places.borrow().is_empty() {
+                window.request_animation_frame();
+            } else {
+                self.land = None;
+            }
             return;
         };
         self.land = None;
@@ -494,8 +531,13 @@ impl Render for Settings {
             cx,
         );
         // Appearance's preview stands beside its rows and does not scroll with them.
-        let aside = (self.tab == Tab::Themes && !searching)
-            .then(|| div().h_full().opacity(arrive).child(self.preview(cx)));
+        let aside = match self.tab {
+            _ if searching => None,
+            Tab::Themes => Some(self.preview(cx)),
+            Tab::Discord => Some(self.discord_preview(cx)),
+            _ => None,
+        };
+        let aside = aside.map(|a| div().h_full().opacity(arrive).child(a));
         let scroller = div().relative().flex_1().min_w_0().child(
             div()
                 .id("settings-scroll")
