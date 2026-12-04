@@ -189,6 +189,7 @@ mod tests {
     fn stats_are_p50_p95_max() {
         let mut v: Vec<f32> = (1..=100).map(|i| i as f32).rev().collect();
         assert_eq!(super::stats(&mut v), (51., 95., 100.));
-        assert!(super::cpu_secs().is_some());
+        // `/proc` is Linux only; elsewhere the probe logs -1% for CPU.
+        assert_eq!(super::cpu_secs().is_some(), cfg!(target_os = "linux"));
     }
 }

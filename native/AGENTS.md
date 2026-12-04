@@ -40,8 +40,7 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
 
 ## Before you say it's done
 
-- `cargo fmt --manifest-path native/Cargo.toml --check` and
-  `cargo test --manifest-path native/Cargo.toml` pass. If you touched `crates/`, run
+- `cargo fmt --check` and `cargo test`, run inside `native/`, pass. If you touched `crates/`, run
   `cargo test -p limusic-core` from the repo root too.
 - You ran the app and looked at what you built next to the same screen in the Tauri app (D21),
   in every layout it appears in (new and classic player, tabbed and untabbed, theater mode).
@@ -56,11 +55,17 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
 ## Commands
 
 ```bash
-cargo build -p limusic-login                      # the sign-in helper, from the repo root
-cargo run --manifest-path native/Cargo.toml       # the app
-cargo test --manifest-path native/Cargo.toml      # holds strings to en.json, settings search, keys
-cargo fmt --manifest-path native/Cargo.toml       # rustfmt.toml at the repo root applies
+cargo build -p limusic-login    # the sign-in helper, from the repo root
+cd native
+cargo run                       # the app
+cargo test                      # holds strings to en.json, settings search, keys
+cargo fmt                       # rustfmt.toml at the repo root applies
 ```
+
+Run the native commands inside `native/`, never with `--manifest-path` from the root: only there
+does cargo read `native/.cargo/config.toml`, which builds into the repo's `target/` next to
+`limusic-login`. From the root the app lands in `native/target/` and sign-in cannot find its
+helper.
 
 On Linux, `XDG_DATA_HOME=<empty dir> LIMUSIC_MULTI=1` runs it on a throwaway profile; without it,
 the app opens the user's real Limusic profile (D5).

@@ -12,6 +12,10 @@ name: Native app
 # Release, not dev: testers compare memory and CPU with the regular app. `cargo test --release`
 # shares the compiled dependencies with the build after it, so the tests cost little extra.
 #
+# Every native step runs inside native/: cargo reads native/.cargo/config.toml (target-dir ../target)
+# only from there. From the repo root it builds into native/target/ instead, away from
+# limusic-login, which the app looks for beside itself.
+#
 # Three separate jobs, not a matrix, so a Windows failure never cancels the macOS result: neither
 # has ever built this app before (PARITY.md, Platforms).
 
@@ -66,15 +70,19 @@ jobs:
 
       # The root rustfmt job in checks.yml does not reach native/: it is a separate workspace.
       - name: cargo fmt --check (native)
-        run: cargo fmt --manifest-path native/Cargo.toml --check
+        working-directory: native
+        run: cargo fmt --check
 
       - name: cargo test (native)
-        run: cargo test --release --manifest-path native/Cargo.toml
+        working-directory: native
+        run: cargo test --release
 
-      - name: Build
-        run: |
-          cargo build --release -p limusic-login
-          cargo build --release --manifest-path native/Cargo.toml
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
 
       # A tarball, because the artifact zip drops the executable bit.
       - name: Package
@@ -118,14 +126,18 @@ jobs:
       # The test binary imports libmpv-2.dll when it loads.
       - name: cargo test (native)
         shell: pwsh
+        working-directory: native
         run: |
           $env:PATH = "${{ github.workspace }}\.libmpv;$env:PATH"
-          cargo test --release --manifest-path native/Cargo.toml
+          cargo test --release
 
-      - name: Build
-        run: |
-          cargo build --release -p limusic-login
-          cargo build --release --manifest-path native/Cargo.toml
+      # One cargo call per step: pwsh only fails a step on its last command's exit code.
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
 
       - name: Package
         shell: pwsh
@@ -163,12 +175,15 @@ jobs:
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
 
       - name: cargo test (native)
-        run: cargo test --release --manifest-path native/Cargo.toml
+        working-directory: native
+        run: cargo test --release
 
-      - name: Build
-        run: |
-          cargo build --release -p limusic-login
-          cargo build --release --manifest-path native/Cargo.toml
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
 
       - name: Package
         run: |
