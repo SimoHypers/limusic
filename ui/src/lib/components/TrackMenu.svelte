@@ -215,6 +215,7 @@
 	class="{triggerClass} {menuOpen ? 'shown!' : ''}"
 	onclick={openMenu}
 	aria-label={t('a11y.track_options')}
+	aria-expanded={menuOpen}
 	{@attach ctxHost(openMenu)}
 >
 	<!-- icon swap via altIcon/showAlt — `icon` is frozen at mount -->

@@ -233,13 +233,9 @@
      it and 29% without. The queue and the playlist page window their rows themselves
      (`rows.svelte.ts`), so they have nothing left for it to skip; the three paginated lists do.
 
-     No `transition-colors`, and the hover-only controls below hide with `invisible`, not `opacity-0`
-     (issue #311). Scrolling drags the whole list under a stationary pointer, so every row that goes
-     past takes :hover and drops it again — with a transition that is a 150 ms repaint per row with
-     several always in flight, and `opacity` below 1 puts an effect node in the paint property tree
-     for every row, which Chromium re-walks on every frame it composites. Measured in Chromium at 4x
-     CPU throttling (`ui/perf/scroll.mjs`), frames over 20 ms across a wheel gesture: queue panel
-     50% -> 6%, Library > Songs 14% -> 1%. Hover still lands, it just lands at once. -->
+     No `transition-colors` or opacity fades: scrolling drags rows under a stationary pointer, and
+     animating every hover makes the list repaint repeatedly (issue #311). Hover controls appear at
+     once; the menu also leaves the layout until hover or keyboard focus reveals it. -->
 <div
 	role="button"
 	tabindex="0"
@@ -429,7 +425,9 @@
 		{/each}
 	{/if}
 
-	<div class="flex shrink-0 items-center {compact ? 'gap-0.5' : 'gap-2'} {columns ? END : ''}">
+	<div class="flex shrink-0 items-center {compact ? 'gap-0.5' : 'gap-2'} {columns
+		? `${END} !w-[9.25rem] group-hover:!w-44 group-focus-within:!w-44`
+		: ''}">
 		<!-- Collaborative playlists only: who put this track in the list. Every row on such a page
 		     carries one, so it can't leave a hole on its neighbours. A Taste Match row that several
 		     members share overlaps their avatars, growing leftward so the marks stay in column.
@@ -462,10 +460,7 @@
 		{/if}
 		{#if showRating}
 			<!-- Hover-revealed, except on a row that carries a rating: at rest that filled thumb is the
-			     only place the state shows at all. Hidden rather than removed, so the duration and the ⋯
-			     don't shift sideways when the pointer arrives. `group-focus-within`, not the button's own
-			     `focus-within`: a hidden element can't take focus, so the row (which is focusable) is
-			     what has to reveal it before Tab can reach it. -->
+			     only place the state shows. The row's focus reveals the controls before Tab reaches them. -->
 			<div
 				class="flex items-center gap-0.5 {rated === 'indifferent'
 					? 'invisible group-focus-within:visible group-hover:visible'
@@ -474,15 +469,6 @@
 				{@render rateButton(ThumbsUpIcon, 'like', t('common.like'))}
 				{@render rateButton(ThumbsDownIcon, 'dislike', t('common.dislike'))}
 			</div>
-		{/if}
-		<!-- Under a column header the checkmark sits by the duration, the thumbs that only show on
-		     hover to its left: at rest the row ends "✓ 3:06" instead of a mark, a gap, then the length. -->
-		{#if columns}{@render saved()}{/if}
-		{#if !compact && (columns ? columns.includes('duration') : duration)}
-			<!-- A fixed slot, or every mark to its left moves with the digits (#463). `tabular-nums`
-			     alone isn't enough: DM Sans has no tabular figures, and 10:00 is wider in any font.
-			     5ch holds up to 59:59; an hour-long track still widens its own row. -->
-			<span class="min-w-[5ch] shrink-0 text-right text-xs tabular-nums text-muted-foreground">{duration}</span>
 		{/if}
 		{#if compact}
 			<!-- Persistent, not hover-only: a filled heart is state the row has to keep showing. -->
@@ -511,8 +497,13 @@
 			{inLibraryList}
 			triggerClass="cursor-pointer rounded-md p-1.5 text-muted-foreground hover:bg-accent/20 hover:text-foreground {compact
 				? ''
-				: 'invisible group-focus-within:visible group-hover:visible'}"
+				: 'hidden group-focus-within:inline-flex group-hover:inline-flex aria-expanded:inline-flex'}"
 		/>
+		<!-- Keep the duration at the right edge whether the menu is visible or not. -->
+		{#if columns}{@render saved()}{/if}
+		{#if !compact && (columns ? columns.includes('duration') : duration)}
+			<span class="min-w-[5ch] shrink-0 text-right text-xs tabular-nums text-muted-foreground">{duration}</span>
+		{/if}
 		{@render trailing?.()}
 	</div>
 </div>

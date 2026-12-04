@@ -102,13 +102,7 @@
 			<span class="truncate {CELL[c]}">{t(`columns.${c}`)}</span>
 		{/if}
 	{/each}
-	<div class="flex shrink-0 items-center gap-2 {END}">
-		{#if columns.includes('duration')}
-			<!-- Over the duration, which the rows end on just before the ⋯, as the picker sits over it. -->
-			<span class="flex min-w-[5ch] shrink-0 justify-end" title={t('columns.duration')}>
-				<HugeiconsIcon icon={Clock01Icon} class="h-3.5 w-3.5" aria-label={t('columns.duration')} />
-			</span>
-		{/if}
+	<div class="flex shrink-0 items-center gap-2 {END} !w-[9.25rem]">
 		<button
 			class="cursor-pointer rounded-md p-1.5 hover:bg-accent/20 hover:text-foreground {open
 				? 'bg-accent/20 text-foreground'
@@ -123,6 +117,11 @@
 		>
 			<HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
 		</button>
+		{#if columns.includes('duration')}
+			<span class="flex min-w-[5ch] shrink-0 justify-end" title={t('columns.duration')}>
+				<HugeiconsIcon icon={Clock01Icon} class="h-3.5 w-3.5" aria-label={t('columns.duration')} />
+			</span>
+		{/if}
 	</div>
 </div>
 
