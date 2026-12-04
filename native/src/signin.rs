@@ -1,4 +1,4 @@
-//! Google sign-in through `limusic-login` (crates/login, context/21 D43): this app never loads a
+//! Google sign-in through `limusic-login` (crates/login, native/DECISIONS.md D43): this app never loads a
 //! webview, so the sign-in window is a program of its own, next to this one, that prints the
 //! `Cookie` header and exits. The cookie then goes through the engine's sign-in, the same one the
 //! Tauri app's login webview feeds.

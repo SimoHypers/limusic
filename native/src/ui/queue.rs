@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use gpui::{
     div, point, prelude::*, px, uniform_list, AnyElement, Context, DragMoveEvent, ElementId,
-    Entity, FontWeight, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
+    Entity, FontWeight, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::switch::Switch;
@@ -306,9 +307,9 @@ impl QueueList {
             .w_full()
             .when(self.drag_from == Some(ix), |d| d.opacity(0.4))
             .child(face)
-            .children(bar.map(|b| {
-                b.absolute().left_2().right_2().h_0p5().rounded_full().bg(primary)
-            }))
+            .children(
+                bar.map(|b| b.absolute().left_2().right_2().h_0p5().rounded_full().bg(primary)),
+            )
             .into_any_element()
     }
 
@@ -347,7 +348,9 @@ impl QueueList {
     /// The row lets go over the list: it moves where the bar was.
     fn drop(&mut self, from: usize, cx: &mut Context<Self>) {
         if let Some(to) = self.drop_at.and_then(|slot| move_target(from, slot)) {
-            engine(&self.state, move |st| Box::pin(async move { st.move_in_queue(from, to).await }));
+            engine(&self.state, move |st| {
+                Box::pin(async move { st.move_in_queue(from, to).await })
+            });
         }
         self.end_drag(cx);
     }
@@ -380,11 +383,8 @@ impl QueueList {
             return;
         }
         let p = g.start.elapsed().as_secs_f32() / motion::slow(cx).as_secs_f32();
-        let y = if p >= 1. {
-            g.to
-        } else {
-            g.from + (g.to - g.from) * motion::moving(cx).sample(p)
-        };
+        let y =
+            if p >= 1. { g.to } else { g.from + (g.to - g.from) * motion::moving(cx).sample(p) };
         handle.set_offset(point(at.x, y));
         g.last = y;
         self.glide = (p < 1.).then_some(g);
@@ -490,7 +490,11 @@ impl QueueList {
                 .icon(Icon::new(Hi("ArrowTurnBackwardIcon")))
                 .label(tf("player.back_to", &[("title", &title)]))
                 .on_click(|_, _, cx| {
-                    nav::run(cx, |st| Box::pin(async move { st.restore_prev_context().await; }))
+                    nav::run(cx, |st| {
+                        Box::pin(async move {
+                            st.restore_prev_context().await;
+                        })
+                    })
                 })
         });
         // Only what was added by hand: Play next and Add to queue, not the playlist.
@@ -499,11 +503,22 @@ impl QueueList {
                 |_, _, cx| nav::run(cx, |st| Box::pin(async move { st.clear_queued().await })),
             )
         });
-        div().flex_none().flex().flex_col().child(top).when(back.is_some() || clear.is_some(), |d| {
-            d.child(
-                div().flex_none().flex().items_center().gap_2().px_2().pb_1().children(back).children(clear),
-            )
-        })
+        div().flex_none().flex().flex_col().child(top).when(
+            back.is_some() || clear.is_some(),
+            |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .pb_1()
+                        .children(back)
+                        .children(clear),
+                )
+            },
+        )
     }
 }
 
@@ -623,7 +638,10 @@ impl Render for QueueList {
                     .on_drag_move(cx.listener(|this, ev, _, cx| this.drag_move(ev, cx)))
                     .on_drop(cx.listener(|this, d: &Dragged, _, cx| this.drop(d.0, cx)))
                     // Let go outside the list, or the drop went nowhere: the bar goes.
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_drag(cx)),
+                    )
                     .children(pill),
             )
             .into_any_element()

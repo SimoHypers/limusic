@@ -1,4 +1,4 @@
-//! The native app's Google sign-in window (context/21 D43), the Tauri app's login webview
+//! The native app's Google sign-in window (native/DECISIONS.md D43), the Tauri app's login webview
 //! (`src-tauri/src/session.rs`) as a program of its own. The app runs it and reads stdout:
 //!
 //! - `limusic-login [--add-account] [--title T] [--theme dark|light] [--background RRGGBB]`

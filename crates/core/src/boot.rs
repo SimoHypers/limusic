@@ -45,7 +45,7 @@ pub fn open_db(data_dir: &Path) -> Result<Arc<Db>, Fatal> {
 
 /// The proxy every request goes through, applied to the shared HTTP client before its first use.
 /// `LIMUSIC_PROXY` overrides the stored setting, so a region-locked surface can be tested for one
-/// run without a system-wide VPN (CLAUDE.md).
+/// run without a system-wide VPN.
 pub fn proxy(db: &Db) -> Option<String> {
     let proxy = std::env::var("LIMUSIC_PROXY")
         .ok()

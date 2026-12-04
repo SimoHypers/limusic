@@ -6,7 +6,7 @@ license.workspace = true
 description = "The native app's Google sign-in window: opens it, hands the cookie back, exits"
 publish = false
 
-# A program of its own so the native app never loads a webview (context/21 D43): it runs for the
+# A program of its own so the native app never loads a webview (native/DECISIONS.md D43): it runs for the
 # minute a sign-in takes, and a machine without WebKitGTK loses only this window, not the app.
 # wry and tao are the versions the Tauri app already builds.
 [dependencies]
