@@ -667,7 +667,7 @@
 			"off": "Apagado",
 			"rebind": "Reasignar",
 			"recording": "Mantén un modificador + tecla...",
-			"wayland_hint": "Puede que no funcione en GNOME (Wayland).",
+			"wayland_hint": "En Wayland esto solo funciona mientras Limusic está en primer plano. Para usarlo desde cualquier lugar, copia su comando y asígnale una tecla en la configuración de tu escritorio.",
 			"clear": "Limpiar atajo",
 			"reset": "Restablecer valores predeterminados",
 			"conflict": "Este atajo ya está asignado a \"{action}\"",
