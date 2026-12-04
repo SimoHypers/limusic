@@ -216,7 +216,7 @@ cargo tauri build --bundles deb   # → target/release/bundle/deb/limusic_*.deb
   merges the platform config with RFC 7386 JSON Merge Patch, and that **replaces arrays wholesale**,
   so the `windows` entry there has to repeat every key from `tauri.conf.json` (size, minimums,
   `visible: false`, `dragDropEnabled`) on top of the macOS overrides: `decorations: true`,
-  `transparent: false`, `titleBarStyle: "Overlay"`, `hiddenTitle: true`. That is what puts the
+  `transparent: true`, `titleBarStyle: "Overlay"`, `hiddenTitle: true`. That is what puts the
   traffic lights over the app's own titlebar (issue #65). **Change the window geometry in
   `tauri.conf.json` and you must mirror it here**, or macOS silently keeps the old numbers.
 - **Login works, but not via `cookies_for_url`.** WKWebView's implementation compares the cookie's

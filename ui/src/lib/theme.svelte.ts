@@ -123,6 +123,8 @@ export const LYRICS_DEFAULTS = {
  * read it during its first render instead of flashing the default while a command round-trips.
  */
 export const appearance = $state({
+	/** macOS: show the desktop through the sidebar and player bar. */
+	translucentChrome: false,
 	/** Blur the playing track's artwork behind the now-playing view. */
 	artworkBackground: true,
 	/** Blur the cover behind a playlist's header. Sharp, a square cover stretched to the page's
@@ -676,6 +678,7 @@ function hydrateAppearance(raw: string | null): void {
 			'sidebarDiscord',
 			'autoHideScrollbars',
 			'sleekScrollbars',
+			'translucentChrome',
 			'classicPlayer',
 			'coverLyric',
 			'coverLyricRomanized',

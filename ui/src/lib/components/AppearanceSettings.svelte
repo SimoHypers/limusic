@@ -36,6 +36,7 @@
 	import { thumb } from '$lib/thumb';
 	import { appIcon, chooseAppIcon } from '$lib/appicon.svelte';
 	import { t, type TranslationKey } from '$lib/i18n.svelte';
+	import { win } from '$lib/win.svelte';
 	import {
 		THEMES,
 		FONTS,
@@ -518,6 +519,15 @@
 
 		<section class={GROUP}>
 			<h3 class={LABEL}>{t('settings.sections.player_view')}</h3>
+			{#if win.chrome === 'overlay'}
+				<div data-settings-card class="{CARD} mb-3">
+					{@render row({
+						title: t('settings.themes.translucent_chrome'),
+						desc: t('settings.themes.translucent_chrome_hint'),
+						control: translucentChromeSwitch
+					})}
+				</div>
+			{/if}
 			<div data-settings-card class={CARD}>
 				{@render row({
 					title: t('settings.themes.classic_player'),
@@ -812,6 +822,10 @@
 {#snippet swipeNavigationSwitch()}<Switch
 		checked={appearance.swipeNavigation}
 		onCheckedChange={(on) => setAppearance({ swipeNavigation: on })}
+	/>{/snippet}
+{#snippet translucentChromeSwitch()}<Switch
+		checked={appearance.translucentChrome}
+		onCheckedChange={(on) => setAppearance({ translucentChrome: on })}
 	/>{/snippet}
 {#snippet topbarIconSwitch()}<Switch
 		checked={appearance.topbarIcon}

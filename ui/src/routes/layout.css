@@ -665,6 +665,20 @@
 	border-top-left-radius: 1.5rem;
 }
 
+/* Only the chrome exposes the native macOS material; the route stays opaque. */
+[data-app-shell][data-translucent-chrome]:not([data-video-hole]) {
+	background: transparent;
+}
+[data-translucent-chrome] [data-app-main] {
+	background: var(--background);
+}
+[data-app-shell][data-translucent-chrome] [data-nav-rail] {
+	background: color-mix(in srgb, var(--sidebar) 78%, transparent);
+}
+[data-app-shell][data-translucent-chrome] [data-player-bar] {
+	background: color-mix(in srgb, var(--card) 78%, transparent);
+}
+
 .theme-material [data-side-panel] {
 	background: var(--card);
 	border-left-color: transparent;

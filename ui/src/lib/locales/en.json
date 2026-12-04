@@ -708,6 +708,8 @@
 			"player_album_hint": "Shows the song's album and release year after the artists. Clicking the album opens it. New layout only.",
 			"artwork_background": "Artwork background",
 			"artwork_background_hint": "Tint the player view with the playing track's cover, blurred. Off leaves it plain.",
+			"translucent_chrome": "Translucent sidebar and player bar",
+			"translucent_chrome_hint": "Show a frosted view of the desktop behind the sidebar and player bar on macOS.",
 			"enhanced_lyrics": "Enhanced Lyrics",
 			"enhanced_lyrics_hint": "Words animate and glow as they are sung.",
 			"enhanced_lyrics_line_sync": "Also animate synced lyrics",

@@ -14,7 +14,7 @@
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
 	import { recordNavigation } from '$lib/nav-history.svelte';
 	import { onMount, untrack } from 'svelte';
-	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { Effect, getCurrentWindow } from '@tauri-apps/api/window';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -60,7 +60,7 @@
 	import { diagnostics, isLocalId } from '$lib/api';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
-	import { initWin, windowCorners } from '$lib/win.svelte';
+	import { initWin, win, windowCorners } from '$lib/win.svelte';
 	import { initZoom } from '$lib/zoom.svelte';
 	import { initShortcuts } from '$lib/shortcuts';
 	import { initErrorLog } from '$lib/errlog';
@@ -205,6 +205,22 @@
 
 	// Apply the saved accent color before the first paint (ssr=false → nothing renders until now).
 	if (browser) initTheme();
+	let translucentChrome = $state(false);
+	let effectQueue = Promise.resolve();
+	$effect(() => {
+		if (isMini || win.chrome !== 'overlay') return;
+		const enabled = appearance.translucentChrome;
+		effectQueue = effectQueue.then(async () => {
+			const window = getCurrentWindow();
+			try {
+				if (enabled) await window.setEffects({ effects: [Effect.HudWindow] });
+				else await window.clearEffects();
+				translucentChrome = enabled;
+			} catch (e) {
+				console.error('window vibrancy failed', e);
+			}
+		});
+	});
 	// The custom app icon (#173) is a file on disk, so the titlebar has to ask Rust for it.
 	if (browser) loadAppIcon();
 
@@ -276,6 +292,7 @@
 	<div
 		data-app-shell
 		data-video-hole={video.hole ? '' : undefined}
+		data-translucent-chrome={translucentChrome ? '' : undefined}
 		style="--sidebar-w:{ui.sidebarWidth}px;--side-panel-w:{ui.sidePanelWidth}px"
 		class="relative flex h-screen flex-col overflow-hidden text-foreground {video.hole
 			? ''
