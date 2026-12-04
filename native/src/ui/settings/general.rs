@@ -310,6 +310,7 @@ impl Settings {
         self.proxy = fresh("settings.general.proxy_placeholder", p, window, cx);
         let name = self.rpc_name.read(cx).value().to_string();
         self.rpc_name = fresh("settings.discord.app_name_placeholder", name, window, cx);
+        self.look.relabel(window, cx);
         self.subscribe_inputs(cx);
     }
 }

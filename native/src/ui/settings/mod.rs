@@ -257,9 +257,10 @@ impl Settings {
         if self.tab != tab {
             self.tab = tab;
             self.scroll.set_offset(gpui::Point::default());
-            self.places.borrow_mut().clear();
             self.on_tab(cx);
         }
+        // The results list drew last, so a hit on this same tab measures the tab again.
+        self.places.borrow_mut().clear();
         self.clear_query(window, cx);
         cx.notify();
     }

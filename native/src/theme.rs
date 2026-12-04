@@ -46,15 +46,13 @@ pub fn bundled_faces() -> impl Iterator<Item = &'static str> {
     FACES.iter().map(|(_, ours)| *ours)
 }
 
-static RADIUS: AtomicU32 = AtomicU32::new(0);
+// Starts at the default (0.45rem) so a configured zero stays zero.
+static RADIUS: AtomicU32 = AtomicU32::new(7.2f32.to_bits());
 static HEADING: RwLock<Option<SharedString>> = RwLock::new(None);
 
 /// `--radius` and the steps the web UI derives from it (`@theme inline` in layout.css).
 fn radius() -> f32 {
-    match f32::from_bits(RADIUS.load(Ordering::Relaxed)) {
-        r if r > 0. => r,
-        _ => 7.2,
-    }
+    f32::from_bits(RADIUS.load(Ordering::Relaxed)).max(0.)
 }
 pub fn radius_md() -> Pixels {
     px(radius() * 0.8)

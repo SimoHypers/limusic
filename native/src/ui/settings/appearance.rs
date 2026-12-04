@@ -217,6 +217,15 @@ impl Look {
         subs
     }
 
+    /// The Custom font fields' placeholder, after a language change.
+    pub fn relabel(&self, window: &mut Window, cx: &mut App) {
+        for f in &self.fonts {
+            f.input.update(cx, |s, cx| {
+                s.set_placeholder(t("settings.themes.font_placeholder"), window, cx)
+            });
+        }
+    }
+
     /// Shut an open picker or font list: Esc takes these before the dialog.
     pub fn close_popups(&mut self) -> bool {
         let open = self.picking || self.font_open.is_some();
@@ -859,6 +868,8 @@ impl Settings {
                     on,
                     Rc::new(move |this: &mut Settings, _, cx| {
                         this.look.fonts[row].custom = false;
+                        // A typed family still waiting to save would overwrite this pick.
+                        this.look.fonts[row].typed += 1;
                         this.save(key, name, cx);
                     }),
                 )

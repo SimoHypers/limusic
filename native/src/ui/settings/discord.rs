@@ -108,11 +108,12 @@ impl Settings {
         self.rpc[key] = value;
         self.rpc_gen += 1;
         let (gen, json, st) = (self.rpc_gen, self.rpc.to_string(), self.state.clone());
+        // Stored now, so Settings reopened within the wait loads this edit; only the push waits.
+        st.db.set_setting(CONFIG_KEY, &json);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let newer = this.update(cx, |this, _| this.rpc_gen != gen).unwrap_or(false);
             if !newer {
-                st.db.set_setting(CONFIG_KEY, &json);
                 st.set_discord_config(&json);
             }
         })
@@ -459,7 +460,10 @@ impl Settings {
                     .child(self.card(&track, paused, position, duration, cx)),
             )
             .child(div().mt_4().child(sub("settings.discord.preview_status")))
-            .child(self.status_row(&track, cx))
+            // Dimmed with the card: nothing is sent, so the member list shows no song either.
+            .child(
+                div().opacity(if off_air { 0.45 } else { 1. }).child(self.status_row(&track, cx)),
+            )
             .when(off_air, |d| {
                 d.child(div().mt(px(10.)).text_xs().line_height(px(19.5)).text_color(muted).child(
                     if enabled {
