@@ -19,6 +19,10 @@ Thanks for wanting to help. This is a small project, so this is short.
   [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas),
   where people can upvote them. Issues are for bugs only.
 - **PRs are reviewed once a week.** Silence for a few days is normal, not a no.
+- **The GPUI port has its own rules.** Work on the native app (`native/`, branch
+  `feat/gpui-native`) needs no issue: pick an unchecked item from
+  [native/PARITY.md](native/PARITY.md) and open the PR against `feat/gpui-native`. Everything
+  else is in [native/README.md](native/README.md).
 
 ## Getting set up
 

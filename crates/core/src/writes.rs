@@ -1,6 +1,6 @@
 //! The account writes both front-ends make: rating a track and adding it to a playlist, with the
 //! guards every write shares. Moved out of the Tauri commands so the native app sends the same
-//! requests the same way (context/21 D2).
+//! requests the same way (native/DECISIONS.md D2).
 
 use std::sync::Arc;
 

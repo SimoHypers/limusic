@@ -1,4 +1,4 @@
-//! The app's motion in one place (context/21 D12, D22). The kit's motion tokens carry the web UI's
+//! The app's motion in one place (native/DECISIONS.md D12, D22). The kit's motion tokens carry the web UI's
 //! durations and curves (`theme::apply` sets them) and time the kit's own controls; this module is
 //! the app's named transitions on gpui-base's value transitions: hover fades, arrivals (a page, a
 //! panel, a cover settling), the cover crossfade, the heart's pop, and eased mouse-wheel scrolling.

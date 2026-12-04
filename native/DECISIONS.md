@@ -1,0 +1,817 @@
+# The native app's decisions
+
+The native app (`native/`, package `limusic-native`, branch `feat/gpui-native`) and the shared
+engine (`crates/core`) under it. This file is the decision record: what was chosen, why, and what
+it binds. What is built and what is left is [PARITY.md](PARITY.md); the rules a screen follows,
+with the helpers to use, are [SCREENS.md](SCREENS.md). Read that one first: it points back here
+only when a rule needs its why.
+
+Some entries cite measurements taken with a probe harness that is not in the repo yet (a headless
+Hyprland output and a frame-time probe). The numbers stand as recorded; `LIMUSIC_FRAME_PROBE=1`
+(D6) is the part anyone can run.
+
+Milestone names come from the original plan: M1 was search and playback, M2 the player bar, now
+playing, lyrics and queue, M3 Home, Library, the detail pages and Settings. "Step 5" was the last
+step of moving onto GPUI Kit's controls (M3's gaps), Phase 4 the first resource comparison, and
+Phase 5 a beta, which waits for parity (D36).
+
+## Adding a decision
+
+Add one when a later contributor would build the wrong thing without knowing it:
+
+- a library, crate, version pin or dependency picked or dropped;
+- an architecture rule (how views are split, cached, themed, animated, how state flows);
+- a convention every screen follows (where a kind of component comes from, how strings, icons,
+  colours, fonts, motion are done);
+- a scope call by the maintainer (in or out of a milestone, rejected ideas);
+- anything that reverses an earlier entry here.
+
+Not here: one screen's padding, a bug fix, a refactor inside one file. Those go in the PR.
+
+A decision that binds every screen (a convention, a helper to use, a trap) also gets its line in
+SCREENS.md, in the same PR.
+
+Format: a numbered entry, newest at the bottom, dated, with **Decision**, **Why** and **Binds**
+(what it means for the next piece of work). Never delete an entry: an overturned one gets
+`Superseded by D<n> (date)` under its title, and the new entry says what changed. Keep each one
+short. When the maintainer made the call, say so. Two PRs that both add an entry at the bottom
+conflict: keep both and renumber the later one.
+
+## Decisions
+
+### D1. A second app on GPUI over a shared engine, not a piece-by-piece swap (2026-11-21, maintainer 2026-12-01)
+**Decision:** build a native GPUI front-end next to the Tauri app, on one engine crate. It ships as
+an opt-in beta and grows until the Tauri window can go.
+**Why:** measured against the Tauri app: about 2.5x less memory (the WebKit web process is most of
+it) and 2-4x less CPU on scroll, hover and idle. GPUI cannot live inside the Tauri window on Linux
+(WebKitGTK needs a GTK window) and the two cannot share a process (both own the main event loop).
+The maintainer adds: per-webview inconsistencies, animation limits, WebView2 shown as a separate group
+in Windows Task Manager (#678).
+**Binds:** the Tauri app keeps behaving identically at every commit on the branch. Engine logic
+belongs in `crates/core`, never copied into `native/`.
+
+### D2. One engine crate with a `Frontend` trait (2026-11-21)
+**Decision:** `crates/core` (`limusic-core`) holds the orchestrator, state and queue, db, session,
+lyrics, local files, integrations, media keys, the startup sequence (`boot.rs`). A front-end
+implements `host::Frontend` (events as name + JSON, plus a few hooks); Tauri forwards to
+`app.emit` with byte-identical payloads.
+**Why:** the smallest change that keeps the Svelte UI untouched while a second UI listens to the
+same events.
+**Binds:** logic a Tauri command holds that both apps need moves into core and the command calls it
+(`pages.rs` is the pattern: library, playlist, album builders). The native app reads the same
+events the web UI does.
+
+### D3. The cipher runs on V8 in-process; the native app has no webview (2026-12-02)
+**Decision:** signature and `n` deciphering run in a deno_core isolate on its own thread
+(`cipher/v8js.rs`), started under the `v8-root` thread that initialised V8. The Tauri app keeps the
+webview path selectable (`LIMUSIC_CIPHER=v8`); the native app uses V8 only.
+**Why:** no GPUI build can play YouTube otherwise, and on Windows a webview would bring WebView2
+back (#678). Isolates must live on descendants of the V8 init thread (#133, PKU CPUs).
+**Binds:** never start a V8 isolate on another thread; flip the Tauri default only after the
+maintainer's say.
+
+### D4. `native/` is its own workspace and lockfile, GPUI pinned exactly (2026-12-02)
+**Decision:** `gpui-pre =0.3.12` (wayland + x11 on Linux), `gpui-component =0.9.1`,
+`gpui-base =0.9.1`. Own `[workspace]`, lockfile seeded from the app's, builds into `../target`.
+**Why:** in the app's workspace GPUI moved about 35 packages the Tauri app also builds. GPUI breaks
+between releases.
+**Binds:** bump on purpose, never as a side effect. Without the wayland/x11 features Linux runs
+headless with no window and no error.
+
+### D5. Same profile as the Tauri app, never both at once (2026-12-02)
+**Decision:** same data dir (`com.limusic.desktop`), SQLite, accounts; the native app claims the
+Tauri app's single-instance name, so a second launch of either raises the running one.
+`LIMUSIC_MULTI` lifts it for testing.
+**Why:** a user switches apps and keeps library, queue and sign-in.
+**Binds:** a setting both apps should share lives in SQLite. A setting the web UI keeps in the
+webview's localStorage (theme, appearance switches) cannot be read here: the native app keeps its
+own under a `native_` key (`native_theme`, `native_mode`). MPRIS name collides too.
+
+### D6. How views are built: cached regions, animation in small views (2026-11-21, measured)
+**Decision:** every stable region (sidebar, page, queue, side panels, bar) is its own entity drawn
+through `AnyView::cached`, notified only when its own state changes, its root `size_full()`.
+Anything that animates is its own small view. Long lists use `uniform_list` or `list`.
+**Why:** any animation re-renders its whole view every frame; one equalizer over an uncached grid
+cost 55% of a core. A cached view lays out as its own root, so 100% heights need a sized root.
+**Binds:** every new screen and every new effect. Measure an effect before keeping it (the M2 frame
+probe: frame gap p50/p95 and render time).
+
+### D7. Look and strings come from the web UI's own files (2026-12-02)
+Its last "Binds" sentence (theme change rebuilds every view) is superseded by D13 (2026-12-02).
+**Decision:** colors, radius and fonts are read out of `ui/src/routes/layout.css` at build time
+(presets in cascade order: `:root`, `.dark`, `.theme-X`, `.dark.theme-X`); fonts are static TTFs
+cut from the `@fontsource` packages (`native/fonts.py`); strings go through `t()` over the same
+catalogs (`ui/src/lib/locales`), language names from `locales/index.ts`; icons are HugeIcons
+exported to SVG (`native/icons.mjs`), and gpui-component's own icon paths alias to HugeIcons.
+In the native theme, `colors.accent` is the web UI's 10% hover wash (`bg-accent/10`).
+**Why:** the Tauri app is the design spec and one place to change a color or a word. Tests hold the
+catalog list to index.ts and every key the native code names to en.json.
+**Binds:** never a color literal, a hardcoded string or another icon set in `native/`. A language or
+theme change rebuilds every view (`replace_root`), since cached views keep what they drew.
+
+### D8. GPUI Kit for every standard control; the app's own surfaces on gpui-base (2026-12-02, maintainer)
+**Decision:** `gpui-component` is GPUI Kit (gpui-kit.com, longbridge/gpui-kit), the
+shadcn/ui-based component layer, already the pinned dependency. Every standard control comes from
+it: buttons and their variants, tabs, dialogs, settings pages (`setting`), switches, radios,
+selects, menus, popovers, toasts (`notification`), tooltips, sliders, skeletons, spinners, the
+titlebar. They are styled once through the kit's theme, never per screen. The app's own surfaces
+(cards, shelves, song rows, the player bar, the now-playing view, lyrics) are built in `native/`
+on `gpui-base` primitives, with the Tauri components as the spec; the Tauri app builds those
+itself too.
+**Why:** M3 hand-built tabs, pills, pickers and the Settings dialog, and they came out
+inconsistent. Hand-built controls cost tokens to make and more to make look right, and still
+trail the Tauri app. The kit is maintained upstream and ships in Longbridge's commercial app.
+**Binds:** before building any control, look for it in the kit (`gpui-component/src/*`, docs at
+gpui-kit.com/component). A kit control that looks off is fixed in the theme, once. Small
+differences from shadcn-svelte's sizes are accepted; effort goes to the app's own surfaces.
+
+### D9. One motion module, and the effects WebKit cost us come back (2026-12-02, maintainer direction)
+**Decision:** durations, easing curves and the few named transitions (hover fade, crossfade, slide,
+lyric line scale) live in one module every view uses. The aim is to look better than the Tauri
+app: effects cut there for WebKitGTK's cost (hover fades, cover crossfades, smooth scrolling,
+lyric scaling, a blurred-cover room, artwork palettes) are back on the table here.
+**Why:** GPUI draws on the GPU; WebKitGTK spends about 6x Chromium's time on style and layout
+(`docs/UI-PERFORMANCE.md`). The maintainer wants the freedom used.
+**Binds:** D6 still holds for each effect: its own small view, measured before it stays. Order of
+work proposed (maintainer to confirm): swap hand-built controls for the kit's, fill M3's gaps, add the
+motion module and do a motion pass, then the effects the Tauri app cannot afford.
+
+### D10. Settings on the kit's Settings; the sidebar and the player bar's ranges stay ours (2026-12-02, maintainer; Settings part overturned by D49)
+**Decision:** Settings becomes the kit's `setting::Settings` (a page list with its own search, the
+kit's group look) inside a kit `Dialog`. The sidebar's nav items (the web UI's lit left bar) and
+the seek and volume ranges (`widgets::range` on gpui-base) stay hand-built.
+**Why:** the kit's Settings matches the web dialog's tabs and brings search (#624) for free. The
+sidebar item and the range are the app's own design, not a standard control.
+**Binds:** new settings rows are kit `SettingItem`s, never hand-built rows. Order of work, maintainer
+confirmed: theme, buttons, tabs (done), then Settings, M3's gaps on the kit, motion, titlebar.
+
+### D11. The theme reaches the kit through its theme file; one ghost button (2026-12-02)
+**Decision:** `theme::apply` builds a `ThemeConfig` from layout.css and calls
+`Theme::apply_config`; it never sets `theme.colors` fields one by one. shadcn's mappings (tab
+track `muted`, switch `input`, overlay black/80, `primary/80` and `secondary/80` hovers) are set
+there. Every ghost icon button is `widgets::ghost` (no fill, `muted` hover), and every icon button
+goes through `widgets::icon_button` (a kit `Button`).
+**Why:** kit controls read a second, derived color layer (`theme.tokens`, button hovers, tab bars,
+switches). Setting `theme.colors` moved only the base colors, so every kit control kept the kit's
+grey defaults: the root of M3's off-looking controls. The kit's own ghost hovers with `accent`,
+which here is the rows' and menus' tinted wash (`bg-accent/10`), far fainter than shadcn's ghost.
+**Binds:** a kit control that looks off gets its color in `theme::apply`'s config list, once. The
+kit draws a button's icon at 3/4 of the button's size: `icon_button` asks for `icon_px / 0.75`
+and sets the box back, so use it rather than sizing a kit `Button` icon by hand.
+
+### D12. Motion is the kit's motion tokens plus our named transitions (2026-12-02, refines D9)
+**Decision:** D9's "one motion module" is the kit's `theme.motion` (`MotionTokens`: durations,
+enter/exit/move easings, springs) set from the web UI's values in `theme::apply`, plus a small
+module for the app's own named transitions (lyric glide, cover crossfade, hover fade) on
+gpui-base's `transition` / `spring` / `animate_keyframes`, reading those tokens. No motion system of
+our own.
+**Why:** the kit already animates its controls from those tokens (the TabBar's sliding indicator,
+dialog entrance, switch), and gpui-base handles reduced motion. A parallel system would drift.
+**Binds:** the motion pass (after Settings and the gaps) starts by setting `theme.motion`.
+
+### D13. A theme repaints; only a language rebuilds, in place (2026-12-02, maintainer report)
+**Decision:** a theme or light/dark change only calls `theme::apply`: the kit's `Theme::update`
+refreshes every window, and a refresh makes `AnyView::cached` views draw again. A language change
+rebuilds the Shell in place (`*self = Shell::new(..)`), never `replace_root`.
+**Why:** the maintainer saw Home reload behind Settings on a theme change: the rebuild made Home anew and
+it fetched its shelves again. A language still needs the rebuild (placeholders stored at creation,
+and YouTube answers in the new language, so reloading Home is right). Replacing the root would
+close the kit's dialogs.
+**Binds:** no view keeps a color in its fields; read the theme in `render`. Subscriptions a Shell
+makes are held in its `_subs`, so the old ones drop with it.
+
+### D14. Design, motion and UX are the native app's weak side; the bar is the Tauri app or better (2026-12-02, maintainer)
+**Decision:** the maintainer's verdict after step 5's second check: features work, but the design,
+the animations and the UX in general are far behind the Tauri app and need a lot of attention.
+Parity in what the app does is not the finish line; the native app has to look and feel at least
+as good as the Tauri one, and better where GPUI allows it (D9).
+**Why:** a user switching apps judges by feel first. So far the work went to function (M1 to M3,
+the kit swap, the gaps), and the look got the leftovers: kit defaults (toasts the maintainer will
+redesign), no hover fades, no cover crossfades, no page or panel transitions, no smooth scroll,
+no LimusicLoader, no custom titlebar.
+**Binds:** design and motion get their own passes with real time, not a line at the end of a
+feature. A screen or control is not done when it works: compare it with the Tauri app's (spacing,
+type, hover and press states, transitions, empty and loading states) and name every visible
+difference in the report. After step 5, the next work is the motion pass (D12) and a design pass
+over every screen, before new features, unless the maintainer reorders it.
+
+### D15. Loading is a skeleton of the page, never a spinner (2026-12-02, maintainer)
+**Decision:** a page or list that is loading shows the kit's `Skeleton` in its own shape
+(`ui/skeleton.rs`: shelves, grid, rows, a detail header with rows). A generic spinner was tried on
+the album page and rejected by the maintainer ("does not make any sense").
+**Why:** the shape tells the user what is coming and the page does not jump when it lands.
+**Binds:** new screens add their skeleton shape to `skeleton.rs`. If a loader is ever wanted, it is
+the Limusic logo loader (the web's LimusicLoader), not the kit's spinner.
+
+### D16. Errors and confirmations are kit toasts, through one runner (2026-12-02)
+**Decision:** toasts go through `ui/toast.rs` (`error` / `success` / `info` over the kit's
+`push_notification`, deferred out of the window update; `error` turns network failures into the
+web's one offline sentence). An action that can fail runs through `nav::try_run`: its job returns
+`Ok(Some(msg))` for a success toast, `Err` for an error toast.
+**Why:** one place for the web UI's toast behaviour; click handlers cannot push a notification on
+the window they are updating.
+**Binds:** never a hand-built toast or a silent failure; a new action uses `try_run`. The look is
+the kit's default for now; the maintainer will redesign it (D14).
+
+### D17. YouTube writes live in core `writes.rs`; native likes read the index, never crawl (2026-12-02)
+**Decision:** rate, add to playlist (YouTube and local), the login and editable checks moved from
+the Tauri commands into `crates/core/src/writes.rs`, bodies unchanged; both apps call them. The
+native rating is: now-playing rating, then this window's override, then the row's, then the
+Liked Music index already in SQLite (read only).
+**Why:** D2. Crawling Liked Music from the native app would add YouTube traffic the Tauri app
+already pays for.
+**Binds:** the next write (dislike, follow, edit playlist) moves into `writes.rs` the same way. The
+native app never starts a playlist-index crawl of its own.
+
+### D18. Covers from disk are decoded at the size they are drawn (2026-12-02)
+**Decision:** a thumbnail that is an absolute path (local music art) loads through
+`widgets::DiskCover`, a GPUI `Asset` that decodes the file and crops it to the size the caller
+asks for; web art keeps GPUI's own loader with Google's sized URLs. Every cover goes through
+`widgets::cover` / `cover_src`.
+**Why:** the scan keeps local art as the full-size picture (often 1000 to 3000 px, megabytes once
+decoded), and GPUI's image cache never lets go of what it loads: a local albums grid at full size
+would hold hundreds of MB.
+**Binds:** never `img(path)` a file from disk directly; ask `cover_src` with the drawn size.
+
+### D19. A page that fails to load shows the error state, never a bare line (2026-12-02)
+**Decision:** a page or tab whose load failed shows `widgets::error_state` (the web's
+ErrorState: offline vs generic title, the message, Try again). Actions keep D16's toasts.
+**Why:** a bare grey line gave the user no way out but leaving and coming back.
+**Binds:** new pages use it; Home and the detail pages still show plain text and move over in the
+design pass (D14).
+
+### D20. List rows take the list's width; tabs with icons go through `icon_tab` (2026-12-02, maintainer report)
+**Decision:** the root of every row a `uniform_list` or `list` draws sets `w_full()`. A kit tab
+that shows an icon is `widgets::icon_tab` (icon and label as the tab's children), never
+`Tab::icon()`.
+**Why:** a list lays each row out as its own root, and a flex row with no width shrinks to its
+text: the queue's long titles ran past the panel and hid the ⋯. The kit's `Tab::icon()` makes an
+icon-only tab and silently drops the label, which left the Library and player tabs as bare icons.
+**Binds:** every new list row and every tab bar.
+
+### D21. Whoever builds a screen looks at it next to the Tauri one (2026-12-02, maintainer)
+**Decision:** before a screen is called done, its builder launches the native app on a throwaway
+profile, drives it to the exact screen and state, and captures it; the Tauri app's screen is
+captured the same way when the Svelte source does not settle a question.
+**Why:** built without seeing what it drew, a screen comes out generic, and that is how the first
+screens looked.
+**Binds:** one cropped capture per screen or state, only the region in question, in the PR. Never
+on your everyday profile (D5); stop test instances by their PID. The maintainer gives the final
+look in the app.
+
+### D22. The motion foundation: the web's timings, named transitions, what GPUI can and cannot move (2026-12-02, maintainer: "whatever you recommend goes in")
+**Decision:** `theme::apply` sets the kit's motion tokens from the web: fast 150 / normal 220 /
+slow 320 ms, `cubicOut` (0.33, 1, 0.68, 1) for enter and exit both (Svelte runs an outro as
+`1 - cubicOut(t)`, so leaving decelerates too), move (0.2, 0, 0, 1); the kit's springs stay.
+`ui/motion.rs` holds the app's transitions: `Hover` / `hovered` (150 ms, Tailwind's 0.4-0-0.2-1),
+`follow` (0..1 toward a bool, CSS-like reversal), `arrive` (0..1 since a key changed; the first
+sample is done), `crossfade` (starts once the next cover has decoded), `smooth_wheel` (one capture
+listener for the window: a wheel notch becomes pixel steps on a 120 Hz timer, about 180 ms,
+touchpads untouched), `mix` for colour fades, `reveal` for things that show on hover. The maintainer
+took every recommendation: page switch = fade plus 8px rise, the card cover zoom comes back, kit
+buttons keep their instant hover.
+**Why:** one source of timing; GPUI draws on the GPU, so effects WebKit could not afford come back.
+**Binds:** GPUI moves only layout and opacity; transforms exist for SVG only (icons, the heart
+pop) and the content mask is a rectangle, so nothing can be zoomed inside a rounded clip: the card
+"zoom" grows the whole cover (shadow with it) into the card's padding. Kit buttons own their
+pressed and hover styles (they overwrite `.active()` in render), so no 1px press nudge on them.
+The titlebar is the kit's `TitleBar` (36px, `title_bar` = background, border at 60%), showing
+"Limusic" in the middle as the web does, the kit's window buttons only under client decorations.
+Reduced motion: `follow(.., moves: true)` and `motion::still` jump spatial movement, fades keep
+their timing.
+
+### D23. An animation re-renders every view above it; measure with the frame probe (2026-12-02, measured)
+Its remedy (cached sub-views inside a page) corrected by D42 (2026-12-03).
+**Decision:** GPUI marks every ancestor of a dirty view dirty, and a view also redraws when any
+entity it read during its last render notifies. So a hover fade on a card redraws the page it sits
+in, and that page's non-cached content, on every frame of the fade. Measured with
+`LIMUSIC_FRAME_PROBE=1` (dev and release about the same): the Shell alone draws in 1.6 ms; the
+Library Local page redraws in about 7 ms of prepaint (cached views render and lay out in
+prepaint), kit controls (tabs, input, buttons) being the dearest elements. Accepted for now: it
+holds 60 fps on the dev machine.
+**Why:** D6's "animation in small views" only helps when the views above are cheap; GPUI has no
+paint-only animation and no way to redraw without dirtying a view.
+**Binds:** before calling a screen done, sweep its hover surfaces with the probe. If a page goes
+past about 4 ms, move its fixed-height regions (a shelf, a header row) into cached sub-views
+(their size must be known: a cached view lays out as its own root) and notify them explicitly
+on real state changes; hover frames then redraw only the page shell and one region. Measuring
+harness: a headless Hyprland output, so nobody's screens are touched (not in the repo yet; its
+frames come every 40-50 ms on GLES, so read draw costs from it, never frame gaps).
+
+### D24. Hovers are drawn by a layer above the page; pages never animate inside themselves (2026-12-02, measured, maintainer's report)
+Refines D6 and D23.
+**Decision:** a cached view that misses its cache redraws its whole subtree, cached children
+included (GPUI 0.3.12 sets `refreshing` under it), and an animation redraws every view above it.
+So nothing that animates on a pointer lives inside a page. `ui/hover.rs` is a layer between the
+page and the panels: a card reports its bounds and clip on hover, and the layer draws an opaque,
+inert copy of it (`cards::face` with a `Look`) that fades, leans and shows its buttons, then drops
+it once it has faded back to rest. The real buttons stay in the page's card at opacity 0 (still
+hit-testable), so clicks, tooltips and the ⋯ menu belong to the page and outlive the hover. The
+sidebar is its own cached view for the same reason (the shell is above every animation).
+**Why:** the maintainer found the card hover choppy; Home measured 11-15 ms per hover frame inside the
+page, 3.4 ms through the layer. Making each card a cached view did nothing (see D23's mechanism).
+**Binds:** every repeated hover surface goes through the layer (`hover::report` with a `Draw`),
+its face drawn by one function for rest and lit; cards and song rows do (2026-12-02). The resting
+surface holds no kit control and no `.hover()` style (either redraws the page when crossed): its
+buttons are bare hit areas, a ⋯ is `hover::menu_spot` (opens the surface's own context menu). A
+page never reads the layer's entity while it draws (`SHOWN` thread local instead). Still redrawing
+their page when crossed: kit widgets placed in pages (Home chips, tab bars, Play/Shuffle pills,
+filter inputs), once per crossing; queue rows animate inside the small QueueList view, which is
+fine. The copy is
+opaque on `background`, so a surface whose page has another colour behind it (a hero wash) needs
+that colour in its face. A view that sits above animations and costs more than about 0.5 ms (the
+sidebar, a long titlebar) is its own cached view. Probe every hover surface before calling it done.
+
+### D25. Hover motion is fades and in-picture zoom only; copies are pinned in the frame (2026-12-02, measured on the maintainer's recording; corrects D22, D23, D24)
+**Decision:** nothing on a hover moves or resizes as an element. GPUI rounds every quad, image and
+SVG to whole device pixels (`Window::snap_bounds`), so a few pixels of travel is a few visible
+jumps: the maintainer's third recording shows the 4% cover lean's edge stepping 9, 8, 7, 6 px, each
+held 3 to 6 frames at 75 Hz, while the app presented about 75 fps (3% of mid-fade frames
+repeated). That stepping, not frame rate, is why three rounds of cutting draw cost did not help.
+The card's picture zooms 105% inside its fixed rounded frame by painting it with
+`window.paint_image(frame, grown_bounds, ..)` (`widgets::zoomed_cover`): the visible sub-tile is
+picked in texels, about a third of a pixel at 400 px drawn at 144, so it reads as smooth. The
+frame's shadow fades (300 ms), the play button only fades (200 ms), as the web's MediaCard does.
+The hover layer is no longer a cached view; each copy is a `Pinned` element that moves at prepaint
+to where its surface was laid out in the same frame (the page prepaints first and writes `PINS`),
+so a lit card no longer trails its row by a frame on every scroll step (seen in burst captures).
+**Corrections:** D22's "nothing can be zoomed inside a rounded clip" is wrong: an image painted
+larger than its bounds is clipped and rounded by `paint_image` itself. D23/D24's harness note is
+wrong about why its frames came every 40-50 ms: the probe window sits unfocused on a silent
+workspace, and GPUI throttles inactive windows to 30 fps (`WindowOptions::inactive_frame_interval`).
+A trivial GPUI app there runs at 27 fps unfocused and 75 fps with that limit off; vkcube runs at
+the output's rate. With the limit off for the probe (a temporary option) the headless output at
+1920x1080@75 paces like the maintainer's monitor: card sweeps held 150 frames per 2 s, gaps under
+18 ms, also with 700 Hz synthetic pointer moves (each dispatch 145-190 us).
+**Binds:** hover and other short effects move by opacity, colour or in-picture zoom; travel under
+about 8 px is not done as layout. A probe run that judges frame pacing sets
+`inactive_frame_interval: None` on its window first.
+
+### D26. Above the page, hovers fade in place; a page builds only what shows (2026-12-02, measured)
+Refines D24.
+**Decision:** surfaces drawn above the page (the queue and lyrics panels, the now-playing tabs,
+dialogs such as the playlist picker) fade their hovers in place in their own small view
+(`motion::hovered`), since the hover layer sits under them. Queue rows are `tracks::row_face`
+faded in place, the same face as a page's song row. Side panels `occlude()` the page under them.
+A page builds only what is on screen: a card grid is one list item per row of cards
+(`cards::grid_row`, columns from the window's width), a shelf builds the cards its scroll shows
+plus one each side (`cards::shelf` with a `ScrollHandle` per shelf), and a long list in a small
+view is a `uniform_list` (the picker).
+**Why:** measured at 75 Hz on the probe: queue rows about 3 ms per hover frame, lyric lines
+4.3/5.0 ms, the picker 9.5 ms p95 with every row built and 5.5 ms windowed; Library Local scrolls
+at 4-5 ms a frame with 606 albums as with 66. GPUI counts every hitbox under the pointer as hovered
+unless one blocks, so cards under a panel were lit unseen. Every scroll step re-renders the page
+(a scroller notifies its view), so what each list item builds is what scrolling costs.
+**Binds:** a new grid uses `grid_row`, a new shelf passes its `ScrollHandle`, a new surface above
+the page fades in place and is probed, a new floating panel occludes. When reading the probe, the
+first 3-4 frames after the pointer rests run 2-3x slower (the CPU clocking up from idle under
+`powersave`): judge the steady frames or a continuous sweep.
+
+### D27. A cover never goes blank: crossfade, prefetch, and a settle inside the frame (2026-12-02, maintainer report)
+**Decision:** every cover that changes with the song (the bar, the now-playing stage) goes through
+`motion::crossfade`: the old picture stays until the new one has decoded, then the new one fades
+over it (bar 250 ms, stage the web's 360 ms cubicOut). It takes the cover's sizes sharpest first,
+so the stage shows the bar's 120 until its 720 lands (or when Google has no 720), and local art
+through `cover_src`. The next song's cover is prefetched (`motion::prefetch`): the 120 always, the
+720 only while the now-playing view is open. The stage's settle is the web's `in:scale` from 96%
+turned inside out: the picture zooms from 104% to 100% inside its fixed frame as it fades in.
+**Why:** the maintainer saw the next cover blank for one or two seconds on every song change: a plain
+`img` shows nothing until its download ends. A picture smaller than its frame would have its edges
+snapped to whole pixels and step (D25); zoomed inside the frame it moves by a fraction of a pixel
+(checked frame by frame at 8x slow: frame edge fixed, picture settles).
+**Binds:** never draw a cover that changes in place with a bare `img`; use `crossfade`. A view's
+observer notifies only when what that view draws changed: the sidebar notified on every position
+tick and redrew 4 times a second at 12 ms (40 playlists); it now notifies when playback starts or
+stops, and a tick redraws only the bar (about 1 ms).
+
+### D28. A scaled SVG gets soft edges; effects over a cached view draw above it; held copies (2026-12-02, measured)
+Refines D24, D25.
+**Decision:** a transform on an SVG (`Svg::with_transformation`, the kit's `Icon::transform`,
+`window.paint_svg` with a matrix) is the only way GPUI scales without snapping, but GPUI rasterizes
+an SVG at twice its size and the GPU samples it at pixel centres, so its edges, a third of a pixel
+wide, cross each pixel in a jump: at 8x slow the flash plate's edge held 10 frames on a pixel, then
+moved in 3 or 4. So anything that scales is drawn soft while it scales: `soft/icons/<Name>.svg`
+(front.rs `soften`, a 0.4-unit blur) for icons, a one-pixel gradient edge for shapes (the flash's
+plate). Measured after: the edge moves on every captured frame. The bar's heart pops through
+`Icon::transform` on the soft icon (crisp again at rest), counted by `Ratings::pops`, which only a
+like set in this window bumps (never YouTube's reported rating). The stage click's play/pause flash
+is `now::Flash`, a small view the shell draws over the now-playing view (the stage writes the
+cover's bounds into a cell at prepaint; reading the flash's entity in NowPlaying's render would
+redraw it every frame). A card's play loader is its hover-layer copy held past the pointer
+(`hover::hold`, `Look::busy`): the copy stays (at rest but for the button) until the playlist has
+started, and `play_item` opens the player after the fetch, as the web does. A copy whose surface
+the page laid out again without (scrolled past what the list builds) is not drawn until the
+surface comes back (`Pin::gone`). The loader is paths (`motion::loader`, note read from
+LogoMark.svelte), which GPUI places to a fraction of a pixel.
+**Why:** the maintainer's bar (D25) is no visible step; draw cost stays off the page: heart pop 1.3 ms
+a frame, flash 2.2 to 2.5 ms, loader 1.0 to 3.5 ms, all at 75 fps on the headless output.
+**Binds:** a new scale effect uses a soft raster (or a path), and is checked frame by frame at
+slow speed by edge position, not by total ink (ink hid the steps). An effect over a cached view
+is drawn above it by its own view. A surface that must stay lit past the pointer goes through
+`hover::hold`.
+
+### D29. Something shown on hover fades by opacity, never `invisible()`; a group-hovered element has an id (2026-12-02, maintainer report)
+**Decision:** an element that a hover reveals is drawn at opacity 0 and lit by `hover` or
+`group_hover`, never hidden with `invisible()` / `visible()`. An element styled through
+`group_hover` carries an `.id()`.
+**Why:** GPUI skips the listeners of a `Visibility::Hidden` element (div.rs paint returns before
+registering them) and drops group-hover styles while any drag is on. The slider thumbs were
+`invisible()` until hovered, so a drag started on a thumb hid it at once and its drag-move
+listener vanished: the maintainer could move the seek bar and the volume only from the track. And an
+element without an id keeps no hover state, so its view is never notified when the group's hover
+changes (the bar's volume level never showed).
+**Binds:** every hover-revealed control or label. A revealed control that is dragged also stays
+shown while held (`widgets::range`'s `held`).
+
+### D30. The now-playing view is three sibling views; stretched pictures lose their edge texel; a press that closes a menu closes nothing else (2026-12-02, measured)
+Refines D24 and D28.
+**Decision:** the shell lays out the now-playing view (`now::view`) from three cached views side
+by side: the room (`room::Room`, the cover's light, baked on a background thread into one 160 px
+opaque picture per song and theme and crossfaded over 700 ms), the picture (`NowPlaying`: the new
+layout's stage or the classic cover) and the tabs (`NpColumn`). The glow behind the stage's cover
+comes out of the room's bake and reaches the stage through a cell plus an explicit notify, never a
+read of the room's entity. A picture drawn larger than its texture is painted with its outermost
+texel cut off (`room::stretch`). A click on the view's empty space closes it only when the focus at
+the release is the one at the press: a kit menu holds the focus while open and hands it back when
+dismissed, and it dismisses in the capture phase, so the press still reaches the view. The two
+layout switches live in `Panels` (`classic`, `untabbed`), saved as `native_classic_player` and
+`native_tabbed_player`, set from Settings, Appearance.
+**Why:** a cached view that misses its cache refreshes every cached view under it (D24): with the
+tabs inside NowPlaying, every stage hover, heart pop, lyric line and cover settle redrew the queue
+(12 ms a lyric line). Split, a stage hover costs 4.5 ms and a song change 2.8 ms a frame. GPUI
+samples stretched pictures linearly and its atlas has no padding, so a picture's edge pulls in a
+line of its atlas neighbour (two vertical lines down the glow's sides).
+**Binds:** a region above the page that hovers or animates sits beside, never inside, a view
+holding a list. A new stretched picture goes through `room::stretch`. A new "click outside closes"
+surface uses the same focus check. A setting the Shell lays out by goes in `Panels`.
+
+### D31. Every kit button shows the pointer; so does every tab (2026-12-02, maintainer report)
+**Decision:** kit buttons are made with `widgets::button(id)` (a `Button` with `cursor_pointer()`),
+never `Button::new`; a disabled one adds `.when(off, |b| b.cursor_default())`. Kit tabs set
+`cursor_pointer()` (`icon_tab`, the settings picker, Library's views).
+**Why:** the kit keeps the arrow over every button but links (`cursor_default` in its render, the
+caller's style applied after it); the web gives every enabled button the pointer in one base rule
+(#257). The maintainer saw the arrow over the stage's heart and menu.
+**Binds:** every new button and tab bar.
+
+### D32. Copies over a page's backdrop are painted on it; floating controls sit above the hovers; the kit's custom button colour is a fifth of itself (2026-12-02, Home)
+Refines D24.
+**Decision:** Home's header canvas (`HomeHero.svelte`'s blurred cover or primary wash under two
+fades, baked by `home::hero` into one small opaque picture per song, theme and width step) is
+drawn behind the page's list at the list's scroll offset, and the page writes where it drew it
+into `hover::BACKDROP`. A hover copy that overlaps it is drawn with no opaque base of its own
+(`hover::under()` in the face) over a base the layer paints: `background`, then the canvas
+clipped to the copy. A control that floats over a page (Home's back to top) is its own small view
+the shell draws above the hover layer, with `occlude()`. A pinned row in a `list` (Home's chips) is
+an overlay outside the list plus a spacer of its height in the list, switched by the list's scroll
+offset. The kit draws a `ButtonCustomVariant`'s `color` at a fifth of itself (`mix_oklab` with
+transparent, 0.2), so a tinted resting fill is `.bg(..)` on the button over a transparent
+variant; its `hover` and `active` are drawn as given.
+**Why:** an opaque copy on `background` showed as a box on the header's light; a page's own
+floating button was covered by a lit card's copy; the chips' 5% tint came out at 1%.
+Shelves (maintainer's report on the first build): a row builds its cards for the window's width, never
+its own last laid-out width, which after a maximize left cards out until the page redrew. A row
+end's fade is painted by `hover::paint_fade` in the colour under it (4px bands sampled from the
+header canvas where that runs, `background` elsewhere), and registered in `hover::FADES` (cleared
+when a page draws), so the layer paints the same fade over a lit copy there. Paging is two
+bordered arrow buttons at the heading's right (where YouTube Music puts them: always there, the
+left one disabled at the start), gliding the row 90% of its width over 450 ms on the move curve;
+the web's hover-revealed arrows over the row's ends would animate inside the page (D24).
+**Binds:** a new page backdrop writes `BACKDROP` the same way and a new copied surface honours
+`hover::under()`. A sideways row sizes what it builds from the window, not from its last bounds;
+a fade over content goes through `paint_fade` and `FADES`. An absolutely placed canvas that is not
+its parent's first child sets `top_0().left_0()`, or it sits at its static place below the
+content. Measured on the headless output (release, 75 Hz): a card hover on the header
+light 2.8 to 3.3 ms a frame; Home's own redraw about 2.3 ms (full-window refresh 6.7 ms against 4.5
+with Home emptied: header 0.3, chips 0.8, shelves 1.2, canvas about 0); scroll 4 ms p50, so no
+region of Home is cached.
+
+### D33. Song rows are TrackRow's full form off shelves; buttons are pills; grids gap 16 (2026-12-03, Library)
+**Decision:** `RowOpts.compact` is on only where the web passes `compact` (Home's song shelves;
+TopResult and Forgotten favourites if built). There the length follows the artists; everywhere
+else (Library, Local, search, the queue, detail pages until their columns land) the second line is
+the artists only and the length has its own right-aligned slot (`min-w-[5ch]`, 34px) before the ⋯.
+Every web button is `rounded-4xl`, a pill at any height: a kit button standing for one sets
+`rounded_full()`; shadcn `sm` is the kit's default size plus `px_3()` (32px), shadcn's default is
+`.h(px(36.)).px_3()`, and the kit's `small()` (24px) stands for neither. `.card-grid` is 16px
+both ways (`cards::GRID_GAP`, the grid skeleton too); a shelf keeps 8. A band the web tints with a
+blurred cover bakes it like Home's header (`library::wash` on `room::over` / `sample` / `blur`)
+and paints it inside its border with `room::stretch_round` (the clip's corners, radius minus the
+border).
+**Why:** the native rows were the compact shelf row everywhere, the kit's `small()` buttons came out
+24px rectangles beside the web's 32px pills, and the grid was a shelf's spacing.
+**Binds:** new rows say `compact` only where the web does; new kit buttons follow the size map
+above; a new grid uses `grid_row` and `columns`. Not decided, the maintainer's call: the kit's
+segmented tabs stay a 7px rounded rectangle (the kit takes the radius from the theme's
+`radius_lg`, shared with dialogs and toasts) where the web's default tabs are pills.
+Settled by D34 (maintainer: patch the kit). Measured on the headless output (release, 75 Hz), Library: card and row hovers 2.2 to 2.4 ms a
+frame (the page does not redraw: counted), Local scroll 3.7 to 4.3 ms p50 (p95 6 to 8 as rows
+come in), a full-window redraw 5.5 ms (Local) and 5.2 (Songs), a crossing of the band's kit
+controls 6.3 ms once; no region cached.
+
+### D34. Tabs look like the web's through a patched kit; Edit home waits for the design pass (2026-12-03, maintainer)
+Settles D33's open tab question.
+**Decision:** the maintainer chose to patch GPUI Kit rather than accept its tabs or draw our own: the
+segmented tabs become the web's default tabs (a pill bar on `muted`, pill triggers, the active one
+lighter with a thin border in dark) and the underline tabs the web's `line` variant (a 2px
+`foreground` line under the active tab, no full-width rule). The kit is vendored with the change
+and pinned through `[patch.crates-io]`, so kit updates carry the patch over. Edit home, its dialog
+and Home's own sections (Shortcuts, Jump back in, Familiar artists, Live now, Forgotten favourites)
+are built after the design pass, as features, on a native store for Home's layout.
+**Why:** the maintainer's bar is the Tauri app or better (D14); the kit has no per-bar radius or
+underline colour (its tab radius is the theme radius dialogs and toasts use).
+**Binds:** the tab patch is its own task; until it lands, tab bars stay as they are. Kit updates
+check the vendored patch first. No Edit home work before every screen has had its pass.
+
+### D35. Resource numbers come from the headless harness, frame probe off (2026-12-03, Phase 4)
+**Decision:** comparisons of CPU, memory and GPU against the Tauri app run both release builds on
+the headless output with the benchmark harness (not in the repo yet; same scenario, same clock, two runs
+each, real GDK input into WebKit, never the maintainer's pointer). Native runs for resource numbers
+leave `LIMUSIC_FRAME_PROBE` unset; frame times come from separate runs with it on.
+**Why:** the frame probe's 10 ms watchdog costs about 2.4 points of a core at all times (idle read
+3.3% with it, 0.9% without). Phase 4 numbers are summed up in D36.
+**Binds:** any later "is native still cheaper" check reuses this harness and says which runs had
+the probe on. A new timer loop in native gets the same scrutiny: idle CPU is where it shows.
+
+### D36. No beta yet: feature parity first, then a second comparison, then the beta (2026-12-03, maintainer)
+Settles the Phase 4 exit question.
+**Decision:** the maintainer read the Phase 4 numbers (2026-12-03: native about half the memory,
+a third of the CPU on scroll and hover at a steady 70 fps, a third while playing; only idle is
+level) and called them good news, but too early for a beta. No beta packaging (Phase 5).
+The work carries on in the native app itself, feature by feature, until it does everything the
+Tauri app does. Then the comparison runs again, before any beta.
+**Why:** the first run measured a native app still missing Home's own sections, Edit home, hover
+rating, artist links and more, so it flatters native; a beta has to match the Tauri app first.
+**Binds:** do not start Phase 5 or any release-workflow, updater or packaging work for native.
+Pick the next feature from the Tauri app's list, as the design pass and D34 order it. At parity,
+rerun the benchmark (D35: both release builds, same scenario, two runs each,
+frame probe off for resources), extend the scenario to the new screens, and put both runs side by
+side with the 2026-12-03 numbers. The maintainer decides on the beta after that run.
+
+### D37. The kit's tabs are patched to the web's: default segmented = Tabs, small segmented = the segmented picker (2026-12-03)
+Carries out D34.
+**Decision:** GPUI Kit 0.9.1 lives in `native/vendor/gpui-component`, pinned by
+`[patch.crates-io]` in native/Cargo.toml (outside the workspace's members). Changes are confined
+to `src/tab/` and each is marked `LIMUSIC`. `TabBar::segmented()` at the default size draws the
+web's default Tabs (pill bar, pill triggers, no shadow, dark active `input/30` + `border-input`);
+`.segmented().small()` draws the web's segmented picker (`qualityPicker`: rounded-lg, rounded-md
+active with shadow-sm, text-xs), which is what Settings' pickers use; `.underline()` draws the
+web's `line` tabs (foreground underline, no rule). Two builders were added: `TabBar::tab_gap` and
+`Tab::inner_px`, for a caller's `gap-*` and `px-*` on triggers. The kit's spring slide stays.
+**Why:** the web has two segmented looks, its Tabs and its hand-made segmented picker; mapping them
+to the kit's sizes keeps one widget and matches both.
+**Binds:** a web `Tabs.List` is a default-size segmented (or underline for `variant="line"`), a
+web segmented picker is `small()`. A kit bump re-vendors the new version and re-applies every
+`LIMUSIC` change (grep it), then re-checks Library, both player layouts and Settings.
+
+### D38. Detail pages draw each web header; backdrops are pictures in an inset box under split fades (2026-12-03)
+Backdrop sizing superseded by D40 (2026-12-03).
+**Decision:** `DetailPage` has one header per kind (`album_header`, `playlist_header`,
+`artist_header`), each copied from its route, no shared layout. A blurred wash is baked with
+`room::wash` (cover, background, box size, alpha, fade) and stretched with `room::stretch`; Library's
+band uses the same bake. A sharp backdrop is an `img` with `size_full` and `ObjectFit::Cover`
+inside an `absolute inset_0` div (`detail::backdrop_img`), and a web three-stop gradient is two
+two-stop halves (`detail::fade`). A header's filled pill in an arbitrary pair of colours is a
+transparent custom variant plus `.bg(fill)` (D32), a header ⋮ opens `cards::item_menu`.
+**Why:** the three web pages differ in every part of the header; a shared one matched none. GPUI's
+gradients take two stops; an absolute percentage-sized `img` in a min-height box and a list row
+without `w_full` both drew narrower than the box.
+**Binds:** a new page header copies its own route's markup. Page-wide pictures go through
+`backdrop_img` or a `room::wash` bake; a list row that paints a background sets `w_full`. The album
+page scrolls at 5.0 ms p50: its header is the next region to cache (D23), which needs a header
+view with its own data and a measured height.
+
+### D39. Match the Tauri app by default, beat it wherever it can be better; never copy its flaws (2026-12-03, maintainer)
+Sharpens D14.
+**Decision:** the rewrite is not a one-to-one copy of the Tauri app. Looking like it is the
+default; where something can clearly be better (a design detail, a UX flow, an interaction, the
+architecture, a performance trade-off), the native app does the better thing. A flaw in the Tauri
+app is never carried over because "the web does it": the maintainer's example is the album page's
+Play pill, foreground text on primary, which reads dark on red in light themes; native uses the
+theme's primary-foreground pair.
+**Why:** the point of the move is an app that is better than the one it replaces, not one that
+reproduces its mistakes in another toolkit.
+**Binds:** when comparing a screen with its Svelte component, list what to copy and what to
+improve, and build the improvement. Do not park a clear improvement under "Owner to check": make
+it, and say in the PR what differs from the Tauri app and why. Only a matter of
+taste with no clear better answer still goes to the maintainer. This applies to every screen, every
+control and every architecture choice on the GPUI branch.
+
+### D40. An `img` that fills a box grows into a flex column; an icon always gets its own colour; banners are fetched uncropped (2026-12-03, maintainer report)
+Supersedes D38's backdrop sizing.
+**Decision:** GPUI's `img` gives itself its picture's aspect ratio for any size that is not fixed
+in px (a percentage height counts), so `size_full` inside an absolute box drew a full-width,
+picture-proportioned box pinned to the top: only the top of the backdrop showed on a wide window.
+`detail::backdrop_img` is now an `absolute inset_0` flex column whose `img` is
+`w_full().flex_1().min_h_0()` with `ObjectFit::Cover`, which centres it as CSS `object-cover`.
+An svg (`widgets::icon`) paints only with its own `text_color` (a parent's is not inherited), so
+every `icon(..)` sets one, and a hover-lit icon uses `group`/`group_hover`. A wide picture (the
+artist banner) is loaded from its URL as YouTube sends it: `thumb()` rewrites `=w..-h..` to a
+square and Google crops to it.
+**Why:** the maintainer saw the artist and playlist headers show hair instead of a face at full
+screen, and the "On this device" badge with no icon. Probed with a striped test picture
+(`LIMUSIC_PROBE_PIC`): the top stripe showed before, the middle one after.
+**Binds:** any picture that fills a box goes through `backdrop_img` or a baked image at a known
+px size; never `img(..).size_full()` with a percentage height. Never call `icon(..)` without a
+colour. `thumb()` and `cover_src` are for square art only.
+
+### D41. Headings take a See all; lit copies are painted on every backdrop under them (2026-12-03, Search)
+**Decision:** a section heading is `cards::heading(title, mark, more, cx)`: with `more` its title
+opens the same place as the `cards::see_all` at its end (SectionHeading's `onMore`); `cards::shelf`
+takes `more` and puts See all after its arrows. Filter chips are `widgets::chip` (Home and Search).
+`hover::BACKDROP` is a list of (picture, bounds), bottom first: a page pushes each baked picture it
+paints under hover surfaces (Search's wash, then its top result's light), and the layer paints a
+lit copy's base from all of them, each clipped to its bounds. Search runs the web's three searches
+at once (search_all records history; songs and videos do not).
+**Why:** the web's search page has See all on every section and a top result with its own light;
+one backdrop slot drew the top result's rows as page-wash boxes when lit.
+**Binds:** a page that paints a picture under hover surfaces pushes it to `BACKDROP` in paint
+(Home and Search `set` theirs first, the shell clears it each frame). New headings with a
+destination pass `more`. A one-line kit Input is sized with `min_h`, never `h`.
+
+### D42. Nothing inside a page is a cached view; scroll cost is what visible rows build (2026-12-03, measured; corrects D23's remedy)
+**Decision:** no cached sub-view inside a page. GPUI 0.3.12 keys a cached view on its bounds, so a
+view that scrolls misses on every frame it moves, and a cached view that misses re-renders its
+whole subtree with `refreshing` set, so no cached child of a redrawing page can hit (the page is
+cached in the shell and misses on every scroll step). D24 saw the second half with cards. Measured
+(release, headless 1920x1080@75, 5 runs each, p50 noise about 0.5 ms run to run): removing the
+album header outright, 3.77 against 3.85 ms median scroll p50 on a 48-song album with a description
+and two shelves; removing Search's field block, 4.82 against 5.05; removing Search's three card
+shelves, 3.0 against 4.7-5.1, with no single part of a shelf accounting for it (card menu wrapper,
+hover report, cover, text, arrows, fades each within noise; every card emptied, about 0.6 ms).
+**Why:** an earlier plan had cached album-header and Search-field views from D23's remedy;
+GPUI's source and the numbers both say they cannot pay.
+**Binds:** cut scroll cost by building fewer elements per visible row, not by caching inside a
+page. A region worth caching lives outside the page view, as a sibling the shell draws, and pays
+only while it stays put as the page scrolls. Search's shelves are the next place to look
+(about 2 ms of its 5); attribute with GPUI's `profiler` feature (per-view phase timings) rather than
+more ablation, which this noise defeats.
+
+### D43. Sign-in is a program of its own, `limusic-login`, on the Tauri app's browser profile (2026-12-03, maintainer's go)
+**Decision:** the native app never loads a webview. Google sign-in runs `limusic-login`
+(`crates/login`, wry + tao at the Tauri app's versions) from the folder the app's own binary is in:
+it opens accounts.google.com, prints the youtube.com `Cookie` header on stdout once
+music.youtube.com is reached signed in, and exits. The app hands that to the engine's
+`AppState::sign_in`, the path the Tauri login webview feeds. Session healing (`heal_session`) runs
+it with `--refresh` in a hidden window. The browser profile is the Tauri app's
+(`LocalData/com.limusic.desktop` on Linux and Windows, the bundle's store on macOS), so a user
+moving between the apps keeps one Google session. Cookie paste is the fallback when the window
+cannot open. The titlebar account menu, saved accounts and the channel picker are the web's
+(`ui/account.rs`), plus a busy state and Cancel while the window is open.
+**Why:** WebKitGTK needs GTK's main loop, which GPUI on Linux does not run; linking WebKit would
+stop the whole app starting on a machine without it, and keep 100+ MB of webview alive for one
+screen (#678). Rejected: Google's device-code OAuth (shut to third parties), reading the user's
+browser cookies (Chrome encrypts them on Windows, Safari needs Full Disk Access, a shared session
+goes stale like a pasted one), bundling CEF (150+ MB), Servo (Google refuses unknown browsers).
+**Binds:** every native bundle ships `limusic-login` next to the app binary (inside
+`Contents/MacOS` on macOS), built from the root workspace (`cargo build -p limusic-login`), and on
+Linux the package depends on (or recommends) webkit2gtk-4.1; nothing does this yet, since no
+native release workflow exists. A webview fix in `src-tauri/src/session.rs` or the Tauri app's
+`run()` (user agent, WebGL off, the NVIDIA variables) is a question for `crates/login` too. Only
+one helper runs at a time (one profile); a sign-in the user starts stops a heal. The helper exits
+when its stdin closes, so the app keeps that pipe open for as long as it wants the window.
+
+### D44. Music videos: mpv renders off screen, the window draws one picture per frame, capped at 1280x720 (2026-12-03, maintainer's pick)
+**Decision:** `crates/player/src/frames.rs` (`Player::video_frames`) runs a thread of its own with an
+offscreen GL context (EGL: Mesa's surfaceless platform, the default display otherwise, libEGL loaded
+at run time; CGL on macOS; WGL on a hidden STATIC window on Windows, since the shipped libmpv
+304426c39 is 435 commits before mpv's D3D11 render API, 4255130d), and the software render API
+(`bgra`, accepted by mpv 0.42) when no context can be made. It renders the deck being heard
+unflipped into an FBO at the smallest of the drawn box, the video's own size and 1280x720, in the
+box's shape (mpv letterboxes), sets alpha to 1 with a masked clear, reads back through a pack
+buffer whose fence is polled with a 1 ms sleep, and hands BGRA frames top row first. The glow's
+halving blits (nativevideo.rs's chain) run every 250 ms and are read a frame later. Hidden, mpv
+decodes nothing; 60 s later the GL and mpv contexts go. Native draws the frames with
+`ui/video.rs`: `Picture`, a small view the shell draws above the now-playing view (or in the
+fullscreen layer), never inside the stage; it paints at the box NowPlaying writes at prepaint,
+through `room::stretch_round`. The stage's box is 16:9 whenever the track is a video the user
+wants (`Videos::on_stage`), the cover in its middle until the first frame fades in (360 ms), a new
+song's frame fading back out over its cover; `video-failed` (new engine event) gives the track the
+cover's layout back. The room bakes its wash from the glow frames four times a second, blended 1:1
+with the last, the mesh keeping the cover's hue; a bake shows with the next video frame, never in
+a frame of its own. Fullscreen makes the window fullscreen and covers it above the player bar.
+No new library: `raw-window-handle` (the Wayland display for VA-API) and `player` were in native's
+tree, the player crate gets `windows` features at the engine's version.
+**Why:** measured on this box (GTX 1060, 720p30 VP9, release, headless output, frame probe off):
+14-15% of a core for the whole process with the video on the stage (4.5% with the same view and no
+video), 14% fullscreen from a 1080p source; 34 frames a second drawn at 0.8 ms each (p95 1.2).
+The first build drew 42 frames a second at 35%: each glow notified the room twice, so it drew
+frames of its own. Picture against sound: 10 ms behind mpv's own window on the same capture
+(-3/-4 ms against -12/-14 ms), under a frame, so no compensation. GPU memory: about 300 MiB
+while shown, all of it back a minute after the view closes. Process memory (2026-12-03, offline
+probe, 720p): idle 273 MB, about 580 MB while shown (170 MB of it NVIDIA device mappings), 362 MB a
+minute after the view closes. The release ends with `malloc_trim(0)` (glibc only): without it glibc
+kept the freed frames and contexts in its arenas and the process grew about 40 MB with every video
+(409, 457, 500, 541, 549 MB after five), with it 364 to 377 MB flat. What stays after the first
+video, about 50 MB in use, is bounded: about 38 MB comes with the GL path (gone in software
+rendering; not NVDEC, not freed by `eglTerminate`, which wgpu's EGL probing shares anyway), 6 MB
+is mpv's open file (freed with the next one).
+**Correction (2026-12-04):** the 14-15% was read with the CPU clocked high. On a quiet box the
+same video reads 37-39% of a core: the shared clock idles at about 0.9-1.1 GHz under this bursty
+load (balanced profile), and 25% when a build lifts it to 3.8 GHz. The work is unchanged and
+the same in D44's build and later ones: 295 M user instructions/s (62 M on the Song side), main
+thread 93 M, mpv-frames 28 M. Per frame the window's draw is about 3M cycles (0.8 ms then, 2.7 ms
+at 1.1 GHz). Not a regression. CPU costs are compared in instructions (`perf stat -e
+instructions:u`), not in percent of a core.
+**Binds:** anything over the picture is drawn by `Picture` (the wheel's level, the classic corner's
+buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame update never
+notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
+Theater mode, when it comes, hosts the picture through `full_at` (the shell decides which box).
+Unverified: VA-API zero-copy on Intel/AMD (only NVDEC here), Windows and macOS beyond a
+cross-target `cargo check` of the player crate, a minimized window on X11, Windows and macOS (a
+frame arriving with nothing painted for a second stops the decoding; Wayland stops painting a
+hidden window, the others may not), crossfade decks with two videos.
+
+### D45. A browse grid is one route, `Page::Grid { id, params, title }`; mood tiles move in their hover copy (2026-12-04, Search typeahead, recents, Moods & Genres)
+
+The web's `/list` (a title over whatever cards a browse id answers with) is `Page::Grid` in
+`nav.rs`, drawn by `ui/grid.rs`. A Moods & Genres tile opens it; Home's See all and any other
+"more" that is a plain browse grid should open it too, not a page of its own. Native-only
+settings keys are `native_snake_case` (`native_recent_searches`, `native_mood_art`); the web keeps
+the same data in its webview storage, so the two apps do not share recent searches or tile covers.
+Mood tiles move as the web's do, in their hover layer copy (maintainer, 2026-12-04: "each one should
+have the animation the Tauri app has"): the record turns once in 5 s while the pointer stays,
+the sleeve goes from 16 to 6 degrees as it rises 6 px, For you's cover grows to 106% inside its
+frame, the border lights in the tile's colour. GPUI cannot turn a picture, so the record and the
+sleeve are baked on the CPU (`search::disc`, `search::sleeve`, at the tile's right edge, no rebake
+on resize) and the copy bakes them again each frame they move, one tile at a time: about 1 ms a
+frame at scale 1, 4-5 ms at scale 2 in the dev build. `hover::Look::since` (when the pointer came)
+is what lets a copy keep moving while it stays. Not copied: the press scale to 98% (an element
+scaled a few px steps, D25).
+**Binds:** a new "see more" that is a browse grid uses `Page::Grid`.
+
+### D46. App-wide keys are one keystroke interceptor, `ui/keys.rs` (2026-12-04, keyboard shortcuts)
+
+The web's `shortcuts.ts` is `keys::init`: `cx.intercept_keystrokes`, which runs before any focused
+control. Reason: a kit button takes focus when clicked and presses itself on Space, so a shell
+`on_key_down` would replay the last button instead of pausing (the web's #551). The interceptor
+leaves a key alone when the focus path holds an `Input` (plain keys only; Ctrl keys work from a
+field, as on the web) or when a binding in the focus path claims it (`bindings_for_input`: a
+select's Space, a menu's arrows). F, Esc and Alt+arrows stay in the shell's `on_key_down`, because
+they depend on what the window shows. Not carried over: Ctrl+K and the zoom keys (no palette or
+zoom natively yet), and the list's "SPACE or ;", an English word in every language, is "Space / ;".
+**Binds:** a new app-wide key is a `Shortcut` variant in `keys::shortcut` plus its row in the
+list (`playback_rows` / `general_rows`), never a second listener.
+
+### D47. A control floating over content is a solid `div`, never a kit Button with custom states (2026-12-04, queue editing; maintainer's report)
+
+**Decision:** anything drawn over rows or pictures (the queue's Now playing pill, a drag preview)
+is a plain `div` with an opaque fill, `Hsla { a: 1., ..theme.popover }`, its hover wash blended
+over that fill (`fill.blend(theme.accent.opacity(t))`, faded through `motion::hovered`), inside an
+`.occlude()` so a click never reaches the row under it. Its scroll glide (the pill's way back to
+the playing row) is stepped from the view's `render`: set the offset on the handle, then
+`window.request_animation_frame()`, ending when the wheel moves the list.
+**Why:** the first pill was a kit Button with a custom variant. `theme.accent` is a see-through
+wash and the kit's `hover`/`active` replace the fill, so the pill went transparent under the
+pointer and on press, and without `occlude` its click also played the row beneath. The maintainer
+reported all three. `scroll_to_item` lands a layout late, which left the pill up after its click.
+**Binds:** the "Now playing" pill the playlist page still owes, and any floating action button,
+toast-like chip or overlay control over a list: build it this way. SCREENS.md section 4
+carries the rule.
+
+### D48. Theater mode owns fullscreen video; it is three views over a room of its own (2026-12-04, theater mode)
+
+**Decision:** theater (`ui/theater.rs`) replaces the whole window, titlebar and bar included, and
+goes fullscreen as it opens (`theater::set_open`, back only if it made it so). Fullscreen video is
+no longer the shell's own box over the window above the bar (D44): it is theater's cinema, as on
+the web, so the player view's fullscreen button and F open theater straight into it, and Esc
+closes theater from either layout. Theater is three views the shell draws: `Stage` (cached:
+picture, title, the lyrics and queue columns as the existing `LyricsView`/`QueueList` entities),
+`Chrome` (strip, clock, dock, Up next, calm's hairline; redraws on position ticks like the bar,
+and borrows the bar's two `SliderState`s, since only one of them is on screen), and `Calm`, the
+idle state, which notifies only when calm comes or goes. Theater has its own `room::Room`
+(`theater: true`, always the new layout's look); the shell points the video's room bakes at the
+room on screen each frame. A room notifies its stage by `EntityId`, so one type serves both.
+**Why:** one fullscreen path instead of two, and it is the web's. Separate entities so the
+playing song's room and lyrics are never drawn twice in one frame (the player view and theater
+are never both drawn, which is also why there is no cross fade: the fullscreen switch is the
+transition).
+**Not copied:** the hidden pointer in calm (the pinned GPUI hides it only on typing), the ambient
+light, episode speed and skips, the M3 wave scrubber (the plain range stands in).
+**Binds:** a new control for the playing song that theater should have goes in `Chrome`'s dock;
+anything else that wants fullscreen goes through theater, not `toggle_fullscreen`.
+
+### D49. Settings is our own view in the web's shapes; every dialog opens centred with a fade (2026-12-04, overturns D10)
+
+**Decision:** Settings (`ui/settings/`) is one view of our own, not the kit's `setting::Settings`:
+a rail (title, search, a pill that glides between tabs, the version), a header, and a scrolling
+pane of sections, each an uppercase label over a card of `rows::Row`s (title, hint, control, an
+optional block under). Kit controls inside it (Switch, Input, Popover, gpui-base sliders); the
+shapes are `rows.rs`. Appearance and Discord add a preview aside beside the pane. Every row is
+listed in `search.rs`'s table, which the tests hold to en.json and to the tabs' `Row::new` keys.
+Every app dialog goes through `widgets::dialog`: centred, `DialogEntrance::FadeSlide` (6px of
+`distance_short`, 220ms), `bg-popover` with the faint edge. The kit's default slid down from the
+window's top.
+**Why:** the maintainer called the kit dialog's look and motion "not good" and asked for the web's or
+better. The kit's Settings could not take the web's rail, header, cards, preview asides or search
+landing; hand-built rows cost about as much as `SettingItem`s did.
+**Binds:** a new setting is a `Row` in its tab and an entry in `search.rs` (the test fails
+otherwise); a row whose state outlives a draw (a slider, a field) is made in `Settings::new`; a
+dropdown in a row is `Settings::select` (a kit Popover), never the kit Select. A new dialog
+anywhere starts from `widgets::dialog`. Not copied, each waiting on its native feature: tray,
+notifications, autostart, system titlebar, updater, Contributing, Hotkeys, Devices, Scrobbling,
+karaoke, ambient light, lyric sources, matugen, artwork accent, app icon, zoom, diagnostics.
+
+## Open questions (the maintainer's to settle; move to a decision once answered)
+
+- (none open; Phase 4's exit settled by D36)

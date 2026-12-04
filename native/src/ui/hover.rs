@@ -1,4 +1,4 @@
-//! The hover layer (context/21 D24, D25): the lit copy of whatever card or row the pointer is over,
+//! The hover layer (native/DECISIONS.md D24, D25): the lit copy of whatever card or row the pointer is over,
 //! drawn by one small view above the page instead of inside it.
 //!
 //! GPUI redraws a cached view's whole subtree when it redraws (a cache miss sets `refreshing` for
