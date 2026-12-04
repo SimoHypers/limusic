@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, prelude::*, Bounds, Context, Corners, Entity, ImageSource, ObjectFit, Pixels,
-    RenderImage, Rgba, Task, WeakEntity, Window,
+    canvas, div, prelude::*, Bounds, Context, Corners, Entity, EntityId, ImageSource, ObjectFit,
+    Pixels, RenderImage, Rgba, Task, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -25,7 +25,7 @@ use image::imageops::FilterType;
 use image::RgbaImage;
 
 use super::widgets::cover_src;
-use super::{motion, now, video, Panels};
+use super::{motion, video, Panels};
 use crate::model::Playback;
 
 /// The wash's side and blur (`WASH`, `WASH_BLUR`): big enough that stretching it across the
@@ -63,7 +63,10 @@ struct Baked {
 pub struct Room {
     playback: Entity<Playback>,
     panels: Entity<Panels>,
-    stage: WeakEntity<now::NowPlaying>,
+    /// The view that draws the glow: the player view's stage, or theater's.
+    stage: EntityId,
+    /// Theater's room: always the new layout's, whatever the player view's layout.
+    theater: bool,
     glow: Glow,
     videos: Entity<video::Videos>,
     video_glow: VideoGlow,
@@ -80,10 +83,12 @@ pub struct Room {
 }
 
 impl Room {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         playback: Entity<Playback>,
         panels: Entity<Panels>,
-        stage: WeakEntity<now::NowPlaying>,
+        stage: EntityId,
+        theater: bool,
         glow: Glow,
         videos: Entity<video::Videos>,
         video_glow: VideoGlow,
@@ -103,6 +108,7 @@ impl Room {
             playback,
             panels,
             stage,
+            theater,
             glow,
             videos,
             video_glow,
@@ -117,7 +123,7 @@ impl Room {
 
     fn landed(&mut self, key: u64, baked: Baked, window: &mut Window, cx: &mut Context<Self>) {
         *self.glow.borrow_mut() = Some(baked.glow.clone());
-        let _ = self.stage.update(cx, |_, cx| cx.notify());
+        gpui::App::notify(cx, self.stage);
         if let Some((_, old)) = self.baked.replace((key, baked)) {
             self.spent.extend(old.image);
             self.spent.push(old.glow);
@@ -192,7 +198,7 @@ impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, dark) = (theme.background.to_rgb(), theme.is_dark());
-        let classic = self.panels.read(cx).classic;
+        let classic = !self.theater && self.panels.read(cx).classic;
         let now = self.playback.read(cx).now.clone();
         let id = now.as_ref().map(|s| s.video_id.clone());
         // In the key, so the room goes back to the cover's when the video does.
@@ -230,7 +236,7 @@ impl Render for Room {
             _ => Some(ImageSource::Custom(Arc::new(|_, _| None))),
         };
         let layer = motion::crossfade(
-            "np-room",
+            if self.theater { "theater-room" } else { "np-room" },
             (&id, classic),
             &[src],
             FADE,

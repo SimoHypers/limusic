@@ -95,6 +95,7 @@ icons!(
     ArrowUp01Icon,
     ArrowUpBigIcon,
     ArrowUpNarrowWideIcon,
+    CameraVideoIcon,
     Cancel01Icon,
     CdIcon,
     CheckmarkCircle02Icon,

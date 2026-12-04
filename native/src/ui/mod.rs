@@ -29,6 +29,7 @@ mod room;
 mod search;
 mod settings;
 mod skeleton;
+mod theater;
 mod toast;
 mod tracks;
 mod video;
@@ -248,6 +249,12 @@ pub struct Panels {
     pub classic: bool,
     /// Queue and lyrics stay side panels while the view is open (`appearance.tabbedPlayer` off).
     pub untabbed: bool,
+    /// Theater mode is up (theater.rs), and whether opening it made the window fullscreen.
+    pub theater: bool,
+    pub theater_fs: bool,
+    /// Theater's two columns, as last switched.
+    pub theater_lyrics: bool,
+    pub theater_queue: bool,
 }
 
 impl Panels {
@@ -256,6 +263,8 @@ impl Panels {
         Panels {
             classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
             untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
+            theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
+            theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
             ..Default::default()
         }
     }
@@ -331,7 +340,7 @@ impl Panels {
     }
     /// Something on screen reads the playing song's lyrics: only then are they fetched.
     pub fn wants_lyrics(&self) -> bool {
-        self.player || self.show_lyrics()
+        self.player || self.show_lyrics() || (self.theater && self.theater_lyrics)
     }
 }
 
@@ -361,6 +370,11 @@ pub struct Shell {
     videos: Entity<video::Videos>,
     bar: Entity<PlayerBar>,
     sidebar: Entity<Sidebar>,
+    /// Theater mode's views and its own room (theater.rs).
+    theater: Entity<theater::Stage>,
+    chrome: Entity<theater::Chrome>,
+    calm: Entity<theater::Calm>,
+    theater_room: Entity<room::Room>,
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
@@ -411,19 +425,56 @@ impl Shell {
         let np_column = cx.new(|cx| {
             now::NpColumn::new(panels.clone(), queue_list.clone(), lyrics_view.clone(), cx)
         });
-        let (pb, stage) = (models.playback.clone(), now.downgrade());
+        let (pb, stage) = (models.playback.clone(), now.entity_id());
         let room = cx.new(|cx| {
-            room::Room::new(pb, panels.clone(), stage, glow, videos.clone(), video_glow, cx)
+            let vg = video_glow.clone();
+            room::Room::new(pb, panels.clone(), stage, false, glow, videos.clone(), vg, cx)
         });
         picture.update(cx, |p, _| p.room = room.downgrade());
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
+        let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, cx));
+        let theater_glow = room::Glow::default();
+        let theater = cx.new(|cx| {
+            let (lv, ql) = (lyrics_view.clone(), queue_list.clone());
+            let (p, c, f, g) = (panels.clone(), calm.clone(), flash.clone(), theater_glow.clone());
+            theater::Stage::new(state.clone(), &models, p, c, f, g, lv, ql, cx)
+        });
+        let chrome = cx.new(|cx| {
+            theater::Chrome::new(
+                state.clone(),
+                &models,
+                panels.clone(),
+                calm.clone(),
+                bar.clone(),
+                cx,
+            )
+        });
+        let theater_room = cx.new(|cx| {
+            let (pb, stage) = (models.playback.clone(), theater.entity_id());
+            room::Room::new(
+                pb,
+                panels.clone(),
+                stage,
+                true,
+                theater_glow,
+                videos.clone(),
+                video_glow,
+                cx,
+            )
+        });
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| Sidebar::new(models.clone(), me, cx));
         let mut subs = vec![cx.observe(&panels, |this, _, cx| {
             this.want_lyrics(cx);
             cx.notify();
         })];
-        subs.push(cx.observe(&nav, |this, _, cx| this.show_page(cx)));
+        // Going anywhere closes theater: a fullscreen view over the page would only hide it.
+        subs.push(cx.observe_in(&nav, window, |this, _, window, cx| {
+            if this.panels.read(cx).theater {
+                theater::set_open(false, window, cx);
+            }
+            this.show_page(cx)
+        }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
         // "System" follows the desktop when it switches between light and dark.
@@ -477,6 +528,10 @@ impl Shell {
             videos,
             bar,
             sidebar,
+            theater,
+            chrome,
+            calm,
+            theater_room,
             focus,
             showing,
             epoch,
@@ -555,24 +610,39 @@ impl Shell {
 
     /// The window's titlebar (`Titlebar.svelte`), on the kit's: the app's icon, back and forward,
     /// the name in the middle; the window buttons are the kit's, drawn only where the app draws
-    /// its own frame, and the account at the right (`AccountMenu.svelte`). Theater, mini player,
-    /// Listen Together, Discord and Last.fm come with those features.
+    /// its own frame, theater mode and the account at the right (`AccountMenu.svelte`). The mini
+    /// player, Listen Together, Discord and Last.fm come with those features.
     /// Where the music video shows this frame, and whether anyone can see it (`np`: how far the
-    /// now-playing view is open). Whether it fills the window, returned. Nothing shows it: mpv
-    /// stops decoding, and the picture fades in again when it is back.
-    fn video(&mut self, np: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// now-playing view is open; theater always shows it). Whether it fills the screen (theater's
+    /// cinema), returned. Nothing shows it: mpv stops decoding, and the picture fades in again
+    /// when it is back.
+    fn video(
+        &mut self,
+        np: f32,
+        theater: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let v = self.videos.read(cx);
         let on_stage = v.on_stage(self.models.playback.read(cx).now.as_ref());
         let (asked, frames) = (v.cinema, v.frames.clone());
-        // The video went (Song picked, a song without one): fullscreen goes with it.
+        // The video went (Song picked, a song without one): cinema goes with it.
         if asked && !on_stage {
-            let videos = self.videos.clone();
-            cx.defer_in(window, move |_, window, cx| video::set_cinema(false, &videos, window, cx));
+            self.videos.update(cx, |v, cx| {
+                v.cinema = false;
+                cx.notify();
+            });
         }
-        let cinema = asked && on_stage;
-        let staged = np > 0. && on_stage && now::parts(self.panels.read(cx), window).0;
+        let cinema = asked && on_stage && theater;
+        let staged = on_stage
+            && !cinema
+            && (theater || (np > 0. && now::parts(self.panels.read(cx), window).0));
         // The room only shows past the view's fly.
-        frames.set_glow(staged && !cinema && np >= 1.);
+        frames.set_glow(staged && (theater || np >= 1.));
+        // The room on screen bakes its light from the video's frames.
+        let room = if theater { &self.theater_room } else { &self.room };
+        let room = room.downgrade();
+        self.picture.update(cx, |p, _| p.room = room);
         let pic = self.picture.read(cx);
         if !staged {
             pic.stage_at.set(None);
@@ -586,35 +656,67 @@ impl Shell {
         cinema
     }
 
-    /// Fullscreen video: the picture over the window above the player bar, letterboxed on black,
-    /// a click playing or pausing it. The web's theater cinema floats its own transport over the
-    /// picture; here the bar stays, so seeking needs nothing new.
-    // shortcut: the way out stays on screen; the web hides it and the pointer after 3.5 s still.
-    // Add that calm if the owner finds the button in the way.
-    fn cinema(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let full = self.picture.read(cx).full_at.clone();
-        let (videos, st) = (self.videos.clone(), self.state.clone());
-        let label = format!("{} (F)", t("player.exit_fullscreen_video"));
+    /// The window's root: its focus, keys and the mouse's back and forward buttons.
+    fn root(&self, bg: gpui::Hsla, fg: gpui::Hsla, cx: &mut Context<Self>) -> gpui::Div {
         div()
-            .id("cinema")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom(px(BAR_H))
-            .bg(gpui::black())
-            .on_click(move |_, _, _| {
-                engine(&st, |st| Box::pin(async move { st.resume_or_toggle().await }))
-            })
-            .child(gpui::canvas(move |b, _, _| full.set(Some(b)), |_, _, _, _| {}).size_full())
-            .child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
-            .child(div().absolute().top_3().right_3().child(video::plate_button(
-                "exit-fullscreen",
-                "MinimizeScreenIcon",
-                20.,
-                label,
-                move |window, cx| video::set_cinema(false, &videos, window, cx),
-            )))
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(bg)
+            .text_color(fg)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                let alt = ev.keystroke.modifiers.alt;
+                let v = this.videos.read(cx);
+                let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
+                let on_stage = v.on_stage(playing.as_ref());
+                let p = this.panels.read(cx);
+                let theater = p.theater;
+                let staged = on_stage && (theater || (p.player && now::parts(p, window).0));
+                let plain = !ev.keystroke.modifiers.modified() && !ev.is_held;
+                if theater {
+                    this.calm.update(cx, |c, cx| c.wake(cx));
+                }
+                // F: fullscreen video, while the video is on the stage (`(F)` in its tooltips):
+                // theater's cinema, which the player view opens theater into.
+                if key == "f" && plain && staged {
+                    video::set_cinema(!(cinema && theater), &this.videos, window, cx);
+                    cx.stop_propagation();
+                } else if key == "escape" && theater {
+                    theater::set_open(false, window, cx);
+                    cx.stop_propagation();
+                } else if key == "escape" {
+                    let stepped = this.panels.update(cx, |p, cx| {
+                        let stepped = p.back();
+                        if stepped {
+                            cx.notify();
+                        }
+                        stepped
+                    });
+                    if stepped {
+                        cx.stop_propagation();
+                    }
+                } else if (key == "left" && alt && nav::back(cx))
+                    || (key == "right" && alt && nav::forward(cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            // The mouse's back and forward buttons, as in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    nav::back(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                    nav::forward(cx);
+                }),
+            )
     }
 
     fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -662,6 +764,38 @@ impl Shell {
                 h.track(el).into_any_element()
             })
         };
+        // Theater mode, off with nothing playing: there would be nothing to show.
+        let on = self.showing.is_some();
+        let theater_button = motion::hovered("title-theater", move |h, _, cx| {
+            let fg = cx.theme().foreground;
+            let t_ = if on { h.t } else { 0. };
+            let el = div()
+                .id("title-theater")
+                .w_8()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().accent.opacity(t_))
+                .when(!on, |d| d.opacity(0.25))
+                .when(on, |d| d.cursor_pointer())
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("player.theater_mode"))
+                        .build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    if on {
+                        theater::set_open(true, window, cx);
+                    }
+                })
+                .child(icon("CameraVideoIcon").size(px(16.)).text_color(motion::mix(
+                    cx.theme().muted_foreground,
+                    fg,
+                    t_,
+                )));
+            h.track(el).into_any_element()
+        });
         let wide = window.viewport_size().width >= px(800.);
         let muted = cx.theme().muted_foreground;
         TitleBar::new().h(px(36.)).child(
@@ -703,6 +837,7 @@ impl Shell {
                 })
                 // After the name, so it draws over it in a narrow window.
                 .child(div().flex_1())
+                .child(theater_button)
                 .child(account::control(window, cx)),
         )
     }
@@ -1057,6 +1192,48 @@ impl Render for Shell {
         let p = self.panels.read(cx);
         let (player, show_queue, show_lyrics, big) =
             (p.player && playing, p.show_queue(), p.show_lyrics(), p.big);
+        // Theater covers everything, the titlebar and the bar included: fullscreen means
+        // fullscreen. With nothing playing there is nothing to show, and it closes.
+        let theater = p.theater;
+        if theater && !playing {
+            cx.defer_in(window, |_, window, cx| theater::set_open(false, window, cx));
+        }
+        if theater && playing {
+            let cinema = self.video(0., true, window, cx);
+            let calm = self.calm.clone();
+            return self
+                .root(bg, fg, cx)
+                .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
+                    calm.update(cx, |c, cx| c.moved(ev.position, cx))
+                })
+                .child(crate::probe::mark())
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .when(!cinema, |d| {
+                            d.child(
+                                div().absolute().inset_0().child(
+                                    AnyView::from(self.theater_room.clone())
+                                        .cached(StyleRefinement::default().size_full()),
+                                ),
+                            )
+                        })
+                        .child(
+                            div().absolute().inset_0().child(
+                                AnyView::from(self.theater.clone())
+                                    .cached(StyleRefinement::default().size_full()),
+                            ),
+                        )
+                        .child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
+                        .child(div().absolute().size_0().child(AnyView::from(self.flash.clone())))
+                        .child(
+                            div().absolute().inset_0().child(AnyView::from(self.chrome.clone())),
+                        ),
+                )
+                .child(motion::smooth_wheel())
+                .child(crate::probe::end());
+        }
         let page = self.nav.read(cx).page.clone();
         let still = motion::still(cx);
         let (enter, normal) = (motion::enter(cx), motion::normal(cx));
@@ -1070,7 +1247,7 @@ impl Render for Shell {
         let np_inset = now::inset(self.panels.read(cx), window);
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
-        let cinema = self.video(np, window, cx);
+        self.video(np, false, window, cx);
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
@@ -1182,9 +1359,7 @@ impl Render for Shell {
                         .flex_col()
                         .children(np_view),
                 )
-                .when(!cinema, |d| {
-                    d.child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
-                })
+                .child(div().absolute().size_0().child(AnyView::from(self.picture.clone())))
                 .child(div().absolute().size_0().child(AnyView::from(self.flash.clone())))
             })
             .when(scrim > 0., |d| {
@@ -1221,59 +1396,7 @@ impl Render for Shell {
                 )
             });
 
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(bg)
-            .text_color(fg)
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let key = ev.keystroke.key.as_str();
-                let alt = ev.keystroke.modifiers.alt;
-                let v = this.videos.read(cx);
-                let (cinema, playing) = (v.cinema, this.models.playback.read(cx).now.clone());
-                let p = this.panels.read(cx);
-                let staged = v.on_stage(playing.as_ref()) && p.player && now::parts(p, window).0;
-                let plain = !ev.keystroke.modifiers.modified() && !ev.is_held;
-                // F: fullscreen video, while the video is on the stage (`(F)` in its tooltips).
-                if key == "f" && plain && (staged || cinema) {
-                    video::set_cinema(!cinema, &this.videos, window, cx);
-                    cx.stop_propagation();
-                } else if key == "escape" && cinema {
-                    video::set_cinema(false, &this.videos, window, cx);
-                    cx.stop_propagation();
-                } else if key == "escape" {
-                    let stepped = this.panels.update(cx, |p, cx| {
-                        let stepped = p.back();
-                        if stepped {
-                            cx.notify();
-                        }
-                        stepped
-                    });
-                    if stepped {
-                        cx.stop_propagation();
-                    }
-                } else if (key == "left" && alt && nav::back(cx))
-                    || (key == "right" && alt && nav::forward(cx))
-                {
-                    cx.stop_propagation();
-                }
-            }))
-            // The mouse's back and forward buttons, as in a browser.
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|_, _: &MouseDownEvent, _, cx| {
-                    nav::back(cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|_, _: &MouseDownEvent, _, cx| {
-                    nav::forward(cx);
-                }),
-            )
+        self.root(bg, fg, cx)
             .child(crate::probe::mark())
             .child(titlebar)
             .child(
@@ -1287,7 +1410,6 @@ impl Render for Shell {
                     )
                     .child(main),
             )
-            .when(cinema, |d| d.child(self.cinema(cx)))
             .when(playing, |d| {
                 d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
                     AnyView::from(self.bar.clone()).cached(
