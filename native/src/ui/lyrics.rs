@@ -498,9 +498,14 @@ impl Render for LyricsView {
                         );
                     }
                     if !words.is_empty() {
-                        col = col.child(
-                            block(fs, 1.375).child(sweep::run(&words, ms, is_active, glow, &ink)),
-                        );
+                        col = col.child(block(fs, 1.375).child(sweep::run(
+                            &words,
+                            ms,
+                            is_active,
+                            glow,
+                            FontWeight::BOLD,
+                            &ink,
+                        )));
                     } else if backing.is_empty() && (text.is_empty() || text == "♪") {
                         // An instrumental break: a timed line with no words. It pulses while the
                         // break plays.
@@ -528,7 +533,14 @@ impl Render for LyricsView {
                                 .py(px(s * 0.1))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .opacity(0.65)
-                                .child(sweep::run(&backing, ms, is_active, glow, &ink)),
+                                .child(sweep::run(
+                                    &backing,
+                                    ms,
+                                    is_active,
+                                    glow,
+                                    FontWeight::SEMIBOLD,
+                                    &ink,
+                                )),
                         );
                     }
                     if let Some(r) = line.romanized.as_deref().filter(|_| show_rom) {
@@ -537,7 +549,14 @@ impl Render for LyricsView {
                         col = col.child(if rom_words.is_empty() {
                             reading.child(r.to_owned())
                         } else {
-                            reading.child(sweep::run(&rom_words, ms, is_active, glow, &ink))
+                            reading.child(sweep::run(
+                                &rom_words,
+                                ms,
+                                is_active,
+                                glow,
+                                FontWeight::SEMIBOLD,
+                                &ink,
+                            ))
                         });
                     }
                     if let Some(tr) = line.translation.as_deref().filter(|_| show_tr) {
@@ -709,7 +728,7 @@ impl Render for CoverLyric {
             Some(_) if !words.is_empty() => Some(
                 div()
                     .line_clamp(2)
-                    .child(sweep::run(&words, ms, true, true, &ink))
+                    .child(sweep::run(&words, ms, true, true, FontWeight::SEMIBOLD, &ink))
                     .into_any_element(),
             ),
             Some(_) if !text.is_empty() && text != "♪" => {
