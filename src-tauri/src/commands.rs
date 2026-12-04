@@ -587,11 +587,31 @@ pub async fn get_global_hotkeys(
     Ok(hotkeys.get_config())
 }
 
+/// What a desktop key binding runs for `--hotkey`, on Wayland only.
+#[derive(serde::Serialize)]
+pub struct HotkeyCommand {
+    /// The program to run: the AppImage file itself (its inner binary moves on every launch), else
+    /// this executable. `limusic-app` alone is on PATH only for the deb and rpm.
+    program: String,
+    /// Hyprland has no keyboard settings page, so Settings shows the config line to add.
+    hyprland: bool,
+}
+
 /// A Wayland session, where the X11 grab the hotkeys use only fires if the compositor passes keys
 /// on to XWayland (KDE Plasma does, GNOME does not). The GDK backend doesn't matter, the session does.
 #[tauri::command]
-pub fn global_hotkeys_on_wayland() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+pub fn global_hotkeys_on_wayland() -> Option<HotkeyCommand> {
+    if !cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let program = std::env::var("APPIMAGE")
+        .ok()
+        .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "limusic-app".into());
+    // Pasted into a shell command line, so a path with a space needs its quotes.
+    let program = if program.contains(' ') { format!("'{program}'") } else { program };
+    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+    Some(HotkeyCommand { program, hyprland })
 }
 
 #[tauri::command]
@@ -615,8 +635,12 @@ pub async fn reset_global_hotkeys(
     hotkeys: State<'_, Arc<crate::hotkeys::HotkeysManager>>,
 ) -> Result<crate::hotkeys::HotkeyRegisterResult, String> {
     // Resets the bindings only: the default has hotkeys off, and the button is on the enabled page.
+    let prev = hotkeys.get_config();
     let default_config = crate::hotkeys::HotkeysConfig {
-        enabled: hotkeys.get_config().enabled,
+        enabled: prev.enabled,
+        target_playlist_id: prev.target_playlist_id,
+        target_playlist_name: prev.target_playlist_name,
+        notify_playlist_toggle: prev.notify_playlist_toggle,
         ..Default::default()
     };
     let result = hotkeys.apply_config(&app, default_config);
@@ -929,7 +953,7 @@ pub async fn set_mini_compact(app: tauri::AppHandle, compact: bool) -> Result<()
 /// The arguments this process was launched with, handed over once (#348). See `LAUNCH_ARGS`.
 #[tauri::command]
 pub fn take_launch_args() -> Vec<String> {
-    std::mem::take(&mut *crate::LAUNCH_ARGS.lock().unwrap())
+    crate::LAUNCH_ARGS.lock().unwrap().take().unwrap_or_default()
 }
 
 /// The last time a window's web process died or hung and the page was reloaded (#807), handed
@@ -1696,7 +1720,7 @@ const PLAYLIST_INDEX_TTL_SECS: i64 = 6 * 3600;
 /// Continuation pages per playlist. YouTube hands back 100 tracks a page, so this covers 5000 of
 /// them. ponytail: a hard stop, not paging state. A playlist past it marks its first 5000 tracks
 /// and no more, which beats one pathological list turning a sync into hundreds of requests.
-const PLAYLIST_INDEX_MAX_PAGES: usize = 50;
+pub(crate) const PLAYLIST_INDEX_MAX_PAGES: usize = 50;
 
 /// videoId → the ids of your playlists holding it, straight from SQLite with no network at all,
 /// so a track list can draw the "saved" mark on its first paint. Empty until the first sync.

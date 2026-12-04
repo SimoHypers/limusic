@@ -597,6 +597,9 @@ export const allowFontFile = (path: string) => invoke<void>('allow_font_file', {
 export interface HotkeysConfig {
 	enabled: boolean;
 	bindings: Record<string, string>;
+	target_playlist_id?: string | null;
+	target_playlist_name?: string | null;
+	notify_playlist_toggle?: boolean;
 }
 
 export interface HotkeyRegisterResult {
@@ -606,7 +609,9 @@ export interface HotkeyRegisterResult {
 }
 
 export const getGlobalHotkeys = () => invoke<HotkeysConfig>('get_global_hotkeys');
-export const globalHotkeysOnWayland = () => invoke<boolean>('global_hotkeys_on_wayland');
+/** Null off Wayland. `program` is what a desktop key binding runs with `--hotkey <action>`. */
+export const globalHotkeysOnWayland = () =>
+	invoke<{ program: string; hyprland: boolean } | null>('global_hotkeys_on_wayland');
 export const setGlobalHotkeys = (config: HotkeysConfig) =>
 	invoke<HotkeyRegisterResult>('set_global_hotkeys', { config });
 export const resetGlobalHotkeys = () => invoke<HotkeyRegisterResult>('reset_global_hotkeys');
@@ -1325,6 +1330,16 @@ export const onAuthChanged = (cb: (a: Account) => void): Promise<UnlistenFn> =>
 	listen<Account>('auth-changed', (e) => cb(e.payload));
 export const onAccountSelectionRequired = (cb: () => void): Promise<UnlistenFn> =>
 	listen('account-selection-required', () => cb());
+export interface PlaylistToggleEvent {
+	playlistId: string;
+	song: SongItem;
+	added: boolean;
+	setVideoId?: string;
+}
+export const onPlaylistToggled = (
+	cb: (e: PlaylistToggleEvent) => void
+): Promise<UnlistenFn> =>
+	listen<PlaylistToggleEvent>('quick-playlist-toggled', (e) => cb(e.payload));
 /**
  * Local music disappeared from disk. Fired when a play attempt finds nothing there, carrying the
  * song (and album, if that emptied it) so every view holding those ids can drop them at once.

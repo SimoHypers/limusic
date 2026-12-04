@@ -54,7 +54,16 @@ pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Resu
     // Before the write, not after: a `refresh_from_next` round trip already in flight was asked
     // before this rating existed, so its answer is stale from here on either way (issue #93).
     state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, video_id, rating).await.map_err(|e| e.to_string())
+    state.it.rate(client, video_id, rating).await.map_err(|e| e.to_string())?;
+    // The Liked Music index and the queue's copies move with it: the toggle-playlist hotkey reads
+    // them to decide between like and unlike.
+    if rating == Rating::Like {
+        state.db.add_playlist_track(LIKED_MUSIC_ID, video_id);
+    } else {
+        state.db.remove_playlist_track(LIKED_MUSIC_ID, video_id);
+    }
+    state.set_queue_rating(video_id, rating).await;
+    Ok(())
 }
 
 /// `false` means the playlist already had the track and YouTube added nothing — not an error, but

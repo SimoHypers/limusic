@@ -671,11 +671,35 @@ fn fatal(what: &str, detail: &str) -> ! {
 static AUTOSTARTED: AtomicBool = AtomicBool::new(false);
 const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 
-/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` opens the
-/// link once the SPA has mounted (#348). Taken once by `take_launch_args`. A launch while we are
-/// already running reaches the single-instance callback instead, which emits `open-link`. Raw
-/// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
-pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` or a
+/// `limusic://…` deep link opens once the SPA has mounted (#348). Taken once by
+/// `take_launch_args`, which flips this to `None`; any link arriving after that is emitted
+/// directly as `open-link`. Raw strings either way: the UI decides what is a link, so there is
+/// one parser.
+pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Option<Vec<String>>> =
+    std::sync::Mutex::new(Some(Vec::new()));
+
+/// Hand external launch or deep-link arguments to the UI: queued in [`LAUNCH_ARGS`] until the SPA
+/// has taken its launch args, emitted as `open-link` after. Only the second case shows the window:
+/// before the SPA mounts, `show_main` would show it blank.
+fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
+    if args.is_empty() {
+        return;
+    }
+    let emit = {
+        let mut pending = LAUNCH_ARGS.lock().unwrap();
+        if let Some(buf) = pending.as_mut() {
+            buf.extend(args);
+            None
+        } else {
+            Some(args)
+        }
+    };
+    if let Some(args) = emit {
+        tray::show_main(app);
+        let _ = app.emit_to("main", "open-link", &args);
+    }
+}
 
 /// When `run` started, for the uptime in `webhealth`'s lines and for whether a diagnostics report
 /// should carry the previous run's log too (#807).
@@ -737,8 +761,12 @@ pub fn run() {
     // Not on a restart either: the relaunch replays argv, so the linked song would start over after
     // every update. `args_os`, because `args` panics on an argument that is not UTF-8.
     if std::env::var_os(RESTARTED_ENV).is_none() {
-        *LAUNCH_ARGS.lock().unwrap() =
+        let args: Vec<String> =
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
+        if hotkeys::action_from_args(&args).is_none() {
+            *LAUNCH_ARGS.lock().unwrap() = Some(args);
+        }
     }
     std::env::set_var(RESTARTED_ENV, "1");
 
@@ -893,10 +921,15 @@ pub fn run() {
     //     LIMUSIC_MULTI=1 XDG_DATA_HOME=/tmp/limusic-b ./target/debug/limusic-app
     if std::env::var_os("LIMUSIC_MULTI").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A hotkey bound in the desktop's own settings: run it, leave the window where it is.
+            if let Some(action) = hotkeys::action_from_args(&args) {
+                hotkeys::execute_action(app, action);
+                return;
+            }
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
             if args.len() > 1 {
-                let _ = app.emit_to("main", "open-link", &args[1..]);
+                dispatch_open_links(app, args[1..].to_vec());
             }
         }));
     }
@@ -1421,6 +1454,12 @@ pub fn run() {
                 tray::show_main(handle);
             }
 
+            // macOS: custom-scheme links (`limusic://...`) arrive via Apple Events rather than argv.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                dispatch_open_links(handle, urls.iter().map(ToString::to_string).collect());
+            }
+
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no
             // longer auto-exits the app. Quit when the main window is destroyed.
             if let tauri::RunEvent::WindowEvent {
@@ -1597,6 +1636,16 @@ mod tests {
             mac["app"]["windows"][0].clone(),
         )
         .expect("macOS window config is not a valid WindowConfig");
+    }
+
+    #[test]
+    fn deep_link_registers_limusic_scheme() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
+        assert!(schemes.contains(&serde_json::json!("limusic")));
+        // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
+        assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
 
     #[test]

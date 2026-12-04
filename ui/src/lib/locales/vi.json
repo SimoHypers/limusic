@@ -1085,7 +1085,6 @@
 		"translation": "Bản dịch",
 		"translation_hint": "Hiển thị bản dịch bên dưới từng dòng lời bài hát (nếu nguồn hỗ trợ)",
 		"about": {
-			"boidu": "Cơ sở dữ liệu Better Lyrics. Đồng bộ từng từ cho các bài hát đã từng được tìm kiếm.",
 			"lyricsplus": "Lời bài hát Apple Music, đồng bộ từng từ, kèm phiên âm La-tinh chính thức của Apple.",
 			"lrclib": "Thư viện lời bài hát đồng bộ mở, độ bao phủ phong phú nhất.",
 			"youtube": "Lời bài hát chính thức từ YouTube Music (nếu có bản quyền).",
