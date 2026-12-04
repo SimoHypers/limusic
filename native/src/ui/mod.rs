@@ -86,9 +86,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let library = cx.new(|_| Library::default());
     library.update(cx, |l, cx| l.load(&state, cx));
 
-    let preset = state.db.get_setting(crate::theme::THEME_KEY).unwrap_or_else(|| "default".into());
-    let dark = crate::theme::is_dark(state.db.get_setting(crate::theme::MODE_KEY).as_deref(), cx);
-    crate::theme::apply(&preset, dark, cx);
+    crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
     let hover = cx.new(|_| hover::HoverLayer::new());
@@ -481,8 +479,7 @@ impl Shell {
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
             if db.get_setting(crate::theme::MODE_KEY).as_deref() == Some("system") {
-                let preset = db.get_setting(crate::theme::THEME_KEY).unwrap_or_default();
-                crate::theme::apply(&preset, crate::theme::is_dark(Some("system"), cx), cx);
+                crate::theme::apply_saved(&db, cx);
             }
         }));
         subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));

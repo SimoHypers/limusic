@@ -1,0 +1,536 @@
+//! Settings (`SettingsDialog.svelte`): a rail of tabs with the search over them, the tab's header,
+//! and its sections of rows, in a kit Dialog. Drawn by hand in the web's shapes (`rows.rs`) on kit
+//! controls (switches, inputs, sliders, segmented pickers): the kit's own Settings page could not
+//! take the web's rail, header or cards (D49).
+
+mod about;
+mod appearance;
+mod data;
+mod general;
+mod playback;
+mod rows;
+mod search;
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    Pixels, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::slider::SliderState;
+use gpui_component::{ActiveTheme as _, WindowExt as _};
+use limusic_core::state::AppState;
+
+use super::{motion, widgets};
+use crate::i18n::t;
+use crate::theme;
+use rows::{Lit, Places, Section};
+
+/// Makes every view again, for a change in language (stored strings, and YouTube answers in it).
+type Redraw = Rc<dyn Fn(&mut App)>;
+
+/// The tabs native has, in the web's order. The web's Contributing, Hotkeys and Devices wait on
+/// features native lacks (the lyrics editor, global hotkeys, the phone link).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Tab {
+    General,
+    Themes,
+    Playback,
+    Data,
+    About,
+}
+
+impl Tab {
+    const ALL: [Tab; 5] = [Tab::General, Tab::Themes, Tab::Playback, Tab::Data, Tab::About];
+
+    /// The web's tab id: `settings.tabs.<id>` and `<id>_hint`.
+    fn id(self) -> &'static str {
+        match self {
+            Tab::General => "general",
+            Tab::Themes => "themes",
+            Tab::Playback => "playback",
+            Tab::Data => "data",
+            Tab::About => "about",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::General => "Settings02Icon",
+            Tab::Themes => "PaintBoardIcon",
+            Tab::Playback => "PlayCircleIcon",
+            Tab::Data => "Database02Icon",
+            Tab::About => "InformationCircleIcon",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|t| t.id() == id)
+    }
+
+    /// The dialog's width on this tab (`sm:max-w-3xl`, and `5xl` where a preview sits beside the
+    /// rows). Not animated: the rows would reflow on every frame of it.
+    fn width(self) -> Pixels {
+        match self {
+            Tab::Themes => px(1024.),
+            _ => px(768.),
+        }
+    }
+
+    fn label(self) -> String {
+        t(&format!("settings.tabs.{}", self.id()))
+    }
+
+    fn hint(self) -> String {
+        t(&format!("settings.tabs.{}_hint", self.id()))
+    }
+}
+
+/// Settings over the window. A click outside, Esc or the close button shuts it.
+pub(super) fn open(
+    state: Arc<AppState>,
+    redraw: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let view = cx.new(|cx| Settings::new(state, Rc::new(redraw), window, cx));
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let w = view.read(cx).tab.width();
+        // The rail's tint and the pane end at the surface's own corners.
+        widgets::dialog(dialog, window, cx)
+            .w(w)
+            .p_0()
+            .close_button(false)
+            .rounded(theme::radius_4xl())
+            .child(view.clone())
+    });
+}
+
+pub(super) struct Settings {
+    state: Arc<AppState>,
+    redraw: Redraw,
+    tab: Tab,
+    query: Entity<InputState>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// Where each row was drawn last, by its title key, in the pane's content: search scrolls to
+    /// one and lights it.
+    places: Places,
+    /// A search hit to scroll to once its tab has drawn.
+    land: Option<SharedString>,
+    /// The search hit being lit, and since when.
+    lit: Option<(SharedString, Instant)>,
+    /// The crossfade length (Playback). Created here: the tab is built again on every draw.
+    fade: Entity<SliderState>,
+    /// General: the language list open under its row, and its filter.
+    lang_open: bool,
+    lang_query: Entity<InputState>,
+    /// Playback: every blocked artist listed, not only the first five.
+    all_blocked: bool,
+    /// Data and storage: the proxy field, the measured sizes, a clear in progress.
+    proxy: Entity<InputState>,
+    usage: Option<data::Usage>,
+    clearing: bool,
+    /// Appearance: the tint, roundness and font sliders and inputs.
+    look: appearance::Look,
+    _subs: Vec<Subscription>,
+}
+
+impl Settings {
+    fn new(
+        state: Arc<AppState>,
+        redraw: Redraw,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("settings.search.placeholder")));
+        let lang_query = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("settings.general.language_search"))
+        });
+        let proxy = cx.new(|cx| {
+            let mut s =
+                InputState::new(window, cx).placeholder(t("settings.general.proxy_placeholder"));
+            s.set_value(state.db.get_setting("proxy").unwrap_or_default(), window, cx);
+            s
+        });
+        let fade = playback::crossfade_slider(&state, cx);
+        let look = appearance::Look::new(&state, window, cx);
+        let mut subs = vec![cx.observe(&fade, |_, _, cx| cx.notify())];
+        subs.extend(look.subscriptions(cx));
+        let mut this = Settings {
+            state,
+            redraw,
+            tab: Tab::General,
+            query,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            places: Rc::default(),
+            land: None,
+            lit: None,
+            fade,
+            lang_open: false,
+            lang_query,
+            all_blocked: false,
+            proxy,
+            usage: None,
+            clearing: false,
+            look,
+            _subs: subs,
+        };
+        this.subscribe_inputs(cx);
+        this.focus.focus(window, cx);
+        this
+    }
+
+    /// Draw again as the search or the language filter is typed in.
+    fn subscribe_inputs(&mut self, cx: &mut Context<Self>) {
+        self._subs.push(cx.subscribe(&self.query, |this: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.lit = None;
+                cx.notify();
+            }
+        }));
+        self._subs.push(cx.subscribe(&self.lang_query, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+    }
+
+    /// The setting at `key`, `default` when it was never written.
+    fn on(&self, key: &str, default: bool) -> bool {
+        match self.state.db.get_setting(key).as_deref() {
+            Some(v) => v == "true",
+            None => default,
+        }
+    }
+
+    /// A switch kept under `key` as "true" or "false"; `apply` runs after the write.
+    fn flag(
+        &self,
+        key: &'static str,
+        default: bool,
+        cx: &Context<Self>,
+        apply: impl Fn(&Arc<AppState>, bool, &mut App) + 'static,
+    ) -> gpui_component::switch::Switch {
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        rows::switch(key, self.on(key, default), move |on, _, cx| {
+            st.db.set_setting(key, if on { "true" } else { "false" });
+            apply(&st, on, cx);
+            redraw(&view, cx);
+        })
+    }
+
+    fn go(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.scroll.set_offset(gpui::Point::default());
+            self.places.borrow_mut().clear();
+            self.on_tab(cx);
+        }
+        self.clear_query(window, cx);
+        cx.notify();
+    }
+
+    /// What a tab measures when it opens.
+    fn on_tab(&mut self, cx: &mut Context<Self>) {
+        if self.tab == Tab::Data {
+            self.measure(cx);
+        }
+    }
+
+    fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query.read(cx).value().is_empty() {
+            self.query.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
+    fn searching(&self, cx: &App) -> bool {
+        !self.query.read(cx).value().trim().is_empty()
+    }
+
+    /// The first Esc clears the search, then shuts the language list; only then the dialog.
+    fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.searching(cx) {
+            self.clear_query(window, cx);
+        } else if self.lang_open {
+            self.lang_open = false;
+            self.lang_query.update(cx, |s, cx| s.set_value("", window, cx));
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    fn rail(&self, searching: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        // Gap 2px, row 36px: the lit pill glides between them rather than jumping.
+        const STEP: f32 = 38.;
+        let ix = Tab::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let y = gpui_base::transition(
+            gpui::ElementId::from("settings-pill-y"),
+            ix as f32 * STEP,
+            gpui_base::Transition::new(motion::normal(cx)).easing(motion::moving(cx)),
+            window,
+            cx,
+        );
+        let shown = motion::follow(
+            "settings-pill-on",
+            !searching,
+            motion::fast(cx),
+            motion::enter(cx),
+            false,
+            window,
+            cx,
+        );
+        let theme = cx.theme();
+        let pill = div()
+            .absolute()
+            .top(px(y))
+            .left_0()
+            .w_full()
+            .h(px(36.))
+            .rounded(theme::radius_lg())
+            .bg(theme.background)
+            .border_1()
+            .border_color(border.opacity(0.7))
+            .shadow_xs()
+            .opacity(shown);
+        let view = cx.entity().downgrade();
+        let tabs =
+            Tab::ALL.into_iter().enumerate().map(|(i, tab)| {
+                let active = !searching && tab == self.tab;
+                let view = view.clone();
+                motion::hovered(("settings-tab", i), move |h, _, cx| {
+                    let theme = cx.theme();
+                    let (fg, muted, primary) =
+                        (theme.foreground, theme.muted_foreground, theme.primary);
+                    let t = if active { 1. } else { h.t };
+                    let el =
+                        div()
+                            .id(("settings-tab", i))
+                            .h(px(36.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .rounded(theme::radius_lg())
+                            .cursor_pointer()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(motion::mix(muted, fg, t))
+                            .when(!active, |d| d.bg(fg.opacity(0.05 * h.t)))
+                            .child(widgets::icon(tab.icon()).size(px(17.)).flex_none().text_color(
+                                if active { primary } else { motion::mix(muted, fg, t) },
+                            ))
+                            .child(div().truncate().child(tab.label()))
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| this.go(tab, window, cx));
+                            });
+                    h.track(el).into_any_element()
+                })
+            });
+        let theme = cx.theme();
+        let kbd = div()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(border)
+            .px_1()
+            .text_size(px(10.))
+            .line_height(px(16.))
+            .font_family(theme.mono_font_family.clone())
+            .text_color(muted)
+            .child("/");
+        let search = Input::new(&self.query)
+            .prefix(widgets::icon("Search01Icon").size(px(15.)).text_color(muted))
+            .when(!searching, |i| i.suffix(kbd))
+            .cleanable(searching)
+            .rounded(theme::radius_lg())
+            .text_size(px(13.));
+        let version = env!("CARGO_PKG_VERSION");
+        div()
+            .w(px(208.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .p_3()
+            .border_r_1()
+            .border_color(border)
+            .bg(theme.muted.opacity(0.4))
+            .rounded_l(theme::radius_4xl())
+            .child(
+                div()
+                    .px_3()
+                    .pt_1()
+                    .pb_4()
+                    .font_family(theme::heading())
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("settings.title")),
+            )
+            .child(div().mb(px(10.)).child(search))
+            .child(div().relative().flex().flex_col().gap(px(2.)).child(pill).children(tabs))
+            .child(
+                div()
+                    .mt_auto()
+                    .px_3()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .text_color(muted)
+                    .child(format!("v{version}")),
+            )
+            .into_any_element()
+    }
+
+    fn header(&self, searching: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (title, hint) = if searching {
+            (t("common.search"), t("settings.search.hint"))
+        } else {
+            (self.tab.label(), self.tab.hint())
+        };
+        let close = widgets::icon_button(
+            "settings-close",
+            "Cancel01Icon",
+            16.,
+            t("common.close"),
+            theme.muted_foreground,
+            cx,
+            |_, window, cx| window.close_dialog(cx),
+        );
+        div()
+            .relative()
+            .h(px(56.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .px_6()
+            .pr(px(56.))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(hint))
+            .child(div().absolute().top(px(12.)).right(px(12.)).child(close))
+            .into_any_element()
+    }
+
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
+        match self.tab {
+            Tab::General => self.general(window, cx),
+            Tab::Themes => self.appearance(window, cx),
+            Tab::Playback => self.playback(window, cx),
+            Tab::Data => self.data(window, cx),
+            Tab::About => self.about(window, cx),
+        }
+    }
+
+    /// The lit search hit, with how far its fade has run; asks for frames while it runs.
+    fn lit(&mut self, window: &mut Window) -> Option<(SharedString, u64, f32)> {
+        let (key, since) = self.lit.clone()?;
+        let t = since.elapsed().as_secs_f32() / rows::FLASH.as_secs_f32();
+        if t >= 1. {
+            self.lit = None;
+            return None;
+        }
+        window.request_animation_frame();
+        Some((key, motion::hash(since), t))
+    }
+
+    /// Scroll to a search hit once its row has a place, centred as `scrollIntoView` puts it.
+    fn land(&mut self, window: &mut Window) {
+        let Some(key) = self.land.clone() else { return };
+        let Some(at) = self.places.borrow().get(&key).copied() else {
+            window.request_animation_frame();
+            return;
+        };
+        self.land = None;
+        let view = self.scroll.bounds();
+        let want = at.origin.y - (view.size.height - at.size.height) / 2.;
+        let max = self.scroll.max_offset().y;
+        self.scroll.set_offset(gpui::point(px(0.), -want.clamp(px(0.), max)));
+        self.lit = Some((key, Instant::now()));
+        window.request_animation_frame();
+    }
+}
+
+fn redraw(view: &WeakEntity<Settings>, cx: &mut App) {
+    let _ = view.update(cx, |_, cx| cx.notify());
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = self.searching(cx);
+        let height = (window.viewport_size().height * 0.8).min(px(608.));
+        let rail = self.rail(searching, window, cx);
+        let header = self.header(searching, cx);
+        self.land(window);
+        let lit = self.lit(window);
+        let body = if searching {
+            self.results(cx)
+        } else {
+            let sections = self.content(window, cx);
+            let lit: Lit = lit.as_ref().map(|(k, n, t)| (k.as_ref(), *n, *t));
+            rows::sections(sections, lit, &self.places, &self.scroll, cx).into_any_element()
+        };
+        let arrive = motion::arrive(
+            "settings-pane",
+            (self.tab, searching),
+            motion::fast(cx),
+            &motion::enter(cx),
+            window,
+            cx,
+        );
+        let pane = div().flex_1().min_w_0().flex().flex_col().child(header).child(
+            div().relative().flex_1().min_h_0().child(
+                div()
+                    .id("settings-scroll")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().px_6().py_5().opacity(arrive).child(body))
+                    .vertical_scrollbar(&self.scroll),
+            ),
+        );
+        div()
+            .id("settings")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .flex()
+            .w_full()
+            .h(height)
+            .capture_action(cx.listener(|this, _: &gpui_base::actions::Cancel, window, cx| {
+                if this.escape(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                if this.escape(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                let k = &ev.keystroke;
+                if k.key == "/" && !k.modifiers.control && !k.modifiers.platform && !k.modifiers.alt
+                {
+                    this.query.update(cx, |s, cx| s.focus(window, cx));
+                    cx.stop_propagation();
+                } else if k.key == "enter" && this.searching(cx) {
+                    if let Some(hit) = this.hits(cx).into_iter().next() {
+                        this.open_hit(hit, window, cx);
+                    }
+                }
+            }))
+            .child(rail)
+            .child(pane)
+    }
+}

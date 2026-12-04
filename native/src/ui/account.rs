@@ -599,8 +599,8 @@ pub fn open_channels(required: bool, window: &mut Window, cx: &mut App) {
     }
     let view = cx.new(|cx| Channels::new(required, cx));
     acc.update(cx, |a, _| a.picker = Some(view.downgrade()));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog
+    window.open_dialog(cx, move |dialog, window, cx| {
+        super::widgets::dialog(dialog, window, cx)
             .w(px(448.))
             .title(t("nav.choose_channel"))
             .close_button(!required)
@@ -837,8 +837,11 @@ impl Render for Channels {
 /// open (`window_failed`) or Google won't take it.
 fn open_cookie(window_failed: bool, window: &mut Window, cx: &mut App) {
     let form = cx.new(|cx| CookieForm::new(window_failed, window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(px(448.)).title(t("nav.cookie_title")).child(form.clone())
+    window.open_dialog(cx, move |dialog, window, cx| {
+        super::widgets::dialog(dialog, window, cx)
+            .w(px(448.))
+            .title(t("nav.cookie_title"))
+            .child(form.clone())
     });
 }
 

@@ -12,7 +12,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, Entity, FontWeight, Keystroke, SharedString, WeakEntity,
     Window,
 };
-use gpui_component::setting::SettingItem;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use limusic_core::rt;
 use limusic_core::state::AppState;
@@ -197,29 +196,36 @@ fn toggle_list(window: &mut Window, cx: &mut App) {
 pub(super) fn open_list(window: &mut Window, cx: &mut App) {
     let alive = cx.new(|_| ());
     LIST.with_borrow_mut(|l| *l = Some(alive.downgrade()));
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let _ = &alive;
         let muted = cx.theme().muted_foreground;
-        dialog.title(t("dialogs.shortcuts.title")).w(px(672.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(tf("dialogs.shortcuts.reopen_hint", &[("key", &help_combo())])),
-                )
-                .child(
-                    // Two columns side by side, as the web's `sm:columns-2` lays them out.
-                    div()
-                        .flex()
-                        .gap_x_10()
-                        .child(group(t("dialogs.shortcuts.group_playback"), playback_rows(), cx))
-                        .child(group(t("dialogs.shortcuts.group_general"), general_rows(), cx)),
-                ),
-        )
+        super::widgets::dialog(dialog, window, cx)
+            .title(t("dialogs.shortcuts.title"))
+            .w(px(672.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(tf("dialogs.shortcuts.reopen_hint", &[("key", &help_combo())])),
+                    )
+                    .child(
+                        // Two columns side by side, as the web's `sm:columns-2` lays them out.
+                        div()
+                            .flex()
+                            .gap_x_10()
+                            .child(group(
+                                t("dialogs.shortcuts.group_playback"),
+                                playback_rows(),
+                                cx,
+                            ))
+                            .child(group(t("dialogs.shortcuts.group_general"), general_rows(), cx)),
+                    ),
+            )
     });
 }
 
@@ -284,48 +290,46 @@ fn group(title: String, rows: Vec<(String, String)>, cx: &App) -> AnyElement {
 
 /// Settings > General's way in to the list (the chrome has no other): settings shuts first, two
 /// stacked dialogs would leave the keys in the wrong one.
-pub(super) fn settings_item() -> SettingItem {
-    SettingItem::render(|_, _, _| {
-        let hint = t("settings.general.shortcuts_hint");
-        let (before, after) = hint.split_once("{key}").unwrap_or((&hint, ""));
-        let (before, after) = (SharedString::from(before.to_owned()), after.to_owned());
-        motion::hovered("shortcuts-hint", move |h, _, cx| {
-            let theme = cx.theme();
-            let (fg, muted, wash) = (theme.foreground, theme.muted_foreground, theme.muted);
-            let colour = motion::mix(muted, fg, h.t);
-            let chip = div()
-                .id("shortcuts-hint")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .border_1()
-                .border_color(theme.border)
-                .bg(motion::mix(wash.opacity(0.5), wash, h.t))
-                .text_xs()
-                .text_color(colour)
-                .cursor_pointer()
-                .child(icon("KeyboardIcon").size(px(14.)).text_color(colour))
-                .child(
-                    div()
-                        .flex()
-                        .child(before.clone())
-                        .child(
-                            div()
-                                .font_family(theme.mono_font_family.clone())
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(help_combo()),
-                        )
-                        .child(after.clone()),
-                )
-                .on_click(|_, window, cx| {
-                    window.close_dialog(cx);
-                    open_list(window, cx);
-                });
-            div().flex().child(h.track(chip)).into_any_element()
-        })
+pub(super) fn settings_chip() -> impl IntoElement {
+    let hint = t("settings.general.shortcuts_hint");
+    let (before, after) = hint.split_once("{key}").unwrap_or((&hint, ""));
+    let (before, after) = (SharedString::from(before.to_owned()), after.to_owned());
+    motion::hovered("shortcuts-hint", move |h, _, cx| {
+        let theme = cx.theme();
+        let (fg, muted, wash) = (theme.foreground, theme.muted_foreground, theme.muted);
+        let colour = motion::mix(muted, fg, h.t);
+        let chip = div()
+            .id("shortcuts-hint")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(motion::mix(wash.opacity(0.5), wash, h.t))
+            .text_xs()
+            .text_color(colour)
+            .cursor_pointer()
+            .child(icon("KeyboardIcon").size(px(14.)).text_color(colour))
+            .child(
+                div()
+                    .flex()
+                    .child(before.clone())
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(help_combo()),
+                    )
+                    .child(after.clone()),
+            )
+            .on_click(|_, window, cx| {
+                window.close_dialog(cx);
+                open_list(window, cx);
+            });
+        div().flex().child(h.track(chip)).into_any_element()
     })
 }
 

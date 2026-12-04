@@ -22,8 +22,11 @@ use crate::theme;
 // which the web picker has; YouTube refuses a duplicate itself, and the toast says so.
 pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
     let picker = cx.new(|cx| Picker::new(song.clone(), window, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(t("player.add_to_playlist")).w(px(420.)).child(picker.clone())
+    window.open_dialog(cx, move |dialog, window, cx| {
+        super::widgets::dialog(dialog, window, cx)
+            .title(t("player.add_to_playlist"))
+            .w(px(420.))
+            .child(picker.clone())
     });
 }
 

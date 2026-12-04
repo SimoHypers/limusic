@@ -62,6 +62,10 @@ pub fn radius_xl() -> Pixels {
 pub fn radius_2xl() -> Pixels {
     px(radius() * 1.8)
 }
+/// `rounded-4xl`: the web's dialogs.
+pub fn radius_4xl() -> Pixels {
+    px(radius() * 2.6)
+}
 
 /// `--font-heading`: titles, lyrics, panel headers.
 pub fn heading() -> SharedString {
@@ -196,32 +200,195 @@ pub fn is_dark(mode: Option<&str>, cx: &App) -> bool {
     }
 }
 
+/// The user's own layer over a preset (`Custom` in theme.svelte.ts): `None` leaves the preset's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Custom {
+    /// `#rrggbb`: the primary and the hover wash.
+    pub accent: Option<String>,
+    /// 0..360: tints the default palette's neutrals (`--hue`).
+    pub hue: Option<f32>,
+    /// rem, as `--radius`.
+    pub radius: Option<f32>,
+    /// Family names; "System" or none is the preset's.
+    pub sans: Option<String>,
+    pub heading: Option<String>,
+}
+
+/// Where the custom layer is kept. Native keys: the web keeps its own in the webview's storage.
+pub const ACCENT_KEY: &str = "native_accent";
+pub const HUE_KEY: &str = "native_hue";
+pub const RADIUS_KEY: &str = "native_radius";
+pub const SANS_KEY: &str = "native_font_sans";
+pub const HEADING_KEY: &str = "native_font_heading";
+
+impl Custom {
+    pub fn load(db: &limusic_core::db::Db) -> Self {
+        let num = |k: &str| {
+            db.get_setting(k).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite())
+        };
+        let text = |k: &str| db.get_setting(k).filter(|v| !v.trim().is_empty());
+        Custom {
+            accent: text(ACCENT_KEY).filter(|h| parse_hex(h).is_some()),
+            hue: num(HUE_KEY).map(|h| h.clamp(0., 360.)),
+            radius: num(RADIUS_KEY).map(|r| r.clamp(0., 1.5)),
+            sans: text(SANS_KEY),
+            heading: text(HEADING_KEY),
+        }
+    }
+}
+
+/// `#rrggbb` as a colour.
+pub fn parse_hex(hex: &str) -> Option<Hsla> {
+    let h = hex.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(gpui::rgb(v).into())
+}
+
+/// Text on an accent fill: the web's `onAccent`, dark on a light colour.
+pub fn on_accent(c: Hsla) -> Hsla {
+    let rgb = gpui::Rgba::from(c);
+    let b = (0.299 * rgb.r * rgb.r + 0.587 * rgb.g * rgb.g + 0.114 * rgb.b * rgb.b).sqrt();
+    if b > 0.6 {
+        oklch(0.205, 0., 0.)
+    } else {
+        oklch(0.985, 0., 0.)
+    }
+}
+
+/// The colours a preview needs, for a preset in light or dark with a custom layer on top.
+pub struct Palette {
+    pub background: Hsla,
+    pub foreground: Hsla,
+    pub card: Hsla,
+    pub muted: Hsla,
+    pub muted_foreground: Hsla,
+    pub primary: Hsla,
+    pub primary_foreground: Hsla,
+    pub border: Hsla,
+    pub sidebar: Hsla,
+    pub radius: f32,
+}
+
+pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
+    let all = tokens(preset, dark);
+    let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
+    let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
+    let accent = custom.accent.as_deref().and_then(parse_hex);
+    let rem = custom
+        .radius
+        .or_else(|| get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok()));
+    Palette {
+        background: c("background"),
+        foreground: c("foreground"),
+        card: c("card"),
+        muted: c("muted"),
+        muted_foreground: c("muted-foreground"),
+        primary: accent.unwrap_or_else(|| c("primary")),
+        primary_foreground: accent.map_or_else(|| c("primary-foreground"), on_accent),
+        border: c("border"),
+        sidebar: c("sidebar"),
+        radius: rem.unwrap_or(0.45) * 16.,
+    }
+}
+
+/// A preset's own background and accent, for its chip.
+pub fn swatch(preset: &str, dark: bool) -> (Hsla, Hsla) {
+    let p = palette(preset, dark, &Custom::default());
+    (p.background, p.primary)
+}
+
+/// A dot split corner to corner, `bg` above and `primary` below (the web's preset chips).
+pub fn split_dot(bg: Hsla, primary: Hsla, side: Pixels, ring: Hsla) -> gpui::Div {
+    use gpui::{linear_color_stop, linear_gradient, Styled as _};
+    gpui::div()
+        .size(side)
+        .flex_none()
+        .rounded_full()
+        .border_1()
+        .border_color(ring)
+        .bg(linear_gradient(135., linear_color_stop(bg, 0.5), linear_color_stop(primary, 0.5)))
+}
+
+/// The storage bar's five kinds (`--storage-N`): fixed hues in every theme, a step apart in dark.
+pub fn storage(dark: bool) -> Vec<Hsla> {
+    let mut out = Vec::new();
+    rule(":root", &mut out, CSS);
+    if dark {
+        rule(".dark", &mut out, CSS);
+    }
+    (1..=5)
+        .filter_map(|i| {
+            let name = format!("storage-{i}");
+            out.iter().rev().find(|(n, _)| *n == name).and_then(|(_, v)| parse_hex(v))
+        })
+        .collect()
+}
+
+/// The saved preset, mode and custom layer, applied.
+pub fn apply_saved(db: &limusic_core::db::Db, cx: &mut App) {
+    let preset = db.get_setting(THEME_KEY).unwrap_or_else(|| "default".into());
+    let dark = is_dark(db.get_setting(MODE_KEY).as_deref(), cx);
+    *CUSTOM.write().unwrap() = Some(Custom::load(db));
+    apply(&preset, dark, cx);
+}
+
+static CUSTOM: RwLock<Option<Custom>> = RwLock::new(None);
+
+/// The custom layer applied now.
+pub fn custom() -> Custom {
+    CUSTOM.read().unwrap().clone().unwrap_or_default()
+}
+
+/// A family the user named: a bundled face by its name, else the system's by that name.
+fn family(name: &str) -> Option<SharedString> {
+    let name = name.trim().trim_matches('\'');
+    (!name.is_empty() && name != "System").then(|| SharedString::from(name.to_owned()))
+}
+
 /// Draw everything in `preset`, light or dark. An unknown preset is the default one.
 pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let preset = PRESETS.iter().find(|(id, _)| *id == preset).map_or("default", |(id, _)| id);
+    let custom = custom();
     let all = tokens(preset, dark);
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
-    let hue = get("hue").and_then(|h| h.parse().ok()).unwrap_or(326.);
+    let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
     let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
 
-    let rem = get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok());
+    let rem = custom
+        .radius
+        .or_else(|| get("radius").and_then(|r| r.strip_suffix("rem")?.parse::<f32>().ok()));
     RADIUS.store((rem.unwrap_or(0.45) * 16.).to_bits(), Ordering::Relaxed);
-    let sans = get("font-sans").and_then(face);
-    let heading = get("font-heading").and_then(face);
-    *HEADING.write().unwrap() = Some(heading.or(sans).unwrap_or(".SystemUIFont").into());
+    let sans: Option<SharedString> = custom
+        .sans
+        .as_deref()
+        .map_or_else(|| get("font-sans").and_then(face).map(SharedString::from), family);
+    let heading: Option<SharedString> = custom
+        .heading
+        .as_deref()
+        .map_or_else(|| get("font-heading").and_then(face).map(SharedString::from), family);
+    *HEADING.write().unwrap() =
+        Some(heading.or_else(|| sans.clone()).unwrap_or_else(|| ".SystemUIFont".into()));
+    // The custom accent replaces the primary and its hover wash (`setAccentVars`).
+    let accent = custom.accent.as_deref().and_then(parse_hex);
 
     cx.set_global(Extra { card: c("card") });
 
     // Through the kit's own theme file, so every color its controls derive (button hovers, tab
     // bars, switches, the dialog overlay) follows ours. Setting `theme.colors` alone leaves those
     // at the kit's defaults.
-    let (bg, fg, primary, secondary, muted, input) =
-        (c("background"), c("foreground"), c("primary"), c("secondary"), c("muted"), c("input"));
-    let wash = alpha(c("accent"), 0.1);
+    let (bg, fg, secondary, muted, input) =
+        (c("background"), c("foreground"), c("secondary"), c("muted"), c("input"));
+    let primary = accent.unwrap_or_else(|| c("primary"));
+    let primary_fg = accent.map_or_else(|| c("primary-foreground"), on_accent);
+    let wash = alpha(accent.unwrap_or_else(|| c("accent")), 0.1);
     let mut cfg = ThemeConfig::default();
     cfg.name = preset.into();
     cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
-    cfg.font_family = Some(sans.unwrap_or(".SystemUIFont").into());
+    cfg.font_family = Some(sans.unwrap_or_else(|| ".SystemUIFont".into()));
     let k = &mut cfg.colors;
     for (field, value) in [
         (&mut k.background, bg),
@@ -232,7 +399,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (&mut k.caret, fg),
         (&mut k.selection, alpha(primary, 0.35)),
         (&mut k.primary, primary),
-        (&mut k.primary_foreground, c("primary-foreground")),
+        (&mut k.primary_foreground, primary_fg),
         // shadcn's `hover:bg-primary/80` and `hover:bg-secondary/80`.
         (&mut k.primary_hover, bg.blend(alpha(primary, 0.8))),
         (&mut k.secondary, secondary),
@@ -298,6 +465,9 @@ fn motion(m: &mut gpui_component::theme::MotionTokens) {
     m.easing_enter = curve(0.33, 1., 0.68, 1.);
     m.easing_exit = curve(0.33, 1., 0.68, 1.);
     m.easing_move = curve(0.2, 0., 0., 1.);
+    // Only the dialogs travel on it: 6px of settle under their fade, the web's zoom-in-95 in a
+    // shape GPUI can draw (it scales no element). Shorter steps visibly on whole pixels (D25).
+    m.distance_short = gpui::rems(0.375);
 }
 
 /// `#rrggbbaa`, the form the kit's theme file reads.
