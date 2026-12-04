@@ -140,9 +140,9 @@ The Vulkan driver for your GPU must be installed (Mesa's on Intel and AMD).
 
    ```powershell
    cargo build -p limusic-login
-   cargo build --manifest-path native/Cargo.toml
    Copy-Item .libmpv\libmpv-2.dll target\debug\
-   .\target\debug\limusic-native.exe
+   cd native
+   cargo run
    ```
 
 Set `RUSTFLAGS` again in every new terminal: without it the link fails, and a different value
@@ -199,8 +199,8 @@ Rules that hold for every change:
   newer versions, so check every API in the pinned source first.
 - Go easy on YouTube while testing: a handful of plays, no scripts looping over many videos. If
   YouTube answers "Sign in to confirm you're not a bot", stop; that flag sits on your IP.
-- `cargo fmt --manifest-path native/Cargo.toml` and `cargo test --manifest-path native/Cargo.toml`
-  pass before you push. CI runs both, plus the three builds.
+- `cargo fmt` and `cargo test`, run inside `native/`, pass before you push. CI runs both, plus
+  the three builds.
 - Pull requests that bundle several unrelated changes, or that were generated and never run, are
   closed. Using an AI tool is fine; [AGENTS.md](AGENTS.md) is written for it.
 
