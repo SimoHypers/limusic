@@ -847,6 +847,19 @@ past the newest 64 MB shows its covers once they have decoded again from the kep
 cover's `Arc<RenderImage>` across renders to paint it later; resolve it in each render
 (`motion::resolve`). Something that must (a crossfade) keeps the `Arc` itself and is safe.
 
+### D52. Memory budget: 250 to 450 MB in normal use, and back to the baseline when done (2026-12-05, maintainer)
+**Decision:** playing songs and browsing, the native app stays between 250 and 450 MB resident
+(Mission Center's number: resident memory minus file pages). Anything above that without a music
+video playing is a bug. Memory and GPU memory used by something (a page, a long list, a video, a
+song's lyrics) go back to the baseline once it is done, within about a minute; nothing grows with how
+long the app has run.
+**Why:** the port exists to be lighter than the Tauri app (about 520 MB in the same use); a native
+app that keeps growing loses its reason to exist. After D51 the owner's own session still reached
+600 to 700 MB and 379 MiB of GPU memory at idle.
+**Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
+holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
+and the level a minute after. A video may go above the budget only while it plays.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
