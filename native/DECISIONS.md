@@ -829,7 +829,8 @@ item updates PARITY.md in the same PR. The branch is long-lived and shared: neve
 ### D51. Every picture loads through one cover cache that lets go of what the window no longer draws (2026-12-04, memory growth)
 **Decision:** covers, banners, backdrops and avatars, from the network or from disk, load only
 through `ui/covers.rs` (`cover_src`, `covers::net`, `motion::resolve`). It counts what each holds.
-Every 16 MB of new covers, once none has landed for a second, it sweeps: `window.refresh()` makes
+Every 16 MB of new covers, once none has landed for a second (or after five, for a list scrolled
+without a pause), it sweeps: `window.refresh()` makes
 every view draw again, cached ones included, so each cover on screen passes through it in that
 frame; the frame after, every cover that did not gives up its GPU texture, and the decoded ones
 past the newest 64 MB are dropped from GPUI's cache, then `malloc_trim`. A cover something else

@@ -22,8 +22,10 @@ const KEEP: usize = 64 << 20;
 /// New covers since the last sweep that make the next one due: about a page.
 const STEP: usize = 16 << 20;
 /// How long no new cover may land before a sweep: a page still loading, or a list scrolling to new
-/// rows, is left alone until it settles.
+/// rows, is left alone until it settles, for at most `WAITS` of these.
 const SETTLE: Duration = Duration::from_secs(1);
+/// A list scrolled on and on keeps covers landing: it still gets a sweep every five seconds.
+const WAITS: u32 = 5;
 
 /// Where a picture comes from: a URL, or a file decoded at a size (`DiskCover`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -135,7 +137,7 @@ impl Covers {
 fn sweep_soon(window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
-            loop {
+            for _ in 0..WAITS {
                 cx.background_executor().timer(SETTLE).await;
                 let calm = cx.update(|_, cx| {
                     cx.global::<Covers>().landed.is_none_or(|t| t.elapsed() >= SETTLE)
