@@ -266,7 +266,12 @@ impl HomePage {
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let avatar = self.avatar.clone().map(|url| {
-            img(url).size_12().flex_none().rounded_full().shadow_md().into_any_element()
+            img(super::covers::net(url))
+                .size_12()
+                .flex_none()
+                .rounded_full()
+                .shadow_md()
+                .into_any_element()
         });
         div()
             .w_full()

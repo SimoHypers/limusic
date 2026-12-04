@@ -580,7 +580,7 @@ impl DetailPage {
         let (muted, fg, bg) = (theme.muted_foreground, theme.foreground, theme.background);
         // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
         let picture = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
-            true => Some(gpui::SharedUri::from(t).into()),
+            true => Some(super::covers::net(t)),
             false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
         });
         let picture = picture.map(|src| backdrop_img(src));
