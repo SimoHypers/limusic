@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, AnyElement, App, Context, ElementId, Entity, FontWeight,
-    Hsla, Pixels, ScrollEvent, ScrollHandle, Window,
+    div, point, prelude::*, px, relative, App, Context, ElementId, Entity, FontWeight, Hsla,
+    ScrollEvent, ScrollHandle, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -79,62 +79,42 @@ fn is_rtl(s: &str) -> bool {
     s.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'))
 }
 
-/// A run of words as one string, for a line that is not being sung.
-fn joined(words: &[&LyricWord]) -> String {
-    words.iter().map(|w| w.text.as_str()).collect::<String>().trim_end().to_owned()
-}
-
-/// The sung and unsung colors: the foreground, and the foreground 55% of the way to the background.
-fn sweep_colors(cx: &App) -> (Hsla, Hsla) {
+/// How the words are drawn: lit in the foreground, unsung in the foreground 55% of the way to the
+/// background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque.
+fn ink(cx: &App) -> Ink {
     let theme = cx.theme();
-    let (f, b) = (gpui::Rgba::from(theme.foreground), gpui::Rgba::from(theme.background));
-    let mix = |x: f32, y: f32| x * 0.55 + y * 0.45;
-    let dim = gpui::Rgba { r: mix(f.r, b.r), g: mix(f.g, b.g), b: mix(f.b, b.b), a: 1. };
-    (dim.into(), theme.foreground)
+    let dim = sweep::oklab_mix(theme.foreground, theme.background, 0.45);
+    Ink::new(dim, theme.foreground, theme.is_dark(), motion::still(cx))
 }
 
-fn ink(cx: &App, crest: &Easing) -> Ink {
-    let (dim, lit) = sweep_colors(cx);
-    Ink { dim, lit, dark: cx.theme().is_dark(), still: motion::still(cx), crest: crest.clone() }
-}
-
-/// `lyric-held`'s `cubic-bezier(0.3, 0.7, 0.4, 1)`.
-fn crest_curve() -> Easing {
-    Easing::cubic_bezier(0.3, 0.7, 0.4, 1.).expect("a valid curve")
-}
-
-/// Every line on screen easing from where it was to where the scroll put it, each on its own time
+/// Every line easing from where it was to where the scroll put it, each on its own time
 /// ([`scroll_ms`]), Better Lyrics' scroll (`glide` in LyricsView.svelte). Glides that overlap add
-/// up, so lines that come fast keep moving instead of restarting from rest.
+/// up, so lines that come fast keep moving instead of restarting from rest. Every line takes part,
+/// not only the ones on screen: each glide moves the lines in order (the ones ahead of the motion
+/// arrive first), so a sum of them never draws one line over another, where a line left out
+/// would jump by the whole scroll while its neighbour glides past it.
 struct Glide {
     /// How far the lines start from their place (the scroll's move, a viewport at most).
     shift: f32,
     at: Instant,
-    /// The line scrolled to, and whether the column moves up (lines above it lead).
+    /// The line scrolled to, and whether the view moved down the lyric (lines above it lead).
     target: usize,
-    up: bool,
+    down: bool,
     /// 0 to 1: how much the lines' times spread. A jump of several lines tightens it.
     stagger: f32,
-    /// The lines that take part: on screen before or after, or still moving from a glide before.
-    rows: (usize, usize),
-    /// When the slowest of them lands, in ms.
-    ends: f32,
 }
 
 impl Glide {
     fn dur(&self, j: usize) -> f32 {
         let rel = j as isize - self.target as isize;
-        let ahead = if self.up { rel < 0 } else { rel > 0 };
+        let ahead = if self.down { rel < 0 } else { rel > 0 };
         let base = scroll_ms(0, false);
         base + (scroll_ms(rel, ahead) - base) * self.stagger
     }
 
-    /// Where line `j` is drawn from its place, `now`.
-    fn offset(&self, j: usize, now: Instant, ease: &Easing) -> f32 {
-        if j < self.rows.0 || j > self.rows.1 {
-            return 0.;
-        }
-        let t = now.duration_since(self.at).as_secs_f32() * 1000. / self.dur(j);
+    /// How far line `j` is still drawn from its place at `now`.
+    fn left(&self, j: usize, now: Instant, ease: &Easing) -> f32 {
+        let t = now.saturating_duration_since(self.at).as_secs_f32() * 1000. / self.dur(j);
         if t >= 1. {
             0.
         } else {
@@ -143,9 +123,9 @@ impl Glide {
     }
 }
 
-/// What the lines were laid out for: a new song, size or set of lines under them jumps instead of
-/// gliding.
-type Placed = (String, bool, bool, bool, u32);
+/// What the lines were laid out for: song, enlarged, theater, romanized, translated, size, width.
+/// Another layout places the line again with a jump.
+type Placed = (String, bool, bool, bool, bool, u32, u32);
 
 pub struct LyricsView {
     state: Arc<AppState>,
@@ -161,11 +141,7 @@ pub struct LyricsView {
     /// layout's (the loading skeleton's), and aiming at them would miss.
     laid_out: Option<Placed>,
     glides: Vec<Glide>,
-    /// How far each line was drawn from its place last frame: its bounds include it, and where the
-    /// lines sit is worked out without.
-    drawn_at: Vec<f32>,
     scroll_ease: Easing,
-    crest: Easing,
     /// The user scrolled: the view stays where they put it until then.
     hands_off_until: Instant,
     /// What was last drawn, so a position tick that moves nothing re-renders nothing.
@@ -198,10 +174,8 @@ impl LyricsView {
             placed_for: None,
             laid_out: None,
             glides: Vec::new(),
-            drawn_at: Vec::new(),
             // `SCROLL_EASE`: a slow start, a quick middle, a long settle.
             scroll_ease: Easing::cubic_bezier(0.86, 0., 0.2, 1.).expect("a valid curve"),
-            crest: crest_curve(),
             hands_off_until: Instant::now(),
             drawn: (-2, -2, false),
         }
@@ -217,99 +191,108 @@ impl LyricsView {
         (line_at(&ly.lines, ms), line_at(&ly.lines, ms + 500.), pb.playing) != self.drawn
     }
 
-    /// Line `j`'s top in the column and its height, without the glide it is drawn at. `at` is
-    /// the scroll offset of the last layout.
-    fn place(&self, j: usize, at: Pixels) -> Option<(f32, f32)> {
+    /// Each line's top in the view at scroll offset 0 and its height, from the last layout. The
+    /// lines are the scroller's children and never move in its layout: a glide moves what is
+    /// inside them, so these are always where the lines rest.
+    fn geometry(&self, lines: usize) -> Option<Vec<(f32, f32)>> {
         let view = self.scroll.bounds();
-        let line = self.scroll.bounds_for_item(j)?;
-        let drawn = self.drawn_at.get(j).copied().unwrap_or(0.);
-        Some((f32::from(line.top() - view.top() - at) - drawn, f32::from(line.size.height)))
+        (0..lines)
+            .map(|j| {
+                let b = self.scroll.bounds_for_item(j)?;
+                Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
+            })
+            .collect()
     }
 
-    /// The scroll offset that puts line `i` a bit above the middle, where more of what is coming
-    /// shows than of what has gone. None until the lines have been laid out once.
-    fn target(&self, i: usize) -> Option<Pixels> {
-        let view_h = f32::from(self.scroll.bounds().size.height);
-        if view_h <= 0. {
-            return None;
-        }
-        let (top, h) = self.place(i, self.scroll.offset().y)?;
-        let y = top + h / 2. - view_h * 0.37;
-        Some(px(-y).clamp(-self.scroll.max_offset().y, px(0.)))
-    }
-
-    /// Move the view to the line about to be sung: a jump on a new song, a glide after that.
-    fn follow(&mut self, key: Placed, to: isize, lines: usize, window: &mut Window, cx: &App) {
-        let ready = self.laid_out.as_ref() == Some(&key);
+    /// Move the view to the line about to be sung: a jump the first time on a layout, a glide
+    /// after that. `geom` is None until the lines have been laid out for `key`.
+    fn follow(
+        &mut self,
+        key: Placed,
+        to: isize,
+        geom: Option<&[(f32, f32)]>,
+        window: &mut Window,
+        cx: &App,
+    ) {
         if self.placed_for.as_ref() != Some(&key) {
+            // A new song starts at the top; a new size or width keeps the view where it was
+            // until the line is found in the new layout, so a resize never flashes the top.
+            if self.placed_for.as_ref().map(|k| &k.0) != Some(&key.0) {
+                self.scroll.set_offset(point(px(0.), px(0.)));
+            }
             self.placed_for = Some(key);
             self.scrolled = None;
             self.glides.clear();
-            self.scroll.set_offset(point(px(0.), px(0.)));
         }
-        if to >= 0 && self.scrolled != Some(to) && Instant::now() >= self.hands_off_until {
-            match self.target(to as usize).filter(|_| ready) {
-                Some(y) => {
-                    let smooth = self.scrolled.is_some();
-                    self.glide_to(to as usize, y, smooth, lines, cx);
-                    self.scrolled = Some(to);
-                }
-                // Not laid out yet: place it next frame.
-                None => window.request_animation_frame(),
-            }
-        }
-        let now = Instant::now();
-        self.glides.retain(|g| now.duration_since(g.at).as_secs_f32() * 1000. < g.ends);
-        if !self.glides.is_empty() {
-            window.request_animation_frame();
-        }
-    }
-
-    /// Jump the scroll to `y` and, when `smooth`, start the lines on screen from where they were.
-    fn glide_to(&mut self, i: usize, y: Pixels, smooth: bool, lines: usize, cx: &App) {
-        let from = self.scroll.offset().y;
-        let delta = f32::from(from - y);
-        if delta.abs() < 1. {
+        if to < 0 || self.scrolled == Some(to) || Instant::now() < self.hands_off_until {
             return;
         }
         let view_h = f32::from(self.scroll.bounds().size.height);
-        // Where the lines sit, read before the jump moves them.
-        let places: Vec<Option<(f32, f32)>> = (0..lines).map(|j| self.place(j, from)).collect();
-        self.scroll.set_offset(point(px(0.), y));
+        let Some(geom) = geom.filter(|_| view_h > 0.) else {
+            // Not laid out yet: place it next frame.
+            window.request_animation_frame();
+            return;
+        };
+        let i = to as usize;
+        let Some(&(top, h)) = geom.get(i) else { return };
+        // A bit above the middle, where more of what is coming shows than of what has gone.
+        let max = f32::from(self.scroll.max_offset().y);
+        let target = (0.37 * view_h - h / 2. - top).clamp(-max, 0.);
+        let from = f32::from(self.scroll.offset().y);
+        self.scroll.set_offset(point(px(0.), px(target)));
+        let smooth = self.scrolled.is_some();
+        self.scrolled = Some(to);
+        // How far the lyric moved up the view: every line starts that far below its place.
+        let delta = from - target;
         if !smooth {
             self.glides.clear();
+            return;
+        }
+        if delta.abs() < 1. {
             return;
         }
         // From a viewport away at most, so a long way back after a seek or a manual scroll moves
         // what will be on screen, not every line in between.
         let shift = delta.clamp(-view_h, view_h);
-        let to = f32::from(y);
-        let mut rows: Option<(usize, usize)> = None;
-        for (j, p) in places.iter().enumerate() {
-            let Some((top, h)) = *p else { continue };
-            let top = top + to;
-            let off = top.max(top + shift) + h < 0. || top.min(top + shift) > view_h;
-            if !off {
-                rows = Some(rows.map_or((j, j), |(a, b)| (a.min(j), b.max(j))));
-            }
-        }
-        // A line still gliding may be on screen only by its glide: it takes this one too.
-        for g in &self.glides {
-            rows = Some(rows.map_or(g.rows, |(a, b)| (a.min(g.rows.0), b.max(g.rows.1))));
-        }
-        let Some(rows) = rows else { return };
-        let place = |j: usize| places.get(j).copied().flatten();
+        // A jump of several lines tightens the stagger, so the lines don't run into each other.
         let step = [i.checked_sub(1), Some(i + 1)]
             .into_iter()
             .flatten()
-            .filter_map(|j| Some((place(j)?.0 - place(i)?.0).abs()))
+            .filter_map(|j| geom.get(j))
+            .map(|&(t, _)| (t - top).abs())
             .fold(f32::INFINITY, f32::min);
-        let step = if step.is_finite() { step } else { place(i).map_or(0., |p| p.1) };
+        let step = if step.is_finite() { step } else { h };
         let stagger = if motion::still(cx) { 0. } else { (step / delta.abs()).min(1.) };
-        let mut g =
-            Glide { shift, at: Instant::now(), target: i, up: delta > 0., stagger, rows, ends: 0. };
-        g.ends = (rows.0..=rows.1).map(|j| g.dur(j)).fold(0., f32::max);
-        self.glides.push(g);
+        self.glides.push(Glide { shift, at: Instant::now(), target: i, down: delta > 0., stagger });
+    }
+
+    /// How far each line is drawn from its place this frame. A glide ends once no line that is
+    /// on screen, or would land on it, is still moving by it: the lines it drops then are off
+    /// screen, where their snap is never seen.
+    fn offsets(&mut self, geom: Option<&[(f32, f32)]>, lines: usize) -> Vec<f32> {
+        let now = Instant::now();
+        let ease = &self.scroll_ease;
+        let sum = |glides: &[Glide]| -> Vec<f32> {
+            (0..lines).map(|j| glides.iter().map(|g| g.left(j, now, ease)).sum()).collect()
+        };
+        let dy = sum(&self.glides);
+        let off = f32::from(self.scroll.offset().y);
+        let view_h = f32::from(self.scroll.bounds().size.height);
+        self.glides.retain(|g| {
+            (0..lines).any(|j| {
+                let r = g.left(j, now, ease);
+                match geom.and_then(|geom| geom.get(j)) {
+                    _ if r == 0. => false,
+                    // Where the line is drawn, and where it is drawn without what is left of g.
+                    Some(&(top, h)) => {
+                        let v = top + off + dy[j];
+                        v.max(v - r) + h > 0. && v.min(v - r) < view_h
+                    }
+                    None => true,
+                }
+            })
+        });
+        sum(&self.glides)
     }
 
     fn seek(&self, line: &LyricLine, offset_ms: i64) {
@@ -329,7 +312,7 @@ impl Render for LyricsView {
         let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
         let skeleton = theme.muted;
         let dark = theme.is_dark();
-        let ink = ink(cx, &self.crest);
+        let ink = ink(cx);
         let p = self.panels.read(cx);
         // Theater shows them at the enlarged size, read from across the room.
         let (expanded, theater) = (p.big || p.theater, p.theater);
@@ -405,14 +388,19 @@ impl Render for LyricsView {
                 // The view moves to a line before it is sung, so it lands as the singer reaches it.
                 let scroll_to = line_at(&ly.lines, ms + 500.);
                 self.drawn = (active, scroll_to, playing);
-                // Theater moves the view into another column, and the size and the romanized lines
-                // move every line: place the line again there.
-                let key = (id.clone(), expanded, theater, show_rom, (prefs.size * 100.) as u32);
-                self.follow(key.clone(), scroll_to, ly.lines.len(), window, cx);
+                let n = ly.lines.len();
+                // Theater moves the view into another column, and the size, the width and the
+                // romanized or translated lines move every line: place the line again there.
+                let width = f32::from(self.scroll.bounds().size.width).round() as u32;
+                let size_key = (prefs.size * 100.).round() as u32;
+                let key = (id.clone(), expanded, theater, show_rom, show_tr, size_key, width);
+                let geom = self.geometry(n).filter(|_| self.laid_out.as_ref() == Some(&key));
+                self.follow(key.clone(), scroll_to, geom.as_deref(), window, cx);
                 self.laid_out = Some(key);
-                let size = if expanded { 30. } else { 20. } * prefs.size;
-                let view_h =
-                    self.scroll.bounds().size.height.max(window.viewport_size().height * 0.5);
+                let dy = self.offsets(geom.as_deref(), n);
+                if !self.glides.is_empty() {
+                    window.request_animation_frame();
+                }
                 let offset_ms = ly.offset_ms;
                 let line_curve = motion::line_curve();
                 let voice = voices(&ly.lines);
@@ -434,9 +422,17 @@ impl Render for LyricsView {
                 // Dark themes dim further: 70% on white is too faint to read.
                 let (past_rest, next_rest) = if dark { (0.4, 0.7) } else { (0.55, 0.9) };
                 let still = ink.still;
-                let now = Instant::now();
-                let mut drawn_at = Vec::with_capacity(ly.lines.len());
-                let mut lines = Vec::with_capacity(ly.lines.len());
+                // The line's own size (`text-[1.25em]`, enlarged `1.875em`, theater on a window
+                // 1536px or wider `2.25em`, read from the sofa) and row height (`leading-snug`).
+                let sofa = theater && f32::from(window.viewport_size().width) >= 1536.;
+                let fs = if sofa {
+                    36.
+                } else if expanded {
+                    30.
+                } else {
+                    20.
+                } * prefs.size;
+                let mut lines = Vec::with_capacity(n + 1);
                 for (ix, line) in ly.lines.iter().enumerate() {
                     let i = ix as isize;
                     let is_active = i == active || i == lingering;
@@ -445,20 +441,21 @@ impl Render for LyricsView {
                     let glow = is_active || i == active - 1;
                     let v = voice.as_ref().and_then(|v| v.get(ix)).copied().unwrap_or_default();
                     let text = line.text.trim();
-                    let rtl = is_rtl(text);
                     let all_words = line.words.as_deref().unwrap_or_default();
                     let words: Vec<&LyricWord> = all_words.iter().filter(|w| !w.bg).collect();
                     let backing: Vec<&LyricWord> = all_words.iter().filter(|w| w.bg).collect();
-                    let rom_words = line.romanized_words.as_deref().unwrap_or_default();
+                    let rom_all = line.romanized_words.as_deref().unwrap_or_default();
+                    let rom_words: Vec<&LyricWord> = rom_all.iter().collect();
                     if playing
                         && glow
-                        && (sweep::busy(all_words, ms) || show_rom && sweep::busy(rom_words, ms))
+                        && (sweep::busy(all_words, ms) || show_rom && sweep::busy(rom_all, ms))
                     {
                         window.request_animation_frame();
                     }
                     let id = ElementId::from(("line", ix));
-                    // The line being sung is full size and the rest a step smaller, from the side it
-                    // reads from; colour and dimming follow it over 500 ms.
+                    // The line being sung grows to full size and takes its colour and opacity,
+                    // over 500 ms; lit under the pointer the same way. In place: this view is
+                    // small and above the page (D24).
                     let on = motion::follow(
                         ("line-on", ix),
                         is_active,
@@ -468,109 +465,99 @@ impl Render for LyricsView {
                         window,
                         cx,
                     );
-                    // Lit under the pointer as the web's line is: full colour and opacity. In
-                    // place: this view is small and above the page (D24).
                     let hover = motion::Hover::new(&id, window, cx);
                     let h = hover.follow("lit", LINE_HOVER, line_curve.clone(), false, window, cx);
                     let lit_t = on.max(h);
                     let rest = if i < active { past_rest } else { next_rest };
-                    let scale = if still { 1. } else { motion::lerp(0.96, 1., on) };
-                    let fs = size * scale;
-                    let color = motion::mix(muted, fg, lit_t);
+                    // The rest are a step smaller (`scale-[0.96]`) from the side they read from.
+                    // GPUI scales no text, so it is the font size, on rows of the full size's
+                    // height, in a box that narrows with it so the words wrap where the full
+                    // size's do: growing, a line moves nothing around it.
+                    let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
                     let far = v.far;
-                    // Words: the lead, then any background vocals as a quieter run under it. A line
-                    // not being sung is one string, unless a held note in it still glows.
-                    let draw = |ws: &[&LyricWord], at: f32| -> AnyElement {
-                        let held = glow && ws.iter().any(|w| voices::letters(w).is_some());
-                        if is_active || held {
-                            sweep::run(ws, ms, at, is_active, glow, far, &ink).into_any_element()
-                        } else {
-                            div().child(joined(ws)).into_any_element()
-                        }
-                    };
-                    let content = if !words.is_empty() || !backing.is_empty() {
+                    let right = far || is_rtl(text);
+                    let color = motion::mix(muted, fg, lit_t);
+                    let block = |full: f32, leading: f32| {
+                        let font = sweep::quantize(full * k);
                         div()
-                            .flex()
-                            .flex_col()
-                            .when(far, |d| d.items_end())
-                            .when(!words.is_empty(), |d| d.child(draw(&words, fs)))
-                            .when(!backing.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .py(px(fs * 0.1))
-                                        .text_size(px(fs * 0.72))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .opacity(0.65)
-                                        .child(draw(&backing, fs * 0.72)),
-                                )
-                            })
-                            .into_any_element()
-                    } else if text.is_empty() || text == "♪" {
+                            .w(relative(font / full))
+                            .when(right, |d| d.ml_auto().text_right())
+                            .text_size(px(font))
+                            .line_height(px(full * leading))
+                    };
+                    let mut col = div().flex().flex_col();
+                    if let Some(name) = turn.as_ref().and_then(|t| t.get(ix).cloned().flatten()) {
+                        // Whose turn it is, part of the line: on its side, dimmed and scaled with it.
+                        let s = (fs * 0.5).max(10.);
+                        col = col.child(
+                            block(s, 1.375)
+                                .mb(px(s * 0.15))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .opacity(0.75)
+                                .child(name),
+                        );
+                    }
+                    if !words.is_empty() {
+                        col = col.child(
+                            block(fs, 1.375).child(sweep::run(&words, ms, is_active, glow, &ink)),
+                        );
+                    } else if backing.is_empty() && (text.is_empty() || text == "♪") {
                         // An instrumental break: a timed line with no words. It pulses while the
                         // break plays.
                         let since = is_active.then(|| ms - line.time_ms.unwrap_or(0) as f64);
                         if since.is_some() && playing && !still {
                             window.request_animation_frame();
                         }
-                        sweep::note(fs * 1.1, if is_active { fg } else { muted }, since, &ink)
-                    } else {
-                        div().child(text.to_owned()).into_any_element()
-                    };
-                    let romanized = line.romanized.as_deref().filter(|_| show_rom).map(|r| {
-                        let at = (fs * 0.62).max(11.);
-                        let rw: Vec<&LyricWord> = rom_words.iter().collect();
-                        div().mt_0p5().text_size(px(at)).font_weight(FontWeight::SEMIBOLD).child(
-                            if rw.is_empty() {
-                                div().child(r.to_owned()).into_any_element()
-                            } else {
-                                draw(&rw, at)
-                            },
-                        )
-                    });
-                    let translation = line.translation.as_deref().filter(|_| show_tr).map(|tr| {
-                        // The size switch's, never the line's own scale.
-                        div()
-                            .mt_1()
-                            .text_size(px(14. * prefs.size))
-                            .font_weight(FontWeight::NORMAL)
-                            .italic()
-                            .opacity(0.8)
-                            .child(tr.to_owned())
-                    });
-                    let name = turn.as_ref().and_then(|t| t.get(ix).cloned().flatten()).map(|n| {
-                        div()
-                            .mb(px(fs * 0.15))
-                            .text_size(px((fs * 0.5).max(10.)))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .opacity(0.75)
-                            .child(n)
-                    });
+                        col = col.child(
+                            div()
+                                .h(px(fs * 1.375))
+                                .flex()
+                                .items_center()
+                                .when(right, |d| d.justify_end())
+                                .child(sweep::note(fs * 1.1, color, k, since, &ink)),
+                        );
+                    } else if backing.is_empty() {
+                        col = col.child(block(fs, 1.375).child(text.to_owned()));
+                    }
+                    if !backing.is_empty() {
+                        // Background vocals: a quieter line of their own under the lead they
+                        // answer, on their own timings.
+                        let s = fs * 0.72;
+                        col = col.child(
+                            block(s, 1.375)
+                                .py(px(s * 0.1))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .opacity(0.65)
+                                .child(sweep::run(&backing, ms, is_active, glow, &ink)),
+                        );
+                    }
+                    if let Some(r) = line.romanized.as_deref().filter(|_| show_rom) {
+                        let s = (fs * 0.62).max(11.);
+                        let reading = block(s, 1.375).mt(px(2.)).font_weight(FontWeight::SEMIBOLD);
+                        col = col.child(if rom_words.is_empty() {
+                            reading.child(r.to_owned())
+                        } else {
+                            reading.child(sweep::run(&rom_words, ms, is_active, glow, &ink))
+                        });
+                    }
+                    if let Some(tr) = line.translation.as_deref().filter(|_| show_tr) {
+                        // The size switch's 14 px (`text-sm`), scaled with the line.
+                        col = col.child(
+                            block(14. * prefs.size, 20. / 14.)
+                                .mt_1()
+                                .font_weight(FontWeight::NORMAL)
+                                .italic()
+                                .opacity(0.8)
+                                .child(tr.to_owned()),
+                        );
+                    }
                     let line_c = line.clone();
-                    let dy = self
-                        .glides
-                        .iter()
-                        .map(|g| g.offset(ix, now, &self.scroll_ease))
-                        .sum::<f32>();
-                    drawn_at.push(dy);
-                    // The box is `scale` of the line's width at `scale` of its size, so the words
-                    // wrap where they would at full size, as a `scale` would draw them.
-                    let inner = div()
-                        .w(relative(scale))
-                        .when(far || rtl, |d| d.ml_auto())
-                        .flex()
-                        .flex_col()
-                        .when(far || rtl, |d| d.items_end().text_right())
-                        .text_size(px(fs))
-                        .children(name)
-                        .child(content)
-                        .children(romanized)
-                        .children(translation);
-                    let el = div()
+                    // What moves: everything inside the row, never the row itself.
+                    let moving = div()
                         .id(id)
                         .relative()
-                        .top(px(dy))
+                        .top(px(dy[ix]))
                         .w_full()
-                        .when(expanded, |d| d.max_w(px(768.)).mx_auto())
                         .when(expanded, |d| d.py_3())
                         .when(!expanded, |d| d.py_2())
                         // Two singers: each keeps off the other's edge where there is room.
@@ -584,7 +571,6 @@ impl Render for LyricsView {
                         .cursor_pointer()
                         .font_family(theme::heading())
                         .font_weight(FontWeight::BOLD)
-                        .line_height(relative(1.375))
                         .text_color(color)
                         // Past lines dim further than the ones to come.
                         .opacity(motion::lerp(rest, 1., lit_t))
@@ -593,16 +579,21 @@ impl Render for LyricsView {
                             this.seek(&line_c, offset_ms);
                             cx.notify();
                         }))
-                        .child(inner);
-                    lines.push(hover.track(el));
+                        .child(col);
+                    lines.push(
+                        div()
+                            .w_full()
+                            .when(expanded, |d| d.max_w(px(768.)).mx_auto())
+                            .child(hover.track(moving)),
+                    );
                 }
-                self.drawn_at = drawn_at;
                 scroller
                     .flex()
                     .flex_col()
                     .children(lines)
-                    // Room under the last line, so it too can come up to where the eye is.
-                    .child(div().flex_none().h(view_h * 0.55))
+                    // Room under the last line (`pb-[55vh]`), so it too can come up to where the
+                    // eye is.
+                    .child(div().flex_none().h(window.viewport_size().height * 0.55))
                     .into_any_element()
             }
             Some(ly) => scroller
@@ -664,7 +655,6 @@ pub struct CoverLyric {
     playback: Entity<Playback>,
     lyrics: Entity<NowLyrics>,
     panels: Entity<Panels>,
-    crest: Easing,
     drawn: (isize, bool),
 }
 
@@ -685,7 +675,6 @@ impl CoverLyric {
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
             panels,
-            crest: crest_curve(),
             drawn: (-2, false),
         }
     }
@@ -693,8 +682,8 @@ impl CoverLyric {
 
 impl Render for CoverLyric {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let fg = cx.theme().foreground;
-        let ink = ink(cx, &self.crest);
+        let fg: Hsla = cx.theme().foreground;
+        let ink = ink(cx);
         let size = (super::now::art_side(window, self.panels.read(cx)) * 0.032).clamp(15., 18.);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
@@ -706,29 +695,34 @@ impl Render for CoverLyric {
         // Open, the padding and two lines; closed, the padding alone.
         let open = lyric.is_some();
         let line = lyric.and_then(|ly| ly.lines.get(at.max(0) as usize).filter(|_| at >= 0));
-        let words: Vec<&LyricWord> =
-            line.map_or(Vec::new(), |l| l.words.iter().flatten().filter(|w| !w.bg).collect());
-        if playing && line.is_some_and(|l| sweep::busy(l.words.as_deref().unwrap_or_default(), ms))
-        {
+        // Background vocals stay in the lyrics tab: here they'd read as part of the lead line.
+        // A line that is nothing but them sweeps them, or it would show flat.
+        let all = line.and_then(|l| l.words.as_deref()).unwrap_or_default();
+        let lead: Vec<&LyricWord> = all.iter().filter(|w| !w.bg).collect();
+        let words = if lead.is_empty() { all.iter().collect() } else { lead };
+        if playing && sweep::busy(all, ms) {
             window.request_animation_frame();
         }
         let text = line.map(|l| l.text.trim()).unwrap_or_default();
-        let content = match line {
+        let content = match lyric {
             None => None,
-            Some(l) if text.is_empty() || text == "♪" => {
+            Some(_) if !words.is_empty() => Some(
+                div()
+                    .line_clamp(2)
+                    .child(sweep::run(&words, ms, true, true, &ink))
+                    .into_any_element(),
+            ),
+            Some(_) if !text.is_empty() && text != "♪" => {
+                Some(div().line_clamp(2).text_color(fg).child(text.to_owned()).into_any_element())
+            }
+            // Before the first line and in a break, a pulsing note, so an intro reads as neither
+            // a song without lyrics nor lyrics still loading.
+            Some(_) => {
                 if playing && !ink.still {
                     window.request_animation_frame();
                 }
-                let since = ms - l.time_ms.unwrap_or(0) as f64;
-                Some(sweep::note(size * 1.1, fg, Some(since), &ink))
-            }
-            Some(_) if !words.is_empty() => Some(
-                sweep::run(&words, ms, size, true, true, false, &ink)
-                    .line_clamp(2)
-                    .into_any_element(),
-            ),
-            Some(_) => {
-                Some(div().line_clamp(2).text_color(fg).child(text.to_owned()).into_any_element())
+                let since = ms - line.and_then(|l| l.time_ms).unwrap_or(0) as f64;
+                Some(sweep::note(size * 1.1, fg, 1., Some(since), &ink).into_any_element())
             }
         };
         let panels = self.panels.clone();
@@ -776,15 +770,40 @@ mod tests {
         assert!(is_rtl("نمشي معًا") && !is_rtl("Morning light"));
     }
 
+    /// Lines 48 px apart, glides started one after another as fast lines come: at every moment
+    /// of every glide, no line is drawn over the next by more than the gap their padding leaves.
     #[test]
-    fn a_glide_lands_and_its_lines_spread() {
+    fn glides_never_draw_a_line_over_the_next() {
         let ease = Easing::cubic_bezier(0.86, 0., 0.2, 1.).unwrap();
+        let pitch = 48.;
         let at = Instant::now();
-        let g = Glide { shift: 100., at, target: 5, up: true, stagger: 1., rows: (2, 8), ends: 0. };
-        assert_eq!(g.offset(5, at, &ease), 100., "every line starts where it was");
-        assert_eq!(g.offset(0, at, &ease), 0., "a line off screen takes no part");
+        for (shift, every) in [(48., 400), (48., 900), (96., 300), (-48., 500), (400., 700)] {
+            let glides: Vec<Glide> = (0..3)
+                .map(|n| Glide {
+                    shift,
+                    at: at + Duration::from_millis(n * every),
+                    target: 10 + n as usize,
+                    down: shift > 0.,
+                    stagger: (pitch / f32::abs(shift)).min(1.),
+                })
+                .collect();
+            for ms in (0..4000).step_by(8) {
+                let now = at + Duration::from_millis(ms);
+                let y: Vec<f32> = (0..40)
+                    .map(|j| {
+                        j as f32 * pitch + glides.iter().map(|g| g.left(j, now, &ease)).sum::<f32>()
+                    })
+                    .collect();
+                for j in 0..39 {
+                    // The text sits inside 8 px of padding top and bottom.
+                    assert!(y[j + 1] - y[j] > pitch - 12., "{shift} every {every} at {ms}: {j}");
+                }
+            }
+        }
+        let g = Glide { shift: 100., at, target: 5, down: true, stagger: 1. };
+        assert_eq!(g.left(5, at, &ease), 100., "every line starts where it was");
         assert!(g.dur(3) < g.dur(7), "lines ahead of the motion arrive first");
-        let later = at + Duration::from_millis(g.dur(8) as u64 + 1);
-        assert_eq!(g.offset(8, later, &ease), 0.);
+        let later = at + Duration::from_millis(g.dur(30) as u64 + 1);
+        assert_eq!(g.left(30, later, &ease), 0.);
     }
 }

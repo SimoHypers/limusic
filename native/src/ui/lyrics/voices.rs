@@ -1,4 +1,4 @@
-//! Singers, background vocals, word groups and held notes, as the lyrics view lays them out
+//! Singers, background vocals, runs of words and held notes, as the lyrics view lays them out
 //! (`lyricvoices.ts`, `lyricmotion.ts`). Pure, worked out once per lyric or per word.
 
 use std::collections::BTreeMap;
@@ -80,34 +80,26 @@ pub fn turns(
     any.then_some(out)
 }
 
-/// A script written without spaces (`UNSPACED` in lyricsedit.ts): kana, CJK, Thai, Lao, Myanmar,
-/// Khmer. A run of those stays split at its pieces, or one box would overflow instead of wrapping.
-fn unspaced(s: &str) -> bool {
-    s.chars().any(|c| {
-        matches!(c,
-            '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
-            | '\u{F900}'..='\u{FAFF}' | '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}'
-            | '\u{1780}'..='\u{17FF}')
-    })
-}
-
-/// Words that may only break between groups: a run with no space between any two is one group,
-/// which is a word the editor split on `|` into syllables. "Psilo|cybin" moves down whole.
-pub fn groups<'a>(words: &[&'a LyricWord]) -> Vec<Vec<&'a LyricWord>> {
-    let mut out: Vec<Vec<&LyricWord>> = Vec::new();
-    for &w in words {
-        let glued = out.last().and_then(|g| g.last()).is_some_and(|p| {
-            !p.text.ends_with(char::is_whitespace)
-                && !w.text.starts_with(char::is_whitespace)
-                && !unspaced(&p.text)
-                && !unspaced(&w.text)
-        });
-        match out.last_mut() {
-            Some(g) if glued => g.push(w),
-            _ => out.push(vec![w]),
+/// A run of words as the one text it is laid out as, and where each word's own text sits in it.
+/// Words with a space between are joined by one; a word the editor split on `|` ("Psilo|cybin")
+/// is glued, so it wraps whole (`groups` in lyricvoices.ts). Pieces of a script written without
+/// spaces are glued too: the line breaker breaks kana and CJK between any two of them anyway.
+// shortcut: Thai, Lao, Khmer and Myanmar break only at their spaces here, where the web wraps
+// between timed words; a zero-width space between such pieces would fix it if a font draws none.
+pub fn join(words: &[&LyricWord]) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut text = String::new();
+    let mut ranges = Vec::with_capacity(words.len());
+    let mut spaced = false;
+    for w in words {
+        let word = w.text.trim();
+        if !text.is_empty() && (spaced || w.text.starts_with(char::is_whitespace)) {
+            text.push(' ');
         }
+        ranges.push(text.len()..text.len() + word.len());
+        text.push_str(word);
+        spaced = w.text.ends_with(char::is_whitespace);
     }
-    out
+    (text, ranges)
 }
 
 /// A held note: long enough that its letters can light and lift one by one.
@@ -214,12 +206,12 @@ mod tests {
     #[test]
     fn groups_and_letters() {
         let w = |t: &str| LyricWord { text: t.into(), start_ms: 0, end_ms: 1200, bg: false };
-        let (a, b, c) = (w("Psilo"), w("cybin "), w("now"));
-        let g = groups(&[&a, &b, &c]);
-        assert_eq!(g.len(), 2);
-        assert_eq!(g[0].len(), 2);
-        let (k1, k2) = (w("夜"), w("空"));
-        assert_eq!(groups(&[&k1, &k2]).len(), 2, "an unspaced script stays split");
+        let (a, b, c) = (w("Psilo"), w("cybin "), w("now "));
+        let (text, at) = join(&[&a, &b, &c]);
+        assert_eq!(text, "Psilocybin now", "a split word is glued, the last space dropped");
+        assert_eq!(at, vec![0..5, 5..10, 11..14]);
+        let (k1, k2) = (w("夜"), w(" 空"));
+        assert_eq!(join(&[&k1, &k2]), ("夜 空".to_owned(), vec![0..3, 4..7]), "a leading space");
 
         let held = letters(&w("Love ")).unwrap();
         assert_eq!(held.iter().map(|l| l.text.as_str()).collect::<String>(), "Love");
