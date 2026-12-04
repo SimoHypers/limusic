@@ -1,5 +1,6 @@
-// Which of the titlebar's optional buttons show, for the bar itself and for the Titlebar section of
-// Settings. Pure, so `titlebar.check.ts` runs it under plain Node.
+// Which of the titlebar's optional parts show, for the bar itself and for the Titlebar section of
+// Settings. The centred name is one of them although it is not a button: it is the part that sits
+// where the window's own title would. Pure, so `titlebar.check.ts` runs it under plain Node.
 //
 // The setting is `titlebar_hidden`: the ids the user switched off, comma separated, written in the
 // bar's own order. Absent or empty means everything shows, which is also what a release adding a
@@ -17,7 +18,7 @@ export const TITLEBAR_TOOLS = [
 
 /** Everything the bar can leave out, in the order the bar draws it. The window controls are not
  *  here: they are the window, and the traffic lights on macOS are not ours to draw. */
-export const TITLEBAR_BUTTONS = ['logo', 'nav', 'account', ...TITLEBAR_TOOLS] as const;
+export const TITLEBAR_BUTTONS = ['logo', 'nav', 'title', 'account', ...TITLEBAR_TOOLS] as const;
 
 export type TitlebarButton = (typeof TITLEBAR_BUTTONS)[number];
 export type TitlebarTool = (typeof TITLEBAR_TOOLS)[number];

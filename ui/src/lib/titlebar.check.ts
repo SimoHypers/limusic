@@ -5,7 +5,11 @@ function ok(cond: boolean, what: string) {
 	if (!cond) throw new Error(`broken: ${what}`);
 }
 
-ok(TITLEBAR_BUTTONS.length === TITLEBAR_TOOLS.length + 3, 'the tools plus the logo, navigation and account');
+ok(TITLEBAR_BUTTONS.length === TITLEBAR_TOOLS.length + 4, 'the tools plus the logo, navigation, title and account');
+ok(
+	TITLEBAR_BUTTONS.indexOf('title') === TITLEBAR_BUTTONS.indexOf('nav') + 1,
+	'the centred name follows the navigation it sits past'
+);
 ok(titlebarHidden(undefined).size === 0, 'no setting hides nothing');
 ok(titlebarHidden('').size === 0, 'an empty setting hides nothing');
 const both = titlebarHidden(' discord , mini ');

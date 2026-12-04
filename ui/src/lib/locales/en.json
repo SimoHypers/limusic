@@ -668,6 +668,8 @@
 			"titlebar_logo_hint": "The app icon at the left of the bar. Clicks on it drag the window, so nothing is lost.",
 			"titlebar_nav": "Navigation buttons",
 			"titlebar_nav_hint": "Back, forward and reload.",
+			"titlebar_title": "Centred name",
+			"titlebar_title_hint": "The Limusic text in the middle of the bar. The window still names itself in the dock and in the task switcher.",
 			"titlebar_account": "Account button",
 			"titlebar_account_hint": "Your picture and its menu.",
 			"titlebar_link": "Link button",

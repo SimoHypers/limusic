@@ -72,6 +72,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		[
 			['settings.general.titlebar_logo', 'settings.general.titlebar_logo_hint'],
 			['settings.general.titlebar_nav', 'settings.general.titlebar_nav_hint'],
+			['settings.general.titlebar_title', 'settings.general.titlebar_title_hint'],
 			['settings.general.titlebar_account', 'settings.general.titlebar_account_hint'],
 			['settings.general.titlebar_link', 'settings.general.titlebar_link_hint'],
 			['settings.general.titlebar_listen_together', 'settings.general.titlebar_listen_together_hint'],

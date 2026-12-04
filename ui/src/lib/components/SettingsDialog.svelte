@@ -1057,6 +1057,11 @@
 									control: titlebarNavSwitch
 								})}
 								{@render row({
+									title: t('settings.general.titlebar_title'),
+									desc: t('settings.general.titlebar_title_hint'),
+									control: titlebarTitleSwitch
+								})}
+								{@render row({
 									title: t('settings.general.titlebar_account'),
 									desc: t('settings.general.titlebar_account_hint'),
 									control: titlebarAccountSwitch
@@ -1519,6 +1524,10 @@
 {#snippet titlebarNavSwitch()}<Switch
 		checked={titlebarShown('nav')}
 		onCheckedChange={(on) => setTitlebar('nav', on)}
+	/>{/snippet}
+{#snippet titlebarTitleSwitch()}<Switch
+		checked={titlebarShown('title')}
+		onCheckedChange={(on) => setTitlebar('title', on)}
 	/>{/snippet}
 {#snippet titlebarAccountSwitch()}<Switch
 		checked={titlebarShown('account')}
