@@ -1,0 +1,234 @@
+//! Singers, background vocals, word groups and held notes, as the lyrics view lays them out
+//! (`lyricvoices.ts`, `lyricmotion.ts`). Pure, worked out once per lyric or per word.
+
+use std::collections::BTreeMap;
+
+use limusic_core::lyrics::{LyricLine, LyricWord};
+
+/// Where a line sits and how long its background vocals run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Voice {
+    /// The line belongs to the other singer of a duet: it sits on the far side.
+    pub far: bool,
+    /// When its last background word ends, 0 without any. They are often sung over the start of
+    /// the next line, and the line stays lit until then.
+    pub until: u64,
+}
+
+/// `v2` -> 2. Anything that isn't a singer's id (the group's `v1000` included) is none.
+fn singer(agent: Option<&str>) -> Option<u32> {
+    let n = agent?.strip_prefix('v')?;
+    if n.is_empty() || n.len() > 4 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok().filter(|&n| n != 1000)
+}
+
+/// One entry per line, or none when the lyric has no second singer and no background word.
+/// Sides go by the singer's number: the lowest near, the next far, and so on in turn. One singer
+/// alone is not a duet and moves nothing.
+pub fn voices(lines: &[LyricLine]) -> Option<Vec<Voice>> {
+    let mut singers: Vec<u32> = lines.iter().filter_map(|l| singer(l.agent.as_deref())).collect();
+    singers.sort_unstable();
+    singers.dedup();
+    let duet = singers.len() > 1;
+    let mut any = false;
+    let out = lines
+        .iter()
+        .map(|l| {
+            let n = singer(l.agent.as_deref());
+            let far = duet
+                && n.is_some_and(|n| singers.iter().position(|&s| s == n).unwrap_or(0) % 2 == 1);
+            let words = l.words.as_deref().unwrap_or_default();
+            let until = words.iter().filter(|w| w.bg).map(|w| w.end_ms).max().unwrap_or(0);
+            any |= far || words.iter().any(|w| w.bg);
+            Voice { far, until }
+        })
+        .collect();
+    any.then_some(out)
+}
+
+/// The singer's name over the first line of each turn, or none for a lyric that names nobody. A
+/// turn is the lines one singer sings in a row; an instrumental break doesn't end it.
+pub fn turns(
+    lines: &[LyricLine],
+    singers: &BTreeMap<String, String>,
+) -> Option<Vec<Option<String>>> {
+    if singers.is_empty() {
+        return None;
+    }
+    let mut prev: Option<&str> = None;
+    let mut any = false;
+    let out = lines
+        .iter()
+        .map(|l| {
+            if l.text.trim().is_empty() && l.words.as_ref().is_none_or(|w| w.is_empty()) {
+                return None;
+            }
+            let agent = l.agent.as_deref();
+            let name = match agent {
+                Some(a) if agent != prev => {
+                    singers.get(a).map(|n| n.trim()).filter(|n| !n.is_empty()).map(str::to_owned)
+                }
+                _ => None,
+            };
+            prev = agent;
+            any |= name.is_some();
+            name
+        })
+        .collect();
+    any.then_some(out)
+}
+
+/// A script written without spaces (`UNSPACED` in lyricsedit.ts): kana, CJK, Thai, Lao, Myanmar,
+/// Khmer. A run of those stays split at its pieces, or one box would overflow instead of wrapping.
+fn unspaced(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c,
+            '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}' | '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}'
+            | '\u{1780}'..='\u{17FF}')
+    })
+}
+
+/// Words that may only break between groups: a run with no space between any two is one group,
+/// which is a word the editor split on `|` into syllables. "Psilo|cybin" moves down whole.
+pub fn groups<'a>(words: &[&'a LyricWord]) -> Vec<Vec<&'a LyricWord>> {
+    let mut out: Vec<Vec<&LyricWord>> = Vec::new();
+    for &w in words {
+        let glued = out.last().and_then(|g| g.last()).is_some_and(|p| {
+            !p.text.ends_with(char::is_whitespace)
+                && !w.text.starts_with(char::is_whitespace)
+                && !unspaced(&p.text)
+                && !unspaced(&w.text)
+        });
+        match out.last_mut() {
+            Some(g) if glued => g.push(w),
+            _ => out.push(vec![w]),
+        }
+    }
+    out
+}
+
+/// A held note: long enough that its letters can light and lift one by one.
+const HELD_MS: u64 = 1000;
+const MAX_LETTERS: usize = 12;
+
+/// A letter that stands alone: Latin, Greek, Cyrillic, digits, punctuation. A joined script
+/// (Arabic, Devanagari, Thai...) split into boxes would lose its shaping, so it lights whole.
+fn separable(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || c.is_ascii_punctuation()
+        || matches!(c,
+            '\u{00C0}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}' | '\u{0370}'..='\u{03FF}'
+            | '\u{1F00}'..='\u{1FFF}' | '\u{0400}'..='\u{052F}' | '\u{2010}'..='\u{205E}')
+        || mark(c)
+}
+
+/// A combining mark: it belongs to the letter before it.
+fn mark(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}'
+        | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// A held word's letters, each with its share of the word's time, or none for a word that lights
+/// whole.
+pub fn letters(w: &LyricWord) -> Option<Vec<LyricWord>> {
+    let text = w.text.trim_end();
+    let span = w.end_ms.saturating_sub(w.start_ms);
+    if span < HELD_MS || text.is_empty() || !text.chars().all(separable) {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for c in text.chars() {
+        match parts.last_mut() {
+            Some(p) if mark(c) => p.push(c),
+            _ => parts.push(c.to_string()),
+        }
+    }
+    if parts.len() < 2 || parts.len() > MAX_LETTERS {
+        return None;
+    }
+    let n = parts.len() as u64;
+    Some(
+        parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| LyricWord {
+                text,
+                start_ms: w.start_ms + span * i as u64 / n,
+                end_ms: w.start_ms + span * (i as u64 + 1) / n,
+                bg: w.bg,
+            })
+            .collect(),
+    )
+}
+
+/// How long a line `rel` lines from the one scrolled to takes to get there (`scrollMs`): the lines
+/// ahead of the motion arrive first, the ones trailing it later the further back they are, so the
+/// column moves with some give instead of as one block.
+pub fn scroll_ms(rel: isize, ahead: bool) -> f32 {
+    let n = rel.unsigned_abs() as f32;
+    if ahead && n > 0. {
+        return 750. + n.min(6.) * 20.;
+    }
+    750. + (n + 2.).ln() * 80. + (n + 1.) * 20.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(agent: Option<&str>, words: &[(&str, bool, u64)]) -> LyricLine {
+        LyricLine {
+            text: "x".into(),
+            agent: agent.map(Into::into),
+            words: (!words.is_empty()).then(|| {
+                words
+                    .iter()
+                    .map(|&(t, bg, end)| LyricWord { text: t.into(), start_ms: 0, end_ms: end, bg })
+                    .collect()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn duets_turns_and_background() {
+        let plain = [line(Some("v1"), &[]), line(Some("v1"), &[])];
+        assert_eq!(voices(&plain), None, "one singer moves nothing");
+        let duet = [line(Some("v2"), &[]), line(Some("v5"), &[]), line(Some("v1000"), &[])];
+        let v = voices(&duet).unwrap();
+        assert!(!v[0].far && v[1].far && !v[2].far);
+        let bg = [line(None, &[("a ", false, 10), ("(yeah)", true, 900)])];
+        assert_eq!(voices(&bg).unwrap()[0], Voice { far: false, until: 900 });
+
+        let names =
+            BTreeMap::from([("v1".to_owned(), "Ana".to_owned()), ("v2".into(), " ".into())]);
+        let t =
+            turns(&[line(Some("v1"), &[]), line(Some("v1"), &[]), line(Some("v2"), &[])], &names);
+        assert_eq!(t, Some(vec![Some("Ana".into()), None, None]));
+        assert_eq!(turns(&plain, &BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn groups_and_letters() {
+        let w = |t: &str| LyricWord { text: t.into(), start_ms: 0, end_ms: 1200, bg: false };
+        let (a, b, c) = (w("Psilo"), w("cybin "), w("now"));
+        let g = groups(&[&a, &b, &c]);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].len(), 2);
+        let (k1, k2) = (w("夜"), w("空"));
+        assert_eq!(groups(&[&k1, &k2]).len(), 2, "an unspaced script stays split");
+
+        let held = letters(&w("Love ")).unwrap();
+        assert_eq!(held.iter().map(|l| l.text.as_str()).collect::<String>(), "Love");
+        assert_eq!((held[0].start_ms, held[3].end_ms), (0, 1200));
+        assert!(letters(&LyricWord { end_ms: 400, ..w("Love") }).is_none(), "short");
+        assert!(letters(&w("حب")).is_none(), "joined script");
+        assert_eq!(letters(&w("cafe\u{301}")).unwrap().len(), 4, "a mark stays on its letter");
+
+        assert!(scroll_ms(-2, true) < scroll_ms(2, false));
+        assert_eq!(scroll_ms(9, true), 870.);
+    }
+}
