@@ -209,6 +209,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A kit `Popover` trigger must be `Selectable`, so it is a `Button`; its content closure builds
   the view's elements through a `WeakEntity::update`** (Settings selects and the colour picker,
   2026-12-04).
+- **A `Popover` whose content must follow a value that changes while it is open builds its rows in
+  the closure itself, reading the entity through an `Entity` clone it captured** (`WeakEntity::update`
+  renders from a snapshot of the view, fine for a static menu). Clicking a row closes it by clearing
+  the view's own `open` field and notifying; nothing in the kit does that for you (2026-12-05, the
+  player bar's speed menu).
 - **A gradient slider (hue, tint) is gpui-base `BaseSlider`/`SliderTrack`/`SliderThumb` over a strip
   baked once with `room::render` into a thread_local `Arc`.** GPUI gradients take two stops;
   `SliderState::set_value` emits no event, so code moving it never loops (`appearance::strip_slider`).

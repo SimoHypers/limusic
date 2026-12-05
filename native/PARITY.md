@@ -170,7 +170,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
 - [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
 - [ ] Dislike
-- [ ] Speed, tempo, pitch, reverb
+- [x] Speed: the rate in the bar and its presets (c8a1d3b0)
+- [ ] Tempo, pitch and reverb: the effects dialog
 - [ ] Comments and karaoke buttons
 - [ ] Device picker
 - [ ] Skip N seconds

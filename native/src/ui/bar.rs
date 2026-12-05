@@ -5,12 +5,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight, Pixels,
-    ScrollEvent, Transformation, Window,
+    div, prelude::*, px, relative, size, Anchor, AnyElement, App, ClickEvent, Context, Entity,
+    FontWeight, MouseButton, Pixels, ScrollEvent, Transformation, WeakEntity, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use gpui_component::popover::Popover;
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::SongItem;
@@ -41,11 +42,16 @@ pub struct PlayerBar {
     /// The title and artist lines' scrolls, each keeping its own box width and place in a pass.
     title: Scroll,
     artist: Scroll,
+    /// The speed menu open (`SpeedPicker.svelte`'s popover), kept the way the lyrics stepper keeps
+    /// its own.
+    speed_open: bool,
 }
 
 /// Below the web's `lg`, the heart and save to playlist leave the bar for its ⋮ menu, so the
 /// title keeps some room.
 const WIDE: f32 = 1024.;
+/// The speed menu's steps, the ones a podcast app offers (`SpeedPicker.svelte`'s `SPEEDS`).
+const SPEEDS: [f64; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
 /// Volume moved by one notch of the wheel over it (`wheelVolume`).
 const WHEEL_STEP: i64 = 5;
 /// GPUI's Linux clients report a wheel notch as three lines.
@@ -82,6 +88,87 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
             }
         })
     });
+}
+
+/// A rate as the bar and its menu write it: "0.75x", "1x", "1.25x" (`SpeedPicker.svelte`'s
+/// `label`, which drops a trailing zero).
+fn rate(speed: f64) -> String {
+    format!("{}x", (speed * 100.).round() / 100.)
+}
+
+/// Play at `speed` in the steps the menu offers, keeping the pitch and reverb the engine holds
+/// (`setTempoPitch`). The engine refuses a tempo in a listening room; the app has none, so the
+/// order only ever comes back with that one error and the rate stays as it was.
+fn set_speed(st: &Arc<AppState>, speed: f64) {
+    let st = st.clone();
+    engine(&st, move |st| {
+        Box::pin(async move {
+            let (_, semitones, reverb) = st.player.playback_params();
+            if let Err(e) = st.set_playback_params(speed, semitones, reverb).await {
+                tracing::warn!(%e, "speed: kept as it was");
+            }
+        })
+    });
+}
+
+/// The presets behind the bar's rate (`SpeedPicker.svelte`'s `Popover.Content`): its heading, then
+/// every step, "Normal" for 1x as the web names it, the one playing ticked. A step sets the rate
+/// and closes the menu.
+fn speed_menu(speed: f64, st: &Arc<AppState>, bar: WeakEntity<PlayerBar>, cx: &App) -> AnyElement {
+    let th = cx.theme();
+    let (fg, muted, primary, accent) = (th.foreground, th.muted_foreground, th.primary, th.accent);
+    let mut steps = Vec::with_capacity(SPEEDS.len());
+    for step in SPEEDS {
+        let now = (step - speed).abs() < 0.005;
+        let text = if step == 1. { t("dialogs.tempo_pitch.normal") } else { rate(step) };
+        let (st, bar) = (st.clone(), bar.clone());
+        steps.push(
+            div()
+                .id(("speed-step", (step * 100.) as u32))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(theme::radius_lg())
+                .text_sm()
+                .text_color(if now { primary } else { fg })
+                .when(now, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .cursor_pointer()
+                .hover(move |d| d.bg(accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    set_speed(&st, step);
+                    bar.update(cx, |this, cx| {
+                        this.speed_open = false;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .child(text)
+                // Whichever step plays is marked, and a tick left of nothing still keeps every row
+                // the same height: the icon is the row's own, its colour following the step.
+                .children(
+                    now.then(|| icon("Tick02Icon").size(px(16.)).ml_auto().text_color(primary)),
+                ),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px(px(10.))
+                .pt(px(4.))
+                .pb(px(6.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(t("player.speed")),
+        )
+        .children(steps)
+        .into_any_element()
 }
 
 /// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
@@ -190,6 +277,7 @@ impl PlayerBar {
             wheel: px(0.),
             title: Scroll::default(),
             artist: Scroll::default(),
+            speed_open: false,
         }
     }
 
@@ -465,10 +553,45 @@ impl Render for PlayerBar {
             _ => t("player.repeat_off"),
         };
         let st = self.state.clone();
+        // The rate and the menu of presets behind it (`SpeedPicker.svelte`). The web trades shuffle
+        // for it while an episode plays; the bar has no episode transport yet, so it stands at the
+        // head of the transport for every track and the shuffle stays beside it.
+        let (chip, chip_bar, chip_rate) =
+            (self.state.clone(), cx.entity().downgrade(), self.playback.clone());
+        let off = (pb.speed - 1.).abs() > 0.005;
+        let speed_chip = Popover::new("speed-menu")
+            .anchor(Anchor::BottomLeft)
+            .offset(px(8.))
+            .open(self.speed_open)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                this.speed_open = *open;
+                cx.notify();
+            }))
+            .trigger(
+                button("speed")
+                    .custom(ghost(if off { primary } else { muted }, cx))
+                    .label(rate(pb.speed))
+                    .h(px(32.))
+                    .min_w(px(32.))
+                    .px(px(2.))
+                    .rounded_full()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none()
+                    .tooltip(t("player.speed")),
+            )
+            .w(px(144.))
+            .p(px(6.))
+            .rounded(theme::radius_lg())
+            .content(move |_, _, cx| {
+                let speed = chip_rate.read(cx).speed;
+                speed_menu(speed, &chip, chip_bar.clone(), cx)
+            });
         let transport = div()
             .flex()
             .items_center()
             .gap_1()
+            .child(speed_chip)
             .child(icon_button(
                 "shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
@@ -671,6 +794,28 @@ impl Render for PlayerBar {
 #[cfg(test)]
 mod tests {
     use gpui::px;
+
+    #[test]
+    fn a_rate_reads_as_the_menu_writes_it() {
+        // `SpeedPicker.svelte`'s `label`: two decimals at most, no trailing zero.
+        for (speed, text) in [
+            (0.5, "0.5x"),
+            (0.75, "0.75x"),
+            (1., "1x"),
+            (1.25, "1.25x"),
+            (1.5, "1.5x"),
+            (1.75, "1.75x"),
+            (2., "2x"),
+            (1.15, "1.15x"),
+        ] {
+            assert_eq!(super::rate(speed), text);
+        }
+        // Every step says itself, and 1x is the one the menu names "Normal".
+        assert_eq!(
+            super::SPEEDS.map(super::rate),
+            ["0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"]
+        );
+    }
 
     #[test]
     fn every_notch_counts_both_ways() {
