@@ -44,6 +44,7 @@
 	let path = $state('');
 	let picked = $state<Kind[]>([]);
 	let busy = $state(false);
+	let openings = 0;
 
 	const mode = $derived(ui.backupMode);
 	const open = $derived(ui.backupMode !== null);
@@ -70,6 +71,7 @@
 		t(`backup.unit_${kind}${n === 1 ? '_one' : ''}` as TranslationKey);
 
 	function reset() {
+		openings++;
 		manifest = null;
 		path = '';
 		picked = [];
@@ -87,16 +89,18 @@
 			return;
 		}
 		if (mode !== 'export' || manifest) return;
+		// Closed (or closed and opened again) while the counts were on their way: only the latest
+		// opening may use them, or a late answer would reset the ticks someone has already changed.
+		const opening = ++openings;
 		api
 			.backupLive(JSON.stringify(readWebPrefs()))
 			.then((m) => {
-				// Closed while the counts were on their way: drop them rather than leave them for the
-				// next open, which would then show yesterday's numbers.
-				if (ui.backupMode !== 'export') return;
+				if (opening !== openings || ui.backupMode !== 'export') return;
 				manifest = m;
 				picked = defaults(m);
 			})
 			.catch((e) => {
+				if (opening !== openings) return;
 				toast.error(String(e));
 				ui.backupMode = null;
 			});

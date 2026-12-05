@@ -50,9 +50,8 @@ const PREFERENCE_KEYS: [&str; 10] = [
 /// playlist index rows say when the mirror of the user's YouTube playlists last synced. Named here
 /// so a test holds `is_preference` to it: the allow list keeps them out on its own.
 #[cfg(test)]
-const INTERNAL_KEYS: [&str; 12] = [
+const INTERNAL_KEYS: [&str; 11] = [
     "potoken_session",
-    "account_selection_pending",
     "lyrics_boidu",
     "local_scan_version",
     "import_cooldown_until",
@@ -79,7 +78,10 @@ const CONNECTION_KEYS: [&str; 7] = [
 
 /// Settings rows that are a way back into an account. `device_link` holds a pairing secret, and
 /// `active_account` is the pointer into the `accounts` rows, which are cookies themselves.
-const CREDENTIAL_KEYS: [&str; 10] = [
+/// `account_selection_pending` goes with them because it belongs to the identity: the app clears
+/// it together with the others (`Db::clear_auth_identity`), and a stale one would hold back the
+/// restored account's channel.
+const CREDENTIAL_KEYS: [&str; 11] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -90,12 +92,14 @@ const CREDENTIAL_KEYS: [&str; 10] = [
     "listenbrainz_token",
     "limusic_token",
     "device_link",
+    "account_selection_pending",
 ];
 
 /// A preference that stays on this machine: `proxy` is the address this install reaches the network
 /// through, free text that can hold `user:pass@` (see where `lib.rs` reads it), so the section the
-/// dialog presents as the safe one never has a password in it.
-const LOCAL_ONLY_KEYS: [&str; 1] = ["proxy"];
+/// dialog presents as the safe one never has a password in it. `autostart` mirrors the OS login
+/// entry, which only `set_setting` writes: restoring the row alone would leave the two disagreeing.
+const LOCAL_ONLY_KEYS: [&str; 2] = ["proxy", "autostart"];
 
 /// Whether a settings row is a preference, and so belongs to the Settings section: an allow list,
 /// not a deny list, so a row a later release adds is neither carried by a copy nor deleted by a
@@ -371,25 +375,19 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             for key in preference_keys() {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            let values: BTreeMap<String, String> = s
-                .values
-                .iter()
-                .filter(|(k, _)| is_preference(k))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            write_settings(conn, &values)?;
+            write_settings(conn, &only(&s.values, is_preference))?;
         }
         if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
             for key in CONNECTION_KEYS {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            write_settings(conn, c)?;
+            write_settings(conn, &only(c, |k| CONNECTION_KEYS.contains(&k)))?;
         }
         if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
             for key in CREDENTIAL_KEYS {
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            write_settings(conn, &cr.values)?;
+            write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
             conn.execute("DELETE FROM accounts", [])?;
             for a in &cr.accounts {
                 conn.execute(
@@ -452,6 +450,16 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
 
 fn settings_of(all: &[(String, String)], keep: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
     all.iter().filter(|(k, _)| keep(k)).cloned().collect()
+}
+
+/// The rows of `values` that belong to the section being restored. A valid file can still carry a
+/// key under the wrong section, and Connections must never land a cookie past the Credentials
+/// warning.
+fn only(
+    values: &BTreeMap<String, String>,
+    keep: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    values.iter().filter(|(k, _)| keep(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
 fn write_settings(conn: &Connection, values: &BTreeMap<String, String>) -> rusqlite::Result<()> {
@@ -685,14 +693,17 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_edited_settings_section_cannot_write_a_credential() {
+    fn a_hand_edited_section_cannot_write_another_sections_rows() {
         let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
         let s = b.settings.as_mut().unwrap();
         s.values.insert("session_cookie".into(), "SID=smuggled".into());
         s.values.insert("queue_json".into(), "[1]".into());
+        b.connections.as_mut().unwrap().insert("session_cookie".into(), "SID=smuggled".into());
+        b.credentials.as_mut().unwrap().values.insert("queue_json".into(), "[1]".into());
         let target = db();
-        restore(&target, &b, &["settings".to_owned()]).unwrap();
-        assert_eq!(target.get_setting("session_cookie"), None);
+        restore(&target, &b, &["settings".to_owned(), "connections".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("session_cookie"), None, "no cookie past the warning");
+        restore(&target, &b, &["credentials".to_owned()]).unwrap();
         assert_eq!(target.get_setting("queue_json"), None);
     }
 

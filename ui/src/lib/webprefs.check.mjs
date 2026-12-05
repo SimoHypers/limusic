@@ -13,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const list = readFileSync(join(here, 'webprefs.ts'), 'utf8');
 const array = list.slice(list.indexOf('WEB_PREF_KEYS = ['));
-const keys = [...array.slice(0, array.indexOf(']')).matchAll(/'([^']+)'/g)].map((m) => m[1]);
-if (keys.length < 10) throw new Error(`FAIL: read ${keys.length} keys out of the list`);
+// Up to `] as const`: a comment in the list names `routes/playlist/[id]`, whose `]` ends it early.
+const keys = [...array.slice(0, array.indexOf('] as const')).matchAll(/^\s*'([^']+)'/gm)].map((m) => m[1]);
+if (keys.length < 16) throw new Error(`FAIL: read ${keys.length} keys out of the list`);
 if (new Set(keys).size !== keys.length) throw new Error('FAIL: a preference is listed twice');
 
 const own = new Set(['webprefs.ts', 'webprefs.check.mjs']);
