@@ -169,7 +169,7 @@ help right now: see "What to test" in [README.md](README.md).
       eaea889f)
 - [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
 - [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
-- [ ] Dislike
+- [x] Dislike: the bar's thumbs-down and the menu's entry (70145ed9)
 - [x] Speed: the rate in the bar and its presets (a9a13e22)
 - [ ] Tempo, pitch and reverb: the effects dialog
 - [ ] Comments and karaoke buttons
@@ -249,7 +249,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Track menu (right-click and ⋯): play next, add to queue, save to playlist, like, go to artist
       or album, radio
 - [x] Card menus
-- [ ] Dislike
+- [x] Dislike in the track menu, at every width (70145ed9)
 - [ ] Block artist
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
