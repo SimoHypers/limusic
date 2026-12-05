@@ -951,35 +951,42 @@ impl Render for LyricsView {
                         // `none_found` block): the way to the source picker when the song has
                         // nothing to show.
                         .child({
-                            let open = view_handle.clone();
-                            div()
-                                .id("lyrics-find")
-                                .mt_2()
-                                .flex()
-                                .items_center()
+                            // The pill is its own trigger: with no lyrics the footer's source
+                            // button is not drawn, so this popover is the only way in.
+                            let handle = view_handle.clone();
+                            let body = view_handle.clone();
+                            let trigger = widgets::button("lyrics-find")
+                                .custom(widgets::ghost(fg, cx))
+                                .icon(Icon::new(Hi("Search01Icon")))
+                                .child(div().text_xs().child(t("lyrics.find")))
+                                .with_size(px(14. / 0.75))
+                                .h_7()
+                                .px_3()
                                 .gap_1p5()
                                 .rounded_full()
                                 .border_1()
                                 .border_color(border)
-                                .px_3()
-                                .py_1p5()
-                                .cursor_pointer()
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(fg)
-                                .hover(|d| d.bg(skeleton.opacity(0.4)))
-                                .child(
-                                    widgets::icon("Search01Icon")
-                                        .size(px(14.))
-                                        .flex_none()
-                                        .text_color(fg),
-                                )
-                                .child(t("lyrics.find"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = open.update(cx, |this, cx| {
-                                        this.source_open = true;
+                                .mt_2();
+                            Popover::new("lyrics-find-menu")
+                                .anchor(Anchor::BottomLeft)
+                                .open(self.source_open)
+                                .on_open_change(move |open, _, cx| {
+                                    let is_open = *open;
+                                    let _ = handle.update(cx, |this, cx| {
+                                        this.source_open = is_open;
                                         cx.notify();
                                     });
+                                })
+                                .trigger(trigger)
+                                .w(px(300.))
+                                .p_0()
+                                .rounded(theme::radius_xl())
+                                .content(move |_, _, cx| {
+                                    body.update(cx, |this, cx| this.source_panel(cx))
+                                        .unwrap_or_else(|_| Empty.into_any_element())
                                 })
                         }),
                 )
