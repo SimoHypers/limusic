@@ -2055,6 +2055,11 @@
 		"time_hours": "Isso é {hours} de música.",
 		"active_days": "Dias com música",
 		"active_days_of": "de {count}",
-		"every_day": "Todos os dias."
+		"every_day": "Todos os dias.",
+		"weekday_line": "Seu dia mais movimentado da semana: {day}.",
+		"peak_hour": "Sua hora de pico",
+		"part_songs": {
+			"morning": "Sua trilha sonora da manhã"
+		}
 	}
 }
