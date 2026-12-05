@@ -116,6 +116,9 @@
 	 *  nobody, which is every lyric but some of Limusic's. */
 	const turn = $derived(lyrics?.synced ? turns(lyrics.lines, lyrics.singers) : null);
 	const enhanced = $derived(appearance.enhancedLyrics);
+	/** The whole line lights up as it is sung, so none of the word-by-word markup is drawn: the
+	 *  line falls back to its plain text, which is already full colour while it is the active one. */
+	const wholeLine = $derived(appearance.lyricsWholeLine);
 	const animateSynced = $derived(enhanced && appearance.enhancedLyricsLineSync);
 	const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce');
 	// Nothing to resize on an instrumental or a song with no lyrics at all.
@@ -588,7 +591,7 @@
 							{turn[i]}
 						</span>
 					{/if}
-					{#if v?.runs && words === line.words}
+					{#if !wholeLine && v?.runs && words === line.words}
 						<!-- Background vocals are a quieter line of their own, under the lead they
 						     answer: smaller, and dimmed as a group (see the note on `opacity` above).
 						     They sweep on their own timings, which overlap the lead's. -->
@@ -601,7 +604,7 @@
 								{@render sweep(run.words, isActive, halo, v.far)}
 							{/if}
 						{/each}
-					{:else if words.length > 0}
+					{:else if words.length > 0 && !wholeLine}
 						{@render sweep(words, isActive, halo, v?.far)}
 					{:else if line.text}
 						<span>{line.text}</span>
@@ -622,7 +625,7 @@
 						<!-- Relative size, so it follows the line from the mini player to theater mode.
 						     A timed reading (Apple's, or ours on a word-synced line) sweeps with the line. -->
 						<span class="mt-0.5 block text-[length:max(0.62em,11px)] font-semibold">
-							{#if romWords.length > 0}
+							{#if romWords.length > 0 && !wholeLine}
 								{@render sweep(romWords, isActive, halo, v?.far)}
 							{:else}
 								{line.romanized}
