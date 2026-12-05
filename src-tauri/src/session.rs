@@ -132,7 +132,12 @@ pub fn open_login(app: AppHandle, state: Arc<AppState>, add_account: bool) {
             None => builder,
         };
         match crate::http::proxied(builder).build() {
-            Ok(win) => no_webgl(&win),
+            Ok(win) => {
+                no_webgl(&win);
+                // The sign-in page is one of the things the webview fetches itself, and behind an
+                // authenticated proxy it needs the password (#901).
+                crate::http::answer_proxy_auth(&win);
+            }
             Err(e) => {
                 let _ = app2.emit("login-error", format!("Couldn't open the sign-in window: {e}"));
             }
@@ -212,7 +217,10 @@ pub async fn refresh_session(app: AppHandle, state: Arc<AppState>) {
             }
         });
         match crate::http::proxied(builder).build() {
-            Ok(win) => no_webgl(&win),
+            Ok(win) => {
+                no_webgl(&win);
+                crate::http::answer_proxy_auth(&win);
+            }
             Err(e) => tracing::warn!(error = %e, "could not open the session-refresh webview"),
         }
     });

@@ -115,6 +115,9 @@ impl Bridge {
                     }
                 })
                 .build();
+            if let Ok(w) = &res {
+                crate::http::answer_proxy_auth(w);
+            }
             let _ = built_tx.send(res.map(|_| ()).map_err(|e| e.to_string()));
         })
         .map_err(|e| Error::Build(e.to_string()))?;

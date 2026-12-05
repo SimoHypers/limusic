@@ -1111,6 +1111,7 @@ pub fn run() {
                             }
                         })
                         .build()?;
+                http::answer_proxy_auth(&w);
                 keep_on_screen(&w);
             }
             let cookie = db.get_setting("session_cookie").filter(|s| !s.is_empty());
