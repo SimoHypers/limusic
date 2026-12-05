@@ -317,7 +317,10 @@ export const prefs = $state({
 	autoplay: true,
 	/** The Scrobbling tab's on switch (`lastfm_config.enabled`). The track menu offers "Edit
 	 *  scrobble" only while it is on, so a user who paused scrobbling isn't shown it. */
-	scrobbling: true
+	scrobbling: true,
+	/** `titlebar_hidden`: the titlebar buttons switched off in Settings, as the raw setting
+	 *  (`titlebar.ts` reads it). The bar is the only reader. */
+	titlebarHidden: ''
 });
 
 /** Rust drops the upcoming autoplay tracks when this goes off, and tops a short queue up when it
@@ -2274,6 +2277,7 @@ export function initApp(mini = false): () => void {
 			prefs.discordRpc = s.discord_rpc === 'true';
 			prefs.autoplay = s.autoplay !== 'false';
 			prefs.scrobbling = parseScrobbleConfig(s.lastfm_config).enabled;
+			prefs.titlebarHidden = s.titlebar_hidden ?? '';
 			// Half of what the app shows is YouTube's own text, and Rust asks for it in the language
 			// this setting holds (#274). It reads the setting at startup, before the SPA exists to
 			// tell it anything, so the two disagree on a fresh install, on a language taken from the

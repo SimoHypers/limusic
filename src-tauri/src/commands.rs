@@ -296,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
 /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
 /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
 /// the webview can't overwrite them either.
-const UI_SETTINGS: [&str; 34] = [
+const UI_SETTINGS: [&str; 35] = [
     "volume",
     "proxy",
     "quality",
@@ -325,6 +325,7 @@ const UI_SETTINGS: [&str; 34] = [
     "sticky_shuffle",
     "shuffle_whole_queue",
     "system_titlebar",
+    "titlebar_hidden",
     "lastfm_primary_artist",
     "lastfm_primary_strict",
     "lastfm_config",

@@ -36,6 +36,7 @@
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Select from '$lib/components/ui/select';
 	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
+	import { titlebarHidden, titlebarSetting, type TitlebarButton } from '$lib/titlebar';
 	import { copyText } from '$lib/clipboard';
 	import * as api from '$lib/api';
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
@@ -487,6 +488,10 @@
 	// `native_chrome` is read-only and platform-derived (commands.rs). `overlay` is macOS, where the
 	// traffic lights are fixed at window creation and there is nothing to offer the user (#65).
 	const systemTitlebarOn = $derived(settings.native_chrome !== 'off');
+	// `titlebar_hidden`: the titlebar buttons switched off. The bar reads the same value through
+	// `prefs`, so a switch here moves it without a reload.
+	const hiddenButtons = $derived(titlebarHidden(settings.titlebar_hidden));
+	const titlebarShown = (id: TitlebarButton) => !hiddenButtons.has(id);
 	const systemTitlebarFixed = $derived(settings.native_chrome === 'overlay');
 	const disabled = $derived(
 		new Set(
@@ -720,6 +725,20 @@
 		} catch (e) {
 			settings.native_chrome = prev;
 			win.chrome = prev;
+			toast.error(String(e));
+		}
+	}
+
+	async function setTitlebar(id: TitlebarButton, on: boolean) {
+		const hidden = new Set(hiddenButtons);
+		if (on) hidden.delete(id);
+		else hidden.add(id);
+		const value = titlebarSetting(hidden);
+		settings.titlebar_hidden = value;
+		prefs.titlebarHidden = value;
+		try {
+			await api.setSetting('titlebar_hidden', value);
+		} catch (e) {
 			toast.error(String(e));
 		}
 	}
@@ -1063,6 +1082,61 @@
 										control: systemTitlebarSwitch
 									})}
 								{/if}
+							</div>
+						</section>
+						<section class={GROUP}>
+							<h3 class={LABEL}>{t('settings.sections.titlebar')}</h3>
+							<div data-settings-card class={CARD}>
+								{@render row({
+									title: t('settings.general.titlebar_logo'),
+									desc: t('settings.general.titlebar_logo_hint'),
+									control: titlebarLogoSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_nav'),
+									desc: t('settings.general.titlebar_nav_hint'),
+									control: titlebarNavSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_title'),
+									desc: t('settings.general.titlebar_title_hint'),
+									control: titlebarTitleSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_account'),
+									desc: t('settings.general.titlebar_account_hint'),
+									control: titlebarAccountSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_link'),
+									desc: t('settings.general.titlebar_link_hint'),
+									control: titlebarLinkSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_listen_together'),
+									desc: t('settings.general.titlebar_listen_together_hint'),
+									control: titlebarListenTogetherSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_discord'),
+									desc: t('settings.general.titlebar_discord_hint'),
+									control: titlebarDiscordSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_lastfm'),
+									desc: t('settings.general.titlebar_lastfm_hint'),
+									control: titlebarLastfmSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_theater'),
+									desc: t('settings.general.titlebar_theater_hint'),
+									control: titlebarTheaterSwitch
+								})}
+								{@render row({
+									title: t('settings.general.titlebar_mini'),
+									desc: t('settings.general.titlebar_mini_hint'),
+									control: titlebarMiniSwitch
+								})}
 							</div>
 						</section>
 					{:else if tab === 'playback'}
@@ -1499,6 +1573,46 @@
 {#snippet playOnStartSwitch()}<Switch checked={playOnStartOn} onCheckedChange={setPlayOnStart} />{/snippet}
 {#snippet autostartSwitch()}<Switch checked={autostartOn} onCheckedChange={setAutostart} />{/snippet}
 {#snippet startMinimizedSwitch()}<Switch checked={startMinimizedOn} onCheckedChange={setStartMinimized} />{/snippet}
+{#snippet titlebarLogoSwitch()}<Switch
+		checked={titlebarShown('logo')}
+		onCheckedChange={(on) => setTitlebar('logo', on)}
+	/>{/snippet}
+{#snippet titlebarNavSwitch()}<Switch
+		checked={titlebarShown('nav')}
+		onCheckedChange={(on) => setTitlebar('nav', on)}
+	/>{/snippet}
+{#snippet titlebarTitleSwitch()}<Switch
+		checked={titlebarShown('title')}
+		onCheckedChange={(on) => setTitlebar('title', on)}
+	/>{/snippet}
+{#snippet titlebarAccountSwitch()}<Switch
+		checked={titlebarShown('account')}
+		onCheckedChange={(on) => setTitlebar('account', on)}
+	/>{/snippet}
+{#snippet titlebarLinkSwitch()}<Switch
+		checked={titlebarShown('link')}
+		onCheckedChange={(on) => setTitlebar('link', on)}
+	/>{/snippet}
+{#snippet titlebarListenTogetherSwitch()}<Switch
+		checked={titlebarShown('listen_together')}
+		onCheckedChange={(on) => setTitlebar('listen_together', on)}
+	/>{/snippet}
+{#snippet titlebarDiscordSwitch()}<Switch
+		checked={titlebarShown('discord')}
+		onCheckedChange={(on) => setTitlebar('discord', on)}
+	/>{/snippet}
+{#snippet titlebarLastfmSwitch()}<Switch
+		checked={titlebarShown('lastfm')}
+		onCheckedChange={(on) => setTitlebar('lastfm', on)}
+	/>{/snippet}
+{#snippet titlebarTheaterSwitch()}<Switch
+		checked={titlebarShown('theater')}
+		onCheckedChange={(on) => setTitlebar('theater', on)}
+	/>{/snippet}
+{#snippet titlebarMiniSwitch()}<Switch
+		checked={titlebarShown('mini')}
+		onCheckedChange={(on) => setTitlebar('mini', on)}
+	/>{/snippet}
 {#snippet systemTitlebarSwitch()}<Switch
 		checked={systemTitlebarOn}
 		onCheckedChange={setSystemTitlebar}
