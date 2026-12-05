@@ -604,19 +604,32 @@ impl Render for PlayerBar {
                 let speed = chip_rate.read(cx).speed;
                 speed_menu(speed, &chip, chip_bar.clone(), cx)
             });
+        // A switch that is on gets the accent behind it as well as in its ink: at 16 px the tint
+        // alone reads as the same grey next to the white transport (owner, 2026-12-05).
+        let lit = |on: bool, accent: gpui::Hsla, b: gpui_component::button::Button| {
+            let b = b.into_any_element();
+            match on {
+                true => div().rounded_full().bg(accent.opacity(0.16)).child(b).into_any_element(),
+                false => b,
+            }
+        };
         let transport = div()
             .flex()
             .items_center()
             .gap_1()
             .child(speed_chip)
-            .child(icon_button(
-                "shuffle",
-                if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
-                16.,
-                t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
-                if shuffle { primary } else { muted },
-                cx,
-                call(|st| Box::pin(async move { st.toggle_shuffle().await })),
+            .child(lit(
+                shuffle,
+                primary,
+                icon_button(
+                    "shuffle",
+                    if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
+                    16.,
+                    t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
+                    if shuffle { primary } else { muted },
+                    cx,
+                    call(|st| Box::pin(async move { st.toggle_shuffle().await })),
+                ),
             ))
             .child(icon_button(
                 "prev",
@@ -649,16 +662,22 @@ impl Render for PlayerBar {
                 cx,
                 call(|st| Box::pin(async move { st.next_in_queue().await })),
             ))
-            .child(icon_button(
-                "repeat",
-                repeat_icon,
-                16.,
-                repeat_label,
-                if repeat == "off" || repeat.is_empty() { muted } else { primary },
-                cx,
-                move |_, _, _| {
-                    engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-                },
+            .child(lit(
+                !(repeat == "off" || repeat.is_empty()),
+                primary,
+                icon_button(
+                    "repeat",
+                    repeat_icon,
+                    16.,
+                    repeat_label,
+                    if repeat == "off" || repeat.is_empty() { muted } else { primary },
+                    cx,
+                    move |_, _, _| {
+                        engine(&st, move |st| {
+                            Box::pin(async move { st.set_repeat(next_mode).await })
+                        })
+                    },
+                ),
             ));
 
         // Fixed slots for the times, or the bar twitches as the position ticks. A broadcast has no
