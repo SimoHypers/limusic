@@ -1624,6 +1624,7 @@ export const ui = $state({
 	ltOpen: false, // the Listen Together modal
 	ltPendingInvite: null as string | null, // pre-filled invite from a `limusic://listen/...` deep link
 	linkOpen: false, // the "open a pasted link" modal
+	backupMode: null as 'export' | 'restore' | null, // the backup dialog, in the direction it was opened
 	paletteOpen: false, // the Ctrl+K search palette
 	theaterOpen: false, // fullscreen theater view (artwork + lyrics and/or queue)
 	recapOpen: false, // the year's Recap, a full-window story over the app (Recap.svelte)

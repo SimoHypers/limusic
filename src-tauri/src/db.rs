@@ -760,6 +760,29 @@ impl Db {
         tx.commit()
     }
 
+    /// A read-only look at the connection, for `backup`, which queries the tables it knows about
+    /// itself rather than growing a method here for each one.
+    pub fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let conn = self.0.lock().unwrap();
+        f(&conn)
+    }
+
+    /// The same, inside one transaction: every statement lands or none does. `backup`'s restore is
+    /// the only caller, and a half-applied backup is the one outcome worth ruling out.
+    pub fn in_transaction<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
     pub fn all_settings(&self) -> Vec<(String, String)> {
         let conn = self.0.lock().unwrap();
         let mut out = Vec::new();
