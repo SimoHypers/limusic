@@ -818,7 +818,8 @@
 			"lyrics_prefer_words": "Preferir letras palavra a palavra",
 			"lyrics_prefer_words_hint": "As letras palavra a palavra de qualquer fonte prevalecem sobre as letras linha a linha de uma fonte acima. Da primeira vez que uma música é reproduzida, a letra pode demorar mais alguns segundos a aparecer.",
 			"auto_pause_other_audio": "Pausar quando outras aplicações reproduzem multimédia",
-			"auto_pause_other_audio_hint": "Pausa enquanto outra aplicação, como um separador do navegador ou um leitor de vídeo, reproduz multimédia, e retoma quando para. Sons de notificação e jogos não contam."
+			"auto_pause_other_audio_hint": "Pausa enquanto outra aplicação, como um separador do navegador ou um leitor de vídeo, reproduz multimédia, e retoma quando para. Sons de notificação e jogos não contam.",
+			"crossfade_lyrics_paused": "Fica em pausa enquanto editas ou revês letras, para que o fim de uma música não seja cortado."
 		},
 		"hotkeys": {
 			"title": "Atalhos globais",
@@ -1237,7 +1238,8 @@
 			"copy_code": "Copiar código",
 			"copied": "Copiado",
 			"auto_admit": "Deixa entrar quem tiver o código",
-			"user_joined": "{user} entrou"
+			"user_joined": "{user} entrou",
+			"allow_guests": "Permite que todos controlem a reprodução"
 		},
 		"new_playlist": {
 			"where": "Onde guardar",
@@ -1393,7 +1395,6 @@
 		"draft_hint": "{done} de {total} linhas sincronizadas.",
 		"about": {
 			"limusic": "As letras do próprio Limusic, sempre palavra a palavra e sincronizadas com o vídeo exato.",
-			"boidu": "A base de dados do Better Lyrics. Palavra a palavra, para músicas que alguém já procurou antes.",
 			"unison": "As letras da comunidade do Better Lyrics, quase sempre palavra a palavra e sincronizadas com o vídeo exato.",
 			"lyricsplus": "Letras do Apple Music, palavra a palavra, com a romanização do próprio Apple.",
 			"lrclib": "Biblioteca aberta de letras sincronizadas. A maior cobertura.",
@@ -2059,5 +2060,9 @@
 		"stat_overturned_hint": "Aprovações que foram retiradas mais tarde",
 		"stat_last": "Última revisão",
 		"stat_never": "Nunca"
+	},
+	"recovery": {
+		"crashed": "A janela do Limusic deixou de responder e foi recarregada. A tua música continuou a tocar.",
+		"unresponsive": "A janela do Limusic deixou de responder e foi recarregada. A tua música continuou a tocar."
 	}
 }

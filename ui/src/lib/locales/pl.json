@@ -197,7 +197,11 @@
 		"live": "Na żywo",
 		"skip_back": "Cofnij o {seconds} sekund",
 		"skip_forward": "Przewiń o {seconds} sekund",
-		"speed": "Prędkość odtwarzania"
+		"speed": "Prędkość odtwarzania",
+		"shuffle_hint": "Te piosenki w losowej kolejności",
+		"dynamic_shuffle": "Dynamiczne odtwarzanie losowe",
+		"dynamic_shuffle_hint": "Miksowane z piosenkami które mogą ci się podobać",
+		"suggested": "Zasugerowane przez dynamiczne losowe odtwarzanie"
 	},
 	"home": {
 		"good_morning": "Dzień dobry",
@@ -523,7 +527,9 @@
 			"cover_lyric_romanized": "Zromanizowany tekst piosenki pod grafiką",
 			"cover_lyric_romanized_hint": "Linijka tekstu piosenki pod grafiką wyświetla transkrypcję fonetyczną (romanizację) zamiast oryginalnego zapisu, jeśli dany utwór go posiada. Karta tekstu piosenki zachowuje własny przełącznik romanizacji. Dotyczy wyłącznie nowego układu.",
 			"cover_lyric": "Linia tekstu pod okładką",
-			"cover_lyric_hint": "Pokazuje linie która jest śpiewana pomiędzy okładką a tytułem piosenki, dla piosenek z synchronizowanymi słowami. Klikanie na nią otwiera napisy. Jedynie działa na nowym układzie."
+			"cover_lyric_hint": "Pokazuje linie która jest śpiewana pomiędzy okładką a tytułem piosenki, dla piosenek z synchronizowanymi słowami. Klikanie na nią otwiera napisy. Jedynie działa na nowym układzie.",
+			"player_album": "Album oraz rok pod tytułem",
+			"player_album_hint": "Pokazuje album i rok wydania piosenki po nazwie artysty. Klikanie albumu go otwiera. Tylko dla nowego układu."
 		},
 		"playback": {
 			"audio_quality": "Jakość dźwięku",
@@ -580,7 +586,8 @@
 			"lyrics_prefer_words": "Preferuj teksty słowo po słowie",
 			"lyrics_prefer_words_hint": "Teksty słowo po słowie z dowolnego źródła biją teksty linia po linii ze źródła powyżej. Przy pierwszym odtworzeniu utworu jego tekst może pojawić się kilka sekund później.",
 			"auto_pause_other_audio": "Pauzuje, gdy inne aplikacje odtwarzają multimedia",
-			"auto_pause_other_audio_hint": "Pauzuje muzykę gdy inna aplikacja, tak jak karta w przeglądarce lub odtwarzacz wideo zaczyna odtwarzać multimedia, oraz wznawia ją gdy przestaje. Nie liczą się gry oraz dźwięki powiadomień."
+			"auto_pause_other_audio_hint": "Pauzuje muzykę gdy inna aplikacja, tak jak karta w przeglądarce lub odtwarzacz wideo zaczyna odtwarzać multimedia, oraz wznawia ją gdy przestaje. Nie liczą się gry oraz dźwięki powiadomień.",
+			"crossfade_lyrics_paused": "Zpauzowane gdy edytujesz lub recenzujesz napisy, żeby końcówka piosenki nie była odcięta."
 		},
 		"data": {
 			"clear_cache_button": "Wyczyść pamięć podręczną",
@@ -718,7 +725,7 @@
 			"action_seek_backward": "Przewiń do tyłu",
 			"action_seek_backward_hint": "Przeskocz o 10 sekund do tyłu w utworze.",
 			"action_toggle_shuffle": "Przełącz losowo",
-			"action_toggle_shuffle_hint": "Włącz lub wyłącz losowe odtwarzanie dla kolejki.",
+			"action_toggle_shuffle_hint": "Przestaw kolejke z losowego odtwarzania, dynamicznego losowego odtwarzania i normalnego odtwarzania.",
 			"action_toggle_repeat": "Przełącz powtarzanie",
 			"action_toggle_repeat_hint": "Przełączaj tryb powtarzania: wyłączone, wszystko, jeden.",
 			"action_show_app": "Pokaż aplikację",
@@ -865,7 +872,14 @@
 			"artwork_note": "Grafika jest stosowana tutaj od razu i przesyłana do YouTube Music w tle. Najlepiej sprawdza się kwadratowy JPEG lub PNG.",
 			"pick_artwork": "Wybierz grafikę playlisty",
 			"image_filter": "Obrazy",
-			"local_artwork_note": "Grafika pozostaje na tym komputerze. Najlepiej sprawdza się kwadratowy JPEG lub PNG."
+			"local_artwork_note": "Grafika pozostaje na tym komputerze. Najlepiej sprawdza się kwadratowy JPEG lub PNG.",
+			"public_unlisted": "Jedynie osoby z linkiem mogą zobaczyć tą playliste.",
+			"collaborate": "Współpracuj",
+			"collaborate_on": "Osoby z zaproszeniem mogą dodawać piosenki do tej playlisty.",
+			"collaborate_off": "Zezwól innym żeby dodawali piosenki z linkiem zapraszającym.",
+			"collaborate_private_note": "Inni mogą dodawać piosenki z linkiem zapraszającym. Włączanie tego spowoduje, że ta playliste zostanie ukryta.",
+			"get_invite_link": "Zdobądź link zapraszający",
+			"invite_link": "Link zapraszający"
 		},
 		"share": {
 			"title": "Udostępnij",
@@ -1022,7 +1036,10 @@
 			"dismiss": "Odrzuć",
 			"alone_hint": "Na razie nikogo więcej. Udostępnij powyższy kod, aby wypełnić pokój.",
 			"copy_code": "Kopiuj kod",
-			"copied": "Skopiowano"
+			"copied": "Skopiowano",
+			"auto_admit": "Zezwól komu kolwiek z kodem żeby dołączyć",
+			"allow_guests": "Zezwól wszystkim kontrolować odtwarzanie",
+			"user_joined": "{user} dołączył(a)"
 		},
 		"new_playlist": {
 			"where": "Gdzie ją zachować",
@@ -1032,6 +1049,15 @@
 			"device_desc": "Konto nie jest potrzebne — pozostaje na tym komputerze",
 			"device_only": "Pozostanie na tym komputerze, konto nie jest potrzebne. Zaloguj się, aby zamiast tego tworzyć playlisty na YouTube Music.",
 			"local_files": "Utwory z Twojego komputera mogą trafić tylko do playlisty na tym urządzeniu."
+		},
+		"collab_invite": {
+			"desc": "Zostałeś zaproszony do współpracy na tej playliście. Dołączenie pozawal ci dodawać piosenki i zapisuje playliste do twojej biblioteki.",
+			"fallback_title": "Playlista ze współpracą",
+			"loading": "Ładowanie detali playlisty…",
+			"sign_in_required": "Zaloguj sie do konta Youtube Music żeby współpracować na tej playliście.",
+			"view_only": "Zobacz",
+			"join": "Dołącz i współpracuj",
+			"joining": "Dołączanie…"
 		}
 	},
 	"integrations": {
@@ -1093,7 +1119,8 @@
 		"show_artwork": "Pokaż grafikę",
 		"show_video": "Pokaż wideo",
 		"close_comments": "Zamknij komentarze",
-		"share_start_time": "Czas rozpoczęcia"
+		"share_start_time": "Czas rozpoczęcia",
+		"collaborate_playlist": "Współpracuj na playliście"
 	},
 	"lyrics": {
 		"title": "Tekst",
@@ -1135,7 +1162,6 @@
 		"translation": "Tłumaczenie",
 		"translation_hint": "Pokazuj tłumaczenie, które niektóre źródła dodają pod każdą linią",
 		"about": {
-			"boidu": "Baza danych Better Lyrics. Słowo po słowie, dla utworów, które ktoś już wyszukał.",
 			"lyricsplus": "Teksty Apple Music, słowo po słowie, z własną romanizacją Apple.",
 			"lrclib": "Otwarta biblioteka zsynchronizowanych tekstów. Najszersze pokrycie.",
 			"youtube": "Własne teksty YouTube Music, tam gdzie są licencjonowane.",
@@ -1176,7 +1202,11 @@
 		"improve_hint": "Popraw słowo lub synchronizację, która jest nieprawidłowa.",
 		"draft": "Kontynuuj swój szkic",
 		"draft_hint": "{done} z {total} linii zsynchronizowanych.",
-		"via": "Źródło: {source}"
+		"via": "Źródło: {source}",
+		"save_lrc": "Zapisz jako plik LRC",
+		"save_lrc_hint": "Zapisz swoje napisy jako plik LRC, słowo po słowie, dla innych odtwarzaczy i edytorów",
+		"save_lrc_done": "Napisy zapisane",
+		"save_lrc_failed": "Zapisanie pliku nie udało się."
 	},
 	"queue": {
 		"title": "Kolejka"
@@ -1809,7 +1839,20 @@
 		"rejected_title": "Recenzent nie zaakceptował twojej ostatniej wersji",
 		"rejected_reason": "Ich powód: \"{reason}\". Możesz naprawić błąd i wysłać po raz kolejny.",
 		"rejected_no_reason": "Nie podali powodu. Możesz naprawić błąd i wysłać po raz kolejny.",
-		"rejected_open": "Otwórz moją wersje"
+		"rejected_open": "Otwórz moją wersje",
+		"start_mark": "Ta piosenka nie ma napisów",
+		"start_mark_hint": "Zaznacz ją jako piosenke instrumentalną i odtwarzacz to pokaże zamiast napisów z innej piosenki. Nie daje ci to punktów.",
+		"start_mark_go": "Zaznacz jako piosenka instrumentalna",
+		"singer_names": "Imiona",
+		"singer_name_of": "Imie dla {singer}",
+		"singer_names_hint": "Pokazane nad częścią każdego artysty w napisach.",
+		"send_mark_title": "Zaznaczyć jako instrumental?",
+		"send_mark_lyrics": "Napisy",
+		"send_mark_lyrics_value": "Brak. Odtwarzacz pokazuje Instrumental.",
+		"send_mark_then_review": "Recenzent sprawdza zanim się pokaże.",
+		"send_mark_then_live": "Natychmiast się pokaże.",
+		"sent_published_mark_title": "Zaznaczono jako instrumental",
+		"sent_published_mark": "Każdy, kto teraz to odtwarza, widzi napis \"Instrumentalny\". Dziękujemy."
 	},
 	"limusic": {
 		"none_title": "Konto nie jest potrzebne",
@@ -1996,5 +2039,111 @@
 		"stat_last": "Ostatnia recenzja",
 		"stat_never": "Nigdy",
 		"stat_overturned": "Wymuszona zmiana decyzji"
+	},
+	"recap": {
+		"banner_title": "Twój Recap {year} jest tutaj",
+		"banner_body": "Piosenki, artyści oraz godziny które składają twój rok w Limusic.",
+		"open": "Otwórz Recap",
+		"title": "Recap {year}",
+		"close": "Zamknij Recap",
+		"previous": "Poprzednie",
+		"next": "Następne",
+		"go_to": "Slajd {n}",
+		"sound_on": "Odtwórz ścieżke dźwiękową",
+		"sound_off": "Wycisz ścieżke dźwiękową",
+		"volume": "Głośność ścieżki dźwiękowej",
+		"intro_kicker": "Limusic Recap",
+		"intro_title": "Twój rok, odtworzony od zera.",
+		"intro_partial": "Liczone od twojej pierwszej odtworzonej piosenki którą Limusic zapisał, w dniu {date}.",
+		"intro_sticker": "{count} piosenek",
+		"start": "Lecimy",
+		"first_kicker": "Dzień pierwszy",
+		"first_lead": "Wszystko się zaczeło z",
+		"time_lead": "W tym roku wcisnąłeś odtwórz na",
+		"time_repeat": "Wystarczająco długo żeby odtworzyć \"{song}\" {count} razy od początku do końca.",
+		"time_hours": "To jest {hours} muzyki.",
+		"active_days": "Dni z muzyką",
+		"every_day": "Każdy dzień.",
+		"longest_streak": "Najdłuższa passa",
+		"biggest_day": "Największy dzień",
+		"biggest_day_hint": "Co się stało tamtego dnia?",
+		"guess_kicker": "Szybkie pytanie",
+		"guess_title": "Która piosenka była twoją piosenką roku?",
+		"guess_right": "Strzał w dziesiątke! Znasz siebie.",
+		"guess_wrong": "Prawie! Ta piosenka była.",
+		"guess_reveal": "Zobacz ją",
+		"song_kicker": "Piosenka roku",
+		"song_lead": "Ta, której nie mogłeś przestać odtwarzać",
+		"song_fact": "{plays}, {time} z tą jedną piosenką.",
+		"song_grid": "Dzień po dniu",
+		"song_days": "Odtworzona na {days}",
+		"song_streak": "{days} pod rząd w najlepszych dniach",
+		"runners_up": "Również odtwarzane w kółko",
+		"artist_kicker": "Top artysta",
+		"artist_lead": "Nie mogłeś przestać słuchać",
+		"artist_fact": "{time} razem, {percent} wszystkiego, co odtwarzałeś.",
+		"album_kicker": "W dużym obrocie",
+		"album_lead": "Twój album roku",
+		"share_line": {
+			"morning": "{percent} twojego słuchania odbyło sie rano.",
+			"afternoon": "{percent} twojego słuchania odbyło sie w popołudniu.",
+			"evening": "{percent} twojego słuchania odbyło się wieczorem.",
+			"night": "{percent} twojego słuchania odbyło się w nocy."
+		},
+		"weekday_line": "Twój najbardziej pracowity dzień tygodnia: {day}.",
+		"peak_hour": "Twoja najbardziej pracowita godzina",
+		"part_songs": {
+			"morning": "Twoja poranna ścieżka dźwiękowa",
+			"afternoon": "Twoja popołudniowa ścieżka dźwiękowa",
+			"evening": "Twoja wieczorna ścieżka dźwiękowa",
+			"night": "Twoja nocna ścieżka dźwiękowa"
+		},
+		"persona_line": {
+			"morning": "Kawa w jednej ręce, muzyka w drugiej.",
+			"afternoon": "Twoja ścieżka dźwiękowa jest najbardziej odsłuchiwana po obiadzie.",
+			"evening": "Złota godzina, złota playlista.",
+			"night": "Świat staje się cichy. Ty wciskasz \"Odtwórz\"."
+		},
+		"type_kicker": "Twój typ słuchacza",
+		"types": {
+			"loyalist": {
+				"name": "Lojalista",
+				"line": "Gdy znajdziesz swojego artystę, zostajesz {artist} miał {percent} twojego roku.",
+				"meaning": "Lojaliści znajdują swojego artystę i zostają. Jeden artysta zatrzymał co najmniej ćwierć twojego czasu słuchania."
+			},
+			"replayer": {
+				"name": "Powtarzacz",
+				"line": "Po co szukać nowego ulubionego utworu gdy ten jeden cały czas uderza? \"{song}\": {plays}.",
+				"meaning": "Powtarzacz wie co kocha i odtwarza to w kółko. Kilka piosenek wracało przez cały rok."
+			},
+			"explorer": {
+				"name": "Explorer",
+				"line": "{songs} różnych piosenek. Nigdy nie przestałeś szukać.",
+				"meaning": "Explorerzy są zawsze za następną piosenką. Większość co odtworzyłeś, odtworzyłes raz albo dwa razy."
+			},
+			"curator": {
+				"name": "Kurator",
+				"line": "{artists} artystów oraz {songs} piosenek, z perfekcyjnym balansem.",
+				"meaning": "Kuratorzy lubią balans. Żaden artysta lub piosenka nie dominowali twojego roku."
+			}
+		},
+		"type_means": "Co to znaczy",
+		"type_all": "Cztery typy",
+		"outro_kicker": "To jest wrap na {year}",
+		"outro_title": "Weź go ze sobą",
+		"outro_body": "Udostępnij swoją karte, albo zapisz swoje ulubione piosenki jako playliste.",
+		"save_image": "Zapisz zdjęcie",
+		"copy_image": "Kopiuj zdjęcie",
+		"saved": "Zapisano zdjęcie Recap",
+		"copied": "Skopiowano zdjęcie Recap",
+		"save_playlist": "Zapisz ulubione piosenki jako playliste",
+		"play_top": "Odtwórz swoje top piosenki",
+		"playlist_name": "Moje ulubione piosenki z {year}",
+		"again": "Oglądaj ponownie",
+		"card_alt": "Twoja karta Recap",
+		"card_song": "Piosenka roku",
+		"card_minutes": "minut odsłuchanych",
+		"empty_title": "Jeszcze nie ma nic, do czego można wrócić",
+		"empty": "Słuchaj muzyki w Limusic a twój Recap z {year} tutaj sie wypełni."
 	}
 }

@@ -43,12 +43,29 @@ export interface Draft {
 	improving: boolean;
 	/** The singers' names as typed. Absent from a draft saved before names existed. */
 	singers?: Singers;
+	/** Song metadata captured on save so Settings can list drafts without extra lookups. */
+	title?: string;
+	artists?: string;
+	thumbnail?: string;
+	savedAt?: number;
+}
+
+export interface DraftSummary {
+	videoId: string;
+	title?: string;
+	artists?: string;
+	thumbnail?: string;
+	savedAt?: number;
+	totalLines: number;
+	timedLines: number;
+	improving: boolean;
+	sizeBytes: number;
 }
 
 // --- Words ------------------------------------------------------------------------------------
 
 /** Scripts written without spaces between words: kana, Han, Thai, Lao, Myanmar, Khmer. */
-const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
+export const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
 
 /** Give every word but the last its trailing space. */
 const spaced = (tokens: string[][]): string[] =>
@@ -700,12 +717,16 @@ export function buildLines(lines: EdLine[]): LyricLine[] {
 
 // --- Drafts -----------------------------------------------------------------------------------
 
-export const draftKey = (videoId: string) => `lyrics_draft:${videoId}`;
+export const DRAFT_PREFIX = 'lyrics_draft:';
+export const draftKey = (videoId: string) => `${DRAFT_PREFIX}${videoId}`;
 
 export const packDraft = (d: Draft): string => JSON.stringify(d);
 
 const isMs = (v: unknown): v is number | undefined =>
 	v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+
+const optStr = (v: unknown): string | undefined =>
+	typeof v === 'string' && v.trim().length > 0 ? v : undefined;
 
 /** A stored draft, or `null` for anything that is not one for this song: storage is the user's to
  *  edit, and a draft the page cannot draw must not take the page down with it. */
@@ -738,6 +759,15 @@ export function unpackDraft(json: string | null, videoId: string): Draft | null 
 		baseRevision: typeof d.baseRevision === 'number' ? d.baseRevision : null,
 		improving: d.improving === true
 	};
+	const title = optStr(d.title);
+	const artists = optStr(d.artists);
+	const thumbnail = optStr(d.thumbnail);
+	if (title) out.title = title;
+	if (artists) out.artists = artists;
+	if (thumbnail) out.thumbnail = thumbnail;
+	if (typeof d.savedAt === 'number' && Number.isFinite(d.savedAt) && d.savedAt > 0) {
+		out.savedAt = d.savedAt;
+	}
 	// Names that are not all strings under singers' ids are no names: the draft still opens.
 	const s: unknown = d.singers;
 	if (
@@ -748,4 +778,35 @@ export function unpackDraft(json: string | null, videoId: string): Draft | null 
 	)
 		out.singers = s as Singers;
 	return out;
+}
+
+/** Enumerate all valid stored drafts from storage key/value pairs, sorted most recent first. */
+export function listDrafts(entries: Iterable<[string, string | null]>): DraftSummary[] {
+	const enc = new TextEncoder();
+	const drafts: DraftSummary[] = [];
+	for (const [key, raw] of entries) {
+		if (!key.startsWith(DRAFT_PREFIX) || !raw) continue;
+		const videoId = key.slice(DRAFT_PREFIX.length);
+		if (!videoId) continue;
+		const d = unpackDraft(raw, videoId);
+		if (!d) continue;
+		const lyricLines = d.lines.filter((l) => !l.gap && l.words.length > 0);
+		drafts.push({
+			videoId,
+			title: d.title,
+			artists: d.artists,
+			thumbnail: d.thumbnail,
+			savedAt: d.savedAt,
+			totalLines: lyricLines.length,
+			timedLines: lyricLines.filter(wordsTimed).length,
+			improving: d.improving,
+			sizeBytes: enc.encode(raw).length
+		});
+	}
+	drafts.sort(
+		(a, b) =>
+			(b.savedAt ?? -1) - (a.savedAt ?? -1) ||
+			(a.title ?? a.videoId).localeCompare(b.title ?? b.videoId)
+	);
+	return drafts;
 }

@@ -3,6 +3,7 @@
 	// Both directions show the same five sections, because the interesting question is the same:
 	// which of these, and credentials say so out loud before anything is written or overwritten.
 	import { open as openFile } from '@tauri-apps/plugin-dialog';
+	import { relaunch } from '@tauri-apps/plugin-process';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { Alert02Icon, Download04Icon, Upload04Icon } from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -11,20 +12,10 @@
 	import * as api from '$lib/api';
 	import { toast, ui } from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
+	import { readWebPrefs, writeWebPrefs } from '$lib/webprefs';
 
 	const KINDS = ['settings', 'playlists', 'history', 'connections', 'credentials'] as const;
 	type Kind = (typeof KINDS)[number];
-
-	/** What the webview itself holds: the theme, the appearance, the Shortcuts grid and the rest.
-	 *  Only this side can read it, so Rust is handed it as it is. */
-	const webPreferences = (): Record<string, string> => {
-		const out: Record<string, string> = {};
-		for (let i = 0; i < localStorage.length; i++) {
-			const key = localStorage.key(i);
-			if (key) out[key] = localStorage.getItem(key) ?? '';
-		}
-		return out;
-	};
 
 	const today = () => new Date().toISOString().slice(0, 10);
 
@@ -53,7 +44,7 @@
 		}
 		if (mode !== 'export' || manifest) return;
 		api
-			.backupLive(JSON.stringify(webPreferences()))
+			.backupLive(JSON.stringify(readWebPrefs()))
 			.then((m) => {
 				// Closed while the counts were on their way: drop them rather than leave them for the
 				// next open, which would then show yesterday's numbers.
@@ -71,7 +62,7 @@
 		const chosen = await openFile({
 			multiple: false,
 			directory: false,
-			filters: [{ name: 'Limusic backup', extensions: ['json'] }]
+			filters: [{ name: t('backup.file_filter'), extensions: ['json'] }]
 		});
 		if (typeof chosen !== 'string') return;
 		busy = true;
@@ -105,8 +96,9 @@
 				const name = `limusic-backup-${today()}.json`;
 				const wrote = await api.backupExport(
 					picked,
-					JSON.stringify(webPreferences()),
-					name
+					JSON.stringify(readWebPrefs()),
+					name,
+					t('backup.file_filter')
 				);
 				if (!wrote) return;
 				ui.backupMode = null;
@@ -114,13 +106,14 @@
 				return;
 			}
 			const restored = await api.backupRestore(path, picked);
-			for (const [key, value] of Object.entries(restored.web)) localStorage.setItem(key, value);
+			// The file's preferences, not a merge with these: a key it lacks goes back to its default.
+			if (restored.web) writeWebPrefs(restored.web);
 			ui.backupMode = null;
 			toast.success(t('backup.restore_done'));
-			// Every page was loaded from what was just replaced, so the window refetches it all. The
-			// connections and credentials above are read by Rust at startup, which is the one thing a
-			// reload cannot do: the dialog says so before this point.
-			setTimeout(() => location.reload(), 700);
+			// Rust read most of a restore once, at startup: the cookie, the scrobbler's key, the
+			// Discord card, the scrobble rules, the Shortcuts, autostart, the Listen Together options
+			// and the proxy. Starting again is what makes every one of them read the restored rows.
+			await relaunch();
 		} catch (e) {
 			toast.error(errorText(String(e)));
 		} finally {
@@ -241,9 +234,7 @@
 			{#if mode === 'restore'}
 				<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
 					{t('backup.warn_replace')}
-					{#if picked.includes('connections') || picked.includes('credentials')}
-						{t('backup.warn_restart')}
-					{/if}
+					{t('backup.restart_note')}
 				</p>
 			{/if}
 

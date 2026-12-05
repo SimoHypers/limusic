@@ -1104,7 +1104,6 @@
 		"translation": "Překlad",
 		"translation_hint": "Zobrazit překlad, který některé zdroje přidávají pod každý řádek",
 		"about": {
-			"boidu": "Databáze Better Lyrics. Slovo za slovem, pro skladby, které již někdo dříve vyhledal.",
 			"lyricsplus": "Texty z Apple Music, slovo za slovem, s vlastní romanizací od Apple.",
 			"lrclib": "Otevřená knihovna synchronizovaných textů. Největší pokrytí.",
 			"youtube": "Vlastní texty ze služby YouTube Music, pokud jsou licencované.",
@@ -1368,7 +1367,21 @@
 	"karaoke": {
 		"consent": {
 			"source": "Staženo z GitHubu (TRvlvr/model_repo), oficiální zdroj modelů.",
-			"runtime": "The ONNX Runtime (Microsoft, MIT License) bylo staženo také z oficiálního GitHub vydání."
+			"runtime": "The ONNX Runtime (Microsoft, MIT License) bylo staženo také z oficiálního GitHub vydání.",
+			"credit": "UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main a UVR_MDXNET_3_9662, z Ultimate Vocal Remover od Anjok07 a aufr33, MIT License.",
+			"redownload": "Pro přípravu skladby stáhne Limusic zvuk ještě jednou.",
+			"directml": "Na grafické kartě, karaoke běží skrz Microsoft DirectML, což může vést k posílaní dat o využití."
+		},
+		"experimental_tooltip": "Stále se upravované. Lehké může nechat trochu vokálů, and Nejlepší je pomalé bez grafické karty. Pokud se proces nezdaří, oznamte to.",
+		"button": {
+			"options": "Možnosti karaoke",
+			"ready": "Karaoke zapnuté: vokály odstraněny",
+			"preparing": "Karaoke zapnuté: připravujeme tuto skladbu",
+			"failed": "Karaoke nemohlo připravit tuto skladbu",
+			"too_long": "Karaoke zapnuto: tato skladba je přiliš dlouhá"
+		},
+		"panel": {
+			"title": "Karaoke"
 		}
 	}
 }

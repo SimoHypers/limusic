@@ -27,11 +27,29 @@ pub const VERSION: u32 = 1;
 /// UI ticks exactly these.
 pub const KINDS: [&str; 5] = ["settings", "playlists", "history", "connections", "credentials"];
 
-/// Rows that are neither a preference nor a way into an account: caches and markers a copy has no
-/// business carrying. `potoken_session` is a YouTube attestation that expires in about twelve
-/// hours, `lyrics_boidu` and `local_scan_version` are one-shot migration markers, `live_video` and
-/// the queue are where this session got to, the import rows are a running throttle, and the
-/// playlist index rows say when the mirror of the user's YouTube playlists last synced.
+/// Settings rows that are a preference but that only Rust writes, so `UI_SETTINGS` does not name
+/// them: the Shortcuts, the blocked artists, the local folders, where the mini player sits, the
+/// Listen Together options and the karaoke setup.
+const PREFERENCE_KEYS: [&str; 10] = [
+    "global_hotkeys",
+    "blocked_artists",
+    "local_folders",
+    "mini_compact",
+    "mini_position",
+    "karaoke_model",
+    "karaoke_device",
+    "karaoke_cache_limit_mb",
+    "lt_auto_admit",
+    "lt_guest_control",
+];
+
+/// Settings rows that are neither a preference nor a way into an account: caches and markers a copy
+/// has no business carrying. `potoken_session` is a YouTube attestation that expires in about
+/// twelve hours, `lyrics_boidu` and `local_scan_version` are one-shot migration markers, `live_video`
+/// and the queue are where this session got to, the import rows are a running throttle, and the
+/// playlist index rows say when the mirror of the user's YouTube playlists last synced. Named here
+/// so a test holds `is_preference` to it: the allow list keeps them out on its own.
+#[cfg(test)]
 const INTERNAL_KEYS: [&str; 12] = [
     "potoken_session",
     "account_selection_pending",
@@ -73,6 +91,32 @@ const CREDENTIAL_KEYS: [&str; 10] = [
     "limusic_token",
     "device_link",
 ];
+
+/// A preference that stays on this machine: `proxy` is the address this install reaches the network
+/// through, free text that can hold `user:pass@` (see where `lib.rs` reads it), so the section the
+/// dialog presents as the safe one never has a password in it.
+const LOCAL_ONLY_KEYS: [&str; 1] = ["proxy"];
+
+/// Whether a settings row is a preference, and so belongs to the Settings section: an allow list,
+/// not a deny list, so a row a later release adds is neither carried by a copy nor deleted by a
+/// restore, and a secret cannot join one by being written to a new key.
+fn is_preference(key: &str) -> bool {
+    (crate::commands::UI_SETTINGS.contains(&key) || PREFERENCE_KEYS.contains(&key))
+        && !CONNECTION_KEYS.contains(&key)
+        && !CREDENTIAL_KEYS.contains(&key)
+        && !LOCAL_ONLY_KEYS.contains(&key)
+}
+
+/// Every preference this release knows, which is what a settings restore clears before writing the
+/// file's: one the file lacks goes back to its default, as the rest of a restore replaces rather
+/// than merges.
+fn preference_keys() -> impl Iterator<Item = &'static str> {
+    crate::commands::UI_SETTINGS
+        .iter()
+        .chain(PREFERENCE_KEYS.iter())
+        .copied()
+        .filter(|k| is_preference(k))
+}
 
 /// One file. An absent section is what a tick in the dialog left out.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -234,8 +278,9 @@ pub struct Manifest {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Restored {
-    /// The webview preferences to write back, empty unless Settings was restored.
-    pub web: BTreeMap<String, String>,
+    /// The webview preferences to write back, and `None` when Settings was not among the restored
+    /// sections, which is not the same as a settings section that carries no preferences.
+    pub web: Option<BTreeMap<String, String>>,
     pub counts: Counts,
 }
 
@@ -251,14 +296,7 @@ pub fn export(db: &Db, kinds: &[String], web: BTreeMap<String, String>) -> Resul
         ..Default::default()
     };
     if want("settings") {
-        b.settings = Some(SettingsPart {
-            values: settings_of(&all, |k| {
-                !CONNECTION_KEYS.contains(&k)
-                    && !CREDENTIAL_KEYS.contains(&k)
-                    && !INTERNAL_KEYS.contains(&k)
-            }),
-            web,
-        });
+        b.settings = Some(SettingsPart { values: settings_of(&all, is_preference), web });
     }
     if want("playlists") {
         b.playlists = Some(db.with_conn(playlists).map_err(|e| e.to_string())?);
@@ -327,17 +365,19 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
     }
     db.in_transaction(|conn| {
         if let Some(s) = b.settings.as_ref().filter(|_| want("settings")) {
-            // Every settings row that belongs to this section, so a key the file doesn't have goes
-            // back to its default rather than keeping whatever this install had.
-            let keep = |k: &str| {
-                CONNECTION_KEYS.contains(&k)
-                    || CREDENTIAL_KEYS.contains(&k)
-                    || INTERNAL_KEYS.contains(&k)
-            };
-            for key in setting_keys(conn, |k| !keep(k))? {
-                conn.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+            // Every preference this release knows, so a key the file doesn't have goes back to its
+            // default rather than keeping whatever this install had. Only preferences are written
+            // back: a hand-edited file cannot smuggle a credential or a cache in through this.
+            for key in preference_keys() {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
-            write_settings(conn, &s.values)?;
+            let values: BTreeMap<String, String> = s
+                .values
+                .iter()
+                .filter(|(k, _)| is_preference(k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            write_settings(conn, &values)?;
         }
         if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
             for key in CONNECTION_KEYS {
@@ -405,24 +445,13 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
     })
     .map_err(|e| e.to_string())?;
     Ok(Restored {
-        web: b
-            .settings
-            .as_ref()
-            .filter(|_| want("settings"))
-            .map(|s| s.web.clone())
-            .unwrap_or_default(),
+        web: b.settings.as_ref().filter(|_| want("settings")).map(|s| s.web.clone()),
         counts: b.counts(),
     })
 }
 
 fn settings_of(all: &[(String, String)], keep: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
     all.iter().filter(|(k, _)| keep(k)).cloned().collect()
-}
-
-fn setting_keys(conn: &Connection, keep: impl Fn(&str) -> bool) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT key FROM settings")?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    Ok(rows.flatten().filter(|k| !keep(k)).collect())
 }
 
 fn write_settings(conn: &Connection, values: &BTreeMap<String, String>) -> rusqlite::Result<()> {
@@ -531,6 +560,8 @@ mod tests {
         db.set_setting("volume", "42");
         db.set_setting("lastfm_username", "someone");
         db.set_setting("session_cookie", "SID=secret");
+        db.set_setting("lastfm_session_key", "lastfm-secret");
+        db.set_setting("proxy", "http://me:hunter2@proxy.local:8080");
         db.set_setting("potoken_session", "{\"token\":\"attested\"}");
         db.in_transaction(|c| {
             c.execute("INSERT INTO listens(id, video_id, played_at, secs) VALUES(1, 'v1', 100, 30)", [])?;
@@ -600,6 +631,10 @@ mod tests {
         assert!(!text.contains("SID=secret"), "the session cookie stays behind");
         assert!(!text.contains("lastfm_session_key"));
         assert!(!text.contains("potoken_session"), "an expiring attestation is not a setting");
+        assert!(
+            !text.contains("hunter2"),
+            "a proxy address can hold a password, so it stays behind"
+        );
         assert!(text.contains("42"), "an ordinary preference goes along");
     }
 
@@ -611,9 +646,76 @@ mod tests {
             serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
         let target = db();
         target.set_setting("volume", "7");
-        restore(&target, &parse(&text).unwrap(), &["playlists".to_owned()]).unwrap();
+        let restored = restore(&target, &parse(&text).unwrap(), &["playlists".to_owned()]).unwrap();
         assert_eq!(target.get_setting("volume").as_deref(), Some("7"), "settings were left alone");
+        assert!(restored.web.is_none(), "and the UI is handed no preferences to write");
         assert_eq!(target.with_conn(playlists).unwrap().playlists.len(), 1);
+    }
+
+    /// The bug that made the first version of this sign people out of everything: the section the
+    /// dialog ticks by default deleted the rows it is not supposed to touch.
+    #[test]
+    fn a_settings_restore_leaves_every_other_row_alone() {
+        let source = db();
+        seed(&source);
+        source.set_setting("crossfade", "1");
+        let text = serde_json::to_string(
+            &export(&source, &["settings".to_owned()], BTreeMap::new()).unwrap(),
+        )
+        .unwrap();
+
+        let target = db();
+        target.set_setting("volume", "7");
+        target.set_setting("crossfade_secs", "9");
+        target.set_setting("session_cookie", "SID=mine");
+        target.set_setting("lastfm_session_key", "key-mine");
+        target.set_setting("proxy", "http://other.local:9999");
+        target.set_setting("queue_json", "[1]");
+
+        let restored = restore(&target, &parse(&text).unwrap(), &["settings".to_owned()]).unwrap();
+        assert!(restored.web.is_some(), "the UI is handed the file's preferences to write");
+        assert_eq!(target.get_setting("volume").as_deref(), Some("42"), "the file's value lands");
+        assert_eq!(target.get_setting("crossfade").as_deref(), Some("1"));
+        assert_eq!(target.get_setting("crossfade_secs"), None, "one the file lacks is a default");
+        for key in ["session_cookie", "lastfm_session_key", "proxy", "queue_json"] {
+            assert!(target.get_setting(key).is_some(), "{key} belongs to no settings section");
+        }
+        assert_eq!(target.get_setting("session_cookie").as_deref(), Some("SID=mine"));
+        assert_eq!(target.get_setting("queue_json").as_deref(), Some("[1]"));
+    }
+
+    #[test]
+    fn a_hand_edited_settings_section_cannot_write_a_credential() {
+        let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
+        let s = b.settings.as_mut().unwrap();
+        s.values.insert("session_cookie".into(), "SID=smuggled".into());
+        s.values.insert("queue_json".into(), "[1]".into());
+        let target = db();
+        restore(&target, &b, &["settings".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("session_cookie"), None);
+        assert_eq!(target.get_setting("queue_json"), None);
+    }
+
+    /// Settings is an allow list: only what the app offers as a preference, never a credential, a
+    /// service name, a cache or a marker.
+    #[test]
+    fn only_preferences_belong_to_the_settings_section() {
+        assert!(is_preference("volume"));
+        assert!(is_preference("global_hotkeys"));
+        assert!(is_preference("lt_auto_admit"));
+        for key in INTERNAL_KEYS {
+            assert!(!is_preference(key), "{key} is a cache or a marker");
+        }
+        for key in CREDENTIAL_KEYS {
+            assert!(!is_preference(key), "{key} is a way into an account");
+        }
+        for key in CONNECTION_KEYS {
+            assert!(!is_preference(key), "{key} names a signed-in service");
+        }
+        for key in LOCAL_ONLY_KEYS {
+            assert!(!is_preference(key), "{key} stays on this machine");
+        }
+        assert!(!is_preference("some_key_a_later_release_adds"));
     }
 
     #[test]

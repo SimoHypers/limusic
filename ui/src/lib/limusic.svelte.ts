@@ -36,7 +36,19 @@ export const limusic = $state({
 	/** Where the review page was in its queue when it opened the editor: it opens that row again. */
 	reviewAt: null as number | null,
 	/** Reviewers' notes on my lyrics not read yet: a dot on the Contributing tab. */
-	unreadNotes: 0
+	unreadNotes: 0,
+	/** Handed from Settings (Contributing -> Lyric drafts) to the lyric editor so opening a
+	 *  draft works immediately before playback finishes switching tracks. Cleared on editor mount. */
+	openingDraft: null as {
+		videoId: string;
+		title: string;
+		artists: string;
+		thumbnail?: string;
+		duration?: number;
+	} | null,
+	/** Incremented when a stored draft is deleted outside the editor so a mounted editor for that
+	 *  song cancels any pending autosave and does not re-create it on hide/unmount. */
+	deletedDraft: { videoId: '', epoch: 0 }
 });
 
 /** The "a reviewer left you a note" toast, once per start. */
