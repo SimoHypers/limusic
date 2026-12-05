@@ -472,9 +472,8 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
     let subtitle = header
         .and_then(|h| runs_text(h.get("secondSubtitle")).or_else(|| runs_text(h.get("subtitle"))));
     let thumbnail = header.and_then(last_thumbnail);
-    // An uploaded album opens on this route, not the album one: YouTube gives a privately-owned
-    // release a `FEmusic_library_privately_owned_release_detail…` browseId, which is not an
-    // `MPRE…`, so `browse_kind_from_id` calls it a playlist. Its rows carry no per-track art (the
+    // An uploaded album can still land on this route (a card saved before #910 sent its
+    // `FEmusic_library_privately_owned_release_detail…` id here as a playlist). Its rows carry no per-track art (the
     // cover is shown once in the header), and a track played off the page reached the queue, the
     // player bar and the OS widget with nothing to draw. Fill the gap from the cover, exactly as
     // `parse_album` does. Scoped to the header's own thumbnail subtree for the same reason it is
@@ -1257,7 +1256,11 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
 /// Classify a browseId: albums are `MPRE…`, artist/user channels are `UC…`, everything else
 /// (`VL…`, `PL…`, `RD…`) is treated as a playlist. context/08.
 fn browse_kind_from_id(id: &str) -> &'static str {
-    if id.starts_with("MPRE") || id.starts_with("VLMPRE") {
+    // An album the user uploaded has a browseId of its own, not an `MPRE…` (#910).
+    if id.starts_with("MPRE")
+        || id.starts_with("VLMPRE")
+        || id.starts_with("FEmusic_library_privately_owned_release_detail")
+    {
         "album"
     } else if id.starts_with("UC") {
         "artist"
@@ -1398,6 +1401,13 @@ pub fn parse_live_search(root: &Value) -> Vec<LiveVideo> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn uploaded_album_is_an_album() {
+        let id = "FEmusic_library_privately_owned_release_detailb_abc";
+        assert_eq!(browse_target(id), ("album", id.to_owned()));
+        assert_eq!(browse_kind_from_id("VLPLabc"), "playlist");
+    }
 
     // underscores' top songs, trimmed to six rows: two of their own, then features on Oklou's
     // "choke enough", Danny Brown's "Stardust" (twice) and Yaeji's "booboo2". Captured 2026-10-12.
