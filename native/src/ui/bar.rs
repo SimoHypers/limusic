@@ -13,6 +13,7 @@ use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::SongItem;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
@@ -37,6 +38,9 @@ pub struct PlayerBar {
     pub(super) volume_held: bool,
     /// Wheel travel over the volume not yet turned into a step.
     wheel: Pixels,
+    /// The title and artist lines' scrolls, each keeping its own box width and place in a pass.
+    title: Scroll,
+    artist: Scroll,
 }
 
 /// Below the web's `lg`, the heart and save to playlist leave the bar for its ⋮ menu, so the
@@ -78,6 +82,17 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
             }
         })
     });
+}
+
+/// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
+/// scroll measures this, so the copy it carries behind lines up with the first.
+fn artist_text(song: &SongItem) -> String {
+    let runs = &song.artist_runs;
+    if runs.iter().any(|r| r.id.is_some()) {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    } else {
+        song.artists.clone()
+    }
 }
 
 /// Whole notches in `acc` once `delta` is added, taken out of it. Rounded, not cut: the smooth
@@ -173,6 +188,8 @@ impl PlayerBar {
             seeking: false,
             volume_held: false,
             wheel: px(0.),
+            title: Scroll::default(),
+            artist: Scroll::default(),
         }
     }
 
@@ -273,6 +290,56 @@ impl Render for PlayerBar {
             .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
             .and_then(|s| s.album_id.clone());
         let menu_song = song.clone();
+        // A title too wide for its box scrolls itself (`Marquee.svelte`); the same for the artist
+        // line below, each with its own box.
+        let title =
+            now.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| t("player.not_playing"));
+        let (fit_title, copy_title) = (title.clone(), title.clone());
+        let (fit_album, live_album) = (album.clone(), album);
+        let title_line = self.title.line(
+            &title,
+            14.,
+            FontWeight::MEDIUM,
+            window,
+            cx,
+            move || {
+                div()
+                    .id("bar-title")
+                    .min_w_0()
+                    .truncate()
+                    // The title links to the song's album: there is no song page.
+                    .when_some(fit_album, |d, id| {
+                        d.cursor_pointer()
+                            .hover(|s| s.underline())
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                nav::go(Page::Album(id.clone()), cx)
+                            })
+                    })
+                    .child(fit_title)
+                    .into_any_element()
+            },
+            move |live| {
+                let d = div().whitespace_nowrap().child(copy_title.clone());
+                match (live, live_album.clone()) {
+                    (true, Some(id)) => d
+                        .id("bar-title")
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            nav::go(Page::Album(id.clone()), cx)
+                        })
+                        .into_any_element(),
+                    (true, None) => d.id("bar-title").into_any_element(),
+                    (false, _) => d.into_any_element(),
+                }
+            },
+        );
         let track = div()
             .id("bar-track")
             .flex_1()
@@ -296,28 +363,10 @@ impl Render for PlayerBar {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .id("bar-title")
                                     .min_w_0()
-                                    .text_sm()
+                                    .text_size(px(14.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    // The title links to the song's album: there is no song page.
-                                    .when_some(album, |d, id| {
-                                        d.cursor_pointer()
-                                            .hover(|s| s.underline())
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                nav::go(Page::Album(id.clone()), cx)
-                                            })
-                                    })
-                                    .child(
-                                        now.as_ref()
-                                            .map(|s| s.title.clone())
-                                            .unwrap_or_else(|| t("player.not_playing")),
-                                    ),
+                                    .child(title_line),
                             )
                             .when(autoplayed, |d| {
                                 d.child(icon("InfinityIcon").size(px(14.)).text_color(muted))
@@ -329,11 +378,23 @@ impl Render for PlayerBar {
                     .child(match &error {
                         Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
                         None => match &song {
-                            Some(s) => artist_line("bar-artist", s, cx),
+                            Some(s) => self
+                                .artist
+                                .line(
+                                    &artist_text(s),
+                                    12.,
+                                    FontWeight::NORMAL,
+                                    window,
+                                    cx,
+                                    || artist_line("bar-artist", s, cx).into_any_element(),
+                                    |live| {
+                                        artist_copy("bar-artist", s, live, cx).into_any_element()
+                                    },
+                                )
+                                .text_xs()
+                                .text_color(muted),
                             None => div(),
-                        }
-                        .text_xs()
-                        .text_color(muted),
+                        },
                     }),
             )
             // The heart (`toggleLike`, not for a file on this machine), save to playlist and the ⋮
@@ -472,18 +533,30 @@ impl Render for PlayerBar {
                 },
             ));
 
-        // Fixed slots for the times, or the bar twitches as the position ticks.
-        let seek_row = div()
-            .w_full()
-            .max_w(px(448.))
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(muted)
-            .child(div().min_w(px(40.)).text_right().child(clock(position)))
-            .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
-            .child(div().min_w(px(40.)).child(clock(duration)));
+        // Fixed slots for the times, or the bar twitches as the position ticks. A broadcast has no
+        // length to show and no seek: the row is the LIVE pill, in the same 16 px (`PlayerBar.svelte`).
+        let seek_row = if pb.live {
+            div()
+                .w_full()
+                .max_w(px(448.))
+                .h(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(live_badge(cx, false))
+        } else {
+            div()
+                .w_full()
+                .max_w(px(448.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(div().min_w(px(40.)).text_right().child(clock(position)))
+                .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
+                .child(div().min_w(px(40.)).child(clock(duration)))
+        };
 
         let st = self.state.clone();
         let volume_group = div()

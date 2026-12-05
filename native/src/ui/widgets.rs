@@ -1,12 +1,15 @@
 //! Small pieces every view draws with: icons, covers, the icon button, the range slider, times.
 
+use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
-    Corners, Div, Entity, FontWeight, Hsla, ImageCacheError, ImageSource, MouseButton, ObjectFit,
-    Pixels, RenderImage, SharedString, Window,
+    Corners, Div, Entity, Font, FontFeatures, FontStyle, FontWeight, Hsla, ImageCacheError,
+    ImageSource, MouseButton, ObjectFit, Pixels, RenderImage, SharedString, TextRun, Window,
 };
 use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
@@ -45,6 +48,34 @@ pub(super) fn thumb(url: &str, px: u32) -> String {
     url.to_owned()
 }
 
+/// A broadcast's LIVE pill (`LiveBadge.svelte`), where the seek row would be: a stream has no
+/// length and the app does not seek in one. 16 px tall, the seek row's height, so nothing around
+/// it moves when a broadcast starts or ends. `on_art`: drawn over a video, where the theme's red
+/// on a tint of itself loses to the picture, so it goes white on a dark veil.
+pub(super) fn live_badge(cx: &App, on_art: bool) -> Div {
+    let danger = cx.theme().danger;
+    let (bg, ink) = if on_art {
+        (gpui::black().opacity(0.35), gpui::white())
+    } else {
+        (danger.opacity(0.15), danger)
+    };
+    div()
+        .flex_none()
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .rounded_full()
+        .px_2()
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink)
+        .bg(bg)
+        .child(div().flex_none().size(px(6.)).rounded_full().bg(danger))
+        .child(t("player.live").to_uppercase())
+}
+
 /// m:ss, or h:mm:ss from an hour; 0:00 for nothing yet.
 pub(super) fn clock(secs: f64) -> String {
     let s = if secs.is_finite() { secs.max(0.) as u64 } else { 0 };
@@ -59,8 +90,22 @@ pub(super) fn clock(secs: f64) -> String {
 /// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
 /// line too long for its box is cut at the end.
 pub(super) fn artist_line(id: &'static str, song: &SongItem, cx: &App) -> Div {
-    let line = div().min_w_0().flex().overflow_hidden().whitespace_nowrap();
+    div()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(artist_copy(id, song, true, cx))
+}
+
+/// One copy of the artist line. `live` false is the inert copy the scroll carries behind the
+/// first (`Marquee.svelte`'s trailing span): its links stay out of the tab order, as there.
+pub(super) fn artist_copy(id: &'static str, song: &SongItem, live: bool, cx: &App) -> Div {
+    let line = div().min_w_0().flex().whitespace_nowrap();
     let runs = &song.artist_runs;
+    if !live {
+        return line.child(song.artists.clone());
+    }
     if !runs.iter().any(|r| r.id.is_some()) {
         return line.child(div().min_w_0().truncate().child(song.artists.clone()));
     }
@@ -80,6 +125,141 @@ pub(super) fn artist_line(id: &'static str, song: &SongItem, cx: &App) -> Div {
             None => d,
         }
     }))
+}
+
+/// Blank space between a scrolling line and the copy chasing it, in px (`Marquee.svelte`'s GAP).
+const MARQUEE_GAP: f32 = 40.;
+/// The scroll's speed, px a second; the web sets each pass's duration from it.
+const MARQUEE_SPEED: f32 = 30.;
+/// Passes before it rests. The web runs three: an endless animation leaves every other repaint
+/// running at the refresh rate (layout.css).
+const MARQUEE_PASSES: f32 = 3.;
+
+/// A line that scrolls itself while it is wider than its box (`Marquee.svelte`): one way, its
+/// trailing copy landing exactly where the first started, three passes and then rest. A line that
+/// fits draws plain and asks for no frame; under reduced motion nothing moves either.
+#[derive(Default)]
+pub(super) struct Scroll {
+    /// The width its box was drawn at, from the last frame: 0 before the first one.
+    box_w: Rc<Cell<f32>>,
+    /// The line's own width, shaped once per text and size.
+    shaped: RefCell<(u64, f32)>,
+    /// The line in motion, and when its first pass started.
+    run: RefCell<Option<(u64, Instant)>>,
+}
+
+impl Scroll {
+    /// The line `text`: `fit` draws it when it fits its box, `copy` draws the two copies when it
+    /// scrolls (the first interactive, the second inert).
+    pub(super) fn line(
+        &self,
+        text: &str,
+        size: f32,
+        weight: FontWeight,
+        window: &mut Window,
+        cx: &App,
+        fit: impl FnOnce() -> AnyElement,
+        copy: impl Fn(bool) -> AnyElement,
+    ) -> Div {
+        let text_w = self.width(text, size, weight, window, cx);
+        let box_w = self.box_w.get();
+        let moving = !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
+        let dx = if moving { self.advance(super::motion::hash(text), text_w, window) } else { 0. };
+        let measured = self.box_w.clone();
+        let clip = div().relative().min_w_0().overflow_hidden().child(
+            canvas(
+                move |b, window, _| {
+                    let w = f32::from(b.size.width);
+                    // The line was drawn for last frame's width: judge the overflow again.
+                    if measured.replace(w) != w {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        if !moving {
+            return clip.child(fit());
+        }
+        let tail_w = px(text_w + 2.);
+        clip.child(
+            div()
+                .relative()
+                .left(px(-dx))
+                .w(px(text_w))
+                .flex()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(div().flex_none().w(tail_w).whitespace_nowrap().child(copy(true)))
+                .child(
+                    div()
+                        .absolute()
+                        .left_full()
+                        .ml(px(MARQUEE_GAP))
+                        .w(tail_w)
+                        .whitespace_nowrap()
+                        .child(copy(false)),
+                ),
+        )
+    }
+
+    /// How far along its pass the line is, in px. The pass is its own width plus the gap, so the
+    /// copy behind it arrives where it started and the wrap is invisible.
+    fn advance(&self, key: u64, text_w: f32, window: &mut Window) -> f32 {
+        let pass = (text_w + MARQUEE_GAP) / MARQUEE_SPEED;
+        let start = {
+            let mut run = self.run.borrow_mut();
+            match *run {
+                Some((k, at)) if k == key => at,
+                _ => {
+                    let at = Instant::now();
+                    *run = Some((key, at));
+                    at
+                }
+            }
+        };
+        let elapsed = start.elapsed().as_secs_f32();
+        if elapsed >= pass * MARQUEE_PASSES {
+            return 0.;
+        }
+        window.request_animation_frame();
+        (elapsed % pass) * MARQUEE_SPEED
+    }
+
+    /// The line's width in px, shaped once for each text and size: the drawn text never wraps.
+    fn width(
+        &self,
+        text: &str,
+        size: f32,
+        weight: FontWeight,
+        window: &mut Window,
+        cx: &App,
+    ) -> f32 {
+        let family = cx.theme().font_family.clone();
+        let key = super::motion::hash((text, size.to_bits(), weight.0.to_bits(), family.as_str()));
+        let cached = *self.shaped.borrow();
+        if cached.0 == key && cached.1 > 0. {
+            return cached.1;
+        }
+        let line = text.replace('\n', " ");
+        let run = TextRun {
+            len: line.len(),
+            font: Font {
+                family,
+                weight,
+                style: FontStyle::Normal,
+                features: FontFeatures::default(),
+                fallbacks: None,
+            },
+            ..Default::default()
+        };
+        let width = window.text_system().shape_line(line.into(), px(size), &[run], None).width();
+        let width = f32::from(width);
+        *self.shaped.borrow_mut() = (key, width);
+        width
+    }
 }
 
 /// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
