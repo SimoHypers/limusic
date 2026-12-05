@@ -4,9 +4,10 @@
 use std::ops::Range;
 
 use gpui::{
-    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FontWeight, Subscription,
-    Window,
+    div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FocusHandle, FontWeight,
+    Subscription, Window,
 };
+use gpui_base::actions::Confirm;
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
@@ -33,6 +34,8 @@ pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
 struct Picker {
     song: SongItem,
     input: Entity<InputState>,
+    /// The picker's own focus, for when the field is not there to hold it.
+    focus: FocusHandle,
     /// What the filter lets through, as last drawn.
     shown: Vec<BrowseItem>,
     _sub: Subscription,
@@ -43,8 +46,19 @@ impl Picker {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search_playlists")));
         let _sub = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
-        input.update(cx, |i, cx| i.focus(window, cx));
-        Picker { song, input, shown: Vec::new(), _sub }
+        let focus = cx.focus_handle();
+        let picker = Picker { song, input, focus, shown: Vec::new(), _sub };
+        // The field is only drawn with more than one playlist to choose between, and the dialog
+        // takes the window's focus as it opens: focus the field, or with no field the picker's own
+        // root, once it has, so typing lands in the field and Enter in the picker.
+        cx.defer_in(window, |this, window, cx| {
+            if this.targets(cx).len() > 1 {
+                this.input.update(cx, |i, cx| i.focus(window, cx));
+            } else {
+                this.focus.focus(window, cx);
+            }
+        });
+        picker
     }
 
     /// The library's playlists the song can go in: not On Repeat (built from plays), not Liked
@@ -58,7 +72,6 @@ impl Picker {
             .and_then(|ids| serde_json::from_str(&ids).ok())
             .unwrap_or_default();
         let local_song = limusic_core::local::is_local_song(&self.song.video_id);
-        let filter = self.input.read(cx).value().trim().to_lowercase();
         cx.global::<nav::Ui>()
             .library
             .read(cx)
@@ -68,9 +81,15 @@ impl Picker {
                 p.id != ON_REPEAT_ID && p.id != LIKED_MUSIC_ID && !read_only.contains(&p.id)
             })
             .filter(|p| !local_song || is_local_playlist(&p.id))
-            .filter(|p| p.title.to_lowercase().contains(&filter))
             .cloned()
             .collect()
+    }
+
+    /// Enter takes the first playlist the filter lets through, or does nothing when it lets none.
+    fn take_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first) = self.shown.first().cloned() else { return };
+        window.close_dialog(cx);
+        add(self.song.clone(), first, cx);
     }
 }
 
@@ -126,23 +145,32 @@ const ROW: f32 = 56.;
 impl Render for Picker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        self.shown = self.targets(cx);
+        let mut targets = self.targets(cx);
+        // A filter field only where there is more than one playlist to filter (`AddToPlaylist`).
+        let filterable = targets.len() > 1;
+        let filter = self.input.read(cx).value().trim().to_lowercase();
+        targets.retain(|p| p.title.to_lowercase().contains(&filter));
+        self.shown = targets;
         let n = self.shown.len();
         let loading = cx.global::<nav::Ui>().library.read(cx).loading;
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .track_focus(&self.focus)
             // Ahead of the field's own bindings: Enter takes the first playlist the filter lets
-            // through, as the web picker's `onkeydown` does (`AddToPlaylist.svelte`).
+            // through, as the web picker's `onkeydown` does (`AddToPlaylist.svelte`). With no
+            // field the picker holds the focus, and Enter is the dialog's `Confirm`: taken here
+            // too, so it neither closes the dialog nor loses the pick.
             .capture_action(cx.listener(|this, _: &Enter, window, cx| {
-                let Some(first) = this.shown.first().cloned() else { return };
                 cx.stop_propagation();
-                window.close_dialog(cx);
-                let song = this.song.clone();
-                add(song, first, cx);
+                this.take_first(window, cx);
             }))
-            .child(Input::new(&self.input))
+            .capture_action(cx.listener(|this, _: &Confirm, window, cx| {
+                cx.stop_propagation();
+                this.take_first(window, cx);
+            }))
+            .when(filterable, |d| d.child(Input::new(&self.input)))
             .child(if n == 0 {
                 let note = t(if loading { "common.loading" } else { "common.no_matches" });
                 div().py_6().text_sm().text_color(muted).child(note).into_any_element()
