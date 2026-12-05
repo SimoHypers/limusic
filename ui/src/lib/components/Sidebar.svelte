@@ -43,7 +43,7 @@
 		toggleSidebar,
 		toast
 	} from '$lib/player.svelte';
-	import { mergeSaved, orderLibrary } from '$lib/personal';
+	import { hiddenParts, hiddenPlaylistIds, mergeSaved, orderLibrary } from '$lib/personal';
 	import { t } from '$lib/i18n.svelte';
 	import { imp } from '$lib/import.svelte';
 
@@ -59,8 +59,16 @@
 	// Pinned first (in pin order), then everything else by last played. Derived here rather than in
 	// the shared `library` store so the Library page keeps YouTube's own ordering. Playlists saved
 	// on this machine sit in the same list: signed out they are the only ones there.
+	// What Settings ▸ General ▸ Sidebar has switched off: the chrome parts by id, the playlists by
+	// browseId. Both are sets, tested per element below.
+	const hidden = $derived(hiddenParts(personal));
+	const hiddenPlaylists = $derived(hiddenPlaylistIds(personal));
+	// Filtered, not reordered: a playlist switched off in Settings keeps its place in the library
+	// and comes back to the same spot in the rail when it's switched on again.
 	const playlists = $derived(
-		orderLibrary(mergeSaved(personal, library.items, 'playlist'), personal)
+		orderLibrary(mergeSaved(personal, library.items, 'playlist'), personal).filter(
+			(pl) => !hiddenPlaylists.has(pl.id)
+		)
 	);
 	// The playlist the queue is playing from (#646), like Spotify's library: its title in the accent
 	// colour, and a speaker while it plays. Not once autoplay has moved on to a radio past its end.
@@ -170,26 +178,30 @@
 					class="h-4 w-4"
 				/>
 			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				class="hover:text-primary"
-				onclick={toggleMode}
-				aria-label={t('a11y.toggle_theme')}
-			>
-				<HugeiconsIcon icon={Sun01Icon} strokeWidth={2} class="h-4 w-4 dark:hidden" />
-				<HugeiconsIcon icon={Moon02Icon} strokeWidth={2} class="hidden h-4 w-4 dark:block" />
-			</Button>
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				class="hover:text-primary"
-				onclick={() => openExternal(DISCORD_URL).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })))}
-				title={t('nav.discord')}
-				aria-label={t('nav.discord')}
-			>
-				<HugeiconsIcon icon={DiscordIcon} strokeWidth={2} class="h-4 w-4" />
-			</Button>
+			{#if !hidden.has('theme')}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="hover:text-primary"
+					onclick={toggleMode}
+					aria-label={t('a11y.toggle_theme')}
+				>
+					<HugeiconsIcon icon={Sun01Icon} strokeWidth={2} class="h-4 w-4 dark:hidden" />
+					<HugeiconsIcon icon={Moon02Icon} strokeWidth={2} class="hidden h-4 w-4 dark:block" />
+				</Button>
+			{/if}
+			{#if !hidden.has('discord')}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					class="hover:text-primary"
+					onclick={() => openExternal(DISCORD_URL).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })))}
+					title={t('nav.discord')}
+					aria-label={t('nav.discord')}
+				>
+					<HugeiconsIcon icon={DiscordIcon} strokeWidth={2} class="h-4 w-4" />
+				</Button>
+			{/if}
 		</div>
 	</div>
 
