@@ -277,6 +277,15 @@ impl Panels {
     pub fn show_lyrics(&self) -> bool {
         self.lyrics && !self.tabs()
     }
+    /// The queue list is on screen: the view's queue tab (tabbed), the side panel (untabbed), or
+    /// theater's queue column. Theater always covers the side panels, so it stands alone.
+    pub fn queue_open(&self) -> bool {
+        if self.theater {
+            self.theater_queue
+        } else {
+            self.queue_lit()
+        }
+    }
     /// The bar's queue button reads as pressed.
     pub fn queue_lit(&self) -> bool {
         if self.tabs() {
@@ -400,7 +409,8 @@ impl Shell {
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
-        let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
+        let queue_list =
+            cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), panels.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
         let flash = cx.new(|_| now::Flash::new());

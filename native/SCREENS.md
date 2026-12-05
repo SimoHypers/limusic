@@ -253,6 +253,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`scroll_to_item` lands at the next layout**, so a render right after it still sees the old
   offset (the queue pill stayed after its click). To act on the new position in the same frame,
   set `base_handle.set_offset` yourself (`QueueList::to_playing`, 2026-12-04).
+- **`scroll_to_item` is non-strict: a row already anywhere on screen does not move.** Re-placing a
+  reopened panel that way kept its stale offset. `scroll_to_item_strict(ix, ScrollStrategy::Top)`
+  always lands it, at the next prepaint, so a `render` that sets it this frame scrolls this frame
+  and a cached view needs a `cx.notify()` (queue, 2026-12-05).
 - **A scroll glide in a cached view: step it from `render`.** Set the offset on the scroll handle
   before the list lays out and call `window.request_animation_frame()`; end it when the handle's
   offset is no longer what the last frame set (the wheel took over). `QueueList::step_glide`
