@@ -296,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
 /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
 /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
 /// the webview can't overwrite them either.
-const UI_SETTINGS: [&str; 34] = [
+const UI_SETTINGS: [&str; 35] = [
     "volume",
     "proxy",
     "quality",
@@ -305,6 +305,7 @@ const UI_SETTINGS: [&str; 34] = [
     "disabled_stream_clients",
     "discord_rpc",
     "discord_rpc_config",
+    "audio_device",
     "close_to_tray",
     "track_notifications",
     "track_notifications_focused",
@@ -465,6 +466,13 @@ pub async fn get_settings(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(serde_json::Value::Object(map))
 }
 
+/// The outputs the OS offers, the one the player is on, and the saved choice: what the picker
+/// behind the player bar's "This computer" arrow draws.
+#[tauri::command]
+pub async fn get_audio_devices(state: St<'_>) -> Result<serde_json::Value, String> {
+    Ok(state.audio_device_state())
+}
+
 #[tauri::command]
 pub async fn set_setting(
     app: tauri::AppHandle,
@@ -556,6 +564,11 @@ pub async fn set_setting(
     // remounts the route afterwards, so what is already on screen follows without a restart.
     if key == "locale" {
         state.it.set_locale(&value);
+    }
+    // The picker is live: the player moves now, not at the next track. A device that is no longer
+    // plugged in lands on the system default, which is what the window is told.
+    if key == "audio_device" {
+        state.reselect_audio_device();
     }
     // Applies to what's fetched from here on: the live queue keeps whatever is already in it.
     if key == "hide_videos" {
