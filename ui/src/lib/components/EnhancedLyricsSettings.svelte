@@ -1,13 +1,15 @@
 <script lang="ts">
 	// Enhanced lyrics (#591), in Playback ▸ Lyrics above the sources, and only there. The tuning rows
 	// only exist while the switch is on, and each slider carries a reset to its default.
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { ArrowTurnBackwardIcon } from '@hugeicons/core-free-icons';
+	import { ArrowTurnBackwardIcon, PauseIcon, PlayIcon } from '@hugeicons/core-free-icons';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Slider } from '$lib/components/ui/slider';
 	import { t, type TranslationKey } from '$lib/i18n.svelte';
+	import { enhancedWordStyle } from '$lib/lyricmotion';
 	import {
 		LYRICS_ANIMS,
 		LYRICS_DEFAULTS,
@@ -18,6 +20,42 @@
 
 	/** Only the sliders get a reset: a switch or a segmented pick is undone in one click anyway. */
 	type Key = 'lyricsAnimStrength' | 'lyricsGlow';
+
+	const PREVIEW_WORDS = [
+		{ text: 'Feel ', start_ms: 200, end_ms: 650 },
+		{ text: 'the ', start_ms: 650, end_ms: 950 },
+		{ text: 'music ', start_ms: 950, end_ms: 1500 },
+		{ text: 'morph', start_ms: 1500, end_ms: 2150 }
+	];
+	const PREVIEW_LOOP_MS = 2700;
+	const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce');
+	let previewMs = $state(1300);
+	let previewPlaying = $state(true);
+	let previewEl = $state<HTMLElement>();
+	let previewInView = $state(true);
+	const previewRunning = $derived(previewPlaying && !reducedMotion.current);
+
+	$effect(() => {
+		const el = previewEl;
+		if (!el) return;
+		const io = new IntersectionObserver(([entry]) => (previewInView = entry.isIntersecting));
+		io.observe(el);
+		return () => io.disconnect();
+	});
+
+	$effect(() => {
+		if (!appearance.enhancedLyrics || reducedMotion.current) {
+			previewMs = 1300;
+			return;
+		}
+		if (!previewPlaying || !previewInView) return;
+		const origin = performance.now() - untrack(() => previewMs);
+		let frame = requestAnimationFrame(function tick(now) {
+			previewMs = (now - origin) % PREVIEW_LOOP_MS;
+			frame = requestAnimationFrame(tick);
+		});
+		return () => cancelAnimationFrame(frame);
+	});
 </script>
 
 {#snippet row(o: { title: string; desc: string; badge?: string; control?: Snippet; below?: Snippet })}
@@ -65,7 +103,7 @@
 <!-- Segmented, like audio quality: one exclusive choice. Wraps rather than overflowing when a
      translation runs long. -->
 {#snippet segmented(key: 'lyricsAnim' | 'lyricsStyle', options: readonly string[], prefix: string)}
-	<div class="inline-flex max-w-full flex-wrap rounded-lg bg-muted p-0.5">
+	<div class="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5">
 		{#each options as opt (opt)}
 			<button
 				type="button"
@@ -129,6 +167,49 @@
 	{#if appearance.enhancedLyrics}
 		<!-- Tinted, so the tuning reads as belonging to the switch above it. -->
 		<div class="divide-y divide-border/60 bg-muted/25">
+			<div class="px-4 py-3">
+				<div class="mb-2 flex items-center justify-between gap-2">
+					<p class="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+						{t('settings.themes.lyrics_preview')}
+					</p>
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						class="text-muted-foreground"
+						disabled={reducedMotion.current}
+						aria-label={t(previewRunning ? 'player.pause' : 'player.play')}
+						title={t(previewRunning ? 'player.pause' : 'player.play')}
+						onclick={() => (previewPlaying = !previewPlaying)}
+					>
+						<HugeiconsIcon
+							icon={previewRunning ? PauseIcon : PlayIcon}
+							size={14}
+							strokeWidth={2}
+						/>
+					</Button>
+				</div>
+				<div
+					bind:this={previewEl}
+					class="flex min-h-11 items-center justify-center rounded-lg border border-border/50 bg-background/60 px-4 py-2.5 font-heading text-lg font-bold tracking-tight"
+				>
+					<span class="inline-flex flex-wrap items-baseline justify-center gap-x-[0.26em]">
+						{#each PREVIEW_WORDS as word, idx (idx)}
+							<span
+								class="inline-block bg-clip-text text-transparent [-webkit-text-fill-color:transparent]"
+								style={enhancedWordStyle(word, previewMs, {
+									anim: appearance.lyricsAnim,
+									style: appearance.lyricsStyle,
+									strength: appearance.lyricsAnimStrength / 100,
+									glow: appearance.lyricsGlow,
+									reducedMotion: reducedMotion.current,
+									index: idx,
+									nextStartMs: PREVIEW_WORDS[idx + 1]?.start_ms
+								})}>{word.text.trimEnd()}</span
+							>
+						{/each}
+					</span>
+				</div>
+			</div>
 			{@render row({
 				title: t('settings.themes.enhanced_lyrics_line_sync'),
 				desc: t('settings.themes.enhanced_lyrics_line_sync_hint'),
