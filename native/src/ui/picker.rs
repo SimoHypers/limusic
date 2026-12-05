@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FontWeight, Subscription,
     Window,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::{is_local_playlist, ON_REPEAT_ID, PLAYLIST_INDEX_READONLY};
@@ -129,41 +129,74 @@ impl Render for Picker {
         self.shown = self.targets(cx);
         let n = self.shown.len();
         let loading = cx.global::<nav::Ui>().library.read(cx).loading;
-        div().flex().flex_col().gap_3().child(Input::new(&self.input)).child(if n == 0 {
-            let note = t(if loading { "common.loading" } else { "common.no_matches" });
-            div().py_6().text_sm().text_color(muted).child(note).into_any_element()
-        } else {
-            // Only the rows on screen are built: a library of hundreds of playlists hovers as
-            // cheaply as one of ten.
-            uniform_list(
-                "picks",
-                n,
-                cx.processor(|this, range: Range<usize>, _, _| {
-                    range.map(|i| this.row(i, this.shown[i].clone())).collect::<Vec<_>>()
-                }),
-            )
-            .h(px((n as f32 * ROW).min(360.)))
-            .into_any_element()
-        })
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // Ahead of the field's own bindings: Enter takes the first playlist the filter lets
+            // through, as the web picker's `onkeydown` does (`AddToPlaylist.svelte`).
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                let Some(first) = this.shown.first().cloned() else { return };
+                cx.stop_propagation();
+                window.close_dialog(cx);
+                let song = this.song.clone();
+                add(song, first, cx);
+            }))
+            .child(Input::new(&self.input))
+            .child(if n == 0 {
+                let note = t(if loading { "common.loading" } else { "common.no_matches" });
+                div().py_6().text_sm().text_color(muted).child(note).into_any_element()
+            } else {
+                // Only the rows on screen are built: a library of hundreds of playlists hovers as
+                // cheaply as one of ten.
+                uniform_list(
+                    "picks",
+                    n,
+                    cx.processor(|this, range: Range<usize>, _, _| {
+                        range.map(|i| this.row(i, this.shown[i].clone())).collect::<Vec<_>>()
+                    }),
+                )
+                .h(px((n as f32 * ROW).min(360.)))
+                .into_any_element()
+            })
     }
 }
 
-/// Add it and say what happened (`addToOne`): added, already there, or refused.
+/// Add it and say what happened (`addToOne`): added, already there, or refused. A song that went
+/// in moves the playlist's count where the sidebar and the cards read it.
 pub(super) fn add(song: SongItem, target: BrowseItem, cx: &mut App) {
     let name = target.title.clone();
-    nav::try_run(cx, move |st| async move {
-        let added = if is_local_playlist(&target.id) {
-            writes::add_to_local_playlist(&st, &target.id, vec![song])?.first() == Some(&true)
-        } else {
-            writes::add_to_playlist(&st, &target.id, &song.video_id, false).await.map_err(|e| {
-                if e == NOT_EDITABLE {
-                    tf("toasts.playlist_not_editable", &[("playlist", &name)])
-                } else {
-                    e
+    let id = target.id.clone();
+    nav::try_run_then(
+        cx,
+        move |st| async move {
+            let added = if is_local_playlist(&target.id) {
+                writes::add_to_local_playlist(&st, &target.id, vec![song])?.first() == Some(&true)
+            } else {
+                writes::add_to_playlist(&st, &target.id, &song.video_id, false).await.map_err(
+                    |e| {
+                        if e == NOT_EDITABLE {
+                            tf("toasts.playlist_not_editable", &[("playlist", &name)])
+                        } else {
+                            e
+                        }
+                    },
+                )?
+            };
+            let key = if added { "toasts.added_one" } else { "toasts.already_in" };
+            Ok((Some(tf(key, &[("playlist", &name)])), added))
+        },
+        move |cx, added: bool| {
+            if !added {
+                return;
+            }
+            let st = nav::state(cx);
+            let library = cx.global::<nav::Ui>().library.clone();
+            library.update(cx, |l, cx| {
+                if l.bump_track_count(&st, &id) {
+                    cx.notify();
                 }
-            })?
-        };
-        let key = if added { "toasts.added_one" } else { "toasts.already_in" };
-        Ok(Some(tf(key, &[("playlist", &name)])))
-    });
+            });
+        },
+    );
 }

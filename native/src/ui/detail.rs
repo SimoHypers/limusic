@@ -47,6 +47,9 @@ pub struct DetailPage {
     rows: Vec<Row>,
     list: ListState,
     loading_more: bool,
+    /// The last page of a long playlist failed: the footer offers a retry and nothing asks again
+    /// by itself, or the end of the list would fetch for as long as it stayed in view.
+    more_failed: bool,
     /// Each shelf's sideways scroll, by its place in the page's shelves.
     shelf_scroll: Vec<ScrollHandle>,
     now: Option<String>,
@@ -90,6 +93,7 @@ impl DetailPage {
             rows: vec![Row::Footer],
             list,
             loading_more: false,
+            more_failed: false,
             shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
             expanded: false,
@@ -164,7 +168,7 @@ impl DetailPage {
     fn load_more(&mut self, cx: &mut Context<Self>) {
         let Some(Data::Playlist(p)) = &self.data else { return };
         let Some(token) = p.continuation.clone() else { return };
-        if self.loading_more {
+        if self.loading_more || self.more_failed {
             return;
         }
         self.loading_more = true;
@@ -177,20 +181,31 @@ impl DetailPage {
             },
             |this, got, cx| {
                 this.loading_more = false;
-                let Some(Data::Playlist(p)) = &mut this.data else { return };
-                match got {
-                    Ok(more) => {
-                        let (at, n) = (1 + p.items.len(), more.items.len());
-                        p.items.extend(more.items);
-                        p.continuation = more.continuation;
-                        this.rows.splice(at..at, (at - 1..at - 1 + n).map(Row::Track));
-                        this.list.splice(at..at, n);
+                let failed = {
+                    let Some(Data::Playlist(p)) = &mut this.data else { return };
+                    match got {
+                        Ok(more) => {
+                            let (at, n) = (1 + p.items.len(), more.items.len());
+                            p.items.extend(more.items);
+                            // An empty page is the end of the list. A page handing back the token
+                            // it was fetched with made no progress: the retry asks again with it
+                            // and the failure stops anything from asking by itself.
+                            let stalled =
+                                more.continuation.is_some() && more.continuation == p.continuation;
+                            p.continuation = if n == 0 { None } else { more.continuation };
+                            this.rows.splice(at..at, (at - 1..at - 1 + n).map(Row::Track));
+                            this.list.splice(at..at, n);
+                            stalled
+                        }
+                        Err(e) => {
+                            tracing::warn!("playlist: next page failed: {e}");
+                            true
+                        }
                     }
-                    Err(e) => {
-                        tracing::warn!("playlist: next page failed: {e}");
-                        p.continuation = None;
-                        super::toast::error(cx, t("toasts.could_not_load_more"));
-                    }
+                };
+                if failed {
+                    this.more_failed = true;
+                    super::toast::error(cx, t("toasts.could_not_load_more"));
                 }
                 cx.notify();
             },
@@ -835,6 +850,23 @@ impl DetailPage {
                     8,
                 )
                 .into_any_element(),
+                _ if self.more_failed => div()
+                    .p_3()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        button("more-retry")
+                            .outline()
+                            .rounded_full()
+                            .px_3()
+                            .label(t("common.try_again"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.more_failed = false;
+                                this.load_more(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
                 _ if self.loading_more => div()
                     .px_4()
                     .children((0..3).map(|_| super::skeleton::row(true)))

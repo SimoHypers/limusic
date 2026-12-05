@@ -172,12 +172,31 @@ pub fn try_run<F>(cx: &App, job: impl FnOnce(Arc<AppState>) -> F + Send + 'stati
 where
     F: Future<Output = Result<Option<String>, String>> + Send + 'static,
 {
+    try_run_then(cx, move |st| async move { job(st).await.map(|msg| (msg, ())) }, |_, ()| {});
+}
+
+/// `try_run` for a write whose outcome the window acts on once it lands, on the UI thread: the
+/// toast to word (if any), then whatever the job handed back, such as a count to move.
+pub fn try_run_then<T, F, G>(
+    cx: &App,
+    job: impl FnOnce(Arc<AppState>) -> F + Send + 'static,
+    then: G,
+) where
+    T: Send + 'static,
+    F: Future<Output = Result<(Option<String>, T), String>> + Send + 'static,
+    G: FnOnce(&mut App, T) + Send + 'static,
+{
     let st = state(cx);
     let job = limusic_core::rt::spawn(async move { job(st).await });
     cx.spawn(async move |cx| {
         let answer = job.await;
         let _ = cx.update(|cx| match answer {
-            Ok(Ok(Some(msg))) => super::toast::success(cx, msg),
+            Ok(Ok((msg, out))) => {
+                if let Some(msg) = msg {
+                    super::toast::success(cx, msg);
+                }
+                then(cx, out);
+            }
             Ok(Err(e)) => super::toast::error(cx, e),
             _ => {}
         });
