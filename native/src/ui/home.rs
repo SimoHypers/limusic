@@ -565,7 +565,10 @@ impl Render for HomePage {
                 let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(HERO_H)));
                 let art = art.filter(|_| at.bottom() > b.origin.y);
                 if let Some(art) = &art {
-                    room::stretch(window, b, at, art.clone());
+                    // Clipped to the art's box, not the page: `room::stretch` draws a texel past
+                    // the box on every side to cut the picture's own edges off, and over the page
+                    // that margin showed as a line of the atlas's next picture under the header.
+                    room::stretch(window, at.intersect(&b), at, art.clone());
                 }
                 hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
             },
