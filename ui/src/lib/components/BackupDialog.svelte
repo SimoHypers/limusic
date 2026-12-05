@@ -2,20 +2,41 @@
 	// Backup and restore (backup.rs): pick what goes into the file, or what comes back out of one.
 	// Both directions show the same five sections, because the interesting question is the same:
 	// which of these, and credentials say so out loud before anything is written or overwritten.
+	import { Checkbox } from 'bits-ui';
 	import { open as openFile } from '@tauri-apps/plugin-dialog';
 	import { relaunch } from '@tauri-apps/plugin-process';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { Alert02Icon, Download04Icon, Upload04Icon } from '@hugeicons/core-free-icons';
+	import {
+		Alert02Icon,
+		DatabaseExportIcon,
+		DatabaseRestoreIcon,
+		File01Icon,
+		FolderOpenIcon,
+		HistoryIcon,
+		Key01Icon,
+		Link01Icon,
+		PlaylistIcon,
+		Refresh01Icon,
+		Settings02Icon,
+		Tick02Icon
+	} from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
-	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as api from '$lib/api';
 	import { toast, ui } from '$lib/player.svelte';
-	import { t } from '$lib/i18n.svelte';
+	import { t, type TranslationKey } from '$lib/i18n.svelte';
 	import { readWebPrefs, writeWebPrefs } from '$lib/webprefs';
 
 	const KINDS = ['settings', 'playlists', 'history', 'connections', 'credentials'] as const;
 	type Kind = (typeof KINDS)[number];
+	const ICONS = {
+		settings: Settings02Icon,
+		playlists: PlaylistIcon,
+		history: HistoryIcon,
+		connections: Link01Icon,
+		credentials: Key01Icon
+	};
+	const LABEL = 'mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
 
 	const today = () => new Date().toISOString().slice(0, 10);
 
@@ -26,8 +47,27 @@
 
 	const mode = $derived(ui.backupMode);
 	const open = $derived(ui.backupMode !== null);
-	/** Credentials are the one section that starts unticked: they are the reason this dialog warns. */
-	const hasCredentials = $derived(picked.includes('credentials'));
+	const restoring = $derived(mode === 'restore');
+	const fileName = $derived(path.split(/[\\/]/).pop() ?? '');
+	const madeOn = $derived(
+		manifest
+			? new Date(manifest.exported_at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })
+			: ''
+	);
+
+	function count(kind: Kind): number {
+		const c = manifest?.counts;
+		if (!c) return 0;
+		if (kind === 'settings') return c.settings + c.web;
+		if (kind === 'playlists') return c.playlists;
+		if (kind === 'history') return c.plays;
+		if (kind === 'connections') return c.connections;
+		return c.credentials + c.accounts;
+	}
+
+	/** The unit under a section's count, singular for exactly one. */
+	const unit = (kind: Kind, n: number) =>
+		t(`backup.unit_${kind}${n === 1 ? '_one' : ''}` as TranslationKey);
 
 	function reset() {
 		manifest = null;
@@ -35,6 +75,10 @@
 		picked = [];
 		busy = false;
 	}
+
+	/** Everything the file or this install has, less credentials, which are only ever opted into. */
+	const defaults = (m: api.BackupManifest) =>
+		KINDS.filter((k) => m.present.includes(k) && k !== 'credentials');
 
 	// Opening reads the live counts for an export, and waits for a file to be picked for a restore.
 	$effect(() => {
@@ -50,7 +94,7 @@
 				// next open, which would then show yesterday's numbers.
 				if (ui.backupMode !== 'export') return;
 				manifest = m;
-				picked = KINDS.filter((k) => m.present.includes(k) && k !== 'credentials');
+				picked = defaults(m);
 			})
 			.catch((e) => {
 				toast.error(String(e));
@@ -70,7 +114,7 @@
 			const m = await api.backupManifest(chosen);
 			manifest = m;
 			path = chosen;
-			picked = KINDS.filter((k) => m.present.includes(k) && k !== 'credentials');
+			picked = defaults(m);
 		} catch (e) {
 			toast.error(errorText(String(e)));
 		} finally {
@@ -122,134 +166,165 @@
 	}
 
 	function switched(o: boolean) {
-		if (!o) ui.backupMode = null;
+		if (!o && !busy) ui.backupMode = null;
 	}
 </script>
 
+{#snippet card(kind: Kind)}
+	{@const present = manifest?.present.includes(kind) ?? false}
+	{@const n = count(kind)}
+	{@const danger = kind === 'credentials'}
+	<!-- The whole card is the checkbox: one target, the name and hint are its label. Ticked shows as
+	     a tint, not a coloured outline: a bright 1px border reads thinner on the rounded corners
+	     than on the straight edges. -->
+	<Checkbox.Root
+		checked={picked.includes(kind)}
+		onCheckedChange={(v) => toggle(kind, v)}
+		disabled={!present || busy}
+		class="group flex w-full cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-3 text-left outline-none transition-colors hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:border-border {danger
+			? 'data-checked:bg-destructive/10'
+			: 'data-checked:bg-primary/10'}"
+	>
+		<span
+			class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-disabled:opacity-50 {danger
+				? 'group-data-checked:bg-destructive/12 group-data-checked:text-destructive'
+				: 'group-data-checked:bg-primary/12 group-data-checked:text-primary'}"
+		>
+			<HugeiconsIcon icon={ICONS[kind]} class="size-[18px]" />
+		</span>
+		<span class="min-w-0 flex-1 group-disabled:opacity-50">
+			<span class="block text-sm font-medium">{t(`backup.kind_${kind}`)}</span>
+			<span class="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+				{t(`backup.kind_${kind}_hint`)}
+			</span>
+		</span>
+		<span class="w-20 shrink-0 text-right">
+			{#if !manifest}
+				<span class="ml-auto block h-6 w-10 animate-pulse rounded-md bg-muted"></span>
+			{:else if present}
+				<span class="block text-lg font-semibold leading-6 tabular-nums">{n.toLocaleString()}</span>
+				<span class="block text-[11px] leading-4 text-muted-foreground">{unit(kind, n)}</span>
+			{:else}
+				<span class="block text-[11px] leading-4 text-muted-foreground">
+					{t('backup.not_in_file')}
+				</span>
+			{/if}
+		</span>
+		<span
+			class="flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-input transition-colors group-disabled:opacity-40 {danger
+				? 'text-destructive group-data-checked:border-destructive group-data-checked:bg-destructive/15'
+				: 'text-primary-foreground group-data-checked:border-primary group-data-checked:bg-primary'}"
+			aria-hidden="true"
+		>
+			{#if picked.includes(kind)}<HugeiconsIcon icon={Tick02Icon} class="size-3" />{/if}
+		</span>
+	</Checkbox.Root>
+{/snippet}
+
 <Dialog.Root {open} onOpenChange={switched}>
-	<Dialog.Content class="sm:max-w-lg">
-		<Dialog.Header>
-			<Dialog.Title>
-				{mode === 'restore' ? t('backup.restore_title') : t('backup.export_title')}
-			</Dialog.Title>
-			<Dialog.Description>
-				{mode === 'restore' ? t('backup.restore_desc') : t('backup.export_desc')}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		{#if manifest === null}
-			<div class="flex flex-col items-center gap-3 py-6 text-center">
-				{#if busy}
-					<p class="text-sm text-muted-foreground">{t('common.loading')}</p>
-				{:else}
-					<p class="max-w-sm text-xs leading-relaxed text-muted-foreground">
-						{t('backup.choose_file_hint')}
-					</p>
-					<Button class="gap-1.5" onclick={chooseFile}>
-						<HugeiconsIcon icon={Upload04Icon} class="h-4 w-4" />
-						{t('backup.choose_file')}
-					</Button>
-				{/if}
+	<Dialog.Content stacked class="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+		<div class="flex items-start gap-3 px-6 pb-4 pr-14 pt-6">
+			<div
+				class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+			>
+				<HugeiconsIcon
+					icon={restoring ? DatabaseRestoreIcon : DatabaseExportIcon}
+					class="size-5"
+				/>
 			</div>
-		{:else}
-			<div class="flex flex-col gap-1">
-				{#each KINDS as kind (kind)}
-					{#if manifest.present.includes(kind)}
-						{@const counts = manifest.counts}
-						{@const n =
-							kind === 'settings'
-								? counts.settings + counts.web
-								: kind === 'playlists'
-									? counts.playlists
-									: kind === 'history'
-										? counts.plays
-										: kind === 'connections'
-											? counts.connections
-											: counts.credentials + counts.accounts}
-						<!-- The credentials row is the one with a warning: it is the only section that
-						     carries a way into the person's account. -->
-						<label
-							class="flex cursor-pointer items-start gap-3 rounded-lg px-1 py-2.5 transition-colors hover:bg-muted/40"
-						>
-							<Checkbox
-								class="mt-0.5"
-								checked={picked.includes(kind)}
-								onCheckedChange={(v) => toggle(kind, !!v)}
-							/>
-							<span class="min-w-0 flex-1">
-								<span class="flex items-center gap-1.5 text-sm font-medium">
-									{kind === 'credentials'
-										? t('backup.kind_credentials')
-										: kind === 'connections'
-											? t('backup.kind_connections')
-											: kind === 'history'
-												? t('backup.kind_history')
-												: kind === 'playlists'
-													? t('backup.kind_playlists')
-													: t('backup.kind_settings')}
-									{#if kind === 'credentials'}
-										<HugeiconsIcon icon={Alert02Icon} class="h-4 w-4 text-destructive" />
-									{/if}
-								</span>
-								<span class="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-									{kind === 'credentials'
-										? t('backup.kind_credentials_hint')
-										: kind === 'connections'
-											? t('backup.kind_connections_hint')
-											: kind === 'history'
-												? t('backup.kind_history_hint')
-												: kind === 'playlists'
-													? t('backup.kind_playlists_hint')
-													: t('backup.kind_settings_hint')}
-								</span>
-							</span>
-							<span class="shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">
-								{kind === 'playlists'
-									? t('backup.count_playlists', {
-											n: String(n),
-											m: String(counts.playlist_tracks)
-										})
-									: kind === 'history'
-										? t('backup.count_plays', { n: String(n) })
-										: kind === 'credentials'
-											? t('backup.count_credentials', { n: String(n) })
-											: t('backup.count_items', { n: String(n) })}
-							</span>
-						</label>
-					{/if}
-				{/each}
+			<div class="min-w-0">
+				<Dialog.Title class="font-heading text-base font-semibold">
+					{restoring ? t('backup.restore_title') : t('backup.export_title')}
+				</Dialog.Title>
+				<Dialog.Description class="text-xs leading-relaxed text-muted-foreground">
+					{restoring ? t('backup.restore_desc') : t('backup.export_desc')}
+				</Dialog.Description>
 			</div>
+		</div>
 
-			{#if hasCredentials}
-				<div
-					class="mt-2 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2.5 text-xs leading-relaxed text-destructive"
+		<div class="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+			{#if restoring && !manifest}
+				<!-- Nothing to show until there is a file, so the file is the whole body. -->
+				<button
+					type="button"
+					class="flex w-full cursor-pointer flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-10 text-center outline-none transition-colors hover:border-foreground/30 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+					onclick={chooseFile}
+					disabled={busy}
 				>
-					<HugeiconsIcon icon={Alert02Icon} class="mt-0.5 h-4 w-4 shrink-0" />
-					<span>
-						{mode === 'restore' ? t('backup.warn_credentials_restore') : t('backup.warn_credentials')}
+					<span
+						class="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground"
+					>
+						<HugeiconsIcon icon={FolderOpenIcon} class="size-6" />
 					</span>
+					<span class="text-sm font-medium">
+						{busy ? t('common.loading') : t('backup.choose_file')}
+					</span>
+					<span class="max-w-xs text-xs leading-relaxed text-muted-foreground">
+						{t('backup.choose_file_hint')}
+					</span>
+				</button>
+			{:else}
+				{#if restoring && manifest}
+					<!-- Which file this is, before anything in it is trusted with this install. -->
+					<div class="mb-5 flex items-center gap-3 rounded-xl bg-muted/50 px-3.5 py-3">
+						<HugeiconsIcon icon={File01Icon} class="size-5 shrink-0 text-muted-foreground" />
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-medium" title={path}>{fileName}</span>
+							<span class="block text-xs text-muted-foreground">
+								{t('backup.file_made', { version: manifest.app_version, date: madeOn })}
+							</span>
+						</span>
+						<Button variant="ghost" size="sm" onclick={chooseFile} disabled={busy}>
+							{t('backup.change_file')}
+						</Button>
+					</div>
+				{/if}
+
+				<h3 class={LABEL}>{t('backup.group_data')}</h3>
+				<div class="grid gap-2">
+					{#each KINDS.slice(0, 4) as kind (kind)}{@render card(kind)}{/each}
 				</div>
-			{/if}
 
-			{#if mode === 'restore'}
-				<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-					{t('backup.warn_replace')}
-					{t('backup.restart_note')}
-				</p>
-			{/if}
+				<h3 class="{LABEL} mt-5">{t('backup.group_sign_in')}</h3>
+				{@render card('credentials')}
+				{#if picked.includes('credentials')}
+					<p class="mt-2 flex gap-2 px-1 text-xs leading-relaxed text-destructive" role="alert">
+						<HugeiconsIcon icon={Alert02Icon} class="mt-px size-4 shrink-0" />
+						{restoring ? t('backup.warn_credentials_restore') : t('backup.warn_credentials')}
+					</p>
+				{/if}
 
-			<div class="mt-4 flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (ui.backupMode = null)} disabled={busy}>
-					{t('common.cancel')}
-				</Button>
-				<Button class="gap-1.5" onclick={run} disabled={busy || !picked.length}>
-					<HugeiconsIcon
-						icon={mode === 'restore' ? Upload04Icon : Download04Icon}
-						class="h-4 w-4"
-					/>
-					{mode === 'restore' ? t('backup.restore_action') : t('backup.export_action')}
-				</Button>
-			</div>
-		{/if}
+				{#if restoring}
+					<ul class="mt-5 grid gap-2.5 text-xs leading-relaxed text-muted-foreground">
+						<li class="flex gap-2.5">
+							<HugeiconsIcon icon={DatabaseRestoreIcon} class="mt-px size-4 shrink-0" />
+							{t('backup.warn_replace')}
+						</li>
+						<li class="flex gap-2.5">
+							<HugeiconsIcon icon={Refresh01Icon} class="mt-px size-4 shrink-0" />
+							{t('backup.restart_note')}
+						</li>
+					</ul>
+				{/if}
+			{/if}
+		</div>
+
+		<div class="flex items-center gap-2 border-t px-6 py-4">
+			<span class="flex-1 text-xs tabular-nums text-muted-foreground">
+				{#if manifest}{t('backup.picked', { n: picked.length, total: manifest.present.length })}{/if}
+			</span>
+			<Button variant="ghost" size="sm" onclick={() => (ui.backupMode = null)} disabled={busy}>
+				{t('common.cancel')}
+			</Button>
+			<Button
+				size="sm"
+				variant={restoring && picked.includes('credentials') ? 'destructive' : 'default'}
+				onclick={run}
+				disabled={busy || !manifest || !picked.length}
+			>
+				<HugeiconsIcon icon={restoring ? DatabaseRestoreIcon : DatabaseExportIcon} class="size-4" />
+				{restoring ? t('backup.restore_action') : t('backup.export_action')}
+			</Button>
+		</div>
 	</Dialog.Content>
 </Dialog.Root>
