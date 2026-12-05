@@ -893,7 +893,12 @@ impl Render for LyricsView {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(fg)
                                 .hover(|d| d.bg(skeleton.opacity(0.4)))
-                                .child(widgets::icon("Search01Icon").size(px(14.)).flex_none())
+                                .child(
+                                    widgets::icon("Search01Icon")
+                                        .size(px(14.))
+                                        .flex_none()
+                                        .text_color(fg),
+                                )
                                 .child(t("lyrics.find"))
                                 .on_click(move |_, _, cx| {
                                     let _ = open.update(cx, |this, cx| {
@@ -1276,7 +1281,9 @@ impl Render for LyricsView {
                             .text_color(primary)
                             .child(offset_label(offset))
                     }))
-                    .child(widgets::icon("ArrowUp01Icon").size(px(12.)).flex_none());
+                    .child(
+                        widgets::icon("ArrowUp01Icon").size(px(12.)).flex_none().text_color(muted),
+                    );
                 let picker = cx.entity().downgrade();
                 let handle = picker.clone();
                 Popover::new("lyrics-source-menu")
@@ -1347,7 +1354,7 @@ impl Render for LyricsView {
                 .gap_1()
                 .text_xs()
                 .text_color(muted)
-                .children(source)
+                .children(source.map(|s| div().flex_1().min_w_0().child(s)))
                 .children(translate)
                 .children(romanize)
                 .children(resize)
