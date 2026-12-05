@@ -434,7 +434,8 @@ impl LyricsView {
 impl Render for LyricsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let (fg, muted, border, primary) =
+            (theme.foreground, theme.muted_foreground, theme.border, theme.primary);
         let skeleton = theme.muted;
         let dark = theme.is_dark();
         let ink = ink(cx);
@@ -787,7 +788,7 @@ impl Render for LyricsView {
         let view = cx.entity().downgrade();
         let footer = lyrics.filter(|_| !loading).map(|ly| {
             let romanize = can_romanize.then(|| {
-                let color = if prefs.romanized { theme.primary } else { muted };
+                let color = if prefs.romanized { primary } else { muted };
                 let at = view.clone();
                 widgets::button("lyrics-romanize")
                     .custom(widgets::ghost(color, cx))
@@ -810,8 +811,7 @@ impl Render for LyricsView {
                     })
             });
             let resize = can_resize.then(|| {
-                let color =
-                    if (prefs.size - 1.).abs() > f32::EPSILON { theme.primary } else { muted };
+                let color = if (prefs.size - 1.).abs() > f32::EPSILON { primary } else { muted };
                 let trigger = widgets::button("lyrics-size")
                     .custom(widgets::ghost(color, cx))
                     .icon(Icon::new(Hi("TextFontIcon")))
