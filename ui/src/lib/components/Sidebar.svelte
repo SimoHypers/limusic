@@ -111,12 +111,7 @@
 	// breakpoint, so the button is hidden there and `wide()` has nothing to drop. Every expanded
 	// style is an `lg:` class, so collapsing is just not emitting them. The flag lives in `ui`
 	// because the overlays that offset by the sidebar's width read it too.
-	const large = new MediaQuery('(min-width: 64rem)');
-	// Collapsed whenever the rail is narrow, not only when the user collapsed it. `wide()` drops its
-	// `lg:` classes below lg by itself, but the one collapsed style that is not `lg:`-prefixed, the
-	// column of icon buttons at the top, read the preference alone — so a window narrowed below lg
-	// kept the row, and two 32px buttons plus the gap overflowed the 64px rail's 40px of padding box.
-	const collapsed = $derived(ui.sidebarCollapsed || !large.current);
+	const collapsed = $derived(ui.sidebarCollapsed);
 
 	// A Spotify import working in the background (#375): what it is doing, and how far along.
 	const importing = $derived.by(() => {
@@ -157,8 +152,8 @@
 >
 	<div class="flex items-center justify-center px-2 py-2 {wide('lg:justify-between')}">
 		<span class="hidden font-heading text-lg font-bold tracking-tight {wide('lg:block')}">Limusic</span>
-		<!-- Column when collapsed: the two buttons don't fit side by side in the 64px rail. -->
-		<div class="flex items-center gap-1 {collapsed ? 'flex-col' : ''}">
+		<!-- Column on the 64px rail (two buttons don't fit side by side), a row only when wide (#886). -->
+		<div class="flex flex-col items-center gap-1 {wide('lg:flex-row')}">
 			<Button
 				variant="ghost"
 				size="icon-sm"
