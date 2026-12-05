@@ -41,9 +41,9 @@ pub enum From {
     },
 }
 
-/// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
-/// link to share, and from the queue, taking it out.
-// shortcut: no dislike, block artist or edit scrobble; left out of M3's gaps (owner, 2026-12-02).
+/// What the menu offers for `song`: play next, add to queue, radio, like and dislike, the artist
+/// and the album, a link to share, and from the queue, taking it out.
+// shortcut: no block artist or edit scrobble; left out of M3's gaps (owner, 2026-12-02).
 pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
@@ -92,6 +92,28 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             })
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 super::rating::toggle_like(&s, cx)
+            }),
+        );
+    }
+    // At every width, the way the web's menu keeps it: a dislike is never the action a bar's own
+    // button took, so the menu is the one place it is always reachable. Lit in the foreground,
+    // since the accent reads as approval.
+    if !local {
+        let disliked = super::rating::rating_of(song, cx) == Rating::Dislike;
+        let s = song.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(if disliked {
+                "player.remove_dislike"
+            } else {
+                "common.dislike"
+            }))
+            .icon(if disliked {
+                Icon::new(Hi("ThumbsDownIconFill"))
+            } else {
+                Icon::new(Hi("ThumbsDownIcon"))
+            })
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                super::rating::toggle_dislike(&s, cx)
             }),
         );
     }

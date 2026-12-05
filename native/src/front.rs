@@ -223,6 +223,8 @@ icons!(
     SuggestedIcon,
     Sun01Icon,
     TextFontIcon,
+    ThumbsDownIcon,
+    ThumbsDownIconFill,
     ThumbsUpIcon,
     ThumbsUpIconFill,
     Tick02Icon,

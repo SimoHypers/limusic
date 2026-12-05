@@ -473,13 +473,17 @@ impl Render for PlayerBar {
                         },
                     }),
             )
-            // The heart (`toggleLike`, not for a file on this machine), save to playlist and the ⋮
-            // menu, one cluster. Under the web's `lg` width the first two drop and the menu
-            // carries them.
+            // The heart and the dislike (`toggleLike`, not for a file on this machine), save to
+            // playlist and the ⋮ menu, one cluster. Under the web's `lg` width the first three
+            // drop and the menu carries them.
             .when_some(song, |d, song| {
                 let local = limusic_core::local::is_local_song(&song.video_id);
-                let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
-                let (save, menu) = (song.clone(), song.clone());
+                let rated = super::rating::rating_of(&song, cx);
+                let liked = rated == innertube::Rating::Like;
+                // A dislike fills plain in the foreground, since the accent reads as approval.
+                let disliked = rated == innertube::Rating::Dislike;
+                let thumb = if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" };
+                let (save, menu, hate) = (song.clone(), song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
                 let more = button("more")
                     .custom(ghost(muted, cx))
@@ -517,6 +521,19 @@ impl Render for PlayerBar {
                                             .transform(Transformation::scale(size(pop, pop)))
                                     }),
                                 )
+                                .child(icon_button(
+                                    "dislike",
+                                    thumb,
+                                    16.,
+                                    t(if disliked {
+                                        "player.remove_dislike"
+                                    } else {
+                                        "common.dislike"
+                                    }),
+                                    if disliked { fg } else { muted },
+                                    cx,
+                                    move |_, _, cx| super::rating::toggle_dislike(&hate, cx),
+                                ))
                             })
                             .child(icon_button(
                                 "save",
