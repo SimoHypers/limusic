@@ -1218,13 +1218,15 @@ impl Render for LyricsView {
             // timing stepper under it. A pick or a nudge is marked the way the web marks them.
             let source = {
                 let label = attribution.clone().unwrap_or_else(|| t("lyrics.find"));
+                // An inline pill inside a flexible, left-aligned wrapper, as the web's trigger
+                // is: the button itself must not stretch, or its label centres on the whole row.
                 let trigger = widgets::button("lyrics-source")
                     .custom(widgets::ghost(muted, cx))
-                    .flex_1()
                     .min_w_0()
                     .justify_start()
                     .h_6()
-                    .px_2()
+                    .pl_2()
+                    .pr_1p5()
                     .gap_1p5()
                     .rounded_full()
                     .tooltip(if pinned { t("lyrics.chosen") } else { label.clone() })
@@ -1242,7 +1244,8 @@ impl Render for LyricsView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(primary)
                             .child(offset_label(offset))
-                    }));
+                    }))
+                    .child(widgets::icon("ArrowUp01Icon").size(px(12.)).flex_none());
                 let picker = cx.entity().downgrade();
                 let handle = picker.clone();
                 Popover::new("lyrics-source-menu")
@@ -1256,7 +1259,7 @@ impl Render for LyricsView {
                         });
                     })
                     .trigger(trigger)
-                    .trigger_style(StyleRefinement::default().flex_1().min_w_0())
+                    .trigger_style(StyleRefinement::default().min_w_0())
                     .w(px(300.))
                     .p_0()
                     .rounded(theme::radius_xl())
