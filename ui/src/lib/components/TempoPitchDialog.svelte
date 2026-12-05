@@ -3,6 +3,7 @@
 	// ready-made sound, or adjust one yourself. Every change applies on release, nothing waits for
 	// Done, and the reverb's engineering controls stay folded away until asked for.
 	import { untrack } from 'svelte';
+	import { fly } from 'svelte/transition';
 	import { RadioGroup } from 'bits-ui';
 	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
 	import {
@@ -23,7 +24,6 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Slider } from '$lib/components/ui/slider';
-	import * as Dialog from '$lib/components/ui/dialog';
 	import type { Reverb } from '$lib/api';
 	import { inRoom } from '$lib/lt.svelte';
 	import { playback, setTempoPitch } from '$lib/player.svelte';
@@ -46,6 +46,30 @@
 	} from '$lib/effect-presets';
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
+
+	// The panel floats over the page instead of a modal dialog, so the player bar stays usable while
+	// the effects are tuned. Nothing is portaled or centred: it sits above the bar, and its distance
+	// from the bottom is whatever the bar currently measures, since the bar mounts with the first
+	// track and is taller at the sm breakpoint.
+	let panel = $state<HTMLElement | null>(null);
+	let barHeight = $state(0);
+	const measureBar = () => {
+		const bar = document.querySelector('[data-player-bar]');
+		barHeight = bar ? Math.max(0, window.innerHeight - bar.getBoundingClientRect().top) : 0;
+	};
+	// pre, so the height is known before the panel first paints and it never shows up a bar's height
+	// too low and jumps.
+	$effect.pre(() => {
+		if (!open) return;
+		void playback.now;
+		measureBar();
+	});
+	$effect(() => {
+		if (!open) return;
+		untrack(() => panel?.focus({ preventScroll: true }));
+		window.addEventListener('resize', measureBar);
+		return () => window.removeEventListener('resize', measureBar);
+	});
 
 	const BUILTIN_ICONS: Record<BuiltinId, IconSvgElement> = {
 		original: MusicNote01Icon,
@@ -263,22 +287,44 @@
 	</div>
 {/snippet}
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
-		<div class="flex items-start gap-3 px-6 pb-4 pr-14 pt-6">
+{#if open}
+	<!-- Not a dialog: no backdrop, and a click outside leaves it open, so the bar underneath keeps
+	     pausing, seeking and skipping while a setting is compared. ✕, Done, the bar's own button and
+	     Escape (which reaches here because opening moves focus into the panel) close it. -->
+	<div
+		bind:this={panel}
+		role="dialog"
+		aria-modal="false"
+		aria-label={t('dialogs.tempo_pitch.title')}
+		tabindex="-1"
+		style="bottom:{barHeight + 8}px;max-height:calc(100dvh - {barHeight + 16}px)"
+		class="fixed end-2 z-40 flex w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border bg-card text-sm shadow-2xl outline-none"
+		transition:fly={{ x: 24, duration: 200 }}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') open = false;
+		}}
+	>
+		<div class="flex items-start gap-3 px-6 pb-4 pe-14 pt-6">
 			<span
 				class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
 			>
 				<HugeiconsIcon icon={PreferenceVerticalIcon} class="h-5 w-5" />
 			</span>
 			<div class="min-w-0">
-				<Dialog.Title class="font-heading text-base font-semibold">
-					{t('dialogs.tempo_pitch.title')}
-				</Dialog.Title>
-				<Dialog.Description class="text-xs leading-relaxed text-muted-foreground">
+				<h2 class="font-heading text-base font-semibold">{t('dialogs.tempo_pitch.title')}</h2>
+				<p class="text-xs leading-relaxed text-muted-foreground">
 					{t('dialogs.tempo_pitch.desc')}
-				</Dialog.Description>
+				</p>
 			</div>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				class="absolute end-4 top-4"
+				onclick={() => (open = false)}
+				aria-label={t('common.close')}
+			>
+				<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="h-4 w-4" />
+			</Button>
 		</div>
 
 		<div class="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
@@ -547,5 +593,5 @@
 			</Button>
 			<Button size="sm" onclick={() => (open = false)}>{t('common.done')}</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+{/if}
