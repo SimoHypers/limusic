@@ -191,8 +191,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Playing from, rows, autoplay divider, in the panel and the player tab
 - [x] Remove (row menu), drag to reorder, Autoplay switch, Back to, Clear queue (merged 224735bf)
 - [x] Time left, queue-ends line, gliding Now playing pill, dynamic shuffle star (merged 224735bf)
-- [x] Pin to top (594a6393)
-- [x] Duplicate prevention (594a6393: `insert_queued` moves a copy waiting in the manual block;
+- [x] Pin to top (c3f35994)
+- [x] Duplicate prevention (c3f35994: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
 - [ ] Row arrive and leave motion
 
