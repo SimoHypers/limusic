@@ -2084,7 +2084,10 @@ impl Render for SearchPage {
                 let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(WASH_H)));
                 let shown = at.bottom() > b.origin.y;
                 if shown {
-                    room::stretch(window, b, at, art.clone());
+                    // The clip is the picture's own box, never the page: `stretch` draws one
+                    // texel past the box so the atlas neighbour is cut, and with the page as the
+                    // clip that texel row lands on screen as a strip across the results.
+                    room::stretch(window, at.intersect(&b), at, art.clone());
                 }
                 super::hover::BACKDROP.set(if shown { vec![(art, at)] } else { Vec::new() });
             },
