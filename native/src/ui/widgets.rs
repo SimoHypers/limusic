@@ -25,6 +25,13 @@ pub(super) fn icon(name: &str) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none()
 }
 
+/// YouTube's explicit mark (`ExplicitIcon.svelte`): "E" in a rounded square, in the muted colour
+/// the web gives it. The web draws it itself because the HugeIcons free set has none, so the asset
+/// is that drawing.
+pub(super) fn explicit_mark(size: f32, colour: Hsla) -> gpui::Svg {
+    icon("ExplicitIcon").size(px(size)).text_color(colour)
+}
+
 /// Google's art at `px`, as the web UI's `thumb()` asks for it: `=w<n>-h<n>` or `=s<n>`.
 pub(super) fn thumb(url: &str, px: u32) -> String {
     let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();

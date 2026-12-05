@@ -273,7 +273,7 @@ pub fn face(
     };
     let play = (!round).then(|| play_spot(item, id, live, look, cx));
     let more = more_spot(id, live, look.t, 12., 12., bg.opacity(0.9), fg);
-    let text = caption(item, round, cx);
+    let text = caption(item, round, true, cx);
     let cover_box = div()
         .relative()
         .size(px(side))
@@ -476,18 +476,30 @@ fn stack_face(
                 .child(play_spot(item, id, live, look, cx))
                 .child(more_spot(id, live, look.t, 8., 24., bg.opacity(0.9), fg)),
         )
-        .child(caption(item, false, cx))
+        .child(caption(item, false, false, cx))
 }
 
-/// A card's title and subtitle under its picture.
-fn caption(item: &BrowseItem, round: bool, cx: &App) -> Div {
+/// A card's title and subtitle under its picture. `mark` puts YouTube's explicit mark in front of
+/// the subtitle (MediaCard.svelte's; PortraitCard and StackCard have none), and the line shows for
+/// the mark alone.
+fn caption(item: &BrowseItem, round: bool, mark: bool, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
     div()
         .min_w_0()
         .when(round, |d| d.text_center())
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(item.title.clone()))
-        .when_some(item.subtitle.clone().filter(|s| !s.is_empty()), |d, sub| {
-            d.child(div().text_xs().text_color(muted).truncate().child(sub))
+        .when((mark && item.explicit) || sub.is_some(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .when(mark && item.explicit, |d| d.child(explicit_mark(12., muted)))
+                    .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub))),
+            )
         })
 }
 

@@ -520,7 +520,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
-            this.show_page(cx)
+            this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
@@ -583,12 +583,12 @@ impl Shell {
             epoch,
             _subs: subs,
         };
-        shell.show_page(cx);
+        shell.show_page(window, cx);
         shell
     }
 
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
-    fn show_page(&mut self, cx: &mut Context<Self>) {
+    fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
         layer.update(cx, |l, cx| {
             l.clear();
@@ -613,7 +613,12 @@ impl Shell {
             }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
-            Page::Home | Page::Search => {}
+            Page::Search => {
+                // Back and the sidebar land on the search this entry holds (`afterNavigate`).
+                let route = self.nav.read(cx).search().cloned();
+                self.search.update(cx, |s, cx| s.restore(route, window, cx));
+            }
+            Page::Home => {}
         }
         cx.notify();
     }

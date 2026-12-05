@@ -331,6 +331,9 @@ pub(super) fn row_face(
                         .text_color(muted)
                         // In front of the artist, where the explicit mark goes: it says where the
                         // track came from, and the title keeps its whole width to truncate in.
+                        // The narrow queue panel drops it (`hideRating`): the queue is not where you
+                        // decide what to listen to.
+                        .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
                         .when(opts.queue && song.pinned, |d| d.child(pin_mark(id, cx)))
                         .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                         .child(div().min_w_0().truncate().child(second)),

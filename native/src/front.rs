@@ -160,6 +160,7 @@ icons!(
     DiscordIcon,
     DriveIcon,
     DynamicShuffleIcon,
+    ExplicitIcon,
     FavouriteIcon,
     FavouriteIconFill,
     FullScreenIcon,
