@@ -814,6 +814,7 @@ impl Render for LyricsView {
         let l = self.lyrics.read(cx);
         let (loading, id) = (l.loading, l.id.clone());
         let lyrics = l.lyrics.clone().filter(|_| pb.now.as_ref().is_some_and(|n| n.video_id == id));
+        let view_handle = cx.entity().downgrade();
         let prefs = *self.prefs.read(cx);
         let show_rom = prefs.romanized
             && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
@@ -870,7 +871,37 @@ impl Render for LyricsView {
                                 .text_xs()
                                 .text_color(muted.opacity(0.8))
                                 .child(t("lyrics.none_found_hint")),
-                        ),
+                        )
+                        // The web's bordered pill under the hint (`LyricsView.svelte`'s
+                        // `none_found` block): the way to the source picker when the song has
+                        // nothing to show.
+                        .child({
+                            let open = view_handle.clone();
+                            div()
+                                .id("lyrics-find")
+                                .mt_2()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(border)
+                                .px_3()
+                                .py_1p5()
+                                .cursor_pointer()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(fg)
+                                .hover(|d| d.bg(skeleton.opacity(0.4)))
+                                .child(widgets::icon("Search01Icon").size(px(14.)).flex_none())
+                                .child(t("lyrics.find"))
+                                .on_click(move |_, _, cx| {
+                                    let _ = open.update(cx, |this, cx| {
+                                        this.source_open = true;
+                                        cx.notify();
+                                    });
+                                })
+                        }),
                 )
                 .into_any_element(),
             None => scroller.into_any_element(),
@@ -1216,7 +1247,7 @@ impl Render for LyricsView {
             });
             // The source is the switch (#23): the attribution opens the source picker, with the
             // timing stepper under it. A pick or a nudge is marked the way the web marks them.
-            let source = {
+            let source = lyrics_here.then(|| {
                 let label = attribution.clone().unwrap_or_else(|| t("lyrics.find"));
                 // An inline pill inside a flexible, left-aligned wrapper, as the web's trigger
                 // is: the button itself must not stretch, or its label centres on the whole row.
@@ -1269,7 +1300,7 @@ impl Render for LyricsView {
                             .unwrap_or_else(|_| Empty.into_any_element())
                     })
                     .into_any_element()
-            };
+            });
             let resize = can_resize.then(|| {
                 let color = if (prefs.size - 1.).abs() > f32::EPSILON { primary } else { muted };
                 let trigger = widgets::button("lyrics-size")
@@ -1316,7 +1347,7 @@ impl Render for LyricsView {
                 .gap_1()
                 .text_xs()
                 .text_color(muted)
-                .child(source)
+                .children(source)
                 .children(translate)
                 .children(romanize)
                 .children(resize)
