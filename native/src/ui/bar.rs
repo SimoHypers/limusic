@@ -294,52 +294,36 @@ impl Render for PlayerBar {
         // line below, each with its own box.
         let title =
             now.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| t("player.not_playing"));
+        // The track the lines belong to: a new one starts their scroll over, even when it reads
+        // the same as the last (`Marquee.svelte` remounts on the text).
+        let track_key = motion::hash(now.as_ref().map(|s| s.video_id.as_str()));
         let (fit_title, copy_title) = (title.clone(), title.clone());
-        let (fit_album, live_album) = (album.clone(), album);
-        let title_line = self.title.line(
-            &title,
-            14.,
-            FontWeight::MEDIUM,
-            window,
-            cx,
-            move || {
-                div()
-                    .id("bar-title")
-                    .min_w_0()
-                    .truncate()
-                    // The title links to the song's album: there is no song page.
-                    .when_some(fit_album, |d, id| {
-                        d.cursor_pointer()
-                            .hover(|s| s.underline())
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                nav::go(Page::Album(id.clone()), cx)
-                            })
+        // The title links to the song's album: there is no song page. The link is the whole strip,
+        // both copies of the scroll: mid-pass the half on screen is the trailing copy, so a link
+        // around the text alone stops answering. The underline goes on the strip, which the text
+        // inherits, so it follows the glyphs wherever the pass has them.
+        let title_line = self
+            .title
+            .line(
+                &title,
+                track_key,
+                14.,
+                FontWeight::MEDIUM,
+                window,
+                cx,
+                move || div().min_w_0().truncate().child(fit_title).into_any_element(),
+                move |_live| div().whitespace_nowrap().child(copy_title.clone()).into_any_element(),
+            )
+            .id("bar-title")
+            .when_some(album, |d, id| {
+                d.cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        nav::go(Page::Album(id.clone()), cx)
                     })
-                    .child(fit_title)
-                    .into_any_element()
-            },
-            move |live| {
-                let d = div().whitespace_nowrap().child(copy_title.clone());
-                match (live, live_album.clone()) {
-                    (true, Some(id)) => d
-                        .id("bar-title")
-                        .cursor_pointer()
-                        .hover(|s| s.underline())
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            nav::go(Page::Album(id.clone()), cx)
-                        })
-                        .into_any_element(),
-                    (true, None) => d.id("bar-title").into_any_element(),
-                    (false, _) => d.into_any_element(),
-                }
-            },
-        );
+            });
         let track = div()
             .id("bar-track")
             .flex_1()
@@ -382,6 +366,7 @@ impl Render for PlayerBar {
                                 .artist
                                 .line(
                                     &artist_text(s),
+                                    track_key,
                                     12.,
                                     FontWeight::NORMAL,
                                     window,

@@ -144,16 +144,22 @@ pub(super) struct Scroll {
     box_w: Rc<Cell<f32>>,
     /// The line's own width, shaped once per text and size.
     shaped: RefCell<(u64, f32)>,
-    /// The line in motion, and when its first pass started.
+    /// The track the line was last drawn for, and the line in motion with when its first pass
+    /// started. A new track clears the run: its title scrolls from the start even when it reads
+    /// exactly as the last one did.
+    token: Cell<Option<u64>>,
     run: RefCell<Option<(u64, Instant)>>,
 }
 
 impl Scroll {
     /// The line `text`: `fit` draws it when it fits its box, `copy` draws the two copies when it
-    /// scrolls (the first interactive, the second inert).
+    /// scrolls (both inert: the caller makes the strip they sit in the click target). `token` says
+    /// what the line is about (the track): a new one starts the pass over, so a line that reads the
+    /// same on a later visit scrolls again (`Marquee.svelte` remounts on the text).
     pub(super) fn line(
         &self,
         text: &str,
+        token: u64,
         size: f32,
         weight: FontWeight,
         window: &mut Window,
@@ -161,6 +167,11 @@ impl Scroll {
         fit: impl FnOnce() -> AnyElement,
         copy: impl Fn(bool) -> AnyElement,
     ) -> Div {
+        // Before anything else, so a track whose title happens to fit still resets the pass the
+        // next track starts.
+        if self.token.replace(Some(token)) != Some(token) {
+            self.run.take();
+        }
         let text_w = self.width(text, size, weight, window, cx);
         let box_w = self.box_w.get();
         let moving = !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
@@ -206,11 +217,16 @@ impl Scroll {
     }
 
     /// How far along its pass the line is, in px. The pass is its own width plus the gap, so the
-    /// copy behind it arrives where it started and the wrap is invisible.
+    /// copy behind it arrives where it started and the wrap is invisible. A window nobody draws
+    /// runs no clock: nothing advances while it is hidden, and the pass starts over when it shows.
     fn advance(&self, key: u64, text_w: f32, window: &mut Window) -> f32 {
         let pass = (text_w + MARQUEE_GAP) / MARQUEE_SPEED;
         let start = {
             let mut run = self.run.borrow_mut();
+            if !window.is_visible() {
+                *run = None;
+                return 0.;
+            }
             match *run {
                 Some((k, at)) if k == key => at,
                 _ => {
