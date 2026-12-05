@@ -230,6 +230,9 @@ pub struct NowLyrics {
     pub loading: bool,
     /// `None`: none found (or the fetch failed).
     pub lyrics: Option<Arc<Lyrics>>,
+    /// The source picker's row being stored: a provider id, or `"auto"`. Its rows do nothing
+    /// while one is on its way (`busy` in LyricsSourcePicker.svelte).
+    pub choosing: Option<String>,
 }
 
 impl NowLyrics {
@@ -246,8 +249,59 @@ impl NowLyrics {
         self.id = song.video_id.clone();
         self.loading = true;
         self.lyrics = None;
+        self.choosing = None;
         cx.notify();
         self.fetch(state, song, cx);
+    }
+
+    /// The timing nudge the footer's stepper just made, applied at once: every view reads it off
+    /// the lyrics it draws. `set_offset` stores it (and pins it) behind this.
+    pub fn set_offset(&mut self, offset_ms: i64, cx: &mut gpui::Context<Self>) {
+        let Some(ly) = self.lyrics.as_mut() else { return };
+        let ly = Arc::make_mut(ly);
+        ly.offset_ms = offset_ms;
+        ly.pinned = true;
+        cx.notify();
+    }
+
+    /// The source picker's choice (`choose_source`): a provider id, or `None` for Automatic. A
+    /// pick lands as soon as the engine answers; a miss leaves what was on screen, and an
+    /// Automatic that finds nothing leaves nothing.
+    pub fn choose(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        song: &SongItem,
+        source: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.choosing.is_some() {
+            return;
+        }
+        self.choosing = Some(source.clone().unwrap_or_else(|| "auto".to_owned()));
+        cx.notify();
+        let req = Self::request(song);
+        let id = req.video_id.clone();
+        let auto = source.is_none();
+        let st = state.clone();
+        let job = limusic_core::rt::spawn(async move {
+            limusic_core::lyrics::choose_source(&st, req, source).await
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.id != id {
+                    return;
+                }
+                this.choosing = None;
+                match got {
+                    Some(l) => this.lyrics = Some(Arc::new(l)),
+                    None if auto => this.lyrics = None,
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The cache brought this song's lyrics up to date (`lyrics-updated`): swap them in where they
@@ -263,13 +317,9 @@ impl NowLyrics {
         }
     }
 
-    fn fetch(
-        &mut self,
-        state: &Arc<limusic_core::state::AppState>,
-        song: &SongItem,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let req = limusic_core::lyrics::LyricsRequest {
+    /// What the engine is asked for this song, by a fetch and by the source picker alike.
+    fn request(song: &SongItem) -> limusic_core::lyrics::LyricsRequest {
+        limusic_core::lyrics::LyricsRequest {
             video_id: song.video_id.clone(),
             title: song.title.clone(),
             artists: song.artists.clone(),
@@ -279,7 +329,16 @@ impl NowLyrics {
             // The track's own length, not mpv's, which still holds the previous track's.
             duration: song.duration.as_deref().and_then(clock_secs),
             searched: false,
-        };
+        }
+    }
+
+    fn fetch(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        song: &SongItem,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let req = Self::request(song);
         let id = req.video_id.clone();
         let st = state.clone();
         let job = limusic_core::rt::spawn(async move {

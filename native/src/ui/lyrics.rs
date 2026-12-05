@@ -13,11 +13,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, Anchor, AnyElement, App, Context, ElementId, Empty,
-    Entity, FontWeight, Hsla, ScrollEvent, ScrollHandle, Window,
+    Entity, FontWeight, Hsla, ScrollEvent, ScrollHandle, StyleRefinement, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::popover::Popover;
+use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
@@ -25,7 +26,7 @@ use limusic_core::state::AppState;
 use super::motion::{self, LINE_HOVER};
 use super::tracks::Hi;
 use super::{engine, widgets, Models, Panels};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::model::{NowLyrics, Playback};
 use crate::theme;
 use sweep::Ink;
@@ -38,6 +39,11 @@ const TRANSLATED_KEY: &str = "native_lyrics_translated";
 /// The text size, one of [`SIZES`].
 const SIZE_KEY: &str = "native_lyrics_size";
 pub const SIZES: [f32; 5] = [0.85, 1., 1.15, 1.3, 1.5];
+/// One step of the footer's timing nudge, a quarter of a second: under what anyone hears as early
+/// (`STEP_MS` in LyricsSourcePicker.svelte).
+const OFFSET_STEP_MS: i64 = 250;
+/// The furthest a nudge goes either way (`MAX_OFFSET_MS`).
+const OFFSET_MAX_MS: i64 = 15_000;
 
 /// How every lyrics view draws, as the footer's switches left it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +79,31 @@ fn nudged(size: f32, delta: isize) -> f32 {
         .min_by(|(_, a), (_, b)| (*a - size).abs().total_cmp(&(*b - size).abs()))
         .map_or(0, |(i, _)| i) as isize;
     SIZES[(at + delta).clamp(0, SIZES.len() as isize - 1) as usize]
+}
+
+/// The nudge in seconds, its sign kept and two decimals (`offsetLabel`): `+0.25`.
+fn offset_text(ms: i64) -> String {
+    let secs = ms as f64 / 1000.;
+    if ms > 0 {
+        format!("+{secs:.2}")
+    } else {
+        format!("{secs:.2}")
+    }
+}
+
+/// The nudge as the stepper shows it, in the reader's language: `+0.25 s`.
+fn offset_label(ms: i64) -> String {
+    tf("lyrics.timing_value", &[("value", &offset_text(ms))])
+}
+
+/// The offset a press lands on (`nudge`): a step from `at`, held inside [`OFFSET_MAX_MS`], and
+/// `0` for a reset.
+fn nudged_offset(at: i64, by: i64) -> i64 {
+    if by == 0 {
+        0
+    } else {
+        (at + by).clamp(-OFFSET_MAX_MS, OFFSET_MAX_MS)
+    }
 }
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
@@ -169,6 +200,8 @@ pub struct LyricsView {
     drawn: (isize, isize, bool),
     /// The size stepper's popover, open while its trigger was the last thing clicked.
     size_open: bool,
+    /// The source picker's popover, the same way.
+    source_open: bool,
 }
 
 impl LyricsView {
@@ -202,6 +235,7 @@ impl LyricsView {
             hands_off_until: Instant::now(),
             drawn: (-2, -2, false),
             size_open: false,
+            source_open: false,
         }
     }
 
@@ -215,6 +249,320 @@ impl LyricsView {
     fn set_translated(&mut self, on: bool) {
         self.prefs.translated = on;
         self.state.db.set_setting(TRANSLATED_KEY, if on { "1" } else { "0" });
+    }
+
+    /// The timing nudge (`nudge` in LyricsSourcePicker.svelte): a quarter second a step, held
+    /// inside [`OFFSET_MAX_MS`], `by = 0` putting it back. The line on screen moves at once, and
+    /// the engine stores the nudge behind it so it outlives the song.
+    fn nudge(&mut self, by: i64, cx: &mut Context<Self>) {
+        let lyrics = self.lyrics.clone();
+        let (id, at, busy) = {
+            let l = lyrics.read(cx);
+            (l.id.clone(), l.lyrics.as_ref().map(|ly| ly.offset_ms), l.choosing.is_some())
+        };
+        if busy {
+            return;
+        }
+        let Some(at) = at else { return };
+        let ms = nudged_offset(at, by);
+        if ms == at {
+            return;
+        }
+        lyrics.update(cx, |l, cx| l.set_offset(ms, cx));
+        let st = self.state.clone();
+        engine(&st, move |st| {
+            Box::pin(async move { limusic_core::lyrics::set_offset(&st, &id, ms).await })
+        });
+    }
+
+    /// The source picker's choice (`choose` in LyricsSourcePicker.svelte): one provider's lyrics
+    /// for this song, or `None` for Automatic.
+    fn pick(&mut self, source: Option<String>, cx: &mut Context<Self>) {
+        let Some(song) = self.playback.read(cx).now.clone() else { return };
+        let lyrics = self.lyrics.clone();
+        if lyrics.read(cx).choosing.is_some() {
+            return;
+        }
+        let st = self.state.clone();
+        lyrics.update(cx, |l, cx| l.choose(&st, &song, source, cx));
+    }
+
+    /// The source picker behind the footer's attribution (`LyricsSourcePicker.svelte`): every
+    /// source in the user's order, the one on screen ticked, and the timing stepper under them.
+    /// The list is local; a pick asks that one source for this song.
+    fn source_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (fg, muted, border, primary) =
+            (theme.foreground, theme.muted_foreground, theme.border, theme.primary);
+        let (pinned, showing, offset, synced, choosing) = {
+            let l = self.lyrics.read(cx);
+            let ly = l.lyrics.as_deref();
+            (
+                ly.is_some_and(|ly| ly.pinned),
+                ly.map(|ly| (ly.provider.clone(), ly.source.clone(), ly.via.clone())),
+                ly.map_or(0, |ly| ly.offset_ms),
+                ly.is_some_and(|ly| ly.synced),
+                l.choosing.clone(),
+            )
+        };
+        let busy = choosing.is_some();
+        // Automatic's mark: the wand in its tile (`MagicWand01Icon`).
+        let tile = |lit: bool| {
+            div()
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::radius_lg())
+                .bg(if lit { primary.opacity(0.12) } else { muted })
+                .child(widgets::icon("MagicWand01Icon").size(px(16.)).text_color(if lit {
+                    primary
+                } else {
+                    muted
+                }))
+        };
+        // A provider's mark: the radio dot the web uses, filled for the one on screen.
+        let dot = |on: bool| {
+            div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_color(if on { primary } else { muted.opacity(0.4) })
+                .children(on.then(|| div().size(px(6.)).rounded_full().bg(primary)))
+        };
+        // One row: a mark, the name with a line under it, and what a click does (`next`; none
+        // leaves the row alone).
+        let choice = |cx: &mut Context<Self>,
+                      id: String,
+                      title: String,
+                      sub: Option<String>,
+                      lead: AnyElement,
+                      trail: Option<AnyElement>,
+                      on: bool,
+                      dim: bool,
+                      busy_row: bool,
+                      next: Option<Option<String>>| {
+            let dead = next.is_none() || busy;
+            let click = next.filter(|_| !busy);
+            div()
+                .id(id)
+                .flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .px(px(10.))
+                .py_2()
+                .rounded(theme::radius_xl())
+                .when(on, |d| d.bg(muted.opacity(0.5)))
+                .when(!dead, |d| d.cursor_pointer().hover(move |s| s.bg(muted.opacity(0.5))))
+                .child(lead)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(if dim && !on { muted } else { fg })
+                                .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                                .child(title),
+                        )
+                        .children(
+                            sub.map(|s| div().truncate().text_xs().text_color(muted).child(s)),
+                        ),
+                )
+                .children(
+                    busy_row
+                        .then(|| Spinner::new().with_size(px(14.)).color(muted).into_any_element()),
+                )
+                .children(trail.filter(|_| !busy_row))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(next) = click.clone() {
+                        this.pick(next, cx);
+                    }
+                }))
+        };
+        let auto = choice(
+            cx,
+            "lyrics-source-auto".to_owned(),
+            t("lyrics.automatic"),
+            Some(match (&showing, pinned) {
+                (Some((_, source, _)), false) => {
+                    tf("lyrics.automatic_showing", &[("source", source)])
+                }
+                _ => t("lyrics.automatic_hint"),
+            }),
+            tile(!pinned).into_any_element(),
+            (!pinned).then(|| {
+                widgets::icon("Tick02Icon")
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(primary)
+                    .into_any_element()
+            }),
+            !pinned,
+            false,
+            choosing.as_deref() == Some("auto"),
+            (!pinned).then_some(None),
+        );
+        let mut rows = vec![auto];
+        for p in limusic_core::lyrics::providers(&self.state) {
+            let shown = showing.as_ref().is_some_and(|(provider, _, _)| provider == p.id);
+            // Limusic says which provider it mirrored the lyric from (`via`).
+            let via = showing
+                .as_ref()
+                .and_then(|(provider, _, via)| if provider == p.id { via.clone() } else { None });
+            let title = match via {
+                Some(via) => format!("{} · {}", p.name, tf("lyrics.via", &[("source", &via)])),
+                None => p.name.to_owned(),
+            };
+            rows.push(choice(
+                cx,
+                format!("lyrics-source-{}", p.id),
+                title,
+                None,
+                dot(shown).into_any_element(),
+                None,
+                shown,
+                !p.on,
+                choosing.as_deref() == Some(p.id),
+                (!shown).then(|| Some(p.id.to_owned())),
+            ));
+        }
+        let list = div()
+            .id("lyrics-sources")
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .p(px(6.))
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .children(rows);
+        let timing = synced.then(|| {
+            let step = |cx: &mut Context<Self>,
+                        by: i64,
+                        id: &'static str,
+                        name: &'static str,
+                        label: &'static str,
+                        dead: bool| {
+                widgets::button(id)
+                    .custom(widgets::ghost(if dead { muted.opacity(0.4) } else { muted }, cx))
+                    .icon(Icon::new(Hi(name)))
+                    .with_size(px(14. / 0.75))
+                    .size(px(28.))
+                    .p_0()
+                    .rounded_full()
+                    .disabled(dead)
+                    .tooltip(t(label))
+                    .on_click(cx.listener(move |this, _, _, cx| this.nudge(by, cx)))
+            };
+            let stepper = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(border)
+                .bg(muted.opacity(0.15))
+                .child(step(
+                    cx,
+                    -OFFSET_STEP_MS,
+                    "lyrics-timing-earlier",
+                    "MinusSignIcon",
+                    "lyrics.timing_earlier",
+                    busy || offset <= -OFFSET_MAX_MS,
+                ))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .text_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .when(offset != 0, |d| d.text_color(primary))
+                        .child(offset_label(offset)),
+                )
+                .child(step(
+                    cx,
+                    OFFSET_STEP_MS,
+                    "lyrics-timing-later",
+                    "PlusSignIcon",
+                    "lyrics.timing_later",
+                    busy || offset >= OFFSET_MAX_MS,
+                ));
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(border)
+                .px_4()
+                .py_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(widgets::icon("Timer01Icon").size(px(16.)).flex_none().text_color(muted))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(t("lyrics.timing")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(relative(1.375))
+                                .text_color(muted)
+                                .child(t("lyrics.timing_hint")),
+                        ),
+                )
+                .child(stepper)
+                .child(step(
+                    cx,
+                    0,
+                    "lyrics-timing-reset",
+                    "ArrowTurnBackwardIcon",
+                    "lyrics.timing_reset",
+                    busy || offset == 0,
+                ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .text_color(fg)
+            .child(
+                div()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(border)
+                    .px_4()
+                    .pt(px(14.))
+                    .pb_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("lyrics.sources_title")),
+                    )
+                    .child(
+                        div()
+                            .mt_0p5()
+                            .text_xs()
+                            .line_height(relative(1.375))
+                            .text_color(muted)
+                            .child(t("lyrics.sources_hint")),
+                    ),
+            )
+            .child(list)
+            .children(timing)
+            .into_any_element()
     }
 
     /// One step up or down the web's sizes (`nudgeSize`), kept the same way.
@@ -797,8 +1145,14 @@ impl Render for LyricsView {
         let can_romanize =
             lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
         let can_resize = lyrics.as_ref().is_some_and(|ly| !ly.instrumental);
+        // The source the panel names, and the nudge it holds: `None` before any lyrics, where the
+        // picker still opens, for a song nothing was found for (`find` in LyricsView.svelte).
+        let attribution = lyrics.as_ref().map(|ly| ly.source.clone());
+        let lyrics_here = attribution.is_some();
+        let pinned = lyrics.as_ref().is_some_and(|ly| ly.pinned);
+        let offset = lyrics.as_ref().map_or(0, |ly| ly.offset_ms);
         let view = cx.entity().downgrade();
-        let footer = lyrics.filter(|_| !loading).map(|ly| {
+        let footer = (has_song && !loading).then(|| {
             // One switch per kind of line these lyrics carry (`prefToggle`): lit in the accent
             // while on, muted while off.
             let pill = |id: &'static str,
@@ -849,6 +1203,59 @@ impl Render for LyricsView {
                     Self::set_romanized,
                 )
             });
+            // The source is the switch (#23): the attribution opens the source picker, with the
+            // timing stepper under it. A pick or a nudge is marked the way the web marks them.
+            let source = {
+                let label = attribution.clone().unwrap_or_else(|| t("lyrics.find"));
+                let trigger = widgets::button("lyrics-source")
+                    .custom(widgets::ghost(muted, cx))
+                    .flex_1()
+                    .min_w_0()
+                    .justify_start()
+                    .h_6()
+                    .px_2()
+                    .gap_1p5()
+                    .rounded_full()
+                    .tooltip(if pinned { t("lyrics.chosen") } else { label.clone() })
+                    .children(
+                        (!lyrics_here)
+                            .then(|| widgets::icon("Search01Icon").size(px(14.)).flex_none()),
+                    )
+                    .child(div().min_w_0().truncate().child(label))
+                    .children(pinned.then(|| {
+                        widgets::icon("PinIcon").size(px(12.)).flex_none().text_color(primary)
+                    }))
+                    .children((offset != 0).then(|| {
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(primary)
+                            .child(offset_label(offset))
+                    }));
+                let picker = cx.entity().downgrade();
+                let handle = picker.clone();
+                Popover::new("lyrics-source-menu")
+                    .anchor(Anchor::TopLeft)
+                    .open(self.source_open)
+                    .on_open_change(move |open, _, cx| {
+                        let is_open = *open;
+                        let _ = handle.update(cx, |this, cx| {
+                            this.source_open = is_open;
+                            cx.notify();
+                        });
+                    })
+                    .trigger(trigger)
+                    .trigger_style(StyleRefinement::default().flex_1().min_w_0())
+                    .w(px(300.))
+                    .p_0()
+                    .rounded(theme::radius_xl())
+                    .content(move |_, _, cx| {
+                        picker
+                            .update(cx, |this, cx| this.source_panel(cx))
+                            .unwrap_or_else(|_| Empty.into_any_element())
+                    })
+                    .into_any_element()
+            };
             let resize = can_resize.then(|| {
                 let color = if (prefs.size - 1.).abs() > f32::EPSILON { primary } else { muted };
                 let trigger = widgets::button("lyrics-size")
@@ -895,7 +1302,7 @@ impl Render for LyricsView {
                 .gap_1()
                 .text_xs()
                 .text_color(muted)
-                .child(div().min_w_0().flex_1().truncate().child(ly.source.clone()))
+                .child(source)
                 .children(translate)
                 .children(romanize)
                 .children(resize)
@@ -1021,6 +1428,18 @@ mod tests {
         assert_eq!(nudged(SIZES[SIZES.len() - 1], 1), 1.5, "the largest stays put");
         assert_eq!(nudged(1.2, 1), 1.3, "a size from nowhere steps from the nearest");
         assert_eq!(nudged(1.2, -1), 1.);
+    }
+
+    #[test]
+    fn a_nudge_steps_a_quarter_second_inside_fifteen() {
+        assert_eq!(nudged_offset(0, OFFSET_STEP_MS), 250);
+        assert_eq!(nudged_offset(250, -OFFSET_STEP_MS), 0);
+        assert_eq!(nudged_offset(14_900, OFFSET_STEP_MS), OFFSET_MAX_MS, "the end holds");
+        assert_eq!(nudged_offset(-14_900, -OFFSET_STEP_MS), -OFFSET_MAX_MS);
+        assert_eq!(nudged_offset(750, 0), 0, "a press on reset puts it back");
+        assert_eq!(offset_text(250), "+0.25");
+        assert_eq!(offset_text(-1500), "-1.50");
+        assert_eq!(offset_text(0), "0.00");
     }
 
     #[test]

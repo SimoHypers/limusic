@@ -329,3 +329,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`App::write_to_clipboard` reports nothing.** A copy that must say it failed reads the
   clipboard back and compares (`share::copy`): a value that differs means it never landed, and a
   read that returns `None` is not a failure (some platforms never read back).
+- **A popover trigger that fills its slot sets `trigger_style`, never flex on the trigger.** The
+  kit lays the trigger out in a container of its own and anchors the popup to that container, so a
+  `Button` stretched with `.flex_1()` inside a row leaves the container at its natural width; pass
+  `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (the lyrics source picker,
+  2026-12-05).
