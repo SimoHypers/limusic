@@ -95,6 +95,7 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
+   A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
 5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
    pixels, so travel under about 8px steps visibly. Zoom a picture inside its frame with
    `widgets::zoomed_cover`; scale an icon with a soft raster (`soft/icons/X.svg`, D28).
@@ -249,6 +250,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the heading drawn over the top `h`. Hitboxes honour the content mask, so rows and hover copies stay
   out of it; forward `on_scroll` on the heading to `ListState::scroll_by`. The list notifies its view
   on scroll, so `render` reads `logical_scroll_top()` (`history.rs`, 2026-12-04).
+- **A page whose own sticky header paints over its list that is not clipped below it reports the
+  band with `hover::cover` (prepaint of the overlay), and calls `hover::uncover` in render.** The
+  list's content mask reaches under the header (the list is `size_full`), so a lit copy of a card
+  scrolling up under it drew over the header: the hover layer draws above the page (`hover.rs`,
+  Home and Search, 2026-12-05).
 - **A surface's resting face and its hover copy draw a picture the same way.** An `img` at rest
   and a canvas `paint_image` in the copy cropped a non-square cover differently, a visible jump on
   every hover; both now paint through one canvas at zoom 1 and 1.06 (`search::tile`, 2026-12-04).

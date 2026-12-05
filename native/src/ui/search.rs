@@ -2042,6 +2042,8 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
         let width = Self::content_w(window);
+        // The pinned field says what it covers of the list.
+        hover::uncover();
         let cols = cards::columns(width);
         self.wide = window.viewport_size().width >= px(1024.);
         let tiles = |w: f32| [Kind::ForYou, Kind::Moods, Kind::Genres].map(|k| tile_grid(k, w).0);
@@ -2107,6 +2109,14 @@ impl Render for SearchPage {
                 .top_0()
                 .left_0()
                 .right_0()
+                .child(
+                    // Says where the list runs under the field, so no copy is drawn over it.
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
                 .child(self.field(window, cx))
                 .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
         });

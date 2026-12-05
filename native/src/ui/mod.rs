@@ -603,6 +603,7 @@ impl Shell {
         // Home draws its header canvas again when it shows; a page says where its fades are.
         hover::BACKDROP.take();
         hover::FADES.take();
+        hover::uncover();
         let page = self.nav.read(cx).page.clone();
         match &page {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {

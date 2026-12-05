@@ -528,8 +528,9 @@ impl HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
-        // The shelves drawn below say where their fades are.
+        // The shelves drawn below say where their fades are; the pinned header says what it covers.
         hover::FADES.take();
+        hover::uncover();
         if let Some(b) = self.list.bounds_for_item(0) {
             self.head_h = b.size.height;
         }
@@ -588,6 +589,14 @@ impl Render for HomePage {
                 .top_0()
                 .left_0()
                 .right_0()
+                .child(
+                    // Says where the list runs under the header, so no copy is drawn over it.
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
                 .child(self.chip_row(cx))
                 .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
         });
