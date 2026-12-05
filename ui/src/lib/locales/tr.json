@@ -1915,7 +1915,7 @@
 		"stat_points": "Puanlar",
 		"stat_lyrics": "Şarkı sözleriniz",
 		"stat_live": "Hemen yayınlanır",
-		"stat_reviewed": "Önce incelenir",
+		"stat_reviewed": "Önce denetlenir",
 		"none_title": "Hesap açmak gerekmez",
 		"stat_role": "Rol",
 		"role_reviewer": "Denetleyici",
@@ -1997,5 +1997,22 @@
 		"results": "Sonuçlar",
 		"no_results": "Bu isimde kimse yok.",
 		"no_contributors": "Henüz puan sahibi hiçbir katkıda bulunan yok."
+	},
+	"recap": {
+		"title": "{year} Özeti",
+		"close": "Özeti Kapat",
+		"previous": "Önceki",
+		"next": "Sonraki",
+		"intro_kicker": "Limusic Yılın Özeti",
+		"intro_title": "Senin yılına geriye dönük bir bakış.",
+		"intro_partial": "{date} tarihinde Limusic’i ilk kez dinlediğiniz andan itibaren sayıldı.",
+		"intro_sticker": "{count} şarkı",
+		"start": "Hadi başlayalım",
+		"first_kicker": "Birinci gün",
+		"first_lead": "Her şey bununla başladı",
+		"time_repeat": "“{song}” şarkısını arka arkaya {count} kez çalacak kadar uzun.",
+		"guess_kicker": "Küçük bir soru",
+		"guess_title": "Sizin için yılın şarkısı hangisiydi?",
+		"guess_right": "Tam isabet. Kendini çok iyi tanıyorsun."
 	}
 }
