@@ -12,16 +12,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, App, Context, ElementId, Entity, FontWeight, Hsla,
-    ScrollEvent, ScrollHandle, Window,
+    div, point, prelude::*, px, relative, Anchor, AnyElement, App, Context, ElementId, Empty,
+    Entity, FontWeight, Hsla, ScrollEvent, ScrollHandle, Window,
 };
 use gpui_base::Easing;
-use gpui_component::ActiveTheme as _;
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::popover::Popover;
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
 use super::motion::{self, LINE_HOVER};
-use super::{engine, Models, Panels};
+use super::tracks::Hi;
+use super::{engine, widgets, Models, Panels};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
 use crate::theme;
@@ -50,9 +53,26 @@ impl Prefs {
         Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
-            size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
+            size: size.map_or(1., clamped),
         }
     }
+}
+
+/// A size held to the range the web UI offers ([`SIZES`]): text never runs off either end
+/// whatever a settings file says.
+fn clamped(size: f32) -> f32 {
+    size.clamp(SIZES[0], SIZES[SIZES.len() - 1])
+}
+
+/// The size a nudge lands on (`nudgeSize`): the nearest step of [`SIZES`], and the ends stay put
+/// rather than wrap round.
+fn nudged(size: f32, delta: isize) -> f32 {
+    let at = SIZES
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (*a - size).abs().total_cmp(&(*b - size).abs()))
+        .map_or(0, |(i, _)| i) as isize;
+    SIZES[(at + delta).clamp(0, SIZES.len() as isize - 1) as usize]
 }
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
@@ -147,6 +167,8 @@ pub struct LyricsView {
     hands_off_until: Instant,
     /// What was last drawn, so a position tick that moves nothing re-renders nothing.
     drawn: (isize, isize, bool),
+    /// The size stepper's popover, open while its trigger was the last thing clicked.
+    size_open: bool,
 }
 
 impl LyricsView {
@@ -179,7 +201,109 @@ impl LyricsView {
             scroll_ease: Easing::cubic_bezier(0.86, 0., 0.2, 1.).expect("a valid curve"),
             hands_off_until: Instant::now(),
             drawn: (-2, -2, false),
+            size_open: false,
         }
+    }
+
+    /// Romanized lines on or off (`toggle` in LyricsView.svelte), kept for the next song.
+    fn set_romanized(&mut self, on: bool) {
+        self.prefs.romanized = on;
+        self.state.db.set_setting(ROMANIZED_KEY, if on { "1" } else { "0" });
+    }
+
+    /// One step up or down the web's sizes (`nudgeSize`), kept the same way.
+    fn step_size(&mut self, delta: isize) {
+        let size = nudged(self.prefs.size, delta);
+        if size != self.prefs.size {
+            self.prefs.size = size;
+            self.state.db.set_setting(SIZE_KEY, &size.to_string());
+        }
+    }
+
+    /// The stepper behind the footer's font button (`Popover.Content`): `− 115% +`, the ends going
+    /// dead rather than wrapping.
+    fn size_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let size = self.prefs.size;
+        let at_end = |delta: isize| nudged(size, delta) == size;
+        let widen = |delta: isize,
+                     id: &'static str,
+                     name: &'static str,
+                     label: &'static str,
+                     cx: &mut Context<Self>| {
+            let dead = at_end(delta);
+            widgets::button(id)
+                .custom(widgets::ghost(if dead { muted.opacity(0.4) } else { muted }, cx))
+                .icon(Icon::new(Hi(name)))
+                .with_size(px(14. / 0.75))
+                .size(px(28.))
+                .p_0()
+                .rounded_full()
+                .disabled(dead)
+                .tooltip(t(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.step_size(delta);
+                    cx.notify();
+                }))
+        };
+        let label = format!("{}%", (size * 100.).round() as i32);
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(widgets::icon("TextFontIcon").size(px(16.)).text_color(muted))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t("lyrics.text_size")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(relative(1.375))
+                            .text_color(muted)
+                            .child(t("lyrics.text_size_hint")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .bg(muted.opacity(0.15))
+                    .child(widen(
+                        -1,
+                        "lyrics-smaller",
+                        "MinusSignIcon",
+                        "lyrics.text_size_smaller",
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .text_center()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .child(widen(
+                        1,
+                        "lyrics-larger",
+                        "PlusSignIcon",
+                        "lyrics.text_size_larger",
+                        cx,
+                    )),
+            )
+            .into_any_element()
     }
 
     /// The line sung, the line to scroll to, or playing, changed since the last render.
@@ -654,9 +778,71 @@ impl Render for LyricsView {
                 .into_any_element(),
         };
 
-        // shortcut: the attribution only; the source picker, the switches and the size control
-        // come with the footer.
+        // The footer (`LyricsView.svelte`): the source, then the controls that have something to
+        // act on in these lyrics. The size sits behind one icon, as on the web, because the side
+        // panel is narrow.
+        let can_romanize =
+            lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
+        let can_resize = lyrics.as_ref().is_some_and(|ly| !ly.instrumental);
+        let view = cx.entity().downgrade();
         let footer = lyrics.filter(|_| !loading).map(|ly| {
+            let romanize = can_romanize.then(|| {
+                let color = if prefs.romanized { theme.primary } else { muted };
+                let at = view.clone();
+                widgets::button("lyrics-romanize")
+                    .custom(widgets::ghost(color, cx))
+                    .icon(Icon::new(Hi("CharacterPhoneticIcon")))
+                    .child(div().text_xs().child(t("lyrics.romanize")))
+                    .with_size(px(14. / 0.75))
+                    .h_6()
+                    .px_2()
+                    .gap_1()
+                    .flex_none()
+                    .rounded_full()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .tooltip(t("lyrics.romanize_hint"))
+                    .on_click(move |_, _, cx| {
+                        let _ = at.update(cx, |this, cx| {
+                            this.set_romanized(!this.prefs.romanized);
+                            cx.notify();
+                        });
+                    })
+            });
+            let resize = can_resize.then(|| {
+                let color =
+                    if (prefs.size - 1.).abs() > f32::EPSILON { theme.primary } else { muted };
+                let trigger = widgets::button("lyrics-size")
+                    .custom(widgets::ghost(color, cx))
+                    .icon(Icon::new(Hi("TextFontIcon")))
+                    .with_size(px(14. / 0.75))
+                    .size(px(24.))
+                    .p_0()
+                    .flex_none()
+                    .rounded_full()
+                    .tooltip(t("lyrics.text_size_hint"));
+                let panel = view.clone();
+                Popover::new("lyrics-size-menu")
+                    .anchor(Anchor::TopRight)
+                    .open(self.size_open)
+                    .on_open_change(move |open, _, cx| {
+                        let open = *open;
+                        let _ = view.update(cx, |this, cx| {
+                            this.size_open = open;
+                            cx.notify();
+                        });
+                    })
+                    .trigger(trigger)
+                    .w(px(288.))
+                    .p_3()
+                    .rounded(theme::radius_xl())
+                    .content(move |_, _, cx| {
+                        panel
+                            .update(cx, |this, cx| this.size_panel(cx))
+                            .unwrap_or_else(|_| Empty.into_any_element())
+                    })
+                    .into_any_element()
+            });
             div()
                 .flex_none()
                 .mt_3()
@@ -665,10 +851,14 @@ impl Render for LyricsView {
                 .pb_1p5()
                 .border_t_1()
                 .border_color(border.opacity(0.6))
+                .flex()
+                .items_center()
+                .gap_1()
                 .text_xs()
                 .text_color(muted)
-                .truncate()
-                .child(ly.source.clone())
+                .child(div().min_w_0().flex_1().truncate().child(ly.source.clone()))
+                .children(romanize)
+                .children(resize)
         });
         div().size_full().flex().flex_col().child(body).children(footer)
     }
@@ -778,6 +968,19 @@ mod tests {
 
     fn line(t: Option<u64>) -> LyricLine {
         LyricLine { time_ms: t, text: "x".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_size_stays_inside_the_web_range() {
+        assert_eq!(clamped(0.4), SIZES[0]);
+        assert_eq!(clamped(3.), SIZES[SIZES.len() - 1]);
+        assert_eq!(clamped(1.15), 1.15);
+        assert_eq!(nudged(1., 1), 1.15);
+        assert_eq!(nudged(1., -1), 0.85);
+        assert_eq!(nudged(SIZES[0], -1), SIZES[0], "the smallest stays put");
+        assert_eq!(nudged(SIZES[SIZES.len() - 1], 1), 1.5, "the largest stays put");
+        assert_eq!(nudged(1.2, 1), 1.3, "a size from nowhere steps from the nearest");
+        assert_eq!(nudged(1.2, -1), 1.);
     }
 
     #[test]
