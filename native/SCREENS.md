@@ -308,3 +308,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
   opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+- **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
+  reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
+  where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
+  does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
+  its column should not reserve the gutter either (theater's lyrics, 2026-12-05).

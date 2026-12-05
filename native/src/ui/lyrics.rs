@@ -211,6 +211,12 @@ impl LyricsView {
         self.state.db.set_setting(ROMANIZED_KEY, if on { "1" } else { "0" });
     }
 
+    /// Translated lines on or off (`toggle` in LyricsView.svelte), kept for the next song.
+    fn set_translated(&mut self, on: bool) {
+        self.prefs.translated = on;
+        self.state.db.set_setting(TRANSLATED_KEY, if on { "1" } else { "0" });
+    }
+
     /// One step up or down the web's sizes (`nudgeSize`), kept the same way.
     fn step_size(&mut self, delta: isize) {
         let size = nudged(self.prefs.size, delta);
@@ -463,6 +469,10 @@ impl Render for LyricsView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            // The theater's column hides every scrollbar in it (`TheaterMode.svelte`): the
+            // scroller still takes the wheel, but reserves no bar width, so nothing is drawn
+            // beside the lines. The player's own tab keeps its bar.
+            .when(theater, |d| d.scrollbar_width(px(0.)))
             .when(expanded, |d| d.px_10())
             .when(!expanded, |d| d.px_5())
             .py_6()
@@ -782,18 +792,27 @@ impl Render for LyricsView {
         // The footer (`LyricsView.svelte`): the source, then the controls that have something to
         // act on in these lyrics. The size sits behind one icon, as on the web, because the side
         // panel is narrow.
+        let can_translate =
+            lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.translation.is_some()));
         let can_romanize =
             lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
         let can_resize = lyrics.as_ref().is_some_and(|ly| !ly.instrumental);
         let view = cx.entity().downgrade();
         let footer = lyrics.filter(|_| !loading).map(|ly| {
-            let romanize = can_romanize.then(|| {
-                let color = if prefs.romanized { primary } else { muted };
+            // One switch per kind of line these lyrics carry (`prefToggle`): lit in the accent
+            // while on, muted while off.
+            let pill = |id: &'static str,
+                        name: &'static str,
+                        on: bool,
+                        label: String,
+                        hint: String,
+                        set: fn(&mut Self, bool)| {
+                let color = if on { primary } else { muted };
                 let at = view.clone();
-                widgets::button("lyrics-romanize")
+                widgets::button(id)
                     .custom(widgets::ghost(color, cx))
-                    .icon(Icon::new(Hi("CharacterPhoneticIcon")))
-                    .child(div().text_xs().child(t("lyrics.romanize")))
+                    .icon(Icon::new(Hi(name)))
+                    .child(div().text_xs().child(label))
                     .with_size(px(14. / 0.75))
                     .h_6()
                     .px_2()
@@ -802,13 +821,33 @@ impl Render for LyricsView {
                     .rounded_full()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
-                    .tooltip(t("lyrics.romanize_hint"))
+                    .tooltip(hint)
                     .on_click(move |_, _, cx| {
                         let _ = at.update(cx, |this, cx| {
-                            this.set_romanized(!this.prefs.romanized);
+                            set(this, !on);
                             cx.notify();
                         });
                     })
+            };
+            let translate = can_translate.then(|| {
+                pill(
+                    "lyrics-translate",
+                    "TranslateIcon",
+                    prefs.translated,
+                    t("lyrics.translation"),
+                    t("lyrics.translation_hint"),
+                    Self::set_translated,
+                )
+            });
+            let romanize = can_romanize.then(|| {
+                pill(
+                    "lyrics-romanize",
+                    "CharacterPhoneticIcon",
+                    prefs.romanized,
+                    t("lyrics.romanize"),
+                    t("lyrics.romanize_hint"),
+                    Self::set_romanized,
+                )
             });
             let resize = can_resize.then(|| {
                 let color = if (prefs.size - 1.).abs() > f32::EPSILON { primary } else { muted };
@@ -857,6 +896,7 @@ impl Render for LyricsView {
                 .text_xs()
                 .text_color(muted)
                 .child(div().min_w_0().flex_1().truncate().child(ly.source.clone()))
+                .children(translate)
                 .children(romanize)
                 .children(resize)
         });
