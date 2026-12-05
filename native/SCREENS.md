@@ -55,6 +55,7 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
+| `PortraitCard`, `StackCard` (a shelf picks its card from `mode`) | `cards::portrait` / `cards::stack`, same arguments; anything in the shelf that is not that kind keeps `cards::card` |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
@@ -299,3 +300,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
+- **A shelf's row is not one pitch.** A shelf of songs leads with its non-song items as cards
+  before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
+  what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
+  whole row (shelves, 2026-12-05).

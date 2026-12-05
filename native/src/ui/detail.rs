@@ -802,6 +802,8 @@ impl DetailPage {
                 // An album rules its shelves off from its songs (`border-t`).
                 let first = i == 0 && matches!(self.data, Some(Data::Album(_)));
                 let border = cx.theme().border;
+                let more =
+                    cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
                 div()
                     .px_6()
                     .pt_8()
@@ -812,7 +814,7 @@ impl DetailPage {
                         None,
                         items,
                         self.now.as_deref(),
-                        None,
+                        more,
                         &scroll,
                         window,
                         cx,
@@ -956,7 +958,7 @@ fn more_button(id: &'static str, item: BrowseItem, muted: Hsla, cx: &App) -> imp
 
 /// A three-stop fade (`bg-gradient-to-t` when `up`, else `bg-gradient-to-r`) as two halves: GPUI's
 /// gradients take two stops.
-fn fade(up: bool, [from, via, to]: [Hsla; 3]) -> [Div; 2] {
+pub(super) fn fade(up: bool, [from, via, to]: [Hsla; 3]) -> [Div; 2] {
     let half = |d: Div, a: Hsla, b: Hsla| {
         let angle = if up { 0. } else { 90. };
         d.absolute().bg(linear_gradient(angle, linear_color_stop(a, 0.), linear_color_stop(b, 1.)))

@@ -467,6 +467,8 @@ impl HomePage {
                 };
                 let mark =
                     (s.kind.as_deref() == Some("listen_again")).then_some("IterationCcwIcon");
+                let more =
+                    cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
                 // Nothing but space between shelves (#319): any closer than 48px and a heading
                 // reads as the caption of the row above it.
                 div()
@@ -479,7 +481,7 @@ impl HomePage {
                         mark,
                         &s.items,
                         self.song.as_ref().map(|s| s.video_id.as_str()),
-                        None,
+                        more,
                         &scroll,
                         window,
                         cx,
