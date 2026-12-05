@@ -116,6 +116,10 @@ the pinned crate.
     `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
     earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
+14. **A load that mixes a network half with local data catches that error where it happens.**
+    `?` on the network half throws the local half away with it (`pages::library`'s playlists and
+    the SQLite playlists in the same call), and a failed refresh never replaces what is on screen:
+    the last good lists and their own `error` field stay, with a retry (`Library::load_extras`).
 
 ## 5. Recipe: porting a page
 
