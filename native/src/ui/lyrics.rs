@@ -27,7 +27,7 @@ use super::motion::{self, LINE_HOVER};
 use super::tracks::Hi;
 use super::{engine, widgets, Models, Panels};
 use crate::i18n::{t, tf};
-use crate::model::{NowLyrics, Playback};
+use crate::model::{Answer, Kind, NowLyrics, Playback};
 use crate::theme;
 use sweep::Ink;
 use voices::{scroll_ms, turns, voices};
@@ -107,36 +107,16 @@ fn nudged_offset(at: i64, by: i64) -> i64 {
     }
 }
 
-/// What a set of lyrics turned out to be (`lyricsKind` in lyricsSources.ts), named in the source
-/// picker as `KIND_LABEL` names it and coloured as `KIND_CLASS` colours it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    Words,
-    Synced,
-    Plain,
-    Instrumental,
-}
-
 impl Kind {
-    fn of(ly: &Lyrics) -> Self {
-        if ly.instrumental {
-            Kind::Instrumental
-        } else if !ly.synced {
-            Kind::Plain
-        } else if ly.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty())) {
-            Kind::Words
-        } else {
-            Kind::Synced
-        }
-    }
-
-    /// The pill's text: the paint's accent, the ink.
+    /// The pill's paint: the fill, the ink. The web's classes are the shape, but at 10px its own
+    /// inks and washes left the label hard to read on the panel and on the row it highlights, so
+    /// the ink is the strongest each kind has and the wash is a tint that stays a chip over both.
     fn ink(self, cx: &App) -> (Hsla, Hsla) {
         let theme = cx.theme();
         match self {
-            Kind::Words => (theme.primary.opacity(0.12), theme.primary),
-            Kind::Synced => (theme.foreground.opacity(0.08), theme.foreground.opacity(0.8)),
-            Kind::Plain | Kind::Instrumental => (theme.muted, theme.muted_foreground),
+            Kind::Words => (theme.primary.opacity(0.16), theme.primary),
+            Kind::Synced => (theme.foreground.opacity(0.12), theme.foreground),
+            Kind::Plain | Kind::Instrumental => (theme.foreground.opacity(0.06), theme.foreground),
         }
     }
 
@@ -363,7 +343,13 @@ impl LyricsView {
         let theme = cx.theme();
         let (fg, muted, border, primary) =
             (theme.foreground, theme.muted_foreground, theme.border, theme.primary);
-        let (pinned, showing, offset, synced, kind, choosing) = {
+        // Opening the picker is what asks: every provider's answer for this song, once per song
+        // and provider (`refresh` in LyricsSourcePicker.svelte). This only draws while it's open.
+        if let Some(song) = self.playback.read(cx).now.clone() {
+            let st = self.state.clone();
+            self.lyrics.update(cx, |l, cx| l.probe(&st, &song, cx));
+        }
+        let (pinned, showing, offset, synced, kind, choosing, answers) = {
             let l = self.lyrics.read(cx);
             let ly = l.lyrics.as_deref();
             (
@@ -373,6 +359,7 @@ impl LyricsView {
                 ly.is_some_and(|ly| ly.synced),
                 ly.map(Kind::of),
                 l.choosing.clone(),
+                l.answers.clone(),
             )
         };
         let busy = choosing.is_some();
@@ -492,9 +479,16 @@ impl LyricsView {
                 Some(via) => format!("{} · {}", p.name, tf("lyrics.via", &[("source", &via)])),
                 None => p.name.to_owned(),
             };
-            // The web badges a row from the answer it fetched (`hit`); only the lyrics on screen
-            // have one here, so only their row carries the kind.
-            let trail = shown.then(|| kind.map(|k| kind_pill(k, cx).into_any_element())).flatten();
+            // The web badges a row from the answer it fetched (`hit`). A row still waiting, or
+            // one whose provider has nothing, stays bare: a spinner per row would animate the
+            // whole page for as long as the slowest provider takes (D23). The row on screen keeps
+            // its pill from the lyrics themselves until its answer is in the table.
+            let trail = match answers.get(p.id) {
+                Some(Answer::Kind(k)) => Some(kind_pill(*k, cx).into_any_element()),
+                Some(Answer::Asking | Answer::None) => None,
+                None if shown => kind.map(|k| kind_pill(k, cx).into_any_element()),
+                None => None,
+            };
             rows.push(choice(
                 cx,
                 format!("lyrics-source-{}", p.id),
