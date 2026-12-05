@@ -216,6 +216,7 @@ icons!(
     ShuffleIcon,
     SmileIcon,
     SparklesIcon,
+    SquareArrowRightDoubleIcon,
     SquareIcon,
     SquareStackIcon,
     StarAward02Icon,

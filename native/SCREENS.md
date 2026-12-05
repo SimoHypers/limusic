@@ -313,6 +313,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
   opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+  A step that drops the field it was focused in takes the focus itself, and a capture that routes
+  Enter returns without it when a button in the subtree has it: Tab-then-Enter must reach the
+  button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).
 - **A queue row flag that changes without moving the row needs its own line in
   `queue_fingerprint`.** `emit_queue` sends `queue-index` with no rows when the fingerprint
   matches, so a pin that only sets `pinned` never reached the panel's mark (queue, 2026-12-05).
@@ -334,3 +337,4 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `Button` stretched with `.flex_1()` inside a row leaves the container at its natural width; pass
   `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (the lyrics source picker,
   2026-12-05).
+  read that returns `None` is not a failure (some platforms never read back).
