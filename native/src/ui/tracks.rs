@@ -32,8 +32,8 @@ impl IconNamed for Hi {
 #[derive(Clone, Copy, PartialEq)]
 pub enum From {
     List,
-    /// A queue row, by its index: the menu can take it out.
-    Queue(usize),
+    /// A queue row, by its index: the menu can take it out, and pin what is still to come.
+    Queue(usize, bool),
     /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
     /// unless the window is too narrow for the bar's heart.
     Bar {
@@ -130,8 +130,25 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             ),
         );
     }
-    if let From::Queue(ix) = from {
-        menu = menu.separator().item(item(
+    if let From::Queue(ix, upcoming) = from {
+        menu = menu.separator();
+        // Only what is still to come can hold the front of the queue.
+        if upcoming {
+            let (label, icon, pin) = match song.pinned {
+                true => ("player.unpin", "PinOffIcon", false),
+                false => ("player.pin_to_top", "PinIcon", true),
+            };
+            menu = menu.item(item(
+                &t(label),
+                icon,
+                Rc::new(move |cx| {
+                    nav::run(cx, move |st| {
+                        Box::pin(async move { st.pin_queue_item(ix, pin).await })
+                    })
+                }),
+            ));
+        }
+        menu = menu.item(item(
             &t("player.remove_from_queue"),
             "Delete02Icon",
             Rc::new(move |cx| {
@@ -314,6 +331,7 @@ pub(super) fn row_face(
                         .text_color(muted)
                         // In front of the artist, where the explicit mark goes: it says where the
                         // track came from, and the title keeps its whole width to truncate in.
+                        .when(opts.queue && song.pinned, |d| d.child(pin_mark(id, cx)))
                         .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                         .child(div().min_w_0().truncate().child(second)),
                 ),
@@ -321,6 +339,17 @@ pub(super) fn row_face(
         .children(plays)
         .children(length)
         .child(more)
+}
+
+/// A pinned queue row (`PinIcon`), in the primary colour, saying so on hover.
+pub(super) fn pin_mark(id: &ElementId, cx: &App) -> impl IntoElement {
+    div()
+        .id(ElementId::from(SharedString::from(format!("{id}-pinned"))))
+        .flex_none()
+        .child(icon("PinIcon").size(px(12.)).text_color(cx.theme().primary))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(t("player.pinned_to_top")).build(window, cx)
+        })
 }
 
 /// Dynamic shuffle's star (`SuggestedIcon`), in the primary colour, saying so on hover.

@@ -324,7 +324,7 @@ impl QueueList {
         let (len, song) = (q.items.len(), q.items[ix].clone());
         let current = ix == q.current;
         // The playing row can't be taken out, and only upcoming rows move.
-        let from = if current { From::List } else { From::Queue(ix) };
+        let from = if current { From::List } else { From::Queue(ix, ix > q.current) };
         let movable = ix > q.current;
         let opts = RowOpts { index: Some(ix), active: current, queue: true, ..Default::default() };
         let state = self.state.clone();

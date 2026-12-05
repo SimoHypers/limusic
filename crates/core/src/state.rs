@@ -572,6 +572,11 @@ impl QueueState {
     /// Move the play pointer within the same queue.
     fn seek_to(&mut self, index: usize) {
         self.current = index;
+        // A pin holds a row at the front of what is still to come. Once that row is the one
+        // playing it holds nothing, and the panel stops wearing the mark as the row goes by.
+        if let Some(item) = self.items.get_mut(index) {
+            item.pinned = false;
+        }
         // Every advance and every jump routes through here, which makes it the one place the
         // one-retry marker can go stale. Without this it is "retried once, ever": a track that
         // was retried in the morning gets no retry tonight.
@@ -667,6 +672,8 @@ impl QueueState {
                 self.shuffle_orig = Some(self.items.clone());
                 let current = self.current;
                 shuffle_upcoming(&mut self.items, current, whole);
+                // The leading manual run was shuffled with the rest: what is pinned holds the front.
+                hoist_pinned(&mut self.items, current);
             }
             (_, Shuffle::Off) => {
                 let mut orig = self.shuffle_orig.take().unwrap_or_default();
@@ -691,6 +698,7 @@ impl QueueState {
                 let (items, idx) = unshuffled(orig, &heard, &playing.video_id, self.current);
                 self.items = items;
                 self.current = idx;
+                hoist_pinned(&mut self.items, idx);
             }
             (Shuffle::Dynamic, Shuffle::On) => {
                 retain_upcoming(self, |i| !i.suggested);
@@ -1870,6 +1878,9 @@ impl AppState {
                 let cur = q.current;
                 shuffle_upcoming(&mut q.items, cur, true);
             }
+            // Manual adds carried into the new queue keep their block, and a pin keeps the front of it.
+            let current = q.current;
+            hoist_pinned(&mut q.items, current);
             q.epoch
         };
         // start_current emits now-playing + queue + persists; prime the gapless lookahead after.
@@ -5834,6 +5845,9 @@ impl AppState {
             item.queued_from = from.clone();
             // Queued by hand, so it is the user's: switching Autoplay off leaves it be.
             item.autoplay = false;
+            // A fresh add starts at the back of the manual block; the pin moves below, only when
+            // the row it came from was pinned.
+            item.pinned = false;
         }
         let dedupe = self.db.get_setting("prevent_duplicates").as_deref() == Some("true");
         let was_empty = {
@@ -5847,19 +5861,15 @@ impl AppState {
             let qm = &mut *q; // the guard hands out one borrow; a struct ref splits per field
             let mut removed = dedupe && drop_duplicates(&mut qm.items, &mut qm.current, &ids);
             // Setting or not: a copy already waiting in the manual block is *moved*, never doubled.
-            // "Play next" on a row you can see in the queue means move it up, and a second identical
-            // row is no answer to that. Context/playlist rows are left alone — queueing one of those
-            // is a deliberate copy.
             let cur = qm.current;
-            let n = qm.items.len();
-            let mut i = 0;
-            qm.items.retain(|it| {
-                let keep = i <= cur
-                    || !((it.queued || it.queued_end) && ids.contains(it.video_id.as_str()));
-                i += 1;
-                keep
-            });
-            removed |= qm.items.len() != n;
+            removed |= drop_manual_copies(&mut qm.items, cur, &ids);
+            // A pinned row that is being moved keeps its pin: the same song coming round again
+            // lands back at the front, not at the tail of the block, and an "Add to queue" of it
+            // doesn't demote it.
+            let pinned = pinned_ids(&qm.items, cur, &ids);
+            for item in &mut items {
+                item.pinned = pinned.contains(item.video_id.as_str());
+            }
             if removed {
                 if let Some(orig) = qm.shuffle_orig.as_mut() {
                     // Off the snapshot too, or turning shuffle off rebuilds the queue with them.
@@ -5868,7 +5878,12 @@ impl AppState {
                     orig.retain(|i| kept.contains(&i.video_id));
                 }
             }
-            let at = if next { guest_insert_index(&q.items, q.current) } else { enqueue_at(&q) };
+            let at = match (next, items.iter().any(|i| i.pinned)) {
+                // A pinned row goes back to the front of the manual queue, where it was.
+                (_, true) => pin_at(&q.items, q.current),
+                (true, false) => guest_insert_index(&q.items, q.current),
+                (false, false) => enqueue_at(&q),
+            };
             // The snapshot takes the new tracks too, or turning shuffle off would delete them. It
             // takes them in their real order: that's what un-shuffle restores.
             if let Some(orig) = q.shuffle_orig.as_mut() {
@@ -6076,6 +6091,62 @@ impl AppState {
             q.items.insert(to, item);
             // Only what plays *next* can invalidate the primed gapless slot; a move deeper in the
             // queue leaves it alone rather than paying for a re-resolve on every drag.
+            let expected = next_index(q.items.len(), q.current, q.repeat);
+            let stale = q.lookahead_loaded.is_some()
+                && (q.lookahead_loaded != expected
+                    || before != q.items.get(first).map(|i| i.video_id.clone()));
+            if stale {
+                q.lookahead_loaded = None;
+                let _ = self.player.clear_playlist();
+            }
+            stale
+        };
+        self.emit_queue().await;
+        self.persist_queue().await;
+        if stale_lookahead {
+            self.prime_lookahead(self.generation.load(Ordering::SeqCst)).await;
+        }
+        self.lt_broadcast_queue().await;
+    }
+
+    /// Pin an upcoming row to the front of the manual queue ("Pin to top"), or take the pin off
+    /// (`pinned` false). A pinned row is the user's own add from then on: what is queued later goes
+    /// behind it, and it keeps the front of the block across a shuffle or a new queue that carries
+    /// the block over. Unpinning leaves the row where it is.
+    pub async fn pin_queue_item(self: &std::sync::Arc<Self>, index: usize, pinned: bool) {
+        // A linked phone's queue is its own; pins have no wire shape yet, and a local one would be
+        // overwritten by the next queue it sends.
+        if self.link_route(|_| None) || self.lt.is_guest().await {
+            return;
+        }
+        let stale_lookahead = {
+            let mut q = self.queue.lock().await;
+            let first = q.current + 1;
+            if index < first || index >= q.items.len() || q.items[index].pinned == pinned {
+                return;
+            }
+            let (before, id) =
+                (q.items.get(first).map(|i| i.video_id.clone()), q.items[index].video_id.clone());
+            if pinned {
+                let mut item = q.items.remove(index);
+                item.pinned = true;
+                // Pinned means "mine, at the top": it is a Play next row now, whatever it was.
+                item.queued = true;
+                item.queued_end = false;
+                item.autoplay = false;
+                let at = pin_at(&q.items, q.current);
+                q.items.insert(at, item);
+            } else {
+                q.items[index].pinned = false;
+            }
+            // The snapshot holds the same row for un-shuffle: it has to wear the pin too, or
+            // turning shuffle off would put it back unpinned.
+            if let Some(orig) = q.shuffle_orig.as_mut() {
+                if let Some(o) = orig.iter_mut().find(|o| o.video_id == id) {
+                    o.pinned = pinned;
+                }
+            }
+            // Only a different song in the primed slot costs a re-resolve.
             let expected = next_index(q.items.len(), q.current, q.repeat);
             let stale = q.lookahead_loaded.is_some()
                 && (q.lookahead_loaded != expected
@@ -6706,6 +6777,7 @@ fn track_to_song(t: &Track) -> SongItem {
         queued_from: None,
         autoplay: false,
         suggested: false,
+        pinned: false,
         is_video: false,
         // Not on the wire either; `lt_apply_change_track` backfills it from the guest's `/player`.
         is_episode: false,
@@ -6750,6 +6822,35 @@ fn context_end(q: &QueueState) -> usize {
         at += 1;
     }
     q.items[at..].iter().position(|i| i.queued_end || i.autoplay).map_or(q.items.len(), |p| at + p)
+}
+
+/// Drop the copies of `ids` already waiting in the manual block (upcoming, either marker): the
+/// same song added again is *moved*, never doubled, with or without the setting. "Play next" on a
+/// row you can see in the queue means move it up, and a second identical row is no answer to that.
+/// Played and playing rows stay, and so do the playlist's own rows — queueing one of those is a
+/// deliberate copy. Returns whether anything went.
+fn drop_manual_copies(items: &mut Vec<SongItem>, current: usize, ids: &HashSet<&str>) -> bool {
+    let n = items.len();
+    let mut i = 0;
+    items.retain(|it| {
+        let keep =
+            i <= current || !((it.queued || it.queued_end) && ids.contains(it.video_id.as_str()));
+        i += 1;
+        keep
+    });
+    items.len() != n
+}
+
+/// The `ids` that are pinned somewhere in the upcoming queue, so a manual add of the same song
+/// keeps its front spot rather than coming back at the tail of the block. A pin that has already
+/// played is history and carries nothing.
+fn pinned_ids(items: &[SongItem], current: usize, ids: &HashSet<&str>) -> HashSet<String> {
+    items
+        .iter()
+        .skip(current + 1)
+        .filter(|i| i.pinned && ids.contains(i.video_id.as_str()))
+        .map(|i| i.video_id.clone())
+        .collect()
 }
 
 /// Drop every copy of `ids` already in the queue, so a manual add moves the track instead of
@@ -6800,6 +6901,28 @@ fn guest_insert_index(items: &[SongItem], current: usize) -> usize {
         at += 1;
     }
     at
+}
+
+/// Where a pinned row goes: the front of the manual queue, behind the rows already pinned there
+/// (pins keep the order they were made in) and ahead of every other upcoming row. Behind the
+/// playing track whatever it is, so what plays next is never moved off its primed slot.
+fn pin_at(items: &[SongItem], current: usize) -> usize {
+    let mut at = (current + 1).min(items.len());
+    while items.get(at).is_some_and(|i| i.pinned) {
+        at += 1;
+    }
+    at
+}
+
+/// Put every pinned upcoming row back at the front of the queue, in pin order, after something
+/// rebuilt that order (shuffle on or off, a carried block in a new queue). The playing track and
+/// the history above it keep their places.
+fn hoist_pinned(items: &mut Vec<SongItem>, current: usize) {
+    let first = (current + 1).min(items.len());
+    let tail = items.split_off(first);
+    let (mut pins, rest): (Vec<_>, Vec<_>) = tail.into_iter().partition(|i| i.pinned);
+    items.append(&mut pins);
+    items.extend(rest);
 }
 
 /// The autoplay radio seed for a queue source: playlist/album pages pass their playlist id
@@ -7587,7 +7710,7 @@ const MAX_BOOST_DB: f64 = 3.0;
 /// Fingerprint of a queue's track list: what `emit_queue` compares to decide whether the UI
 /// already has these rows. Hashes length, `video_id`, and every field the panel renders
 /// differently per row (`set_video_id`, `queued`, `queued_end`, `queued_from`, `queued_by`,
-/// `autoplay`): two rows identical in all of those are interchangeable in the panel, so staying
+/// `autoplay`, `pinned`): two rows identical in all of those are interchangeable in the panel, so staying
 /// quiet about a swap between them is correct. Deliberately excludes `duration`, `artists`,
 /// `title`, `thumbnail` and `rating`: those are exactly the fields `backfill_metadata` repairs on
 /// the playing row, and that repair rides along on the `queue-index` event's `current` field on
@@ -7609,6 +7732,11 @@ fn queue_fingerprint(items: &[SongItem]) -> u64 {
         // launch after the update, restoring a stale pointer with the position on the wrong track.
         if item.suggested {
             item.suggested.hash(&mut hasher);
+        }
+        // Only when set, for the same reason as `suggested`, but this one changes the row's mark
+        // without moving it, so a pin has to break the fingerprint on its own.
+        if item.pinned {
+            item.pinned.hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -7646,14 +7774,15 @@ fn resolve_turn(
 mod tests {
     use super::{
         adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
-        drop_duplicates, enqueue_at, format_duration, freshen, get_url, guest_insert_index,
-        guest_row, history_threshold, interleave_suggestions, is_mix, karaoke_prepare_request,
-        link_status, loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
-        persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
-        queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
-        shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
-        trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
-        RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
+        drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen, get_url,
+        guest_insert_index, guest_row, history_threshold, hoist_pinned, interleave_suggestions,
+        is_mix, karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
+        next_index, parse_duration_ms, persist_fingerprint, pin_at, pinned_ids, playlist_context,
+        prefer_version, prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
+        remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
+        suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
+        LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
+        LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8503,6 +8632,116 @@ mod tests {
         };
         append_page(&mut q, vec![song("a2", None)], true, false);
         assert_eq!(ids(&q), ["a1", "a2", "x1"]);
+    }
+
+    // Adding a song already waiting in the manual block moves that row: one copy, never two, and
+    // the same answer with "Prevent duplicates" off. The playlist's own rows and what already
+    // played are not the block, so queueing one of those is still a deliberate copy.
+    #[test]
+    fn a_second_add_of_a_queued_song_moves_it_instead_of_doubling() {
+        let queued = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+        let ids = |items: &[innertube::SongItem]| {
+            items.iter().map(|i| i.video_id.clone()).collect::<Vec<_>>()
+        };
+        let mut items = vec![
+            song("played", None),
+            song("a", None),
+            queued("b"),
+            song("b", None), // the playlist's own copy: a deliberate duplicate when added
+            added("c"),
+        ];
+        let idset = HashSet::from(["b", "c"]);
+        assert!(drop_manual_copies(&mut items, 1, &idset));
+        // Both manual copies went; the playlist's own "b" stays where the playlist has it.
+        assert_eq!(ids(&items), ["played", "a", "b"]);
+        // The moved row lands where the add goes: right behind the playing track.
+        assert_eq!(guest_insert_index(&items, 1), 2);
+        // Only the playlist's copy left: nothing in the block to move, so a second pass is a no-op.
+        assert!(!drop_manual_copies(&mut items, 1, &HashSet::from(["b"])));
+        assert_eq!(ids(&items), ["played", "a", "b"]);
+    }
+
+    // A pinned row holds the front of the manual block: a second pin lands behind the first, a
+    // playlist row pinned from further down takes the same slot, and what is queued afterwards
+    // (Play next, Add to queue, a carried block) goes behind the pins.
+    #[test]
+    fn a_pin_takes_the_front_of_the_manual_block() {
+        let pinned =
+            |id: &str| innertube::SongItem { pinned: true, queued: true, ..song(id, None) };
+        let queued = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+
+        let items = vec![song("a", None), pinned("p1"), queued("q1"), song("b", None), added("x1")];
+        // Behind the playing row and the pin already there, ahead of everything else.
+        assert_eq!(pin_at(&items, 0), 2);
+        assert_eq!(guest_insert_index(&items, 0), 3);
+        // Pinning a playlist row from further down lands on that same front slot, not beside it.
+        let mut moved = items.clone();
+        let row = moved.remove(3);
+        moved.insert(pin_at(&moved, 0), row);
+        assert_eq!(
+            moved.iter().map(|i| i.video_id.as_str()).collect::<Vec<_>>(),
+            ["a", "p1", "b", "q1", "x1"]
+        );
+
+        // A pin already played carries nothing: the same song added again is a fresh add.
+        let played = vec![pinned("p0"), song("now", None), queued("q1")];
+        assert!(pinned_ids(&played, 0, &HashSet::from(["p0"])).is_empty());
+        assert_eq!(pinned_ids(&played, 1, &HashSet::from(["q1"])).len(), 0);
+        let upcoming = vec![song("now", None), pinned("p1")];
+        assert_eq!(pinned_ids(&upcoming, 0, &HashSet::from(["p1"])), HashSet::from(["p1".into()]));
+    }
+
+    // A new queue keeps what was lined up by hand, pins included: the carried block lands right
+    // behind the new playing track with the pin still at its front, ahead of the other adds.
+    #[test]
+    fn a_pin_survives_the_queue_it_was_made_in() {
+        let pinned =
+            |id: &str| innertube::SongItem { pinned: true, queued: true, ..song(id, None) };
+        let queued = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+
+        let old =
+            vec![song("heard", None), song("now", None), queued("q1"), pinned("p1"), added("x1")];
+        let mut carried = upcoming_queued(&old, 1);
+        // `play_tracks`: the new track, the carried Play next block spliced behind it, the carried
+        // Add to queue rows at the tail.
+        let mut items = vec![song("new", None)];
+        let (next, added_block): (Vec<_>, Vec<_>) = carried.drain(..).partition(|i| i.queued);
+        items.splice(1..1, next);
+        items.extend(added_block);
+        hoist_pinned(&mut items, 0);
+        let ids: Vec<_> = items.iter().map(|i| i.video_id.as_str()).collect();
+        assert_eq!(ids, ["new", "p1", "q1", "x1"]);
+        assert!(items[1].pinned && items[1].queued, "the pin and its block marker came along");
+    }
+
+    // Shuffle rebuilds the upcoming order, the manual run included; hoisting puts the pins back in
+    // pin order at the front, and leaves the playing row and the history above it alone.
+    #[test]
+    fn hoisting_pins_keeps_pin_order_and_the_playing_row() {
+        let pinned =
+            |id: &str| innertube::SongItem { pinned: true, queued: true, ..song(id, None) };
+        let mut items = vec![
+            song("heard", None),
+            song("now", None),
+            song("b", None),
+            pinned("p2"),
+            song("c", None),
+            pinned("p1"),
+        ];
+        hoist_pinned(&mut items, 1);
+        let ids: Vec<_> = items.iter().map(|i| i.video_id.clone()).collect();
+        assert_eq!(ids, ["heard", "now", "p2", "p1", "b", "c"]);
+        // Already at the front: nothing moves.
+        hoist_pinned(&mut items, 1);
+        let again: Vec<_> = items.iter().map(|i| i.video_id.clone()).collect();
+        assert_eq!(again, ids);
+        // No pins at all is not a reorder.
+        let mut plain = vec![song("a", None), song("b", None), song("c", None)];
+        hoist_pinned(&mut plain, 0);
+        assert_eq!(plain.iter().map(|i| i.video_id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
     }
 
     #[test]

@@ -194,6 +194,8 @@ icons!(
     PauseIcon,
     PlayCircleIcon,
     PlayIcon,
+    PinIcon,
+    PinOffIcon,
     PlayListAddIcon,
     PlayListIcon,
     Playlist02Icon,
