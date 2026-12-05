@@ -311,6 +311,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A queue row flag that changes without moving the row needs its own line in
   `queue_fingerprint`.** `emit_queue` sends `queue-index` with no rows when the fingerprint
   matches, so a pin that only sets `pinned` never reached the panel's mark (queue, 2026-12-05).
+- **A switch's key is where the Tauri app keeps it.** One it keeps in the shared SQLite settings
+  (`ambient_light`, `music_videos`) is read here under the same name and written the same way
+  ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
+  `native_` key of our own (D5). Both are read once into `Panels` (defaults: album and empty click
+  on, ambient light off), which every view that honours them observes (2026-12-05).
 - **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
   reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings

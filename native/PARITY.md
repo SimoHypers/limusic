@@ -182,7 +182,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] New and classic layouts, tabbed and untabbed (3f9b564d)
 - [x] Lit room, links, heart, menu, cover lyric line (3f9b564d)
 - [ ] Comments tab
-- [ ] The Tauri app's switches: album and year line, ambient light, click on empty space
+- [x] The Tauri app's switches: album and year line, ambient light, click on empty space (3409dbfe)
 - [ ] Romanized cover line
 - [ ] Adaptive colours
 

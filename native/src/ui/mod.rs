@@ -232,12 +232,16 @@ pub enum Tab {
     Lyrics,
 }
 
+/// The ambient light (`prefs.ambient`): the Tauri app keeps it in the SQLite settings both apps
+/// read, so native keeps the same key rather than one of its own (D5).
+pub(super) const AMBIENT_KEY: &str = "ambient_light";
+
 /// What the window shows besides the page: the now-playing view, its tab, and the two side panels
 /// (the web UI's `np` and `+layout`'s panel state). Tabbed, the app's default
 /// (`appearance.tabbedPlayer`): the open view carries queue and lyrics as tabs, so the side panels
 /// step aside without closing and the bar's two buttons switch its tabs. Untabbed, the bar's
 /// buttons only ever open the side panels, which stay over the open view.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Panels {
     pub player: bool,
     pub tab: Tab,
@@ -255,16 +259,49 @@ pub struct Panels {
     /// Theater's two columns, as last switched.
     pub theater_lyrics: bool,
     pub theater_queue: bool,
+    /// The stage's album and year line (`appearance.playerAlbum`).
+    pub album: bool,
+    /// A click on empty space closes the player view, and one on the bar toggles it
+    /// (`appearance.emptyClickTogglesPlayer`).
+    pub empty_click: bool,
+    /// The view glows with the music video's colours (`ambient_light`, in the settings the Tauri
+    /// app shares).
+    pub ambient: bool,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Panels {
+            player: false,
+            tab: Tab::Queue,
+            big: false,
+            queue: false,
+            lyrics: false,
+            classic: false,
+            untabbed: false,
+            theater: false,
+            theater_fs: false,
+            theater_lyrics: false,
+            theater_queue: false,
+            album: true,
+            empty_click: true,
+            ambient: false,
+        }
+    }
 }
 
 impl Panels {
-    /// The two layout switches, as Settings left them.
+    /// The player view's switches, as Settings left them.
     fn load(db: &limusic_core::db::Db) -> Self {
         Panels {
             classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
             untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
             theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
             theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
+            album: db.get_setting(now::ALBUM_KEY).as_deref() != Some("0"),
+            empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
+            // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
+            ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             ..Default::default()
         }
     }

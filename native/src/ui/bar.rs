@@ -252,6 +252,9 @@ impl Render for PlayerBar {
         let q = self.queue.read(cx);
         let p = self.panels.read(cx);
         let (player_open, queue_lit, lyrics_lit) = (p.player, p.queue_lit(), p.lyrics_lit());
+        // `appearance.emptyClickTogglesPlayer`: a click on the bar's empty space opens or closes
+        // the player view.
+        let empty_click = p.empty_click;
         let (playing, volume, speed) = (pb.playing, pb.volume, pb.speed.max(0.01));
         // Shown at the chosen tempo; mpv still seeks in track seconds.
         let (position, duration) = (pb.position / speed, pb.duration / speed);
@@ -658,7 +661,7 @@ impl Render for PlayerBar {
             .border_t_1()
             .border_color(border)
             .bg(card)
-            .on_click(self.panels(|p| p.set_player(!p.player)))
+            .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
             .child(track)
             .child(center)
             .child(right)
