@@ -149,7 +149,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Drag to reorder
 - [ ] Suggestions
 - [ ] Appears on
-- [ ] Block artist
+- [x] Block artist (5a08de7d)
 - [x] Share
 - [ ] Add shortcut
 - [ ] Dynamic shuffle
@@ -251,6 +251,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Card menus
 - [x] Dislike in the track menu, at every width (70145ed9)
 - [ ] Block artist
+- [ ] Dislike
+- [x] Block artist (5a08de7d)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
 - [ ] Add shortcut
