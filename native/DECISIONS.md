@@ -861,6 +861,21 @@ app that keeps growing loses its reason to exist. After D51 the owner's own sess
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
 
+### D53. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, owner's report)
+Refines D24, D25.
+**Decision:** the hover layer draws above the page, and a page's sticky header (Home's chips,
+Search's field) is painted by the page over a list that runs on under it, so nothing in the list's
+content mask keeps a card out of that band. A page whose header is pinned over its list records the
+header's bounds with `hover::cover` in the header's own prepaint and clears it with
+`hover::uncover` in its render; the copy is clipped below that band, at the header's bottom edge,
+where the page paints its background opaquely.
+**Why:** the owner saw a cover drawn over the pinned header for a moment when scrolling Home or
+Search fast: the copy of a card the pointer had left was still drawn at the card's new bounds, under
+the header, and its clip was the whole page.
+**Binds:** a new page that paints its own header over an unclipped list reports its band the same
+way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
+floating control over the page occludes the surface, it does not clip the copy.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

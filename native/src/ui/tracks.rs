@@ -32,8 +32,8 @@ impl IconNamed for Hi {
 #[derive(Clone, Copy, PartialEq)]
 pub enum From {
     List,
-    /// A queue row, by its index: the menu can take it out.
-    Queue(usize),
+    /// A queue row, by its index: the menu can take it out, and pin what is still to come.
+    Queue(usize, bool),
     /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
     /// unless the window is too narrow for the bar's heart.
     Bar {
@@ -41,9 +41,9 @@ pub enum From {
     },
 }
 
-/// What the menu offers for `song`: play next, add to queue, radio, the artist and the album, a
-/// link to share, and from the queue, taking it out.
-// shortcut: no dislike, block artist or edit scrobble; left out of M3's gaps (owner, 2026-12-02).
+/// What the menu offers for `song`: play next, add to queue, radio, like and dislike, the artist
+/// and the album, blocking the artist, a link to share, and from the queue, taking it out.
+// shortcut: no edit scrobble; left out of M3's gaps (owner, 2026-12-02).
 pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
@@ -95,6 +95,28 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         );
     }
+    // At every width, the way the web's menu keeps it: a dislike is never the action a bar's own
+    // button took, so the menu is the one place it is always reachable. Lit in the foreground,
+    // since the accent reads as approval.
+    if !local {
+        let disliked = super::rating::rating_of(song, cx) == Rating::Dislike;
+        let s = song.clone();
+        menu = menu.item(
+            PopupMenuItem::new(t(if disliked {
+                "player.remove_dislike"
+            } else {
+                "common.dislike"
+            }))
+            .icon(if disliked {
+                Icon::new(Hi("ThumbsDownIconFill"))
+            } else {
+                Icon::new(Hi("ThumbsDownIcon"))
+            })
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                super::rating::toggle_dislike(&s, cx)
+            }),
+        );
+    }
     {
         let s = song.clone();
         menu = menu.item(
@@ -113,6 +135,19 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             Rc::new(move |cx| nav::go(Page::Artist(id.clone()), cx)),
         ));
     }
+    // Not gated on `artist_id` (`TrackMenu.svelte`): a row whose byline links nothing is exactly
+    // the case this exists for, and the name is a key in its own right.
+    if !local && !song.artists.trim().is_empty() {
+        let first = song.artist_runs.first().map(|r| (r.id.clone(), r.text.clone()));
+        let (id, name) = first.unwrap_or_else(|| (song.artist_id.clone(), song.artists.clone()));
+        menu = menu.item(
+            PopupMenuItem::new(t("player.block_artist"))
+                .icon(Icon::new(Hi("UserBlock01Icon")))
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    nav::block_artist(cx, id.clone(), name.clone())
+                }),
+        );
+    }
     if let Some(id) = song.album_id.clone().filter(|_| !local) {
         menu = menu.item(item(
             &t("player.go_to_album"),
@@ -121,15 +156,34 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
         ));
     }
     if !local {
-        let link = format!("https://music.youtube.com/watch?v={}", song.video_id);
-        menu = menu.item(item(
-            &t("player.share"),
-            "Share08Icon",
-            Rc::new(move |cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()))),
-        ));
+        let share = super::share::ShareItem::from(song);
+        menu = menu.item(
+            PopupMenuItem::new(t("player.share")).icon(Icon::new(Hi("Share08Icon"))).on_click(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::share::open(&share, window, cx)
+                },
+            ),
+        );
     }
-    if let From::Queue(ix) = from {
-        menu = menu.separator().item(item(
+    if let From::Queue(ix, upcoming) = from {
+        menu = menu.separator();
+        // Only what is still to come can hold the front of the queue.
+        if upcoming {
+            let (label, icon, pin) = match song.pinned {
+                true => ("player.unpin", "PinOffIcon", false),
+                false => ("player.pin_to_top", "PinIcon", true),
+            };
+            menu = menu.item(item(
+                &t(label),
+                icon,
+                Rc::new(move |cx| {
+                    nav::run(cx, move |st| {
+                        Box::pin(async move { st.pin_queue_item(ix, pin).await })
+                    })
+                }),
+            ));
+        }
+        menu = menu.item(item(
             &t("player.remove_from_queue"),
             "Delete02Icon",
             Rc::new(move |cx| {
@@ -312,6 +366,10 @@ pub(super) fn row_face(
                         .text_color(muted)
                         // In front of the artist, where the explicit mark goes: it says where the
                         // track came from, and the title keeps its whole width to truncate in.
+                        // The narrow queue panel drops it (`hideRating`): the queue is not where you
+                        // decide what to listen to.
+                        .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
+                        .when(opts.queue && song.pinned, |d| d.child(pin_mark(id, cx)))
                         .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                         .child(div().min_w_0().truncate().child(second)),
                 ),
@@ -319,6 +377,17 @@ pub(super) fn row_face(
         .children(plays)
         .children(length)
         .child(more)
+}
+
+/// A pinned queue row (`PinIcon`), in the primary colour, saying so on hover.
+pub(super) fn pin_mark(id: &ElementId, cx: &App) -> impl IntoElement {
+    div()
+        .id(ElementId::from(SharedString::from(format!("{id}-pinned"))))
+        .flex_none()
+        .child(icon("PinIcon").size(px(12.)).text_color(cx.theme().primary))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(t("player.pinned_to_top")).build(window, cx)
+        })
 }
 
 /// Dynamic shuffle's star (`SuggestedIcon`), in the primary colour, saying so on hover.

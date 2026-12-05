@@ -5,14 +5,16 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight, Pixels,
-    ScrollEvent, Transformation, Window,
+    div, prelude::*, px, relative, size, Anchor, AnyElement, App, ClickEvent, Context, Entity,
+    FontWeight, MouseButton, Pixels, ScrollEvent, Transformation, WeakEntity, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use gpui_component::popover::Popover;
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::SongItem;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
 
@@ -37,11 +39,19 @@ pub struct PlayerBar {
     pub(super) volume_held: bool,
     /// Wheel travel over the volume not yet turned into a step.
     wheel: Pixels,
+    /// The title and artist lines' scrolls, each keeping its own box width and place in a pass.
+    title: Scroll,
+    artist: Scroll,
+    /// The speed menu open (`SpeedPicker.svelte`'s popover), kept the way the lyrics stepper keeps
+    /// its own.
+    speed_open: bool,
 }
 
 /// Below the web's `lg`, the heart and save to playlist leave the bar for its ⋮ menu, so the
 /// title keeps some room.
 const WIDE: f32 = 1024.;
+/// The speed menu's steps, the ones a podcast app offers (`SpeedPicker.svelte`'s `SPEEDS`).
+const SPEEDS: [f64; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
 /// Volume moved by one notch of the wheel over it (`wheelVolume`).
 const WHEEL_STEP: i64 = 5;
 /// GPUI's Linux clients report a wheel notch as three lines.
@@ -78,6 +88,98 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
             }
         })
     });
+}
+
+/// A rate as the bar and its menu write it: "0.75x", "1x", "1.25x" (`SpeedPicker.svelte`'s
+/// `label`, which drops a trailing zero).
+fn rate(speed: f64) -> String {
+    format!("{}x", (speed * 100.).round() / 100.)
+}
+
+/// Play at `speed` in the steps the menu offers, keeping the pitch and reverb the engine holds
+/// (`setTempoPitch`). The engine refuses a tempo in a listening room; the app has none, so the
+/// order only ever comes back with that one error and the rate stays as it was.
+fn set_speed(st: &Arc<AppState>, speed: f64) {
+    let st = st.clone();
+    engine(&st, move |st| {
+        Box::pin(async move {
+            let (_, semitones, reverb) = st.player.playback_params();
+            if let Err(e) = st.set_playback_params(speed, semitones, reverb).await {
+                tracing::warn!(%e, "speed: kept as it was");
+            }
+        })
+    });
+}
+
+/// The presets behind the bar's rate (`SpeedPicker.svelte`'s `Popover.Content`): its heading, then
+/// every step, "Normal" for 1x as the web names it, the one playing ticked. A step sets the rate
+/// and closes the menu.
+fn speed_menu(speed: f64, st: &Arc<AppState>, bar: WeakEntity<PlayerBar>, cx: &App) -> AnyElement {
+    let th = cx.theme();
+    let (fg, muted, primary, accent) = (th.foreground, th.muted_foreground, th.primary, th.accent);
+    let mut steps = Vec::with_capacity(SPEEDS.len());
+    for step in SPEEDS {
+        let now = (step - speed).abs() < 0.005;
+        let text = if step == 1. { t("dialogs.tempo_pitch.normal") } else { rate(step) };
+        let (st, bar) = (st.clone(), bar.clone());
+        steps.push(
+            div()
+                .id(("speed-step", (step * 100.) as u32))
+                .flex()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(theme::radius_lg())
+                .text_sm()
+                .text_color(if now { primary } else { fg })
+                .when(now, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .cursor_pointer()
+                .hover(move |d| d.bg(accent))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    set_speed(&st, step);
+                    bar.update(cx, |this, cx| {
+                        this.speed_open = false;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .child(text)
+                // Whichever step plays is marked, and a tick left of nothing still keeps every row
+                // the same height: the icon is the row's own, its colour following the step.
+                .children(
+                    now.then(|| icon("Tick02Icon").size(px(16.)).ml_auto().text_color(primary)),
+                ),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px(px(10.))
+                .pt(px(4.))
+                .pb(px(6.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(t("player.speed")),
+        )
+        .children(steps)
+        .into_any_element()
+}
+
+/// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
+/// scroll measures this, so the copy it carries behind lines up with the first.
+fn artist_text(song: &SongItem) -> String {
+    let runs = &song.artist_runs;
+    if runs.iter().any(|r| r.id.is_some()) {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    } else {
+        song.artists.clone()
+    }
 }
 
 /// Whole notches in `acc` once `delta` is added, taken out of it. Rounded, not cut: the smooth
@@ -173,6 +275,9 @@ impl PlayerBar {
             seeking: false,
             volume_held: false,
             wheel: px(0.),
+            title: Scroll::default(),
+            artist: Scroll::default(),
+            speed_open: false,
         }
     }
 
@@ -235,6 +340,9 @@ impl Render for PlayerBar {
         let q = self.queue.read(cx);
         let p = self.panels.read(cx);
         let (player_open, queue_lit, lyrics_lit) = (p.player, p.queue_lit(), p.lyrics_lit());
+        // `appearance.emptyClickTogglesPlayer`: a click on the bar's empty space opens or closes
+        // the player view.
+        let empty_click = p.empty_click;
         let (playing, volume, speed) = (pb.playing, pb.volume, pb.speed.max(0.01));
         // Shown at the chosen tempo; mpv still seeks in track seconds.
         let (position, duration) = (pb.position / speed, pb.duration / speed);
@@ -273,6 +381,40 @@ impl Render for PlayerBar {
             .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
             .and_then(|s| s.album_id.clone());
         let menu_song = song.clone();
+        // A title too wide for its box scrolls itself (`Marquee.svelte`); the same for the artist
+        // line below, each with its own box.
+        let title =
+            now.as_ref().map(|s| s.title.clone()).unwrap_or_else(|| t("player.not_playing"));
+        // The track the lines belong to: a new one starts their scroll over, even when it reads
+        // the same as the last (`Marquee.svelte` remounts on the text).
+        let track_key = motion::hash(now.as_ref().map(|s| s.video_id.as_str()));
+        let (fit_title, copy_title) = (title.clone(), title.clone());
+        // The title links to the song's album: there is no song page. The link is the whole strip,
+        // both copies of the scroll: mid-pass the half on screen is the trailing copy, so a link
+        // around the text alone stops answering. The underline goes on the strip, which the text
+        // inherits, so it follows the glyphs wherever the pass has them.
+        let title_line = self
+            .title
+            .line(
+                &title,
+                track_key,
+                14.,
+                FontWeight::MEDIUM,
+                window,
+                cx,
+                move || div().min_w_0().truncate().child(fit_title).into_any_element(),
+                move |_live| div().whitespace_nowrap().child(copy_title.clone()).into_any_element(),
+            )
+            .id("bar-title")
+            .when_some(album, |d, id| {
+                d.cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        nav::go(Page::Album(id.clone()), cx)
+                    })
+            });
         let track = div()
             .id("bar-track")
             .flex_1()
@@ -296,28 +438,10 @@ impl Render for PlayerBar {
                             .gap_1p5()
                             .child(
                                 div()
-                                    .id("bar-title")
                                     .min_w_0()
-                                    .text_sm()
+                                    .text_size(px(14.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    // The title links to the song's album: there is no song page.
-                                    .when_some(album, |d, id| {
-                                        d.cursor_pointer()
-                                            .hover(|s| s.underline())
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                nav::go(Page::Album(id.clone()), cx)
-                                            })
-                                    })
-                                    .child(
-                                        now.as_ref()
-                                            .map(|s| s.title.clone())
-                                            .unwrap_or_else(|| t("player.not_playing")),
-                                    ),
+                                    .child(title_line),
                             )
                             .when(autoplayed, |d| {
                                 d.child(icon("InfinityIcon").size(px(14.)).text_color(muted))
@@ -329,20 +453,37 @@ impl Render for PlayerBar {
                     .child(match &error {
                         Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
                         None => match &song {
-                            Some(s) => artist_line("bar-artist", s, cx),
+                            Some(s) => self
+                                .artist
+                                .line(
+                                    &artist_text(s),
+                                    track_key,
+                                    12.,
+                                    FontWeight::NORMAL,
+                                    window,
+                                    cx,
+                                    || artist_line("bar-artist", s, cx).into_any_element(),
+                                    |live| {
+                                        artist_copy("bar-artist", s, live, cx).into_any_element()
+                                    },
+                                )
+                                .text_xs()
+                                .text_color(muted),
                             None => div(),
-                        }
-                        .text_xs()
-                        .text_color(muted),
+                        },
                     }),
             )
-            // The heart (`toggleLike`, not for a file on this machine), save to playlist and the ⋮
-            // menu, one cluster. Under the web's `lg` width the first two drop and the menu
-            // carries them.
+            // The heart and the dislike (`toggleLike`, not for a file on this machine), save to
+            // playlist and the ⋮ menu, one cluster. Under the web's `lg` width the first three
+            // drop and the menu carries them.
             .when_some(song, |d, song| {
                 let local = limusic_core::local::is_local_song(&song.video_id);
-                let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
-                let (save, menu) = (song.clone(), song.clone());
+                let rated = super::rating::rating_of(&song, cx);
+                let liked = rated == innertube::Rating::Like;
+                // A dislike fills plain in the foreground, since the accent reads as approval.
+                let disliked = rated == innertube::Rating::Dislike;
+                let thumb = if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" };
+                let (save, menu, hate) = (song.clone(), song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
                 let more = button("more")
                     .custom(ghost(muted, cx))
@@ -380,6 +521,19 @@ impl Render for PlayerBar {
                                             .transform(Transformation::scale(size(pop, pop)))
                                     }),
                                 )
+                                .child(icon_button(
+                                    "dislike",
+                                    thumb,
+                                    16.,
+                                    t(if disliked {
+                                        "player.remove_dislike"
+                                    } else {
+                                        "common.dislike"
+                                    }),
+                                    if disliked { fg } else { muted },
+                                    cx,
+                                    move |_, _, cx| super::rating::toggle_dislike(&hate, cx),
+                                ))
                             })
                             .child(icon_button(
                                 "save",
@@ -416,18 +570,66 @@ impl Render for PlayerBar {
             _ => t("player.repeat_off"),
         };
         let st = self.state.clone();
+        // The rate and the menu of presets behind it (`SpeedPicker.svelte`). The web trades shuffle
+        // for it while an episode plays; the bar has no episode transport yet, so it stands at the
+        // head of the transport for every track and the shuffle stays beside it.
+        let (chip, chip_bar, chip_rate) =
+            (self.state.clone(), cx.entity().downgrade(), self.playback.clone());
+        let off = (pb.speed - 1.).abs() > 0.005;
+        let speed_chip = Popover::new("speed-menu")
+            .anchor(Anchor::BottomLeft)
+            .offset(px(8.))
+            .open(self.speed_open)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                this.speed_open = *open;
+                cx.notify();
+            }))
+            .trigger(
+                button("speed")
+                    .custom(ghost(if off { primary } else { muted }, cx))
+                    .label(rate(pb.speed))
+                    .h(px(32.))
+                    .min_w(px(32.))
+                    .px(px(2.))
+                    .rounded_full()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none()
+                    .tooltip(t("player.speed")),
+            )
+            .w(px(144.))
+            .p(px(6.))
+            .rounded(theme::radius_lg())
+            .content(move |_, _, cx| {
+                let speed = chip_rate.read(cx).speed;
+                speed_menu(speed, &chip, chip_bar.clone(), cx)
+            });
+        // A switch that is on gets the accent behind it as well as in its ink: at 16 px the tint
+        // alone reads as the same grey next to the white transport (owner, 2026-12-05).
+        let lit = |on: bool, accent: gpui::Hsla, b: gpui_component::button::Button| {
+            let b = b.into_any_element();
+            match on {
+                true => div().rounded_full().bg(accent.opacity(0.16)).child(b).into_any_element(),
+                false => b,
+            }
+        };
         let transport = div()
             .flex()
             .items_center()
             .gap_1()
-            .child(icon_button(
-                "shuffle",
-                if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
-                16.,
-                t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
-                if shuffle { primary } else { muted },
-                cx,
-                call(|st| Box::pin(async move { st.toggle_shuffle().await })),
+            .child(speed_chip)
+            .child(lit(
+                shuffle,
+                primary,
+                icon_button(
+                    "shuffle",
+                    if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
+                    16.,
+                    t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
+                    if shuffle { primary } else { muted },
+                    cx,
+                    call(|st| Box::pin(async move { st.toggle_shuffle().await })),
+                ),
             ))
             .child(icon_button(
                 "prev",
@@ -460,30 +662,48 @@ impl Render for PlayerBar {
                 cx,
                 call(|st| Box::pin(async move { st.next_in_queue().await })),
             ))
-            .child(icon_button(
-                "repeat",
-                repeat_icon,
-                16.,
-                repeat_label,
-                if repeat == "off" || repeat.is_empty() { muted } else { primary },
-                cx,
-                move |_, _, _| {
-                    engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-                },
+            .child(lit(
+                !(repeat == "off" || repeat.is_empty()),
+                primary,
+                icon_button(
+                    "repeat",
+                    repeat_icon,
+                    16.,
+                    repeat_label,
+                    if repeat == "off" || repeat.is_empty() { muted } else { primary },
+                    cx,
+                    move |_, _, _| {
+                        engine(&st, move |st| {
+                            Box::pin(async move { st.set_repeat(next_mode).await })
+                        })
+                    },
+                ),
             ));
 
-        // Fixed slots for the times, or the bar twitches as the position ticks.
-        let seek_row = div()
-            .w_full()
-            .max_w(px(448.))
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(muted)
-            .child(div().min_w(px(40.)).text_right().child(clock(position)))
-            .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
-            .child(div().min_w(px(40.)).child(clock(duration)));
+        // Fixed slots for the times, or the bar twitches as the position ticks. A broadcast has no
+        // length to show and no seek: the row is the LIVE pill, in the same 16 px (`PlayerBar.svelte`).
+        let seek_row = if pb.live {
+            div()
+                .w_full()
+                .max_w(px(448.))
+                .h(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(live_badge(cx, false))
+        } else {
+            div()
+                .w_full()
+                .max_w(px(448.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(div().min_w(px(40.)).text_right().child(clock(position)))
+                .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
+                .child(div().min_w(px(40.)).child(clock(duration)))
+        };
 
         let st = self.state.clone();
         let volume_group = div()
@@ -600,7 +820,7 @@ impl Render for PlayerBar {
             .border_t_1()
             .border_color(border)
             .bg(card)
-            .on_click(self.panels(|p| p.set_player(!p.player)))
+            .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
             .child(track)
             .child(center)
             .child(right)
@@ -610,6 +830,28 @@ impl Render for PlayerBar {
 #[cfg(test)]
 mod tests {
     use gpui::px;
+
+    #[test]
+    fn a_rate_reads_as_the_menu_writes_it() {
+        // `SpeedPicker.svelte`'s `label`: two decimals at most, no trailing zero.
+        for (speed, text) in [
+            (0.5, "0.5x"),
+            (0.75, "0.75x"),
+            (1., "1x"),
+            (1.25, "1.25x"),
+            (1.5, "1.5x"),
+            (1.75, "1.75x"),
+            (2., "2x"),
+            (1.15, "1.15x"),
+        ] {
+            assert_eq!(super::rate(speed), text);
+        }
+        // Every step says itself, and 1x is the one the menu names "Normal".
+        assert_eq!(
+            super::SPEEDS.map(super::rate),
+            ["0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x"]
+        );
+    }
 
     #[test]
     fn every_notch_counts_both_ways() {

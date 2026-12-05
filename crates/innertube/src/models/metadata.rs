@@ -90,6 +90,10 @@ pub struct SongItem {
     /// metadata, never parsed.
     #[serde(default)]
     pub suggested: bool,
+    /// "Pin to top": the row holds the front of the manual queue, ahead of every other add, and
+    /// what is queued later lands behind it. Pure queue metadata, never parsed.
+    #[serde(default)]
+    pub pinned: bool,
     /// This row links a music video, not the audio track ([`is_video_row`]). Drives the
     /// "hide music videos" setting; computed once here, never re-derived downstream.
     #[serde(default)]
@@ -666,6 +670,7 @@ pub(crate) fn parse_list_item(node: &Value) -> Option<SongItem> {
         queued_from: None,
         autoplay: false,
         suggested: false,
+        pinned: false,
         is_video,
         counterpart: None,
         counterpart_thumbnail: None,
@@ -993,6 +998,7 @@ fn parse_panel_video(node: &Value) -> Option<SongItem> {
         queued_from: None,
         autoplay: false,
         suggested: false,
+        pinned: false,
         is_video: is_video_row(node),
         counterpart: None,
         counterpart_thumbnail: None,

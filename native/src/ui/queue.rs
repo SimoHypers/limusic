@@ -1,10 +1,13 @@
 //! The queue (`QueueList.svelte`), shown in the queue side panel and in the now-playing view's
 //! Queue tab: where it plays from and what is left, the Autoplay switch, Back to and Clear queue,
 //! then the rows, autoplay's under a divider. Upcoming rows drag to a new place; a pill leads back
-//! to the playing row once it scrolls away.
+//! to the playing row once it scrolls away. Opened, and handed another list of songs, it starts on
+//! its playing row.
 // shortcut: no row arrive/leave/flip motion and no shuffle settle; rows snap into place. Add them
 // as the web's (`motion.rows`, `settle`) if the snap reads as abrupt.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,12 +20,13 @@ use gpui::{
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::SongItem;
 use limusic_core::state::AppState;
 
 use super::hover::Look;
 use super::tracks::{self, From, Hi, RowOpts};
 use super::widgets::*;
-use super::{engine, motion, nav};
+use super::{engine, motion, nav, Panels};
 use crate::i18n::{t, tf};
 use crate::model::Queue;
 use gpui_component::menu::ContextMenuExt as _;
@@ -133,14 +137,39 @@ fn list_index(i: usize, autoplay_from: Option<usize>) -> usize {
     i + autoplay_from.is_some_and(|a| i >= a) as usize
 }
 
+/// The rows a queue event brought, as one number: a reorder changes it, a pointer move does not.
+fn list_id(items: &[SongItem]) -> u64 {
+    let mut h = DefaultHasher::new();
+    items.len().hash(&mut h);
+    for song in items {
+        song.video_id.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// A queue event that replaced the list of songs with another one, playing a song the panel was
+/// not on: it opens on that row instead of following the pointer (`QueueList.svelte` :220-241).
+/// A reorder, an append or a click inside the same queue keeps the list where it was.
+fn another_list(list: u64, playing: Option<&str>, was: (u64, Option<&str>)) -> bool {
+    list != was.0 && playing != was.1
+}
+
 pub struct QueueList {
     state: Arc<AppState>,
     queue: Entity<Queue>,
+    /// What holds this list: the queue tab, the side panel or theater's column. Each of them
+    /// leaves and comes back, and every return opens on the playing row (`onMount`).
+    panels: Entity<Panels>,
     scroll: UniformListScrollHandle,
     /// The playing row, as last drawn, so a track change can keep it where the eye is.
     current: usize,
-    /// The list has been put on the playing row once.
-    placed: bool,
+    /// The rows the list last saw, and the song they play: another list of songs opens on its
+    /// playing row, where a reorder of these does not.
+    list: u64,
+    playing: Option<String>,
+    /// The panel had this list on screen at the last look. Cleared when it goes away, so the next
+    /// draw puts the list back on the playing row.
+    open: bool,
     /// The row being dragged, and the queue index it would land in front of.
     drag_from: Option<usize>,
     drop_at: Option<usize>,
@@ -171,27 +200,58 @@ fn glide_from(now: Pixels, target: Pixels, view: Pixels) -> Pixels {
 }
 
 impl QueueList {
-    pub(super) fn new(state: Arc<AppState>, queue: Entity<Queue>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        state: Arc<AppState>,
+        queue: Entity<Queue>,
+        panels: Entity<Panels>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&queue, |this, q, cx| {
             let q = q.read(cx);
-            if q.current != this.current {
+            let list = list_id(&q.items);
+            let playing = q.items.get(q.current).map(|song| song.video_id.clone());
+            if another_list(list, playing.as_deref(), (this.list, this.playing.as_deref())) {
+                this.current = q.current;
+                this.place(list_index(q.current, q.autoplay_from()));
+            } else if q.current != this.current {
                 this.follow(this.current, q.current, q.autoplay_from());
                 this.current = q.current;
             }
+            (this.list, this.playing) = (list, playing);
             cx.notify();
         })
         .detach();
-        let current = queue.read(cx).current;
+        // The panel left: the next time this list draws, it opens on the playing row again.
+        cx.observe(&panels, |this, panels, cx| {
+            if !panels.read(cx).queue_open() {
+                this.open = false;
+            }
+        })
+        .detach();
+        let (current, list, playing) = {
+            let q = queue.read(cx);
+            (q.current, list_id(&q.items), q.items.get(q.current).map(|s| s.video_id.clone()))
+        };
         QueueList {
             state,
             queue,
+            panels,
             scroll: UniformListScrollHandle::new(),
             current,
-            placed: false,
+            list,
+            playing,
+            open: false,
             drag_from: None,
             drop_at: None,
             glide: None,
         }
+    }
+
+    /// The list on its playing row, at the top, with what plays next under it (`toPlaying`). A
+    /// strict scroll, so a row already on screen still comes back up to the top.
+    fn place(&mut self, playing: usize) {
+        self.glide = None;
+        self.scroll.scroll_to_item_strict(playing, ScrollStrategy::Top);
     }
 
     /// The playing row keeps its place on screen when the track changes: the list scrolls by the
@@ -264,7 +324,7 @@ impl QueueList {
         let (len, song) = (q.items.len(), q.items[ix].clone());
         let current = ix == q.current;
         // The playing row can't be taken out, and only upcoming rows move.
-        let from = if current { From::List } else { From::Queue(ix) };
+        let from = if current { From::List } else { From::Queue(ix, ix > q.current) };
         let movable = ix > q.current;
         let opts = RowOpts { index: Some(ix), active: current, queue: true, ..Default::default() };
         let state = self.state.clone();
@@ -541,10 +601,11 @@ impl Render for QueueList {
         let ends = q.left().0 == 0 && autoplay_from.is_none() && !q.autoplay && q.repeat == "off";
         let (count, row_at) = rows(q.items.len(), autoplay_from, ends);
         let playing = list_index(q.current, autoplay_from);
-        if !self.placed {
-            // Opened: the playing row at the top, with what plays next under it.
-            self.placed = true;
-            self.scroll.scroll_to_item(playing, ScrollStrategy::Top);
+        if self.panels.read(cx).queue_open() && !self.open {
+            // Opened: the playing row at the top, with what plays next under it. Only on the way
+            // in, so the panel never takes back a scroll the user made while it stayed open.
+            self.open = true;
+            self.place(playing);
         }
         // The playing row is off screen: a pill offers the way back. Scrolling notifies this
         // view, so the arithmetic runs once a scroll frame.
@@ -666,6 +727,21 @@ mod tests {
         assert_eq!(rows(2, None, false).0, 2);
         let (count, at) = rows(2, None, true);
         assert_eq!((count, at(2)), (3, Row::Ends));
+    }
+
+    #[test]
+    fn a_new_list_of_songs_opens_on_its_playing_row() {
+        let row = |id: &str| SongItem { video_id: id.into(), ..Default::default() };
+        let (a, b) = (vec![row("a"), row("b"), row("c")], vec![row("c"), row("b")]);
+        let was = (list_id(&a), Some("a"));
+        // Another album, playing another song: open on it.
+        assert!(another_list(list_id(&b), Some("c"), was));
+        // The same rows reordered by a drag or a shuffle, and an append: only the order moved.
+        assert!(!another_list(list_id(&a), Some("a"), was));
+        let longer = vec![row("a"), row("b"), row("c"), row("d")];
+        assert!(!another_list(list_id(&longer), Some("a"), was));
+        // A click inside the same queue: the same rows, another row playing.
+        assert!(!another_list(list_id(&a), Some("b"), was));
     }
 
     #[test]

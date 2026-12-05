@@ -184,17 +184,31 @@ const SEMIBOLD: [(&str, &[u8]); 6] = [
     ("Google Sans", include_bytes!("../assets/fonts/GoogleSans-600.ttf")),
 ];
 
-/// The bold face of `family`, or IBM Plex Sans's for a family that is not bundled.
-fn bold_face(family: &str) -> &'static [u8] {
-    BOLD.iter().find(|(f, _)| *f == family).unwrap_or(&BOLD[1]).1
+/// The bundled faces of a weight, in the order a script the first one lacks falls back through.
+fn outline_faces(weight: gpui::FontWeight) -> &'static [(&'static str, &'static [u8])] {
+    if weight.0 >= 700. {
+        &BOLD
+    } else {
+        &SEMIBOLD
+    }
 }
 
-/// The semibold face of `family` below bold, its bold face from there up.
-pub fn outline_face(family: &str, weight: gpui::FontWeight) -> &'static [u8] {
-    if weight.0 >= 700. {
-        return bold_face(family);
+/// Whether `face` draws `letter` at all.
+fn draws(face: &[u8], letter: char) -> bool {
+    ttf_parser::Face::parse(face, 0).ok().and_then(|f| f.glyph_index(letter)).is_some()
+}
+
+/// The face a crest or a halo cuts `letter` from: `family`'s own when it draws that character, else
+/// the bundled face that does (the first, IBM Plex Sans, draws every script the others lack).
+/// Oxanium, Outfit, DM Sans and Google Sans carry no Cyrillic, so a heading set to one of them gave
+/// no outline for a Cyrillic held note: the sweep left the letter clear and painted nothing over it.
+pub fn outline_face(family: &str, weight: gpui::FontWeight, letter: char) -> &'static [u8] {
+    let all = outline_faces(weight);
+    let own = all.iter().find(|(f, _)| *f == family).unwrap_or(&all[1]).1;
+    if draws(own, letter) {
+        return own;
     }
-    SEMIBOLD.iter().find(|(f, _)| *f == family).unwrap_or(&SEMIBOLD[1]).1
+    all.iter().map(|(_, face)| *face).find(|face| draws(face, letter)).unwrap_or(own)
 }
 
 /// Load the bundled faces. Once, at startup.

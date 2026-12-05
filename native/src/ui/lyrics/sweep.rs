@@ -170,6 +170,28 @@ fn halo(letter: &LyricWord, note: &LyricWord, ms: f64, ink: &Ink) -> f32 {
     up(off) * (1. - ink.ease_out.sample(((ms - off) / HALO_OUT_MS).min(1.) as f32))
 }
 
+/// How one span of the run's text is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Show {
+    /// Sung: the lit ink.
+    Lit,
+    /// Not reached yet: the dim ink.
+    Dim,
+    /// Being sung: left clear, and painted over lit up to the singer by `p`.
+    Sweep(f32),
+    /// A held letter cresting: left clear, and painted over as its own outline moving, `k` into the
+    /// crest.
+    Crest(f32, char),
+}
+
+/// A stretch of the run's text and how it is drawn.
+struct Span {
+    range: Range<usize>,
+    show: Show,
+    /// A right-to-left word fills from the right.
+    rtl: bool,
+}
+
 /// A span of the text painted over it: a word being sung, or a held letter.
 struct Over {
     range: Range<usize>,
@@ -187,6 +209,70 @@ struct Glow {
     letter: char,
 }
 
+/// What a word not split into letters shows at `ms`.
+fn inked(w: &LyricWord, ms: f64) -> Show {
+    let p = progress(w, ms);
+    match p > 0. && p < 1. {
+        true => Show::Sweep(p),
+        false if p >= 1. => Show::Lit,
+        false => Show::Dim,
+    }
+}
+
+/// What one of a held word's letters shows at `ms`.
+fn lettered(l: &LyricWord, ms: f64, ink: &Ink) -> Show {
+    let p = progress(l, ms);
+    let letter = l.text.chars().next();
+    // A letter with a combining mark sweeps as shaped text: the crest draws one character.
+    let single = l.text.chars().nth(1).is_none();
+    match crest(l, ms, ink).zip(letter.filter(|_| single)) {
+        Some((k, c)) => Show::Crest(k, c),
+        None if p > 0. && p < 1. => Show::Sweep(p),
+        None if p >= 1. => Show::Lit,
+        None => Show::Dim,
+    }
+}
+
+/// The text a run of words is laid out as, every span of it in order, and the held letters' halos.
+/// A span covers the words' own bytes and nothing of the spaces between them: what is left out
+/// takes the line's colour.
+fn spans(
+    words: &[&LyricWord],
+    ms: f64,
+    sung: bool,
+    glow: bool,
+    ink: &Ink,
+) -> (String, Vec<Span>, Vec<(Glow, f32)>) {
+    let (text, ranges) = join(words);
+    let mut out = Vec::new();
+    let mut under = Vec::new();
+    for (w, r) in words.iter().zip(&ranges) {
+        let rtl = super::is_rtl(&w.text);
+        let held = if sung || glow { letters(w) } else { None };
+        let Some(held) = held else {
+            if sung {
+                out.push(Span { range: r.clone(), show: inked(w, ms), rtl });
+            }
+            continue;
+        };
+        let mut at = r.start;
+        for l in &held {
+            let range = at..at + l.text.len();
+            at = range.end;
+            if glow && ink.dark {
+                let t = halo(l, w, ms, ink);
+                if let Some(letter) = l.text.chars().next().filter(|_| t > 0.) {
+                    under.push((Glow { range: range.clone(), letter }, t));
+                }
+            }
+            if sung {
+                out.push(Span { range, show: lettered(l, ms, ink), rtl });
+            }
+        }
+    }
+    (text, out, under)
+}
+
 /// A run of words at `ms`, wrapping only between words, in a face of `weight`. `sung`: its line
 /// is being sung, so its words sweep; off it they take the line's colour. `glow`: its held notes
 /// keep their halo (the line being sung and the one before, which lets go of it).
@@ -198,55 +284,24 @@ pub fn run(
     weight: FontWeight,
     ink: &Ink,
 ) -> gpui::Div {
-    let (text, ranges) = join(words);
+    let (text, spans, under) = spans(words, ms, sung, glow, ink);
     let tint = |c: Hsla| HighlightStyle { color: Some(c), ..Default::default() };
-    let clear = clear();
-    let face = theme::outline_face(&ink.family, weight);
     let mut marks = Vec::new();
     let mut over = Vec::new();
-    let mut under = Vec::new();
-    for (w, r) in words.iter().zip(&ranges) {
-        let rtl = super::is_rtl(&w.text);
-        let held = if sung || glow { letters(w) } else { None };
-        let Some(held) = held else {
-            if sung {
-                let p = progress(w, ms);
-                if p > 0. && p < 1. {
-                    marks.push((r.clone(), clear));
-                    over.push(Over { range: r.clone(), p, crest: None, rtl });
-                } else {
-                    marks.push((r.clone(), tint(if p >= 1. { ink.lit } else { ink.dim })));
-                }
+    for s in &spans {
+        match s.show {
+            Show::Lit => marks.push((s.range.clone(), tint(ink.lit))),
+            Show::Dim => marks.push((s.range.clone(), tint(ink.dim))),
+            Show::Sweep(p) => {
+                marks.push((s.range.clone(), clear()));
+                over.push(Over { range: s.range.clone(), p, crest: None, rtl: s.rtl });
             }
-            continue;
-        };
-        let mut at = r.start;
-        for l in &held {
-            let lr = at..at + l.text.len();
-            at = lr.end;
-            let letter = l.text.chars().next();
-            // A letter with a combining mark sweeps as shaped text: the crest draws one character.
-            let single = l.text.chars().nth(1).is_none();
-            if glow && ink.dark {
-                let t = halo(l, w, ms, ink);
-                if let Some(letter) = letter.filter(|_| t > 0.) {
-                    under.push((Glow { range: lr.clone(), letter }, t));
-                }
-            }
-            if !sung {
-                continue;
-            }
-            let p = progress(l, ms);
-            match crest(l, ms, ink).zip(letter.filter(|_| single)) {
-                Some(c) => {
-                    marks.push((lr.clone(), clear));
-                    over.push(Over { range: lr, p, crest: Some(c), rtl });
-                }
-                None if p > 0. && p < 1. => {
-                    marks.push((lr.clone(), clear));
-                    over.push(Over { range: lr, p, crest: None, rtl });
-                }
-                None => marks.push((lr, tint(if p >= 1. { ink.lit } else { ink.dim }))),
+            Show::Crest(k, letter) => {
+                marks.push((s.range.clone(), clear()));
+                // Sung: a crest starts at the letter. The colour is the outline's, and the one
+                // glyph it falls back to is lit.
+                let crest = Some((k, letter));
+                over.push(Over { range: s.range.clone(), p: 1., crest, rtl: s.rtl });
             }
         }
     }
@@ -256,12 +311,12 @@ pub fn run(
     // Each letter's halo is a layer of its own, so its opacity fades it alone (`.lyric-halo >
     // span`), under the text.
     for (g, t) in under {
-        let (layout, lit) = (layout.clone(), ink.lit);
+        let (layout, lit, fam) = (layout.clone(), ink.lit, ink.family.clone());
         el = el.child(
             div().absolute().top_0().left_0().size_full().opacity(t).child(
                 canvas(
                     |_, _, _| {},
-                    move |_, _, window, cx| paint_halo(&layout, &g, face, lit, window, cx),
+                    move |_, _, window, cx| paint_halo(&layout, &g, &fam, weight, lit, window, cx),
                 )
                 .size_full(),
             ),
@@ -269,11 +324,13 @@ pub fn run(
     }
     el = el.child(text);
     if !over.is_empty() {
-        let (dim, lit) = (ink.dim, ink.lit);
+        let (dim, lit, fam) = (ink.dim, ink.lit, ink.family.clone());
         el = el.child(
             canvas(
                 |_, _, _| {},
-                move |_, _, window, cx| paint_over(&layout, &over, face, dim, lit, window, cx),
+                move |_, _, window, cx| {
+                    paint_over(&layout, &over, &fam, weight, dim, lit, window, cx)
+                },
             )
             .absolute()
             .top_0()
@@ -377,7 +434,8 @@ fn aligned_x(
 fn paint_over(
     layout: &TextLayout,
     jobs: &[Over],
-    face: &'static [u8],
+    family: &SharedString,
+    weight: FontWeight,
     dim: Hsla,
     lit: Hsla,
     window: &mut Window,
@@ -410,7 +468,18 @@ fn paint_over(
             };
             t.clamp(0., 1.)
         };
-        let Some((k, letter)) = job.crest else {
+        // The crest grows the letter about its centre and lifts it (`lyric-held`): its outline,
+        // moved on the GPU, so it travels by fractions of a pixel as the web's layer does, where a
+        // glyph would step a whole pixel at a time. Its outline comes from the bundled face that
+        // draws the letter, which is the heading's own unless that face has no such character.
+        let whole = em.round().max(1.);
+        let crest = job.crest.and_then(|(k, letter)| {
+            let face = theme::outline_face(family, weight, letter);
+            letter_sprite(face, whole, letter, sf).map(|sprite| (k, sprite))
+        });
+        let Some((k, sprite)) = crest else {
+            // No outline to move (a face with no such letter, or a word being sung): the glyph
+            // itself, so a span the text left clear always has something painted over it.
             for g in mine {
                 let span = [f32::from(g.at.x) - reach, f32::from(g.at.x + g.adv) + reach];
                 let rows = (f32::from(g.at.y) - 1.4 * em, f32::from(g.at.y) + 0.6 * em);
@@ -420,11 +489,6 @@ fn paint_over(
             }
             continue;
         };
-        // The crest grows the letter about its centre and lifts it (`lyric-held`): its outline,
-        // moved on the GPU, so it travels by fractions of a pixel as the web's layer does, where a
-        // glyph would step a whole pixel at a time.
-        let whole = em.round().max(1.);
-        let Some(sprite) = letter_sprite(face, whole, letter, sf) else { continue };
         let grow = 1. + CREST * k;
         let lift = CREST * k * em;
         let (mx, my) = ((x0 + x1) / 2., f32::from(first.top + lh / 2.));
@@ -492,7 +556,8 @@ fn columns(
 fn paint_halo(
     layout: &TextLayout,
     g: &Glow,
-    face: &'static [u8],
+    family: &SharedString,
+    weight: FontWeight,
     lit: Hsla,
     window: &mut Window,
     cx: &mut App,
@@ -500,6 +565,7 @@ fn paint_halo(
     let (gs, font_size, _) = glyphs(layout, window.text_style().text_align);
     let Some(gl) = gs.iter().find(|x| g.range.contains(&x.index)) else { return };
     let sf = window.scale_factor();
+    let face = theme::outline_face(family, weight, g.letter);
     let Some(h) = halo_image(face, f32::from(font_size), g.letter, lit, sf, cx) else { return };
     let b = Bounds::new(point(gl.at.x - px(h.left), gl.at.y - px(h.top)), size(px(h.w), px(h.h)));
     let _ = window.paint_image(b, b, Corners::default(), h.image.clone(), 0, false);
@@ -748,7 +814,7 @@ mod tests {
 
     #[test]
     fn a_letter_outline_sits_on_whole_device_pixels() {
-        let face = theme::outline_face("IBM Plex Sans", FontWeight::BOLD);
+        let face = theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'o');
         let o = outline(face, 20., 'o', 5., 1.5, Some("<filter/>")).expect("an outline");
         assert!(o.svg.contains("filter=\"url(#h)\"") && o.svg.contains("<path"), "{}", o.svg);
         assert!(o.left == 5. && o.top > o.left && o.w > 2. * o.left);
@@ -756,7 +822,94 @@ mod tests {
         assert!(outline(face, 20., ' ', 5., 1., None).is_none(), "nothing to draw");
         assert_ne!(
             face.as_ptr(),
-            theme::outline_face("IBM Plex Sans", FontWeight::SEMIBOLD).as_ptr()
+            theme::outline_face("IBM Plex Sans", FontWeight::SEMIBOLD, 'o').as_ptr()
         );
+    }
+
+    /// The owner's song (`UI50xTjonPM`, "обезболы"): word-timed, two held notes, and the line that
+    /// broke apart on screen.
+    fn nezabud(line: usize) -> Vec<LyricWord> {
+        let words = [
+            ("Не ", 18668, 19166),
+            ("помогут ", 19166, 19715),
+            ("обезболы, ", 19715, 21153),
+            ("обезболы", 21153, 22431),
+        ];
+        assert!(line == 2 || line == 19, "one of its identical lines");
+        words
+            .iter()
+            .map(|(t, a, b)| LyricWord { text: (*t).into(), start_ms: *a, end_ms: *b, bg: false })
+            .collect()
+    }
+
+    /// Every span a line yields, in order, over the text it yields: a word-timed line is its words
+    /// and its held notes one letter each, and nothing of the line is left unmarked (a byte with no
+    /// mark takes the line's colour and a cleared one is only ever painted over).
+    #[test]
+    fn a_word_timed_line_spans_its_words_and_letters() {
+        let ink = ink();
+        let words = nezabud(2);
+        let refs: Vec<&LyricWord> = words.iter().collect();
+        let (text, spans, _) = spans(&refs, 20000., true, true, &ink);
+        assert_eq!(text, "Не помогут обезболы, обезболы");
+        // Every character a word has is inside a span: what a span does not cover keeps the line's
+        // own colour, and a marked span is the only thing the sweep can leave clear.
+        let marked: String = spans.iter().map(|s| &text[s.range.clone()]).collect();
+        assert_eq!(marked, "Непомогутобезболы,обезболы");
+        assert!(spans.windows(2).all(|w| w[0].range.end <= w[1].range.start), "in order, apart");
+        for pair in spans.windows(2) {
+            let gap = &text[pair[0].range.end..pair[1].range.start];
+            assert!(gap.chars().all(char::is_whitespace), "only a space is left out: {gap:?}");
+        }
+        for s in &spans {
+            assert!(text.is_char_boundary(s.range.start) && text.is_char_boundary(s.range.end));
+        }
+    }
+
+    /// A held note is one span a letter: the sweep lights it letter by letter, and each letter is
+    /// left clear for its own outline to be painted over (`lyric-held`).
+    #[test]
+    fn a_held_note_is_a_span_a_letter_and_each_one_is_painted() {
+        let ink = ink();
+        let words = nezabud(2);
+        let held: Vec<&LyricWord> =
+            words.iter().filter(|w| w.text.starts_with("обезболы")).collect();
+        // The first held note, "обезболы,": nine letters over 1438 ms of its own.
+        let (text, letters, _) = spans(&[held[0]], 20000., true, false, &ink);
+        assert_eq!(letters.len(), 9, "one span a letter, {} for 9 letters", letters.len());
+        let marks: String = letters.iter().map(|s| text[s.range.clone()].to_owned()).collect();
+        assert_eq!(marks, "обезболы,");
+        // 20000 is 285 ms into it, so its first letters are cresting and the rest wait.
+        assert!(
+            matches!(letters[0].show, Show::Crest(..) | Show::Sweep(_)),
+            "{:?}",
+            letters[0].show
+        );
+        assert_eq!(letters[8].show, Show::Dim);
+        // A short word is one span, swept as a whole.
+        let short = LyricWord { text: "Не ".into(), start_ms: 18668, end_ms: 19166, bg: false };
+        let (_, one, _) = spans(&[&short], 18900., true, false, &ink);
+        assert_eq!(one.len(), 1);
+        assert!(matches!(one[0].show, Show::Sweep(p) if p > 0. && p < 1.), "{:?}", one[0].show);
+    }
+
+    /// Every heading a theme can pick must give an outline for a Cyrillic letter: four of the
+    /// bundled faces carry no Cyrillic, and a letter left clear with no outline to paint over it
+    /// vanished (the owner's line read "лы" alone under it).
+    #[test]
+    fn every_bundled_heading_can_cut_a_cyrillic_letter() {
+        // The owner's heading: Google Sans has no Cyrillic, so its crest comes from the face the
+        // text itself falls back to, IBM Plex Sans.
+        assert_eq!(
+            theme::outline_face("Google Sans", FontWeight::BOLD, 'о').as_ptr(),
+            theme::outline_face("IBM Plex Sans", FontWeight::BOLD, 'о').as_ptr()
+        );
+        for family in ["Oxanium", "IBM Plex Sans", "Montserrat", "Outfit", "DM Sans", "Google Sans"]
+        {
+            for letter in ['о', 'б', 'л', 'ы', 'Я'] {
+                let face = theme::outline_face(family, FontWeight::BOLD, letter);
+                assert!(outline(face, 20., letter, 5., 2., None).is_some(), "{family}: {letter}");
+            }
+        }
     }
 }
