@@ -324,6 +324,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
   `native_` key of our own (D5). Both are read once into `Panels` (defaults: album and empty click
   on, ambient light off), which every view that honours them observes (2026-12-05).
+- **A lyrics setting two views draw from is one `Entity<lyrics::Prefs>` in `Models`, observed by
+  both** (the lyrics tab and the cover line). Read per view from the DB, they disagree the moment
+  one footer switch flips; keep `Prefs` `Copy` so `render` reads a snapshot (2026-12-05).
 - **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
   reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings

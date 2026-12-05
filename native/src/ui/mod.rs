@@ -64,7 +64,7 @@ use grid::GridPage;
 use history::HistoryPage;
 use home::HomePage;
 use library::LibraryPage;
-pub use lyrics::{CoverLyric, LyricsView};
+pub use lyrics::{CoverLyric, LyricsView, Prefs};
 use nav::{Nav, Page, Ui};
 pub use now::NowPlaying;
 pub use queue::QueueList;
@@ -87,6 +87,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let lyrics = cx.new(|_| NowLyrics::default());
     let library = cx.new(|_| Library::default());
     library.update(cx, |l, cx| l.load(&state, cx));
+    let prefs = cx.new(|_| Prefs::load(&state.db));
 
     crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
@@ -123,6 +124,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         queue: queue.clone(),
         lyrics: lyrics.clone(),
         library: library.clone(),
+        prefs,
     };
     let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
     let window = cx
@@ -223,6 +225,8 @@ pub struct Models {
     pub queue: Entity<Queue>,
     pub lyrics: Entity<NowLyrics>,
     pub library: Entity<Library>,
+    /// The lyrics switches and text size, one value for every view that draws a lyric line.
+    pub prefs: Entity<Prefs>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
