@@ -29,6 +29,7 @@ mod rating;
 mod room;
 mod search;
 mod settings;
+mod share;
 mod skeleton;
 mod theater;
 mod toast;

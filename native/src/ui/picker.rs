@@ -22,7 +22,16 @@ use crate::theme;
 // shortcut: one playlist per click, no multi-select, no duplicates step and no "New playlist" row,
 // which the web picker has; YouTube refuses a duplicate itself, and the toast says so.
 pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
-    let picker = cx.new(|cx| Picker::new(song.clone(), window, cx));
+    open_many(vec![song.clone()], false, window, cx);
+}
+
+/// A page's "Save to playlist" (`openAddManyToPlaylist`): the whole album or list at once.
+/// `partial` says the list has more pages than the page holds, so only what loaded goes in.
+pub fn open_many(songs: Vec<SongItem>, partial: bool, window: &mut Window, cx: &mut App) {
+    if songs.is_empty() {
+        return;
+    }
+    let picker = cx.new(|cx| Picker::new(songs, partial, window, cx));
     window.open_dialog(cx, move |dialog, window, cx| {
         super::widgets::dialog(dialog, window, cx)
             .title(t("player.add_to_playlist"))
@@ -32,7 +41,9 @@ pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
 }
 
 struct Picker {
-    song: SongItem,
+    songs: Vec<SongItem>,
+    /// The list had pages still unfetched: only what loaded goes in.
+    partial: bool,
     input: Entity<InputState>,
     /// The picker's own focus, for when the field is not there to hold it.
     focus: FocusHandle,
@@ -42,12 +53,17 @@ struct Picker {
 }
 
 impl Picker {
-    fn new(song: SongItem, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        songs: Vec<SongItem>,
+        partial: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search_playlists")));
         let _sub = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
         let focus = cx.focus_handle();
-        let picker = Picker { song, input, focus, shown: Vec::new(), _sub };
+        let picker = Picker { songs, partial, input, focus, shown: Vec::new(), _sub };
         // The field is only drawn with more than one playlist to choose between, and the dialog
         // takes the window's focus as it opens: focus the field, or with no field the picker's own
         // root, once it has, so typing lands in the field and Enter in the picker.
@@ -61,7 +77,7 @@ impl Picker {
         picker
     }
 
-    /// The library's playlists the song can go in: not On Repeat (built from plays), not Liked
+    /// The library's playlists the songs can go in: not On Repeat (built from plays), not Liked
     /// Music (likes, not edits), not a playlist saved from someone else (only its owner adds), and
     /// for a file on this machine, only playlists on this machine.
     fn targets(&self, cx: &App) -> Vec<BrowseItem> {
@@ -71,7 +87,8 @@ impl Picker {
             .get_setting(PLAYLIST_INDEX_READONLY)
             .and_then(|ids| serde_json::from_str(&ids).ok())
             .unwrap_or_default();
-        let local_song = limusic_core::local::is_local_song(&self.song.video_id);
+        let local_song =
+            self.songs.first().is_some_and(|s| limusic_core::local::is_local_song(&s.video_id));
         cx.global::<nav::Ui>()
             .library
             .read(cx)
@@ -89,7 +106,7 @@ impl Picker {
     fn take_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(first) = self.shown.first().cloned() else { return };
         window.close_dialog(cx);
-        add(self.song.clone(), first, cx);
+        add(self.songs.clone(), first, self.partial, cx);
     }
 }
 
@@ -97,7 +114,7 @@ impl Picker {
     /// Row `i` of what the filter shows. Its wash fades in place: the picker is a small view of its
     /// own, above the page.
     fn row(&self, i: usize, p: BrowseItem) -> AnyElement {
-        let song = self.song.clone();
+        let (songs, partial) = (self.songs.clone(), self.partial);
         motion::hovered(("pick", i), move |h, _, cx| {
             let theme = cx.theme();
             let (muted, wash) = (theme.muted_foreground, theme.accent);
@@ -131,7 +148,7 @@ impl Picker {
                 )
                 .on_click(move |_, window, cx| {
                     window.close_dialog(cx);
-                    add(song.clone(), p.clone(), cx);
+                    add(songs.clone(), p.clone(), partial, cx);
                 });
             h.track(row).into_any_element()
         })
@@ -190,41 +207,61 @@ impl Render for Picker {
     }
 }
 
-/// Add it and say what happened (`addToOne`): added, already there, or refused. A song that went
-/// in moves the playlist's count where the sidebar and the cards read it.
-pub(super) fn add(song: SongItem, target: BrowseItem, cx: &mut App) {
+/// Add them and say what happened (`addToOne`): added, already there, or refused. What went in
+/// moves the playlist's count where the sidebar and the cards read it.
+pub(super) fn add(songs: Vec<SongItem>, target: BrowseItem, partial: bool, cx: &mut App) {
     let name = target.title.clone();
     let id = target.id.clone();
+    let one = songs.len() == 1;
     nav::try_run_then(
         cx,
         move |st| async move {
-            let added = if is_local_playlist(&target.id) {
-                writes::add_to_local_playlist(&st, &target.id, vec![song])?.first() == Some(&true)
-            } else {
-                writes::add_to_playlist(&st, &target.id, &song.video_id, false).await.map_err(
-                    |e| {
-                        if e == NOT_EDITABLE {
-                            tf("toasts.playlist_not_editable", &[("playlist", &name)])
-                        } else {
-                            e
-                        }
-                    },
-                )?
+            let local = is_local_playlist(&target.id);
+            let mut added = 0usize;
+            for song in &songs {
+                let went = if local {
+                    writes::add_to_local_playlist(&st, &target.id, vec![song.clone()])?.first()
+                        == Some(&true)
+                } else {
+                    writes::add_to_playlist(&st, &target.id, &song.video_id, false).await.map_err(
+                        |e| {
+                            if e == NOT_EDITABLE {
+                                tf("toasts.playlist_not_editable", &[("playlist", &name)])
+                            } else {
+                                e
+                            }
+                        },
+                    )?
+                };
+                added += usize::from(went);
+            }
+            let count = added.to_string();
+            let msg = match (one, added) {
+                (false, n) if n > 0 => {
+                    tf("toasts.added_songs", &[("count", &count), ("playlist", &name)])
+                }
+                _ => tf(
+                    if added > 0 { "toasts.added_one" } else { "toasts.already_in" },
+                    &[("playlist", &name)],
+                ),
             };
-            let key = if added { "toasts.added_one" } else { "toasts.already_in" };
-            Ok((Some(tf(key, &[("playlist", &name)])), added))
+            Ok((Some(msg), (added, partial && added > 0)))
         },
-        move |cx, added: bool| {
-            if !added {
+        move |cx, (added, partial): (usize, bool)| {
+            if added == 0 {
                 return;
             }
             let st = nav::state(cx);
             let library = cx.global::<nav::Ui>().library.clone();
             library.update(cx, |l, cx| {
-                if l.bump_track_count(&st, &id) {
-                    cx.notify();
+                for _ in 0..added {
+                    l.bump_track_count(&st, &id);
                 }
+                cx.notify();
             });
+            if partial {
+                super::toast::info(cx, t("toasts.partial_playlist_added"));
+            }
         },
     );
 }

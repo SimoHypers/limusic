@@ -160,8 +160,19 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
-/// shuffles, queues it or starts its radio; an artist's starts the artist's radio.
+/// shuffles, queues it or starts its radio; an artist's starts the artist's radio. Share is last.
 pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
+    item_menu_then(menu, item, |m| m, cx)
+}
+
+/// A page's ⋮: the item's own entries, then what only the page can act on (`page`): "Save to
+/// playlist" for a whole album or list, the library row for a playlist.
+pub fn item_menu_then(
+    menu: PopupMenu,
+    item: &BrowseItem,
+    page: impl FnOnce(PopupMenu) -> PopupMenu,
+    cx: &App,
+) -> PopupMenu {
     if item.kind == "song" {
         return tracks::track_menu(menu, &as_song(item), tracks::From::List, cx);
     }
@@ -197,7 +208,8 @@ pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
             Rc::new(move |cx| nav::start_radio(cx, kind, id.clone(), Some(name.clone()))),
         ));
     }
-    menu
+    let menu = page(menu);
+    super::share::share_entry(menu, super::share::ShareItem::from(item))
 }
 
 /// A card: the cover (round for an artist) with a play button over it on hover, the title and the

@@ -142,6 +142,8 @@ icons!(
     ArrowUp01Icon,
     ArrowUpBigIcon,
     ArrowUpNarrowWideIcon,
+    BookmarkAdd02Icon,
+    BookmarkMinus02Icon,
     CameraVideoIcon,
     Cancel01Icon,
     CdIcon,

@@ -138,7 +138,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Each page's own header and layout (f806d951, 2ce1f348)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
-- [ ] Header menus, Save to library, Subscribe, song filter (built, in review)
+- [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
+      Subscribe (artist)
+- [ ] Song filter
 - [ ] Sort
 - [ ] Column chooser
 - [ ] Multi-select
@@ -148,7 +150,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Suggestions
 - [ ] Appears on
 - [ ] Block artist
-- [ ] Share
+- [x] Share
 - [ ] Add shortcut
 - [ ] Dynamic shuffle
 - [ ] Explicit mark
@@ -248,7 +250,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Dislike
 - [ ] Block artist
 - [ ] Edit scrobble
-- [ ] Share
+- [x] Share (track, card and page menus, one dialog)
 - [ ] Add shortcut
 - [ ] Remove from playlist or queue
 

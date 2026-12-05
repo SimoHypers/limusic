@@ -121,12 +121,14 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
         ));
     }
     if !local {
-        let link = format!("https://music.youtube.com/watch?v={}", song.video_id);
-        menu = menu.item(item(
-            &t("player.share"),
-            "Share08Icon",
-            Rc::new(move |cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()))),
-        ));
+        let share = super::share::ShareItem::from(song);
+        menu = menu.item(
+            PopupMenuItem::new(t("player.share")).icon(Icon::new(Hi("Share08Icon"))).on_click(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::share::open(&share, window, cx)
+                },
+            ),
+        );
     }
     if let From::Queue(ix) = from {
         menu = menu.separator().item(item(

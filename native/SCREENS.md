@@ -313,3 +313,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
   does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
   its column should not reserve the gutter either (theater's lyrics, 2026-12-05).
+- **`App::write_to_clipboard` reports nothing.** A copy that must say it failed reads the
+  clipboard back and compares (`share::copy`): a value that differs means it never landed, and a
+  read that returns `None` is not a failure (some platforms never read back).
