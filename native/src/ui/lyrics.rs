@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, Anchor, AnyElement, App, Context, ElementId, Empty,
+    div, point, prelude::*, px, relative, Anchor, AnyElement, App, Context, Div, ElementId, Empty,
     Entity, FontWeight, Hsla, ScrollEvent, ScrollHandle, StyleRefinement, Window,
 };
 use gpui_base::Easing;
@@ -105,6 +105,67 @@ fn nudged_offset(at: i64, by: i64) -> i64 {
     } else {
         (at + by).clamp(-OFFSET_MAX_MS, OFFSET_MAX_MS)
     }
+}
+
+/// What a set of lyrics turned out to be (`lyricsKind` in lyricsSources.ts), named in the source
+/// picker as `KIND_LABEL` names it and coloured as `KIND_CLASS` colours it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Words,
+    Synced,
+    Plain,
+    Instrumental,
+}
+
+impl Kind {
+    fn of(ly: &Lyrics) -> Self {
+        if ly.instrumental {
+            Kind::Instrumental
+        } else if !ly.synced {
+            Kind::Plain
+        } else if ly.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty())) {
+            Kind::Words
+        } else {
+            Kind::Synced
+        }
+    }
+
+    /// The pill's text: the paint's accent, the ink.
+    fn ink(self, cx: &App) -> (Hsla, Hsla) {
+        let theme = cx.theme();
+        match self {
+            Kind::Words => (theme.primary.opacity(0.12), theme.primary),
+            Kind::Synced => (theme.foreground.opacity(0.08), theme.foreground.opacity(0.8)),
+            Kind::Plain | Kind::Instrumental => (theme.muted, theme.muted_foreground),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Words => "lyrics.kind_words",
+            Kind::Synced => "lyrics.kind_synced",
+            Kind::Plain => "lyrics.kind_plain",
+            Kind::Instrumental => "lyrics.instrumental",
+        }
+    }
+}
+
+/// The kind as the source picker shows it: the web's pill (`shrink-0 rounded-full px-2 py-0.5
+/// text-[10px] font-semibold uppercase tracking-wide`), in the kind's own ink. GPUI has no letter
+/// spacing, so no `tracking-wide`.
+fn kind_pill(kind: Kind, cx: &App) -> Div {
+    let (fill, ink) = kind.ink(cx);
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(fill)
+        .px(px(8.))
+        .py(px(2.))
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink)
+        .child(t(kind.label()).to_uppercase())
 }
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
@@ -302,7 +363,7 @@ impl LyricsView {
         let theme = cx.theme();
         let (fg, muted, border, primary) =
             (theme.foreground, theme.muted_foreground, theme.border, theme.primary);
-        let (pinned, showing, offset, synced, choosing) = {
+        let (pinned, showing, offset, synced, kind, choosing) = {
             let l = self.lyrics.read(cx);
             let ly = l.lyrics.as_deref();
             (
@@ -310,6 +371,7 @@ impl LyricsView {
                 ly.map(|ly| (ly.provider.clone(), ly.source.clone(), ly.via.clone())),
                 ly.map_or(0, |ly| ly.offset_ms),
                 ly.is_some_and(|ly| ly.synced),
+                ly.map(Kind::of),
                 l.choosing.clone(),
             )
         };
@@ -430,13 +492,16 @@ impl LyricsView {
                 Some(via) => format!("{} · {}", p.name, tf("lyrics.via", &[("source", &via)])),
                 None => p.name.to_owned(),
             };
+            // The web badges a row from the answer it fetched (`hit`); only the lyrics on screen
+            // have one here, so only their row carries the kind.
+            let trail = shown.then(|| kind.map(|k| kind_pill(k, cx).into_any_element())).flatten();
             rows.push(choice(
                 cx,
                 format!("lyrics-source-{}", p.id),
                 title,
                 None,
                 dot(shown).into_any_element(),
-                None,
+                trail,
                 shown,
                 !p.on,
                 choosing.as_deref() == Some(p.id),
@@ -1557,6 +1622,24 @@ mod tests {
         assert_eq!(offset_text(250), "+0.25");
         assert_eq!(offset_text(-1500), "-1.50");
         assert_eq!(offset_text(0), "0.00");
+    }
+
+    #[test]
+    fn a_lyric_is_named_by_what_it_carries() {
+        let plain = Lyrics { lines: vec![line(None)], ..Default::default() };
+        assert_eq!(Kind::of(&plain), Kind::Plain, "no timing is plain text");
+        let timed = Lyrics { synced: true, lines: vec![line(Some(1000))], ..Default::default() };
+        assert_eq!(Kind::of(&timed), Kind::Synced, "timed lines, no word timing");
+        let mut worded = timed.clone();
+        worded.lines[0].words =
+            Some(vec![LyricWord { text: "x".into(), start_ms: 1000, end_ms: 2000, bg: false }]);
+        assert_eq!(Kind::of(&worded), Kind::Words, "a timed word names it");
+        // An empty word list is no word timing (the web checks `length`).
+        let mut empty = timed.clone();
+        empty.lines[0].words = Some(Vec::new());
+        assert_eq!(Kind::of(&empty), Kind::Synced);
+        let instrumental = Lyrics { instrumental: true, lines: vec![], ..Default::default() };
+        assert_eq!(Kind::of(&instrumental), Kind::Instrumental, "instrumental outranks the rest");
     }
 
     #[test]

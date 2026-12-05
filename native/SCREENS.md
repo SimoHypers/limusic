@@ -41,6 +41,7 @@ the pinned crate.
 | `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
 | `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
 | `font-heading` | `.font_family(theme::heading())` |
+| `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped (Source picker's kind pill) |
 | `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
 | `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), `.rounded_full()`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
 | A filled pill in an arbitrary colour | Transparent `ButtonCustomVariant` + `.bg(fill)`: the kit draws a custom `color` at a fifth (D32) |
