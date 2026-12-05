@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, WeakEntity};
 use limusic_core::state::AppState;
 
 use super::Panels;
@@ -154,6 +154,9 @@ pub struct Ui {
     pub nav: Entity<Nav>,
     pub panels: Entity<Panels>,
     pub hover: Entity<super::hover::HoverLayer>,
+    /// The shell, set once the window has one: a menu that changes what a page shows fetches it
+    /// again (`block_artist`).
+    pub shell: Option<WeakEntity<super::Shell>>,
 }
 
 impl Global for Ui {}
@@ -293,6 +296,49 @@ pub fn start_radio(cx: &mut App, kind: &'static str, id: String, name: Option<St
     super::toast::info(cx, t("toasts.starting_radio"));
     open_player(cx);
     try_run(cx, move |st| async move { st.start_radio(kind, &id, name, None).await.map(|_| None) });
+}
+
+/// Block an artist and make it act now (`blockArtist`): the stored list and the fetch filter, the
+/// queue in hand, and the page on screen, which fetched before the block and still holds their
+/// rows. `id` is the channel browseId when the row that was blocked linked one; a name alone is a
+/// key in its own right (`BlockList` matches both).
+pub fn block_artist(cx: &mut App, id: Option<String>, name: String) {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let st = state(cx);
+    let entry = limusic_core::blocked::BlockedArtist {
+        id: id.filter(|i| !i.is_empty()),
+        name: name.clone(),
+    };
+    limusic_core::blocked::block(&st.db, entry);
+    let filter = limusic_core::blocked::block_list(&st.db);
+    st.it.set_blocked(filter.clone());
+    // The filter only covers what is fetched from here on. The queue in hand is cleaned out the
+    // way the Tauri app's `block_artist` does it, and the page goes through F5's path.
+    super::engine(&st, move |st| {
+        Box::pin(async move {
+            st.purge_blocked(&filter).await;
+        })
+    });
+    super::toast::success(cx, tf("toasts.blocked_artist", &[("name", &name)]));
+    refetch_page(cx);
+}
+
+/// Fetch the page on screen again the way F5 does, once whatever asked has returned: a menu that
+/// changes the list it was opened from (a block) closes over the page being replaced.
+fn refetch_page(cx: &mut App) {
+    let shell = cx.global::<Ui>().shell.clone();
+    let window = cx.active_window();
+    cx.defer(move |cx| {
+        let (Some(shell), Some(window)) = (shell.as_ref().and_then(|s| s.upgrade()), window) else {
+            return;
+        };
+        let _ = window.update(cx, |_, window, cx| {
+            let _ = shell.update(cx, |shell, cx| shell.refresh(window, cx));
+        });
+    });
 }
 
 /// "Play next" or "Add to queue" for songs already in hand, toasting what happened (`enqueue`).

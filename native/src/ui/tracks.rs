@@ -42,8 +42,8 @@ pub enum From {
 }
 
 /// What the menu offers for `song`: play next, add to queue, radio, like and dislike, the artist
-/// and the album, a link to share, and from the queue, taking it out.
-// shortcut: no block artist or edit scrobble; left out of M3's gaps (owner, 2026-12-02).
+/// and the album, blocking the artist, a link to share, and from the queue, taking it out.
+// shortcut: no edit scrobble; left out of M3's gaps (owner, 2026-12-02).
 pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
@@ -134,6 +134,19 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             "UserListIcon",
             Rc::new(move |cx| nav::go(Page::Artist(id.clone()), cx)),
         ));
+    }
+    // Not gated on `artist_id` (`TrackMenu.svelte`): a row whose byline links nothing is exactly
+    // the case this exists for, and the name is a key in its own right.
+    if !local && !song.artists.trim().is_empty() {
+        let first = song.artist_runs.first().map(|r| (r.id.clone(), r.text.clone()));
+        let (id, name) = first.unwrap_or_else(|| (song.artist_id.clone(), song.artists.clone()));
+        menu = menu.item(
+            PopupMenuItem::new(t("player.block_artist"))
+                .icon(Icon::new(Hi("UserBlock01Icon")))
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    nav::block_artist(cx, id.clone(), name.clone())
+                }),
+        );
     }
     if let Some(id) = song.album_id.clone().filter(|_| !local) {
         menu = menu.item(item(

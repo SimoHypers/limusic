@@ -764,26 +764,45 @@ impl DetailPage {
                     nav::start_radio(cx, "artist", id, name);
                 },
             )))
-            .child(more_button("artist-more", muted, cx, move |m, _, _| {
-                let m = super::share::share_entry(m, share.clone());
-                if !account {
-                    return m;
-                }
-                let (channel, name, page) = (channel.clone(), name.clone(), this.clone());
-                m.separator().item(
-                    PopupMenuItem::new(t(if subscribed {
-                        "artist.unsubscribe"
+            .child(more_button("artist-more", muted, cx, {
+                let (block_id, block_name) = (id.clone(), name.clone());
+                move |m, _, _| {
+                    let m = super::share::share_entry(m, share.clone());
+                    // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's
+                    // browseId is the strongest key the list takes.
+                    let m = if block_name.trim().is_empty() {
+                        m
                     } else {
-                        "artist.subscribe"
-                    }))
-                    .icon(Icon::new(Hi(if subscribed { "Tick02Icon" } else { "Add01Icon" })))
-                    .on_click(move |_: &ClickEvent, _, cx: &mut App| {
-                        let (channel, name) = (channel.clone(), name.clone());
-                        let _ = page.update(cx, |this, cx| {
-                            this.set_subscribed(channel, name, !subscribed, cx)
-                        });
-                    }),
-                )
+                        let (id, name) = (Some(block_id.clone()), block_name.clone());
+                        m.item(
+                            PopupMenuItem::new(t("player.block_artist"))
+                                .icon(Icon::new(Hi("UserBlock01Icon")))
+                                .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                    nav::block_artist(cx, id.clone(), name.clone())
+                                }),
+                        )
+                    };
+                    if !account {
+                        return m;
+                    }
+                    let (channel, name, page) = (channel.clone(), name.clone(), this.clone());
+                    m.separator().item(
+                        PopupMenuItem::new(t(if subscribed {
+                            "artist.unsubscribe"
+                        } else {
+                            "artist.subscribe"
+                        }))
+                        .icon(Icon::new(Hi(if subscribed { "Tick02Icon" } else { "Add01Icon" })))
+                        .on_click(
+                            move |_: &ClickEvent, _, cx: &mut App| {
+                                let (channel, name) = (channel.clone(), name.clone());
+                                let _ = page.update(cx, |this, cx| {
+                                    this.set_subscribed(channel, name, !subscribed, cx)
+                                });
+                            },
+                        ),
+                    )
+                }
             }));
         let description = a.description.clone().filter(|d| !d.is_empty());
         let min_h = window.viewport_size().height * 0.45;

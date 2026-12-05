@@ -334,8 +334,9 @@ pub(super) fn settings_chip() -> impl IntoElement {
 }
 
 impl Shell {
-    /// F5: the page on screen fetched again (`refreshView`).
-    fn refresh(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
+    /// F5: the page on screen fetched again (`refreshView`). Also the way a menu that changes
+    /// what a page lists fetches it again (`nav::block_artist`).
+    pub(super) fn refresh(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         match self.nav.read(cx).page.clone() {
             Page::Home => self.home.update(cx, |h, cx| h.reload(cx)),
             Page::Search => self.search.update(cx, |s, cx| s.search(cx)),

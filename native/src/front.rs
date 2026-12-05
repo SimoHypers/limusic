@@ -231,6 +231,7 @@ icons!(
     Timer01Icon,
     TranslateIcon,
     UserCircleIcon,
+    UserBlock01Icon,
     UserListIcon,
     UserMinus01Icon,
     UserMultiple02Icon,

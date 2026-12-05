@@ -208,6 +208,16 @@ pub fn item_menu_then(
             Rc::new(move |cx| nav::start_radio(cx, kind, id.clone(), Some(name.clone()))),
         ));
     }
+    // Artist cards only (the web's `kind === 'artist'`): an album or playlist card's artist line
+    // is a composed subtitle, and there is no reliable identity in it to block by.
+    if !local && item.kind == "artist" {
+        let (id, name) = (Some(item.id.clone()), item.title.clone());
+        menu = menu.item(entry(
+            t("player.block_artist"),
+            "UserBlock01Icon",
+            Rc::new(move |cx| nav::block_artist(cx, id.clone(), name.clone())),
+        ));
+    }
     let menu = page(menu);
     super::share::share_entry(menu, super::share::ShareItem::from(item))
 }

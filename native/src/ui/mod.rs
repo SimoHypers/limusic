@@ -100,6 +100,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         nav,
         panels,
         hover,
+        shell: None,
     });
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
@@ -132,6 +133,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
             video::init(&st, &pb, &q, window, cx);
             let shell = cx.new(|cx| Shell::new(models, window, cx));
             keys::init(shell.downgrade(), cx);
+            cx.global_mut::<Ui>().shell = Some(shell.downgrade());
             let focus = shell.read(cx).focus.clone();
             window.focus(&focus, cx);
             cx.new(|cx| Root::new(shell, window, cx))
