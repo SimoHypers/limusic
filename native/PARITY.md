@@ -111,10 +111,10 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
 - [ ] Track selection
-- [ ] Back and forward per search
+- [x] Back and forward per search (7bb807c1)
 - [ ] Hide videos setting
-- [ ] Right-click on suggestions
-- [ ] Explicit mark
+- [x] Right-click on suggestions (7bb807c1)
+- [x] Explicit mark (7bb807c1)
 
 ### Library
 
