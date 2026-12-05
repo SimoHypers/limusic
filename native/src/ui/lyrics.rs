@@ -323,11 +323,11 @@ impl LyricsView {
                 .items_center()
                 .justify_center()
                 .rounded(theme::radius_lg())
-                .bg(if lit { primary.opacity(0.12) } else { muted })
+                .bg(if lit { primary.opacity(0.12) } else { muted.opacity(0.5) })
                 .child(widgets::icon("MagicWand01Icon").size(px(16.)).text_color(if lit {
                     primary
                 } else {
-                    muted
+                    fg.opacity(0.75)
                 }))
         };
         // A provider's mark: the radio dot the web uses, filled for the one on screen.
@@ -510,36 +510,46 @@ impl LyricsView {
                 .px_4()
                 .py_3()
                 .flex()
-                .items_center()
-                .gap_3()
-                .child(widgets::icon("Timer01Icon").size(px(16.)).flex_none().text_color(muted))
+                .flex_col()
+                .gap_2()
                 .child(
                     div()
-                        .min_w_0()
-                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap_3()
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(t("lyrics.timing")),
+                            widgets::icon("Timer01Icon")
+                                .size(px(16.))
+                                .flex_none()
+                                .text_color(muted),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .line_height(relative(1.375))
-                                .text_color(muted)
-                                .child(t("lyrics.timing_hint")),
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(t("lyrics.timing")),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .line_height(relative(1.375))
+                                        .text_color(muted)
+                                        .child(t("lyrics.timing_hint")),
+                                ),
                         ),
                 )
-                .child(stepper)
-                .child(step(
+                .child(div().flex().items_center().gap_2().child(stepper).child(step(
                     cx,
                     0,
                     "lyrics-timing-reset",
                     "ArrowTurnBackwardIcon",
                     "lyrics.timing_reset",
                     busy || offset == 0,
-                ))
+                )))
         });
         div()
             .flex()

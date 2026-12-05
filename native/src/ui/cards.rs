@@ -743,6 +743,9 @@ pub fn shelf(
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
         .overflow_x_scroll()
+        // No bar under a row: GPUI reserves a strip for it, which drew as a grey rule across
+        // the page under every shelf (owner, 2026-12-05).
+        .scrollbar_width(px(0.))
         .restrict_scroll_to_axis()
         .track_scroll(scroll)
         .pb_2();
