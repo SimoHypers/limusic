@@ -583,7 +583,7 @@
 			"ambient_light_gpu_title": "Yêu cầu card đồ hoạ đủ mạnh",
 			"ambient_light_gpu": "Nếu card đồ hoạ đạt dưới 1000 điểm PassMark, giao diện trình phát có thể bị giật lag khi phát video âm nhạc.",
 			"ambient_light_gpu_check": "Kiểm tra thông số card đồ hoạ",
-			"hide_videos": "Ẩn video trong kết quả tìm kiếm",
+			"hide_videos": "Ẩn video trong tìm kiếm và radio",
 			"hide_videos_hint": "Các mục Tìm kiếm, Trang chủ, trang của nghệ sĩ, đài phát nhạc (radio) và tính năng tự động phát sẽ chỉ hiển thị phiên bản âm thanh. Các danh sách phát và album mà bạn mở vẫn hiển thị đầy đủ mọi nội dung, còn đài phát nhạc bắt đầu từ một video âm nhạc sẽ phát các video tương ứng.",
 			"blocked_artists": "Nghệ sĩ đã chặn",
 			"blocked_artists_hint": "Nghệ sĩ bị chặn sẽ bị loại khỏi radio, tự động phát và đề xuất. Tuy nhiên danh sách phát và album bạn chủ động mở vẫn phát bình thường.",
@@ -605,8 +605,8 @@
 			"lyrics_sources_none": "Tất cả các nguồn đã bị tắt, nên sẽ không tìm thấy lời bài hát nào.",
 			"videos_first": "Ưu tiên phát video",
 			"videos_first_hint": "Các bài hát trong album và danh sách phát có MV sẽ khởi chạy dưới dạng video. Tắt để bắt đầu bằng bài hát. Công tắc Bài hát/Video cho phép chuyển đổi qua lại giữa hai chế độ này.",
-			"auto_pause_other_audio": "Dừng lại khi ứng dụng khác mở âm thanh",
-			"auto_pause_other_audio_hint": "Tạm dừng khi một ứng dụng khác, như khi tab trình duyệt hoặc trình phát video đang phát âm thanh, và tiếp tục phát lại khi ứng dụng đó dừng. Âm thanh thông báo và game không áp dụng trong trường hợp này.",
+			"auto_pause_other_audio": "Tạm dừng khi ứng dụng khác đang phát",
+			"auto_pause_other_audio_hint": "Tạm dừng khi một ứng dụng khác, như tab trình duyệt hoặc trình phát video, đang phát nội dung, và tiếp tục khi ứng dụng đó dừng. Âm thanh thông báo và game không được tính.",
 			"lyrics_prefer_words": "Ưu tiên lời bài hát hiện từng chữ",
 			"lyrics_prefer_words_hint": "Lời hát hiện từng chữ từ bất kì nguồn nào được ưu tiên hơn nguồn ở trên nó. Khi mở một bài lần đầu tiên, lời bài hát của nó có thể mất thêm vài giây để xuất hiện."
 		},
@@ -618,7 +618,7 @@
 			"off": "Tắt",
 			"rebind": "Gán lại phím",
 			"recording": "Giữ phím bổ trợ và nhấn một phím...",
-			"wayland_hint": "Có thể không hoạt động trên GNOME (Wayland).",
+			"wayland_hint": "Có thể không hoạt động trên GNOME (Wayland). Để dùng một phím tắt, sao chép lệnh của nó và gán phím tắt cho nó trong cài đặt máy tính của bạn.",
 			"clear": "Xoá phím tắt",
 			"reset": "Đặt lại về mặc định",
 			"conflict": "Phím tắt này đã được gán cho \"{action}\"",
@@ -647,7 +647,11 @@
 			"action_toggle_repeat": "Bật/tắt lặp lại",
 			"action_toggle_repeat_hint": "Chuyển đổi chế độ lặp lại: tắt, tất cả, một bài.",
 			"action_show_app": "Hiển thị ứng dụng",
-			"action_show_app_hint": "Đưa cửa sổ Limusic lên trên cùng."
+			"action_show_app_hint": "Đưa cửa sổ Limusic lên trên cùng.",
+			"hyprland_hint": "Trên Hyprland, các phím này chỉ hoạt động khi Limusic đang được chọn. Để dùng ở mọi nơi, hãy sao chép dòng tương ứng vào hyprland.lua.",
+			"copy_command": "Sao chép lệnh",
+			"copied": "Đã sao chép",
+			"section_library": "Thư viện"
 		},
 		"data": {
 			"clear_cache_button": "Xoá bộ nhớ đệm",
@@ -1743,6 +1747,11 @@
 		"save_image": "Lưu ảnh",
 		"copy_image": "Sao chép ảnh",
 		"saved": "Đã lưu ảnh Recap",
-		"copied": "Đã sao chép ảnh Recap"
+		"copied": "Đã sao chép ảnh Recap",
+		"play_top": "Mở những bài bạn phát nhiều nhất",
+		"playlist_name": "Các bài hàng đầu của tôi trong năm {year}",
+		"again": "Xem lại",
+		"card_minutes": "phút đã nghe",
+		"empty": "Hãy nghe nhạc trên Limusic và Recap {year} của bạn sẽ hiện ở đây."
 	}
 }

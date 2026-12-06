@@ -2060,6 +2060,8 @@
 		"peak_hour": "Sua hora de pico",
 		"part_songs": {
 			"morning": "Sua trilha sonora da manhã"
-		}
+		},
+		"longest_streak": "Maior sequência",
+		"biggest_day": "Maior dia"
 	}
 }
