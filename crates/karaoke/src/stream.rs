@@ -105,6 +105,14 @@ impl GrowingWav {
         self.hold_from.store(byte, Ordering::SeqCst);
     }
 
+    /// The job is now working from `frame` (a seek back to a part not made yet): that part is
+    /// ahead of the stream's start now, so a reader waits for it instead of being given silence,
+    /// which mpv would keep in its cache and play. Only ever moves the start earlier.
+    pub fn move_start_to(&self, frame: usize) {
+        let byte = (HEADER_LEN + frame as u64 * BYTES_PER_FRAME).min(self.len());
+        self.hold_from.fetch_min(byte, Ordering::SeqCst);
+    }
+
     /// Bytes a reader can be given from `byte` on without waiting: what [`Self::ready_from`]
     /// says, plus, before the stream's start, silence where nothing is written yet.
     ///

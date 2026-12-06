@@ -3449,25 +3449,20 @@ impl AppState {
         });
     }
 
-    /// More of the playing track's instrumental can be played (`karaoke::KaraokeStream`). Switch
-    /// to it once it is outrunning playback and far enough ahead that playback won't catch up:
-    /// that is seconds after turning karaoke on, instead of after the whole song.
+    /// More of the playing track's instrumental is written (`karaoke::KaraokeStream`). Playback
+    /// stays on the original until the whole track is made, so a seek never lands on a part that
+    /// isn't there yet; then it switches, and every seek is on the instrumental.
     async fn karaoke_stream_progress(
         self: &std::sync::Arc<Self>,
         video_id: &str,
         url: &str,
         rate: f64,
     ) {
-        /// Seconds the stream must be ahead of playback at the switch. It only grows after.
-        const LEAD: f64 = 5.0;
-        /// The stream must be made at least this much faster than it plays, or playback would
-        /// catch up before the song ends (Best on a processor): those wait for the whole song.
-        const MIN_RATE: f64 = 1.2;
-        if rate < MIN_RATE || !self.karaoke_active() {
+        if !self.karaoke_active() {
             return;
         }
         let Some(engine) = self.karaoke_engine() else { return };
-        if engine.stream_ready_secs(video_id, self.current_position()) < LEAD {
+        if !engine.stream_complete(video_id) {
             return;
         }
         let gen = self.generation.load(Ordering::SeqCst);
@@ -3484,9 +3479,6 @@ impl AppState {
             (item.is_video, q.current_loudness_db)
         };
         let pos = self.current_position();
-        if engine.stream_ready_secs(video_id, pos) < LEAD {
-            return;
-        }
         let was_paused = self.player.is_paused();
         // `load` replaces mpv's playlist; `prime_lookahead` below queues the next again.
         self.unpin_karaoke(PinSlot::Next);
