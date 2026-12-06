@@ -618,7 +618,7 @@
 			"off": "Tắt",
 			"rebind": "Gán lại phím",
 			"recording": "Giữ phím bổ trợ và nhấn một phím...",
-			"wayland_hint": "Có thể không hoạt động trên GNOME (Wayland).",
+			"wayland_hint": "Có thể không hoạt động trên GNOME (Wayland). Để dùng một phím tắt, sao chép lệnh của nó và gán phím tắt cho nó trong cài đặt máy tính của bạn.",
 			"clear": "Xoá phím tắt",
 			"reset": "Đặt lại về mặc định",
 			"conflict": "Phím tắt này đã được gán cho \"{action}\"",
@@ -1743,6 +1743,8 @@
 		"save_image": "Lưu ảnh",
 		"copy_image": "Sao chép ảnh",
 		"saved": "Đã lưu ảnh Recap",
-		"copied": "Đã sao chép ảnh Recap"
+		"copied": "Đã sao chép ảnh Recap",
+		"play_top": "Mở những bài bạn phát nhiều nhất",
+		"playlist_name": "Các bài hàng đầu của tôi trong năm {year}"
 	}
 }
