@@ -187,8 +187,6 @@
 	let grabbing = $state(false);
 	// $state: the follow-the-playhead scroll above must see it start and stop.
 	let scrubbing = $state(false);
-	let lastSentAt = 0;
-	let lastSentMs = 0;
 
 	function msAt(clientX: number): number | null {
 		if (!strip || !view) return null;
@@ -204,35 +202,24 @@
 		e.preventDefault();
 		e.stopPropagation();
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		// Hold the window still: a seek can re-range the loop, and the ruler must not move under the pointer.
+		// Hold the window still: the loop wrapping can re-range it, and the ruler must not move under the pointer.
 		held = view;
 		scrubbing = true;
-		lastSentAt = performance.now();
-		lastSentMs = ms;
 		place(ms);
-		onseek(ms);
 	}
 
+	// Only the playhead follows the drag; the song seeks once, on release, as the player bar does.
+	// Every seek also goes out to linked devices.
 	function scrubMove(e: PointerEvent) {
 		if (!scrubbing) return;
 		const ms = msAt(e.clientX);
-		if (ms === null) return;
-		place(ms);
-		const now = performance.now();
-		if (now - lastSentAt >= 50 && ms !== lastSentMs) {
-			lastSentAt = now;
-			lastSentMs = ms;
-			onseek(ms);
-		}
+		if (ms !== null) place(ms);
 	}
 
 	function scrubEnd(e: PointerEvent) {
 		if (!scrubbing) return;
-		const ms = msAt(e.clientX);
-		if (ms !== null && ms !== lastSentMs) {
-			place(ms);
-			onseek(ms);
-		}
+		const ms = e.type === 'pointerup' ? msAt(e.clientX) : null;
+		if (ms !== null) onseek(ms);
 		scrubbing = false;
 		held = null;
 	}
