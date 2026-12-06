@@ -22,9 +22,35 @@ export function thumb(url: string | undefined | null, px: number): string | unde
 	return url;
 }
 
+// A cover for a track whose own art did not load: YouTube's picture for the video itself, which is
+// on a host nothing else in the app asks for. A music track's picture is its square art letterboxed
+// in a 16:9 frame, so a square box's `object-cover` crops straight back to the art. Checked against
+// the art itself on two tracks: `mqdefault` and `maxresdefault` crop to it pixel for pixel (1.00),
+// while `hqdefault` and `sddefault` are a different picture (0.2), so those two are never asked
+// for. `maxresdefault` is 1280x720 and 404s for a lot of tracks, where YouTube answers with a
+// 120x90 grey frame that `isMissingThumb` reads as the miss, so it is only worth a big slot.
+// `undefined` for anything that is not a video id, which leaves a local file its logo.
+export const frameCover = (videoId: string | undefined | null, px: number): string | undefined =>
+	/^[\w-]{11}$/.test(videoId ?? '')
+		? `https://i.ytimg.com/vi/${videoId}/${px >= 480 ? 'maxresdefault' : 'mqdefault'}.jpg`
+		: undefined;
+
 // i.ytimg answers a size it doesn't have with a 404 *and* a 120x90 grey picture, which a webview
 // may load without firing `error`. Read that picture as the miss it is.
 export function isMissingThumb(e: Event): boolean {
 	const img = e.currentTarget as HTMLImageElement;
 	return img.naturalWidth === 120 && img.naturalHeight === 90;
 }
+
+/** The covers one slot tries for a track, in order: the art the track came with, then the video's
+ *  own picture (its big file, then the one every video has). Index it with the slot's failure
+ *  count; past the end is the logo. */
+export const coverRungs = (
+	url: string | undefined | null,
+	videoId: string | undefined | null,
+	px: number
+): (string | undefined)[] => [
+	thumb(url, px),
+	frameCover(videoId, px),
+	px >= 480 ? frameCover(videoId, 120) : undefined
+];

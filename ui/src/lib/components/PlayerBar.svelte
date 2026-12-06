@@ -40,7 +40,7 @@
 		ui,
 		wheelVolume
 	} from '$lib/player.svelte';
-	import { thumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
 	import ArtistLine from './ArtistLine.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
@@ -73,6 +73,16 @@
 	// Pop the heart once when the user favourites (not when un-favouriting). Reset on animation end
 	// so the next like can replay it.
 	let justLiked = $state(false);
+
+	// The bar's cover, with the video's own frame behind it: this one sits on screen for every
+	// track, and the art host is what fails on the networks in #729. Two rungs, then the logo.
+	let coverStep = $state(0);
+	$effect(() => {
+		playback.now?.thumbnail; // re-arm on the track under the bar
+		coverStep = 0;
+	});
+	const rungs = $derived(coverRungs(playback.now?.thumbnail, playback.now?.videoId, 120));
+	const cover = $derived(rungs[coverStep]);
 
 	function toggleLike() {
 		if (playback.rating !== 'like') justLiked = true;
@@ -186,11 +196,13 @@
 	     that's playing (not the buttons beside them — those keep their own meaning). -->
 	<div class="flex min-w-0 flex-1 items-center gap-3" data-ctx>
 		{#key playback.now?.videoId}
-			{#if playback.now?.thumbnail}
+			{#if cover}
 				<img
 					data-player-art
-					src={thumb(playback.now.thumbnail, 120)}
+					src={cover}
 					alt=""
+					onerror={() => coverStep++}
+					onload={(e) => isMissingThumb(e) && coverStep++}
 					style="max-width:none"
 					class="h-12 w-12 shrink-0 rounded-lg object-cover"
 					in:fade={{ duration: 250 }}
