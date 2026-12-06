@@ -3,7 +3,7 @@
 //     node --experimental-strip-types ui/src/lib/thumb.check.ts
 //
 // Prints "ok" and exits 0, or throws on the first broken invariant. Not imported by the app.
-import { thumb } from './thumb.ts';
+import { coverRungs, frameCover, thumb } from './thumb.ts';
 
 function ok(cond: boolean, what: string): void {
 	if (!cond) throw new Error(`FAIL: ${what}`);
@@ -24,5 +24,33 @@ ok(
 	'album art is still resized in its URL'
 );
 ok(thumb('https://yt3.ggpht.com/y=s176', 400) === 'https://yt3.ggpht.com/y=s400', '=s art too');
+
+// The fallback behind a cover that failed to load (#729): the video's own picture, which for a music
+// track is the same art letterboxed. `mqdefault` for a row, `maxresdefault` for the big player.
+ok(
+	frameCover('sWcLccMuCA8', 120) === 'https://i.ytimg.com/vi/sWcLccMuCA8/mqdefault.jpg',
+	'a failed cover falls back to the video picture'
+);
+ok(
+	frameCover('sWcLccMuCA8', 720) ===
+		'https://i.ytimg.com/vi/sWcLccMuCA8/maxresdefault.jpg',
+	'a big slot asks for the 1280 picture'
+);
+ok(frameCover('/music/xtal.mp3', 96) === undefined, 'a local file has no picture to fall back to');
+ok(frameCover(undefined, 96) === undefined, 'and neither has a row without an id');
+
+// What a slot walks through, in order: its own art, the video picture, and on a big slot the small
+// file too, since the 1280 one is the one that goes missing.
+const art = 'https://yt3.googleusercontent.com/x=w120-h120-l90-rj';
+ok(
+	coverRungs(art, 'sWcLccMuCA8', 96).join() ===
+		'https://yt3.googleusercontent.com/x=w96-h96-l90-rj,https://i.ytimg.com/vi/sWcLccMuCA8/mqdefault.jpg,',
+	'a row falls back to the video picture and then to the logo'
+);
+ok(
+	coverRungs(art, 'sWcLccMuCA8', 720).join() ===
+		'https://yt3.googleusercontent.com/x=w720-h720-l90-rj,https://i.ytimg.com/vi/sWcLccMuCA8/maxresdefault.jpg,https://i.ytimg.com/vi/sWcLccMuCA8/mqdefault.jpg',
+	'the big player tries 1280 and then the small file'
+);
 
 console.log('ok');
