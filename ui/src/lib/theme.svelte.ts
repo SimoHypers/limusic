@@ -168,7 +168,10 @@ export const appearance = $state({
 	theaterClockSide: 'right' as 'left' | 'right',
 	theaterClockFormat: 'auto' as 'auto' | '12' | '24',
 	enhancedLyrics: false,
-	...LYRICS_DEFAULTS
+	...LYRICS_DEFAULTS,
+	/** Lyrics highlight the whole line as it is sung instead of sweeping word by word. For anyone
+	 *  who reads better without the words lighting up one at a time, whatever the style above. */
+	lyricsWholeLine: false
 });
 
 export type LyricsAnim = 'bounce' | 'float' | 'wave' | 'pop' | 'slide' | 'none';
@@ -606,7 +609,8 @@ export function initTheme(): void {
 			'matugen',
 			'theaterClock',
 			'enhancedLyrics',
-			'enhancedLyricsLineSync'
+			'enhancedLyricsLineSync',
+			'lyricsWholeLine'
 		] as const) {
 			if (typeof saved?.[k] === 'boolean') appearance[k] = saved[k];
 		}

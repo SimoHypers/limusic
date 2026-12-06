@@ -176,7 +176,7 @@
 					</span>
 				{:else if key}
 					<span class="line-clamp-2 text-start [overflow-wrap:anywhere]">
-						{#if words.length}
+						{#if words.length && !appearance.lyricsWholeLine}
 							<!-- Each word lights the way it does in the lyrics tab (`lyricmotion.ts`), a
 							     held note letter by letter, cresting and glowing. -->
 							<!-- A word split on `|` is one nowrap box (`groups`), so the clamp wraps
