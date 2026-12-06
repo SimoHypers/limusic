@@ -291,11 +291,13 @@ impl MdxModel {
         progress: &mut dyn FnMut(usize, usize),
     ) -> anyhow::Result<[Vec<f32>; 2]> {
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        self.separate_cancellable(mix, overlap, denoise, 0, &cancel, progress, None)
+        self.separate_cancellable(mix, overlap, denoise, &|| 0, &cancel, progress, None)
     }
 
-    /// Separates `mix`, starting with the chunk under `first_frame` and running to the end before
-    /// going back for the start: the song from where it is playing comes out first. `emit`, when
+    /// Separates `mix`, always working next on the first unfinished chunk at or after the frame
+    /// `focus` returns (asked before every chunk), and going back for the start once the end is
+    /// done: the song from where it is playing comes out first, and a seek back to a part that
+    /// isn't made yet moves the work there instead of waiting for the wrap. `emit`, when
     /// given, gets each stretch of output as soon as it is final (no chunk left to add to it),
     /// as `(first frame, left, right)` after `compensate`. Every frame is emitted exactly once, and
     /// the result is the same as a plain front-to-back pass.
@@ -305,7 +307,7 @@ impl MdxModel {
         mix: [&[f32]; 2],
         overlap: f32,
         denoise: bool,
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &std::sync::atomic::AtomicBool,
         mut progress: impl FnMut(usize, usize),
         mut emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
@@ -350,17 +352,21 @@ impl MdxModel {
         // A frame is covered by at most two chunks only while chunks overlap by half or less,
         // which `newly_final` relies on.
         debug_assert!(step * 2 >= chunk_size);
-        let first = chunks.iter().rposition(|&(s, _)| s <= first_frame + trim).unwrap_or(0);
         let mut done = vec![false; total_chunks];
 
         let input_name = self.session.inputs()[0].name().to_string();
         let n_bins = self.stft.n_bins();
 
-        for (pass, chunk_idx) in (first..total_chunks).chain(0..first).enumerate() {
-            let (start, end) = chunks[chunk_idx];
+        let mut pass = 0;
+        loop {
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 anyhow::bail!("cancelled");
             }
+            let from = chunks.iter().rposition(|&(s, _)| s <= focus() + trim).unwrap_or(0);
+            let Some(chunk_idx) = (from..total_chunks).chain(0..from).find(|&k| !done[k]) else {
+                break;
+            };
+            let (start, end) = chunks[chunk_idx];
             let n = end - start;
             let mut chunk_l = vec![0.0f32; chunk_size];
             let mut chunk_r = vec![0.0f32; chunk_size];
@@ -497,7 +503,8 @@ impl MdxModel {
                 }
             }
 
-            progress(pass + 1, total_chunks);
+            pass += 1;
+            progress(pass, total_chunks);
         }
 
         let mut final_l = vec![0.0f32; l];
