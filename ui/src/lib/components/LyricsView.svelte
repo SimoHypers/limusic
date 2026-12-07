@@ -116,8 +116,10 @@
 	 *  nobody, which is every lyric but some of Limusic's. */
 	const turn = $derived(lyrics?.synced ? turns(lyrics.lines, lyrics.singers) : null);
 	const enhanced = $derived(appearance.enhancedLyrics);
-	/** The whole line lights up as it is sung, so none of the word-by-word markup is drawn: the
-	 *  line falls back to its plain text, which is already full colour while it is the active one. */
+	/** The whole line lights up as it is sung: the word markup stays, so the background vocals,
+	 *  the duet sides and the wrapping are drawn as they always are, but no word is painted and
+	 *  nothing lights letter by letter. The words take the line's own colour, which is the full
+	 *  foreground while it is the one being sung. */
 	const wholeLine = $derived(appearance.lyricsWholeLine);
 	const animateSynced = $derived(enhanced && appearance.enhancedLyricsLineSync);
 	const reducedMotion = new MediaQuery('prefers-reduced-motion: reduce');
@@ -553,6 +555,10 @@
 			{#each lyrics.lines as line, i (i)}
 				{@const isActive = i === activeIndex || i === lingering}
 				{@const isPast = i < activeIndex}
+				<!-- With whole-line lyrics nothing is painted word by word: the words keep this
+				     markup, so the runs, the duet side and the wrapping stay as they are, but no
+				     sweep and no held-note glow is drawn and they take the line's own colour. -->
+				{@const lit = isActive && !wholeLine}
 				<!-- A held note's halo stays a line longer than the sweep, so the note it ends a
 				     line on lets go of its glow after the next line has started. -->
 				{@const halo = isActive || i === activeIndex - 1}
@@ -591,21 +597,21 @@
 							{turn[i]}
 						</span>
 					{/if}
-					{#if !wholeLine && v?.runs && words === line.words}
+					{#if v?.runs && words === line.words}
 						<!-- Background vocals are a quieter line of their own, under the lead they
 						     answer: smaller, and dimmed as a group (see the note on `opacity` above).
 						     They sweep on their own timings, which overlap the lead's. -->
 						{#each v.runs as run, r (r)}
 							{#if run.bg}
 								<span class="block py-[0.1em] text-[0.72em] font-semibold opacity-65">
-									{@render sweep(run.words, isActive, halo, v.far)}
+									{@render sweep(run.words, lit, halo, v.far)}
 								</span>
 							{:else}
-								{@render sweep(run.words, isActive, halo, v.far)}
+								{@render sweep(run.words, lit, halo, v.far)}
 							{/if}
 						{/each}
-					{:else if words.length > 0 && !wholeLine}
-						{@render sweep(words, isActive, halo, v?.far)}
+					{:else if words.length > 0}
+						{@render sweep(words, lit, halo, v?.far)}
 					{:else if line.text}
 						<span>{line.text}</span>
 					{:else}
@@ -625,8 +631,8 @@
 						<!-- Relative size, so it follows the line from the mini player to theater mode.
 						     A timed reading (Apple's, or ours on a word-synced line) sweeps with the line. -->
 						<span class="mt-0.5 block text-[length:max(0.62em,11px)] font-semibold">
-							{#if romWords.length > 0 && !wholeLine}
-								{@render sweep(romWords, isActive, halo, v?.far)}
+							{#if romWords.length > 0}
+								{@render sweep(romWords, lit, halo, v?.far)}
 							{:else}
 								{line.romanized}
 							{/if}
@@ -795,16 +801,17 @@
      change of line restyles words instead of rebuilding them. Off the active line its colour and
      dimming come from the line; on it the sweep paints it, and a held note lights, crests and
      glows letter by letter (`lyricmotion.ts`). Enhanced lyrics draw their own style and motion
-     per frame instead. -->
+     per frame instead. With whole-line lyrics the markup is the same but nothing is painted: no
+     sweep, no held-note glow, and the words take the line's own colour. -->
 {#snippet sweep(words: api.LyricWord[], active: boolean, halo: boolean, far = false)}
 	<span class="inline-flex flex-wrap items-baseline {far ? 'justify-end' : ''}">
 		{#each words as word, wIdx (wIdx)}
 			<!-- No gap after the last word: on a far-side line it would hold the text off the edge. -->
 			{@const gap = word.text.endsWith(' ') && wIdx < words.length - 1 ? 'mr-[0.26em]' : ''}
-			{@const held = enhanced ? null : letters(word)}
+			{@const held = enhanced || wholeLine ? null : letters(word)}
 			{#if held}
 				<span class="relative isolate inline-block whitespace-nowrap {gap}"
-					>{#if halo}{@render glow(held, word, posMs)}{/if}{#each held as l, k (k)}{@render glyph(
+					>{#if halo && !wholeLine}{@render glow(held, word, posMs)}{/if}{#each held as l, k (k)}{@render glyph(
 							l,
 							active,
 							'lyric-held'
