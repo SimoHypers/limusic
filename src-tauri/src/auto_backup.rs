@@ -198,7 +198,10 @@ type App<'a> = State<'a, Arc<AppState>>;
 type Automatic<'a> = State<'a, Arc<AutoBackup>>;
 
 #[tauri::command]
-pub async fn auto_backup_status(state: App<'_>, automatic: Automatic<'_>) -> Result<Status, String> {
+pub async fn auto_backup_status(
+    state: App<'_>,
+    automatic: Automatic<'_>,
+) -> Result<Status, String> {
     let db = state.db.clone();
     let automatic = automatic.inner().clone();
     tauri::async_runtime::spawn_blocking(move || automatic.status(&db))
