@@ -2,7 +2,7 @@
 	// Tempo, pitch and reverb, from the player bar. Two parts, in the order people use them: pick a
 	// ready-made sound, or adjust one yourself. Every change applies on release, nothing waits for
 	// Done, and the reverb's engineering controls stay folded away until asked for.
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { RadioGroup } from 'bits-ui';
 	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
 	import {
@@ -51,22 +51,66 @@
 	// the width, so the panel never covers it.
 	let panelEl = $state<HTMLElement | null>(null);
 	let barGap = $state(0);
+	// The ✕ is always in the panel, so it can take focus back when the naming form (and the input
+	// holding focus) is removed.
+	let closeButtonEl = $state<HTMLElement | null>(null);
+	// What opened the panel, so focus goes back there when it closes; and whether the panel still
+	// owned focus at that moment (a click on the bar's own button has already moved it away).
+	let opener: HTMLElement | null = null;
+	let restoreFocus = false;
+
+	$effect.pre(() => {
+		if (open) {
+			// Before the panel exists and steals focus: remember where focus came from.
+			const active = document.activeElement;
+			if (
+				active instanceof HTMLElement &&
+				active !== document.body &&
+				active !== untrack(() => panelEl)
+			)
+				opener = active;
+			return;
+		}
+		// Before the panel unmounts, while `contains` can still answer.
+		const panel = untrack(() => panelEl);
+		restoreFocus = !!panel && panel.contains(document.activeElement);
+	});
+	$effect(() => {
+		if (open) {
+			panelEl?.focus();
+			return;
+		}
+		if (!restoreFocus) return;
+		restoreFocus = false;
+		if (opener?.isConnected) opener.focus();
+		opener = null;
+	});
 	$effect(() => {
 		if (!open) return;
-		const bar = document.querySelector<HTMLElement>('[data-player-bar]');
-		const measure = () => {
-			const top = bar?.getBoundingClientRect().top ?? window.innerHeight - 72;
+		// The bar is mounted only while a track is loaded and can be replaced when one starts, so
+		// re-read it (and move the observer) on every measurement rather than keeping the first node.
+		void playback.now;
+		let bar: HTMLElement | null = null;
+		const observer = new ResizeObserver(() => measure());
+		function measure() {
+			const current = document.querySelector<HTMLElement>('[data-player-bar]');
+			if (current !== bar) {
+				observer.disconnect();
+				bar = current;
+				if (bar) observer.observe(bar);
+			}
+			if (!bar) {
+				// Nothing to measure yet: clear the bar's usual height until it mounts.
+				barGap = 80;
+				return;
+			}
+			const top = bar.getBoundingClientRect().top;
 			barGap = Math.max(0, Math.round(window.innerHeight - top)) + 8;
-		};
+		}
 		measure();
-		const observer = bar ? new ResizeObserver(measure) : null;
-		if (bar) observer?.observe(bar);
 		window.addEventListener('resize', measure);
-		// Focus it so Escape reaches the panel without a click. It is not modal, so this is the only
-		// key it owns: everything else keeps working in the bar and the page.
-		panelEl?.focus();
 		return () => {
-			observer?.disconnect();
+			observer.disconnect();
 			window.removeEventListener('resize', measure);
 		};
 	});
@@ -186,9 +230,13 @@
 			: [...presets, preset];
 		if (persistPresets(next)) closeNaming();
 	}
-	function closeNaming() {
+	async function closeNaming() {
 		naming = false;
 		presetName = '';
+		// The input holding focus is gone after this update; put focus on a control that stays in the
+		// panel, so Escape still reaches the panel's handler.
+		await tick();
+		if (open) closeButtonEl?.focus();
 	}
 	const deletePreset = (name: string) => persistPresets(presets.filter((p) => p.name !== name));
 
@@ -322,6 +370,7 @@
 			</div>
 		</div>
 		<Button
+			bind:ref={closeButtonEl}
 			variant="ghost"
 			size="icon-sm"
 			class="absolute right-4 top-4 text-muted-foreground"
