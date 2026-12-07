@@ -263,7 +263,9 @@ impl LinkSession {
             .map(|ps| ps.iter().filter_map(play_from_wire).collect())
             .unwrap_or_default();
         let Some(newest) = plays.iter().map(|p| p.1).max() else { return };
-        self.db.save_received_listens(from, &plays);
+        if !self.db.save_received_listens(from, &plays) {
+            return;
+        }
         let mut advanced = false;
         self.update_peer(from, |p| {
             advanced = newest > p.plays_since;
@@ -343,10 +345,15 @@ impl LinkSession {
         if !look.is_object() {
             return;
         }
-        let first = self.sync().look.replace(look).is_none();
-        if user {
-            self.db.set_setting(THEME_AT, &now_ms().to_string());
-        }
+        // The look and its stamp change under one lock, so `send_theme` never pairs one with the
+        // other's neighbour.
+        let first = {
+            let mut s = self.sync();
+            if user {
+                self.db.set_setting(THEME_AT, &now_ms().to_string());
+            }
+            s.look.replace(look).is_none()
+        };
         if user || first {
             for id in self.listeners(|h| h.theme, false) {
                 self.send_theme(&id);
@@ -355,10 +362,13 @@ impl LinkSession {
     }
 
     fn send_theme(&self, to: &str) {
-        let look = self.sync().look.clone();
+        let (look, at) = {
+            let s = self.sync();
+            (s.look.clone(), self.theme_at())
+        };
         let Some(Value::Object(mut m)) = look else { return };
         m.insert("kind".into(), "sync_theme".into());
-        m.insert("at_ms".into(), self.theme_at().into());
+        m.insert("at_ms".into(), at.into());
         self.send_to(to, Value::Object(m));
     }
 }

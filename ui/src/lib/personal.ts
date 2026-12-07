@@ -459,7 +459,7 @@ export function noteSearch(p: Personal, query: string, now = Date.now()): boolea
 	const q = query.trim().replace(/\s+/g, ' ');
 	if (!q) return false;
 	const key = q.toLowerCase();
-	p.searches = [{ q, at_ms: now }, ...p.searches.filter((s) => searchKey(s.q) !== key)].slice(
+	p.searches = [{ q, at_ms: stamp(p, now) }, ...p.searches.filter((s) => searchKey(s.q) !== key)].slice(
 		0,
 		MAX_SEARCHES
 	);
@@ -469,19 +469,35 @@ export function noteSearch(p: Personal, query: string, now = Date.now()): boolea
 /** One search however it was typed: the same words with other case or spacing are one. */
 export const searchKey = (q: string) => q.trim().replace(/\s+/g, ' ').toLowerCase();
 
+/**
+ * The time for a change made here: now, or just after anything already seen if a linked device's
+ * clock runs ahead of ours (a dual-boot clock off by an hour), or a newer search would lose the
+ * next merge to an older clear or removal.
+ */
+function stamp(p: Personal, now: number): number {
+	const seen = Math.max(
+		p.searchesClearedAt,
+		...p.searches.map((s) => s.at_ms),
+		...p.searchesRemoved.map((r) => r.at_ms)
+	);
+	return Math.max(now, seen + 1);
+}
+
 export function forgetSearch(p: Personal, query: string, now = Date.now()): void {
 	const key = searchKey(query);
+	const at = stamp(p, now);
 	p.searches = p.searches.filter((s) => s.q !== query);
 	p.searchesRemoved = [
-		{ q: query, at_ms: now },
+		{ q: query, at_ms: at },
 		...p.searchesRemoved.filter((r) => searchKey(r.q) !== key)
 	].slice(0, MAX_REMOVED);
 }
 
 export function clearSearches(p: Personal, now = Date.now()): void {
+	const at = stamp(p, now);
 	p.searches = [];
 	p.searchesRemoved = [];
-	p.searchesClearedAt = now;
+	p.searchesClearedAt = at;
 }
 
 export const searchState = (p: Personal): SearchState => ({

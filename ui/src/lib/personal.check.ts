@@ -451,6 +451,10 @@ const qs = (x: { searches: { q: string }[] }) => x.searches.map((s) => s.q).join
 	clearSearches(p, 1000);
 	ok(!mergeSearches(p, { items: [{ q: 'old', at_ms: 900 }] }), 'nothing from before a clear');
 	ok(mergeSearches(p, { items: [{ q: 'new', at_ms: 1100 }] }) && qs(p) === 'new', 'after it');
+	// The other device's clock runs ahead: its clear is "later" than our now.
+	mergeSearches(p, { cleared_at_ms: 5000 });
+	noteSearch(p, 'typed after', 2000);
+	ok(!mergeSearches(p, { cleared_at_ms: 5000 }) && qs(p) === 'typed after', 'a new search outlives it');
 }
 
 console.log('ok');

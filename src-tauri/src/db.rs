@@ -1035,10 +1035,15 @@ impl Db {
     }
 
     /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play it sent
-    /// before keeps its longest time, and a song this device knows keeps its own metadata.
-    pub fn save_received_listens(&self, origin: &str, plays: &[(String, i64, i64, String)]) {
+    /// before keeps its longest time, and a song this device knows keeps its own metadata. False
+    /// when nothing was saved, so the caller doesn't move its cursor past the batch.
+    pub fn save_received_listens(
+        &self,
+        origin: &str,
+        plays: &[(String, i64, i64, String)],
+    ) -> bool {
         let mut conn = self.0.lock().unwrap();
-        let Ok(tx) = conn.transaction() else { return };
+        let Ok(tx) = conn.transaction() else { return false };
         let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
             tx.execute(
                 "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
@@ -1051,11 +1056,12 @@ impl Db {
             )
             .map(drop)
         });
-        match saved {
-            Ok(()) => {
-                let _ = tx.commit();
+        match saved.and_then(|()| tx.commit()) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "saving a linked device's plays failed");
+                false
             }
-            Err(e) => tracing::warn!(error = %e, "saving a linked device's plays failed"),
         }
     }
 

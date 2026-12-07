@@ -430,10 +430,11 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             conn.execute("DELETE FROM listens", [])?;
             conn.execute("DELETE FROM listen_songs", [])?;
             for l in &h.listens {
-                // OR IGNORE: a file from before `listens_play` can hold the same play twice.
+                // A file from before `listens_play` can hold the same play twice: keep the longest.
                 conn.execute(
-                    "INSERT OR IGNORE INTO listens(id, video_id, played_at, secs, origin)
-                     VALUES(?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO listens(id, video_id, played_at, secs, origin)
+                     VALUES(?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
                     params![l.id, l.video_id, l.played_at, l.secs, l.origin],
                 )?;
             }
