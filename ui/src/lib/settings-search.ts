@@ -161,7 +161,8 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			],
 			['settings.themes.lyrics_glow', 'settings.themes.lyrics_glow_hint', 'settings.themes.enhanced_lyrics'],
 			['settings.playback.lyrics_sources', 'settings.playback.lyrics_sources_hint'],
-			['settings.playback.lyrics_prefer_words', 'settings.playback.lyrics_prefer_words_hint']
+			['settings.playback.lyrics_prefer_words', 'settings.playback.lyrics_prefer_words_hint'],
+			['settings.playback.lyrics_whole_line', 'settings.playback.lyrics_whole_line_hint']
 		]
 	],
 	[
