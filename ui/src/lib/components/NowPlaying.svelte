@@ -56,6 +56,10 @@
 	import Ambient from './Ambient.svelte';
 	import CoverLyric from './CoverLyric.svelte';
 
+	// Svelte transitions run in JS (WAAPI), so the `html.lite` rules in layout.css cannot shorten
+	// them; lite mode zeroes their durations where they are created, as CommentComposer does.
+	const ms = (n: number) => (lite() ? 0 : n);
+
 	// Off in settings, this view drops its tabs and the queue/lyrics panels stay in charge of both
 	// (see +layout): they paint above this (z-30 over z-20), so all this needs is to hand back the
 	// width they take at lg+ instead of letting them cover a third of the artwork. Below lg they're
@@ -277,7 +281,7 @@
      tokens, same primary-on-muted as the volume slider in the player bar. -->
 {#snippet volPlate()}
 	<div
-		transition:fade={{ duration: 120 }}
+		transition:fade={{ duration: ms(120) }}
 		class="pointer-events-none absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full border bg-popover/90 px-2 py-3 text-popover-foreground"
 	>
 		<HugeiconsIcon
@@ -304,8 +308,8 @@
 			<!-- No backdrop-blur: re-blurring the plate on every frame of the scale is what made this
 			     stutter on WebKitGTK. Transform and opacity only. -->
 			<div
-				in:scale={{ start: 0.7, duration: 150, easing: cubicOut }}
-				out:scale={{ start: 1.3, duration: 320, easing: cubicOut }}
+				in:scale={{ start: 0.7, duration: ms(150), easing: cubicOut }}
+				out:scale={{ start: 1.3, duration: ms(320), easing: cubicOut }}
 				class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
 			>
 				<div class="rounded-full bg-black/55 p-3.5 text-white">
@@ -349,7 +353,7 @@
 		{#if !showVideo()}
 			{#if stage}
 				{#key playback.now?.videoId}
-					<div in:scale={{ start: 0.96, duration: 360, easing: cubicOut }} class="relative">
+					<div in:scale={{ start: 0.96, duration: ms(360), easing: cubicOut }} class="relative">
 						{@render cover()}
 						<!-- A hairline round the edge, so a cover that is mostly the background's colour
 						     still has one. A ring, not a shadow: the glow behind it is the depth. -->
@@ -485,7 +489,7 @@
      the page behind showed through as a line (#661). The bar paints over the extra pixel. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
-	transition:fly={{ y: '100%', duration: 320, easing: cubicOut }}
+	transition:fly={{ y: '100%', duration: ms(320), easing: cubicOut }}
 	onoutrostart={() => ((settled = pageCover.player = false), setHole(null))}
 	onintroend={() => (settled = pageCover.player = true)}
 	bind:this={view}

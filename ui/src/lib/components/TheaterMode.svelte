@@ -88,6 +88,10 @@
 	import TheaterClock from './TheaterClock.svelte';
 	import ShuffleMark from './ShuffleMark.svelte';
 
+	// Svelte transitions run in JS (WAAPI), so the `html.lite` rules in layout.css cannot shorten
+	// them; lite mode zeroes their durations where they are created, as CommentComposer does.
+	const ms = (n: number) => (lite() ? 0 : n);
+
 	const close = () => (ui.theaterOpen = false);
 
 	// Clicking an artist goes to their page, and a fullscreen view over it would just hide it. Same
@@ -269,7 +273,7 @@
 	$effect(() => {
 		if (lyricsColumn && lyricsCol)
 			lyricsCol.animate([{ opacity: 0, transform: 'translateY(24px)' }, {}], {
-				duration: 400,
+				duration: ms(400),
 				easing: 'cubic-bezier(0.33, 1, 0.68, 1)' // cubicOut
 			});
 	});
@@ -444,7 +448,7 @@
      line, the cover, cinema's play/pause) overrides an inherited `cursor-none` (#573). -->
 <section
 	bind:this={view}
-	transition:fade={{ duration: 220 }}
+	transition:fade={{ duration: ms(220) }}
 	onintroend={() => (settled = pageCover.theater = true)}
 	onoutrostart={leave}
 	class="fixed inset-0 z-40 flex flex-col overflow-hidden text-foreground inert:bg-background {video.hole
@@ -570,8 +574,8 @@
 							{#if flash}
 								<!-- Transform and opacity only: no backdrop-blur on the plate. -->
 								<div
-									in:scale={{ start: 0.7, duration: 150, easing: cubicOut }}
-									out:scale={{ start: 1.3, duration: 320, easing: cubicOut }}
+									in:scale={{ start: 0.7, duration: ms(150), easing: cubicOut }}
+									out:scale={{ start: 1.3, duration: ms(320), easing: cubicOut }}
 									class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
 								>
 									<div class="rounded-full bg-black/55 p-4 text-white">
@@ -608,7 +612,7 @@
 								<!-- A new track's cover settles in from a little smaller: the one motion on
 								     the stage, and it says the song changed. -->
 								{#key playback.now?.videoId}
-									<div in:scale={{ start: 0.94, duration: 420, easing: cubicOut }} class="relative">
+									<div in:scale={{ start: 0.94, duration: ms(420), easing: cubicOut }} class="relative">
 										{#if src && attempt < srcs.length}
 											<!-- The 120 underneath is the one the player bar already has, so it
 											     paints on the frame the track changes (#77). -->
@@ -642,7 +646,7 @@
 					     big enough to read from across the room. Rises in with each new track. -->
 					{#key playback.now?.videoId}
 						<div
-							in:fly={{ y: 10, duration: 420, easing: cubicOut }}
+							in:fly={{ y: 10, duration: ms(420), easing: cubicOut }}
 							class={columns ? 'mt-6' : 'mt-8 text-center'}
 						>
 							<h1
@@ -722,7 +726,7 @@
 			     flash) blanks the thumb on WebKitGTK for as long as it runs (#343, docs/UI-PERFORMANCE.md). -->
 			{#if queueShown}
 				<div
-					in:fly={{ y: 24, duration: 400, easing: cubicOut }}
+					in:fly={{ y: 24, duration: ms(400), easing: cubicOut }}
 					class="relative z-0 flex min-h-0 shrink-0 flex-col overflow-hidden {both
 						? 'w-[22rem]'
 						: 'w-[28rem] xl:w-[34rem]'}"
@@ -737,7 +741,7 @@
 			{#if upNext}
 				<button
 					type="button"
-					transition:fly={{ x: 24, duration: 350, easing: cubicOut }}
+					transition:fly={{ x: 24, duration: ms(350), easing: cubicOut }}
 					onclick={() => api.nextTrack()}
 					style="bottom:{dockH + 16}px"
 					class="absolute right-8 z-20 flex w-80 cursor-pointer items-center gap-3 rounded-2xl border border-foreground/10 bg-background/80 p-2.5 pr-4 text-left transition-colors hover:bg-background xl:right-14"
