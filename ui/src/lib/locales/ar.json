@@ -176,7 +176,8 @@
 		"scroll_to_end": "التمرير إلى الأسفل",
 		"shuffle_hint": "هذه الأغاني بترتيب عشوائي",
 		"dynamic_shuffle": "خلط ديناميكي",
-		"suggested": "مقترح عبر الخلط الديناميكي"
+		"suggested": "مقترح عبر الخلط الديناميكي",
+		"dynamic_shuffle_hint": "ممزوجة بأغانِ قد تعجبك"
 	},
 	"home": {
 		"good_morning": "صباح الخير",
