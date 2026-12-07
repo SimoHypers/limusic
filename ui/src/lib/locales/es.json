@@ -2228,6 +2228,8 @@
 		"kind_settings_hint": "Preferencias, el tema y apariencia, tus accesos directos, playlist fijadas y elementos guardados.",
 		"kind_playlists": "Playlists",
 		"unit_connections": "entradas",
-		"unit_connections_one": "entrada"
+		"unit_connections_one": "entrada",
+		"not_in_file": "No se encuentra en este archivo",
+		"picked": "{n} de {total} seleccionados"
 	}
 }
