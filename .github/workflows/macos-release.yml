@@ -130,6 +130,9 @@ jobs:
       # libmpv (the whole point of this being a chore) plus dylibbundler, which does the dependency
       # walk further down. HOMEBREW_NO_AUTO_UPDATE: `brew update` is a minute of git fetching that
       # changes nothing about which bottles this job pours.
+      #
+      # pkgconf is not for the app: the FFmpeg libavfilter rebuild below finds librubberband through
+      # it, and a runner has no pkg-config otherwise.
       - name: libmpv + dylibbundler
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -137,7 +140,7 @@ jobs:
           HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           set -euo pipefail
-          brew install mpv dylibbundler
+          brew install mpv dylibbundler pkgconf
           PREFIX="$(brew --prefix)"
           # The formula could stop shipping libmpv (it is a build option, not the formula's point).
           # Fail here with a sentence, rather than 200 lines of linker error further down.
@@ -153,6 +156,84 @@ jobs:
           echo "LIBRARY_PATH=$PREFIX/lib" >> "$GITHUB_ENV"
           echo "BREW_PREFIX=$PREFIX" >> "$GITHUB_ENV"
           echo "libmpv: $(cd "$PREFIX/lib" && ls -l libmpv*.dylib | head -3)"
+
+      # FFmpeg's own `rubberband` filter, without which Reverb cannot run alongside Speed or Pitch:
+      # the room graph stretches the song inside lavfi, FFmpeg rejects the whole graph when the
+      # filter is missing (`No such filter: 'rubberband'`), libmpv answers Raw(-12), and the app
+      # reports "Reverb isn't available: Raw(-12)" (#944).
+      #
+      # Homebrew's ffmpeg bottle does not have it. --enable-librubberband lives in the ffmpeg-full
+      # formula now, whose libavfilter links tesseract, whisper.cpp and ggml, so taking that one
+      # would put an OCR engine and a speech model into a music player. Instead rebuild FFmpeg from
+      # the source of the version this runner already links, with rubberband on, and package only
+      # its libavfilter.
+      #
+      # mpv's own rubberband filter (a different binary, linked straight against librubberband) is
+      # not a substitute. mpv refuses frames that reach a lavfi graph already speed-changed ("speed
+      # changing filters before libavfilter ... can cause desyncs"), and the room has to run on
+      # stretched audio so its decay stays in listening seconds at 0.5x, which is the whole point of
+      # Slowed + Reverb.
+      - name: Build FFmpeg's libavfilter with librubberband
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig"
+          VERSION="$(ffmpeg -version | sed -n '1s/^ffmpeg version \([0-9][0-9.]*\).*/\1/p')"
+          [ -n "$VERSION" ] || { echo "::error::cannot read the FFmpeg version this runner links"; exit 1; }
+          echo "rebuilding libavfilter for FFmpeg $VERSION"
+          curl -fsSL --retry 3 --max-time 300 -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
+            "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz"
+          tar -xf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/ffmpeg-$VERSION"
+          # --disable-autodetect keeps every external library out except rubberband, which is what
+          # makes this minutes instead of half an hour and what keeps the .dylib small. The built-in
+          # filters, demuxers and decoders all stay: `amovie` decodes the reverb IR, and mpv's lavfi
+          # wrapper must not meet a filter this job forgot to switch on.
+          ./configure --prefix="$RUNNER_TEMP/ffmpeg-lavfilter" \
+            --disable-programs --disable-doc --disable-network --disable-autodetect \
+            --disable-avdevice --enable-gpl --enable-librubberband --enable-shared
+          grep -q '^#define CONFIG_RUBBERBAND_FILTER 1' config_components.h \
+            || { echo "::error::this FFmpeg configure has no rubberband filter"; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          echo "FFMPEG_LAVFILTER=$RUNNER_TEMP/ffmpeg-lavfilter" >> "$GITHUB_ENV"
+
+      # dylibbundler follows install names, so the way to bundle a libavfilter it did not find on the
+      # runner is to make the bottles that import it point at the rebuilt one. libmpv and libavdevice
+      # are the only two that do, and both are edited in this job's own Homebrew keg: a throwaway
+      # runner, never a user's machine.
+      #
+      # The rebuilt lib's own FFmpeg imports are rewired to the bottle's copies first. The rebuild has
+      # no external codecs (no libopus, no x264); if dylibbundler packaged its libavcodec in place of
+      # the bottle's, every YouTube audio stream would stop decoding.
+      - name: Point libmpv at the rebuilt libavfilter
+        run: |
+          set -euo pipefail
+          NEW="$FFMPEG_LAVFILTER/lib/libavfilter.12.dylib"
+          BOTTLED="$BREW_PREFIX/opt/ffmpeg/lib/libavfilter.12.dylib"
+          [ -f "$NEW" ] || { echo "::error::no rebuilt libavfilter at $NEW"; exit 1; }
+          chmod u+w "$NEW"
+          for lib in libavutil libavcodec libavformat libswresample libswscale; do
+            built="$(otool -L "$NEW" | awk 'NR > 1 {print $1}' | grep -E "/$lib\.[0-9]+\.dylib$" | head -1 || true)"
+            [ -n "$built" ] || continue
+            bottled="$(otool -L "$BOTTLED" | awk 'NR > 1 {print $1}' | grep -E "/$lib\.[0-9]+\.dylib$" | head -1 || true)"
+            # Same soname, or the rebuild either cannot load against the bottle's libraries or pulls
+            # a second copy of FFmpeg into the app. A new major FFmpeg is a job to re-read, not to
+            # discover on a user's Mac.
+            [ "$(basename "$built")" = "$(basename "$bottled")" ] || {
+              echo "::error::the rebuilt libavfilter wants ${built##*/} and the bottle ships ${bottled##*/}: Homebrew moved to a new FFmpeg ABI"
+              exit 1
+            }
+            install_name_tool -change "$built" "$BREW_PREFIX/opt/ffmpeg/lib/$(basename "$built")" "$NEW"
+          done
+          for ref in "$BREW_PREFIX/opt/mpv/lib/libmpv.2.dylib" "$BREW_PREFIX/opt/ffmpeg/lib/libavdevice.63.dylib"; do
+            [ -f "$ref" ] || { echo "::error::no such library to repoint: $ref"; exit 1; }
+            chmod u+w "$ref"
+            otool -L "$ref" | awk 'NR > 1 {print $1}' | grep -E 'libavfilter\.12\.dylib$' | while read -r dep; do
+              echo "${ref##*/}: $dep -> $NEW"
+              install_name_tool -change "$dep" "$NEW" "$ref"
+            done
+          done
 
       # pnpm before setup-node, so `cache: pnpm` can find the binary and cache its store.
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -249,6 +330,53 @@ jobs:
             -p "@executable_path/../Frameworks" \
             -s "$BREW_PREFIX/lib" < /dev/null
           echo "bundled $(ls "$APP/Contents/Frameworks" | wc -l | tr -d ' ') libraries"
+
+      # The regression that shipped 1.5.0 (#944): every library links, every signature verifies, and
+      # Reverb + Speed still dies at runtime because the libavfilter in here has no rubberband
+      # filter. So ask the library that will actually load, from inside the bundle (its
+      # @executable_path imports resolve relative to the process that opens it, which is why the
+      # probe is built into Contents/MacOS and deleted again), whether FFmpeg really has the filter.
+      - name: Check the bundled libavfilter has FFmpeg's rubberband filter
+        run: |
+          set -euo pipefail
+          APP=target/release/bundle/macos/limusic.app
+          # Exactly one, not a glob that picks whichever comes first: a second copy means something
+          # still imports the bottle's libavfilter and the app may load that one instead.
+          set -- "$APP"/Contents/Frameworks/libavfilter.12*.dylib
+          [ "$#" = 1 ] || { echo "::error::expected one bundled libavfilter, found $#: $*"; exit 1; }
+          cat > "$RUNNER_TEMP/lavfi-probe.c" <<'EOF'
+          #include <dlfcn.h>
+          #include <stdio.h>
+
+          int main(int argc, char **argv)
+          {
+              void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+              if (!lib) {
+                  fprintf(stderr, "dlopen: %s\n", dlerror());
+                  return 1;
+              }
+              void *(*find)(const char *) = dlsym(lib, "avfilter_get_by_name");
+              if (!find) {
+                  fprintf(stderr, "libavfilter has no avfilter_get_by_name\n");
+                  return 1;
+              }
+              if (!find(argv[2])) {
+                  fprintf(stderr, "libavfilter has no '%s' filter\n", argv[2]);
+                  return 1;
+              }
+              return 0;
+          }
+          EOF
+          PROBE="$APP/Contents/MacOS/lavfi-probe"
+          clang -o "$PROBE" "$RUNNER_TEMP/lavfi-probe.c"
+          # rubberband is the one #944 is about; the rest are the graph around it, so a rebuild that
+          # lost a built-in filter fails here instead of as "Reverb isn't available" for a user.
+          for filter in rubberband afir amovie aeval asplit amix alimiter volume aformat; do
+            "$PROBE" "$1" "$filter" \
+              || { echo "::error::the bundled libavfilter has no '$filter' filter"; exit 1; }
+          done
+          rm -f "$PROBE"
+          echo "the bundled libavfilter can run Reverb with Speed or Pitch"
 
       # dylibbundler rewrites EVERY LC_RPATH it finds to the same -p prefix, and Homebrew's libmpv
       # ships two of them (the Xcode Swift toolchain and /usr/lib/swift). Both become
