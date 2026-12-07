@@ -370,6 +370,9 @@ impl Db {
         if let Err(e) = migrate_plays(&mut conn) {
             tracing::warn!(error = %e, "moving plays into listens failed, will retry");
         }
+        if let Err(e) = listen_origin(&mut conn) {
+            tracing::warn!(error = %e, "adding the play origin failed, will retry");
+        }
         // The lyric editor played through the counted player, so every loop over a line while
         // syncing added to the song's time and the Recap filled up with the songs being synced.
         // One play can't be heard for longer than the song, so cap the rows already written.
@@ -1014,6 +1017,52 @@ impl Db {
     pub fn clear_listens(&self) {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute_batch("DELETE FROM listens; DELETE FROM listen_songs;");
+    }
+
+    /// This device's own plays from `since` (unix secs, inclusive), oldest first, as `(played_at,
+    /// secs, song_json)`: what a linked device is sent. Local files play only here, so they stay.
+    pub fn own_listens_since(&self, since: i64, limit: usize) -> Vec<(i64, i64, String)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT l.played_at, l.secs, s.song_json FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id
+             WHERE l.origin = '' AND l.played_at >= ?1
+               AND l.video_id != '' AND l.video_id NOT LIKE 'LOCAL:%'
+             ORDER BY l.played_at, l.id LIMIT ?2",
+            rusqlite::params![since, limit as i64],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
+    /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play it sent
+    /// before keeps its longest time, and a song this device knows keeps its own metadata. False
+    /// when nothing was saved, so the caller doesn't move its cursor past the batch.
+    pub fn save_received_listens(
+        &self,
+        origin: &str,
+        plays: &[(String, i64, i64, String)],
+    ) -> bool {
+        let mut conn = self.0.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return false };
+        let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
+            tx.execute(
+                "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
+                [video_id, json],
+            )?;
+            tx.execute(
+                "INSERT INTO listens(origin, video_id, played_at, secs) VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                rusqlite::params![origin, video_id, played_at, secs],
+            )
+            .map(drop)
+        });
+        match saved.and_then(|()| tx.commit()) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "saving a linked device's plays failed");
+                false
+            }
+        }
     }
 
     /// The most-played songs since `since`, as `(song_json, play_count)` ranked by plays and then
@@ -1710,6 +1759,31 @@ fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Ecosystem sync: plays from linked devices sit beside ours, `origin` naming the device they came
+/// from ('' is this one). A device sends a play again with more seconds heard, so a play is one row
+/// per `(origin, video_id, played_at)`. Rows that already repeat a play keep the longest. Checked
+/// on every open and done in one transaction, so a failure leaves the table as it was.
+fn listen_origin(conn: &mut Connection) -> rusqlite::Result<()> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('listens') WHERE name = 'origin')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE listens ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+         DELETE FROM listens WHERE EXISTS (
+             SELECT 1 FROM listens o
+             WHERE o.played_at = listens.played_at AND o.video_id = listens.video_id
+               AND (o.secs > listens.secs OR (o.secs = listens.secs AND o.id > listens.id)));
+         CREATE UNIQUE INDEX listens_play ON listens(origin, video_id, played_at);",
+    )?;
+    tx.commit()
+}
+
 /// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
 /// do once it's gone, which is every launch but the first (see the call in `open`).
 fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -1737,8 +1811,9 @@ fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
                  ON CONFLICT(video_id) DO UPDATE SET song_json = excluded.song_json",
                 [&video_id, &json],
             )?;
+            // OR IGNORE: the same play twice in one second is one row since `listen_origin`.
             tx.execute(
-                "INSERT INTO listens(video_id, played_at, secs) VALUES(?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO listens(video_id, played_at, secs) VALUES(?1, ?2, ?3)",
                 rusqlite::params![video_id, played_at, secs],
             )?;
         }
@@ -1893,6 +1968,57 @@ mod tests {
         );
         let secs: i64 = d.listened_songs(0, 1_000).iter().map(|s| s.2).sum();
         assert_eq!(secs, 250, "time heard moves with the plays");
+    }
+
+    /// Ecosystem sync: a linked device's play is stored once with its longest time, a song this
+    /// desktop knows keeps its own metadata, and only our own plays go back out, files left out.
+    #[test]
+    fn plays_from_a_linked_device() {
+        let d = db();
+        let mine = r#"{"video_id":"mine"}"#;
+        d.record_listen("mine", mine, 100, 30);
+        d.record_listen("LOCAL:/home/me/a.mp3", "{}", 150, 30);
+        let theirs = |id: &str| format!(r#"{{"video_id":"{id}","title":"theirs"}}"#);
+        d.save_received_listens(
+            "phone",
+            &[("mine".into(), 200, 10, theirs("mine")), ("new".into(), 300, 20, theirs("new"))],
+        );
+        // Sent again: the open play has grown, and a resend that is shorter changes nothing.
+        d.save_received_listens(
+            "phone",
+            &[("new".into(), 300, 90, theirs("new")), ("mine".into(), 200, 5, theirs("mine"))],
+        );
+        let mut heard: Vec<_> =
+            d.listened_songs(0, 1_000).into_iter().map(|s| (s.0, s.1, s.2)).collect();
+        heard.sort();
+        assert_eq!(heard, vec![(mine.into(), 2, 40), (theirs("new"), 1, 90), ("{}".into(), 1, 30)]);
+        assert_eq!(d.own_listens_since(0, 10), vec![(100, 30, mine.into())]);
+        assert!(d.own_listens_since(101, 10).is_empty(), "inclusive cursor, nothing newer");
+    }
+
+    /// The first open with `origin` folds plays already stored twice into one, the longest.
+    #[test]
+    fn origin_migration_folds_repeated_plays() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE listens (id INTEGER PRIMARY KEY, video_id TEXT NOT NULL,
+                 played_at INTEGER NOT NULL, secs INTEGER NOT NULL);
+             INSERT INTO listens(video_id, played_at, secs)
+                 VALUES ('a', 1, 10), ('a', 1, 40), ('a', 1, 40), ('a', 2, 5), ('b', 1, 7);",
+        )
+        .unwrap();
+        listen_origin(&mut conn).unwrap();
+        listen_origin(&mut conn).unwrap();
+        let rows: Vec<(String, i64, i64)> = all(
+            &conn,
+            "SELECT video_id, played_at, secs FROM listens ORDER BY video_id, played_at",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        );
+        assert_eq!(rows, vec![("a".into(), 1, 40), ("a".into(), 2, 5), ("b".into(), 1, 7)]);
+        assert!(conn
+            .execute("INSERT INTO listens(video_id, played_at, secs) VALUES('b', 1, 1)", [])
+            .is_err());
     }
 
     #[test]

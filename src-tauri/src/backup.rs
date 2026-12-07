@@ -198,6 +198,9 @@ pub struct ListenRow {
     pub video_id: String,
     pub played_at: i64,
     pub secs: i64,
+    /// The linked device a play came from, '' for this one. Absent in files from before sync.
+    #[serde(default)]
+    pub origin: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -427,9 +430,12 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             conn.execute("DELETE FROM listens", [])?;
             conn.execute("DELETE FROM listen_songs", [])?;
             for l in &h.listens {
+                // A file from before `listens_play` can hold the same play twice: keep the longest.
                 conn.execute(
-                    "INSERT INTO listens(id, video_id, played_at, secs) VALUES(?1, ?2, ?3, ?4)",
-                    params![l.id, l.video_id, l.played_at, l.secs],
+                    "INSERT INTO listens(id, video_id, played_at, secs, origin)
+                     VALUES(?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                    params![l.id, l.video_id, l.played_at, l.secs, l.origin],
                 )?;
             }
             for s in &h.songs {
@@ -510,7 +516,8 @@ fn playlists(conn: &Connection) -> rusqlite::Result<PlaylistsPart> {
 }
 
 fn history(conn: &Connection) -> rusqlite::Result<HistoryPart> {
-    let mut stmt = conn.prepare("SELECT id, video_id, played_at, secs FROM listens ORDER BY id")?;
+    let mut stmt =
+        conn.prepare("SELECT id, video_id, played_at, secs, origin FROM listens ORDER BY id")?;
     let listens = stmt
         .query_map([], |r| {
             Ok(ListenRow {
@@ -518,6 +525,7 @@ fn history(conn: &Connection) -> rusqlite::Result<HistoryPart> {
                 video_id: r.get(1)?,
                 played_at: r.get(2)?,
                 secs: r.get(3)?,
+                origin: r.get(4)?,
             })
         })?
         .flatten()
