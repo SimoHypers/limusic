@@ -150,18 +150,13 @@ fn keys() -> Option<&'static Keys> {
     KEYS.get().filter(|k| k.source != KeysSource::None)
 }
 
-/// Whether this build (or this machine) can talk to Last.fm at all.
-pub fn is_configured() -> bool {
-    keys().is_some()
-}
-
 /// What to tell someone whose build has no credentials: both ways to give it one, and where the
 /// file goes.
 fn not_configured() -> String {
     let path =
         KEYS.get().map(|k| k.path.display().to_string()).unwrap_or_else(|| KEYS_FILE.to_owned());
     format!(
-        "Last.fm isn't set up — put {ENV_KEY} and {ENV_SECRET} in {path}, or set both in the \
+        "Last.fm isn't set up: put {ENV_KEY} and {ENV_SECRET} in {path}, or set both in the \
          environment (get them at https://www.last.fm/api/account/create)."
     )
 }
