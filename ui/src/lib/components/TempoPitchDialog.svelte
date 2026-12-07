@@ -23,7 +23,6 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Slider } from '$lib/components/ui/slider';
-	import * as Dialog from '$lib/components/ui/dialog';
 	import type { Reverb } from '$lib/api';
 	import { inRoom } from '$lib/lt.svelte';
 	import { playback, setTempoPitch } from '$lib/player.svelte';
@@ -46,6 +45,31 @@
 	} from '$lib/effect-presets';
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
+
+	// A non-modal panel above the player bar, not a centred dialog: the bar stays usable while the
+	// sound is tuned. Its bottom edge is measured from the bar itself, whose height changes with
+	// the width, so the panel never covers it.
+	let panelEl = $state<HTMLElement | null>(null);
+	let barGap = $state(0);
+	$effect(() => {
+		if (!open) return;
+		const bar = document.querySelector<HTMLElement>('[data-player-bar]');
+		const measure = () => {
+			const top = bar?.getBoundingClientRect().top ?? window.innerHeight - 72;
+			barGap = Math.max(0, Math.round(window.innerHeight - top)) + 8;
+		};
+		measure();
+		const observer = bar ? new ResizeObserver(measure) : null;
+		if (bar) observer?.observe(bar);
+		window.addEventListener('resize', measure);
+		// Focus it so Escape reaches the panel without a click. It is not modal, so this is the only
+		// key it owns: everything else keeps working in the bar and the page.
+		panelEl?.focus();
+		return () => {
+			observer?.disconnect();
+			window.removeEventListener('resize', measure);
+		};
+	});
 
 	const BUILTIN_ICONS: Record<BuiltinId, IconSvgElement> = {
 		original: MusicNote01Icon,
@@ -263,8 +287,25 @@
 	</div>
 {/snippet}
 
-<Dialog.Root bind:open>
-	<Dialog.Content class="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+<!-- No backdrop and no outside-click dismissal: the player bar must stay reachable while effects are
+     compared live. The ✕, Done, the player-bar button and Escape (with focus in the panel) close it. -->
+{#if open}
+	<div
+		bind:this={panelEl}
+		role="dialog"
+		aria-labelledby="tempo-pitch-title"
+		aria-describedby="tempo-pitch-desc"
+		tabindex="-1"
+		class="fixed right-3 z-40 flex w-[28rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/5 outline-none animate-in fade-in-0 slide-in-from-bottom-2 duration-100"
+		style="bottom:{barGap}px;max-height:calc(100dvh - {barGap}px - 0.75rem)"
+		onkeydown={(e) => {
+			if (e.key !== 'Escape') return;
+			// The naming input stops its own Escape to back out of naming first.
+			e.preventDefault();
+			e.stopPropagation();
+			open = false;
+		}}
+	>
 		<div class="flex items-start gap-3 px-6 pb-4 pr-14 pt-6">
 			<span
 				class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
@@ -272,14 +313,23 @@
 				<HugeiconsIcon icon={PreferenceVerticalIcon} class="h-5 w-5" />
 			</span>
 			<div class="min-w-0">
-				<Dialog.Title class="font-heading text-base font-semibold">
+				<h2 id="tempo-pitch-title" class="font-heading text-base font-semibold">
 					{t('dialogs.tempo_pitch.title')}
-				</Dialog.Title>
-				<Dialog.Description class="text-xs leading-relaxed text-muted-foreground">
+				</h2>
+				<p id="tempo-pitch-desc" class="text-xs leading-relaxed text-muted-foreground">
 					{t('dialogs.tempo_pitch.desc')}
-				</Dialog.Description>
+				</p>
 			</div>
 		</div>
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			class="absolute right-4 top-4 text-muted-foreground"
+			aria-label={t('common.close')}
+			onclick={() => (open = false)}
+		>
+			<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+		</Button>
 
 		<div class="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
 			<h3 class={LABEL}>{t('dialogs.tempo_pitch.presets')}</h3>
@@ -547,5 +597,5 @@
 			</Button>
 			<Button size="sm" onclick={() => (open = false)}>{t('common.done')}</Button>
 		</div>
-	</Dialog.Content>
-</Dialog.Root>
+	</div>
+{/if}
