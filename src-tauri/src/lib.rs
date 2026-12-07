@@ -827,9 +827,9 @@ pub fn run() {
         }
         // On XWayland the proprietary driver cannot back the DMABUF renderer at all: "Failed to
         // create GBM buffer of size WxH: Invalid argument", zero frames, the window never paints.
-        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`, except where
-        // WebKit has switched acceleration off by itself (the AppImage's does on X11, see
-        // WEBKIT_FORCE_DMABUF_RENDERER below), which makes this a no-op.
+        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`. It was a
+        // no-op there at first, because the AppImage's WebKitGTK switched acceleration off by
+        // itself; WEBKIT_FORCE_DMABUF_RENDERER below turns it back on there too (#936).
         // `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` keeps the renderer, and the GPU, while
         // bypassing GBM. It costs about half the CPU of software rendering: 10% vs 18% on one
         // composited animation in `ui/perf/renderprobe.py`. A/B under `GDK_BACKEND=x11` on
@@ -889,12 +889,20 @@ pub fn run() {
         // 20 ms, the lyrics sweep 6% -> 2%, all within 2 points and 3 ms of `cargo tauri dev`
         // (docs/UI-PERF-COMPLAINTS.md, 2026-11-15).
         //
-        // Not on X11, where forcing it lands on the SHM path above: that fixes the transitions
-        // too, but every steady animation then costs 25 points of a core more than the software
-        // path it replaces (hovering a shelf 31% -> 57%). On Wayland it is the DMABUF path that
+        // X11 gets it too (#936), and pays the SHM path above for it: every steady animation costs
+        // 25 points of a core more than the software painting it replaces (hovering a shelf
+        // 31% -> 57%). Cheaper than the flicker. Where acceleration is off there is no compositor
+        // thread: the page is painted with cairo on the web process's main thread, straight into
+        // the X window, so the mpv GL surface under it (nativevideo.rs) tears out from under every
+        // repaint that touches its hole: the command palette, a hover, any overlay animating over
+        // a music video. Forced, the ThreadedCompositor presents each frame whole and the flicker
+        // is gone (RTX 4090, 595.112.07, Zorin X11, 1.5.0). On Wayland it is the DMABUF path that
         // Fedora and Arch users on NVIDIA already run. With Intel drawing on a hybrid laptop the
         // patch sees Mesa and stands down by itself, so this changes nothing there.
-        if !on_x11 && nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+        //
+        // ponytail: buy back the 25 points the day software painting holds a GL surface under it,
+        // or the driver backs GBM on X11.
+        if nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         }
 
