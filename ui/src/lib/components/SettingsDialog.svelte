@@ -37,7 +37,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Select from '$lib/components/ui/select';
-	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
+	import { HELP_COMBO, IS_LINUX, IS_MAC } from '$lib/shortcuts';
 	import { copyText } from '$lib/clipboard';
 	import * as api from '$lib/api';
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
@@ -516,6 +516,7 @@
 	const unavailable = $derived(
 		new Set<string>([
 			...(IS_MAC ? ['settings.playback.auto_pause_other_audio'] : []),
+			...(IS_LINUX ? [] : ['settings.themes.lite_auto']),
 			...(systemTitlebarFixed ? ['settings.general.system_titlebar'] : []),
 			...(betaAvailable ? [] : ['settings.about.beta']),
 			...(karaokeAvailability.gpuSupported ? [] : ['karaoke.settings.device'])
