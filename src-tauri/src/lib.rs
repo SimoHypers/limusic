@@ -689,6 +689,26 @@ fn fatal(what: &str, detail: &str) -> ! {
     std::process::exit(1)
 }
 
+/// The main window's WebView2 did not start (#933: a Windows reset can leave the runtime
+/// registered with its files gone, and creating it fails with 0x80070002). Tauri only logs that
+/// and `build` still returns Ok, so without this the process lives on with no window, holds the
+/// single-instance name, and every later launch hands off to it and does nothing.
+/// `MessageBoxW` runs its own modal loop, so it is the dialog path `fatal` says is missing.
+/// English only: the translations live in the webview that just failed.
+#[cfg(windows)]
+fn webview2_failed() -> ! {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text = HSTRING::from(
+        "Limusic could not open its window because Microsoft Edge WebView2 failed to start. \
+         Its install may be damaged, which can happen after a Windows reset.\n\n\
+         To repair it: open Settings > Apps > Installed apps, find \"Microsoft Edge WebView2 \
+         Runtime\", choose Modify, then Repair. Then start Limusic again.",
+    );
+    unsafe { MessageBoxW(None, &text, &HSTRING::from("Limusic"), MB_OK | MB_ICONERROR) };
+    fatal("the main window's WebView2 did not start", "see the WebView2 error above")
+}
+
 /// Whether the OS launched us at login, through the autostart entry's `--autostart`.
 ///
 /// Not the argument alone: Tauri restarts (the update banner's relaunch, the tray's Restart) hand
@@ -1121,6 +1141,12 @@ pub fn run() {
                             }
                         })
                         .build()?;
+                // On the main thread a failed window is handled synchronously and only logged,
+                // so a getter on a window the runtime never kept errors right away.
+                #[cfg(windows)]
+                if w.hwnd().is_err() {
+                    webview2_failed();
+                }
                 keep_on_screen(&w);
             }
             let cookie = db.get_setting("session_cookie").filter(|s| !s.is_empty());
