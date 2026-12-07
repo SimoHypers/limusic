@@ -2,8 +2,8 @@
 
 mod appicon;
 mod audioproxy;
-mod autopause;
 mod auto_backup;
+mod autopause;
 mod backup;
 mod blocked;
 mod cipher;
