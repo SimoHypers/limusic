@@ -19,7 +19,7 @@ use crate::local;
 const LONGEST_VIDEO_SONG_SECS: i64 = 15 * 60;
 
 /// How much of each top list the page shows.
-const TOP_SONGS: usize = 10;
+pub const TOP_SONGS: usize = 10;
 const TOP_ARTISTS: usize = 8;
 const TOP_ALBUMS: usize = 6;
 
@@ -43,6 +43,8 @@ pub struct Stats {
     pub top_songs: Vec<TopSong>,
     pub top_artists: Vec<TopArtist>,
     pub top_albums: Vec<TopAlbum>,
+    /// The first song heard in the window, and when. The Recap opens on it.
+    pub first_song: Option<FirstSong>,
     /// The oldest play on record. `None` means nothing has been recorded at all.
     pub first_at: Option<i64>,
     /// Days in a row with a play, up to today (or yesterday: today isn't over), and the longest
@@ -57,6 +59,14 @@ pub struct TopSong {
     pub song: SongItem,
     pub plays: i64,
     pub secs: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirstSong {
+    pub song: SongItem,
+    /// Unix secs.
+    pub at: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,8 +93,13 @@ pub struct TopAlbum {
 }
 
 /// `all_time`: the window reaches back past the first play, so there's no previous one to compare.
-pub fn shape(raw: Listening, all_time: bool) -> Stats {
+/// `top_songs`: how many top songs to keep (the Recap saves more of them as a playlist).
+pub fn shape(raw: Listening, all_time: bool, top_songs: usize) -> Stats {
     let since = raw.since;
+    let first_song = raw.first.into_iter().find_map(|(json, at)| {
+        let song: SongItem = serde_json::from_str(&json).ok()?;
+        recap_song(&song).then_some(FirstSong { song, at })
+    });
     let mut parsed = parse(raw.songs);
     let secs = parsed.iter().map(|(s, _)| s.secs).sum();
     let plays = parsed.iter().map(|(s, _)| s.plays).sum();
@@ -140,6 +155,7 @@ pub fn shape(raw: Listening, all_time: bool) -> Stats {
         top_songs: Vec::new(),
         top_artists: artists,
         top_albums: albums,
+        first_song,
         first_at: raw.first_at,
         streak,
         best_streak,
@@ -147,7 +163,7 @@ pub fn shape(raw: Listening, all_time: bool) -> Stats {
     // Songs rank by plays, the way a chart counts them; artists and albums by time heard, so an
     // album of long tracks isn't beaten by a pile of short ones.
     songs.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.secs.cmp(&a.secs)));
-    songs.truncate(TOP_SONGS);
+    songs.truncate(top_songs);
     Stats { top_songs: songs, ..stats }
 }
 
@@ -163,6 +179,20 @@ pub fn top_artists(songs: Vec<(String, i64, i64, i64)>, n: usize) -> Vec<TopArti
     artists.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.secs.cmp(&a.secs)));
     artists.truncate(n);
     artists
+}
+
+/// The Recap's soundtrack for a part of the day: the first `n` rows of [`Db::hour_songs`] that
+/// parse and are songs (a stream or a podcast heard at night is not a night song).
+///
+/// [`Db::hour_songs`]: crate::db::Db::hour_songs
+pub fn hour_songs(rows: Vec<(String, i64, i64)>, n: usize) -> Vec<TopSong> {
+    rows.into_iter()
+        .filter_map(|(json, plays, secs)| {
+            Some(TopSong { song: serde_json::from_str(&json).ok()?, plays, secs })
+        })
+        .filter(|s| recap_song(&s.song))
+        .take(n)
+        .collect()
 }
 
 /// The rows whose song still parses, each with its first play ever.
@@ -218,6 +248,12 @@ fn tally_artists(songs: &[TopSong]) -> Vec<TopArtist> {
 fn is_song(s: &SongItem) -> bool {
     !s.is_video
         || crate::state::parse_duration_ms(s.duration.as_deref()) <= LONGEST_VIDEO_SONG_SECS * 1000
+}
+
+/// A song the Recap may feature on its own: a song, and not a podcast episode, which a short
+/// audio-only one would otherwise pass for.
+fn recap_song(s: &SongItem) -> bool {
+    is_song(s) && !s.is_episode
 }
 
 /// Who a song counts toward: every artist its credit links (a collab counts for each of them), or
@@ -296,7 +332,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let s = shape(raw, false);
+        let s = shape(raw, false, TOP_SONGS);
         assert_eq!((s.plays, s.secs, s.songs), (9, 1549, 4), "the unreadable row is skipped");
         assert_eq!(s.new_songs, 3, "first played at or after `since`");
         let x = &s.top_artists[0];
@@ -307,7 +343,7 @@ mod tests {
         assert_eq!(s.top_songs[0].song.video_id, "b", "songs rank by plays");
         assert_eq!(s.top_albums[0].secs, 500, "only the two linked songs: files have no album id");
         assert_eq!(s.prev_secs, Some(0));
-        assert_eq!(shape(Listening::default(), true).prev_secs, None);
+        assert_eq!(shape(Listening::default(), true, TOP_SONGS).prev_secs, None);
     }
 
     /// Home's posters (#497) rank by plays and carry the stats page's counts, collabs included.
@@ -351,6 +387,11 @@ mod tests {
             .unwrap()
         };
         let raw = Listening {
+            first: vec![
+                (item("vod", "erobb221 unmuted VODs", true, "3:12:40"), 10),
+                ("not a song".into(), 15),
+                (item("closer", "Prog", false, "21:40"), 20),
+            ],
             songs: vec![
                 (item("vod", "erobb221 unmuted VODs", true, "3:12:40"), 3, 30_000, 0),
                 (item("pod", "Sep 14", true, "58:02"), 1, 3_000, 0),
@@ -359,11 +400,17 @@ mod tests {
             ],
             ..Default::default()
         };
-        let s = shape(raw, false);
+        let s = shape(raw, false, TOP_SONGS);
         assert_eq!((s.plays, s.secs), (7, 34_800), "every second still counts");
         let names: Vec<_> = s.top_artists.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Prog", "Band"], "a music video and a long audio track do count");
         assert_eq!((s.songs, s.artists, s.top_songs.len()), (2, 2, 2));
+        let first = s.first_song.expect("a first song");
+        assert_eq!(
+            (first.song.video_id.as_str(), first.at),
+            ("closer", 20),
+            "the VOD is passed over"
+        );
     }
 
     #[test]
@@ -379,6 +426,7 @@ mod tests {
         let s = shape(
             Listening { hours: vec![(0, 0, 5), (6, 23, 7), (9, 0, 1)], ..Default::default() },
             true,
+            TOP_SONGS,
         );
         assert_eq!((s.hours[0], s.hours[6 * 24 + 23], s.hours.len()), (5, 7, 168));
     }

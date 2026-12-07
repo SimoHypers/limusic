@@ -173,7 +173,11 @@
 		"devices_this_computer_hint": "Diputar di sini",
 		"devices_playing_here": "Diputar di sini",
 		"devices_paused": "Dijeda",
-		"karaoke": "Karaoke: hilangkan vokal"
+		"karaoke": "Karaoke: hilangkan vokal",
+		"dynamic_shuffle": "Pengacakan dinamis",
+		"dynamic_shuffle_hint": "Dicampur dengan lagu yang mungkin kamu sukai",
+		"suggested": "Disarankan melalui pengacakan dinamis",
+		"shuffle_hint": "Lagu-lagu ini diputar secara acak"
 	},
 	"home": {
 		"good_morning": "Selamat pagi",
@@ -1097,7 +1101,6 @@
 		"translation": "Terjemahan",
 		"translation_hint": "Tampilkan terjemahan yang disediakan beberapa sumber di bawah setiap baris",
 		"about": {
-			"boidu": "Basis data Better Lyrics. Kata demi kata, untuk lagu yang pernah dicari seseorang sebelumnya.",
 			"lyricsplus": "Lirik Apple Music, kata demi kata, dengan romanisasi resmi Apple.",
 			"lrclib": "Pustaka terbuka untuk lirik tersinkronisasi. Cakupan lagu terluas.",
 			"youtube": "Lirik resmi YouTube Music jika memiliki lisensi.",

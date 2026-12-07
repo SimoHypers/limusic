@@ -24,7 +24,9 @@
 		LinkSquare02Icon,
 		ComputerPhoneSyncIcon,
 		Search01Icon,
-		ArrowRight01Icon
+		ArrowRight01Icon,
+		Download04Icon,
+		Upload04Icon
 	} from '@hugeicons/core-free-icons';
 	import { goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
@@ -67,6 +69,8 @@
 	import LimusicNotes from './LimusicNotes.svelte';
 	import { limusic } from '$lib/limusic.svelte';
 	import LyricsSourcesSettings from '$lib/components/LyricsSourcesSettings.svelte';
+	import LyricsDraftsDialog from '$lib/components/LyricsDraftsDialog.svelte';
+	import { listDrafts } from '$lib/lyricsedit';
 	import EnhancedLyricsSettings from '$lib/components/EnhancedLyricsSettings.svelte';
 	import LanguagePicker from '$lib/components/LanguagePicker.svelte';
 
@@ -261,6 +265,44 @@
 			console.warn(e);
 		}
 	}
+
+	let draftsOpen = $state(false);
+	let draftCount = $state(0);
+	let returnToSettings = false;
+
+	function refreshDraftCount() {
+		try {
+			const entries: [string, string | null][] = [];
+			for (let i = 0; i < localStorage.length; i++) {
+				const k = localStorage.key(i);
+				if (k) entries.push([k, localStorage.getItem(k)]);
+			}
+			draftCount = listDrafts(entries).length;
+		} catch {
+			draftCount = 0;
+		}
+	}
+
+	function openDraftsDialog() {
+		returnToSettings = true;
+		ui.settingsOpen = false;
+		draftsOpen = true;
+	}
+
+	function handleDraftsClose(openedEditor: boolean) {
+		draftsOpen = false;
+		refreshDraftCount();
+		if (!openedEditor && returnToSettings) {
+			returnToSettings = false;
+			ui.settingsOpen = true;
+		} else {
+			returnToSettings = false;
+		}
+	}
+
+	$effect(() => {
+		if (ui.settingsOpen && tab === 'contributing') untrack(refreshDraftCount);
+	});
 
 	$effect(() => {
 		if (ui.settingsOpen && tab === 'data') untrack(loadStorage);
@@ -468,6 +510,7 @@
 	const HOTKEY_SECTIONS = {
 		playback: 'settings.hotkeys.section_playback',
 		audio: 'settings.hotkeys.section_audio',
+		library: 'settings.hotkeys.section_library',
 		window: 'settings.hotkeys.section_window'
 	} as const;
 	// Rows this machine never shows, the same tests as the markup below.
@@ -1219,6 +1262,19 @@
 						</section>
 						<LimusicNotes group={GROUP} label={LABEL} />
 						<section class={GROUP}>
+							<h3 class={LABEL}>{t('limusic.drafts.title')}</h3>
+							<div data-settings-card class={CARD}>
+								{@render row({
+									title: t('limusic.drafts.title'),
+									desc:
+										draftCount > 0
+											? t('limusic.drafts.count', { count: String(draftCount) })
+											: t('limusic.drafts.hint'),
+									control: draftsManageButton
+								})}
+							</div>
+						</section>
+						<section class={GROUP}>
 							<h3 class={LABEL}>{t('limusic.how_title')}</h3>
 							<div data-settings-card class={CARD}>
 								{#each [{ title: t('limusic.how_open'), hint: t('limusic.how_open_hint'), icon: MusicNote01Icon }, { title: t('lyrics_editor.how_tap'), hint: t('lyrics_editor.how_tap_hint'), icon: Tap01Icon }, { title: t('lyrics_editor.how_send'), hint: t('lyrics_editor.how_send_hint'), icon: SentIcon }] as h (h.title)}
@@ -1295,6 +1351,18 @@
 										tall: true
 									})}
 								{/each}
+								{@render row({
+									title: t('settings.data.backup_export'),
+									desc: t('settings.data.backup_export_hint'),
+									control: backupExportButton,
+									tall: true
+								})}
+								{@render row({
+									title: t('settings.data.backup_restore'),
+									desc: t('settings.data.backup_restore_hint'),
+									control: backupRestoreButton,
+									tall: true
+								})}
 							</div>
 						</section>
 					{:else if tab === 'about'}
@@ -1406,6 +1474,8 @@
 	</Dialog.Content>
 </Dialog.Root>
 
+<LyricsDraftsDialog bind:open={draftsOpen} onchange={refreshDraftCount} onclose={handleDraftsClose} />
+
 <!-- Controls. Split out so the rows above read as a list of settings rather than a wall of markup. -->
 <!-- Picking refreshes the page behind the dialog once Rust has the new language: half of what is on
      screen is YouTube's own text (#274), and that half only changes on the next fetch. -->
@@ -1450,6 +1520,24 @@
 {#snippet playOnStartSwitch()}<Switch checked={playOnStartOn} onCheckedChange={setPlayOnStart} />{/snippet}
 {#snippet autostartSwitch()}<Switch checked={autostartOn} onCheckedChange={setAutostart} />{/snippet}
 {#snippet startMinimizedSwitch()}<Switch checked={startMinimizedOn} onCheckedChange={setStartMinimized} />{/snippet}
+{#snippet backupExportButton()}<Button
+		variant="outline"
+		size="xs"
+		class="h-7 gap-1.5 px-2.5"
+		onclick={() => (ui.backupMode = 'export')}
+	>
+		<HugeiconsIcon icon={Download04Icon} class="h-3.5 w-3.5" />
+		{t('settings.data.backup_export_action')}
+	</Button>{/snippet}
+{#snippet backupRestoreButton()}<Button
+		variant="outline"
+		size="xs"
+		class="h-7 gap-1.5 px-2.5"
+		onclick={() => (ui.backupMode = 'restore')}
+	>
+		<HugeiconsIcon icon={Upload04Icon} class="h-3.5 w-3.5" />
+		{t('settings.data.backup_restore_action')}
+	</Button>{/snippet}
 {#snippet systemTitlebarSwitch()}<Switch
 		checked={systemTitlebarOn}
 		onCheckedChange={setSystemTitlebar}
@@ -1625,6 +1713,12 @@
 		<Input bind:value={proxyInput} placeholder={t('settings.general.proxy_placeholder')} />
 		<Button type="submit" variant="outline">{t('common.save')}</Button>
 	</form>
+{/snippet}
+
+{#snippet draftsManageButton()}
+	<Button variant="outline" size="sm" onclick={openDraftsDialog}>
+		{t('settings.data.manage')}
+	</Button>
 {/snippet}
 
 {#snippet clearButton()}

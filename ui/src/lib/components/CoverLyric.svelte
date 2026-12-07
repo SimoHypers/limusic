@@ -9,6 +9,7 @@
 	import { lyricsFor, nowLyrics, setNowLyrics } from '$lib/nowlyrics.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { glowing, letters, sweep } from '$lib/lyricmotion';
+	import { groups } from '$lib/lyricvoices';
 	import { appearance } from '$lib/theme.svelte';
 
 	// The line being sung, under the now-playing cover (the Android app's CoverLyricLine). Two lines
@@ -183,14 +184,18 @@
 							<!-- Each word lights the way it does in the lyrics tab (`lyricmotion.ts`), a
 							     held note letter by letter, cresting and glowing. With whole-line lyrics
 							     the words stay, for the lead line's own colour, and nothing is painted. -->
-							{#each words as w, i (i)}{@const held = wholeLine ? null : letters(w)}{#if held}<span
-										class="relative isolate inline-block whitespace-nowrap"
-										><span class="lyric-halo" aria-hidden="true"
-											>{#each held as l, k (k)}<span class={glowing(l, w, ms) ? 'lit' : ''}
-													>{l.text}</span
-												>{/each}</span
-										>{#each held as l, k (k)}{@render glyph(l, 'lyric-held')}{/each}</span
-									>{:else}{@render glyph(w, '', !wholeLine)}{/if}{w.text.endsWith(' ') ? ' ' : ''}{/each}
+							<!-- A word split on `|` is one nowrap box (`groups`), so the clamp wraps
+							     between words, never between its halves. -->
+							{#each groups(words) as g, gi (gi)}<span class={g.length > 1 ? 'whitespace-nowrap' : undefined}
+									>{#each g as w, i (i)}{@const held = wholeLine ? null : letters(w)}{#if held}<span
+												class="relative isolate inline-block whitespace-nowrap"
+												><span class="lyric-halo" aria-hidden="true"
+													>{#each held as l, k (k)}<span class={glowing(l, w, ms) ? 'lit' : ''}
+															>{l.text}</span
+														>{/each}</span
+												>{#each held as l, k (k)}{@render glyph(l, 'lyric-held')}{/each}</span
+											>{:else}{@render glyph(w, '', !wholeLine)}{/if}{/each}</span
+								>{g[g.length - 1].text.endsWith(' ') ? ' ' : ''}{/each}
 						{:else}
 							<span class="text-foreground">{roman || text}</span>
 						{/if}

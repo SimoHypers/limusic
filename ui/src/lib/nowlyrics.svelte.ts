@@ -32,7 +32,7 @@ export function lyricsFor(now: api.NowPlaying): Promise<api.Lyrics | null> {
 		title: now.title,
 		artists: now.artists,
 		// From now-playing, not the queue row: on a gapless advance the queue event lands after
-		// this one, and the previous song's album makes Boidu and LRCLIB miss.
+		// this one, and the previous song's album makes LRCLIB miss.
 		album: now.album ?? undefined,
 		// The track's own length, NOT playback.duration, which still holds the previous track's
 		// value for a moment after a track change.

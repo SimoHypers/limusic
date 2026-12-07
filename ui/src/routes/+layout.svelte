@@ -45,11 +45,13 @@
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
 	import ImportDialog from '$lib/components/ImportDialog.svelte';
+	import BackupDialog from '$lib/components/BackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
 	import NowPlaying from '$lib/components/NowPlaying.svelte';
 	import TheaterMode from '$lib/components/TheaterMode.svelte';
+	import Recap from '$lib/components/Recap.svelte';
 	import VideoSurface from '$lib/components/VideoSurface.svelte';
 	import CommandPalette from '$lib/components/CommandPalette.svelte';
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
@@ -95,7 +97,7 @@
 	// display:none forgets every scroll offset inside, so the scrolled elements are parked and put
 	// back. Both views close on navigation; `snapshot.capture` reads the parked offset all the same.
 	$effect(() => {
-		const covered = pageCover.player || pageCover.theater;
+		const covered = pageCover.player || pageCover.theater || pageCover.recap;
 		untrack(() => {
 			const main = scroller;
 			if (!main || covered === (parked !== null)) return;
@@ -360,6 +362,7 @@
 	     long as it is mounted. Nothing playing means nothing to show, and that guard is also what
 	     closes it (and leaves fullscreen) when the queue runs out. -->
 	{#if ui.theaterOpen && playback.now}<TheaterMode />{/if}
+	{#if ui.recapOpen}<Recap />{/if}
 
 	<CommandPalette />
 	<KeyboardShortcuts />
@@ -372,6 +375,7 @@
 	<ListenTogether />
 	<LinkDialog />
 	<ImportDialog />
+	<BackupDialog />
 	<KaraokeSetupDialog />
 
 	<!-- The notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to

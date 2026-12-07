@@ -21,7 +21,7 @@
 		"songs": "Músicas",
 		"albums": "Álbuns",
 		"artists": "Artistas",
-		"playlists": "Listas de reprodução",
+		"playlists": "Playlists",
 		"song_singular": "Música",
 		"album_singular": "Álbum",
 		"artist_singular": "Artista",
@@ -494,7 +494,9 @@
 			"theater_clock_format_12": "12 horas",
 			"theater_clock_format_24": "24 horas",
 			"cover_lyric": "Letra da música abaixo da capa",
-			"cover_lyric_hint": "Exibe o trecho que está sendo cantado entre a capa e o título da música, para músicas com letras sincronizadas. Ao clicar no trecho exibido, a letra completa será aberta. Disponível apenas no novo layout."
+			"cover_lyric_hint": "Exibe o trecho que está sendo cantado entre a capa e o título da música, para músicas com letras sincronizadas. Ao clicar no trecho exibido, a letra completa será aberta. Disponível apenas no novo layout.",
+			"player_album": "Álbum e ano sob o título",
+			"player_album_hint": "Mostra o álbum da música e seu ano de lançamento após o nome dos artistas. Ao clicar no álbum, ele será aberto. Disponível apenas no novo layout."
 		},
 		"playback": {
 			"audio_quality": "Qualidade de áudio",
@@ -551,7 +553,8 @@
 			"lyrics_prefer_words": "Preferir letras palavra por palavra",
 			"lyrics_prefer_words_hint": "Letras palavra por palavra de qualquer fonte têm prioridade sobre as linha por linha de uma fonte acima. Na primeira vez que uma música toca, a letra pode demorar alguns segundos a mais para aparecer.",
 			"auto_pause_other_audio": "Pausar quando outros aplicativos reproduzirem mídia",
-			"auto_pause_other_audio_hint": "Pausa enquanto outro aplicativo, como uma aba do navegador ou um reprodutor de vídeo, reproduz mídia, e retoma quando ele para. Sons de notificação e jogos não contam."
+			"auto_pause_other_audio_hint": "Pausa enquanto outro aplicativo, como uma aba do navegador ou um reprodutor de vídeo, reproduz mídia, e retoma quando ele para. Sons de notificação e jogos não contam.",
+			"crossfade_lyrics_paused": "A reprodução é pausada enquanto você edita ou revisa as letras, evitando que o final da música seja cortado."
 		},
 		"data": {
 			"clear_cache_button": "Limpar cache",
@@ -836,7 +839,14 @@
 			"artwork_note": "A capa aplica aqui na hora e envia para o YouTube Music em segundo plano. JPEG ou PNG quadrado funciona melhor.",
 			"pick_artwork": "Escolher capa da playlist",
 			"image_filter": "Imagens",
-			"local_artwork_note": "A capa permanece neste computador. O ideal é usar JPEG ou PNG quadrado."
+			"local_artwork_note": "A capa permanece neste computador. O ideal é usar JPEG ou PNG quadrado.",
+			"public_unlisted": "Apenas pessoas com o link podem ver esta playlist.",
+			"collaborate": "Colaborar",
+			"collaborate_on": "Pessoas com o link de convite podem adicionar músicas a esta playlist.",
+			"collaborate_off": "Permita que outros adicionem músicas com um link de convite.",
+			"collaborate_private_note": "Outras pessoas podem adicionar músicas por meio de um link de convite. Ao ativar essa opção, a playlist ficará não listada.",
+			"get_invite_link": "Obter link de convite",
+			"invite_link": "Link de convite"
 		},
 		"share": {
 			"title": "Compartilhar",
@@ -995,7 +1005,8 @@
 			"copy_code": "Copiar código",
 			"copied": "Copiado",
 			"auto_admit": "Permitir entrada com código",
-			"user_joined": "{user} entrou"
+			"user_joined": "{user} entrou",
+			"allow_guests": "Deixe todos controlar a reprodução"
 		},
 		"new_playlist": {
 			"where": "Onde salvar",
@@ -1005,6 +1016,15 @@
 			"device_desc": "Não precisa de conta, fica neste computador",
 			"device_only": "Fica neste computador, sem necessidade de conta. Faça login para criar playlists no YouTube Music.",
 			"local_files": "Músicas do seu computador só podem ser adicionadas a uma playlist neste dispositivo."
+		},
+		"collab_invite": {
+			"desc": "Você foi convidado a colaborar nesta playlist. Juntar permite adicionar músicas e salvá-las na sua biblioteca.",
+			"fallback_title": "Playlist colaborativa",
+			"loading": "Carregando detalhes da playlist…",
+			"sign_in_required": "Entre na sua conta do YouTube Music para se juntar a esta playlist como colaborador.",
+			"view_only": "Visualizar",
+			"join": "Entrar e colaborar",
+			"joining": "Entrando…"
 		}
 	},
 	"integrations": {
@@ -1066,7 +1086,8 @@
 		"show_video": "Mostrar vídeo",
 		"zoom": "Escala da interface",
 		"close_comments": "Fechar comentários",
-		"share_start_time": "Tempo de início"
+		"share_start_time": "Tempo de início",
+		"collaborate_playlist": "Colaborar na playlist"
 	},
 	"lyrics": {
 		"title": "Letra",
@@ -1109,7 +1130,6 @@
 		"translation": "Tradução",
 		"translation_hint": "Mostrar a tradução que algumas fontes adicionam abaixo de cada verso",
 		"about": {
-			"boidu": "Banco de dados Better Lyrics. Palavra por palavra, para músicas que alguém já pesquisou.",
 			"lyricsplus": "Letras do Apple Music, palavra por palavra, com a romanização própria da Apple.",
 			"lrclib": "Biblioteca aberta de letras sincronizadas. A maior abrangência.",
 			"youtube": "Letras próprias do YouTube Music, quando licenciadas.",
@@ -1287,7 +1307,7 @@
 		"generic_title": "Algo deu errado"
 	},
 	"search": {
-		"recent": "Pesquisas recentes",
+		"recent": "Buscas recentes",
 		"clear_recent": "Limpar",
 		"forget": "Remover \"{query}\" das pesquisas recentes",
 		"filters": "Tipos de resultados"
@@ -1821,7 +1841,8 @@
 		"rejected_no_reason": "O revisor não informou um motivo. Você pode corrigir e enviar novamente.",
 		"rejected_open": "Abrir minha versão",
 		"singer_names": "Nomes",
-		"singer_names_hint": "Mostrado acima da parte de cada cantor na letra."
+		"singer_names_hint": "Mostrado acima da parte de cada cantor na letra.",
+		"start_mark": "Esta música não tem letra"
 	},
 	"limusic": {
 		"none_title": "Sem necessidade de conta",
@@ -2009,5 +2030,36 @@
 		"stat_overturned_hint": "Aprovações que foram retiradas posteriormente",
 		"stat_last": "Última revisão",
 		"stat_never": "Nunca"
+	},
+	"recap": {
+		"banner_title": "Seu Recap de {year} chegou!",
+		"banner_body": "As músicas, os artistas e as horas que marcaram o seu ano no Limusic.",
+		"open": "Abrir Recap",
+		"title": "Recap {year}",
+		"close": "Fechar Recap",
+		"previous": "Anterior",
+		"next": "Próximo",
+		"go_to": "Slide {n}",
+		"sound_on": "Tocar a trilha sonora",
+		"sound_off": "Silenciar a trilha sonora",
+		"volume": "Volume da trilha sonora",
+		"intro_kicker": "Limusic Recap",
+		"intro_title": "Seu ano, em replay.",
+		"intro_partial": "Contabilizado desde a primeira reprodução do Limusic em {date}.",
+		"intro_sticker": "{count} músicas",
+		"start": "Vamos lá",
+		"first_kicker": "Dia um",
+		"first_lead": "Tudo começou com",
+		"time_lead": "Este ano você ouviu músicas por",
+		"time_repeat": "Tempo suficiente para ouvir \"{song}\" {count} vezes seguidas.",
+		"time_hours": "Isso é {hours} de música.",
+		"active_days": "Dias com música",
+		"active_days_of": "de {count}",
+		"every_day": "Todos os dias.",
+		"weekday_line": "Seu dia mais movimentado da semana: {day}.",
+		"peak_hour": "Sua hora de pico",
+		"part_songs": {
+			"morning": "Sua trilha sonora da manhã"
+		}
 	}
 }

@@ -7,12 +7,28 @@ Thanks for wanting to help. This is a small project, so this is short.
 - **Downloads are out of scope.** The desktop app won't get offline downloads,
   and a PR adding them will be closed. The reasoning is in
   [this discussion](https://github.com/SimoHypers/limusic/discussions/291).
-- **Planning a big feature? Talk to me first.** Open an issue describing what
-  you want to build before you write any code, or comment on the issue if one
-  already exists. I'll tell you whether it's planned, and we can scope it out
-  together so the PR fits when it arrives. A new page, a new integration, or
-  anything that changes playback or extraction counts as big. Bug fixes don't
-  need this, send them straight in.
+- **Every PR needs an agreed issue first.** Link an issue labelled `accepted`,
+  or a bug that has a priority (`p0`, `p1` or `p2`), in the description, for
+  example `Closes #123`. PRs without one are closed automatically, so ask on the
+  issue or in [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas)
+  before you write any code. A bug fix over 400 changed lines needs `accepted`
+  too, so we can agree on the scope first.
+- **Two open PRs at a time.** A third is closed automatically. Wait until one of
+  yours is reviewed before opening another.
+- **Ideas go to Discussions, bugs to Issues.** Feature requests live in
+  [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas),
+  where people can upvote them. Issues are for bugs only. Phone app bugs
+  belong in the [Android repo](https://github.com/SimoHypers/limusic-android/issues).
+- **PRs are reviewed once a week.** Silence for a few days is normal, not a no.
+
+## Reporting a bug well
+
+Use the bug form: it asks for your version and system. Steps to make it happen
+again, and a screen recording for anything visual, help the most.
+
+A report with nothing to go on (no steps, no version, a one-line "it doesn't
+work") is closed with a note asking for a new one through the form. That is not
+a no to the bug: a new report with the details gets looked at like any other.
 
 ## Getting set up
 
@@ -100,7 +116,11 @@ setup.
 - **Say why.** For every change, the description says what problem it fixes,
   not only what the code does.
 - **Say what you tested.** "Played five tracks, checked light and dark" is worth
-  more than a description of the code.
+  more than a description of the code. A PR that was never run is closed without
+  a review.
+- **Own every line.** You should be able to explain any change in your PR when
+  asked. A PR whose code would need rewriting to merge is closed rather than
+  fixed up over rounds of review; the issue stays open for another try.
 - **Used AI to write the code? Say which model.** AI-assisted PRs are welcome,
   but the description has to name the model that wrote the code (for example
   "Claude Opus 5.5" or "GPT-5"), not just "AI". If an AI agent is opening the PR

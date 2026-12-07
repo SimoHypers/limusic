@@ -947,7 +947,6 @@
 		"translation": "Übersetzung",
 		"translation_hint": "Zeigt Übersetzungen an, die von manchen Quellen unter jeder Zeile bereitgestellt werden",
 		"about": {
-			"boidu": "Die Better Lyrics-Datenbank: Wort für Wort synchronisiert für zuvor nachgeschlagene Titel.",
 			"lyricsplus": "Apple Music-Songtexte: Wort für Wort synchronisiert mit offizieller Romanisierung.",
 			"lrclib": "Offene Datenbank für synchronisierte Songtexte mit der größten Gesamtabdeckung.",
 			"youtube": "Offizielle Songtexte von YouTube Music, sofern lizenziert.",
@@ -1335,6 +1334,9 @@
 			"slot_failed": "Vorbereitung nicht möglich",
 			"quality": "Qualität",
 			"settings": "Karaoke-Einstellungen"
+		},
+		"setup": {
+			"title": "Einstellungen Karaoke"
 		}
 	}
 }

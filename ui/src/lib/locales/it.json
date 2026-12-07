@@ -553,7 +553,8 @@
 			"videos_first": "Riproduci prima il video",
 			"videos_first_hint": "I brani di album e playlist che hanno un video musicale partono dal video. Disattiva per partire dal brano. L'interruttore Brano/Video nella schermata del player permette di passare dall'uno all'altro in ogni caso.",
 			"lyrics_prefer_words": "Preferisci i testi parola per parola",
-			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo."
+			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo.",
+			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata."
 		},
 		"data": {
 			"clear_cache_button": "Cancella cache",
@@ -612,7 +613,7 @@
 			"off": "Disattivato",
 			"rebind": "Riassegna",
 			"recording": "Tieni premuto un tasto modificatore e premi un tasto...",
-			"wayland_hint": "Potrebbe non funzionare su GNOME (Wayland).",
+			"wayland_hint": "Su Wayland funzionano solo quando Limusic è in primo piano. Per usarne una ovunque, copia il relativo comando e assegnagli un tasto nelle impostazioni del desktop.",
 			"clear": "Cancella scorciatoia",
 			"reset": "Ripristina valori predefiniti",
 			"conflict": "Questa scorciatoia è già assegnata a \"{action}\"",
@@ -641,7 +642,18 @@
 			"action_toggle_repeat": "Cambia modalità di ripetizione",
 			"action_toggle_repeat_hint": "Alterna tra: disattivata, ripeti tutto, ripeti brano.",
 			"action_show_app": "Mostra applicazione",
-			"action_show_app_hint": "Porta la finestra di Limusic in primo piano."
+			"action_show_app_hint": "Porta la finestra di Limusic in primo piano.",
+			"hyprland_hint": "Su Hyprland funzionano solo quando Limusic è in primo piano. Per usarne una ovunque, copia la relativa riga in hyprland.lua.",
+			"copy_command": "Copia comando",
+			"copied": "Copiato",
+			"section_library": "Libreria",
+			"action_toggle_playlist": "Aggiungi / rimuovi dalla playlist",
+			"action_toggle_playlist_hint": "Aggiunge il brano in riproduzione alla playlist di destinazione; premi di nuovo per rimuoverlo.",
+			"target_playlist": "Playlist di destinazione",
+			"target_playlist_hint": "Playlist usata dalla scorciatoia aggiungi / rimuovi.",
+			"target_playlist_none": "Nessuna",
+			"playlist_notify": "Mostra notifica",
+			"playlist_notify_hint": "Mostra una notifica sul desktop quando un brano viene aggiunto o rimosso."
 		},
 		"discord": {
 			"enable": "Rich Presence",
@@ -1004,7 +1016,10 @@
 			"copy_code": "Copia codice",
 			"copied": "Copiato",
 			"auto_admit": "Fai entrare chiunque abbia il codice",
-			"user_joined": "{user} si è unito"
+			"user_joined": "{user} si è unito",
+			"err_already_in_room": "Esci dalla stanza attuale prima di entrare in un'altra",
+			"allow_guests": "Consenti a tutti di controllare la riproduzione",
+			"copy_link": "Copia link"
 		},
 		"new_playlist": {
 			"where": "Dove salvare la playlist",
@@ -1128,7 +1143,6 @@
 		"translation": "Traduzione",
 		"translation_hint": "Mostra la traduzione che alcune fonti inseriscono sotto ogni riga",
 		"about": {
-			"boidu": "Database di Better Lyrics. Parola per parola, per i brani già cercati in precedenza da altri utenti.",
 			"lyricsplus": "Testi di Apple Music, parola per parola, con la traslitterazione ufficiale di Apple.",
 			"lrclib": "Libreria aperta di testi sincronizzati con la copertura più ampia.",
 			"youtube": "I testi ufficiali forniti da YouTube Music, laddove siano regolarmente concessi in licenza.",
@@ -1136,7 +1150,8 @@
 			"qq": "Catalogo cinese, particolarmente ricco per Mandopop e Cantopop.",
 			"kugou": "Catalogo cinese, ideale per i brani più rari e di nicchia.",
 			"limusic": "I testi di Limusic, sempre parola per parola, sincronizzati con il video esatto.",
-			"unison": "I testi della community di Better Lyrics, per lo più parola per parola, sincronizzati con il video esatto."
+			"unison": "I testi della community di Better Lyrics, per lo più parola per parola, sincronizzati con il video esatto.",
+			"lrcred": "Testi sincronizzati brano per brano, parola per parola quando disponibili."
 		},
 		"via": "tramite {source}",
 		"synced_by": "Sincronizzato da {names}",
@@ -1172,7 +1187,8 @@
 		"improve": "Migliora questi testi",
 		"improve_hint": "Correggi una parola o un tempo sbagliato.",
 		"draft": "Continua la bozza",
-		"draft_hint": "{done} righe su {total} sincronizzate."
+		"draft_hint": "{done} righe su {total} sincronizzate.",
+		"lrcred_view": "Testi da Lrc.Red"
 	},
 	"queue": {
 		"title": "Coda"
@@ -1270,7 +1286,8 @@
 		"collab_joined": "Ti sei unito alla playlist collaborativa",
 		"collab_already_joined": "Collabori già a questa playlist.",
 		"collab_invite_invalid": "Questo link di invito non funziona più. Il proprietario potrebbe aver disattivato la collaborazione.",
-		"playlist_not_editable": "Solo il proprietario di {playlist} può aggiungere brani."
+		"playlist_not_editable": "Solo il proprietario di {playlist} può aggiungere brani.",
+		"draft_deleted": "Bozza eliminata"
 	},
 	"history": {
 		"title": "Cronologia",
@@ -1912,7 +1929,25 @@
 		"note_taken_down": "Rimosso",
 		"note_quote": "“{reason}”",
 		"note_fixed_silent": "Un revisore lo ha corretto prima di approvarlo.",
-		"note_no_reason": "Nessun motivo indicato."
+		"note_no_reason": "Nessun motivo indicato.",
+		"drafts": {
+			"title": "Bozze dei testi",
+			"hint": "Modifiche ai testi non completate, salvate su questo dispositivo.",
+			"count": "{count} salvate su questo dispositivo",
+			"empty": "Nessuna bozza",
+			"empty_hint": "I testi che inizi nell'editor vengono salvati qui finché non li invii.",
+			"open": "Apri",
+			"opening": "Apertura…",
+			"progress": "{timed}/{total} righe sincronizzate",
+			"editing_published": "Modifica di un testo pubblicato",
+			"new": "Nuovo",
+			"delete_title": "Eliminare questa bozza?",
+			"delete_desc": "Le modifiche non completate al testo di “{title}” verranno rimosse da questo dispositivo.",
+			"delete_confirm": "Elimina bozza",
+			"page": "Pagina {page} di {total}",
+			"prev_page": "Pagina precedente",
+			"next_page": "Pagina successiva"
+		}
 	},
 	"review": {
 		"title": "Revisione dei testi",
@@ -2059,5 +2094,116 @@
 		"plays": "Riproduzioni",
 		"mine": "Le tue riproduzioni",
 		"duration": "Durata"
+	},
+	"recap": {
+		"banner_title": "Il tuo Recap {year} è arrivato",
+		"banner_body": "I brani, gli artisti e le ore che hanno segnato il tuo anno in Limusic.",
+		"open": "Apri il Recap",
+		"title": "Recap {year}",
+		"close": "Chiudi il Recap",
+		"previous": "Precedente",
+		"next": "Successivo",
+		"go_to": "Diapositiva {n}",
+		"sound_on": "Riproduci la colonna sonora",
+		"sound_off": "Disattiva la colonna sonora",
+		"volume": "Volume della colonna sonora",
+		"intro_kicker": "Limusic Recap",
+		"intro_title": "Il tuo anno, da riascoltare.",
+		"intro_partial": "Conteggiato dal primo ascolto registrato da Limusic, il {date}.",
+		"intro_sticker": "{count} brani",
+		"start": "Cominciamo",
+		"first_kicker": "Primo giorno",
+		"first_lead": "Tutto è iniziato con",
+		"time_lead": "Quest'anno hai premuto play per",
+		"time_repeat": "Abbastanza per ascoltare “{song}” {count} volte di fila.",
+		"time_hours": "Sono {hours} di musica.",
+		"active_days": "Giorni con musica",
+		"active_days_of": "su {count}",
+		"every_day": "Tutti i giorni, nessuno escluso.",
+		"longest_streak": "Serie più lunga",
+		"biggest_day": "Giorno record",
+		"biggest_day_hint": "Cos'è successo quel giorno?",
+		"guess_kicker": "Domanda al volo",
+		"guess_title": "Qual è stato il tuo brano dell'anno?",
+		"guess_right": "Centrato in pieno. Ti conosci bene.",
+		"guess_wrong": "Non proprio! Era questo.",
+		"guess_reveal": "Scoprilo",
+		"song_kicker": "Brano dell'anno",
+		"song_lead": "Quello che non riuscivi a smettere di ascoltare",
+		"song_fact": "{plays}, {time} con questo solo brano.",
+		"song_grid": "Giorno per giorno",
+		"song_days": "Ascoltato in {days}",
+		"song_streak": "{days} di fila nel momento migliore",
+		"runners_up": "Ascoltati spesso anche",
+		"artist_kicker": "Artista dell'anno",
+		"artist_lead": "Non ne avevi mai abbastanza di",
+		"artist_fact": "{time} insieme: {percent} di tutto ciò che hai ascoltato.",
+		"album_kicker": "In rotazione continua",
+		"album_lead": "Il tuo album dell'anno",
+		"share_line": {
+			"morning": "{percent} dei tuoi ascolti è avvenuto al mattino.",
+			"afternoon": "{percent} dei tuoi ascolti è avvenuto nel pomeriggio.",
+			"evening": "{percent} dei tuoi ascolti è avvenuto la sera.",
+			"night": "{percent} dei tuoi ascolti è avvenuto di notte."
+		},
+		"weekday_line": "Il tuo giorno della settimana più intenso: {day}.",
+		"peak_hour": "La tua ora di punta",
+		"part_songs": {
+			"morning": "La colonna sonora delle tue mattine",
+			"afternoon": "La colonna sonora dei tuoi pomeriggi",
+			"evening": "La colonna sonora delle tue serate",
+			"night": "La colonna sonora delle tue notti"
+		},
+		"persona_line": {
+			"morning": "Caffè in una mano, musica nell'altra.",
+			"afternoon": "La tua colonna sonora dà il meglio dopo pranzo.",
+			"evening": "Ora dorata, playlist d'oro.",
+			"night": "Il mondo tace. Tu premi play."
+		},
+		"type_kicker": "Che ascoltatore sei",
+		"types": {
+			"loyalist": {
+				"name": "Il Fedelissimo",
+				"line": "Quando trovi il tuo artista, non lo lasci. {artist}: {percent} del tuo anno.",
+				"meaning": "I Fedelissimi trovano i propri artisti e non li lasciano. Un solo artista ha occupato almeno un quarto del tuo tempo di ascolto."
+			},
+			"replayer": {
+				"name": "Il Riascoltatore",
+				"line": "Perché cercare un nuovo preferito se quello vecchio funziona ancora? “{song}”: {plays}.",
+				"meaning": "I Riascoltatori sanno cosa amano e lo riascoltano. Alcuni brani sono tornati per tutto l'anno."
+			},
+			"explorer": {
+				"name": "L'Esploratore",
+				"line": "{songs} brani diversi. Non hai mai smesso di cercare.",
+				"meaning": "Gli Esploratori sono sempre a caccia del prossimo brano. La maggior parte di ciò che hai ascoltato l'hai sentita una o due volte."
+			},
+			"curator": {
+				"name": "Il Curatore",
+				"line": "{artists} artisti e {songs} brani, in perfetto equilibrio.",
+				"meaning": "I Curatori mantengono l'equilibrio. Nessun artista o brano ha dominato il tuo anno."
+			}
+		},
+		"type_means": "Cosa significa",
+		"type_all": "I quattro tipi",
+		"outro_kicker": "Il {year} si chiude qui",
+		"outro_title": "Portalo con te",
+		"outro_body": "Condividi la tua scheda o conserva i brani più ascoltati in una playlist.",
+		"save_image": "Salva immagine",
+		"copy_image": "Copia immagine",
+		"saved": "Immagine del Recap salvata",
+		"copied": "Immagine del Recap copiata",
+		"save_playlist": "Salva i brani più ascoltati in una playlist",
+		"play_top": "Riproduci i tuoi brani più ascoltati",
+		"playlist_name": "I miei brani più ascoltati del {year}",
+		"again": "Guarda di nuovo",
+		"card_alt": "La tua scheda Recap",
+		"card_song": "Brano dell'anno",
+		"card_minutes": "minuti di ascolto",
+		"empty_title": "Ancora niente da ripercorrere",
+		"empty": "Ascolta un po' di musica in Limusic e il tuo Recap {year} si riempirà qui."
+	},
+	"recovery": {
+		"crashed": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare.",
+		"unresponsive": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare."
 	}
 }

@@ -370,6 +370,19 @@ impl Db {
         if let Err(e) = migrate_plays(&mut conn) {
             tracing::warn!(error = %e, "moving plays into listens failed, will retry");
         }
+        // The lyric editor played through the counted player, so every loop over a line while
+        // syncing added to the song's time and the Recap filled up with the songs being synced.
+        // One play can't be heard for longer than the song, so cap the rows already written.
+        if version < 5 {
+            // Marked done only once it worked: it runs in one transaction, so a failure leaves
+            // nothing half-capped and the next launch tries again.
+            match cap_listen_secs(&conn) {
+                Ok(()) => {
+                    let _ = conn.execute_batch("PRAGMA user_version = 5");
+                }
+                Err(e) => tracing::warn!(error = %e, "capping listen times failed, will retry"),
+            }
+        }
         // One-time migration of the pre-multi-account single session into `accounts`. The legacy
         // settings rows stay in place as projections of the active account (see `StoredAccount`).
         let legacy_cookie = conn
@@ -588,9 +601,39 @@ impl Db {
 
     /// Insert or refresh a saved account. `added_at` is deliberately not updated on conflict: a
     /// re-login refreshes the cookie and identity, not the account's place in the list order.
+    ///
+    /// The id follows the SAPISID, which Google mints anew on every fresh sign-in, so signing back
+    /// into an expired account arrives under a new id (#801). Any other row with the same email is
+    /// that account's dead session: it is replaced, and its place in the list is kept.
     pub fn upsert_account(&self, account: &StoredAccount) -> rusqlite::Result<()> {
-        let conn = self.0.lock().unwrap();
-        conn.execute(
+        let email = account
+            .account_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+            .and_then(|info| info.get("email")?.as_str().map(str::to_owned))
+            .filter(|email| !email.is_empty());
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut added_at = account.added_at;
+        if let Some(email) = &email {
+            const SAME: &str = "id <> ?1 AND json_valid(account_json) \
+                 AND lower(json_extract(account_json, '$.email')) = lower(?2)";
+            let older: Option<i64> = tx.query_row(
+                &format!("SELECT MIN(added_at) FROM accounts WHERE {SAME}"),
+                [&account.id, email],
+                |r| r.get(0),
+            )?;
+            if let Some(older) = older {
+                added_at = added_at.min(older);
+                tx.execute(&format!("DELETE FROM accounts WHERE {SAME}"), [&account.id, email])?;
+                // The surviving row may predate the stale one (an earlier upsert), so move it up.
+                tx.execute(
+                    "UPDATE accounts SET added_at = MIN(added_at, ?2) WHERE id = ?1",
+                    rusqlite::params![account.id, older],
+                )?;
+            }
+        }
+        tx.execute(
             "INSERT INTO accounts(id, session_cookie, data_sync_id, selected_identity_json, \
              account_json, visitor_data, added_at) \
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7) \
@@ -607,10 +650,10 @@ impl Db {
                 account.selected_identity_json,
                 account.account_json,
                 account.visitor_data,
-                account.added_at
+                added_at
             ],
         )?;
-        Ok(())
+        tx.commit()
     }
 
     /// Saved accounts, oldest first. No raw auth material leaves this function's callers except
@@ -715,6 +758,29 @@ impl Db {
         )?;
         tx.execute("DELETE FROM settings WHERE key = 'account_selection_pending'", [])?;
         tx.commit()
+    }
+
+    /// A read-only look at the connection, for `backup`, which queries the tables it knows about
+    /// itself rather than growing a method here for each one.
+    pub fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let conn = self.0.lock().unwrap();
+        f(&conn)
+    }
+
+    /// The same, inside one transaction: every statement lands or none does. `backup`'s restore is
+    /// the only caller, and a half-applied backup is the one outcome worth ruling out.
+    pub fn in_transaction<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
     }
 
     pub fn all_settings(&self) -> Vec<(String, String)> {
@@ -1010,6 +1076,17 @@ impl Db {
         Listening {
             since,
             songs: songs(&conn, since, now),
+            // The window's earliest plays, for the Recap's first song. A few, not one: the first may
+            // be a stream or a podcast, which `stats.rs` passes over.
+            // shortcut: 200 non-songs in a row leave no first song; filter in SQL if that happens.
+            first: all(
+                &conn,
+                "SELECT s.song_json, l.played_at FROM listens l
+                 JOIN listen_songs s ON s.video_id = l.video_id
+                 WHERE l.played_at >= ?1 AND l.played_at < ?2 ORDER BY l.played_at LIMIT 200",
+                [since, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ),
             days: all(
                 &conn,
                 "SELECT date(played_at, 'unixepoch', 'localtime') AS d, SUM(secs)
@@ -1091,6 +1168,38 @@ impl Db {
         songs(&self.0.lock().unwrap(), since, now)
     }
 
+    /// The Recap's soundtrack for a part of the day: per song heard in `[since, now)` at a local
+    /// hour from `from` up to `to` (round past midnight when `from > to`), `(song_json, plays,
+    /// secs)`, most played first.
+    pub fn hour_songs(&self, since: i64, now: i64, from: i64, to: i64) -> Vec<(String, i64, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            // An hour is in the part when it is fewer hours past `from` than `to` is.
+            // shortcut: 100 rows, then `stats::hour_songs` keeps the songs among them; a part of
+            // the day made of 100 streams first would come back empty.
+            "SELECT s.song_json, COUNT(*) AS n, SUM(l.secs) AS t FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id
+             WHERE l.played_at >= ?1 AND l.played_at < ?2
+               AND (CAST(strftime('%H', l.played_at, 'unixepoch', 'localtime') AS INTEGER) + 24 - ?3)
+                   % 24 < (?4 + 24 - ?3) % 24
+             GROUP BY l.video_id ORDER BY n DESC, t DESC LIMIT 100",
+            [since, now, from, to],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
+    /// The Recap's song of the year, day by day: plays of `video_id` per local day (`2026-10-17`)
+    /// in `[since, now)`, oldest first, days without one left out.
+    pub fn song_days(&self, video_id: &str, since: i64, now: i64) -> Vec<(String, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT date(played_at, 'unixepoch', 'localtime') AS d, COUNT(*) FROM listens
+             WHERE video_id = ?1 AND played_at >= ?2 AND played_at < ?3 GROUP BY d ORDER BY d",
+            rusqlite::params![video_id, since, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     // --- playlist membership index (which of your playlists hold a track) ----------------------
     // Populated by `commands::sync_playlist_index`, which walks the library's owned playlists.
     // Nothing here talks to YouTube; it is the answer, cached, so a track list can draw the
@@ -1126,6 +1235,16 @@ impl Db {
             "DELETE FROM playlist_track WHERE playlist_id = ?1 AND video_id = ?2",
             [playlist_id, video_id],
         );
+    }
+
+    pub fn has_playlist_track(&self, playlist_id: &str, video_id: &str) -> bool {
+        let conn = self.0.lock().unwrap();
+        conn.query_row(
+            "SELECT 1 FROM playlist_track WHERE playlist_id = ?1 AND video_id = ?2",
+            [playlist_id, video_id],
+            |_| Ok(()),
+        )
+        .is_ok()
     }
 
     pub fn forget_playlist(&self, playlist_id: &str) {
@@ -1250,6 +1369,17 @@ impl Db {
             }
         }
         out
+    }
+
+    /// Row id of `video_id` in a local playlist, if present.
+    pub fn local_playlist_row_for_video(&self, id: i64, video_id: &str) -> Option<i64> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row(
+            "SELECT id FROM local_playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2",
+            rusqlite::params![id, video_id],
+            |r| r.get(0),
+        )
+        .ok()
     }
 
     /// Append `(video_id, song_json)` rows, answering per row whether it went in: `false` is a
@@ -1546,6 +1676,40 @@ fn all<T>(
     out
 }
 
+/// Cut each `listens` row down to its song's length. A song with no known length is left alone.
+fn cap_listen_secs(conn: &Connection) -> rusqlite::Result<()> {
+    let songs: Vec<(String, String)> = {
+        let mut stmt = conn.prepare("SELECT video_id, song_json FROM listen_songs")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    // One UPDATE against a temp table of lengths: `listens` has no index on video_id, so an
+    // UPDATE per song scanned the whole table each time (46 s for 10k songs over 100k listens).
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "CREATE TEMP TABLE listen_caps (video_id TEXT PRIMARY KEY, len INTEGER NOT NULL)",
+    )?;
+    {
+        let mut insert = tx.prepare("INSERT OR REPLACE INTO listen_caps VALUES (?1, ?2)")?;
+        for (video_id, json) in songs {
+            let duration = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.get("duration")?.as_str().map(str::to_owned));
+            let len = crate::state::parse_duration_ms(duration.as_deref()) / 1000;
+            if len > 0 {
+                insert.execute(rusqlite::params![video_id, len])?;
+            }
+        }
+    }
+    tx.execute(
+        "UPDATE listens SET secs = (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)
+         WHERE secs > (SELECT len FROM listen_caps c WHERE c.video_id = listens.video_id)",
+        [],
+    )?;
+    tx.execute_batch("DROP TABLE temp.listen_caps")?;
+    tx.commit()
+}
+
 /// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
 /// do once it's gone, which is every launch but the first (see the call in `open`).
 fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -1591,6 +1755,8 @@ pub struct Listening {
     pub since: i64,
     /// Per song played in the window: `(song_json, plays, secs, first play ever)`.
     pub songs: Vec<(String, i64, i64, i64)>,
+    /// The window's earliest plays, oldest first: `(song_json, played_at)`.
+    pub first: Vec<(String, i64)>,
     /// Seconds per local day (`2026-10-17`), oldest first, days with nothing left out.
     pub days: Vec<(String, i64)>,
     /// `(weekday, hour, secs)`, local, weekday 0 = Sunday. Hours with nothing left out.
@@ -1929,6 +2095,27 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
+    /// Time heard while syncing lyrics (a play far longer than its song) is cut to the song's length.
+    #[test]
+    fn opening_the_db_caps_listens_at_the_song_length() {
+        let path = std::env::temp_dir().join("limusic-listen-cap-test.sqlite");
+        std::fs::remove_file(&path).ok();
+        {
+            let d = Db::open(&path).unwrap();
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 100, 1800);
+            d.record_listen("a", r#"{"video_id":"a","duration":"3:05"}"#, 200, 90);
+            d.record_listen("b", r#"{"video_id":"b"}"#, 150, 900);
+            d.0.lock().unwrap().execute_batch("PRAGMA user_version = 4").unwrap();
+        }
+        let d = Db::open(&path).unwrap();
+        let mut songs = d.listening(0, 1_000).songs;
+        songs.sort_by_key(|s| s.3);
+        assert_eq!((songs[0].1, songs[0].2), (2, 185 + 90), "capped at 3:05, short play kept");
+        assert_eq!(songs[1].2, 900, "no length, left alone");
+        drop(d);
+        std::fs::remove_file(&path).ok();
+    }
+
     /// A cache row with only the fields a test cares about; the rest are the boring defaults.
     fn row(url: &str, expires_at: i64) -> CachedStream {
         CachedStream {
@@ -2065,6 +2252,50 @@ mod tests {
         assert_eq!(l.today, *l.day_numbers.last().unwrap() + 1);
     }
 
+    /// The night (22 to 5) takes in both sides of midnight and stops short of five o'clock.
+    #[test]
+    fn hour_songs_go_round_midnight() {
+        let d = db();
+        // Local wall-clock times as instants, whatever zone the test runs in.
+        let at = |local: &str| -> i64 {
+            d.0.lock()
+                .unwrap()
+                .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [local], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        d.record_listen("late", "L", at("2026-03-01 23:30:00"), 60);
+        d.record_listen("late", "L", at("2026-03-02 01:10:00"), 30);
+        d.record_listen("dawn", "D", at("2026-03-02 05:00:00"), 60);
+        d.record_listen("noon", "N", at("2026-03-02 12:00:00"), 60);
+        assert_eq!(d.hour_songs(0, i64::MAX, 22, 5), vec![("L".to_string(), 2, 90)]);
+        assert_eq!(d.hour_songs(0, i64::MAX, 5, 12), vec![("D".to_string(), 1, 60)]);
+    }
+
+    /// One song's plays fold into local days; another song and the window's end stay out.
+    #[test]
+    fn song_days_count_one_song_per_local_day() {
+        let d = db();
+        let at = |local: &str| -> i64 {
+            d.0.lock()
+                .unwrap()
+                .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [local], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        d.record_listen("a", "A", at("2026-03-01 00:10:00"), 60);
+        d.record_listen("a", "A", at("2026-03-01 23:50:00"), 60);
+        d.record_listen("a", "A", at("2026-03-03 12:00:00"), 60);
+        d.record_listen("b", "B", at("2026-03-01 12:00:00"), 60);
+        d.record_listen("a", "A", at("2026-03-04 12:00:00"), 60);
+        assert_eq!(
+            d.song_days("a", 0, at("2026-03-04 00:00:00")),
+            vec![("2026-03-01".to_string(), 2), ("2026-03-03".to_string(), 1)]
+        );
+    }
+
     /// On Repeat's old `plays` table moves into `listens`, length standing in for time heard.
     #[test]
     fn opening_the_db_moves_plays_into_listens() {
@@ -2174,6 +2405,42 @@ mod tests {
         d.remove_account(&a.id);
         assert!(d.get_account(&a.id).is_none());
         assert_eq!(d.list_accounts().len(), 1);
+    }
+
+    /// #801: signing back into an expired account mints a new SAPISID, so a new id. The dead row
+    /// with the same email goes, the new one takes its place in the list, other accounts stay.
+    #[test]
+    fn a_fresh_sign_in_replaces_the_same_accounts_dead_row() {
+        let d = db();
+        let row = |sapisid: &str, json: &str, added_at| StoredAccount {
+            id: account_key(&format!("SAPISID={sapisid}")).unwrap(),
+            session_cookie: format!("SAPISID={sapisid}"),
+            data_sync_id: None,
+            selected_identity_json: None,
+            account_json: Some(json.into()),
+            visitor_data: None,
+            added_at,
+        };
+        d.upsert_account(&row("old", r#"{"name":"A","email":"a@x.com"}"#, 100)).unwrap();
+        d.upsert_account(&row("b", r#"{"name":"B","email":"b@x.com"}"#, 200)).unwrap();
+        d.upsert_account(&row("noemail", r#"{"name":"C"}"#, 300)).unwrap();
+        let fresh = row("new", r#"{"name":"A","email":"A@x.com"}"#, 900);
+        d.upsert_account(&fresh).unwrap();
+
+        let accounts = d.list_accounts();
+        let ids: Vec<_> = accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                fresh.id.as_str(),
+                &account_key("SAPISID=b").unwrap(),
+                &account_key("SAPISID=noemail").unwrap()
+            ]
+        );
+        assert_eq!(accounts[0].added_at, 100, "keeps the replaced row's place");
+        // A row without an email is never folded into another.
+        d.upsert_account(&row("noemail2", r#"{"name":"C"}"#, 400)).unwrap();
+        assert_eq!(d.list_accounts().len(), 4);
     }
 
     /// Switching to a saved account flips the `active_account` pointer in the same transaction as
