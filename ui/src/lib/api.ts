@@ -1943,3 +1943,21 @@ export const backupManifest = (path: string) => invoke<BackupManifest>('backup_m
 /** Put the ticked sections back. */
 export const backupRestore = (path: string, kinds: string[]) =>
 	invoke<BackupRestored>('backup_restore', { path, kinds });
+
+export interface AutomaticBackupSchedule {
+	enabled: boolean;
+	folder: string;
+	intervalHours: number;
+}
+
+export interface AutomaticBackupStatus {
+	schedule: AutomaticBackupSchedule;
+	lastSuccess: number | null;
+	error: string | null;
+}
+
+export const autoBackupStatus = () => invoke<AutomaticBackupStatus>('auto_backup_status');
+export const setAutoBackup = (schedule: AutomaticBackupSchedule) =>
+	invoke<void>('set_auto_backup', { schedule });
+export const runAutoBackup = (web: Record<string, string>) =>
+	invoke<void>('run_auto_backup', { web });

@@ -14,6 +14,7 @@
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
 	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { listen } from '@tauri-apps/api/event';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -57,7 +58,8 @@
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { diagnostics, isLocalId } from '$lib/api';
+	import { diagnostics, isLocalId, runAutoBackup } from '$lib/api';
+	import { readWebPrefs } from '$lib/webprefs';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
@@ -232,7 +234,17 @@
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		initImport();
+		const checkBackup = () => {
+			void runAutoBackup(readWebPrefs()).catch((error) =>
+				console.error('Automatic backup check failed', error)
+			);
+		};
+		const backupListener = listen('auto-backup-tick', checkBackup).catch((error) => {
+			console.error('Automatic backup listener failed', error);
+		});
+		checkBackup();
 		return () => {
+			void backupListener.then((unlisten) => unlisten?.());
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();

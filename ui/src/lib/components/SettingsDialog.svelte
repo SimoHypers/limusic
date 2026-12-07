@@ -44,6 +44,7 @@
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
+	import AutomaticBackupSettings from '$lib/components/AutomaticBackupSettings.svelte';
 	import Changelog from '$lib/components/Changelog.svelte';
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import ExperimentalBadge from '$lib/components/ExperimentalBadge.svelte';
@@ -1356,6 +1357,7 @@
 									control: backupRestoreButton,
 									tall: true
 								})}
+								<AutomaticBackupSettings />
 							</div>
 						</section>
 					{:else if tab === 'about'}

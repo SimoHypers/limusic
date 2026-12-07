@@ -770,8 +770,7 @@ impl Db {
         f(&conn)
     }
 
-    /// The same, inside one transaction: every statement lands or none does. `backup`'s restore is
-    /// the only caller, and a half-applied backup is the one outcome worth ruling out.
+    /// Use one SQLite transaction for a consistent export or an all-or-nothing restore.
     pub fn in_transaction<T>(
         &self,
         f: impl FnOnce(&Connection) -> rusqlite::Result<T>,

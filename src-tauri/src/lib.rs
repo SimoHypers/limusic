@@ -3,6 +3,7 @@
 mod appicon;
 mod audioproxy;
 mod autopause;
+mod auto_backup;
 mod backup;
 mod blocked;
 mod cipher;
@@ -1254,6 +1255,8 @@ pub fn run() {
                 lastfm,
             ));
             app.manage(app_state.clone());
+            app.manage(Arc::new(auto_backup::AutoBackup::default()));
+            auto_backup::start(handle.clone());
 
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
@@ -1744,6 +1747,9 @@ pub fn run() {
             commands::backup_live,
             commands::backup_manifest,
             commands::backup_restore,
+            auto_backup::auto_backup_status,
+            auto_backup::set_auto_backup,
+            auto_backup::run_auto_backup,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,
