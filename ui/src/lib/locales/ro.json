@@ -563,10 +563,16 @@
 			"auto_pause_other_audio": "Pauză atunci când alte aplicații redau conținut media",
 			"auto_pause_other_audio_hint": "Pauzează redarea în timp ce o altă aplicație, cum ar fi o filă a browserului sau un player video, redă conținut media, și reia redarea când aceasta se oprește. Sunetele de notificare și jocurile nu sunt luate în calcul.",
 			"lyrics_prefer_words": "Prefer versurile cuvânt cu cuvânt",
-			"lyrics_prefer_words_hint": "Versurile cuvânt cu cuvânt, indiferent de sursă, sunt preferabile celor rând cu rând, chiar dacă provin dintr-o sursă mai bună. La prima redare a unei melodii, poate dura câteva secunde în plus până când versurile acesteia apar."
+			"lyrics_prefer_words_hint": "Versurile cuvânt cu cuvânt, indiferent de sursă, sunt preferabile celor rând cu rând, chiar dacă provin dintr-o sursă mai bună. La prima redare a unei melodii, poate dura câteva secunde în plus până când versurile acesteia apar.",
+			"lyrics_whole_line": "Evidențiază rânduri întregi",
+			"lyrics_whole_line_hint": "Întregul rând strălucește în timp ce e cântat, în loc de fiecare cuvânt."
 		},
 		"data": {
-			"clear_cache_button": "Golește memoria cache acum"
+			"clear_cache_button": "Golește memoria cache acum",
+			"backup_export": "Salvează-ți datele",
+			"backup_export_hint": "Scrie-ți setările, playlist-urile, istoricul de ascultare și conexiunile într-un singur fișier pe care-l păstrezi. Tu alegi ce ajunge în el.",
+			"backup_export_action": "Exportă",
+			"backup_restore": "Restaurează din copia de rezervă"
 		},
 		"about": {
 			"description": "Un player muzical pentru desktop elegant, rapid și ușor, dezvoltat cu Tauri și Svelte.",
@@ -630,11 +636,22 @@
 			"action_seek_backward": "Derulează înapoi",
 			"action_seek_backward_hint": "Sari 10 secunde înapoi în piesă.",
 			"action_toggle_shuffle": "Comută redarea aleatorie",
-			"action_toggle_shuffle_hint": "Activează sau dezactivează amestecarea pentru lista de redare.",
+			"action_toggle_shuffle_hint": "Schimbă coada de redare în amestecări, amestecări dinamice și oprit.",
 			"action_toggle_repeat": "Comută repetarea",
 			"action_toggle_repeat_hint": "Schimbă modul de repetare: oprit, tot, o piesă.",
 			"action_show_app": "Afișează aplicația",
-			"action_show_app_hint": "Aduce fereastra Limusic în prim-plan."
+			"action_show_app_hint": "Aduce fereastra Limusic în prim-plan.",
+			"hyprland_hint": "Pe Hyprland acestea funcționează doar când Limusic este în prim-plan. Pentru a o folosi oriunde, copiază linia în hyprland.lua.",
+			"copy_command": "Copiază comanda",
+			"copied": "Copiat",
+			"section_library": "Bibliotecă",
+			"action_toggle_playlist": "Adaugă/elimină din playlist",
+			"action_toggle_playlist_hint": "Adaugă melodia care se redă în playlist-ul dorit, sau apasă din nou pentru a o elimina.",
+			"target_playlist": "Playlist-ul dorit",
+			"target_playlist_hint": "Un playlist folosit de scurtătura adaugă / elimină.",
+			"target_playlist_none": "Niciuna",
+			"playlist_notify": "Afișează notificarea",
+			"playlist_notify_hint": "Afișează o notificare pe desktop când o melodie e adăugată sau eliminată."
 		},
 		"discord": {
 			"enable": "Rich Presence",
@@ -1558,12 +1575,12 @@
 		"song_lead": "Melodia pe care nu te mai săturai să o asculți",
 		"song_fact": "{plays}, {time} petrecute ascultând această melodie.",
 		"song_grid": "Zi de zi",
-		"song_days": "Ascultată în {days}",
+		"song_days": "Ascultată în zile",
 		"song_streak": "{days} zile consecutive, în perioada de vârf",
 		"runners_up": "Și alte melodii ascultate pe repeat",
 		"artist_kicker": "Artistul preferat",
 		"artist_lead": "Nu te mai săturai să asculți",
-		"artist_fact": "{time} împreună, adică {percent} din tot ce ai ascultat.",
+		"artist_fact": "{timp} împreună, adică {procentajul} din tot ce ai ascultat.",
 		"album_kicker": "În rotație frecventă",
 		"album_lead": "Albumul anului tău",
 		"share_line": {
