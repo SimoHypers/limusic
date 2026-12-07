@@ -151,10 +151,11 @@ machine it felt clearly smoother. CPU painting stays on, so page changes keep th
 dev has now rather than the 21-23 ms it had before. An X11 session keeps the software path: forcing
 acceleration there would cost every steady animation 25 points of a core.
 
-**Since #936:** it does not keep it. Software WebKitGTK has no compositor thread, so the page is
-painted straight into the X window and the mpv surface `nativevideo` draws under the webview tears
-out from under the command palette or a hover. `run()` now forces `WEBKIT_FORCE_DMABUF_RENDERER` on
-X11 too and pays the 25 points.
+**Revisited 2026-12 (#936):** X11 is forced too now. Painted in software, a music video flickers
+wherever the page repaints over it (the command palette, a hover), and forcing acceleration made it
+stop on the reporter's machine (RTX 4090, Zorin on X11). Why software painting breaks the mpv surface
+under the webview was not pinned down. The 25 points were measured through XWayland, where 12-15 of
+them are Xwayland's own; on Xorg the price is unmeasured.
 
 **What wasted time:**
 

@@ -238,9 +238,8 @@ Home and Library p95 40 ms against 21-34 ms, opening the player 14% of frames ov
 for NVIDIA AppImage users until it has run in the bundled stack. `WEBKIT_FORCE_DMABUF_RENDERER=1`
 turns acceleration back on in a patched build and means nothing to an unpatched one; `run()` sets it
 under NVIDIA on Wayland, which is also where the AppImage now runs on a Wayland session, and on X11
-since #936: software painting there leaves the mpv surface that `nativevideo` draws under the
-webview torn out from under every repaint over it, and the forced SHM path presents whole frames
-instead, at the 25 points of a core on a steady animation noted above.
+since #936: painted in software, a music video flickers wherever the page repaints over it. That
+costs the 25 points of a core on a steady animation noted in `UI-PERF-COMPLAINTS.md`.
 
 ## Engine-specific CSS
 

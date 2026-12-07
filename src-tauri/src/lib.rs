@@ -889,19 +889,20 @@ pub fn run() {
         // 20 ms, the lyrics sweep 6% -> 2%, all within 2 points and 3 ms of `cargo tauri dev`
         // (docs/UI-PERF-COMPLAINTS.md, 2026-11-15).
         //
-        // X11 gets it too (#936), and pays the SHM path above for it: every steady animation costs
-        // 25 points of a core more than the software painting it replaces (hovering a shelf
-        // 31% -> 57%). Cheaper than the flicker. Where acceleration is off there is no compositor
-        // thread: the page is painted with cairo on the web process's main thread, straight into
-        // the X window, so the mpv GL surface under it (nativevideo.rs) tears out from under every
-        // repaint that touches its hole: the command palette, a hover, any overlay animating over
-        // a music video. Forced, the ThreadedCompositor presents each frame whole and the flicker
-        // is gone (RTX 4090, 595.112.07, Zorin X11, 1.5.0). On Wayland it is the DMABUF path that
-        // Fedora and Arch users on NVIDIA already run. With Intel drawing on a hybrid laptop the
-        // patch sees Mesa and stands down by itself, so this changes nothing there.
+        // X11 gets it too (#936). Painted in software there, the music video flickers wherever the
+        // page repaints over its hole (the command palette, a hover, any overlay): the mpv surface
+        // under the webview (nativevideo.rs) and the page are no longer presented together. Why
+        // exactly is not pinned down; forced, the flicker is gone (RTX 4090, 595.112.07, Zorin
+        // X11, 1.5.0). It lands on the SHM path above, which Fedora and Arch users on X11 and
+        // NVIDIA already run. The price is every steady animation: 25 points of a core more than
+        // software painting (hovering a shelf 31% -> 57%), measured through XWayland, where 12-15
+        // of those points are Xwayland's own; on Xorg it is unmeasured. Transitions get the
+        // Wayland gain in the same move (navigation p95 40 -> 38 ms, opening the player 14% -> 6%
+        // of frames over 20 ms). On Wayland it is the DMABUF path that Fedora and Arch users on
+        // NVIDIA already run. With Intel drawing on a hybrid laptop the patch sees Mesa and stands
+        // down by itself, so this changes nothing there.
         //
-        // ponytail: buy back the 25 points the day software painting holds a GL surface under it,
-        // or the driver backs GBM on X11.
+        // ponytail: buy back the X11 points the day the driver backs GBM there.
         if nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         }
