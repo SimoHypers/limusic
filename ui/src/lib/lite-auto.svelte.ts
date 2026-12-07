@@ -15,7 +15,7 @@
 // level so the hysteresis reads — and reasons about — on its own.
 
 import { invoke } from '@tauri-apps/api/core';
-import { apply } from './theme.svelte';
+import { apply, lite } from './theme.svelte';
 
 /** Poll cadence, ms (plan §4). */
 export const LITE_POLL_MS = 15_000;
@@ -93,24 +93,49 @@ async function poll(): Promise<void> {
 		return;
 	}
 	const next = liteAutoStep(state, cards.map((c) => c.busyPercent), Date.now());
+	// A sample that lands after the switch went off is stale: it must not re-arm or touch the
+	// class behind the stopped poll's back.
+	if (timer === undefined) return;
 	state = next;
 	if (next.armed !== autoArmed.value) {
+		// Only the effective mode matters: if the user's own switch already has lite on, arming or
+		// disarming the auto half changes nothing that is painted, so the theme is not re-applied.
+		const wasLite = lite();
 		autoArmed.value = next.armed;
-		// The `.lite` class rides the same apply() as the palette classes. Reactive consumers
-		// would re-derive through theme.svelte.ts on their own; this keeps the root class in
-		// step even when nothing has subscribed to it yet. (theme imports this module for the
-		// derivation and this module imports theme for apply() — a cycle neither side reads
-		// from during evaluation, so by the first poll both are fully initialised.)
-		apply();
+		if (lite() !== wasLite) {
+			// The `.lite` class rides the same apply() as the palette classes. Reactive consumers
+			// would re-derive through theme.svelte.ts on their own; this keeps the root class in
+			// step even when nothing has subscribed to it yet. (theme imports this module for the
+			// derivation and this module imports theme for apply() — a cycle neither side reads
+			// from during evaluation, so by the first poll both are fully initialised.)
+			apply();
+		}
 	}
 }
 
 /**
- * Start the auto-arm poll. Called once, where the theme initialises. One poll per window; the
- * first sample lands immediately, so an arm takes 3 × 15 s from launch, not 4 × 15 s.
+ * Start the auto-arm poll: one per window, only while the settings switch (`appearance.liteAuto`)
+ * has it enabled. The first sample lands immediately, so an arm takes 3 × 15 s from enablement,
+ * not 4 × 15 s.
  */
 export function startLiteAutoPolling(): void {
 	if (timer !== undefined) return;
 	void poll();
 	timer = setInterval(() => void poll(), LITE_POLL_MS);
+}
+
+/**
+ * Stop the auto-arm poll and forget its hysteresis, so a later re-enable earns a fresh arm from
+ * new samples instead of resuming an old one. The user's manual lite switch is untouched — only
+ * the runtime `autoArmed` half stands down, and only if it was contributing to the effective mode.
+ */
+export function stopLiteAutoPolling(): void {
+	if (timer !== undefined) {
+		clearInterval(timer);
+		timer = undefined;
+	}
+	const wasLite = lite();
+	state = liteAutoInit();
+	autoArmed.value = false;
+	if (lite() !== wasLite) apply();
 }

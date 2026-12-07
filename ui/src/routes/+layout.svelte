@@ -24,7 +24,7 @@
 		initTheme,
 		lite
 	} from '$lib/theme.svelte';
-	import { startLiteAutoPolling } from '$lib/lite-auto.svelte';
+	import { startLiteAutoPolling, stopLiteAutoPolling } from '$lib/lite-auto.svelte';
 	import { loadAppIcon } from '$lib/appicon.svelte';
 	import { watchLimusic } from '$lib/limusic.svelte';
 	import { thumb } from '$lib/thumb';
@@ -207,10 +207,14 @@
 
 	// Apply the saved accent color before the first paint (ssr=false → nothing renders until now).
 	if (browser) initTheme();
-	// Lite mode's auto-arm poll starts with the theme (§4): a 15 s gpu-busy read that decides
-	// nothing until the user has switched lite-auto on, and can't write settings no matter what
-	// it decides.
-	if (browser) startLiteAutoPolling();
+	// Lite mode's auto-arm poll lives only while its switch is on: the 15 s gpu-busy read starts
+	// when it is enabled and stops when it is disabled. The manual lite switch is independent, and
+	// the poll never writes settings no matter what it decides.
+	$effect(() => {
+		if (!browser) return;
+		if (appearance.liteAuto) startLiteAutoPolling();
+		else stopLiteAutoPolling();
+	});
 	// The custom app icon (#173) is a file on disk, so the titlebar has to ask Rust for it.
 	if (browser) loadAppIcon();
 
