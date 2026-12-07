@@ -553,8 +553,8 @@
 			"enhanced_lyrics": "Lời hát đẹp hơn",
 			"enhanced_lyrics_line_sync": "Cũng tạo hiệu ứng cho lời bài hát đã đồng bộ",
 			"player_album": "Album và năm phát hành dưới tiêu đề",
-			"player_album_hint": "Hiển thị album và năm phát hành của bài hát sau tên nghệ sĩ. Nhấp vào album để mở. Chỉ áp dụng cho bố cục mới.",
-			"lyrics_anim_pop": "Bật nảy",
+			"player_album_hint": "Hiển thị album và năm phát hành của bài hát sau tên nghệ sĩ. Nhấp vào album để mở album đó. Chỉ áp dụng cho bố cục mới.",
+			"lyrics_anim_pop": "Nảy",
 			"lyrics_anim_slide": "Trượt"
 		},
 		"playback": {
@@ -661,9 +661,9 @@
 			"action_toggle_playlist_hint": "Thêm bài hát đang phát vào danh sách phát đích, hoặc nhấn lại để xóa.",
 			"target_playlist": "Danh sách phát đích",
 			"target_playlist_hint": "Danh sách phát dùng cho phím tắt thêm / xóa.",
-			"target_playlist_none": "Không chọn",
-			"playlist_notify": "Hiển thị thông báo",
-			"playlist_notify_hint": "Hiển thị thông báo trên máy tính khi thêm hoặc xóa bài hát."
+			"target_playlist_none": "Không có",
+			"playlist_notify": "Hiện thông báo",
+			"playlist_notify_hint": "Hiện thông báo trên màn hình khi một bài hát được thêm hoặc xoá."
 		},
 		"data": {
 			"clear_cache_button": "Xoá bộ nhớ đệm",
@@ -1584,7 +1584,7 @@
 			"source": "Đã tải xuống từ GitHub (TRvlvr/model_repo), nguồn chính thức của mô hình.",
 			"runtime": "ONNX Runtime (Microsoft, MIT License) cũng được tải xuống, từ bản phát hành chính thức trên GitHub.",
 			"runtime_windows": "ONNX Runtime và DirectML (cả hai đều của Microsoft) cũng được tải xuống, từ các gói NuGet chính thức của Microsoft.",
-			"runtime_linux": "ONNX Runtime (từ bản phát hành trính thức trên GitHub) và ONNX Runtime WebGPU (từ files.pythonhosted.org) cũng được tải xuống.",
+			"runtime_linux": "ONNX Runtime (từ bản phát hành chính thức trên GitHub) và plugin ONNX Runtime WebGPU (từ files.pythonhosted.org) cũng được tải xuống.",
 			"credit": "UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main và UVR_MDXNET_3_9662, từ Ultimate Vocal Remover của Anjok07 và aufr33, MIT License.",
 			"credit_link": "Tách lời hát",
 			"redownload": "Để chuẩn bị một bài hát, Limusic sẽ tải xuống tệp âm thanh đó một lần nữa.",
@@ -2103,7 +2103,7 @@
 		"note_preset_split": "Đã tách các dòng dài"
 	},
 	"recap": {
-		"banner_title": "Recap {year} của bạn đã ở đây",
+		"banner_title": "Recap {year} của bạn đã có",
 		"banner_body": "Những bài hát, nghệ sĩ và giờ nghe nhạc đã làm nên năm của bạn trên Limusic.",
 		"open": "Mở Recap",
 		"title": "Recap {year}",
