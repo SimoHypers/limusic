@@ -681,12 +681,12 @@
 			"audio_hint": "Âm thanh được giữ lại khi phát nhạc, và các liên kết được lưu để bắt đầu phát nhanh hơn. Xoá mục này cũng có thể sửa lỗi bài hát không tải được.",
 			"karaoke": "Bản karaoke",
 			"models": "Mô hình karaoke",
-			"models_hint": "Các mô hình tách giọng hát bạn đã tải và trình xử lý chạy chúng.",
+			"models_hint": "Các mô hình tách giọng hát bạn đã tải xuống, và công cụ chạy chúng.",
 			"manage": "Quản lý",
 			"web": "Ảnh và bộ nhớ đệm web",
-			"web_hint": "Ảnh bìa và các tệp khác mà cửa sổ ứng dụng đã tải, do trình duyệt nhúng của hệ thống lưu giữ.",
+			"web_hint": "Ảnh bìa và các tệp khác mà ứng dụng đã tải, do trình duyệt chính của hệ thống lưu giữ.",
 			"other": "Khác",
-			"other_hint": "Nhật ký, ảnh bìa từ tệp cục bộ và các tệp nhỏ Limusic cần để phát nhạc."
+			"other_hint": "Nhật ký, ảnh bìa từ các tệp trên máy và các tệp nhỏ Limusic cần để phát nhạc."
 		},
 		"about": {
 			"description": "Trình phát nhạc trên máy tính đẹp mắt, nhanh và nhẹ được hỗ trợ bởi Tauri và Svelte.",
