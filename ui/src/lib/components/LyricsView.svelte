@@ -287,14 +287,20 @@
 			Math.min(box.scrollHeight - h, line.offsetTop + line.offsetHeight / 2 - h * 0.37)
 		);
 		const delta = to - from;
+		if (!smooth) {
+			// A jump lands the lines at once, so any glide still running must stop — even when this
+			// line is already placed and there is no delta to scroll. Otherwise turning lite mode on
+			// left the previous line's animation running under it.
+			gliding = gliding.filter((a) => a.playState === 'running');
+			for (const a of gliding) a.cancel();
+			gliding = [];
+			if (Math.abs(delta) < 1) return;
+			box.scrollTo({ top: to, behavior: 'instant' });
+			return;
+		}
 		if (Math.abs(delta) < 1) return;
 		box.scrollTo({ top: to, behavior: 'instant' });
 		gliding = gliding.filter((a) => a.playState === 'running');
-		if (!smooth) {
-			for (const a of gliding) a.cancel();
-			gliding = [];
-			return;
-		}
 		// From a viewport away at most, so a long way back after a seek or a manual scroll moves
 		// what will be on screen, not every line in between.
 		const shift = Math.max(-h, Math.min(h, delta));
