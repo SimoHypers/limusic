@@ -67,7 +67,14 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		]
 	],
 
-	['themes', 'settings.sections.theme', [['settings.themes.mode', 'settings.themes.mode_hint']]],
+	[
+		'themes',
+		'settings.sections.theme',
+		[
+			['settings.themes.mode', 'settings.themes.mode_hint'],
+			['settings.themes.match', 'settings.themes.match_hint']
+		]
+	],
 	[
 		'themes',
 		'settings.sections.colors',

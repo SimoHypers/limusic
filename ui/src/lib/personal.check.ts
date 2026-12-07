@@ -11,8 +11,11 @@ import {
 	addPick,
 	adoptKinds,
 	arrangeSections,
+	clearSearches,
 	empty,
 	forgetSearch,
+	mergeSearches,
+	searchState,
 	forgetIds,
 	freshen,
 	hiddenSections,
@@ -399,21 +402,55 @@ const range = (n: number, prefix: string) => Array.from({ length: n }, (_, i) =>
 }
 
 // --- recent searches ------------------------------------------------------------------------------
+const qs = (x: { searches: { q: string }[] }) => x.searches.map((s) => s.q).join();
 {
 	const p = empty();
 	ok(!noteSearch(p, '   '), 'a blank query is not a search');
 	noteSearch(p, 'radiohead');
 	noteSearch(p, 'daft punk');
 	noteSearch(p, '  RadioHead ');
-	ok(p.searches.join() === 'RadioHead,daft punk', 'a repeat moves to the front, as last typed');
+	ok(qs(p) === 'RadioHead,daft punk', 'a repeat moves to the front, as last typed');
 	noteSearch(p, 'lo   fi  beats');
-	ok(p.searches[0] === 'lo fi beats', 'runs of spaces collapse');
+	ok(p.searches[0].q === 'lo fi beats', 'runs of spaces collapse');
 	for (let i = 0; i < 30; i++) noteSearch(p, `q${i}`);
-	ok(p.searches.length === MAX_SEARCHES && p.searches[0] === 'q29', 'capped, newest kept');
+	ok(p.searches.length === MAX_SEARCHES && p.searches[0].q === 'q29', 'capped, newest kept');
 	forgetSearch(p, 'q29');
-	ok(p.searches[0] === 'q28', 'forgotten');
-	ok(hydrate({ searches: ['a', 3, 'b'] }).searches.join() === 'a,b', 'hydrate drops junk');
+	ok(p.searches[0].q === 'q28', 'forgotten');
+	ok(p.searchesRemoved[0].q === 'q29', 'and the removal kept for linked devices');
+	const old = hydrate({ searches: ['a', 3, 'b'] });
+	ok(qs(old) === 'a,b', 'hydrate drops junk');
+	ok(old.searches[0].at_ms > old.searches[1].at_ms, 'a pre-sync list keeps its order');
 	ok(hydrate({}).searches.length === 0, 'an older blob has none');
+}
+
+// --- recent searches from a linked device (the phone's SearchState.merge) ---------------------------
+{
+	const p = empty();
+	noteSearch(p, 'daft punk', 100);
+	noteSearch(p, 'abba', 200);
+	noteSearch(p, 'muse', 300);
+	forgetSearch(p, 'muse', 400);
+	ok(
+		mergeSearches(p, {
+			items: [
+				{ q: 'Daft  Punk', at_ms: 500 },
+				{ q: 'abba', at_ms: 150 },
+				{ q: 'muse', at_ms: 350 },
+				{ q: 'radiohead', at_ms: 50 }
+			],
+			removed: [{ q: 'ABBA', at_ms: 250 }],
+			cleared_at_ms: 60
+		}),
+		'something new changes ours'
+	);
+	ok(qs(p) === 'Daft  Punk', 'latest text wins, removals and the clear take the rest');
+	ok(p.searchesClearedAt === 60, 'the later clear holds');
+	ok(p.searchesRemoved.map((r) => r.q).join() === 'muse,ABBA', 'removals travel on');
+	ok(!mergeSearches(p, searchState(p)), 'our own state back is no change: the echo stops');
+	ok(!mergeSearches(p, { items: [{ q: 'x' } as never], removed: 'junk' as never }), 'junk is ignored');
+	clearSearches(p, 1000);
+	ok(!mergeSearches(p, { items: [{ q: 'old', at_ms: 900 }] }), 'nothing from before a clear');
+	ok(mergeSearches(p, { items: [{ q: 'new', at_ms: 1100 }] }) && qs(p) === 'new', 'after it');
 }
 
 console.log('ok');

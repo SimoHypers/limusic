@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from './i18n.svelte';
+import type { SearchState } from './personal';
 
 /** How the signed-in user rated a track (innertube `Rating`). The three states are mutually
  *  exclusive: liking a disliked track clears the dislike, and vice versa. */
@@ -1863,6 +1864,10 @@ export interface LinkDevice {
 	name: string;
 	online: boolean;
 	playing: boolean;
+	/** History and searches shared with it; null until the user answered. */
+	share: boolean | null;
+	/** Its last hello said it shares history back; null until it said hello. */
+	theyShare: boolean | null;
 }
 export interface LinkState {
 	/** `off`: no link. `unsupported`: a server of the user's own predates linking and never
@@ -1883,6 +1888,10 @@ export interface LinkState {
 	isPlaying: boolean;
 	/** The player bar shows and controls the player's playback, not this desktop's. */
 	remote: boolean;
+	/** A device waiting on "share history and searches with it?". */
+	prompt: { id: string; name: string } | null;
+	/** Appearance's "Match my other devices". */
+	matchTheme: boolean;
 }
 
 export const linkState = () => invoke<LinkState>('link_state');
@@ -1895,6 +1904,29 @@ export const linkContinueHere = () => invoke<void>('link_continue_here');
 export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { deviceId });
 export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 	listen<LinkState>('link-state', (e) => cb(e.payload));
+
+// Ecosystem sync (src-tauri/src/devicelink/sync.rs): the webview owns searches and the look, so
+// it pushes them on every change and applies what a linked device sends.
+export const linkSetSharing = (deviceId: string, on: boolean) =>
+	invoke<void>('link_set_sharing', { deviceId, on });
+export const linkSetMatchTheme = (on: boolean) => invoke<void>('link_set_match_theme', { on });
+export const linkSyncSearches = (searches: SearchState) =>
+	invoke<void>('link_sync_searches', { searches });
+/** The look as linked devices share it (`sync_theme` without `kind` and `at_ms`). */
+export interface LinkLook {
+	theme: string;
+	accent: string | null;
+	hue: number | null;
+	radius_px: number | null;
+	font_body: string | null;
+	font_heading: string | null;
+}
+export const linkSyncLook = (look: LinkLook, user: boolean) =>
+	invoke<void>('link_sync_look', { look, user });
+export const onLinkSyncSearches = (cb: (s: Partial<SearchState>) => void): Promise<UnlistenFn> =>
+	listen<Partial<SearchState>>('link-sync-searches', (e) => cb(e.payload));
+export const onLinkSyncTheme = (cb: (l: Partial<LinkLook>) => void): Promise<UnlistenFn> =>
+	listen<Partial<LinkLook>>('link-sync-theme', (e) => cb(e.payload));
 
 export const getMatugenTheme = () => invoke<string | null>('get_matugen_theme');
 export const onMatugenThemeChanged = (cb: (css: string | null) => void): Promise<UnlistenFn> =>
