@@ -312,5 +312,5 @@ card ≥ 85 %**, disarm after **8 consecutive samples with every card < 40 %**, 
 more often than every **60 s**. The armed state is runtime-only (`autoArmed`, never persisted), so
 auto-arm changes what renders, not what is saved. It exists on Linux only, where the counters do;
 a machine with no readable counter — no DRM, or NVIDIA behind NVML — gets an empty reading, counts
-as idle, and never arms. `LIMUSIC_FORCE_GPU_BUSY=<0-255>` overrides every reading, which is how
-the hysteresis is tested without loading a GPU.
+as idle, and never arms. `LIMUSIC_FORCE_GPU_BUSY=<0-255>` overrides every `cardN` entry, readable
+counter or not, which is how the hysteresis is tested without loading a GPU.

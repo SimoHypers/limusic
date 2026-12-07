@@ -4161,27 +4161,30 @@ pub struct GpuBusy {
     busy_percent: u8,
 }
 
-/// The poll's force-seam: `LIMUSIC_FORCE_GPU_BUSY` set to a valid u8 makes every card answer that
-/// value whatever sysfs says ("95" forces busy, "0" forces idle), so auto-arm can be acceptance-
-/// tested without loading a GPU (and the unit tests need no GPU either). Parsed here, away from
-/// both the environment and the read, so the tests cover the override without mutating the
-/// process env — which is global and would race the other tests of this binary.
+/// The poll's force-seam: `LIMUSIC_FORCE_GPU_BUSY` set to a valid u8 makes every `cardN` entry
+/// answer that value whatever sysfs says ("95" forces busy, "0" forces idle) — its own counter is
+/// not even read — so auto-arm can be acceptance-tested without loading a GPU (and the unit tests
+/// need no GPU either). Parsed here, away from both the environment and the read, so the tests
+/// cover the override without mutating the process env — which is global and would race the other
+/// tests of this binary.
 #[cfg(target_os = "linux")]
 fn forced_busy(raw: Option<&str>) -> Option<u8> {
     raw?.trim().parse().ok()
 }
 
-/// The cards under `base` that have a usable counter. The real call passes `/sys/class/drm`; the
-/// tests pass a fake tree — that seam is why this is a function of a path. Std-only on purpose:
-/// a poll every 15 s earns one `read_dir` and one four-byte read per card, nothing more, and no
-/// /proc — this is DRM counter territory, and /proc has nothing to add.
+/// The cards under `base`. The real call passes `/sys/class/drm`; the tests pass a fake tree — that
+/// seam is why this is a function of a path. Std-only on purpose: a poll every 15 s earns one
+/// `read_dir` and one four-byte read per card, nothing more, and no /proc — this is DRM counter
+/// territory, and /proc has nothing to add.
 ///
-/// Anything unreadable or unparseable drops out (a driver that answers "N/A", a counter that
-/// vanished between the listing and the read), and an unopenable base is simply an empty list:
-/// the UI reads `[]` as "nothing to watch", so no error can reach it and there is no failure
-/// mode here. Connector directories (`card0-HDMI-A-1`) are filtered by shape — their `device`
-/// symlink points at the very same counter, which would report twice. Sorted because `read_dir`
-/// yields filesystem order while the poll compares one sample to the next.
+/// Without an override, anything unreadable or unparseable drops out (a driver that answers "N/A",
+/// a counter that vanished between the listing and the read). With one, every `cardN` entry reports
+/// the forced value whether its own counter is readable or not: the seam stands in for a GPU that
+/// cannot be loaded in a test, so requiring the counter it replaces would defeat it. An unopenable
+/// base is simply an empty list: the UI reads `[]` as "nothing to watch", so no error can reach it
+/// and there is no failure mode here. Connector directories (`card0-HDMI-A-1`) are filtered by
+/// shape — their `device` symlink points at the very same counter, which would report twice. Sorted
+/// because `read_dir` yields filesystem order while the poll compares one sample to the next.
 #[cfg(target_os = "linux")]
 fn read_gpu_busy(base: &std::path::Path, forced: Option<u8>) -> Vec<GpuBusy> {
     let Ok(entries) = std::fs::read_dir(base) else {
@@ -4194,12 +4197,19 @@ fn read_gpu_busy(base: &std::path::Path, forced: Option<u8>) -> Vec<GpuBusy> {
         if core.is_empty() || !core.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(base.join(&name).join("device/gpu_busy_percent"))
-        else {
-            continue;
+        let busy_percent = match forced {
+            Some(percent) => percent,
+            None => {
+                let Ok(text) =
+                    std::fs::read_to_string(base.join(&name).join("device/gpu_busy_percent"))
+                else {
+                    continue;
+                };
+                let Ok(sysfs) = text.trim().parse::<u8>() else { continue };
+                sysfs
+            }
         };
-        let Ok(sysfs) = text.trim().parse::<u8>() else { continue };
-        cards.push(GpuBusy { device: name, busy_percent: forced.unwrap_or(sysfs) });
+        cards.push(GpuBusy { device: name, busy_percent });
     }
     cards.sort_by(|a, b| a.device.cmp(&b.device));
     cards
@@ -4459,7 +4469,15 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn gpu_busy_force_seam_overrides_every_card() {
-        let base = fake_sysfs("force", &[("card0", Some("5")), ("card1", Some("100"))]);
+        let base = fake_sysfs(
+            "force",
+            &[
+                ("card0", Some("5")),
+                ("card1", Some("100")),
+                ("card2", Some("N/A")), // unparseable: the override never reads the counter
+                ("card3", None),        // missing: likewise
+            ],
+        );
         let forced = read_gpu_busy(&base, forced_busy(Some("95")));
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(
@@ -4467,8 +4485,10 @@ mod tests {
             vec![
                 GpuBusy { device: "card0".into(), busy_percent: 95 },
                 GpuBusy { device: "card1".into(), busy_percent: 95 },
+                GpuBusy { device: "card2".into(), busy_percent: 95 },
+                GpuBusy { device: "card3".into(), busy_percent: 95 },
             ],
-            "LIMUSIC_FORCE_GPU_BUSY wins over sysfs for every card"
+            "LIMUSIC_FORCE_GPU_BUSY answers for every cardN entry, readable counter or not"
         );
         // The env string itself: only a valid u8 is an override — junk leaves sysfs in charge.
         assert_eq!(forced_busy(Some("0")), Some(0), "forces idle");
