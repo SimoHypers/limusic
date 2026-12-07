@@ -169,16 +169,21 @@
 		if (picked.has(song.video_id)) return;
 		picked.add(song.video_id);
 		const at = items.indexOf(song);
-		const leave = setTimeout(() => {
+		// Only a stuck add removes the row and brings the next batch in: a refusal must still have
+		// its suggestion on the shelf to retry, not a shelf that has already moved on.
+		if (!(await onadd(song))) {
+			// Refused: back where it was, with its Add button back.
+			picked.delete(song.video_id);
+			if (!items.includes(song)) items = [...items.slice(0, at), song, ...items.slice(at)];
+			return;
+		}
+		// Stuck: the row shows "Added" briefly (feedback, not motion, so the enforced reduced-motion
+		// and lite-mode durations do not apply), then folds away.
+		setTimeout(() => {
 			items = items.filter((s) => s !== song);
 			// Picked the lot: the next batch follows on its own rather than leaving an empty shelf.
 			if (!items.length) load();
-		}, ms(LINGER_MS));
-		if (await onadd(song)) return;
-		// Refused: back where it was, with its Add button back.
-		clearTimeout(leave);
-		picked.delete(song.video_id);
-		if (!items.includes(song)) items = [...items.slice(0, at), song, ...items.slice(at)];
+		}, LINGER_MS);
 	}
 
 	// A batch plays as a queue of its own, so you can listen down the shelf and pick as you go.
