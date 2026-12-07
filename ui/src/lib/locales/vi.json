@@ -663,7 +663,7 @@
 			"target_playlist_hint": "Danh sách phát dùng cho phím tắt thêm / xóa.",
 			"target_playlist_none": "Không có",
 			"playlist_notify": "Hiện thông báo",
-			"playlist_notify_hint": "Hiện thông báo trên màn hình khi một bài hát được thêm hoặc xoá."
+			"playlist_notify_hint": "Hiện thông báo trên màn hình khi một bài hát được thêm hoặc xóa."
 		},
 		"data": {
 			"clear_cache_button": "Xoá bộ nhớ đệm",
@@ -678,7 +678,7 @@
 			"backup_restore_action": "Nhập",
 			"library": "Thư viện và cài đặt",
 			"library_hint": "Cài đặt, lịch sử nghe, lời bài hát đã lưu và thư viện nhạc trên máy của bạn.",
-			"audio_hint": "Âm thanh được giữ lại khi phát nhạc, và các liên kết được lưu để bắt đầu phát nhanh hơn. Xoá mục này cũng có thể sửa lỗi bài hát không tải được.",
+			"audio_hint": "Âm thanh được giữ lại khi phát nhạc, và các liên kết được lưu để bắt đầu phát nhanh hơn. Xóa mục này cũng có thể sửa lỗi bài hát không tải được.",
 			"karaoke": "Bản karaoke",
 			"models": "Mô hình karaoke",
 			"models_hint": "Các mô hình tách giọng hát bạn đã tải xuống, và công cụ chạy chúng.",
@@ -958,15 +958,15 @@
 			"like_song": "Thích hoặc bỏ thích bài hát"
 		},
 		"tempo_pitch": {
-			"title": "Tốc độ, cao độ & độ vang",
+			"title": "Nhịp độ, cao độ & độ vang",
 			"desc": "Áp dụng cho mọi bài hát bạn phát cho đến khi bạn chỉnh lại hoặc khởi động lại ứng dụng.",
 			"tempo": "Nhịp độ",
 			"pitch": "Cao độ",
 			"builtin_hints": {
 				"hall": "Như khi đang ở buổi hòa nhạc",
 				"original": "Bài hát đúng như bản phát hành gốc",
-				"slowed": "Chậm và trầm hơn, như trong căn phòng lớn",
-				"nightcore": "Nhanh và cao hơn, kèm một chút tiếng vang",
+				"slowed": "Chậm và trầm hơn, như trong một căn phòng lớn",
+				"nightcore": "Nảy",
 				"practice": "Chậm hơn, giữ nguyên cao độ"
 			},
 			"presets": "Cấu hình sẵn",
