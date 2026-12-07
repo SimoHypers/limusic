@@ -920,7 +920,7 @@
 			"collaborate": "Cộng tác",
 			"collaborate_on": "Người có liên kết mời có thể thêm bài hát vào danh sách phát này.",
 			"collaborate_off": "Cho phép người khác thêm bài hát qua liên kết mời.",
-			"collaborate_private_note": "Người khác có thể thêm bài hát qua liên kết mời. Bật mục này sẽ chuyển danh sách phát sang không công khai.",
+			"collaborate_private_note": "Người khác có thể thêm bài hát bằng liên kết mời. Bật tính năng này sẽ chuyển danh sách phát sang chế độ không công khai.",
 			"get_invite_link": "Lấy liên kết mời",
 			"invite_link": "Liên kết mời"
 		},
@@ -932,7 +932,7 @@
 			"private_note": "Danh sách phát này đang ở chế độ riêng tư. Bất kỳ ai nhận được liên kết sẽ gặp lỗi.",
 			"start_at": "Bát đầu từ",
 			"start_invalid": "chọn thời gian, Ví dụ 1:23.",
-			"start_too_long": "Thời điểm này vượt quá độ dài bài hát ({length}). Liên kết sẽ không kèm thời gian bắt đầu."
+			"start_too_long": "Thời điểm này vượt quá độ dài bài hát ({length}). Liên kết sẽ không kèm thời điểm bắt đầu."
 		},
 		"shortcuts": {
 			"title": "Phím tắt bàn phím",
@@ -958,7 +958,7 @@
 			"like_song": "Thích hoặc bỏ thích bài hát"
 		},
 		"tempo_pitch": {
-			"title": "Nhịp độ, cao độ & tiếng vang",
+			"title": "Tốc độ, cao độ & độ vang",
 			"desc": "Áp dụng cho mọi bài hát bạn phát cho đến khi bạn chỉnh lại hoặc khởi động lại ứng dụng.",
 			"tempo": "Nhịp độ",
 			"pitch": "Cao độ",
