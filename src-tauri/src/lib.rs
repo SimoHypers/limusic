@@ -1066,6 +1066,11 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
             std::fs::create_dir_all(&data_dir).ok();
             init_logging(&data_dir);
+            // Last.fm's API key and secret, read once here: the environment, then
+            // `<config dir>/lastfm.keys`, then whatever this build baked in. A distro package
+            // cannot ship a secret, so the same binary has to find one on the machine (see
+            // `lastfm::init_keys`, and `LIMUSIC_PROXY` below for the same env-first shape).
+            lastfm::init_keys(&app.path().app_config_dir().unwrap_or_else(|_| data_dir.clone()));
             // Which display GDK actually opened: a Wayland connection that fails falls back to X11
             // without a word, and a report's log tail should say which one it was.
             #[cfg(target_os = "linux")]
