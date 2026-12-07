@@ -604,8 +604,7 @@ mod tests {
         assert!(parse(&std::fs::read_to_string(interrupted).unwrap()).is_err());
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     }
-
-
+    
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()
     }
