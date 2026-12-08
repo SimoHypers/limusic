@@ -24,6 +24,7 @@ use crate::db::{now_secs, Db};
 
 pub const FORMAT: &str = "limusic-backup";
 pub const VERSION: u32 = 1;
+pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
 /// UI ticks exactly these.
@@ -409,6 +410,8 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
             write_settings(conn, &only(&s.values, is_preference))?;
+            // Until the webview applies the restore, its previous snapshot is obsolete.
+            conn.execute("DELETE FROM settings WHERE key = ?1", [AUTO_WEB_PREFS_KEY])?;
         }
         if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
             for key in CONNECTION_KEYS {
@@ -604,7 +607,7 @@ mod tests {
         assert!(parse(&std::fs::read_to_string(interrupted).unwrap()).is_err());
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     }
-    
+
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()
     }

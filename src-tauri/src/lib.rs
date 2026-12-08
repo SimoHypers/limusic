@@ -1255,8 +1255,9 @@ pub fn run() {
                 lastfm,
             ));
             app.manage(app_state.clone());
-            app.manage(Arc::new(auto_backup::AutoBackup::default()));
-            auto_backup::start(handle.clone());
+            let automatic_backup = Arc::new(auto_backup::AutoBackup::new(&db));
+            app.manage(automatic_backup.clone());
+            auto_backup::start(handle.clone(), automatic_backup, db.clone());
 
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
@@ -1749,7 +1750,7 @@ pub fn run() {
             commands::backup_restore,
             auto_backup::auto_backup_status,
             auto_backup::set_auto_backup,
-            auto_backup::run_auto_backup,
+            auto_backup::sync_auto_backup_web_prefs,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,

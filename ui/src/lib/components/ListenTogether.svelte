@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setWebPref } from '$lib/webprefs';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -74,7 +75,7 @@
 	const others = $derived(lt.users.filter((u) => u.user_id !== lt.myId).length);
 
 	function rememberName() {
-		localStorage.setItem('lt_name', name.trim());
+		setWebPref('lt_name', name.trim());
 	}
 
 	/** First letter of a display name, for the participant circles. */

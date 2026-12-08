@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use md5::{Digest, Md5};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// Clearing the lyrics cache spares songs whose source was picked by hand in the lyrics footer (or
 /// their timing nudged): those are the user's choices, not a cache.
@@ -482,17 +482,26 @@ impl Db {
     // --- settings ---------------------------------------------------------------------------
 
     pub fn get_setting(&self, key: &str) -> Option<String> {
-        let conn = self.0.lock().unwrap();
-        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).ok()
+        self.try_get_setting(key).ok().flatten()
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
+        let _ = self.try_set_setting(key, value);
+    }
+
+    pub fn try_get_setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
         let conn = self.0.lock().unwrap();
-        let _ = conn.execute(
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+    }
+
+    pub fn try_set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap();
+        conn.execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [key, value],
-        );
+        )?;
+        Ok(())
     }
 
     /// Every setting whose key starts with `prefix`, as `(key, value)`.
@@ -762,6 +771,7 @@ impl Db {
 
     /// A read-only look at the connection, for `backup`, which queries the tables it knows about
     /// itself rather than growing a method here for each one.
+    #[cfg(test)]
     pub fn with_conn<T>(
         &self,
         f: impl FnOnce(&Connection) -> rusqlite::Result<T>,

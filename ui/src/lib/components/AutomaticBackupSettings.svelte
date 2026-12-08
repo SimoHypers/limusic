@@ -1,17 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { open } from '@tauri-apps/plugin-dialog';
+	import { listen } from '@tauri-apps/api/event';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as Select from '$lib/components/ui/select';
 	import * as api from '$lib/api';
 	import { t } from '$lib/i18n.svelte';
-	import { readWebPrefs } from '$lib/webprefs';
-
-	const HOURS = { hours: 1, days: 24, weeks: 168 } as const;
-	type Unit = keyof typeof HOURS;
-	const units = ['hours', 'days', 'weeks'] as const;
+	import { backupInterval, HOURS, units, type Unit } from '$lib/backup-interval';
+	import { syncBackupWebPrefs } from '$lib/automatic-backup';
 
 	let status = $state<api.AutomaticBackupStatus>();
 	let enabled = $state(false);
@@ -19,41 +17,68 @@
 	let amount = $state<number | undefined>(1);
 	let unit = $state<Unit>('days');
 	let saving = $state(false);
+	let dirty = false;
+	let disposed = false;
+	let pendingRefresh: Promise<void> | undefined;
+	let refreshAgain = false;
 	let error = $state('');
 	const max = $derived(Math.floor(8760 / HOURS[unit]));
 
 	function apply(schedule: api.AutomaticBackupSchedule) {
 		enabled = schedule.enabled;
 		folder = schedule.folder;
-		unit = schedule.intervalHours % 168 === 0 ? 'weeks' : schedule.intervalHours % 24 === 0 ? 'days' : 'hours';
-		amount = schedule.intervalHours / HOURS[unit];
+		const interval = backupInterval(schedule.intervalHours);
+		unit = interval.unit;
+		amount = interval.amount;
 	}
 
-	async function refresh() {
-		try {
-			const next = await api.autoBackupStatus();
-			if (!status) {
-				error = '';
-				apply(next.schedule);
+	function refresh(): Promise<void> {
+		refreshAgain = true;
+		pendingRefresh ??= (async () => {
+			while (!disposed && refreshAgain) {
+				refreshAgain = false;
+				try {
+					const next = await api.autoBackupStatus();
+					if (disposed) return;
+					if (!status) error = '';
+					const current = status?.schedule;
+					if (!dirty && !saving && (current?.enabled !== next.schedule.enabled ||
+						current.folder !== next.schedule.folder ||
+						current.intervalHours !== next.schedule.intervalHours)) {
+						apply(next.schedule);
+					}
+					status = next;
+				} catch {
+					if (!disposed && !status) error = t('settings.data.auto_backup_load_failed');
+				}
 			}
-			status = next;
-		} catch {
-			if (!status) error = t('settings.data.auto_backup_load_failed');
-		}
+		})().finally(() => {
+			pendingRefresh = undefined;
+			if (refreshAgain && !disposed) void refresh();
+		});
+		return pendingRefresh;
 	}
 
 	onMount(() => {
-		void refresh();
-		const timer = setInterval(() => {
-			if (!saving) void refresh();
-		}, 15_000);
-		return () => clearInterval(timer);
+		const listener = listen('auto-backup-status', () => void refresh()).catch((error) => {
+			console.error('Automatic backup status listener failed', error);
+		});
+		void listener.then(() => {
+			if (!disposed) void refresh();
+		});
+		return () => {
+			disposed = true;
+			void listener.then((unlisten) => unlisten?.());
+		};
 	});
 
 	async function chooseFolder() {
 		try {
 			const chosen = await open({ directory: true, multiple: false });
-			if (chosen) folder = chosen;
+			if (chosen) {
+				folder = chosen;
+				dirty = true;
+			}
 		} catch (cause) {
 			error = t('settings.data.auto_backup_save_failed', { error: String(cause) });
 		}
@@ -69,12 +94,14 @@
 		saving = true;
 		error = '';
 		try {
+			// Cache current web preferences before enabling a schedule that can run immediately.
+			if (enabled) await syncBackupWebPrefs(status.pausedForRestore);
 			await api.setAutoBackup({
 				enabled,
 				folder,
 				intervalHours: enabled ? interval * HOURS[unit] : interval
 			});
-			if (enabled) await api.runAutoBackup(readWebPrefs());
+			dirty = false;
 			await refresh();
 		} catch (cause) {
 			error = t('settings.data.auto_backup_save_failed', { error: String(cause) });
@@ -94,7 +121,10 @@
 			aria-label={t('settings.data.auto_backup_enable')}
 			checked={enabled}
 			disabled={!status || saving}
-			onCheckedChange={(checked) => (enabled = checked)}
+			onCheckedChange={(checked) => {
+				enabled = checked;
+				dirty = true;
+			}}
 		/>
 	</div>
 	{#if status}
@@ -110,12 +140,16 @@
 					step={1}
 					disabled={saving}
 					bind:value={amount}
+					oninput={() => (dirty = true)}
 				/>
 				<Select.Root
 					type="single"
 					value={unit}
 					onValueChange={(value) => {
-						if (value === 'hours' || value === 'days' || value === 'weeks') unit = value;
+						if (value === 'hours' || value === 'days' || value === 'weeks') {
+							unit = value;
+							dirty = true;
+						}
 					}}
 					disabled={saving}
 				>
@@ -136,6 +170,9 @@
 				</Button>
 				{#if folder}<span class="min-w-0 break-all text-xs text-muted-foreground">{folder}</span>{/if}
 			</div>
+			<p class="text-xs text-muted-foreground">
+				{t('settings.data.auto_backup_retention', { count: status.retainedBackups })}
+			</p>
 		{/if}
 		<Button size="xs" disabled={saving || (enabled && !folder)} onclick={saveSchedule}>
 			{t('settings.data.auto_backup_save')}
@@ -145,11 +182,14 @@
 				{t('settings.data.auto_backup_failed', { error: status.error })}
 			</p>
 		{/if}
+		{#if status.pausedForRestore && status.schedule.enabled}
+			<p class="text-xs text-muted-foreground" role="status">{t('settings.data.auto_backup_paused')}</p>
+		{/if}
 		{#if status.lastSuccess !== null}
 			<p class="text-xs text-muted-foreground" role="status">
 				{t('settings.data.auto_backup_last', { date: new Date(status.lastSuccess * 1000).toLocaleString() })}
 			</p>
-		{:else if status.schedule.enabled && !status.error}
+		{:else if status.schedule.enabled && !status.error && !status.pausedForRestore}
 			<p class="text-xs text-muted-foreground" role="status">{t('settings.data.auto_backup_pending')}</p>
 		{/if}
 	{/if}

@@ -26,6 +26,7 @@
 	import { toast, ui } from '$lib/player.svelte';
 	import { t, type TranslationKey } from '$lib/i18n.svelte';
 	import { readWebPrefs, writeWebPrefs } from '$lib/webprefs';
+	import { syncBackupWebPrefs } from '$lib/automatic-backup';
 
 	const KINDS = ['settings', 'playlists', 'history', 'connections', 'credentials'] as const;
 	type Kind = (typeof KINDS)[number];
@@ -155,7 +156,14 @@
 			}
 			const restored = await api.backupRestore(path, picked);
 			// The file's preferences, not a merge with these: a key it lacks goes back to its default.
-			if (restored.web) writeWebPrefs(restored.web);
+			if (restored.web) {
+				writeWebPrefs(restored.web);
+				try {
+					await syncBackupWebPrefs(true);
+				} catch (error) {
+					console.error('Could not cache restored web preferences', error);
+				}
+			}
 			ui.backupMode = null;
 			toast.success(t('backup.restore_done'));
 			// Rust read most of a restore once, at startup: the cookie, the scrobbler's key, the

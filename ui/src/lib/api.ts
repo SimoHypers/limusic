@@ -1954,10 +1954,12 @@ export interface AutomaticBackupStatus {
 	schedule: AutomaticBackupSchedule;
 	lastSuccess: number | null;
 	error: string | null;
+	pausedForRestore: boolean;
+	retainedBackups: number;
 }
 
 export const autoBackupStatus = () => invoke<AutomaticBackupStatus>('auto_backup_status');
 export const setAutoBackup = (schedule: AutomaticBackupSchedule) =>
 	invoke<void>('set_auto_backup', { schedule });
-export const runAutoBackup = (web: Record<string, string>) =>
-	invoke<void>('run_auto_backup', { web });
+export const syncAutoBackupWebPrefs = (web: Record<string, string>, restored: boolean) =>
+	invoke<void>('sync_auto_backup_web_prefs', { web, restored });
