@@ -129,6 +129,9 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
         let Ok(core) = core.cast::<ICoreWebView2_10>() else {
             return tracing::warn!(label, "webview2: runtime has no proxy auth event");
         };
+        // The handler is moved into the webview and outlives this call, so its copy of the label is
+        // its own: the outer one is still needed after the handler is installed.
+        let handler_label = label.clone();
         let handler = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             if !challenge_from_proxy(&args, &host, port) {
@@ -136,7 +139,7 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
             }
             if !allow_answer() {
                 tracing::debug!(
-                    label,
+                    label = %handler_label,
                     "webview2: burst of proxy auth answers spent, leaving it to the dialog"
                 );
                 return Ok(());
