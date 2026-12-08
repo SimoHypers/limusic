@@ -774,7 +774,7 @@
 								playlistId={playback.queue.sourceId}
 								queueIndex={playback.queue.currentIndex}
 								onAdd={() => openAddToPlaylist(currentSong!)}
-								triggerClass="hidden"
+								triggerClass="sr-only"
 							/>
 						{/if}
 						<!-- On plates, since they sit over whatever frame happens to be showing. -->
