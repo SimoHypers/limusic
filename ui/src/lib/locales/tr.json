@@ -224,7 +224,7 @@
 			"mixed_for_you": "Senin için hazırlandı",
 			"music_videos": "Senin için müzik videoları",
 			"daily_discover": "Günlük keşif",
-			"trending": "Sizin için trend şarkılar",
+			"trending": "Senin için popüler şarkılar",
 			"featured_playlists": "Sizin için öne çıkan çalma listeleri",
 			"listen_together": "Birlikte dinle"
 		},
@@ -765,7 +765,7 @@
 			"import_skipped": "Burada karşılığı bulunmayan, iptal edilen: {count}.",
 			"import_unknown": "Bu dosya, Pano Scrobbler veya Web Scrobbler'dan dışa aktarılmış bir dosya değil.",
 			"edit_hint": "Bu parça her çalındığında kullanılır. YouTube Music’in ayarını kullanmak için bir alanı boş bırakın.",
-			"preview_back": "Şimdi çalana geri dön",
+			"preview_back": "Şimdi çalıyora geri dön",
 			"applied_edit": "Düzenlemeniz",
 			"applied_split": "Başlık ayrımı",
 			"since": "{date} tarihinden beri skroplanıyor",
@@ -1322,7 +1322,7 @@
 		"anyway_hint_local": "İkinci kopyalar yalnızca YouTube çalma listelerine eklenir",
 		"adds": "+{count}",
 		"dupes_of": "{total} tanenin {count} tanesi zaten var",
-		"dupes_skip": "Tekrarlayanları atla"
+		"dupes_skip": "Yinelenenleri atla"
 	},
 	"import": {
 		"button": "İçe aktar",
