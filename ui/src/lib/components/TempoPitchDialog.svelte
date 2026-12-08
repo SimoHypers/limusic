@@ -92,6 +92,15 @@
 		void playback.now;
 		let bar: HTMLElement | null = null;
 		const observer = new ResizeObserver(() => measure());
+		// The bar slides up 64px on first play (`in:fly` in +layout.svelte); a rect read mid-slide
+		// keeps that offset and a ResizeObserver never fires for a transform, so measure the
+		// untransformed layout position instead (LyricsView reads line positions the same way: a
+		// running transform does not move `offsetTop`).
+		function layoutTop(el: HTMLElement): number {
+			let top = 0;
+			for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) top += n.offsetTop;
+			return top;
+		}
 		function measure() {
 			const current = document.querySelector<HTMLElement>('[data-player-bar]');
 			if (current !== bar) {
@@ -104,7 +113,7 @@
 				barGap = 80;
 				return;
 			}
-			const top = bar.getBoundingClientRect().top;
+			const top = layoutTop(bar);
 			barGap = Math.max(0, Math.round(window.innerHeight - top)) + 8;
 		}
 		measure();
