@@ -13,7 +13,8 @@
 //! `crates/innertube` keeps its own client on purpose. It is the other side of the transport
 //! boundary (context/11) and it configures a proxy per session, which is client-level state.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Desktop Chrome. YouTube serves the web `player.js` and the BotGuard endpoints against this, so
 /// the cipher fetcher and the PoToken minter both send it.
@@ -97,12 +98,13 @@ pub fn proxied<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
 /// password answered `407` to everything the webviews fetched on their own: the artwork was broken,
 /// and the one way through was the native dialog that the sign-in window happened to show. WebView2
 /// raises `BasicAuthenticationRequested` for a proxy challenge too, and a handler that fills in the
-/// response's credentials makes it retry the request with `Proxy-Authorization` — no dialog, no
+/// response's credentials makes it retry the request with `Proxy-Authorization`: no dialog, no
 /// change to the setting.
 ///
 /// Per window, because the event lives on the webview and not on the environment. A challenge that
 /// is not the proxy's is left alone, so a site's own `401` still prompts instead of receiving the
-/// proxy's password.
+/// proxy's password. Answers stop after a burst of them ([`allow_answer`]) and the dialog takes
+/// over, since a password the proxy rejects would otherwise loop the same request forever.
 #[cfg(windows)]
 pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
     use webview2_com::BasicAuthenticationRequestedEventHandler;
@@ -132,6 +134,13 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
             if !challenge_from_proxy(&args, &host, port) {
                 return Ok(());
             }
+            if !allow_answer() {
+                tracing::debug!(
+                    label,
+                    "webview2: burst of proxy auth answers spent, leaving it to the dialog"
+                );
+                return Ok(());
+            }
             if let Ok(response) = unsafe { args.Response() } {
                 unsafe {
                     let _ = response.SetUserName(&HSTRING::from(user.as_str()));
@@ -155,6 +164,45 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 pub fn answer_proxy_auth(_win: &tauri::WebviewWindow) {}
 
+/// How many challenges one burst is answered. Every artwork the page asks for at once raises its own
+/// challenge before WebView2 has the credentials cached, so one answer is not enough. A password the
+/// proxy rejects makes the same request retry and challenge again, indefinitely, and answering that
+/// forever keeps the native dialog off the screen, which is the only place it can be corrected.
+#[cfg_attr(not(windows), allow(dead_code))]
+const ANSWERS_PER_BURST: u32 = 8;
+
+/// Answers spent on the current burst, and when the last one was. Once the credentials are cached
+/// the challenges stop, so a challenge after a quiet spell is a proxy asking again (a restart, a
+/// rotated password) and gets a fresh allowance.
+#[cfg_attr(not(windows), allow(dead_code))]
+static ANSWERS: Mutex<Answers> = Mutex::new(Answers { spent: 0, last: None });
+
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Answers {
+    spent: u32,
+    last: Option<Instant>,
+}
+
+/// Whether this challenge gets the credentials, or the native dialog does.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn allow_answer() -> bool {
+    /// Nothing challenged for this long, so the last burst is over.
+    const QUIET: Duration = Duration::from_secs(60);
+
+    let mut answers = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let fresh = match answers.last {
+        Some(t) => now.saturating_duration_since(t) > QUIET,
+        None => true,
+    };
+    if fresh {
+        answers.spent = 0;
+    }
+    answers.spent += 1;
+    answers.last = Some(now);
+    answers.spent <= ANSWERS_PER_BURST
+}
+
 /// Whether a WebView2 challenge came from the proxy itself: the event is the same one a site's
 /// `401` raises, and the proxy's password is not that site's business.
 #[cfg(windows)]
@@ -177,45 +225,19 @@ fn challenge_from_proxy(
 /// carries no username, which is also what a proxy without authentication looks like.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn credentials(proxy: &str) -> Option<(String, String)> {
+    // Percent-decoded, since a password with `@` or `:` has to be encoded to survive the URI parse
+    // and WebView2 wants it back as typed. `decode_binary` leaves `+` a plus (`+` only means a space
+    // in form encoding) and passes an escape it cannot read through unchanged.
     let url = tauri::Url::parse(proxy).ok()?;
-    let user = percent_decode(url.username());
-    (!user.is_empty()).then(|| (user, percent_decode(url.password().unwrap_or_default())))
+    let user = decode(url.username());
+    let pass = decode(url.password().unwrap_or_default());
+    (!user.is_empty()).then_some((user, pass))
 }
 
-/// Percent-decodes one URI userinfo component (RFC 3986 §2.1). `+` stays a plus: it only means a
-/// space in form encoding, and a password typed into the settings field is not form-encoded.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match (
-            bytes[i],
-            bytes.get(i + 1).and_then(|h| hex(*h)),
-            bytes.get(i + 2).and_then(|l| hex(*l)),
-        ) {
-            (b'%', Some(hi), Some(lo)) => {
-                out.push(hi << 4 | lo);
-                i += 3;
-            }
-            (b, _, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn hex(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
-    }
+/// One userinfo component percent-decoded to its own `String`, so the decode's buffer does not have
+/// to outlive the borrow.
+fn decode(s: &str) -> String {
+    String::from_utf8_lossy(&urlencoding::decode_binary(s.as_bytes())).into_owned()
 }
 
 pub fn client() -> &'static reqwest::Client {
@@ -264,7 +286,7 @@ pub async fn wait_for_network() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{credentials, percent_decode, webview_url};
+    use super::{allow_answer, credentials, webview_url, ANSWERS, ANSWERS_PER_BURST};
 
     #[test]
     fn webview_url_takes_only_what_wry_can_build() {
@@ -300,11 +322,20 @@ mod tests {
     }
 
     #[test]
-    fn percent_decode_leaves_what_is_not_an_escape() {
-        assert_eq!(percent_decode("p%40ss"), "p@ss");
-        assert_eq!(percent_decode("a+b"), "a+b");
-        assert_eq!(percent_decode("50%"), "50%");
-        assert_eq!(percent_decode("%zz"), "%zz");
-        assert_eq!(percent_decode(""), "");
+    fn answers_stop_after_a_burst() {
+        let spent = || ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).spent;
+        let quiet = || {
+            ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).last = None;
+        };
+        ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).spent = 0;
+        for _ in 0..ANSWERS_PER_BURST {
+            assert!(allow_answer());
+        }
+        assert_eq!(spent(), ANSWERS_PER_BURST);
+        assert!(!allow_answer(), "a rejected password hands the request to the dialog");
+        // Not a wrong password, but a proxy that starts asking again: the burst is over.
+        quiet();
+        assert!(allow_answer());
+        assert_eq!(spent(), 1);
     }
 }
