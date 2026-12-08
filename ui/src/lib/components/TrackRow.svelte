@@ -3,6 +3,7 @@
 	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
 	import {
 		FavouriteIcon,
+		PauseIcon,
 		PlayIcon,
 		PlayListAddIcon,
 		ThumbsDownIcon,
@@ -16,7 +17,7 @@
 	import { SuggestedIcon } from '$lib/shuffleIcons';
 	import { lt } from '$lib/lt.svelte';
 	import { goto } from '$app/navigation';
-	import { anySaved, isLiked, openAddManyToPlaylist, ratingOf, savedPlaylists, toast, toggleRating } from '$lib/player.svelte';
+	import { anySaved, isLiked, openAddManyToPlaylist, playback, ratingOf, savedPlaylists, toast, toggleRating } from '$lib/player.svelte';
 	import { addedLabel, addedTitle, CELL, END, TITLE, type TrackColumn } from '$lib/trackcolumns';
 	import { tagOf } from '$lib/stats';
 	import { myPlays } from './TrackColumns.svelte';
@@ -115,10 +116,17 @@
 	// In a session as guest, clicking a song adds it to the shared queue instead of playing it —
 	// reflect that in the hover icon + label so the row doesn't lie.
 	const guestAdd = $derived(lt.role === 'guest');
+	// A row for the track that is already playing is a pause button: playing it again would restart
+	// it, and with crossfade on that is the song fading into itself (#920).
+	const togglesPause = $derived(active && !guestAdd);
 	// Only in select mode: at rest the row is a plain click-to-play row, with no checkbox and no
 	// Space/click rebinding.
 	const selectable = $derived(!!selection?.active && selectionKey !== undefined);
 	const selected = $derived(selection?.has(selectionKey) ?? false);
+
+	function togglePause() {
+		api.togglePause().catch((e) => toast.error(String(e)));
+	}
 
 	// In select mode the row's menu acts on the whole selection when this row is in it; otherwise it
 	// keeps adding just this row. While pages are still being fetched the floating bar disables its
@@ -149,6 +157,7 @@
 			select(e.shiftKey);
 			return;
 		}
+		if (togglesPause) return togglePause();
 		onplay();
 	}
 
@@ -194,7 +203,8 @@
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			onplay();
+			if (togglesPause) togglePause();
+			else onplay();
 		}
 	}
 </script>
@@ -251,7 +261,7 @@
 	aria-describedby={[selectable && selectionDescriptionId, suggestedMark && suggestedId]
 		.filter(Boolean)
 		.join(' ') || undefined}
-	aria-label={selectable ? t(guestAdd ? 'selection.track_guest' : 'selection.track', { title: song.title }) : guestAdd ? `Add ${song.title} to the session queue` : `Play ${song.title}`}
+	aria-label={selectable ? t(guestAdd ? 'selection.track_guest' : 'selection.track', { title: song.title }) : togglesPause ? `${playback.paused ? 'Play' : 'Pause'} ${song.title}` : guestAdd ? `Add ${song.title} to the session queue` : `Play ${song.title}`}
 	class="group flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-accent/10 {selected
 		? 'bg-primary/15'
 		: active
@@ -304,10 +314,20 @@
 							class="absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:invisible'}"
 						/>
 					{/if}
-					<HugeiconsIcon
-						icon={guestAdd ? PlayListAddIcon : PlayIcon}
-						class="invisible absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:visible'}"
-					/>
+					{#if togglesPause}
+						<!-- Same slot, but a pause mark: this row pauses the track instead of restarting it. -->
+						<HugeiconsIcon
+							icon={PauseIcon}
+							altIcon={PlayIcon}
+							showAlt={playback.paused}
+							class="invisible absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:visible'}"
+						/>
+					{:else}
+						<HugeiconsIcon
+							icon={guestAdd ? PlayListAddIcon : PlayIcon}
+							class="invisible absolute inset-0 m-auto h-3.5 w-3.5 {selectable ? '' : 'group-hover:visible'}"
+						/>
+					{/if}
 				</span>
 			{/if}
 			{#if !hideThumb}
@@ -478,11 +498,13 @@
 		<!-- Under a column header the checkmark sits by the duration, the thumbs that only show on
 		     hover to its left: at rest the row ends "✓ 3:06" instead of a mark, a gap, then the length. -->
 		{#if columns}{@render saved()}{/if}
-		{#if !compact && (columns ? columns.includes('duration') : duration)}
+		{#if !compact && (columns ? columns.includes('duration') : true)}
 			<!-- A fixed slot, or every mark to its left moves with the digits (#463). `tabular-nums`
 			     alone isn't enough: DM Sans has no tabular figures, and 10:00 is wider in any font.
-			     5ch holds up to 59:59; an hour-long track still widens its own row. -->
-			<span class="min-w-[5ch] shrink-0 text-right text-xs tabular-nums text-muted-foreground">{duration}</span>
+			     5ch holds up to 59:59; an hour-long track still widens its own row. The slot stays
+			     empty for a row whose stored length didn't survive (a listen recorded without one,
+			     #911), or the row ends a few pixels over from its neighbours. -->
+			<span class="min-w-[5ch] shrink-0 text-right text-xs tabular-nums text-muted-foreground">{duration ?? ''}</span>
 		{/if}
 		{#if compact}
 			<!-- Persistent, not hover-only: a filled heart is state the row has to keep showing. -->

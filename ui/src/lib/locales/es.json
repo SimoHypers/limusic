@@ -554,7 +554,9 @@
 			"lyrics_prefer_words_hint": "Las letras palabra por palabra de cualquier fuente tienen prioridad sobre las sincronizadas línea por línea de una fuente situada por encima. La primera vez que suena una canción, sus letras pueden tardar unos segundos más en aparecer.",
 			"auto_pause_other_audio": "Pausar cuando otras aplicaciones reproducen medios",
 			"auto_pause_other_audio_hint": "Pausa mientras otra aplicación, como una pestaña de navegador o un reproductor de video, reproducen medios, y se reproduce cuando paran. Sonidos de notificación o juegos no cuentan.",
-			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte."
+			"crossfade_lyrics_paused": "En pausa mientras editas o revisas letras para que el final de la canción no se corte.",
+			"lyrics_whole_line": "Resaltar líneas completas",
+			"lyrics_whole_line_hint": "La línea completa se ilumina mientras se canta, en vez de ir palabra por palabra."
 		},
 		"data": {
 			"clear_cache_button": "Limpiar caché",
@@ -571,7 +573,13 @@
 			"web": "Imágenes y caché web",
 			"web_hint": "Carátula y otros archivos que la ventana de la app ha cargado, guardados por el motor web de tu sistema.",
 			"other": "Otro",
-			"other_hint": "Registros, carátulas de tus archivos locales y archivos pequeños que Limusic necesita para reproducir canciones."
+			"other_hint": "Registros, carátulas de tus archivos locales y archivos pequeños que Limusic necesita para reproducir canciones.",
+			"backup_export": "Respalda tus datos",
+			"backup_export_hint": "Escribe tus configuraciones, playlists, historial de reproducción y conexiones en un archivo que tú conservas. Tu elijes que va en el.",
+			"backup_export_action": "Exportar",
+			"backup_restore": "Restaurar desde un respaldo",
+			"backup_restore_hint": "Lee un archivo de respaldo. Tu elijes que partes se restauran, y reemplazan lo que al momento se encuentra ahí.",
+			"backup_restore_action": "Importar"
 		},
 		"about": {
 			"description": "Un reproductor de música de escritorio hermoso, rápido y ligero, impulsado por Tauri y Svelte.",
@@ -667,7 +675,7 @@
 			"off": "Apagado",
 			"rebind": "Reasignar",
 			"recording": "Mantén un modificador + tecla...",
-			"wayland_hint": "Puede que no funcione en GNOME (Wayland).",
+			"wayland_hint": "En Wayland esto solo funciona mientras Limusic está en primer plano. Para usarlo desde cualquier lugar, copia su comando y asígnale una tecla en la configuración de tu escritorio.",
 			"clear": "Limpiar atajo",
 			"reset": "Restablecer valores predeterminados",
 			"conflict": "Este atajo ya está asignado a \"{action}\"",
@@ -696,7 +704,18 @@
 			"action_toggle_repeat": "Repetición",
 			"action_toggle_repeat_hint": "Modo de repetición: desactivado, todo, uno.",
 			"action_show_app": "Mostrar la aplicación",
-			"action_show_app_hint": "Muestra la ventana de Limusic en primer plano."
+			"action_show_app_hint": "Muestra la ventana de Limusic en primer plano.",
+			"hyprland_hint": "En Hyprland estas solo funcionan con Limusic en primer plano. Para usar uno en donde sea, copia su línea a hyprland.lua.",
+			"copy_command": "Copiar comando",
+			"copied": "Copiado",
+			"section_library": "Biblioteca",
+			"action_toggle_playlist": "Añadir / quitar de la playlist",
+			"action_toggle_playlist_hint": "Añade la canción actual a la playlist señalada, o presiona otra vez para quitarla.",
+			"target_playlist": "Playlist objetivo",
+			"target_playlist_hint": "Playlist usada por el atajo de añadir / quitar.",
+			"target_playlist_none": "Ninguna",
+			"playlist_notify": "Mostrar notificación",
+			"playlist_notify_hint": "Muestra una notificación cuando se añada o quite una canción."
 		},
 		"scrobbling": {
 			"account_disconnected": "Conecta tu cuenta de Last.fm para scrobblear lo que reproduces.",
@@ -1006,7 +1025,9 @@
 			"copied": "Copiado",
 			"auto_admit": "Dejar entrar a quien tenga el código",
 			"user_joined": "{user} se unió",
-			"allow_guests": "Dejar que todos controlen la reproducción"
+			"allow_guests": "Dejar que todos controlen la reproducción",
+			"err_already_in_room": "Sal de tu sala actual para unirte a otra",
+			"copy_link": "Copiar enlace"
 		},
 		"new_playlist": {
 			"where": "Dónde guardarla",
@@ -1137,7 +1158,8 @@
 			"qq": "Catálogo chino, fuerte en Mandopop y Cantopop.",
 			"kugou": "Catálogo chino, para pistas poco comunes.",
 			"unison": "Letras de la comunidad de Better Lyrics, en su mayoría palabra por palabra y sincronizadas con el vídeo exacto.",
-			"limusic": "Letras propias de Limusic, siempre palabra por palabra, sincronizadas para el video exacto."
+			"limusic": "Letras propias de Limusic, siempre palabra por palabra, sincronizadas para el video exacto.",
+			"lrcred": "Letras sincronizadas por pista, palabra por palabra si están disponibles."
 		},
 		"text_size": "Tamaño del texto",
 		"text_size_hint": "Hace las letras musicales más grandes o más pequeñas",
@@ -1173,7 +1195,8 @@
 		"save_lrc": "Guardar como un archivo LRC",
 		"save_lrc_hint": "Guarda tus letras como un archivo LRC, palabra por palabra, para otros reproductores y editores",
 		"save_lrc_done": "Letras guardadas",
-		"save_lrc_failed": "No se pudo guardar este archivo."
+		"save_lrc_failed": "No se pudo guardar este archivo.",
+		"lrcred_view": "Letras de Lrc.Red"
 	},
 	"queue": {
 		"title": "Cola"
@@ -1271,7 +1294,8 @@
 		"collab_left_unlisted": "La colaboración no se activó, y la playlist ahora está oculta en lugar de privada.",
 		"collab_joined": "Te uniste a una playlist colaborativa",
 		"collab_already_joined": "Ya eres colaborador en esta playlist.",
-		"collab_invite_invalid": "Este enlace de invitación ya no funciona. Es posible que el propietario haya desactivado la colaboración."
+		"collab_invite_invalid": "Este enlace de invitación ya no funciona. Es posible que el propietario haya desactivado la colaboración.",
+		"draft_deleted": "Borrador eliminado"
 	},
 	"history": {
 		"title": "Historial",
@@ -1772,7 +1796,7 @@
 		"edge_end": "Fin de {word}",
 		"edge_at_start": "{word} inicia al {time}",
 		"edge_at_end": "{word} terminal al {time}",
-		"drag_hint": "Arrastra un borde para ajustar el inicio o final de una palabra. Arrastra la pista para ver la canción alrededor. Cliquea una palabra para reproducir desde ella.",
+		"drag_hint": "Arrastra un borde para ajustar una palabra. Cliquea la pista o arrastra la regla para desplazar. Arrastra la pista para desplazarte horizontalmente.",
 		"lines": "Líneas",
 		"to_go": "{count} restantes",
 		"all_timed": "Todas las {count} sincronizadas",
@@ -1870,7 +1894,8 @@
 		"stale_keep_mark": "Marcar de todas maneras",
 		"err_unchanged_mark": "Esta canción ya esta marcada como instrumental.",
 		"err_rate_limited_mark": "Intenta otra vez después.",
-		"err_unavailable_mark": "Intenta otra vez en un momento."
+		"err_unavailable_mark": "Intenta otra vez en un momento.",
+		"scrub_hint": "Cliquea o arrastra para desplazar"
 	},
 	"limusic": {
 		"none_title": "No requiere cuenta",
@@ -1924,7 +1949,25 @@
 		"note_taken_down": "Retirada",
 		"note_quote": "\"{reason}\"",
 		"note_fixed_silent": "Un moderador lo corrigió antes de aprobarlo.",
-		"note_no_reason": "No se dio una razón."
+		"note_no_reason": "No se dio una razón.",
+		"drafts": {
+			"title": "Borradores de letras",
+			"hint": "Ediciones sin terminar de letras en este dispositivo.",
+			"count": "{count} guardados en este dispositivo",
+			"empty": "No tienes borradores",
+			"empty_hint": "Las letras que inicies en el editor se guardan aquí hasta que las envíes.",
+			"open": "Abrir",
+			"opening": "Abriendo…",
+			"progress": "{timed}/{total} líneas sincronizadas",
+			"editing_published": "Edición publicada",
+			"new": "Nuevo",
+			"delete_title": "¿Eliminar este borrador?",
+			"delete_desc": "Tu edición de letra sin finalizar para \"{title}\" será eliminada de este dispositivo.",
+			"delete_confirm": "Eliminar borrador",
+			"page": "Página {page} de {total}",
+			"prev_page": "Página previa",
+			"next_page": "Siguiente página"
+		}
 	},
 	"review": {
 		"title": "Revisar letras",
@@ -2171,5 +2214,50 @@
 		"card_minutes": "Minutos eschuchados",
 		"empty_title": "Todavía no hay nada que recordar",
 		"empty": "Reproduce algunas canciones en Limusic y tu Recap {year} se llenará aquí."
+	},
+	"backup": {
+		"export_title": "Exportar un respaldo",
+		"export_desc": "Elije que va en el archivo. Todo aquí se lee fresco desde este dispositivo.",
+		"export_action": "Guardar respaldo",
+		"export_done": "Respaldo guardado.",
+		"restore_title": "Restaurar desde un respaldo",
+		"restore_desc": "Elige un archivo de respaldo y luego qué partes quieres restaurar.",
+		"restore_action": "Restaurar y reiniciar",
+		"restore_done": "Respaldo restaurado.",
+		"choose_file": "Elije un archivo de respaldo",
+		"choose_file_hint": "Un archivo hecho por Limusic de formato .json.",
+		"kind_settings": "Configuración",
+		"kind_settings_hint": "Preferencias, el tema y apariencia, tus accesos directos, playlist fijadas y elementos guardados.",
+		"kind_playlists": "Playlists",
+		"unit_connections": "entradas",
+		"unit_connections_one": "entrada",
+		"not_in_file": "No se encuentra en este archivo",
+		"picked": "{n} de {total} seleccionados",
+		"file_made": "Creado con Limusic {version} el {date}",
+		"change_file": "Cambiar",
+		"warn_credentials": "El archivo contendrá las claves de tus cuentas. Cualquiera que lo tenga puede actuar como tú, así que guárdalo donde guardarías una contraseña.",
+		"warn_credentials_restore": "Este archivo contiene claves de una cuenta. Restaurarlo inicia sesión en esta computadora como quien haya creado este respaldo.",
+		"warn_replace": "Lo que elijes reemplaza lo que está en esta computadora al momento.",
+		"restart_note": "Limusic se reinicia cuando lo aplicas.",
+		"file_filter": "Respaldo de Limusic",
+		"error_bad_file": "Ese archivo no es un respaldo de Limusic, o está dañado.",
+		"error_too_new": "Ese respaldo fue hecho por una version más reciente de Limusic.",
+		"kind_playlists_hint": "Las playlists guardadas en esta computadora, con sus canciones, así que se abren sin conexión.",
+		"kind_history": "Historial de reproducción",
+		"kind_history_hint": "Cada reproducción, lo cual conforma tus Estadísticas y En repetición.",
+		"kind_connections": "Conexiones",
+		"kind_connections_hint": "Qué servicios están vinculados y bajo qué nombre: Last.fm, ListenBrainz, Limusic, Discord y Escuchar Juntos.",
+		"kind_credentials": "Credenciales",
+		"kind_credentials_hint": "Las claves y cookies que te mantienen conectado a YouTube Music y cada servicio de arriba.",
+		"group_data": "Tus datos",
+		"group_sign_in": "Inicios de sesión",
+		"unit_settings": "preferencias",
+		"unit_settings_one": "preferencia",
+		"unit_playlists": "playlists",
+		"unit_playlists_one": "playlist",
+		"unit_history": "reproducciones",
+		"unit_history_one": "reproducción",
+		"unit_credentials": "claves",
+		"unit_credentials_one": "clave"
 	}
 }

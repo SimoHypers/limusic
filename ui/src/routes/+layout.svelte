@@ -44,7 +44,9 @@
 	import ChannelPicker from '$lib/components/ChannelPicker.svelte';
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
+	import LinkSharePrompt from '$lib/components/LinkSharePrompt.svelte';
 	import ImportDialog from '$lib/components/ImportDialog.svelte';
+	import BackupDialog from '$lib/components/BackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
@@ -373,7 +375,9 @@
 	<ChannelPicker />
 	<ListenTogether />
 	<LinkDialog />
+	<LinkSharePrompt />
 	<ImportDialog />
+	<BackupDialog />
 	<KaraokeSetupDialog />
 
 	<!-- The notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to

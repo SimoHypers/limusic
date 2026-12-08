@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from './i18n.svelte';
+import type { SearchState } from './personal';
 
 /** How the signed-in user rated a track (innertube `Rating`). The three states are mutually
  *  exclusive: liking a disliked track clears the dislike, and vice versa. */
@@ -1863,6 +1864,10 @@ export interface LinkDevice {
 	name: string;
 	online: boolean;
 	playing: boolean;
+	/** History and searches shared with it; null until the user answered. */
+	share: boolean | null;
+	/** Its last hello said it shares history back; null until it said hello. */
+	theyShare: boolean | null;
 }
 export interface LinkState {
 	/** `off`: no link. `unsupported`: a server of the user's own predates linking and never
@@ -1883,6 +1888,10 @@ export interface LinkState {
 	isPlaying: boolean;
 	/** The player bar shows and controls the player's playback, not this desktop's. */
 	remote: boolean;
+	/** A device waiting on "share history and searches with it?". */
+	prompt: { id: string; name: string } | null;
+	/** Appearance's "Match my other devices". */
+	matchTheme: boolean;
 }
 
 export const linkState = () => invoke<LinkState>('link_state');
@@ -1896,8 +1905,73 @@ export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { d
 export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 	listen<LinkState>('link-state', (e) => cb(e.payload));
 
+// Ecosystem sync (src-tauri/src/devicelink/sync.rs): the webview owns searches and the look, so
+// it pushes them on every change and applies what a linked device sends.
+export const linkSetSharing = (deviceId: string, on: boolean) =>
+	invoke<void>('link_set_sharing', { deviceId, on });
+export const linkSetMatchTheme = (on: boolean) => invoke<void>('link_set_match_theme', { on });
+export const linkSyncSearches = (searches: SearchState) =>
+	invoke<void>('link_sync_searches', { searches });
+/** The look as linked devices share it (`sync_theme` without `kind` and `at_ms`). */
+export interface LinkLook {
+	theme: string;
+	accent: string | null;
+	hue: number | null;
+	radius_px: number | null;
+	font_body: string | null;
+	font_heading: string | null;
+}
+export const linkSyncLook = (look: LinkLook, user: boolean) =>
+	invoke<void>('link_sync_look', { look, user });
+export const onLinkSyncSearches = (cb: (s: Partial<SearchState>) => void): Promise<UnlistenFn> =>
+	listen<Partial<SearchState>>('link-sync-searches', (e) => cb(e.payload));
+export const onLinkSyncTheme = (cb: (l: Partial<LinkLook>) => void): Promise<UnlistenFn> =>
+	listen<Partial<LinkLook>>('link-sync-theme', (e) => cb(e.payload));
+
 export const getMatugenTheme = () => invoke<string | null>('get_matugen_theme');
 export const onMatugenThemeChanged = (cb: (css: string | null) => void): Promise<UnlistenFn> =>
 	listen<string | null>('matugen-theme-changed', (event) => cb(event.payload));
 export const startMatugenWatcher = () => invoke<void>('start_matugen_watcher');
 export const stopMatugenWatcher = () => invoke<void>('stop_matugen_watcher');
+
+/** How much one section of a backup file holds. */
+export interface BackupCounts {
+	settings: number;
+	web: number;
+	playlists: number;
+	playlist_tracks: number;
+	plays: number;
+	songs: number;
+	connections: number;
+	credentials: number;
+	accounts: number;
+}
+
+/** What a backup file holds, or what one would hold right now. */
+export interface BackupManifest {
+	app_version: string;
+	exported_at: number;
+	version: number;
+	/** The sections present, in the dialog's order: `settings`, `playlists`, `history`,
+	 *  `connections`, `credentials`. */
+	present: string[];
+	counts: BackupCounts;
+}
+
+/** The webview preferences to write back after a restore, `null` unless Settings was in it. */
+export interface BackupRestored {
+	web: Record<string, string> | null;
+	counts: BackupCounts;
+}
+
+/** Write the ticked sections to a file the person picks. `false` when they cancelled the dialog.
+ *  `filter` names the file type in that dialog, so it is the caller's to word in its own language. */
+export const backupExport = (kinds: string[], web: string, name: string, filter: string) =>
+	invoke<boolean>('backup_export', { kinds, web, name, filter });
+/** What the export picker offers: every section with the count it would carry right now. */
+export const backupLive = (web: string) => invoke<BackupManifest>('backup_live', { web });
+/** What a chosen file holds, without writing anything. */
+export const backupManifest = (path: string) => invoke<BackupManifest>('backup_manifest', { path });
+/** Put the ticked sections back. */
+export const backupRestore = (path: string, kinds: string[]) =>
+	invoke<BackupRestored>('backup_restore', { path, kinds });

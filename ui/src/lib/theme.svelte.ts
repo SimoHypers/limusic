@@ -20,9 +20,11 @@ import { artworkAccent, toAccent, warmAccent } from './artcolor';
 import {
 	allowFontFile,
 	getMatugenTheme,
+	linkSyncLook,
 	onMatugenThemeChanged,
 	startMatugenWatcher,
-	stopMatugenWatcher
+	stopMatugenWatcher,
+	type LinkLook
 } from './api';
 
 export type ThemeId =
@@ -168,7 +170,10 @@ export const appearance = $state({
 	theaterClockSide: 'right' as 'left' | 'right',
 	theaterClockFormat: 'auto' as 'auto' | '12' | '24',
 	enhancedLyrics: false,
-	...LYRICS_DEFAULTS
+	...LYRICS_DEFAULTS,
+	/** Lyrics highlight the whole line as it is sung instead of sweeping word by word. For anyone
+	 *  who reads better without the words lighting up one at a time, whatever the style above. */
+	lyricsWholeLine: false
 });
 
 export type LyricsAnim = 'bounce' | 'float' | 'wave' | 'pop' | 'slide' | 'none';
@@ -293,6 +298,7 @@ export function applyTheme(id: ThemeId): void {
 	theme.id = THEMES.some((t) => t.id === id) ? id : THEMES[0].id;
 	apply();
 	localStorage.setItem(KEY, theme.id);
+	pushLook(true);
 }
 
 const persist = () => localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
@@ -301,6 +307,60 @@ export function setCustom(patch: Partial<Custom>): void {
 	Object.assign(custom, patch);
 	apply();
 	persist();
+	pushLook(true);
+}
+
+// --- Linked devices (src-tauri/src/devicelink/sync.rs) -----------------------------------------
+// With "Match my other devices" on, the look travels between linked devices: the preset, the
+// custom accent, hue and roundness, and the bundled fonts by the label both apps show. Font files
+// stay on their own device, so one of them goes as null (the theme's own).
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const fontLabel = (value: string | null) => FONTS.find((f) => f.value === value)?.label ?? null;
+
+/** The look as linked devices share it. Radius travels in px, the phone's unit. */
+export function linkLook(): LinkLook {
+	return {
+		theme: theme.id,
+		accent: custom.accent && HEX.test(custom.accent) ? custom.accent.toLowerCase() : null,
+		hue: custom.hue,
+		radius_px: custom.radius === null ? null : custom.radius * 16,
+		font_body: fontLabel(custom.fontSans),
+		font_heading: fontLabel(custom.fontHeading)
+	};
+}
+
+let lookPush: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Tell the link what the look is. `user`: changed here by hand, so the link stamps and sends it,
+ * once a dragged slider settles. Otherwise (startup, a look applied from another device) it is only
+ * kept for the next device that says hello.
+ */
+export function pushLook(user = false): void {
+	clearTimeout(lookPush);
+	const send = () => linkSyncLook(linkLook(), user).catch(() => {});
+	if (user) lookPush = setTimeout(send, 500);
+	else send();
+}
+
+/** Another device's look, newer than ours. An unknown theme or font keeps ours; font files stay. */
+export function applyLinkedLook(look: Partial<LinkLook>): void {
+	if (THEMES.some((t) => t.id === look.theme)) theme.id = look.theme as ThemeId;
+	const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+	const font = (label: unknown, mine: string | null) =>
+		typeof label === 'string' ? (FONTS.find((f) => f.label === label)?.value ?? mine) : null;
+	const px = num(look.radius_px);
+	Object.assign(custom, {
+		accent: typeof look.accent === 'string' && HEX.test(look.accent) ? look.accent.toLowerCase() : null,
+		hue: num(look.hue),
+		radius: px === null ? null : px / 16,
+		fontSans: font(look.font_body, custom.fontSans),
+		fontHeading: font(look.font_heading, custom.fontHeading)
+	});
+	apply();
+	localStorage.setItem(KEY, theme.id);
+	persist();
+	pushLook();
 }
 
 /** Drops the overrides. Loaded font *files* stay: they're assets, not a setting. */
@@ -606,7 +666,8 @@ export function initTheme(): void {
 			'matugen',
 			'theaterClock',
 			'enhancedLyrics',
-			'enhancedLyricsLineSync'
+			'enhancedLyricsLineSync',
+			'lyricsWholeLine'
 		] as const) {
 			if (typeof saved?.[k] === 'boolean') appearance[k] = saved[k];
 		}

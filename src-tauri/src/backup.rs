@@ -1,0 +1,760 @@
+//! Backup and restore of the user's own data.
+//!
+//! One JSON file, split into the five sections the dialog offers (`KINDS`), so a copy can be made
+//! without the credentials in it, and restored a section at a time. Caches are never in it: stream
+//! URLs, lyrics, YouTube playlist contents, Spotify import matches and the index of the user's own
+//! files all rebuild themselves, and the karaoke models are gigabytes.
+//!
+//! `format` and `version` come first and are checked first: a file from a later release is refused
+//! rather than half understood. Every section is optional, and a section the file lacks is never
+//! touched on restore, which is what makes restoring one of them safe.
+//!
+//! The webview's own preferences (theme, appearance, the `limusic:personal` grid) live in
+//! localStorage, which only the SPA can read, so the UI hands them in as `web` on export and writes
+//! `Restored::web` back on restore.
+
+use std::collections::BTreeMap;
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+
+use crate::db::{now_secs, Db};
+
+pub const FORMAT: &str = "limusic-backup";
+pub const VERSION: u32 = 1;
+
+/// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
+/// UI ticks exactly these.
+pub const KINDS: [&str; 5] = ["settings", "playlists", "history", "connections", "credentials"];
+
+/// Settings rows that are a preference but that only Rust writes, so `UI_SETTINGS` does not name
+/// them: the Shortcuts, the blocked artists, the local folders, where the mini player sits, the
+/// Listen Together options and the karaoke setup.
+const PREFERENCE_KEYS: [&str; 10] = [
+    "global_hotkeys",
+    "blocked_artists",
+    "local_folders",
+    "mini_compact",
+    "mini_position",
+    "karaoke_model",
+    "karaoke_device",
+    "karaoke_cache_limit_mb",
+    "lt_auto_admit",
+    "lt_guest_control",
+];
+
+/// Settings rows that are neither a preference nor a way into an account: caches and markers a copy
+/// has no business carrying. `potoken_session` is a YouTube attestation that expires in about
+/// twelve hours, `lyrics_boidu` and `local_scan_version` are one-shot migration markers, `live_video`
+/// and the queue are where this session got to, the import rows are a running throttle, and the
+/// playlist index rows say when the mirror of the user's YouTube playlists last synced. Named here
+/// so a test holds `is_preference` to it: the allow list keeps them out on its own.
+#[cfg(test)]
+const INTERNAL_KEYS: [&str; 11] = [
+    "potoken_session",
+    "lyrics_boidu",
+    "local_scan_version",
+    "import_cooldown_until",
+    "import_search_budget",
+    "playlist_index_readonly",
+    "playlist_index_synced_at_v2",
+    "live_video",
+    "queue_json",
+    "queue_index",
+    "queue_position",
+];
+
+/// Settings rows that are a signed-in service rather than a preference. The way into them is in
+/// `CREDENTIAL_KEYS`, so a connections-only copy names the account without carrying the secret.
+const CONNECTION_KEYS: [&str; 7] = [
+    "lastfm_username",
+    "listenbrainz_url",
+    "listenbrainz_username",
+    "limusic_handle",
+    "limusic_anonymous",
+    "discord_rpc_config",
+    "lt_server_url",
+];
+
+/// Settings rows that are a way back into an account. `device_link` holds a pairing secret, and
+/// `active_account` is the pointer into the `accounts` rows, which are cookies themselves.
+/// `account_selection_pending` goes with them because it belongs to the identity: the app clears
+/// it together with the others (`Db::clear_auth_identity`), and a stale one would hold back the
+/// restored account's channel.
+const CREDENTIAL_KEYS: [&str; 11] = [
+    "session_cookie",
+    "selected_identity_json",
+    "data_sync_id",
+    "account_json",
+    "visitor_data",
+    "active_account",
+    "lastfm_session_key",
+    "listenbrainz_token",
+    "limusic_token",
+    "device_link",
+    "account_selection_pending",
+];
+
+/// A preference that stays on this machine: `proxy` is the address this install reaches the network
+/// through, free text that can hold `user:pass@` (see where `lib.rs` reads it), so the section the
+/// dialog presents as the safe one never has a password in it. `autostart` mirrors the OS login
+/// entry, which only `set_setting` writes: restoring the row alone would leave the two disagreeing.
+const LOCAL_ONLY_KEYS: [&str; 2] = ["proxy", "autostart"];
+
+/// Whether a settings row is a preference, and so belongs to the Settings section: an allow list,
+/// not a deny list, so a row a later release adds is neither carried by a copy nor deleted by a
+/// restore, and a secret cannot join one by being written to a new key.
+fn is_preference(key: &str) -> bool {
+    (crate::commands::UI_SETTINGS.contains(&key) || PREFERENCE_KEYS.contains(&key))
+        && !CONNECTION_KEYS.contains(&key)
+        && !CREDENTIAL_KEYS.contains(&key)
+        && !LOCAL_ONLY_KEYS.contains(&key)
+}
+
+/// Every preference this release knows, which is what a settings restore clears before writing the
+/// file's: one the file lacks goes back to its default, as the rest of a restore replaces rather
+/// than merges.
+fn preference_keys() -> impl Iterator<Item = &'static str> {
+    crate::commands::UI_SETTINGS
+        .iter()
+        .chain(PREFERENCE_KEYS.iter())
+        .copied()
+        .filter(|k| is_preference(k))
+}
+
+/// One file. An absent section is what a tick in the dialog left out.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Backup {
+    pub format: String,
+    pub version: u32,
+    pub app_version: String,
+    pub exported_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playlists: Option<PlaylistsPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<HistoryPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connections: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credentials: Option<CredentialsPart>,
+}
+
+/// Preferences and the webview's own.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsPart {
+    pub values: BTreeMap<String, String>,
+    pub web: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaylistsPart {
+    pub playlists: Vec<PlaylistRow>,
+    pub tracks: Vec<PlaylistTrackRow>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryPart {
+    pub listens: Vec<ListenRow>,
+    pub songs: Vec<SongRow>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CredentialsPart {
+    pub values: BTreeMap<String, String>,
+    pub accounts: Vec<AccountRow>,
+}
+
+/// One row of `local_playlists`. The id is kept because the tracks below it, a Shortcut and a
+/// sidebar pin all name the playlist by it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistRow {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistTrackRow {
+    pub id: i64,
+    pub playlist_id: i64,
+    pub video_id: String,
+    pub song_json: String,
+    pub added_at: i64,
+    pub pos: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListenRow {
+    pub id: i64,
+    pub video_id: String,
+    pub played_at: i64,
+    pub secs: i64,
+    /// The linked device a play came from, '' for this one. Absent in files from before sync.
+    #[serde(default)]
+    pub origin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SongRow {
+    pub video_id: String,
+    pub song_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountRow {
+    pub id: String,
+    pub session_cookie: String,
+    pub data_sync_id: Option<String>,
+    pub selected_identity_json: Option<String>,
+    pub account_json: Option<String>,
+    pub visitor_data: Option<String>,
+    pub added_at: i64,
+}
+
+/// How much one file holds, section by section. Numbers only, so the UI words them in the user's
+/// language.
+#[derive(Debug, Default, Serialize)]
+pub struct Counts {
+    pub settings: usize,
+    pub web: usize,
+    pub playlists: usize,
+    pub playlist_tracks: usize,
+    pub plays: usize,
+    pub songs: usize,
+    pub connections: usize,
+    pub credentials: usize,
+    pub accounts: usize,
+}
+
+impl Backup {
+    fn counts(&self) -> Counts {
+        let mut c = Counts::default();
+        if let Some(s) = &self.settings {
+            c.settings = s.values.len();
+            c.web = s.web.len();
+        }
+        if let Some(p) = &self.playlists {
+            c.playlists = p.playlists.len();
+            c.playlist_tracks = p.tracks.len();
+        }
+        if let Some(h) = &self.history {
+            c.plays = h.listens.len();
+            c.songs = h.songs.len();
+        }
+        if let Some(v) = &self.connections {
+            c.connections = v.len();
+        }
+        if let Some(cr) = &self.credentials {
+            c.credentials = cr.values.len();
+            c.accounts = cr.accounts.len();
+        }
+        c
+    }
+
+    fn present(&self) -> Vec<&'static str> {
+        let has = |k: &str| match k {
+            "settings" => self.settings.is_some(),
+            "playlists" => self.playlists.is_some(),
+            "history" => self.history.is_some(),
+            "connections" => self.connections.is_some(),
+            "credentials" => self.credentials.is_some(),
+            _ => false,
+        };
+        KINDS.into_iter().filter(|k| has(k)).collect()
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Manifest {
+    pub app_version: String,
+    pub exported_at: i64,
+    pub version: u32,
+    /// The sections this file has, in `KINDS` order.
+    pub present: Vec<&'static str>,
+    pub counts: Counts,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Restored {
+    /// The webview preferences to write back, and `None` when Settings was not among the restored
+    /// sections, which is not the same as a settings section that carries no preferences.
+    pub web: Option<BTreeMap<String, String>>,
+    pub counts: Counts,
+}
+
+/// The sections `kinds` names, read out of the live database.
+pub fn export(db: &Db, kinds: &[String], web: BTreeMap<String, String>) -> Result<Backup, String> {
+    let want = |k: &str| kinds.iter().any(|x| x == k);
+    let all = db.all_settings();
+    let mut b = Backup {
+        format: FORMAT.into(),
+        version: VERSION,
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        exported_at: now_secs(),
+        ..Default::default()
+    };
+    if want("settings") {
+        b.settings = Some(SettingsPart { values: settings_of(&all, is_preference), web });
+    }
+    if want("playlists") {
+        b.playlists = Some(db.with_conn(playlists).map_err(|e| e.to_string())?);
+    }
+    if want("history") {
+        b.history = Some(db.with_conn(history).map_err(|e| e.to_string())?);
+    }
+    if want("connections") {
+        b.connections = Some(settings_of(&all, |k| CONNECTION_KEYS.contains(&k)));
+    }
+    if want("credentials") {
+        b.credentials = Some(CredentialsPart {
+            values: settings_of(&all, |k| CREDENTIAL_KEYS.contains(&k)),
+            accounts: db.with_conn(accounts).map_err(|e| e.to_string())?,
+        });
+    }
+    Ok(b)
+}
+
+/// Every section, for the dialog's counts when it opens the export picker.
+pub fn manifest(db: &Db, web: BTreeMap<String, String>) -> Result<Manifest, String> {
+    let b = export(db, &KINDS.map(str::to_owned), web)?;
+    Ok(Manifest {
+        app_version: b.app_version.clone(),
+        exported_at: b.exported_at,
+        version: b.version,
+        present: b.present(),
+        counts: b.counts(),
+    })
+}
+
+/// The file behind `text`, or the code the UI words (`bad_format`, `too_new`, `unreadable`).
+pub fn parse(text: &str) -> Result<Backup, String> {
+    let b: Backup = serde_json::from_str(text).map_err(|_| "unreadable".to_owned())?;
+    if b.format != FORMAT {
+        return Err("bad_format".into());
+    }
+    if b.version > VERSION {
+        return Err("too_new".into());
+    }
+    Ok(b)
+}
+
+pub fn read_manifest(text: &str) -> Result<Manifest, String> {
+    let b = parse(text)?;
+    Ok(Manifest {
+        app_version: b.app_version.clone(),
+        exported_at: b.exported_at,
+        version: b.version,
+        present: b.present(),
+        counts: b.counts(),
+    })
+}
+
+/// Put the sections `kinds` names back, all of them or none. `Err("missing:<kind>")` when the file
+/// holds nothing for one the caller asked for: the dialog never offers it, a hand-edited file can.
+pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String> {
+    let want = |k: &str| kinds.iter().any(|x| x == k);
+    for kind in KINDS {
+        if !want(kind) {
+            continue;
+        }
+        if !b.present().contains(&kind) {
+            return Err(format!("missing:{kind}"));
+        }
+    }
+    db.in_transaction(|conn| {
+        if let Some(s) = b.settings.as_ref().filter(|_| want("settings")) {
+            // Every preference this release knows, so a key the file doesn't have goes back to its
+            // default rather than keeping whatever this install had. Only preferences are written
+            // back: a hand-edited file cannot smuggle a credential or a cache in through this.
+            for key in preference_keys() {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
+            write_settings(conn, &only(&s.values, is_preference))?;
+        }
+        if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
+            for key in CONNECTION_KEYS {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
+            write_settings(conn, &only(c, |k| CONNECTION_KEYS.contains(&k)))?;
+        }
+        if let Some(cr) = b.credentials.as_ref().filter(|_| want("credentials")) {
+            for key in CREDENTIAL_KEYS {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
+            write_settings(conn, &only(&cr.values, |k| CREDENTIAL_KEYS.contains(&k)))?;
+            conn.execute("DELETE FROM accounts", [])?;
+            for a in &cr.accounts {
+                conn.execute(
+                    "INSERT INTO accounts(id, session_cookie, data_sync_id, selected_identity_json, \
+                     account_json, visitor_data, added_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        a.id,
+                        a.session_cookie,
+                        a.data_sync_id,
+                        a.selected_identity_json,
+                        a.account_json,
+                        a.visitor_data,
+                        a.added_at
+                    ],
+                )?;
+            }
+        }
+        if let Some(p) = b.playlists.as_ref().filter(|_| want("playlists")) {
+            conn.execute("DELETE FROM local_playlist_tracks", [])?;
+            conn.execute("DELETE FROM local_playlists", [])?;
+            for pl in &p.playlists {
+                conn.execute(
+                    "INSERT INTO local_playlists(id, title, description, created_at, updated_at) \
+                     VALUES(?1, ?2, ?3, ?4, ?5)",
+                    params![pl.id, pl.title, pl.description, pl.created_at, pl.updated_at],
+                )?;
+            }
+            for t in &p.tracks {
+                conn.execute(
+                    "INSERT INTO local_playlist_tracks(id, playlist_id, video_id, song_json, \
+                     added_at, pos) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![t.id, t.playlist_id, t.video_id, t.song_json, t.added_at, t.pos],
+                )?;
+            }
+        }
+        if let Some(h) = b.history.as_ref().filter(|_| want("history")) {
+            conn.execute("DELETE FROM listens", [])?;
+            conn.execute("DELETE FROM listen_songs", [])?;
+            for l in &h.listens {
+                // A file from before `listens_play` can hold the same play twice: keep the longest.
+                conn.execute(
+                    "INSERT INTO listens(id, video_id, played_at, secs, origin)
+                     VALUES(?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                    params![l.id, l.video_id, l.played_at, l.secs, l.origin],
+                )?;
+            }
+            for s in &h.songs {
+                conn.execute(
+                    "INSERT INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
+                    params![s.video_id, s.song_json],
+                )?;
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(Restored {
+        web: b.settings.as_ref().filter(|_| want("settings")).map(|s| s.web.clone()),
+        counts: b.counts(),
+    })
+}
+
+fn settings_of(all: &[(String, String)], keep: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
+    all.iter().filter(|(k, _)| keep(k)).cloned().collect()
+}
+
+/// The rows of `values` that belong to the section being restored. A valid file can still carry a
+/// key under the wrong section, and Connections must never land a cookie past the Credentials
+/// warning.
+fn only(
+    values: &BTreeMap<String, String>,
+    keep: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    values.iter().filter(|(k, _)| keep(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+fn write_settings(conn: &Connection, values: &BTreeMap<String, String>) -> rusqlite::Result<()> {
+    for (key, value) in values {
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+    }
+    Ok(())
+}
+
+fn playlists(conn: &Connection) -> rusqlite::Result<PlaylistsPart> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, description, created_at, updated_at FROM local_playlists ORDER BY id",
+    )?;
+    let list = stmt
+        .query_map([], |r| {
+            Ok(PlaylistRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                description: r.get(2)?,
+                created_at: r.get(3)?,
+                updated_at: r.get(4)?,
+            })
+        })?
+        .flatten()
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT id, playlist_id, video_id, song_json, added_at, pos \
+         FROM local_playlist_tracks ORDER BY id",
+    )?;
+    let tracks = stmt
+        .query_map([], |r| {
+            Ok(PlaylistTrackRow {
+                id: r.get(0)?,
+                playlist_id: r.get(1)?,
+                video_id: r.get(2)?,
+                song_json: r.get(3)?,
+                added_at: r.get(4)?,
+                pos: r.get(5)?,
+            })
+        })?
+        .flatten()
+        .collect();
+    Ok(PlaylistsPart { playlists: list, tracks })
+}
+
+fn history(conn: &Connection) -> rusqlite::Result<HistoryPart> {
+    let mut stmt =
+        conn.prepare("SELECT id, video_id, played_at, secs, origin FROM listens ORDER BY id")?;
+    let listens = stmt
+        .query_map([], |r| {
+            Ok(ListenRow {
+                id: r.get(0)?,
+                video_id: r.get(1)?,
+                played_at: r.get(2)?,
+                secs: r.get(3)?,
+                origin: r.get(4)?,
+            })
+        })?
+        .flatten()
+        .collect();
+    let mut stmt =
+        conn.prepare("SELECT video_id, song_json FROM listen_songs ORDER BY video_id")?;
+    let songs = stmt
+        .query_map([], |r| Ok(SongRow { video_id: r.get(0)?, song_json: r.get(1)? }))?
+        .flatten()
+        .collect();
+    Ok(HistoryPart { listens, songs })
+}
+
+fn accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, session_cookie, data_sync_id, selected_identity_json, account_json, \
+         visitor_data, added_at FROM accounts ORDER BY added_at",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(AccountRow {
+            id: r.get(0)?,
+            session_cookie: r.get(1)?,
+            data_sync_id: r.get(2)?,
+            selected_identity_json: r.get(3)?,
+            account_json: r.get(4)?,
+            visitor_data: r.get(5)?,
+            added_at: r.get(6)?,
+        })
+    })?;
+    Ok(rows.flatten().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Db {
+        Db::open(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    fn kinds() -> Vec<String> {
+        KINDS.map(str::to_owned).to_vec()
+    }
+
+    /// One of everything a backup is for: a preference, a connection, a credential, a play, a
+    /// playlist, the song a play was filed as, and a lyric picked by hand.
+    fn seed(db: &Db) {
+        db.set_setting("volume", "42");
+        db.set_setting("lastfm_username", "someone");
+        db.set_setting("session_cookie", "SID=secret");
+        db.set_setting("lastfm_session_key", "lastfm-secret");
+        db.set_setting("proxy", "http://me:hunter2@proxy.local:8080");
+        db.set_setting("potoken_session", "{\"token\":\"attested\"}");
+        db.in_transaction(|c| {
+            c.execute("INSERT INTO listens(id, video_id, played_at, secs) VALUES(1, 'v1', 100, 30)", [])?;
+            c.execute("INSERT INTO listen_songs(video_id, song_json) VALUES('v1', '{\"title\":\"One\"}')", [])?;
+            c.execute("INSERT INTO local_playlists(id, title, description, created_at, updated_at) VALUES(7, 'Mix', '', 1, 2)", [])?;
+            c.execute("INSERT INTO local_playlist_tracks(playlist_id, video_id, song_json, added_at) VALUES(7, 'v1', '{}', 3)", [])?;
+            c.execute("INSERT INTO lyrics_cache(video_id, lyrics, fetched_at) VALUES('v1', '{\"pinned\":true}', 5)", [])?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_full_file_round_trips() {
+        let source = db();
+        seed(&source);
+        let text =
+            serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+
+        let target = db();
+        let kept = |c: &Connection, lyric: &str| {
+            c.execute(
+                "INSERT INTO lyrics_cache(video_id, lyrics, fetched_at) VALUES('local', ?1, 1)",
+                [lyric],
+            )
+        };
+        target
+            .with_conn(|c| {
+                kept(c, "{\"pinned\":true}")?;
+                Ok(())
+            })
+            .unwrap();
+        let restored = restore(&target, &parse(&text).unwrap(), &kinds()).unwrap();
+
+        assert_eq!(target.get_setting("volume").as_deref(), Some("42"));
+        assert_eq!(target.get_setting("lastfm_username").as_deref(), Some("someone"));
+        assert_eq!(target.get_setting("session_cookie").as_deref(), Some("SID=secret"));
+        assert_eq!(restored.counts.plays, 1);
+        assert_eq!(restored.counts.playlists, 1);
+        assert!(!text.contains("pinned"), "lyrics are not in the file");
+        assert!(
+            target
+                .with_conn(|c| Ok(c.query_row(
+                    "SELECT lyrics FROM lyrics_cache WHERE video_id = 'local'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )?))
+                .is_ok(),
+            "a restore leaves this install's lyrics alone"
+        );
+        let again =
+            serde_json::to_string(&export(&target, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+        let a = serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        let b = serde_json::from_str::<serde_json::Value>(&again).unwrap();
+        assert_eq!(a["history"], b["history"], "the same play comes back");
+        assert_eq!(a["playlists"], b["playlists"], "the same playlist comes back");
+        assert_eq!(a["settings"], b["settings"], "the same settings come back");
+    }
+
+    #[test]
+    fn a_copy_without_credentials_holds_no_secret() {
+        let source = db();
+        seed(&source);
+        let kinds = vec!["settings".to_owned(), "playlists".to_owned(), "history".to_owned()];
+        let text =
+            serde_json::to_string(&export(&source, &kinds, BTreeMap::new()).unwrap()).unwrap();
+        assert!(!text.contains("SID=secret"), "the session cookie stays behind");
+        assert!(!text.contains("lastfm_session_key"));
+        assert!(!text.contains("potoken_session"), "an expiring attestation is not a setting");
+        assert!(
+            !text.contains("hunter2"),
+            "a proxy address can hold a password, so it stays behind"
+        );
+        assert!(text.contains("42"), "an ordinary preference goes along");
+    }
+
+    #[test]
+    fn one_section_restores_alone() {
+        let source = db();
+        seed(&source);
+        let text =
+            serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+        let target = db();
+        target.set_setting("volume", "7");
+        let restored = restore(&target, &parse(&text).unwrap(), &["playlists".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("volume").as_deref(), Some("7"), "settings were left alone");
+        assert!(restored.web.is_none(), "and the UI is handed no preferences to write");
+        assert_eq!(target.with_conn(playlists).unwrap().playlists.len(), 1);
+    }
+
+    /// The bug that made the first version of this sign people out of everything: the section the
+    /// dialog ticks by default deleted the rows it is not supposed to touch.
+    #[test]
+    fn a_settings_restore_leaves_every_other_row_alone() {
+        let source = db();
+        seed(&source);
+        source.set_setting("crossfade", "1");
+        let text = serde_json::to_string(
+            &export(&source, &["settings".to_owned()], BTreeMap::new()).unwrap(),
+        )
+        .unwrap();
+
+        let target = db();
+        target.set_setting("volume", "7");
+        target.set_setting("crossfade_secs", "9");
+        target.set_setting("session_cookie", "SID=mine");
+        target.set_setting("lastfm_session_key", "key-mine");
+        target.set_setting("proxy", "http://other.local:9999");
+        target.set_setting("queue_json", "[1]");
+
+        let restored = restore(&target, &parse(&text).unwrap(), &["settings".to_owned()]).unwrap();
+        assert!(restored.web.is_some(), "the UI is handed the file's preferences to write");
+        assert_eq!(target.get_setting("volume").as_deref(), Some("42"), "the file's value lands");
+        assert_eq!(target.get_setting("crossfade").as_deref(), Some("1"));
+        assert_eq!(target.get_setting("crossfade_secs"), None, "one the file lacks is a default");
+        for key in ["session_cookie", "lastfm_session_key", "proxy", "queue_json"] {
+            assert!(target.get_setting(key).is_some(), "{key} belongs to no settings section");
+        }
+        assert_eq!(target.get_setting("session_cookie").as_deref(), Some("SID=mine"));
+        assert_eq!(target.get_setting("queue_json").as_deref(), Some("[1]"));
+    }
+
+    #[test]
+    fn a_hand_edited_section_cannot_write_another_sections_rows() {
+        let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
+        let s = b.settings.as_mut().unwrap();
+        s.values.insert("session_cookie".into(), "SID=smuggled".into());
+        s.values.insert("queue_json".into(), "[1]".into());
+        b.connections.as_mut().unwrap().insert("session_cookie".into(), "SID=smuggled".into());
+        b.credentials.as_mut().unwrap().values.insert("queue_json".into(), "[1]".into());
+        let target = db();
+        restore(&target, &b, &["settings".to_owned(), "connections".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("session_cookie"), None, "no cookie past the warning");
+        restore(&target, &b, &["credentials".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("queue_json"), None);
+    }
+
+    /// Settings is an allow list: only what the app offers as a preference, never a credential, a
+    /// service name, a cache or a marker.
+    #[test]
+    fn only_preferences_belong_to_the_settings_section() {
+        assert!(is_preference("volume"));
+        assert!(is_preference("global_hotkeys"));
+        assert!(is_preference("lt_auto_admit"));
+        for key in INTERNAL_KEYS {
+            assert!(!is_preference(key), "{key} is a cache or a marker");
+        }
+        for key in CREDENTIAL_KEYS {
+            assert!(!is_preference(key), "{key} is a way into an account");
+        }
+        for key in CONNECTION_KEYS {
+            assert!(!is_preference(key), "{key} names a signed-in service");
+        }
+        for key in LOCAL_ONLY_KEYS {
+            assert!(!is_preference(key), "{key} stays on this machine");
+        }
+        assert!(!is_preference("some_key_a_later_release_adds"));
+    }
+
+    #[test]
+    fn a_section_the_file_lacks_is_refused() {
+        let source = db();
+        seed(&source);
+        let text = serde_json::to_string(
+            &export(&source, &["playlists".to_owned()], BTreeMap::new()).unwrap(),
+        )
+        .unwrap();
+        let err = restore(&db(), &parse(&text).unwrap(), &kinds()).map(|_| ()).unwrap_err();
+        assert!(err.starts_with("missing:"), "{err}");
+    }
+
+    #[test]
+    fn a_file_from_a_later_release_is_refused() {
+        let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
+        b.version = VERSION + 1;
+        assert_eq!(parse(&serde_json::to_string(&b).unwrap()).map(|_| ()).unwrap_err(), "too_new");
+        assert_eq!(parse("{}").map(|_| ()).unwrap_err(), "bad_format");
+        assert_eq!(parse("not json").map(|_| ()).unwrap_err(), "unreadable");
+    }
+}
