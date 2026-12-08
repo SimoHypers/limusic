@@ -496,7 +496,9 @@
 			"cover_lyric": "Linea de letras debajo de la carátula",
 			"cover_lyric_hint": "Muestra la linea cantada entre la carátula y el título de la canción, para canciones con letras sincronizadas. Cliquearla abre las letras. Solo en el nuevo diseño.",
 			"player_album": "Álbum y año bajo el título",
-			"player_album_hint": "Muestra el álbum y fecha de lanzamiento de la canción después de los artistas. Cliquear el álbum lo abre. Solo en el nuevo diseño."
+			"player_album_hint": "Muestra el álbum y fecha de lanzamiento de la canción después de los artistas. Cliquear el álbum lo abre. Solo en el nuevo diseño.",
+			"match": "Coincidir con mis otros dispositivos",
+			"match_hint": "Toma el tema de tu teléfono enlazado y sigue sus cambios. Actívalo ahí también y los cambios aquí irán a tu teléfono."
 		},
 		"playback": {
 			"audio_quality": "Calidad de audio",
@@ -831,7 +833,14 @@
 			"unlink": "Desenlazar",
 			"unlink_title": "¿Quieres desenlazar {name}?",
 			"unlink_desc": "Ya no puede controlar esta computadora. Puedes enlazarlo otra vez con un código nuevo.",
-			"unreachable": "No se pudo conectar con el servidor. Revisa tu conexión, VPN o firewall e inténtalo de nuevo."
+			"unreachable": "No se pudo conectar con el servidor. Revisa tu conexión, VPN o firewall e inténtalo de nuevo.",
+			"share": "Compartir historial y búsquedas",
+			"share_hint": "Funciona cuando está activo en ambos dispositivos. Tus reproducciones y búsquedas recientes se sincronizan en ambos sentidos mientras las dos apps estén abiertas.",
+			"share_off_there": "Desactivado en {name}. Actívalo ahí también.",
+			"share_title": "¿Compartir con {name}?",
+			"share_message": "Tu historial de reproducción y búsquedas recientes serán compartidos entre esta computadora y {name} mientras ambas apps estén abiertas, las estadísticas cuentan ambos. Solo dí si a tus dispositivos. Puedes cambiarlo después en Dispositivos.",
+			"share_not_now": "Ahora no",
+			"share_yes": "Compartir"
 		},
 		"search": {
 			"placeholder": "Busca configuraciones",
@@ -1568,7 +1577,8 @@
 		"clear_title": "¿Borrar el historial de reproducción?",
 		"clear_desc": "Esto olvida cada reproducción contada en este dispositivo, tus estadísticas se reinician y \"En Repetición\" se vacía. Tu historial de YouTube Music no se toca.",
 		"clear_confirm": "Borrar historial",
-		"cleared": "Historial de reproducción borrado"
+		"cleared": "Historial de reproducción borrado",
+		"on_linked": "Se cuenta según lo que reproduzcas en Limusic, en esta computadora y en cualquier dispositivo vinculado con el que compartas historial. Permanece en tus dispositivos."
 	},
 	"columns": {
 		"label": "Columnas",
