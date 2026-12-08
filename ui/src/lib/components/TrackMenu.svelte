@@ -122,12 +122,13 @@
 	// play target), so its click must not reach the row's onplay (e.g. replacing the queue with the
 	// playlist). The popup itself now lives at <body> and no longer bubbles into the row, but these
 	// stay: they cost nothing and the trigger still needs them.
-	function run(e: MouseEvent, action?: () => void) {
+	function run(e: MouseEvent, action?: () => void, refocus = true) {
 		e.stopPropagation();
-	// Refocus the ⋯ trigger before the menu comes down: focus leaves the menu item as it's
-	// removed, and TempoPitchDialog captures `document.activeElement` on open so Escape/Done
-	// can send focus back here rather than to document.body.
-		menuTrigger?.focus();
+		// Refocus the ⋯ trigger before the menu comes down: focus leaves the menu item as it's
+		// removed, and TempoPitchDialog captures `document.activeElement` on open so Escape/Done
+		// can send focus back here rather than to document.body. Share hands focus to its own
+		// dialog instead, so it opts out (pass `refocus: false`).
+		if (refocus) menuTrigger?.focus({ preventScroll: true });
 		menuOpen = false;
 		action?.();
 	}
@@ -385,7 +386,8 @@
 							title: song.title,
 							subtitle: song.artists,
 							thumbnail: song.thumbnail
-						})
+						}),
+						false
 					)}
 			>
 				<HugeiconsIcon icon={Share08Icon} class="h-4 w-4" /> {t('player.share')}
