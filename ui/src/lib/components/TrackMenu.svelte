@@ -107,6 +107,7 @@
 
 	let menuOpen = $state(false);
 	let anchor = $state(NO_ANCHOR);
+	let menuTrigger: HTMLButtonElement;
 
 	// Click on the ⋯ opens under the button; right-click on the host row opens at the pointer.
 	function openMenu(e: MouseEvent) {
@@ -123,6 +124,10 @@
 	// stay: they cost nothing and the trigger still needs them.
 	function run(e: MouseEvent, action?: () => void) {
 		e.stopPropagation();
+	// Refocus the ⋯ trigger before the menu comes down: focus leaves the menu item as it's
+	// removed, and TempoPitchDialog captures `document.activeElement` on open so Escape/Done
+	// can send focus back here rather than to document.body.
+		menuTrigger?.focus();
 		menuOpen = false;
 		action?.();
 	}
@@ -211,6 +216,7 @@
 <!-- type="button": SearchSuggest keeps a hidden trigger inside the search <form>, and a default
      submit button there is what Enter clicks, opening this menu at the top left (#334). -->
 <button
+	bind:this={menuTrigger}
 	type="button"
 	class="{triggerClass} {menuOpen ? 'shown!' : ''}"
 	onclick={openMenu}
