@@ -856,7 +856,10 @@
 			"pick_artwork": "Çalma listesi görselini seç",
 			"image_filter": "Resimler",
 			"local_artwork_note": "Kapak resmi bu bilgisayarda kalır. En iyi sonuç için kare JPEG veya PNG kullanın.",
-			"public_unlisted": "Sadece bağlantısı olan kişiler bu çalma listesini görebilir."
+			"public_unlisted": "Sadece bağlantısı olan kişiler bu çalma listesini görebilir.",
+			"collaborate_on": "Davet linkine sahip insanlar bu çalma listesine şarkı ekleyebilirler.",
+			"get_invite_link": "Davet linki al",
+			"invite_link": "Davet linki"
 		},
 		"share": {
 			"title": "Paylaş",
@@ -1014,7 +1017,9 @@
 			"alone_hint": "Şimdilik başka biri yok. Odayı doldurmak için yukarıdaki kodu paylaşın.",
 			"copy_code": "Kodu kopyala",
 			"copied": "Kopyalandı",
-			"user_joined": "{user} katıldı"
+			"user_joined": "{user} katıldı",
+			"err_already_in_room": "Başka bir odaya katılmadan önce şimdikinden ayrılın",
+			"copy_link": "Bağlantıyı kopyala"
 		},
 		"new_playlist": {
 			"where": "Saklanacağı yer",
@@ -1024,6 +1029,10 @@
 			"device_desc": "Hiçbir hesaba gerek yok, bu bilgisayarda kalır",
 			"device_only": "Bu bilgisayarda kalır, hesap gerekmez. Bunun yerine YouTube Music'te çalma listesi oluşturmak için oturum açın.",
 			"local_files": "Bilgisayarınızdaki şarkılar yalnızca bu cihazdaki bir playliste dahil edilebilir."
+		},
+		"collab_invite": {
+			"loading": "Çalma listesi detayları yükleniyor…",
+			"joining": "Katılıyor…"
 		}
 	},
 	"integrations": {
@@ -1171,7 +1180,8 @@
 		"save_lrc": "LRC dosyası olarak kaydet",
 		"save_lrc_hint": "Şarkı sözlerinizi diğer oynatıcılar ve düzenleyicilerde kullanmak için bir LRC dosyası olarak kaydedin",
 		"save_lrc_done": "Şarkı sözleri kaydedildi",
-		"save_lrc_failed": "Dosya kaydedilemedi."
+		"save_lrc_failed": "Dosya kaydedilemedi.",
+		"lrcred_view": "Lrc.Red'den şarkı sözleri bulunfu"
 	},
 	"queue": {
 		"title": "Sıra"
@@ -1925,7 +1935,9 @@
 		"stale_keep_mark": "Yine de işaretle",
 		"err_unchanged_mark": "Bu şarkı zaten enstrümantal olarak işaretlenmiş.",
 		"err_rate_limited_mark": "Daha sonra tekrar deneyin.",
-		"err_unavailable_mark": "Birazdan tekrar deneyin."
+		"err_unavailable_mark": "Birazdan tekrar deneyin.",
+		"start_mark": "Şarkının sözleri yok",
+		"start_mark_go": "enstrümantal olarak işaretle"
 	},
 	"limusic": {
 		"account": "Hesabınız",
@@ -1979,7 +1991,16 @@
 		"link_shares": "Hesap bağlama işlemi sadece kullanıcı adınızı ve avatarınızı okur. Asla e-posta adresinizi, şifrenizi veya mesajlarınızı okumaz.",
 		"link_with": "{provider} ile bağla",
 		"notes_hint": "Denetimcilerin şarkı sözleriniz hakkında ne karar verdikleri. İsimleri gösterilmiyor.",
-		"note_fixed": "Düzeltildi ve onaylandı"
+		"note_fixed": "Düzeltildi ve onaylandı",
+		"drafts": {
+			"opening": "Açılıyor…",
+			"editing_published": "Yayınlanmış düzenleniyor",
+			"new": "Yeni",
+			"delete_title": "Bu taslak silinsin mi?",
+			"delete_confirm": "Taslağı sil",
+			"prev_page": "Önceki sayfa",
+			"next_page": "Sonraki sayfa"
+		}
 	},
 	"team": {
 		"err_gone": "Bu hesap artık mevcut değil.",
@@ -2047,7 +2068,8 @@
 		"copied": "Özet fotoğrafı kopyalandı",
 		"again": "Tekrar izle",
 		"card_alt": "Özet kartınız",
-		"card_song": "Yılın şarkısı"
+		"card_song": "Yılın şarkısı",
+		"type_means": "Anlamı"
 	},
 	"recovery": {
 		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
