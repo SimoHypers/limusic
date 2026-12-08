@@ -2936,6 +2936,38 @@ pub async fn link_forget(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// "Share history and searches" with a linked device: the prompt's answer or its switch.
+#[tauri::command]
+pub async fn link_set_sharing(state: St<'_>, device_id: String, on: bool) -> Result<(), String> {
+    state.link.sync_set_sharing(&device_id, on);
+    Ok(())
+}
+
+/// Appearance's "Match my other devices".
+#[tauri::command]
+pub async fn link_set_match_theme(state: St<'_>, on: bool) -> Result<(), String> {
+    state.link.sync_set_match_theme(on);
+    Ok(())
+}
+
+/// Recent searches as the UI holds them (`{items, removed, cleared_at_ms}`), on every change.
+#[tauri::command]
+pub async fn link_sync_searches(state: St<'_>, searches: serde_json::Value) -> Result<(), String> {
+    state.link.sync_searches_changed(searches);
+    Ok(())
+}
+
+/// The look as the UI shows it; `user` when the user changed it here.
+#[tauri::command]
+pub async fn link_sync_look(
+    state: St<'_>,
+    look: serde_json::Value,
+    user: bool,
+) -> Result<(), String> {
+    state.link.sync_look_changed(look, user);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn link_continue_here(state: St<'_>) -> Result<(), String> {
     state.inner().clone().link_continue_here().await;

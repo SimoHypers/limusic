@@ -459,6 +459,7 @@
 		"empty_title": "Your stats start here",
 		"empty": "Play a few songs and this page fills in with what you listen to, when, and for how long.",
 		"on_device": "Counted on this device from what you play in Limusic. Nothing is sent anywhere.",
+		"on_linked": "Counted from what you play in Limusic, on this computer and on any linked device you share history with. It stays on your devices.",
 		"clear": "Clear listening history",
 		"clear_title": "Clear listening history?",
 		"clear_desc": "This forgets every play counted on this device, so your stats start over and On Repeat empties. Your YouTube Music history isn't touched.",
@@ -723,7 +724,14 @@
 			"more": "More",
 			"unlink": "Unlink",
 			"unlink_title": "Unlink {name}?",
-			"unlink_desc": "It can no longer control this desktop. You can link it again with a new code."
+			"unlink_desc": "It can no longer control this desktop. You can link it again with a new code.",
+			"share": "Share history and searches",
+			"share_hint": "Works when it's on for both devices. Your plays and recent searches then go both ways while both apps are open.",
+			"share_off_there": "Off on {name}. Turn it on there too.",
+			"share_title": "Share with {name}?",
+			"share_message": "Your listening history and recent searches will be shared between this computer and {name} while both apps are open, so stats count both. Only say yes for your own devices. You can change it later in Devices.",
+			"share_not_now": "Not now",
+			"share_yes": "Share"
 		},
 		"sections": {
 			"language": "Language",
@@ -868,6 +876,8 @@
 			"app_icon_filter": "PNG image",
 			"mode": "Light or dark",
 			"mode_hint": "System follows your computer's setting and switches with it.",
+			"match": "Match my other devices",
+			"match_hint": "Take your linked phone's theme and follow its changes. Turn it on there too and changes here go to the phone.",
 			"mode_light": "Light",
 			"mode_dark": "Dark",
 			"mode_system": "System",
@@ -933,7 +943,9 @@
 			"lyrics_use_source": "Use {name}",
 			"lyrics_sources_none": "Every source is off, so no lyrics will be found.",
 			"lyrics_prefer_words": "Prefer word-by-word lyrics",
-			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear."
+			"lyrics_prefer_words_hint": "Word-by-word lyrics from any source beat line-by-line ones from a source above it. The first time a song plays, its lyrics can take a few seconds longer to appear.",
+			"lyrics_whole_line": "Highlight whole lines",
+			"lyrics_whole_line_hint": "The whole line lights up as it is sung, instead of each word in turn."
 		},
 		"hotkeys": {
 			"title": "Global Hotkeys",

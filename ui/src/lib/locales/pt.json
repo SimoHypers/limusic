@@ -1548,7 +1548,7 @@
 		"edge_end": "Fim de {word}",
 		"edge_at_start": "{word} começa em {time}",
 		"edge_at_end": "{word} termina em {time}",
-		"drag_hint": "Arrasta um puxador para mover o início ou o fim de uma palavra. Arrasta a faixa para ver a música à volta. Clica numa palavra para reproduzir a partir dela.",
+		"drag_hint": "Arrasta um puxador para ajustar uma palavra. Clica na faixa ou arrasta a régua para te deslocares. Arrasta a faixa para mover a vista.",
 		"lines": "Linhas",
 		"to_go": "{count} por fazer",
 		"all_timed": "Todas as {count} sincronizadas",
@@ -1628,7 +1628,8 @@
 		"stale_keep_mark": "Marcar mesmo assim",
 		"err_unchanged_mark": "Esta música já está marcada como instrumental.",
 		"err_rate_limited_mark": "Tenta novamente mais tarde.",
-		"err_unavailable_mark": "Tenta novamente dentro de momentos."
+		"err_unavailable_mark": "Tenta novamente dentro de momentos.",
+		"scrub_hint": "Clica ou arrasta para te deslocares"
 	},
 	"limusic": {
 		"none_title": "Não é precisa uma conta",

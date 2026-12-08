@@ -2060,6 +2060,20 @@
 		"peak_hour": "Sua hora de pico",
 		"part_songs": {
 			"morning": "Sua trilha sonora da manhã"
-		}
+		},
+		"longest_streak": "Maior sequência",
+		"biggest_day": "Maior dia",
+		"biggest_day_hint": "O que aconteceu nesse dia?",
+		"guess_kicker": "Pergunta rápida",
+		"guess_title": "Qual foi a sua música do ano?",
+		"guess_right": "Acertou em cheio. Você se conhece bem.",
+		"guess_wrong": "Quase! Foi esta aqui.",
+		"guess_reveal": "Ver mais",
+		"song_kicker": "Música do ano",
+		"song_lead": "A que você não conseguiu parar de tocar",
+		"song_fact": "{plays}, {time} com esta única música.",
+		"song_grid": "Dia a dia",
+		"song_days": "Tocado em {days}",
+		"song_streak": "{days} seguidos no seu pico"
 	}
 }
