@@ -28,8 +28,9 @@ serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"
-# The hour for Home's greeting. Already in the tree under the engine.
-chrono = "0.4"
+# The hour for Home's greeting. Already in the tree under the engine. `unstable-locales` brings
+# glibc's day and month names for every language as plain Rust data (the stats page's dates).
+chrono = { version = "0.4", features = ["unstable-locales"] }
 # Shrinking covers from disk (`widgets::cover`). GPUI's own image crate, so nothing new is built.
 image = { version = "0.25", default-features = false }
 # Glyph outlines for the lyrics' glow (`lyrics/sweep.rs`). GPUI's SVG renderer already builds it.

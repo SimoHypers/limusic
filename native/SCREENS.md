@@ -69,6 +69,7 @@ the pinned crate.
 | `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte` |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
+| `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3) |
 | Hover on something above the page (panel, dialog, tabs) | `motion::hovered(id, \|hover, window, cx\| ..)` fading in place (D26) |
 | `in:fade`, `in:fly` (something arriving) | `motion::arrive(id, key, dur, &easing, window, cx)` driving opacity |
@@ -91,7 +92,9 @@ the pinned crate.
    or above the page, never inside it (D30, D44).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
-   lit copy. The resting surface holds no kit control and no `.hover()` style. A ⋯ on it is
+   lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
+   the page's face only, never in that function: the copy fills the face's bounds, which leave the
+   margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
@@ -235,6 +238,19 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   script's attribute rules (`DynamicShuffleIcon.svg`, 2026-12-04).
 - **`Keystroke::parse` takes a `&'static str`**: a test building keys with `format!` leaks them
   (`keys.rs` tests).
+- **A second window is not wrapped in the kit's `Root`** (D54): on Linux `Root` frames a
+  client-decorated window with a shadow and resize edges, which eat a small card. Without it the
+  window sets its own rem size (`window.set_rem_size(theme.font_size)`) and font, and has no
+  `push_notification` or `open_dialog`: toasts go to the main window. Tooltips need no `Root`.
+- **On Wayland a plain GPUI window can never be fixed-size**: 0.3.12 sends the GPU's texture limit
+  as its max size, so Hyprland and sway tile a small window across half the screen. A small
+  floating window is a layer surface (`WindowKind::LayerShell`), with a plain window as the
+  fallback where `open_window` fails (GNOME). A layer surface ignores `start_window_move` (mini
+  player, 2026-12-09).
+- **An `img` sized on both sides still takes its file's aspect ratio** when none is set, and the
+  layout's automatic minimum grows the box from it: a 4:3 cover in a 314x180 box was 235px tall,
+  its bottom corners below the window and drawn square. Give a picture whose box is not its file's
+  shape `.aspect_ratio(w / h)` of the box (mini player, 2026-12-09).
 - **Maintainer, 2026-12-04: a web hover animation is carried over, not dropped under D25.** Find where
   it can move without the page redrawing (the hover copy, a baked picture) before naming it as
   not copied.
@@ -358,3 +374,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (the lyrics source picker,
   2026-12-05).
   read that returns `None` is not a failure (some platforms never read back).
+- **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
+  `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
+  line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+- **A grid of many small cells: `grid().grid_cols(n)` with `aspect_ratio`, and tooltips only on
+  cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
+  `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
+  frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).

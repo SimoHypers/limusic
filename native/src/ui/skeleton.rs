@@ -88,6 +88,23 @@ pub fn detail(round: bool, thumbs: bool, rows: usize) -> Div {
         .child(div().px_4().children((0..rows).map(|_| row(thumbs))))
 }
 
+/// The stats page under its title: the total, the line under it, `cols` tiles, the chart.
+pub fn stats(cols: u16) -> Div {
+    div()
+        .pt_6()
+        .child(Skeleton::new().h_16().w(px(288.)).rounded(theme::radius_lg()))
+        .child(Skeleton::new().mt_4().h_4().w(px(224.)).rounded(px(LINE_R)))
+        .child(
+            div()
+                .mt_8()
+                .grid()
+                .grid_cols(cols)
+                .gap_3()
+                .children((0..4).map(|_| Skeleton::new().h(px(84.)).rounded(theme::radius_2xl()))),
+        )
+        .child(Skeleton::new().mt_12().h(px(224.)).rounded(theme::radius_2xl()))
+}
+
 /// The band over Library ▸ Songs and Uploads (`h-36 rounded-2xl` in `LibrarySongs.svelte`).
 pub fn band() -> Div {
     div().pb_4().child(Skeleton::new().h(px(144.)).rounded(theme::radius_2xl()))

@@ -20,6 +20,7 @@ mod hover;
 mod keys;
 mod library;
 mod lyrics;
+mod mini;
 pub mod motion;
 pub mod nav;
 mod now;
@@ -31,6 +32,7 @@ mod search;
 mod settings;
 mod share;
 mod skeleton;
+mod stats;
 mod theater;
 mod toast;
 mod tracks;
@@ -44,9 +46,9 @@ use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, px, relative, size, AnyView, App, Bounds, Context, ElementId, Entity,
-    FocusHandle, FontWeight, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
+    FocusHandle, FontWeight, Global, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
     NavigationDirection, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowOptions,
+    WindowHandle, WindowOptions,
 };
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
@@ -69,6 +71,7 @@ use nav::{Nav, Page, Ui};
 pub use now::NowPlaying;
 pub use queue::QueueList;
 pub use search::SearchPage;
+use stats::StatsPage;
 use widgets::*;
 
 /// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
@@ -106,20 +109,6 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Limusic".into()),
-            ..TitleBar::title_bar_options()
-        }),
-        // The app draws its own titlebar, as the Tauri app does (`decorations: false`). A
-        // compositor that insists on drawing one gets the kit's bar without window buttons.
-        window_decorations: Some(gpui::WindowDecorations::Client),
-        app_id: Some("limusic-native".into()),
-        // The app's hard floor (#703).
-        window_min_size: Some(size(px(640.), px(620.))),
-        ..TitleBar::window_options()
-    };
     let models = Models {
         playback: playback.clone(),
         queue: queue.clone(),
@@ -128,23 +117,21 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         prefs,
     };
     let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
-    let window = cx
-        .open_window(options, |window, cx| {
-            video::init(&st, &pb, &q, window, cx);
-            let shell = cx.new(|cx| Shell::new(models, window, cx));
-            keys::init(shell.downgrade(), cx);
-            cx.global_mut::<Ui>().shell = Some(shell.downgrade());
-            let focus = shell.read(cx).focus.clone();
-            window.focus(&focus, cx);
-            cx.new(|cx| Root::new(shell, window, cx))
-        })
+    let video = move |window: &mut Window, cx: &mut App| video::init(&st, &pb, &q, window, cx);
+    let window = main_window(models, WindowBounds::Windowed(bounds), video, cx)
         .expect("could not open the window");
     // A sign-in left waiting for its channel when the app last closed.
     let _ = window.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
-    // No tray yet, so closing the window quits, and quitting saves where the song was.
-    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    // No tray yet, so closing the main window quits, and quitting saves where the song was. Not
+    // when the mini player closed it to stand in for it, nor when the mini player closes.
+    cx.on_window_closed(|cx, id| {
+        if cx.global::<Main>().window.is_some_and(|w| w.window_id() == id) {
+            cx.quit()
+        }
+    })
+    .detach();
     let st = state.clone();
     cx.on_app_quit(move |_| {
         st.flush_position();
@@ -155,9 +142,12 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.spawn(async move |cx| {
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
-                Msg::Raise => {
-                    let _ = window.update(cx, |_, window, _| window.activate_window());
-                }
+                Msg::Raise => match cx.global::<Main>().window {
+                    Some(window) => {
+                        let _ = window.update(cx, |_, window, _| window.activate_window());
+                    }
+                    None => mini::back(cx),
+                },
                 Msg::Event(name, json) => {
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
@@ -219,6 +209,57 @@ pub(super) fn engine(
 }
 
 pub(super) type BoxFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// Open the main window over the app's models, `init` running in it before its views are made.
+/// The mini player closes it and builds it again: GPUI cannot hide a window, and Hyprland and sway
+/// ignore a minimize. The pages are made again too (their subscriptions die with their window), on
+/// the page the app was on, since where it is lives in the `Nav` global.
+fn main_window(
+    models: Models,
+    bounds: WindowBounds,
+    init: impl FnOnce(&mut Window, &mut App),
+    cx: &mut App,
+) -> anyhow::Result<WindowHandle<Root>> {
+    let options = WindowOptions {
+        window_bounds: Some(bounds),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Limusic".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        // The app draws its own titlebar, as the Tauri app does (`decorations: false`). A
+        // compositor that insists on drawing one gets the kit's bar without window buttons.
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        app_id: Some("limusic-native".into()),
+        // The app's hard floor (#703).
+        window_min_size: Some(size(px(640.), px(620.))),
+        ..TitleBar::window_options()
+    };
+    let mut made = None;
+    let window = cx.open_window(options, |window, cx| {
+        init(window, cx);
+        let shell = cx.new(|cx| Shell::new(models, window, cx));
+        cx.global_mut::<Ui>().shell = Some(shell.downgrade());
+        made = Some(shell.clone());
+        let focus = shell.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        cx.new(|cx| Root::new(shell, window, cx))
+    })?;
+    if let Some(shell) = made {
+        let keys = keys::init(shell.downgrade(), cx);
+        cx.set_global(Main { window: Some(window), _shell: shell, _keys: keys });
+    }
+    Ok(window)
+}
+
+/// The main window while it is open. Its shell is kept while the mini player stands in for it, so
+/// the shortcuts still play from there; the next main window replaces both.
+pub(crate) struct Main {
+    pub(crate) window: Option<WindowHandle<Root>>,
+    _shell: Entity<Shell>,
+    _keys: Subscription,
+}
+
+impl Global for Main {}
 
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
@@ -405,6 +446,7 @@ pub struct Shell {
     search: Entity<SearchPage>,
     library: Entity<LibraryPage>,
     history: Entity<HistoryPage>,
+    stats: Entity<StatsPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
@@ -453,6 +495,7 @@ impl Shell {
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
+        let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
         let queue_list =
             cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), panels.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
@@ -569,6 +612,7 @@ impl Shell {
             library,
             detail: None,
             history,
+            stats,
             grid: None,
             queue_list,
             lyrics_view,
@@ -620,6 +664,7 @@ impl Shell {
             }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
+            Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
             Page::Search => {
                 // Back and the sidebar land on the search this entry holds (`afterNavigate`).
                 let route = self.nav.read(cx).search().cloned();
@@ -854,6 +899,30 @@ impl Shell {
                 )));
             h.track(el).into_any_element()
         });
+        let models = self.models.clone();
+        let mini_button = motion::hovered("title-mini", move |h, _, cx| {
+            let models = models.clone();
+            let el = div()
+                .id("title-mini")
+                .w_8()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().accent.opacity(h.t))
+                .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("a11y.toggle_mini")).build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| mini::open(models.clone(), window, cx))
+                .child(icon("MinimizeScreenIcon").size(px(16.)).text_color(motion::mix(
+                    cx.theme().muted_foreground,
+                    cx.theme().foreground,
+                    h.t,
+                )));
+            h.track(el).into_any_element()
+        });
         let wide = window.viewport_size().width >= px(800.);
         let muted = cx.theme().muted_foreground;
         TitleBar::new().h(px(36.)).child(
@@ -896,6 +965,7 @@ impl Shell {
                 // After the name, so it draws over it in a narrow window.
                 .child(div().flex_1())
                 .child(theater_button)
+                .child(mini_button)
                 .child(account::control(window, cx)),
         )
     }
@@ -1205,6 +1275,15 @@ impl Render for Sidebar {
                 Self::go(Page::Library),
             ))
             .child(self.nav_item(
+                "nav-stats",
+                "Chart02Icon",
+                t("nav.stats"),
+                on(Page::Stats),
+                window,
+                cx,
+                Self::go(Page::Stats),
+            ))
+            .child(self.nav_item(
                 "nav-settings",
                 "Settings01Icon",
                 t("nav.settings"),
@@ -1310,6 +1389,7 @@ impl Render for Shell {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
             (Page::History, _) => AnyView::from(self.history.clone()),
+            (Page::Stats, _) => AnyView::from(self.stats.clone()),
             (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
                 AnyView::from(d.clone())
             }

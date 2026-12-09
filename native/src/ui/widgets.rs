@@ -548,7 +548,20 @@ pub(super) fn range(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let (fill, rest) = (theme.primary, theme.muted);
+    range_in(id, state, disabled, held, theme.primary, theme.muted, cx)
+}
+
+/// [`range`] with its own track colours: over a picture (`.range.on-art`), the rest of the track is
+/// white at 35%.
+pub(super) fn range_in(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    fill: Hsla,
+    rest: Hsla,
+    cx: &App,
+) -> Div {
     let pct = state.read(cx).percentage().end;
     div()
         .flex_1()

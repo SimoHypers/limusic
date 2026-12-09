@@ -125,6 +125,42 @@ fn set(id: &str, rating: Rating, cx: &mut App) {
     });
 }
 
+/// Set `song`'s rating to `next` (`setRating` plus its toast), shown at once and put back if
+/// YouTube refuses; `done` runs once YouTube took it. The mini player's dislike goes through here.
+/// shortcut: toggle_like's write again for any rating; fold the two into one once the track menu
+/// has its dislike.
+pub fn rate(song: &SongItem, next: Rating, done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let prev = rating_of(song, cx);
+    let id = song.video_id.clone();
+    set(&id, next, cx);
+    let st = nav::state(cx);
+    let job = {
+        let id = id.clone();
+        limusic_core::rt::spawn(async move { writes::rate(&st, &id, next).await })
+    };
+    cx.spawn(async move |cx| {
+        let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| match answer {
+            Ok(()) => {
+                toast::success(
+                    cx,
+                    t(match next {
+                        Rating::Like => "toasts.liked",
+                        Rating::Dislike => "toasts.disliked",
+                        Rating::Indifferent => "toasts.rating_removed",
+                    }),
+                );
+                done(cx);
+            }
+            Err(e) => {
+                set(&id, prev, cx);
+                toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

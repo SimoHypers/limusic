@@ -860,8 +860,47 @@ app that keeps growing loses its reason to exist. After D51 a real session still
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
+### D53. Dates and hours read in the app's language through chrono's locale tables (2026-12-09, maintainer)
+**Decision:** a date or an hour shown in words goes through chrono's `format_localized` (feature
+`unstable-locales`: glibc's tables, compiled in by `pure-rust-locales`) with the locale mapped from
+the app's language (`stats::Dates`). The order of day, month and year comes from a table per
+language: month first in English; `22. November` in German, Czech and Estonian; `22 de noviembre`
+in Spanish and Portuguese; year first in Hungarian; `2026年11月22日` in Chinese and Japanese, and
+Korean in its own order; day first everywhere else. Hours read `3 PM` in English and `15:00` in
+the other languages.
+**Why:** the Tauri app gets all of this from `Intl.DateTimeFormat`, and native has no ICU. The
+tables give month and weekday names in all 26 languages for one small dependency. Reading the
+order off each locale's `%x` instead put a stray dot after the day in Russian, Ukrainian,
+Bulgarian, Romanian, Albanian and Polish, dropped the Spanish and Portuguese `de`, and failed on
+Thai. Left as known gaps: a Slavic month name stands alone in its genitive form ("ноября 2026"
+where Intl writes "ноябрь 2026"), and numbers are not grouped.
+**Binds:** dates in words use `Dates`; move it out of `stats.rs` into its own module when a second
+screen needs it. A new language adds its locale, its row in the order table and its case in the
+`dates_read_in_every_language` test.
 
-### D53. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
+### D54. The mini player is a second window, and a layer surface on Wayland (2026-12-09)
+**Decision:** the mini player opens its own GPUI window and closes the main one, as the Tauri app
+hides it; its restore button, closing it, or anything that raises the app builds the main window
+again (same models, same page, its old size) and closes the widget. Per platform: Windows and macOS get `WindowKind::PopUp` (a topmost tool
+window, a non-activating panel). Wayland gets a layer surface on the Top layer, anchored to the
+bottom-right corner with a 24px margin, and a plain window where the compositor has no layer shell
+(GNOME). X11 gets a plain window. Its title stays "Limusic Mini Player", untranslated, as in the
+Tauri app. The window has no kit `Root`. Its size, full or compact, is the Tauri app's
+`mini_compact` setting; its spot is saved as logical `x,y` except on Wayland.
+**Why:** GPUI 0.3.12 has no hide, and Hyprland and sway ignore a minimize, so a minimized main
+window stayed on screen beside the widget. GPUI 0.3.12 cannot ask Wayland for a fixed size, which is what makes Hyprland and sway float
+the Tauri widget; as a plain window it was tiled to half the screen. A layer surface sits above the
+windows with no compositor rule and keeps its corner when it resizes, which no Wayland window can
+do; the price is that it cannot be dragged. X11's `PopUp` is override-redirect, which no window
+manager moves. `Root` frames a client-decorated window with a shadow and resize edges.
+**Binds:** the main window is opened only through `main_window` in `ui/mod.rs`, and found through
+the `Main` global (`None` while the widget stands in for it), never `cx.windows().first()`: toasts
+go there and are dropped while it is closed. Anything that must outlive the main window (the
+video, the models, where the app is) lives in an app-level entity or global, not in a view. Another
+small window (picture-in-picture) takes the same split per platform and draws its own background,
+rem size and font.
+
+### D55. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
 Refines D24, D25.
 **Decision:** the hover layer draws above the page, and a page's sticky header (Home's chips,
 Search's field) is painted by the page over a list that runs on under it, so nothing in the list's

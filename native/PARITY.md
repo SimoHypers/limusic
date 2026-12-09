@@ -16,7 +16,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 |---|---|---|---|
 | [Platforms](#platforms) | Linux only | [Music videos](#music-videos) | Done on Linux |
 | [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
-| [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Not started |
+| [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Not started |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
@@ -24,7 +24,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Not started |
 | [History](#history) | Done | [Listen Together](#listen-together) | Not started |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
-| [Stats and Recap](#stats-and-recap) | Not started | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
+| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -68,7 +68,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Sidebar: Home, Search, Library, Settings and playlists
 - [x] Back and forward
 - [x] Account menu
-- [ ] Sidebar entries: Stats, Listen Together, Discord
+- [x] Sidebar entry: Stats (91f702d7)
+- [ ] Sidebar entries: Listen Together, Discord
 - [ ] New playlist button
 - [ ] Command palette
 - [ ] Zoom and scale
@@ -158,8 +159,11 @@ help right now: see "What to test" in [README.md](README.md).
 
 ### Stats and Recap
 
-- [ ] Stats page: ranges, tops, charts, clear history
+- [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
+- [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
+- [ ] Stats: numbers grouped by the language ("1,234 plays")
 - [ ] Recap slideshow
+- [ ] Stats: the Recap banner over the page (comes with the slideshow)
 
 ## Player
 
@@ -169,9 +173,8 @@ help right now: see "What to test" in [README.md](README.md).
       eaea889f)
 - [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
 - [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
-- [ ] Dislike (the mini player's, which is not built)
+- [x] Dislike, in the mini player and not the bar (6d076d35, D54)
 - [ ] Speed: the effects panel's tempo, pitch and reverb, and the episode's rate chip
-- [ ] Tempo, pitch and reverb: the effects dialog
 - [ ] Comments and karaoke buttons
 - [ ] Device picker
 - [ ] Skip N seconds
@@ -233,7 +236,16 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Mini player
 
-- [ ] The window: transport, seek, volume, like, queue, lyrics
+- [x] The window, full and compact: transport, seek, volume, like and dislike, the next songs,
+      lyrics, episode skips, back to the app (6d076d35, D54)
+- [x] Wayland: a layer surface in the bottom-right corner, above the windows; GNOME and X11 get a
+      plain window (D54)
+- [ ] Checked on Windows and macOS (a `PopUp` window; the macOS window buttons pushed out of the
+      frame)
+- [ ] Compact keeps the nearest screen corner (GPUI cannot move a window; the Wayland surface does)
+- [ ] Dragged on Wayland (a layer surface cannot be); always on top on X11
+- [ ] Lyrics: word sweep, romanization, translation, text size
+- [ ] Long titles scroll (`Marquee`), and the wave scrubber
 
 ### Comments
 
@@ -250,7 +262,6 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Track menu (right-click and ⋯): play next, add to queue, save to playlist, like, go to artist
       or album, radio
 - [x] Card menus
-- [ ] Dislike (the mini player's, which is not built)
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
