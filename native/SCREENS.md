@@ -214,8 +214,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A `Popover` whose content must follow a value that changes while it is open builds its rows in
   the closure itself, reading the entity through an `Entity` clone it captured** (`WeakEntity::update`
   renders from a snapshot of the view, fine for a static menu). Clicking a row closes it by clearing
-  the view's own `open` field and notifying; nothing in the kit does that for you (2026-12-05, the
-  player bar's speed menu).
+  the view's own `open` field and notifying; nothing in the kit does that for you (2026-12-05, a
+  bar popover over a value that moves).
 - **A gradient slider (hue, tint) is gpui-base `BaseSlider`/`SliderTrack`/`SliderThumb` over a strip
   baked once with `room::render` into a thread_local `Arc`.** GPUI gradients take two stops;
   `SliderState::set_value` emits no event, so code moving it never loops (`appearance::strip_slider`).
@@ -331,7 +331,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).
 - **A queue row flag that changes without moving the row needs its own line in
   `queue_fingerprint`.** `emit_queue` sends `queue-index` with no rows when the fingerprint
-  matches, so a pin that only sets `pinned` never reached the panel's mark (queue, 2026-12-05).
+  matches, so a flag the panel draws and the fingerprint ignores never reaches it (queue,
+  2026-12-05).
 - **A switch's key is where the Tauri app keeps it.** One it keeps in the shared SQLite settings
   (`ambient_light`, `music_videos`) is read here under the same name and written the same way
   ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
