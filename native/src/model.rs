@@ -318,7 +318,8 @@ impl NowLyrics {
 }
 
 /// The account's library, shared by the sidebar's playlists and the Library page
-/// (`library` in player.svelte.ts).
+/// (`library` in player.svelte.ts). The playlists and the albums-and-artists are two loads with
+/// their own errors, so one failing never wipes the other.
 #[derive(Default)]
 pub struct Library {
     /// On Repeat, this machine's playlists, then the account's (Liked Music among them).
@@ -327,10 +328,42 @@ pub struct Library {
     pub artists: Vec<innertube::BrowseItem>,
     pub loading: bool,
     pub loaded: bool,
+    /// Why the account's half of the playlists isn't here (`library.error`). What this machine
+    /// keeps stays on screen beside it.
     pub error: Option<String>,
+    pub extras_loading: bool,
+    pub extras_loaded: bool,
+    /// Why the albums and artists aren't fresh (`library.extrasError`). The last lists that
+    /// arrived stay on screen.
+    pub extras_error: Option<String>,
 }
 
 impl Library {
+    /// One song went into a playlist in this list: move its count (`bumpLibraryTrackCount`), which
+    /// the sidebar and the Library cards both read. A playlist of this machine is counted again
+    /// from the database; YouTube writes its count in the UI's language, so only the number in it
+    /// moves and the words stay. Answers whether the list held that playlist.
+    pub fn bump_track_count(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        id: &str,
+    ) -> bool {
+        let Some(item) = self.playlists.iter_mut().find(|p| p.id == id) else { return false };
+        if let Some(n) = id
+            .strip_prefix(limusic_core::state::LOCAL_PLAYLIST_PREFIX)
+            .and_then(|n| n.parse::<i64>().ok())
+        {
+            if let Some(p) = state.db.local_playlist(n) {
+                *item = limusic_core::pages::local_playlist_card(state, &p);
+            }
+            return true;
+        }
+        if let Some(next) = item.subtitle.as_deref().and_then(one_more_track) {
+            item.subtitle = Some(next);
+        }
+        true
+    }
+
     pub fn load(
         &mut self,
         state: &Arc<limusic_core::state::AppState>,
@@ -340,48 +373,161 @@ impl Library {
             return;
         }
         self.loading = true;
+        self.error = None;
         cx.notify();
         let st = state.clone();
+        let job_st = st.clone();
         let job = limusic_core::rt::spawn(async move {
-            let client = limusic_core::pages::metadata_client(&st)?;
-            // Signed out there is no album or artist list to ask for, only what this machine keeps.
-            let signed_in = st.it.is_logged_in();
-            let (playlists, albums, artists) = tokio::join!(
-                limusic_core::pages::library(&st),
-                async {
-                    if signed_in {
-                        st.it.library_albums(client).await.map_err(|e| e.to_string())
-                    } else {
-                        Ok(Vec::new())
-                    }
-                },
-                async {
-                    if signed_in {
-                        st.it.library_artists(client).await.map_err(|e| e.to_string())
-                    } else {
-                        Ok(Vec::new())
-                    }
-                },
-            );
-            Ok::<_, String>((playlists?, albums.unwrap_or_default(), artists.unwrap_or_default()))
+            match limusic_core::pages::library(&job_st).await {
+                Ok(playlists) => Ok(playlists),
+                Err(e) => Err((e, local_playlists(&job_st))),
+            }
         });
         cx.spawn(async move |this, cx| {
-            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let got = job.await.unwrap_or_else(|e| Err((e.to_string(), local_playlists(&st))));
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
-                match got {
-                    Ok((playlists, albums, artists)) => {
-                        (this.playlists, this.albums, this.artists) = (playlists, albums, artists);
-                        this.loaded = true;
-                        this.error = None;
-                    }
-                    Err(e) => this.error = Some(e),
-                }
+                this.apply_playlists(got);
                 cx.notify();
             });
         })
         .detach();
     }
+
+    /// Saved albums and artists, a load of their own so a failure here leaves the playlists (and
+    /// the other way round) alone (`loadLibraryExtras`).
+    pub fn load_extras(
+        &mut self,
+        state: &Arc<limusic_core::state::AppState>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.extras_loading {
+            return;
+        }
+        self.extras_loading = true;
+        self.extras_error = None;
+        cx.notify();
+        let st = state.clone();
+        let job = limusic_core::rt::spawn(async move {
+            let client = limusic_core::pages::metadata_client(&st)?;
+            // Signed out there is no album or artist list to ask for.
+            if !st.it.is_logged_in() {
+                return Ok::<_, String>((Vec::new(), Vec::new()));
+            }
+            // Both asked at once and both replaced or both kept, as the web's `Promise.all`.
+            let (albums, artists) =
+                tokio::join!(st.it.library_albums(client), st.it.library_artists(client),);
+            Ok((albums.map_err(|e| e.to_string())?, artists.map_err(|e| e.to_string())?))
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                this.extras_loading = false;
+                this.apply_extras(got);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// What a playlists refresh leaves: new playlists replace the old, and a failure keeps the
+    /// account's half as it was with the playlists on this machine back in their place
+    /// (`loadLibrary` and `refreshLocalPlaylists`).
+    fn apply_playlists(
+        &mut self,
+        got: Result<Vec<innertube::BrowseItem>, (String, Vec<innertube::BrowseItem>)>,
+    ) {
+        match got {
+            Ok(playlists) => {
+                self.playlists = playlists;
+                self.loaded = true;
+                self.error = None;
+            }
+            Err((e, local)) => {
+                self.playlists = with_local(local, std::mem::take(&mut self.playlists));
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// What an albums-and-artists refresh leaves: a success replaces both, a failure keeps the
+    /// last ones that arrived and carries its own error (`loadLibraryExtras`).
+    fn apply_extras(
+        &mut self,
+        got: Result<(Vec<innertube::BrowseItem>, Vec<innertube::BrowseItem>), String>,
+    ) {
+        match got {
+            Ok((albums, artists)) => {
+                (self.albums, self.artists) = (albums, artists);
+                self.extras_loaded = true;
+                self.extras_error = None;
+            }
+            Err(e) => self.extras_error = Some(e),
+        }
+    }
+}
+
+/// The playlists kept on this machine, straight from SQLite: no network, so a library load that
+/// failed still has something real to show (`refreshLocalPlaylists`).
+fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innertube::BrowseItem> {
+    state
+        .db
+        .local_playlists()
+        .iter()
+        .map(|p| limusic_core::pages::local_playlist_card(state, p))
+        .collect()
+}
+
+/// A failed refresh's playlists: the ones on this machine where they belong (after On Repeat,
+/// ahead of the account's), and the account's as they were.
+fn with_local(
+    local: Vec<innertube::BrowseItem>,
+    shown: Vec<innertube::BrowseItem>,
+) -> Vec<innertube::BrowseItem> {
+    let mut rest: Vec<innertube::BrowseItem> =
+        shown.into_iter().filter(|i| !limusic_core::state::is_local_playlist(&i.id)).collect();
+    let at = usize::from(rest.first().is_some_and(|i| i.id == limusic_core::state::ON_REPEAT_ID));
+    rest.splice(at..at, local);
+    rest
+}
+
+/// A card subtitle with the last number in it one higher: "6 tracks" -> "7 tracks". The number
+/// can carry thousands separators ("1,234 tracks"), and English's singular follows the new count.
+/// None when the subtitle has no number to read.
+fn one_more_track(text: &str) -> Option<String> {
+    let end = text.rfind(|c: char| c.is_ascii_digit())? + 1;
+    let start = text[..end]
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_ascii_digit() || matches!(c, ',' | '.' | ' '))
+        .last()
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let span = &text[start..end];
+    let digits: String = span.chars().filter(|c| c.is_ascii_digit()).collect();
+    let n = digits.parse::<u64>().ok()? + 1;
+    let start = start + (span.len() - span.trim_start().len());
+    let tail = &text[end..];
+    let mut out = format!("{}{}{}", &text[..start], grouped(n), tail);
+    if tail == " track" && n != 1 {
+        out.push('s');
+    } else if tail == " tracks" && n == 1 {
+        out.pop();
+    }
+    Some(out)
+}
+
+/// A count the way `toLocaleString` writes it: 1234 -> "1,234".
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -425,6 +571,18 @@ mod tests {
     }
 
     #[test]
+    fn track_count_moves_by_one() {
+        assert_eq!(one_more_track("6 tracks").as_deref(), Some("7 tracks"));
+        assert_eq!(one_more_track("0 tracks").as_deref(), Some("1 track"));
+        assert_eq!(one_more_track("1 track").as_deref(), Some("2 tracks"));
+        assert_eq!(one_more_track("1,234 tracks").as_deref(), Some("1,235 tracks"));
+        assert_eq!(one_more_track("999 tracks").as_deref(), Some("1,000 tracks"));
+        assert_eq!(one_more_track("12 композицій").as_deref(), Some("13 композицій"));
+        assert_eq!(one_more_track("nothing to count"), None);
+        assert_eq!(grouped(1234567), "1,234,567");
+    }
+
+    #[test]
     fn playback_reads_events_and_snapshot() {
         let mut p = Playback::from_snapshot(&json!({
             "now": { "videoId": "x", "title": "t", "artists": "a" },
@@ -435,5 +593,77 @@ mod tests {
         assert!(!p.playing);
         p.apply("now-playing", &Value::Null);
         assert!(p.now.is_none());
+    }
+
+    fn card(id: &str) -> innertube::BrowseItem {
+        innertube::BrowseItem {
+            kind: "playlist",
+            id: id.into(),
+            title: id.into(),
+            subtitle: None,
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+        }
+    }
+
+    fn ids(items: &[innertube::BrowseItem]) -> Vec<String> {
+        items.iter().map(|i| i.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_failed_library_load_keeps_the_account_half_and_refreshes_the_local_one() {
+        let on_repeat = limusic_core::state::ON_REPEAT_ID;
+        let local = |n: &str| format!("{}{n}", limusic_core::state::LOCAL_PLAYLIST_PREFIX);
+        let mut lib = Library {
+            playlists: vec![card(on_repeat), card(&local("1")), card("VLliked")],
+            loaded: true,
+            ..Default::default()
+        };
+        lib.apply_playlists(Err(("offline".into(), vec![card(&local("2"))])));
+        let want = vec![on_repeat.to_string(), local("2"), "VLliked".to_string()];
+        assert_eq!(ids(&lib.playlists), want);
+        assert_eq!(lib.error.as_deref(), Some("offline"));
+        assert!(lib.loaded && !lib.loading);
+    }
+
+    #[test]
+    fn a_failed_first_library_load_still_has_the_local_playlists() {
+        let local = format!("{}1", limusic_core::state::LOCAL_PLAYLIST_PREFIX);
+        let mut lib = Library::default();
+        lib.apply_playlists(Err(("offline".into(), vec![card(&local)])));
+        assert_eq!(ids(&lib.playlists), [local]);
+        assert!(!lib.loaded);
+    }
+
+    #[test]
+    fn a_library_load_that_lands_replaces_everything_and_clears_the_error() {
+        let mut lib = Library {
+            playlists: vec![card("VLold")],
+            error: Some("offline".into()),
+            ..Default::default()
+        };
+        lib.apply_playlists(Ok(vec![card("VLnew")]));
+        assert_eq!(ids(&lib.playlists), ["VLnew"]);
+        assert!(lib.loaded && lib.error.is_none());
+    }
+
+    #[test]
+    fn a_failed_extras_load_keeps_the_albums_and_artists_it_had() {
+        let mut lib = Library::default();
+        lib.apply_extras(Ok((vec![card("MPREa")], vec![card("UCb")])));
+        assert!(lib.extras_loaded && lib.extras_error.is_none());
+        lib.apply_extras(Err("offline".into()));
+        assert_eq!(ids(&lib.albums), ["MPREa"]);
+        assert_eq!(ids(&lib.artists), ["UCb"]);
+        assert_eq!(lib.extras_error.as_deref(), Some("offline"));
+        lib.apply_extras(Ok((vec![card("MPREc")], Vec::new())));
+        assert_eq!(ids(&lib.albums), ["MPREc"]);
+        assert!(lib.artists.is_empty() && lib.extras_error.is_none());
     }
 }

@@ -21,7 +21,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::state::AppState;
 
-use super::super::now::{CLASSIC_KEY, TABBED_KEY};
+use super::super::now::{ALBUM_KEY, CLASSIC_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
 use super::super::tracks::Hi;
 use super::super::{motion, nav::Ui, room, widgets, Panels};
 use super::rows::{self, Row, Section};
@@ -329,8 +329,28 @@ impl Settings {
             )));
 
         let mut player = vec![
-            self.layout_switch("classic_player", |p| p.classic, |p, on| p.classic = on, cx),
-            self.layout_switch("tabbed_player", |p| !p.untabbed, |p, on| p.untabbed = !on, cx),
+            self.layout_switch(
+                CLASSIC_KEY,
+                "classic_player",
+                |p| p.classic,
+                |p, on| p.classic = on,
+                cx,
+            ),
+            self.layout_switch(
+                TABBED_KEY,
+                "tabbed_player",
+                |p| !p.untabbed,
+                |p, on| p.untabbed = !on,
+                cx,
+            ),
+            self.layout_switch(ALBUM_KEY, "player_album", |p| p.album, |p, on| p.album = on, cx),
+            self.layout_switch(
+                EMPTY_CLICK_KEY,
+                "empty_click_player",
+                |p| p.empty_click,
+                |p, on| p.empty_click = on,
+                cx,
+            ),
         ];
         player.extend(self.clock(cx));
         // shortcut: no artwork accent, matugen, zoom, app icon, header blur, now-playing pill or
@@ -967,16 +987,16 @@ impl Settings {
         cx.notify();
     }
 
-    /// A player view layout switch (`settings.themes.<name>`): the window's panels follow it at
-    /// once, and it is kept for the next launch.
+    /// A player view switch (`settings.themes.<name>`, kept under `key`): the window's panels
+    /// follow it at once, and it is kept for the next launch.
     fn layout_switch(
         &self,
+        key: &'static str,
         name: &str,
         get: fn(&Panels) -> bool,
         set: fn(&mut Panels, bool),
         cx: &mut Context<Self>,
     ) -> Row {
-        let key = if name == "classic_player" { CLASSIC_KEY } else { TABBED_KEY };
         let (st, view) = (self.state.clone(), cx.entity().downgrade());
         let on = get(cx.global::<Ui>().panels.read(cx));
         let switch = rows::switch(format!("layout-{name}"), on, move |on, _, cx| {

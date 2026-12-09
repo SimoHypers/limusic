@@ -19,7 +19,7 @@ use gpui::{
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_component::menu::DropdownMenu as _;
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::models::browse::{Mood, MoodSection, SearchResults, SearchSuggestions};
@@ -30,7 +30,9 @@ use super::cards::{self, as_song, More};
 use super::hover::{self, Draw, Look};
 use super::nav::{self, fetch, Page};
 use super::tracks::{track_row, From, Hi, RowOpts};
-use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_button, thumb};
+use super::widgets::{
+    button, cover, cover_src, error_state, explicit_mark, ghost, icon, icon_button, thumb,
+};
 use super::{motion, room, skeleton};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -63,6 +65,22 @@ impl Cat {
             Cat::Playlists => Some("playlists"),
             _ => None,
         }
+    }
+
+    /// How `/search?cat=` spells it (the web UI's `Cat`).
+    fn key(self) -> &'static str {
+        match self {
+            Cat::All => "all",
+            Cat::Songs => "songs",
+            Cat::Videos => "videos",
+            Cat::Albums => "albums",
+            Cat::Artists => "artists",
+            Cat::Playlists => "playlists",
+        }
+    }
+
+    fn from_key(key: &str) -> Cat {
+        CATS.iter().map(|(c, _)| *c).find(|c| c.key() == key).unwrap_or(Cat::All)
     }
 }
 
@@ -314,13 +332,21 @@ impl SearchPage {
         self.search(cx);
     }
 
-    /// The three searches the web's page runs at once: the unfiltered one (the one that goes to the
-    /// account's history, #203), and songs and videos filtered, which may fail on their own.
+    /// A submitted search, on an entry of its own in the way back: Back returns to the previous
+    /// search rather than to browse, as the web's `goto('/search?q=..')` leaves it.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().trim().to_owned();
         if query.is_empty() {
             return;
         }
+        self.latest = query.clone();
+        nav::push_search(nav::SearchRoute { query: query.clone(), cat: self.cat.key() }, cx);
+        self.start(query, cx);
+    }
+
+    /// The three searches the web's page runs at once: the unfiltered one (the one that goes to the
+    /// account's history, #203), and songs and videos filtered, which may fail on their own.
+    fn start(&mut self, query: String, cx: &mut Context<Self>) {
         self.close_suggest();
         self.note_recent(&query);
         self.latest = query.clone();
@@ -371,8 +397,16 @@ impl SearchPage {
         }
     }
 
-    /// Back to the empty page; a search still in flight lands nowhere.
+    /// The field emptied by hand or by its X: back to the empty page as an entry of its own, the
+    /// last query forgotten, as the web's `clearSearch` and its `goto('/search')` leave it.
     fn clear(&mut self, cx: &mut Context<Self>) {
+        nav::clear_search(cx);
+        self.wipe(cx);
+    }
+
+    /// The empty page, without touching the way back: a history entry that holds no search lands
+    /// here. A search still in flight lands nowhere.
+    fn wipe(&mut self, cx: &mut Context<Self>) {
         self.latest.clear();
         self.searched.clear();
         self.found = None;
@@ -384,6 +418,38 @@ impl SearchPage {
         self.cards_for = None;
         self.layout();
         cx.notify();
+    }
+
+    /// Show what the search entry just landed on holds (`afterNavigate` on the web): the query and
+    /// the tab it was on, run again unless it is the one already on screen, and browse for an empty
+    /// entry.
+    pub(super) fn restore(
+        &mut self,
+        route: Option<nav::SearchRoute>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(route) = route else {
+            if !self.input.read(cx).value().is_empty() {
+                self.input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+            self.wipe(cx);
+            return;
+        };
+        self.cat = Cat::from_key(route.cat);
+        // `latest` is what the web compares a landing URL's query with: the same query only moves
+        // the tab, a different one runs again.
+        if self.latest == route.query {
+            // The tab may have moved; a search still in flight loads its own when it lands.
+            if !self.searching {
+                self.load_cards(cx);
+            }
+            self.layout();
+            cx.notify();
+            return;
+        }
+        self.input.update(cx, |s, cx| s.set_value(route.query.clone(), window, cx));
+        self.start(route.query, cx);
     }
 
     /// The field's text changed by hand: the typeahead opens from two characters, and asks once
@@ -562,6 +628,13 @@ impl SearchPage {
 
     fn pick(&mut self, cat: Cat, cx: &mut Context<Self>) {
         self.cat = cat;
+        // A chip or a See all is a search of its own on the way back (`pickCat`'s goto), on the
+        // query last submitted: the chips show while one is still in flight.
+        let query =
+            if self.latest.is_empty() { self.searched.clone() } else { self.latest.clone() };
+        if !query.is_empty() {
+            nav::push_search(nav::SearchRoute { query, cat: cat.key() }, cx);
+        }
         self.load_cards(cx);
         self.layout();
         // A chip or a See all opens its tab at the top.
@@ -864,10 +937,11 @@ impl SearchPage {
             );
         }
         for (i, item) in items.iter().enumerate() {
-            let (take, this) = (item.clone(), this.clone());
+            let (take, menu_item, this) = (item.clone(), item.clone(), this.clone());
             let round = item.kind == "artist";
             let r = if round { px(20.) } else { theme::radius_md() };
             let meta = row_meta(item);
+            let marked = item.explicit;
             let title = item.title.clone();
             let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
             let pic = cover(&song, 40., r, 400, cx);
@@ -894,13 +968,21 @@ impl SearchPage {
                                 .child(div().truncate().text_sm().child(title))
                                 .child(
                                     div()
-                                        .truncate()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .min_w_0()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(meta),
+                                        .when(marked, |d| d.child(explicit_mark(12., muted)))
+                                        .child(div().min_w_0().truncate().child(meta)),
                                 ),
                         );
-                    h.track(row).into_any_element()
+                    // A right-click opens the same menu the cards and rows do (SearchSuggest's
+                    // hidden `ItemMenu`): the row is too small for its own ⋯.
+                    h.track(row)
+                        .context_menu(move |m, _, cx| cards::item_menu(m, &menu_item, cx))
+                        .into_any_element()
                 })
                 .into_any_element(),
             );
@@ -1356,8 +1438,22 @@ impl SearchPage {
                             .font_weight(FontWeight::BOLD)
                             .child(item.title.clone()),
                     )
-                    .when(!subtitle.is_empty(), |d| {
-                        d.child(div().mt_2().text_sm().text_color(muted).truncate().child(subtitle))
+                    // The subtitle line carries the explicit mark in front of it, and the line
+                    // shows for the mark alone on a track whose subtitle is empty.
+                    .when(!subtitle.is_empty() || item.explicit, |d| {
+                        d.child(
+                            div()
+                                .mt_2()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_sm()
+                                .text_color(muted)
+                                .when(item.explicit, |d| d.child(explicit_mark(14., muted)))
+                                .when(!subtitle.is_empty(), |d| {
+                                    d.child(div().min_w_0().truncate().child(subtitle))
+                                }),
+                        )
                     }),
             );
         let play_button = button("top-play")
@@ -1946,6 +2042,8 @@ impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
         let width = Self::content_w(window);
+        // The pinned field says what it covers of the list.
+        hover::uncover();
         let cols = cards::columns(width);
         self.wide = window.viewport_size().width >= px(1024.);
         let tiles = |w: f32| [Kind::ForYou, Kind::Moods, Kind::Genres].map(|k| tile_grid(k, w).0);
@@ -1988,7 +2086,10 @@ impl Render for SearchPage {
                 let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(WASH_H)));
                 let shown = at.bottom() > b.origin.y;
                 if shown {
-                    room::stretch(window, b, at, art.clone());
+                    // The clip is the picture's own box, never the page: `stretch` draws one
+                    // texel past the box so the atlas neighbour is cut, and with the page as the
+                    // clip that texel row lands on screen as a strip across the results.
+                    room::stretch(window, at.intersect(&b), at, art.clone());
                 }
                 super::hover::BACKDROP.set(if shown { vec![(art, at)] } else { Vec::new() });
             },
@@ -2008,6 +2109,14 @@ impl Render for SearchPage {
                 .top_0()
                 .left_0()
                 .right_0()
+                .child(
+                    // Says where the list runs under the field, so no copy is drawn over it.
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
                 .child(self.field(window, cx))
                 .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
         });

@@ -30,6 +30,7 @@ mod rating;
 mod room;
 mod search;
 mod settings;
+mod share;
 mod skeleton;
 mod stats;
 mod theater;
@@ -102,6 +103,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         nav,
         panels,
         hover,
+        shell: None,
     });
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
@@ -247,6 +249,7 @@ fn main_window(
             false
         });
         let shell = cx.new(|cx| Shell::new(models, window, cx));
+        cx.global_mut::<Ui>().shell = Some(shell.downgrade());
         made = Some(shell.clone());
         let focus = shell.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -340,12 +343,16 @@ pub enum Tab {
     Lyrics,
 }
 
+/// The ambient light (`prefs.ambient`): the Tauri app keeps it in the SQLite settings both apps
+/// read, so native keeps the same key rather than one of its own (D5).
+pub(super) const AMBIENT_KEY: &str = "ambient_light";
+
 /// What the window shows besides the page: the now-playing view, its tab, and the two side panels
 /// (the web UI's `np` and `+layout`'s panel state). Tabbed, the app's default
 /// (`appearance.tabbedPlayer`): the open view carries queue and lyrics as tabs, so the side panels
 /// step aside without closing and the bar's two buttons switch its tabs. Untabbed, the bar's
 /// buttons only ever open the side panels, which stay over the open view.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Panels {
     pub player: bool,
     pub tab: Tab,
@@ -363,16 +370,49 @@ pub struct Panels {
     /// Theater's two columns, as last switched.
     pub theater_lyrics: bool,
     pub theater_queue: bool,
+    /// The stage's album and year line (`appearance.playerAlbum`).
+    pub album: bool,
+    /// A click on empty space closes the player view, and one on the bar toggles it
+    /// (`appearance.emptyClickTogglesPlayer`).
+    pub empty_click: bool,
+    /// The view glows with the music video's colours (`ambient_light`, in the settings the Tauri
+    /// app shares).
+    pub ambient: bool,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Panels {
+            player: false,
+            tab: Tab::Queue,
+            big: false,
+            queue: false,
+            lyrics: false,
+            classic: false,
+            untabbed: false,
+            theater: false,
+            theater_fs: false,
+            theater_lyrics: false,
+            theater_queue: false,
+            album: true,
+            empty_click: true,
+            ambient: false,
+        }
+    }
 }
 
 impl Panels {
-    /// The two layout switches, as Settings left them.
+    /// The player view's switches, as Settings left them.
     fn load(db: &limusic_core::db::Db) -> Self {
         Panels {
             classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
             untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
             theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
             theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
+            album: db.get_setting(now::ALBUM_KEY).as_deref() != Some("0"),
+            empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
+            // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
+            ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             ..Default::default()
         }
     }
@@ -385,6 +425,15 @@ impl Panels {
     }
     pub fn show_lyrics(&self) -> bool {
         self.lyrics && !self.tabs()
+    }
+    /// The queue list is on screen: the view's queue tab (tabbed), the side panel (untabbed), or
+    /// theater's queue column. Theater always covers the side panels, so it stands alone.
+    pub fn queue_open(&self) -> bool {
+        if self.theater {
+            self.theater_queue
+        } else {
+            self.queue_lit()
+        }
     }
     /// The bar's queue button reads as pressed.
     pub fn queue_lit(&self) -> bool {
@@ -513,7 +562,8 @@ impl Shell {
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
-        let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
+        let queue_list =
+            cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), panels.clone(), cx));
         let lyrics_view =
             cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), window, cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
@@ -586,7 +636,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
-            this.show_page(cx)
+            this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
@@ -660,12 +710,12 @@ impl Shell {
             epoch,
             _subs: subs,
         };
-        shell.show_page(cx);
+        shell.show_page(window, cx);
         shell
     }
 
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
-    fn show_page(&mut self, cx: &mut Context<Self>) {
+    fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
         layer.update(cx, |l, cx| {
             l.clear();
@@ -674,6 +724,7 @@ impl Shell {
         // Home draws its header canvas again when it shows; a page says where its fades are.
         hover::BACKDROP.take();
         hover::FADES.take();
+        hover::uncover();
         let page = self.nav.read(cx).page.clone();
         match &page {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
@@ -691,7 +742,12 @@ impl Shell {
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
-            Page::Home | Page::Search => {}
+            Page::Search => {
+                // Back and the sidebar land on the search this entry holds (`afterNavigate`).
+                let route = self.nav.read(cx).search().cloned();
+                self.search.update(cx, |s, cx| s.restore(route, window, cx));
+            }
+            Page::Home => {}
         }
         cx.notify();
     }

@@ -97,6 +97,12 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Some("settings.sections.player_view"),
         &[
             ("settings.themes.classic_player", Some("settings.themes.classic_player_hint"), None),
+            ("settings.themes.player_album", Some("settings.themes.player_album_hint"), None),
+            (
+                "settings.themes.empty_click_player",
+                Some("settings.themes.empty_click_player_hint"),
+                None,
+            ),
             ("settings.themes.tabbed_player", Some("settings.themes.tabbed_player_hint"), None),
             ("settings.themes.theater_clock", Some("settings.themes.theater_clock_hint"), None),
             ("settings.themes.theater_clock_side", None, Some("settings.themes.theater_clock")),
@@ -150,6 +156,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             (
                 "settings.playback.videos_first",
                 Some("settings.playback.videos_first_hint"),
+                Some("settings.playback.music_videos"),
+            ),
+            (
+                "settings.playback.ambient_light",
+                Some("settings.playback.ambient_light_hint"),
                 Some("settings.playback.music_videos"),
             ),
             ("settings.playback.hide_videos", Some("settings.playback.hide_videos_hint"), None),

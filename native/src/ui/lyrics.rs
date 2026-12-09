@@ -365,6 +365,10 @@ impl Render for LyricsView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            // The theater's column hides every scrollbar in it (`TheaterMode.svelte`): the
+            // scroller still takes the wheel, but reserves no bar width, so nothing is drawn
+            // beside the lines. The player's own tab keeps its bar.
+            .when(theater, |d| d.scrollbar_width(px(0.)))
             .when(expanded, |d| d.px_10())
             .when(!expanded, |d| d.px_5())
             .py_6()
@@ -722,6 +726,34 @@ fn find_lyrics(footer: Entity<footer::Footer>) -> impl IntoElement {
     })
 }
 
+/// A reading with no timings of its own (only Apple's is timed) shares the line's sung span out
+/// by length, so a romanized line still sweeps (`words` in CoverLyric.svelte).
+fn spread(roman: &str, sung: &[&LyricWord]) -> Vec<LyricWord> {
+    let (Some(first), Some(last)) = (sung.first(), sung.last()) else { return Vec::new() };
+    let parts: Vec<&str> = roman.split_whitespace().collect();
+    let total: u64 = parts.iter().map(|p| p.chars().count() as u64).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    let span = last.end_ms.saturating_sub(first.start_ms);
+    let per = span as f64 / total as f64;
+    let mut at = first.start_ms as f64;
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let start_ms = at.round() as u64;
+            at += p.chars().count() as f64 * per;
+            LyricWord {
+                text: if i + 1 < parts.len() { format!("{p} ") } else { (*p).to_owned() },
+                start_ms,
+                end_ms: at.round() as u64,
+                bg: false,
+            }
+        })
+        .collect()
+}
+
 /// The line being sung, under the now-playing cover. Clicking it opens the enlarged lyrics.
 pub struct CoverLyric {
     playback: Entity<Playback>,
@@ -743,6 +775,8 @@ impl CoverLyric {
         })
         .detach();
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
+        // The romanized switch is the footer's, so the cover line follows it.
+        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
         CoverLyric {
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
@@ -771,11 +805,35 @@ impl Render for CoverLyric {
         // A line that is nothing but them sweeps them, or it would show flat.
         let all = line.and_then(|l| l.words.as_deref()).unwrap_or_default();
         let lead: Vec<&LyricWord> = all.iter().filter(|w| !w.bg).collect();
-        let words = if lead.is_empty() { all.iter().collect() } else { lead };
-        if playing && sweep::busy(all, ms) {
+        let sung: Vec<&LyricWord> = if lead.is_empty() { all.iter().collect() } else { lead };
+        // The reading, under the lyrics footer's own switch and from the same answer's
+        // `romanized` lines, so the two never disagree. The slot holds one script, not both.
+        let roman = line
+            .and_then(|l| l.romanized.as_deref())
+            .map(str::trim)
+            .filter(|_| cx.try_global::<Prefs>().is_some_and(|p| p.romanized))
+            .filter(|r| !r.is_empty());
+        let read: Vec<LyricWord> = match roman {
+            Some(r) => {
+                let rom = line.and_then(|l| l.romanized_words.as_deref()).unwrap_or_default();
+                let lead: Vec<LyricWord> = rom.iter().filter(|w| !w.bg).cloned().collect();
+                if !lead.is_empty() {
+                    lead
+                } else if rom.is_empty() {
+                    spread(r, &sung)
+                } else {
+                    rom.to_vec()
+                }
+            }
+            None => Vec::new(),
+        };
+        let words: Vec<&LyricWord> = if roman.is_some() { read.iter().collect() } else { sung };
+        if playing && (sweep::busy(all, ms) || roman.is_some() && sweep::busy(&read, ms)) {
             window.request_animation_frame();
         }
         let text = line.map(|l| l.text.trim()).unwrap_or_default();
+        let text = if text == "♪" { "" } else { text };
+        let whole = roman.unwrap_or(text);
         let content = match lyric {
             None => None,
             Some(_) if !words.is_empty() => Some(
@@ -784,8 +842,8 @@ impl Render for CoverLyric {
                     .child(sweep::run(&words, ms, true, true, FontWeight::SEMIBOLD, &ink))
                     .into_any_element(),
             ),
-            Some(_) if !text.is_empty() && text != "♪" => {
-                Some(div().line_clamp(2).text_color(fg).child(text.to_owned()).into_any_element())
+            Some(_) if !whole.is_empty() => {
+                Some(div().line_clamp(2).text_color(fg).child(whole.to_owned()).into_any_element())
             }
             // Before the first line and in a break, a pulsing note, so an intro reads as neither
             // a song without lyrics nor lyrics still loading.
@@ -823,6 +881,19 @@ impl Render for CoverLyric {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_without_timings_sweeps_over_the_sung_span() {
+        let sung = [LyricWord { text: "か".into(), start_ms: 1000, end_ms: 3000, bg: false }];
+        let refs: Vec<&LyricWord> = sung.iter().collect();
+        let read = spread("ka ki ku ke", &refs);
+        assert_eq!(read.len(), 4);
+        assert_eq!((read[0].start_ms, read[3].end_ms), (1000, 3000));
+        assert!(read.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
+        assert_eq!(read[0].text, "ka ");
+        assert_eq!(read[3].text, "ke");
+        assert!(spread("ka", &[]).is_empty(), "nothing sung, nothing to share out");
+    }
 
     fn line(t: Option<u64>) -> LyricLine {
         LyricLine { time_ms: t, text: "x".into(), ..Default::default() }

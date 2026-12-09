@@ -5847,19 +5847,8 @@ impl AppState {
             let qm = &mut *q; // the guard hands out one borrow; a struct ref splits per field
             let mut removed = dedupe && drop_duplicates(&mut qm.items, &mut qm.current, &ids);
             // Setting or not: a copy already waiting in the manual block is *moved*, never doubled.
-            // "Play next" on a row you can see in the queue means move it up, and a second identical
-            // row is no answer to that. Context/playlist rows are left alone — queueing one of those
-            // is a deliberate copy.
             let cur = qm.current;
-            let n = qm.items.len();
-            let mut i = 0;
-            qm.items.retain(|it| {
-                let keep = i <= cur
-                    || !((it.queued || it.queued_end) && ids.contains(it.video_id.as_str()));
-                i += 1;
-                keep
-            });
-            removed |= qm.items.len() != n;
+            removed |= drop_manual_copies(&mut qm.items, cur, &ids);
             if removed {
                 if let Some(orig) = qm.shuffle_orig.as_mut() {
                     // Off the snapshot too, or turning shuffle off rebuilds the queue with them.
@@ -6750,6 +6739,23 @@ fn context_end(q: &QueueState) -> usize {
         at += 1;
     }
     q.items[at..].iter().position(|i| i.queued_end || i.autoplay).map_or(q.items.len(), |p| at + p)
+}
+
+/// Drop the copies of `ids` already waiting in the manual block (upcoming, either marker): the
+/// same song added again is *moved*, never doubled, with or without the setting. "Play next" on a
+/// row you can see in the queue means move it up, and a second identical row is no answer to that.
+/// Played and playing rows stay, and so do the playlist's own rows — queueing one of those is a
+/// deliberate copy. Returns whether anything went.
+fn drop_manual_copies(items: &mut Vec<SongItem>, current: usize, ids: &HashSet<&str>) -> bool {
+    let n = items.len();
+    let mut i = 0;
+    items.retain(|it| {
+        let keep =
+            i <= current || !((it.queued || it.queued_end) && ids.contains(it.video_id.as_str()));
+        i += 1;
+        keep
+    });
+    items.len() != n
 }
 
 /// Drop every copy of `ids` already in the queue, so a manual add moves the track instead of
@@ -7646,14 +7652,15 @@ fn resolve_turn(
 mod tests {
     use super::{
         adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
-        drop_duplicates, enqueue_at, format_duration, freshen, get_url, guest_insert_index,
-        guest_row, history_threshold, interleave_suggestions, is_mix, karaoke_prepare_request,
-        link_status, loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
-        persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
-        queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
-        shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
-        trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
-        RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
+        drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen, get_url,
+        guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
+        karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
+        next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
+        prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
+        remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
+        suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
+        LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
+        LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8503,6 +8510,34 @@ mod tests {
         };
         append_page(&mut q, vec![song("a2", None)], true, false);
         assert_eq!(ids(&q), ["a1", "a2", "x1"]);
+    }
+
+    // Adding a song already waiting in the manual block moves that row: one copy, never two, and
+    // the same answer with "Prevent duplicates" off. The playlist's own rows and what already
+    // played are not the block, so queueing one of those is still a deliberate copy.
+    #[test]
+    fn a_second_add_of_a_queued_song_moves_it_instead_of_doubling() {
+        let queued = |id: &str| innertube::SongItem { queued: true, ..song(id, None) };
+        let added = |id: &str| innertube::SongItem { queued_end: true, ..song(id, None) };
+        let ids = |items: &[innertube::SongItem]| {
+            items.iter().map(|i| i.video_id.clone()).collect::<Vec<_>>()
+        };
+        let mut items = vec![
+            song("played", None),
+            song("a", None),
+            queued("b"),
+            song("b", None), // the playlist's own copy: a deliberate duplicate when added
+            added("c"),
+        ];
+        let idset = HashSet::from(["b", "c"]);
+        assert!(drop_manual_copies(&mut items, 1, &idset));
+        // Both manual copies went; the playlist's own "b" stays where the playlist has it.
+        assert_eq!(ids(&items), ["played", "a", "b"]);
+        // The moved row lands where the add goes: right behind the playing track.
+        assert_eq!(guest_insert_index(&items, 1), 2);
+        // Only the playlist's copy left: nothing in the block to move, so a second pass is a no-op.
+        assert!(!drop_manual_copies(&mut items, 1, &HashSet::from(["b"])));
+        assert_eq!(ids(&items), ["played", "a", "b"]);
     }
 
     #[test]

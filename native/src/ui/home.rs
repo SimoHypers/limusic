@@ -467,6 +467,8 @@ impl HomePage {
                 };
                 let mark =
                     (s.kind.as_deref() == Some("listen_again")).then_some("IterationCcwIcon");
+                let more =
+                    cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
                 // Nothing but space between shelves (#319): any closer than 48px and a heading
                 // reads as the caption of the row above it.
                 div()
@@ -479,7 +481,7 @@ impl HomePage {
                         mark,
                         &s.items,
                         self.song.as_ref().map(|s| s.video_id.as_str()),
-                        None,
+                        more,
                         &scroll,
                         window,
                         cx,
@@ -526,8 +528,9 @@ impl HomePage {
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
-        // The shelves drawn below say where their fades are.
+        // The shelves drawn below say where their fades are; the pinned header says what it covers.
         hover::FADES.take();
+        hover::uncover();
         if let Some(b) = self.list.bounds_for_item(0) {
             self.head_h = b.size.height;
         }
@@ -563,7 +566,10 @@ impl Render for HomePage {
                 let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(HERO_H)));
                 let art = art.filter(|_| at.bottom() > b.origin.y);
                 if let Some(art) = &art {
-                    room::stretch(window, b, at, art.clone());
+                    // Clipped to the art's box, not the page: `room::stretch` draws a texel past
+                    // the box on every side to cut the picture's own edges off, and over the page
+                    // that margin showed as a line of the atlas's next picture under the header.
+                    room::stretch(window, at.intersect(&b), at, art.clone());
                 }
                 hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
             },
@@ -583,6 +589,14 @@ impl Render for HomePage {
                 .top_0()
                 .left_0()
                 .right_0()
+                .child(
+                    // Says where the list runs under the header, so no copy is drawn over it.
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
                 .child(self.chip_row(cx))
                 .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
         });

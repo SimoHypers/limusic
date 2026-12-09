@@ -41,6 +41,7 @@ the pinned crate.
 | `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
 | `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
 | `font-heading` | `.font_family(theme::heading())` |
+| `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped. At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
 | `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
 | `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), `.rounded_full()`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
 | A filled pill in an arbitrary colour | Transparent `ButtonCustomVariant` + `.bg(fill)`: the kit draws a custom `color` at a fifth (D32) |
@@ -55,6 +56,7 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
+| `PortraitCard`, `StackCard` (a shelf picks its card from `mode`) | `cards::portrait` / `cards::stack`, same arguments; anything in the shelf that is not that kind keeps `cards::card` |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
@@ -64,7 +66,7 @@ the pinned crate.
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
 | `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
-| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg |
+| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte` |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
@@ -74,7 +76,7 @@ the pinned crate.
 | Toggle transitions | `motion::follow(id, on, dur, easing, moves, window, cx)` (0..1, reverses midway) |
 | Durations, curves | `motion::fast/normal/slow(cx)` (150/220/320), `motion::HOVER`, `CROSSFADE`, `SETTLE`, `POP`, `RISE`; `motion::enter(cx)`, `moving(cx)`, `hover_curve()`; colour fades `motion::mix` |
 | Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
-| Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back` |
+| Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
@@ -96,6 +98,7 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
+   A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
 5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
    pixels, so travel under about 8px steps visibly. Zoom a picture inside its frame with
    `widgets::zoomed_cover`; scale an icon with a soft raster (`soft/icons/X.svg`, D28).
@@ -119,6 +122,10 @@ the pinned crate.
     `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
     earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
+14. **A load that mixes a network half with local data catches that error where it happens.**
+    `?` on the network half throws the local half away with it (`pages::library`'s playlists and
+    the SQLite playlists in the same call), and a failed refresh never replaces what is on screen:
+    the last good lists and their own `error` field stay, with a retry (`Library::load_extras`).
 
 ## 5. Recipe: porting a page
 
@@ -207,6 +214,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A kit `Popover` trigger must be `Selectable`, so it is a `Button`; its content closure builds
   the view's elements through a `WeakEntity::update`** (Settings selects and the colour picker,
   2026-12-04).
+- **A `Popover` whose content must follow a value that changes while it is open builds its rows in
+  the closure itself, reading the entity through an `Entity` clone it captured** (`WeakEntity::update`
+  renders from a snapshot of the view, fine for a static menu). Clicking a row closes it by clearing
+  the view's own `open` field and notifying; nothing in the kit does that for you (2026-12-05, a
+  bar popover over a value that moves).
 - **A gradient slider (hue, tint) is gpui-base `BaseSlider`/`SliderTrack`/`SliderThumb` over a strip
   baked once with `room::render` into a thread_local `Arc`.** GPUI gradients take two stops;
   `SliderState::set_value` emits no event, so code moving it never loops (`appearance::strip_slider`).
@@ -254,6 +266,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the heading drawn over the top `h`. Hitboxes honour the content mask, so rows and hover copies stay
   out of it; forward `on_scroll` on the heading to `ListState::scroll_by`. The list notifies its view
   on scroll, so `render` reads `logical_scroll_top()` (`history.rs`, 2026-12-04).
+- **A page whose own sticky header paints over its list that is not clipped below it reports the
+  band with `hover::cover` (prepaint of the overlay), and calls `hover::uncover` in render.** The
+  list's content mask reaches under the header (the list is `size_full`), so a lit copy of a card
+  scrolling up under it drew over the header: the hover layer draws above the page (`hover.rs`,
+  Home and Search, 2026-12-05).
 - **A surface's resting face and its hover copy draw a picture the same way.** An `img` at rest
   and a canvas `paint_image` in the copy cropped a non-square cover differently, a visible jump on
   every hover; both now paint through one canvas at zoom 1 and 1.06 (`search::tile`, 2026-12-04).
@@ -269,6 +286,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`scroll_to_item` lands at the next layout**, so a render right after it still sees the old
   offset (the queue pill stayed after its click). To act on the new position in the same frame,
   set `base_handle.set_offset` yourself (`QueueList::to_playing`, 2026-12-04).
+- **`scroll_to_item` is non-strict: a row already anywhere on screen does not move.** Re-placing a
+  reopened panel that way kept its stale offset. `scroll_to_item_strict(ix, ScrollStrategy::Top)`
+  always lands it, at the next prepaint, so a `render` that sets it this frame scrolls this frame
+  and a cached view needs a `cx.notify()` (queue, 2026-12-05).
 - **A scroll glide in a cached view: step it from `render`.** Set the offset on the scroll handle
   before the list lays out and call `window.request_animation_frame()`; end it when the handle's
   offset is no longer what the last frame set (the wheel took over). `QueueList::step_glide`
@@ -287,6 +308,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `TextLayout` (`line_layouts()`, glyph positions) and calls `paint_glyph` at the same pen
   positions inside `with_content_mask` columns. Quantize any animated font size to 1/20 px: the
   glyph atlas never drops a size (`lyrics/sweep.rs`, 2026-12-04).
+- **A face that has no glyph draws no outline: cut a crest, a halo or any other outline from the
+  bundled face that has the character.** Oxanium, Outfit, DM Sans and Google Sans carry no
+  Cyrillic, so a heading set to one of them left every cresting Cyrillic letter clear with nothing
+  painted over it, though the text itself drew it from a fallback: the line read "лы" alone under
+  it. `theme::outline_face` takes the letter and falls back to a face that draws it, and
+  `paint_over` paints the glyph itself when no outline is found (`lyrics/sweep.rs`, 2026-12-05).
 - **To leave a span of a `StyledText` blank, highlight it with `fade_out: Some(1.)`, never a
   transparent colour.** `TextStyle::highlight` blends the highlight's colour over the text's, and a
   fully transparent one blends to no change: the span drew in the text's colour under whatever
@@ -307,6 +334,45 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
+- **A shelf's row is not one pitch.** A shelf of songs leads with its non-song items as cards
+  before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
+  what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
+  whole row (shelves, 2026-12-05).
+- **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
+  A dialog whose field is only sometimes there keeps the focus itself when it is not (a
+  `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
+  opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+  A step that drops the field it was focused in takes the focus itself, and a capture that routes
+  Enter returns without it when a button in the subtree has it: Tab-then-Enter must reach the
+  button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).
+- **A queue row flag that changes without moving the row needs its own line in
+  `queue_fingerprint`.** `emit_queue` sends `queue-index` with no rows when the fingerprint
+  matches, so a flag the panel draws and the fingerprint ignores never reaches it (queue,
+  2026-12-05).
+- **A switch's key is where the Tauri app keeps it.** One it keeps in the shared SQLite settings
+  (`ambient_light`, `music_videos`) is read here under the same name and written the same way
+  ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
+  `native_` key of our own (D5). Both are read once into `Panels` (defaults: album and empty click
+  on, ambient light off), which every view that honours them observes (2026-12-05).
+- **A view that draws a lyrics setting reads the footer's global `lyrics::Prefs` and observes it
+  with `observe_global`** (the lyrics tab and the cover line). Read per view from the DB, they
+  disagree the moment one footer switch flips; `Prefs` is `Copy`, so `render` reads a snapshot
+  (2026-12-05).
+- **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
+  reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
+  where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
+  does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
+  its column should not reserve the gutter either (theater's lyrics, 2026-12-05).
+- **`App::write_to_clipboard` reports nothing.** A copy that must say it failed reads the
+  clipboard back and compares (`share::copy`): a value that differs means it never landed, and a
+  read that returns `None` is not a failure (some platforms never read back).
+- **A menu entry that changes what the page on screen lists fetches it again the way F5 does**
+  (`nav::block_artist`), deferred: the refresh replaces the page whose menu is still running. The
+  shell reaches a menu through `Ui.shell` (block artist, 2026-12-05).
+- **A popover trigger that fills its slot sets `trigger_style`, never flex on the trigger.** The
+  kit lays the trigger out in a container of its own and anchors the popup to that container, so a
+  `Button` stretched with `.flex_1()` inside a row leaves the container at its natural width; pass
+  `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
   line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).

@@ -6,8 +6,7 @@
 //! because a cached view that redraws redraws every cached view under it (D24): a hover on the
 //! stage, the heart, a new lyric line or the room's fade would otherwise redraw the queue too.
 // shortcut: no comments tab or mini player (fullscreen video is theater's cinema, theater.rs); the
-// web's switches for the lyric line, the album and year, the lit room and the empty-space click
-// are always on here.
+// web's switch for the lyric line is always on here.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -47,6 +46,11 @@ const TITLE_H: f32 = 36.;
 /// The two layout switches, in this app's own settings (D5).
 pub(super) const CLASSIC_KEY: &str = "native_classic_player";
 pub(super) const TABBED_KEY: &str = "native_tabbed_player";
+/// The stage's album and year line (`appearance.playerAlbum`), and a click on empty space closing
+/// the view (`appearance.emptyClickTogglesPlayer`). The web keeps both in its localStorage, which
+/// this app cannot read, so it keeps its own (D5).
+pub(super) const ALBUM_KEY: &str = "native_player_album";
+pub(super) const EMPTY_CLICK_KEY: &str = "native_empty_click_player";
 /// How long the volume level stays on the cover after the wheel stops.
 pub(super) const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
@@ -144,8 +148,9 @@ pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
 }
 
 /// The view as the shell lays it out. A click on its empty space closes it, the way a dialog's
-/// backdrop does (#302); the regions that own their clicks hold their presses (`keep`), at both
-/// ends, so a drag that starts or ends on one closes nothing.
+/// backdrop does (#302), while `appearance.emptyClickTogglesPlayer` is on; the regions that own
+/// their clicks hold their presses (`keep`), at both ends, so a drag that starts or ends on one
+/// closes nothing.
 pub(super) fn view(
     now: &Entity<NowPlaying>,
     column: &Entity<NpColumn>,
@@ -159,7 +164,7 @@ pub(super) fn view(
     let pressed = window.use_keyed_state("np-press", cx, |_, _| None::<FocusHandle>);
     let p = panels.read(cx);
     let (art, tabbed) = parts(p, window);
-    let classic = p.classic;
+    let (classic, empty_click) = (p.classic, p.empty_click);
     let tall = || StyleRefinement::default().h_full().min_w_0();
     let mut kids: Vec<AnyElement> = Vec::new();
     if art {
@@ -169,7 +174,7 @@ pub(super) fn view(
         let style = if art { tall().w(px(column_w(window))).flex_none() } else { tall().flex_1() };
         kids.push(AnyView::from(column.clone()).cached(style).into_any_element());
     }
-    let panels = panels.clone();
+    let toggles = panels.clone();
     let root = div()
         .id("np-view")
         .relative()
@@ -177,20 +182,22 @@ pub(super) fn view(
         .flex()
         .overflow_hidden()
         .bg(cx.theme().background)
-        .capture_any_mouse_down({
-            let pressed = pressed.clone();
-            move |_, window, cx| {
-                let focus = window.focused(cx);
-                pressed.update(cx, |p, _| *p = focus);
-            }
-        })
-        .on_click(move |_, window, cx| {
-            if *pressed.read(cx) != window.focused(cx) {
-                return;
-            }
-            panels.update(cx, |p, cx| {
-                p.set_player(false);
-                cx.notify();
+        .when(empty_click, |d| {
+            d.capture_any_mouse_down({
+                let pressed = pressed.clone();
+                move |_, window, cx| {
+                    let focus = window.focused(cx);
+                    pressed.update(cx, |p, _| *p = focus);
+                }
+            })
+            .on_click(move |_, window, cx| {
+                if *pressed.read(cx) != window.focused(cx) {
+                    return;
+                }
+                toggles.update(cx, |p, cx| {
+                    p.set_player(false);
+                    cx.notify();
+                })
             })
         })
         .child(
@@ -464,7 +471,12 @@ impl NowPlaying {
         // There is no page per song, so the title goes to its album. Files on this machine have
         // none to go to.
         let album_id = song.album_id.clone().filter(|_| !local);
-        let album = now.album.clone().or_else(|| song.album.clone()).filter(|a| !a.is_empty());
+        // `appearance.playerAlbum`: off, the line under the title is the artists alone.
+        let album = now
+            .album
+            .clone()
+            .or_else(|| song.album.clone())
+            .filter(|a| !a.is_empty() && self.panels.read(cx).album);
         let year = song.year.clone();
         let underline = |mut s: StyleRefinement| {
             s.text_style().underline =

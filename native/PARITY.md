@@ -114,10 +114,10 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
       (1926f825, b80556b5, cf7257b4; merged a4e2359a)
 - [ ] Track selection
-- [ ] Back and forward per search
+- [x] Back and forward per search (515b5689)
 - [ ] Hide videos setting
-- [ ] Right-click on suggestions
-- [ ] Explicit mark
+- [x] Right-click on suggestions (515b5689)
+- [x] Explicit mark (515b5689)
 
 ### Library
 
@@ -141,7 +141,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Each page's own header and layout (f806d951, 2ce1f348)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
-- [ ] Header menus, Save to library, Subscribe, song filter (built, in review)
+- [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
+      Subscribe (artist)
+- [ ] Song filter
 - [ ] Sort
 - [ ] Column chooser
 - [ ] Multi-select
@@ -150,8 +152,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Drag to reorder
 - [ ] Suggestions
 - [ ] Appears on
-- [ ] Block artist
-- [ ] Share
+- [x] Block artist (68072505)
+- [x] Share
 - [ ] Add shortcut
 - [ ] Dynamic shuffle
 - [ ] Explicit mark
@@ -173,8 +175,8 @@ help right now: see "What to test" in [README.md](README.md).
       eaea889f)
 - [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
 - [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
-- [ ] Dislike
-- [ ] Speed, tempo, pitch, reverb
+- [x] Dislike, in the mini player and not the bar (6d076d35, D54)
+- [ ] Speed: the effects panel's tempo, pitch and reverb, and the episode's rate chip
 - [ ] Comments and karaoke buttons
 - [ ] Device picker
 - [ ] Skip N seconds
@@ -186,8 +188,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] New and classic layouts, tabbed and untabbed (3f9b564d)
 - [x] Lit room, links, heart, menu, cover lyric line (3f9b564d)
 - [ ] Comments tab
-- [ ] The Tauri app's switches: album and year line, ambient light, click on empty space
-- [ ] Romanized cover line
+- [x] The Tauri app's switches: album and year line, ambient light, click on empty space
+      (41cc5535)
+- [x] Romanized cover line (2399c762)
 - [ ] Adaptive colours
 
 ### Queue
@@ -195,8 +198,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Playing from, rows, autoplay divider, in the panel and the player tab
 - [x] Remove (row menu), drag to reorder, Autoplay switch, Back to, Clear queue (merged 224735bf)
 - [x] Time left, queue-ends line, gliding Now playing pill, dynamic shuffle star (merged 224735bf)
-- [ ] Pin to top
-- [ ] Duplicate prevention
+- [ ] Pin to top (the sidebar's playlist pin, in the Tauri app)
+- [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
+      `prevent_duplicates` also drops copies elsewhere)
 - [ ] Row arrive and leave motion
 
 ### Lyrics
@@ -264,10 +268,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Track menu (right-click and ⋯): play next, add to queue, save to playlist, like, go to artist
       or album, radio
 - [x] Card menus
-- [ ] Dislike
-- [ ] Block artist
+- [x] Block artist (68072505)
 - [ ] Edit scrobble
-- [ ] Share
+- [x] Share (track, card and page menus, one dialog)
 - [ ] Add shortcut
 - [ ] Remove from playlist or queue
 

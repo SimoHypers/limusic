@@ -855,7 +855,7 @@ video playing is a bug. Memory and GPU memory used by something (a page, a long 
 song's lyrics) go back to the baseline once it is done, within about a minute; nothing grows with how
 long the app has run.
 **Why:** the port exists to be lighter than the Tauri app (about 520 MB in the same use); a native
-app that keeps growing loses its reason to exist. After D51 the owner's own session still reached
+app that keeps growing loses its reason to exist. After D51 a real session still reached
 600 to 700 MB and 379 MiB of GPU memory at idle.
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
@@ -921,6 +921,21 @@ single-instance name free.
 (tray, second launch, MPRIS Raise) goes through `show_main` in `ui/mod.rs`; every close of the main
 window through `close_main`. The Windows and macOS tray, when it comes, keeps these two entry
 points and the same menu.
+
+### D56. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
+Refines D24, D25.
+**Decision:** the hover layer draws above the page, and a page's sticky header (Home's chips,
+Search's field) is painted by the page over a list that runs on under it, so nothing in the list's
+content mask keeps a card out of that band. A page whose header is pinned over its list records the
+header's bounds with `hover::cover` in the header's own prepaint and clears it with
+`hover::uncover` in its render; the copy is clipped below that band, at the header's bottom edge,
+where the page paints its background opaquely.
+**Why:** a cover was drawn over the pinned header for a moment when scrolling Home or Search
+fast: the copy of a card the pointer had left was still drawn at the card's new bounds, under the
+header, and its clip was the whole page.
+**Binds:** a new page that paints its own header over an unclipped list reports its band the same
+way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
+floating control over the page occludes the surface, it does not clip the copy.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 

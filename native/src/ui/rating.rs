@@ -65,8 +65,13 @@ fn pick(now: Option<Rating>, set: Option<Rating>, row: Option<Rating>, indexed: 
 
 /// Like it, or take the like back. Shown at once, put back if YouTube refuses.
 pub fn toggle_like(song: &SongItem, cx: &mut App) {
+    toggle(song, Rating::Like, cx)
+}
+
+/// Click the rating you already have to clear it (`toggleRating`), the same write either way.
+fn toggle(song: &SongItem, want: Rating, cx: &mut App) {
     let prev = rating_of(song, cx);
-    let next = if prev == Rating::Like { Rating::Indifferent } else { Rating::Like };
+    let next = toggled(prev, want);
     let id = song.video_id.clone();
     set(&id, next, cx);
     let st = nav::state(cx);
@@ -77,10 +82,7 @@ pub fn toggle_like(song: &SongItem, cx: &mut App) {
     cx.spawn(async move |cx| {
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = cx.update(|cx| match answer {
-            Ok(()) => toast::success(
-                cx,
-                t(if next == Rating::Like { "toasts.liked" } else { "toasts.rating_removed" }),
-            ),
+            Ok(()) => toast::success(cx, t(rated(next))),
             Err(e) => {
                 set(&id, prev, cx);
                 toast::error(cx, e);
@@ -88,6 +90,24 @@ pub fn toggle_like(song: &SongItem, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// The rating `want` leaves behind: clicking the one you have clears it.
+fn toggled(prev: Rating, want: Rating) -> Rating {
+    if prev == want {
+        Rating::Indifferent
+    } else {
+        want
+    }
+}
+
+/// What the toast says the write did (`rated` in `player.svelte.ts`).
+fn rated(r: Rating) -> &'static str {
+    match r {
+        Rating::Like => "toasts.liked",
+        Rating::Dislike => "toasts.disliked",
+        Rating::Indifferent => "toasts.rating_removed",
+    }
 }
 
 fn set(id: &str, rating: Rating, cx: &mut App) {
@@ -153,5 +173,21 @@ mod tests {
         assert_eq!(pick(None, None, Some(Dislike), true), Dislike);
         assert_eq!(pick(None, None, None, true), Like, "a search row lit by the index");
         assert_eq!(pick(None, None, None, false), Indifferent);
+    }
+
+    #[test]
+    fn the_three_states_are_exclusive() {
+        assert_eq!(toggled(Like, Dislike), Dislike, "a dislike clears the like");
+        assert_eq!(toggled(Dislike, Like), Like, "a like clears the dislike");
+        assert_eq!(toggled(Like, Like), Indifferent, "a like clicked again goes off");
+        assert_eq!(toggled(Dislike, Dislike), Indifferent);
+        assert_eq!(toggled(Indifferent, Dislike), Dislike);
+    }
+
+    #[test]
+    fn each_answer_names_its_toast() {
+        assert_eq!(rated(Like), "toasts.liked");
+        assert_eq!(rated(Dislike), "toasts.disliked");
+        assert_eq!(rated(Indifferent), "toasts.rating_removed");
     }
 }
