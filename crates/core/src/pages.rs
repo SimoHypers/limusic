@@ -264,6 +264,14 @@ pub fn collab_key(playlist_id: &str) -> String {
     format!("playlist_collab:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
 }
 
+/// The Spotify link a playlist was imported from and updates from (the Tauri app's `import.rs`).
+/// Here because deleting a playlist must drop it from either front-end.
+pub const IMPORT_SOURCE_PREFIX: &str = "spotify_source:";
+
+pub fn import_source_key(playlist_id: &str) -> String {
+    format!("{IMPORT_SOURCE_PREFIX}{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
+}
+
 /// The custom artwork stored for a playlist, if the file is still there. The user owns that
 /// directory and can empty it, and a dead path renders as a broken image.
 pub fn custom_cover(state: &Arc<AppState>, playlist_id: &str) -> Option<String> {

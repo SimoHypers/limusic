@@ -16,6 +16,7 @@ use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage,
 use limusic_core::state::{is_local_playlist, AppState, ON_REPEAT_ID};
 
 use super::nav::{self, fetch, Page};
+use super::playlists::Edit;
 use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use super::{cards, motion, room};
@@ -239,6 +240,52 @@ impl DetailPage {
             }
             None => Default::default(),
         }
+    }
+
+    /// Your playlist as the Edit dialog opens on it.
+    pub(super) fn edit_seed(&self) -> Option<Edit> {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return None;
+        };
+        Some(Edit {
+            id: id.clone(),
+            title: p.title.clone(),
+            description: p.description.clone(),
+            privacy: p.privacy.clone(),
+            collaborative: Some(p.collaborative),
+            cover: Some(p.cover.clone()),
+            thumbnail: p.thumbnail.clone(),
+        })
+    }
+
+    /// A change from the Edit dialog, shown before YouTube confirms it (or put back after it
+    /// refused). The name and the art reach the library row too, so the sidebar follows.
+    pub(super) fn apply_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
+            return;
+        };
+        // Pinned: turning collaboration off would otherwise drop the menu the dialog came from.
+        p.owned = true;
+        let row = e.title.is_some() || e.cover.is_some() || e.thumbnail.is_some();
+        p.title = e.title.or(p.title.take());
+        p.description = e.description.or(p.description.take());
+        p.privacy = e.privacy.or(p.privacy.take());
+        p.collaborative = e.collaborative.unwrap_or(p.collaborative);
+        p.cover = e.cover.unwrap_or(p.cover.take());
+        p.thumbnail = e.thumbnail.or(p.thumbnail.take());
+        if row {
+            let (id, title, art) =
+                (id.clone(), p.title.clone(), p.cover.clone().or(p.thumbnail.clone()));
+            let library = cx.global::<nav::Ui>().library.clone();
+            library.update(cx, |l, cx| {
+                if let Some(r) = l.playlists.iter_mut().find(|r| r.id == id) {
+                    r.title = title.unwrap_or(r.title.clone());
+                    r.thumbnail = art;
+                    cx.notify();
+                }
+            });
+        }
+        cx.notify();
     }
 
     fn play(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
@@ -491,6 +538,8 @@ impl DetailPage {
             ..header_item()
         };
         let none = p.items.is_empty();
+        let mine = super::playlists::editable(id, p, cx).then(|| (id.clone(), item.title.clone()));
+        let page = cx.entity().downgrade();
         let description = p.description.clone().filter(|d| !d.is_empty());
         let long = description.as_ref().is_some_and(|d| d.chars().count() > 120);
         let controls = div()
@@ -530,7 +579,13 @@ impl DetailPage {
                     .ml(px(-8.))
                     .tooltip(t("a11y.playlist_options"))
                     .dropdown_menu_with_anchor(Anchor::TopLeft, move |m, _, cx| {
-                        cards::item_menu(m, &item, cx)
+                        let m = cards::item_menu(m, &item, cx);
+                        match mine.clone() {
+                            Some((id, name)) => {
+                                super::playlists::owner_items(m, page.clone(), id, name, cx)
+                            }
+                            None => m,
+                        }
                     }),
             );
         // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
@@ -962,7 +1017,7 @@ fn is_collage(url: &str) -> bool {
 }
 
 /// The header's page as a card, for its ⋮ menu.
-fn header_item() -> BrowseItem {
+pub(super) fn header_item() -> BrowseItem {
     BrowseItem {
         kind: "album",
         id: String::new(),

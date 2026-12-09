@@ -267,6 +267,40 @@ pub(super) fn dialog(
         .border_color(theme.foreground.opacity(0.05))
 }
 
+/// A dialog's Cancel and its own action (`Dialog.Footer`, shadcn's default size), drawn as the
+/// last child of the dialog's view: a kit `Dialog` renders no buttons of its own.
+pub(super) fn dialog_footer(
+    ok: String,
+    off: bool,
+    on_ok: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> Div {
+    use gpui_component::{Disableable as _, WindowExt as _};
+    div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            button("dialog-cancel")
+                .outline()
+                .label(t("common.cancel"))
+                .h(px(36.))
+                .px_3()
+                .rounded_full()
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+        .child(
+            button("dialog-ok")
+                .primary()
+                .label(ok)
+                .h(px(36.))
+                .px_3()
+                .rounded_full()
+                .disabled(off)
+                .when(off, |b| b.cursor_default())
+                .on_click(on_ok),
+        )
+}
+
 /// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
 /// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
 /// arrow back with `.when(off, |b| b.cursor_default())`.
