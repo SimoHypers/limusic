@@ -772,7 +772,9 @@ impl Footer {
                                     .py_0p5()
                                     .bg(bg)
                                     .text_color(fg)
-                                    .text_size(px(10.))
+                                    // Not 10: at exactly 10 px Oxanium's hinting draws B and C a
+                                    // pixel shorter than the other capitals.
+                                    .text_size(px(10.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(t(label).to_uppercase()),
                             )
@@ -828,18 +830,23 @@ impl Footer {
                                 d.child(div().size(px(6.)).rounded_full().bg(primary))
                             }),
                     )
+                    // The name and "· via X" on one line, the via giving way first.
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .flex()
+                            .items_baseline()
+                            .gap_1p5()
+                            .overflow_hidden()
                             .text_sm()
                             .when(dead || !on, |d| d.text_color(muted))
                             .when(showing, |d| d.font_weight(FontWeight::MEDIUM))
-                            .child(name)
+                            .child(div().flex_none().child(name))
                             .children(via.clone().map(|v| {
                                 div()
-                                    .ml_1p5()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(muted)
