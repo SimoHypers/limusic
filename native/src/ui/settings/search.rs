@@ -580,6 +580,10 @@ mod tests {
         // `Row::new("…")` with a literal key; the rows built from a name are listed by hand above.
         for part in src.split("Row::new(\"").skip(1) {
             let key = part.split('"').next().unwrap();
+            // The tray's row is built on Linux only, and `entries` leaves it out elsewhere to match.
+            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray" {
+                continue;
+            }
             assert!(entries().any(|e| e.title == key), "{key} has no search entry");
         }
     }
