@@ -174,7 +174,32 @@ fn same_album(src: Option<&str>, cand: Option<&str>) -> bool {
 }
 
 fn title_score(a: &str, b: &str) -> f64 {
-    strsim::sorensen_dice(&norm(a), &norm(b))
+    sorensen_dice(&norm(a), &norm(b))
+}
+
+/// strsim's Sørensen-Dice, counting the length in chars. strsim 0.11 takes its bigrams from chars
+/// but divides by bytes, so a near match in Japanese, Korean or Cyrillic scored about a third.
+fn sorensen_dice(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().filter(|c| !c.is_whitespace()).collect();
+    let b: Vec<char> = b.chars().filter(|c| !c.is_whitespace()).collect();
+    if a == b {
+        return 1.0;
+    }
+    if a.len() < 2 || b.len() < 2 {
+        return 0.0;
+    }
+    let mut grams: HashMap<(char, char), usize> = HashMap::new();
+    for w in a.windows(2) {
+        *grams.entry((w[0], w[1])).or_default() += 1;
+    }
+    let mut shared = 0;
+    for w in b.windows(2) {
+        if let Some(n) = grams.get_mut(&(w[0], w[1])).filter(|n| **n > 0) {
+            *n -= 1;
+            shared += 1;
+        }
+    }
+    (2 * shared) as f64 / (a.len() + b.len() - 2) as f64
 }
 
 /// How sure we are that `cand` is `src`, 0 to 1. Title, artists and duration carry it; the album
@@ -1942,6 +1967,15 @@ mod tests {
             query(&src("Creep - Acoustic", &["Radiohead"], None, None)),
             "Creep acoustic Radiohead"
         );
+    }
+
+    #[test]
+    fn dice_counts_chars_not_bytes() {
+        // 4 of 4 and 5 bigrams shared: 8/9. strsim gave 8/31 here (15 and 18 bytes).
+        assert!((sorensen_dice("夜に駆ける", "夜に駆けるよ") - 8.0 / 9.0).abs() < 1e-9);
+        for (a, b) in [("night", "nacht"), ("get lucky", "get lucky radio edit"), ("a", "ab")] {
+            assert_eq!(sorensen_dice(a, b), strsim::sorensen_dice(a, b));
+        }
     }
 
     #[test]
