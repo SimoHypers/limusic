@@ -31,6 +31,7 @@ mod room;
 mod search;
 mod settings;
 mod skeleton;
+mod stats;
 mod theater;
 mod toast;
 mod tracks;
@@ -69,6 +70,7 @@ use nav::{Nav, Page, Ui};
 pub use now::NowPlaying;
 pub use queue::QueueList;
 pub use search::SearchPage;
+use stats::StatsPage;
 use widgets::*;
 
 /// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
@@ -391,6 +393,7 @@ pub struct Shell {
     search: Entity<SearchPage>,
     library: Entity<LibraryPage>,
     history: Entity<HistoryPage>,
+    stats: Entity<StatsPage>,
     /// The album, artist or playlist page on screen, or the last one shown.
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
@@ -439,6 +442,7 @@ impl Shell {
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
+        let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
         let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
@@ -554,6 +558,7 @@ impl Shell {
             library,
             detail: None,
             history,
+            stats,
             grid: None,
             queue_list,
             lyrics_view,
@@ -604,6 +609,7 @@ impl Shell {
             }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
+            Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
             Page::Home | Page::Search => {}
         }
         cx.notify();
@@ -1209,6 +1215,15 @@ impl Render for Sidebar {
                 Self::go(Page::Library),
             ))
             .child(self.nav_item(
+                "nav-stats",
+                "Chart02Icon",
+                t("nav.stats"),
+                on(Page::Stats),
+                window,
+                cx,
+                Self::go(Page::Stats),
+            ))
+            .child(self.nav_item(
                 "nav-settings",
                 "Settings01Icon",
                 t("nav.settings"),
@@ -1314,6 +1329,7 @@ impl Render for Shell {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
             (Page::History, _) => AnyView::from(self.history.clone()),
+            (Page::Stats, _) => AnyView::from(self.stats.clone()),
             (Page::Album(_) | Page::Artist(_) | Page::Playlist(_), Some(d)) => {
                 AnyView::from(d.clone())
             }
