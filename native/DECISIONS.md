@@ -860,6 +860,27 @@ app that keeps growing loses its reason to exist. After D51 the owner's own sess
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
+### D54. The mini player is a second window, and a layer surface on Wayland (2026-12-09)
+**Decision:** the mini player opens its own GPUI window and closes the main one, as the Tauri app
+hides it; its restore button, closing it, or anything that raises the app builds the main window
+again (same models, same page, its old size) and closes the widget. Per platform: Windows and macOS get `WindowKind::PopUp` (a topmost tool
+window, a non-activating panel). Wayland gets a layer surface on the Top layer, anchored to the
+bottom-right corner with a 24px margin, and a plain window where the compositor has no layer shell
+(GNOME). X11 gets a plain window. Its title stays "Limusic Mini Player", untranslated, as in the
+Tauri app. The window has no kit `Root`. Its size, full or compact, is the Tauri app's
+`mini_compact` setting; its spot is saved as logical `x,y` except on Wayland.
+**Why:** GPUI 0.3.12 has no hide, and Hyprland and sway ignore a minimize, so a minimized main
+window stayed on screen beside the widget. GPUI 0.3.12 cannot ask Wayland for a fixed size, which is what makes Hyprland and sway float
+the Tauri widget; as a plain window it was tiled to half the screen. A layer surface sits above the
+windows with no compositor rule and keeps its corner when it resizes, which no Wayland window can
+do; the price is that it cannot be dragged. X11's `PopUp` is override-redirect, which no window
+manager moves. `Root` frames a client-decorated window with a shadow and resize edges.
+**Binds:** the main window is opened only through `main_window` in `ui/mod.rs`, and found through
+the `Main` global (`None` while the widget stands in for it), never `cx.windows().first()`: toasts
+go there and are dropped while it is closed. Anything that must outlive the main window (the
+video, the models, where the app is) lives in an app-level entity or global, not in a view. Another
+small window (picture-in-picture) takes the same split per platform and draws its own background,
+rem size and font.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 

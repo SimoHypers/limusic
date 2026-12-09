@@ -22,7 +22,8 @@ fn show(cx: &mut App, note: Notification) {
     // Deferred: a click handler runs while its window is being updated, and an update of the same
     // window from inside it fails.
     cx.defer(move |cx| {
-        if let Some(w) = cx.windows().first().copied() {
+        // The main window's: the mini player's has no kit root to show them, nor any place to.
+        if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
             let _ = w.update(cx, |_, window, cx| window.push_notification(note, cx));
         }
     });

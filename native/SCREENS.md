@@ -223,6 +223,19 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   script's attribute rules (`DynamicShuffleIcon.svg`, 2026-12-04).
 - **`Keystroke::parse` takes a `&'static str`**: a test building keys with `format!` leaks them
   (`keys.rs` tests).
+- **A second window is not wrapped in the kit's `Root`** (D54): on Linux `Root` frames a
+  client-decorated window with a shadow and resize edges, which eat a small card. Without it the
+  window sets its own rem size (`window.set_rem_size(theme.font_size)`) and font, and has no
+  `push_notification` or `open_dialog`: toasts go to the main window. Tooltips need no `Root`.
+- **On Wayland a plain GPUI window can never be fixed-size**: 0.3.12 sends the GPU's texture limit
+  as its max size, so Hyprland and sway tile a small window across half the screen. A small
+  floating window is a layer surface (`WindowKind::LayerShell`), with a plain window as the
+  fallback where `open_window` fails (GNOME). A layer surface ignores `start_window_move` (mini
+  player, 2026-12-09).
+- **An `img` sized on both sides still takes its file's aspect ratio** when none is set, and the
+  layout's automatic minimum grows the box from it: a 4:3 cover in a 314x180 box was 235px tall,
+  its bottom corners below the window and drawn square. Give a picture whose box is not its file's
+  shape `.aspect_ratio(w / h)` of the box (mini player, 2026-12-09).
 - **Maintainer, 2026-12-04: a web hover animation is carried over, not dropped under D25.** Find where
   it can move without the page redrawing (the hover copy, a baked picture) before naming it as
   not copied.

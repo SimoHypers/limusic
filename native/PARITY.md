@@ -16,7 +16,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 |---|---|---|---|
 | [Platforms](#platforms) | Linux only | [Music videos](#music-videos) | Done on Linux |
 | [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
-| [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Not started |
+| [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Not started |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
@@ -228,7 +228,16 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Mini player
 
-- [ ] The window: transport, seek, volume, like, queue, lyrics
+- [x] The window, full and compact: transport, seek, volume, like and dislike, the next songs,
+      lyrics, episode skips, back to the app (6d076d35, D54)
+- [x] Wayland: a layer surface in the bottom-right corner, above the windows; GNOME and X11 get a
+      plain window (D54)
+- [ ] Checked on Windows and macOS (a `PopUp` window; the macOS window buttons pushed out of the
+      frame)
+- [ ] Compact keeps the nearest screen corner (GPUI cannot move a window; the Wayland surface does)
+- [ ] Dragged on Wayland (a layer surface cannot be); always on top on X11
+- [ ] Lyrics: word sweep, romanization, translation, text size
+- [ ] Long titles scroll (`Marquee`), and the wave scrubber
 
 ### Comments
 
