@@ -117,7 +117,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let window = main_window(models, WindowBounds::Windowed(bounds), video, cx)
         .expect("could not open the window");
     // A sign-in left waiting for its channel when the app last closed.
-    let _ = window.update(cx, |_, window, cx| account::want_channel(window, cx));
+    // Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held root.
+    let main = gpui::AnyWindowHandle::from(window);
+    let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
     // No tray yet, so closing the main window quits, and quitting saves where the song was. Not

@@ -24,6 +24,8 @@ fn show(cx: &mut App, note: Notification) {
     cx.defer(move |cx| {
         // The main window's: the mini player's has no kit root to show them, nor any place to.
         if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
+            // Untyped: a typed handle's update holds the kit root, which the notification reads.
+            let w = gpui::AnyWindowHandle::from(w);
             let _ = w.update(cx, |_, window, cx| window.push_notification(note, cx));
         }
     });

@@ -314,3 +314,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
   frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
+- **Reaching the main window from outside it: `AnyWindowHandle`, never the typed
+  `WindowHandle<Root>`.** A typed handle's `update` holds the kit `Root` for the whole closure, and
+  every kit call that opens a dialog or a notification reads that `Root`: the app panics with
+  "cannot read Root while it is already being updated". `AnyWindowHandle::from(handle).update(..)`
+  hands over the window without holding it (every toast crashed for a day, 2026-12-09).
