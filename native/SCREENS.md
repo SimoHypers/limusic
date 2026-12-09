@@ -329,3 +329,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   every kit call that opens a dialog or a notification reads that `Root`: the app panics with
   "cannot read Root while it is already being updated". `AnyWindowHandle::from(handle).update(..)`
   hands over the window without holding it (every toast crashed for a day, 2026-12-09).
+- **No crate may turn on zbus's `tokio` feature.** Feature unification switches every zbus user,
+  GPUI's portal calls included, onto tokio, and those run on the main thread with no runtime: the
+  app panicked a second after launch. Take a D-Bus crate's async-io or blocking feature, and check
+  zbus's entry in `Cargo.lock` lists no `tokio` (the tray, D55).
+- **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
+  bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
+  mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

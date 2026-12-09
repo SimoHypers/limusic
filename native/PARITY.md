@@ -81,7 +81,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Recap banner
 - [ ] Spotify nudge
 - [ ] Collaboration invite dialog
-- [ ] Tray (closing the window quits for now)
+- [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
+- [ ] Tray on Windows and macOS (closing the window quits there)
 
 ### Keyboard shortcuts
 
@@ -332,7 +333,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
-- [ ] General: close to tray, start minimized, notifications, autostart, system titlebar, updater,
+- [x] General: close to tray, Linux only like the tray (6a2d1585)
+- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
       diagnostics
 - [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
       now-playing pill, lyric styling
@@ -342,7 +344,7 @@ Windows and macOS are under [Platforms](#platforms).
 ### System integration
 
 - [x] OS media keys and now playing (engine)
-- [ ] Tray menu
+- [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
 - [ ] Song notifications
 - [ ] Global hotkeys
 - [ ] Phone device link
