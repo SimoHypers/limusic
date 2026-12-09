@@ -317,6 +317,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
   frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
+- **GPUI text has no letter spacing.** For a spaced-out code (`tracking-[0.3em]`), put each
+  character in its own child of a flex row with `gap` at the em fraction (Listen Together's room
+  code, 2026-12-09).
 - **Reaching the main window from outside it: `AnyWindowHandle`, never the typed
   `WindowHandle<Root>`.** A typed handle's `update` holds the kit `Root` for the whole closure, and
   every kit call that opens a dialog or a notification reads that `Root`: the app panics with

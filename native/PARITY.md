@@ -22,7 +22,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Partial |
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Not started |
-| [History](#history) | Done | [Listen Together](#listen-together) | Not started |
+| [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
 | [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
@@ -69,7 +69,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Back and forward
 - [x] Account menu
 - [x] Sidebar entry: Stats (91f702d7)
-- [ ] Sidebar entries: Listen Together, Discord
+- [x] Titlebar entry: Listen Together (b0a1861f)
+- [ ] Titlebar entry: Discord
 - [ ] New playlist button
 - [ ] Command palette
 - [ ] Zoom and scale
@@ -288,7 +289,15 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Listen Together
 
-- [ ] All of it
+- [x] Join with a code or a pasted link, host, the waiting screen, the change-server panel
+      (b0a1861f)
+- [x] The room: invite with copy code and copy link, now playing, people with make host and
+      remove, join requests, suggestions, auto-admit and guest-control switches, re-sync, leave
+      (b0a1861f)
+- [x] Titlebar button with the in-room dot; "joined" and engine notices as toasts (b0a1861f). The
+      dot does not ping: a ping redraws the window every frame for as long as the room lasts
+- [ ] Room links from outside (`limusic://listen/...`): needs the Open link dialog and the URL
+      scheme
 
 ### Spotify import
 
