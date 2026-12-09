@@ -45,7 +45,7 @@ use limusic_core::state::AppState;
 use super::widgets::{cover, cover_src, icon, placeholder, range_in};
 use super::{bar, engine, motion, nav, rating, toast, BoxFuture, Models};
 use crate::i18n::{t, tf};
-use crate::model::{Playback, Queue};
+use crate::model::Playback;
 use crate::theme;
 
 /// Logical sizes, full and compact, the Tauri app's. Not resizable by hand: the widget's own shrink
@@ -290,35 +290,40 @@ fn fraction(p: &Playback) -> f32 {
 /// Dislike the song or take the dislike back. A dislike also skips it if it is playing and drops
 /// its upcoming copies from the queue (`dropDisliked`): no need to open the app for that. Played
 /// rows stay: the history is what happened.
-fn toggle_dislike(song: &SongItem, queue: &Entity<Queue>, cx: &mut App) {
+fn toggle_dislike(song: &SongItem, cx: &mut App) {
     let next = if rating::rating_of(song, cx) == Rating::Dislike {
         Rating::Indifferent
     } else {
         Rating::Dislike
     };
     let id = song.video_id.clone();
-    let is_now =
-        cx.global::<nav::Ui>().playback.read(cx).now.as_ref().is_some_and(|n| n.video_id == id);
-    let queue = queue.clone();
     let done = move |cx: &mut App| {
         if next != Rating::Dislike {
             return;
         }
-        let q = queue.read(cx);
-        // Back to front and only above the playing row, so no removal renumbers the next one.
-        let doomed: Vec<usize> =
-            (q.current + 1..q.items.len()).rev().filter(|&i| q.items[i].video_id == id).collect();
         let st = nav::state(cx);
+        // The engine's queue once YouTube took it, not the one at the click: a Next or an edit
+        // meanwhile would otherwise skip or remove another song.
         limusic_core::rt::spawn(async move {
+            let (doomed, playing) = disliked(&st.queue_snapshot().await, &id);
             for i in doomed {
                 st.remove_from_queue(i).await;
             }
-            if is_now {
+            if playing {
                 st.next_in_queue().await;
             }
         });
     };
     rating::rate(song, next, done, cx);
+}
+
+/// In a queue snapshot, the upcoming rows of `id` back to front (only above the playing row, so no
+/// removal renumbers the next one), and whether it is the playing one.
+fn disliked(q: &serde_json::Value, id: &str) -> (Vec<usize>, bool) {
+    let is = |i: usize| q["items"][i]["video_id"].as_str() == Some(id);
+    let len = q["items"].as_array().map_or(0, Vec::len);
+    let current = q["currentIndex"].as_u64().unwrap_or(0) as usize;
+    ((current + 1..len).rev().filter(|&i| is(i)).collect(), is(current))
 }
 
 /// What a square button is drawn in: the icon at rest and under the pointer, and the wash behind it.
@@ -891,7 +896,7 @@ impl Render for MiniPlayer {
         }
         .size(px(16.));
         let down = if rated == Rating::Dislike { "ThumbsDownIconFill" } else { "ThumbsDownIcon" };
-        let (like_song, hate_song, queue) = (song.clone(), song.clone(), self.models.queue.clone());
+        let (like_song, hate_song) = (song.clone(), song.clone());
         // Called once, by whichever layout is drawn.
         let rate_buttons = move |side: f32, tint: Tint| {
             let like_tint = if liked { Tint { rest: primary, lit: primary, ..tint } } else { tint };
@@ -904,7 +909,7 @@ impl Render for MiniPlayer {
                 .into_any_element(),
                 square("mini-dislike", icon(down).size(px(16.)), side, tint, None, move |_, cx| {
                     if let Some(s) = &hate_song {
-                        toggle_dislike(s, &queue, cx)
+                        toggle_dislike(s, cx)
                     }
                 })
                 .into_any_element(),
@@ -1352,5 +1357,29 @@ impl Render for MiniPlayer {
                     .border_1()
                     .border_color(border.opacity(0.6)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dislike_drops_only_upcoming_copies() {
+        let q = serde_json::json!({
+            "items": [{"video_id": "a"}, {"video_id": "b"}, {"video_id": "a"}, {"video_id": "c"},
+                      {"video_id": "a"}],
+            "currentIndex": 2,
+        });
+        assert_eq!(disliked(&q, "a"), (vec![4], true));
+        assert_eq!(disliked(&q, "b"), (vec![], false));
+        assert_eq!(disliked(&serde_json::json!({}), "a"), (vec![], false));
+    }
+
+    #[test]
+    fn a_saved_position_reads_back() {
+        assert_eq!(parse_pos("12,-40"), Some(point(px(12.), px(-40.))));
+        assert_eq!(parse_pos("12"), None);
+        assert_eq!(parse_pos("x,1"), None);
     }
 }
