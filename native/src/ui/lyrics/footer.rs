@@ -5,6 +5,7 @@
 //! its popovers never redraw the lyrics.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use crate::i18n::{t, tf};
 use crate::model::{NowLyrics, Playback};
 use crate::theme;
 use crate::ui::widgets::{button, icon, icon_button};
-use crate::ui::{engine, motion};
+use crate::ui::{engine, motion, toast};
 
 /// One step of the timing nudge. A quarter second is under what anyone hears as early.
 const STEP_MS: i64 = 250;
@@ -97,6 +98,9 @@ pub struct Footer {
     answers: HashMap<&'static str, Answer>,
     /// Which song and query `answers` belong to. A late answer for another one is dropped.
     answers_for: String,
+    /// Bumped whenever `answers` starts over: an answer asked before it is dropped, even when
+    /// the query has come back to the same key.
+    answers_gen: u64,
     /// A title and artist typed by hand, in place of the song's own.
     query: Option<(String, String)>,
     search_open: bool,
@@ -107,8 +111,9 @@ pub struct Footer {
     busy: Option<(&'static str, Instant)>,
     /// The song the picker was last drawn for: a new one closes it and forgets the search.
     shown_for: String,
-    /// The timing nudge waiting to be saved: a later click or a pick makes it stale.
-    nudge_gen: u64,
+    /// The timing nudge waiting to be saved: a later click or a pick makes it stale. Shared with
+    /// the save's task, so the save still lands when the window closes to the tray meanwhile.
+    nudge_gen: Arc<AtomicU64>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -144,12 +149,15 @@ impl Footer {
                     this.query = None;
                     this.search_open = false;
                     this.answers_for.clear();
+                    this.answers_gen += 1;
                     cx.notify();
                 }
             }),
             cx.observe(&lyrics, |_, _, cx| cx.notify()),
             cx.observe_global::<Prefs>(|_, cx| cx.notify()),
         ];
+        let shown_for =
+            playback.read(cx).now.as_ref().map(|n| n.video_id.clone()).unwrap_or_default();
         Footer {
             state,
             playback,
@@ -159,13 +167,14 @@ impl Footer {
             providers: Vec::new(),
             answers: HashMap::new(),
             answers_for: String::new(),
+            answers_gen: 0,
             query: None,
             search_open: false,
             title,
             artists,
             busy: None,
-            shown_for: String::new(),
-            nudge_gen: 0,
+            shown_for,
+            nudge_gen: Arc::default(),
             _subs: subs,
         }
     }
@@ -217,6 +226,7 @@ impl Footer {
             return;
         }
         self.answers_for = key;
+        self.answers_gen += 1;
         self.answers.clear();
         let shown = self.shown(cx).filter(|_| self.query.is_none());
         for p in self.providers.clone() {
@@ -234,7 +244,7 @@ impl Footer {
 
     fn check(&mut self, id: &'static str, cx: &mut Context<Self>) {
         let Some(req) = self.request(cx) else { return };
-        let key = self.answers_for.clone();
+        let gen = self.answers_gen;
         self.answers.insert(id, Answer::Loading);
         let st = self.state.clone();
         let job = limusic_core::rt::spawn(async move {
@@ -243,7 +253,7 @@ impl Footer {
         cx.spawn(async move |this, cx| {
             let got = job.await.ok();
             let _ = this.update(cx, |this, cx| {
-                if this.answers_for != key {
+                if this.answers_gen != gen {
                     return;
                 }
                 let answer = match got {
@@ -261,6 +271,10 @@ impl Footer {
     /// Keep a provider's lyrics for this song (`None`: back to Automatic). Shown before the engine
     /// has stored it: the answer already is those lyrics.
     fn choose(&mut self, id: Option<&'static str>, cx: &mut Context<Self>) {
+        // One choice at a time: a slower earlier one would land over a later one.
+        if self.busy.is_some() {
+            return;
+        }
         let Some(song) = self.song(cx) else { return };
         let hit = id.and_then(|id| match self.answers.get(id) {
             Some(Answer::Done(Some(l))) => Some(l.clone()),
@@ -270,8 +284,10 @@ impl Footer {
             return;
         }
         // A nudge still waiting to be saved belongs to the lyrics being replaced.
-        self.nudge_gen += 1;
+        self.nudge_gen.fetch_add(1, Ordering::Relaxed);
         let video_id = song.video_id.clone();
+        // What to put back if the choice cannot be stored.
+        let before = self.shown(cx);
         if let Some(l) = &hit {
             let shown = Lyrics { pinned: true, offset_ms: 0, ..(**l).clone() };
             self.lyrics.update(cx, |n, cx| n.set(&video_id, Some(shown), cx));
@@ -290,8 +306,18 @@ impl Footer {
             let got = job.await.ok().flatten();
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
-                if got.is_some() || id.is_none() {
-                    this.lyrics.update(cx, |n, cx| n.set(&video_id, got, cx));
+                match got {
+                    Some(l) => this.lyrics.update(cx, |n, cx| n.set(&video_id, Some(l), cx)),
+                    None if id.is_none() => {
+                        this.lyrics.update(cx, |n, cx| n.set(&video_id, None, cx))
+                    }
+                    // The preview never got stored: back to what was there, so the row can be
+                    // tried again.
+                    None => {
+                        let before = before.map(|l| (*l).clone());
+                        this.lyrics.update(cx, |n, cx| n.set(&video_id, before, cx));
+                        toast::error(cx, t("lyrics.choose_failed"));
+                    }
                 }
                 cx.notify();
             });
@@ -305,20 +331,21 @@ impl Footer {
     fn nudge(&mut self, by: i64, cx: &mut Context<Self>) {
         let (Some(l), None) = (self.shown(cx), self.busy) else { return };
         let ms = clamp_offset(l.offset_ms, by);
+        if ms == l.offset_ms {
+            return;
+        }
         let video_id = self.lyrics.read(cx).id.clone();
         let nudged = Lyrics { offset_ms: ms, pinned: true, ..(*l).clone() };
         self.lyrics.update(cx, |n, cx| n.set(&video_id, Some(nudged), cx));
-        self.nudge_gen += 1;
-        let gen = self.nudge_gen;
-        cx.spawn(async move |this, cx| {
+        let gen = self.nudge_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let (latest, state) = (self.nudge_gen.clone(), self.state.clone());
+        cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(400)).await;
-            let _ = this.update(cx, |this, _| {
-                if this.nudge_gen == gen {
-                    engine(&this.state, move |st| {
-                        Box::pin(async move { core_lyrics::set_offset(&st, &video_id, ms).await })
-                    });
-                }
-            });
+            if latest.load(Ordering::Relaxed) == gen {
+                engine(&state, move |st| {
+                    Box::pin(async move { core_lyrics::set_offset(&st, &video_id, ms).await })
+                });
+            }
         })
         .detach();
     }
@@ -690,7 +717,8 @@ impl Footer {
                 _ => None,
             };
             let showing = lyrics.as_ref().is_some_and(|l| l.provider == p.id);
-            let chosen = showing && pinned;
+            // A search's answer from the same provider is another lyric: it can still be kept.
+            let chosen = showing && pinned && self.query.is_none();
             let dead = matches!(answer, Answer::Done(None));
             let via = hit
                 .as_ref()
@@ -872,8 +900,8 @@ impl Footer {
                     "lyrics-timing",
                     offset_label(offset),
                     offset != 0,
-                    (t("lyrics.timing_earlier"), idle),
-                    (t("lyrics.timing_later"), idle),
+                    (t("lyrics.timing_earlier"), idle && offset > -MAX_OFFSET_MS),
+                    (t("lyrics.timing_later"), idle && offset < MAX_OFFSET_MS),
                     move |dir, _, cx| {
                         let _ = this.update(cx, |f, cx| f.nudge(dir as i64 * STEP_MS, cx));
                     },
