@@ -317,6 +317,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
   frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
+- **Text beside something in a flex row wraps only with `flex_1().min_w_0()`.** Its minimum is
+  the whole line, not the web's longest word, so without `min_w_0` it runs out of its card. A
+  centred column (`items_center`) sizes children to their line: give long text `w_full()` (Listen
+  Together's host blurb, 2026-12-09).
 - **GPUI text has no letter spacing.** For a spaced-out code (`tracking-[0.3em]`), put each
   character in its own child of a flex row with `gap` at the em fraction (Listen Together's room
   code, 2026-12-09).

@@ -398,7 +398,14 @@ impl Together {
             .gap_4()
             .py_12()
             .child(div().size_12().child(motion::loader(self.since, 48., theme.primary, still)))
-            .child(div().text_sm().text_center().text_color(theme.muted_foreground).child(t(note)))
+            .child(
+                div()
+                    .w_full()
+                    .text_sm()
+                    .text_center()
+                    .text_color(theme.muted_foreground)
+                    .child(t(note)),
+            )
             .child(
                 button("lt-cancel")
                     .custom(ghost(theme.foreground, cx))
@@ -484,6 +491,7 @@ impl Together {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_xs()
                                 .line_height(relative(1.625))
                                 .text_color(muted)
@@ -515,9 +523,16 @@ impl Together {
                                             .items_start()
                                             .justify_between()
                                             .gap_3()
-                                            .child(div().text_xs().text_color(muted).child(t(
-                                                "dialogs.listen_together.sync_server_hint",
-                                            )))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(t(
+                                                        "dialogs.listen_together.sync_server_hint",
+                                                    )),
+                                            )
                                             .when(off_default, |d| d.child(self.use_default(cx))),
                                     ),
                             )
@@ -735,6 +750,8 @@ impl Together {
             .child(
                 div()
                     .mt_2()
+                    .w_full()
+                    .text_center()
                     .text_xs()
                     .text_color(muted)
                     .child(t("dialogs.listen_together.share_hint")),
