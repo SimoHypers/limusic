@@ -30,6 +30,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (Tab::Themes, None, &[("settings.tabs.themes", Some("settings.tabs.themes_hint"), None)]),
     (Tab::Playback, None, &[("settings.tabs.playback", Some("settings.tabs.playback_hint"), None)]),
     (Tab::Discord, None, &[("settings.tabs.discord", Some("settings.tabs.discord_hint"), None)]),
+    (
+        Tab::Scrobbling,
+        None,
+        &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
+    ),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (Tab::About, None, &[("settings.tabs.about", Some("settings.tabs.about_hint"), None)]),
     (
@@ -229,6 +234,62 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         ],
     ),
     (
+        Tab::Scrobbling,
+        None,
+        &[
+            // The account cards have no title of their own; these read as one in a result.
+            (
+                "integrations.lastfm_scrobble_to",
+                Some("settings.scrobbling.account_disconnected"),
+                None,
+            ),
+            (
+                "settings.scrobbling.lb_token_placeholder",
+                Some("settings.scrobbling.lb_disconnected"),
+                None,
+            ),
+            ("settings.scrobbling.enable", Some("settings.scrobbling.enable_hint"), None),
+            ("settings.scrobbling.now_playing", Some("settings.scrobbling.now_playing_hint"), None),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        Some("settings.scrobbling.section_timing"),
+        &[
+            ("settings.scrobbling.percent", Some("settings.scrobbling.percent_hint"), None),
+            ("settings.scrobbling.minutes", Some("settings.scrobbling.minutes_hint"), None),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        Some("settings.scrobbling.section_metadata"),
+        &[
+            (
+                "settings.scrobbling.split_titles",
+                Some("settings.scrobbling.split_titles_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lastfm_primary_artist",
+                Some("settings.playback.lastfm_primary_artist_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lastfm_primary_strict",
+                Some("settings.playback.lastfm_primary_strict_hint"),
+                Some("settings.playback.lastfm_primary_artist"),
+            ),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        None,
+        &[
+            ("settings.scrobbling.section_rules", Some("settings.scrobbling.rules_hint"), None),
+            ("settings.scrobbling.section_edits", Some("settings.scrobbling.edits_hint"), None),
+        ],
+    ),
+    (
         Tab::Data,
         Some("settings.sections.network"),
         &[("settings.general.proxy", Some("settings.general.proxy_hint"), None)],
@@ -331,8 +392,9 @@ impl Settings {
             Some(under) if !self.under_on(under) => under,
             _ => e.title,
         };
-        // A tab's own entry (no section) has no row: the tab opening is the answer.
-        if e.section.is_some() {
+        // A tab's own entry has no row: the tab opening is the answer. Other rows may sit under
+        // no label (the Scrobbling accounts, rules and edits).
+        if e.title != format!("settings.tabs.{}", e.tab.id()) {
             self.land = Some(SharedString::from(shown));
         }
         self.lit = None;
@@ -349,6 +411,7 @@ impl Settings {
                 self.state.db.get_setting(CLOCK_KEY).as_deref() == Some("1")
             }
             "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
+            "settings.playback.lastfm_primary_artist" => self.on("lastfm_primary_artist", false),
             _ => true,
         }
     }
@@ -505,6 +568,7 @@ mod tests {
             include_str!("playback.rs"),
             include_str!("data.rs"),
             include_str!("discord.rs"),
+            include_str!("scrobbling.rs"),
             include_str!("about.rs"),
         ]
         .concat();

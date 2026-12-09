@@ -10,7 +10,10 @@ mod discord;
 mod general;
 mod playback;
 mod rows;
+mod scrobbling;
 mod search;
+
+pub(super) use scrobbling::on_event as scrobbling_event;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -42,13 +45,21 @@ pub(super) enum Tab {
     Themes,
     Playback,
     Discord,
+    Scrobbling,
     Data,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 6] =
-        [Tab::General, Tab::Themes, Tab::Playback, Tab::Discord, Tab::Data, Tab::About];
+    const ALL: [Tab; 7] = [
+        Tab::General,
+        Tab::Themes,
+        Tab::Playback,
+        Tab::Discord,
+        Tab::Scrobbling,
+        Tab::Data,
+        Tab::About,
+    ];
 
     /// The web's tab id: `settings.tabs.<id>` and `<id>_hint`.
     fn id(self) -> &'static str {
@@ -57,6 +68,7 @@ impl Tab {
             Tab::Themes => "themes",
             Tab::Playback => "playback",
             Tab::Discord => "discord",
+            Tab::Scrobbling => "scrobbling",
             Tab::Data => "data",
             Tab::About => "about",
         }
@@ -68,6 +80,7 @@ impl Tab {
             Tab::Themes => "PaintBoardIcon",
             Tab::Playback => "PlayCircleIcon",
             Tab::Discord => "DiscordIcon",
+            Tab::Scrobbling => "LastFmIcon",
             Tab::Data => "Database02Icon",
             Tab::About => "InformationCircleIcon",
         }
@@ -77,7 +90,7 @@ impl Tab {
     /// rows). Not animated: the rows would reflow on every frame of it.
     fn width(self) -> Pixels {
         match self {
-            Tab::Themes | Tab::Discord => px(1024.),
+            Tab::Themes | Tab::Discord | Tab::Scrobbling => px(1024.),
             _ => px(768.),
         }
     }
@@ -144,6 +157,8 @@ pub(super) struct Settings {
     rpc_name: Entity<InputState>,
     rpc_gen: u64,
     open_select: Option<&'static str>,
+    /// Scrobbling: the config being edited, its fields, the profiles, the track editor.
+    scrob: scrobbling::Scrobbling,
     _subs: Vec<Subscription>,
 }
 
@@ -176,6 +191,8 @@ impl Settings {
         let look = appearance::Look::new(&state, window, cx);
         let mut subs = vec![cx.observe(&fade, |_, _, cx| cx.notify())];
         subs.extend(look.subscriptions(window, cx));
+        let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);
+        subs.extend(scrob_subs);
         let mut this = Settings {
             state,
             redraw,
@@ -198,6 +215,7 @@ impl Settings {
             rpc_name,
             rpc_gen: 0,
             open_select: None,
+            scrob,
             _subs: subs,
         };
         this.subscribe_inputs(cx);
@@ -257,7 +275,7 @@ impl Settings {
         if self.tab != tab {
             self.tab = tab;
             self.scroll.set_offset(gpui::Point::default());
-            self.on_tab(cx);
+            self.on_tab(window, cx);
         }
         // The results list drew last, so a hit on this same tab measures the tab again.
         self.places.borrow_mut().clear();
@@ -266,9 +284,11 @@ impl Settings {
     }
 
     /// What a tab measures when it opens.
-    fn on_tab(&mut self, cx: &mut Context<Self>) {
-        if self.tab == Tab::Data {
-            self.measure(cx);
+    fn on_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Data => self.measure(cx),
+            Tab::Scrobbling => self.scrob_opened(window, cx),
+            _ => {}
         }
     }
 
@@ -284,6 +304,7 @@ impl Settings {
             .iter()
             .any(|s| gpui::Focusable::focus_handle(s.read(cx), cx).is_focused(window))
             || self.look.typing(window, cx)
+            || self.scrob.typing(window, cx)
     }
 
     fn searching(&self, cx: &App) -> bool {
@@ -465,6 +486,7 @@ impl Settings {
             Tab::Themes => self.appearance(window, cx),
             Tab::Playback => self.playback(window, cx),
             Tab::Discord => self.discord(window, cx),
+            Tab::Scrobbling => self.scrobbling(window, cx),
             Tab::Data => self.data(window, cx),
             Tab::About => self.about(window, cx),
         }
@@ -536,6 +558,7 @@ impl Render for Settings {
             _ if searching => None,
             Tab::Themes => Some(self.preview(cx)),
             Tab::Discord => Some(self.discord_preview(cx)),
+            Tab::Scrobbling => Some(self.scrobble_preview(cx)),
             _ => None,
         };
         let aside = aside.map(|a| div().h_full().opacity(arrive).child(a));

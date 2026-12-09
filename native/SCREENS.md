@@ -49,7 +49,7 @@ the pinned crate.
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49), `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
-| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new` |
+| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
 | Range input (seek, volume) | `widgets::range` |
 | Toast | `toast::error` / `success` / `info`; an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
@@ -310,6 +310,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
   line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+- **An app global that an engine event writes is made with `cx.default_global`, never assumed.**
+  `update_global` on a global nobody set panics, and an event (ListenBrainz refusing listens) can
+  arrive before the view that would have made it ever opened (`scrobbling::on_event`).
 - **A grid of many small cells: `grid().grid_cols(n)` with `aspect_ratio`, and tooltips only on
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
