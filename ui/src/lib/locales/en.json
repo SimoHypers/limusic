@@ -1482,6 +1482,7 @@
 		"off_hint": "Turned off in Settings. Check it for this song anyway?",
 		"translated": "Includes a translation",
 		"chosen": "Chosen for this song",
+		"choose_failed": "Couldn't switch to those lyrics. Try again.",
 		"timing": "Timing",
 		"timing_hint": "Lyrics ahead of the singer? Move them later.",
 		"timing_value": "{value} s",

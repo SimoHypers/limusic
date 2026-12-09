@@ -333,6 +333,15 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   GPUI's portal calls included, onto tokio, and those run on the main thread with no runtime: the
   app panicked a second after launch. Take a D-Bus crate's async-io or blocking feature, and check
   zbus's entry in `Cargo.lock` lists no `tokio` (the tray, D55).
+- **Controls on a view that animates every frame are a child view drawn with
+  `AnyView::cached`.** The lyrics redraw each frame of a sweep; their footer (two popovers, two
+  text fields) is its own entity, so it builds only when it notifies. State several views follow
+  (the lyric switches) is a `Global` written by one and watched with `observe_global` (lyrics
+  footer, 2026-12-10).
+- **Tiny capitals at 10.5 px, not 10.** At exactly 10 px the hinting draws Oxanium's B and C a
+  pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
+  10 px uppercase pills elsewhere (Settings' Experimental, the detail kicker, theater, now
+  playing, Listen Together) still use 10 (lyrics source picker, 2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

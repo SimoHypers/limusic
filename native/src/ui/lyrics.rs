@@ -5,6 +5,7 @@
 //! frames: line-synced lyrics move once a line, and the rest of the time this re-renders on the
 //! ticks that change the line.
 
+mod footer;
 mod sweep;
 mod voices;
 
@@ -12,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, App, Context, ElementId, Entity, FontWeight, Hsla,
-    ScrollEvent, ScrollHandle, Window,
+    div, point, prelude::*, px, relative, AnyView, App, Context, ElementId, Entity, FontWeight,
+    Global, Hsla, ScrollEvent, ScrollHandle, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -21,6 +22,7 @@ use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
 use super::motion::{self, LINE_HOVER};
+use super::widgets::icon;
 use super::{engine, Models, Panels};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
@@ -53,7 +55,17 @@ impl Prefs {
             size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
         }
     }
+
+    fn save(self, db: &limusic_core::db::Db) {
+        let flag = |on: bool| if on { "1" } else { "0" };
+        db.set_setting(ROMANIZED_KEY, flag(self.romanized));
+        db.set_setting(TRANSLATED_KEY, flag(self.translated));
+        db.set_setting(SIZE_KEY, &self.size.to_string());
+    }
 }
+
+/// One set for the app: every lyrics view follows the footer's switches.
+impl Global for Prefs {}
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
 fn synced<'a>(l: &'a NowLyrics, pb: &Playback) -> Option<&'a Lyrics> {
@@ -133,7 +145,7 @@ pub struct LyricsView {
     playback: Entity<Playback>,
     lyrics: Entity<NowLyrics>,
     panels: Entity<Panels>,
-    pub(super) prefs: Prefs,
+    footer: Entity<footer::Footer>,
     scroll: ScrollHandle,
     /// The line the view was last moved to, and what it was placed for.
     scrolled: Option<isize>,
@@ -154,8 +166,23 @@ impl LyricsView {
         state: Arc<AppState>,
         models: &Models,
         panels: Entity<Panels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Kept when the views are made again for a new language.
+        if !cx.has_global::<Prefs>() {
+            cx.set_global(Prefs::load(&state.db));
+        }
+        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
+        let footer = cx.new(|cx| {
+            footer::Footer::new(
+                state.clone(),
+                models.playback.clone(),
+                models.lyrics.clone(),
+                window,
+                cx,
+            )
+        });
         cx.observe(&models.playback, |this, _, cx| {
             if this.moved(cx) {
                 cx.notify();
@@ -165,7 +192,7 @@ impl LyricsView {
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         LyricsView {
-            prefs: Prefs::load(&state.db),
+            footer,
             state,
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
@@ -310,7 +337,7 @@ impl LyricsView {
 impl Render for LyricsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let (fg, muted) = (theme.foreground, theme.muted_foreground);
         let skeleton = theme.muted;
         let dark = theme.is_dark();
         let ink = ink(cx);
@@ -324,7 +351,7 @@ impl Render for LyricsView {
         let l = self.lyrics.read(cx);
         let (loading, id) = (l.loading, l.id.clone());
         let lyrics = l.lyrics.clone().filter(|_| pb.now.as_ref().is_some_and(|n| n.video_id == id));
-        let prefs = self.prefs;
+        let prefs = *cx.global::<Prefs>();
         let show_rom = prefs.romanized
             && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
         let show_tr = prefs.translated;
@@ -376,7 +403,8 @@ impl Render for LyricsView {
                                 .text_xs()
                                 .text_color(muted.opacity(0.8))
                                 .child(t("lyrics.none_found_hint")),
-                        ),
+                        )
+                        .child(find_lyrics(self.footer.clone())),
                 )
                 .into_any_element(),
             None => scroller.into_any_element(),
@@ -654,24 +682,44 @@ impl Render for LyricsView {
                 .into_any_element(),
         };
 
-        // shortcut: the attribution only; the source picker, the switches and the size control
-        // come with the footer.
-        let footer = lyrics.filter(|_| !loading).map(|ly| {
-            div()
-                .flex_none()
-                .mt_3()
-                .px_4()
-                .pt_2()
-                .pb_1p5()
-                .border_t_1()
-                .border_color(border.opacity(0.6))
-                .text_xs()
-                .text_color(muted)
-                .truncate()
-                .child(ly.source.clone())
+        // Its own view: the lyrics redraw every frame of a sweep, the footer only when it changes.
+        let footer = (has_song && !loading).then(|| {
+            div().flex_none().mt_3().h(px(35.)).child(
+                AnyView::from(self.footer.clone())
+                    .cached(gpui::StyleRefinement::default().size_full()),
+            )
         });
         div().size_full().flex().flex_col().child(body).children(footer)
     }
+}
+
+/// "Find lyrics" on a song nothing was found for: the source picker, opened on its title search.
+fn find_lyrics(footer: Entity<footer::Footer>) -> impl IntoElement {
+    motion::hovered("lyrics-find", move |h, _, cx| {
+        let theme = cx.theme();
+        let el = div()
+            .id("lyrics-find")
+            .mt_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .px_3()
+            .py_1p5()
+            .bg(theme.foreground.opacity(0.05 * h.t))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.foreground)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                footer.update(cx, |f, cx| f.set_open(true, window, cx));
+            })
+            .child(icon("Search01Icon").size(px(14.)).text_color(theme.foreground))
+            .child(t("lyrics.find"));
+        h.track(el).into_any_element()
+    })
 }
 
 /// The line being sung, under the now-playing cover. Clicking it opens the enlarged lyrics.

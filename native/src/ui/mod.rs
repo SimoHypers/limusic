@@ -316,6 +316,14 @@ pub(crate) struct Main {
 
 impl Global for Main {}
 
+/// Settings over the main window, from a view that has no way to the shell (the lyrics footer).
+pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
+    if let Some(shell) = shell {
+        shell.update(cx, |s, cx| s.open_settings(window, cx));
+    }
+}
+
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
 pub struct Models {
@@ -506,7 +514,8 @@ impl Shell {
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
         let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
-        let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
+        let lyrics_view =
+            cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), window, cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
         let flash = cx.new(|_| now::Flash::new());
         let glow = room::Glow::default();
