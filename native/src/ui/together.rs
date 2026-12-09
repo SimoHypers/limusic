@@ -161,6 +161,8 @@ struct Together {
     copy_gen: u64,
     /// The waiting loader's cycle.
     since: Instant,
+    /// The room's server as last seen, to tell an edited server field from a stale one.
+    last_server: String,
     _subs: Vec<Subscription>,
 }
 
@@ -183,9 +185,20 @@ impl Together {
         let server = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t("dialogs.listen_together.sync_server_placeholder"))
-                .default_value(url)
+                .default_value(url.clone())
         });
-        let mut subs = vec![cx.observe(&lt, |_, _, cx| cx.notify())];
+        // The server field follows the room's server (a self-hosted invite joined, then left)
+        // unless it was typed in since: Start would otherwise save what it last showed.
+        let mut subs = vec![cx.observe_in(&lt, window, |this: &mut Self, lt, window, cx| {
+            let url = lt.read(cx).str("serverUrl").to_owned();
+            if url != this.last_server {
+                if this.server.read(cx).value() == this.last_server {
+                    this.server.update(cx, |i, cx| i.set_value(url.clone(), window, cx));
+                }
+                this.last_server = url;
+            }
+            cx.notify();
+        })];
         // Enter submits, as the web's forms do; the server field's "Use the default" follows it.
         for input in [&name, &invite, &server] {
             subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| match ev {
@@ -207,6 +220,7 @@ impl Together {
             copied: None,
             copy_gen: 0,
             since: Instant::now(),
+            last_server: url,
             _subs: subs,
         }
     }

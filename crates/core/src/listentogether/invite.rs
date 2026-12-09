@@ -60,6 +60,10 @@ pub fn parse_link(raw: &str) -> Option<Invite> {
         return None;
     }
     let decoded = urlencoding::decode(rest).ok()?;
+    // A link inside a link is no invite, and parsing it again would recurse once per layer.
+    if has_scheme(&decoded) {
+        return None;
+    }
     parse(&decoded).filter(|i| !i.code.is_empty())
 }
 
@@ -159,6 +163,7 @@ mod tests {
             "limusic://listen",
             "limusic://listen/a/b",
             "limusic://listen/%E0%A4%A",
+            "https://limusic.app/listen/#https://limusic.app/listen/%23K7QX2M",
         ] {
             assert_eq!(parse_link(bad), None, "{bad}");
         }
