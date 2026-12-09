@@ -115,6 +115,12 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) {
             .is_empty();
         let playing = shell.read(cx).models.playback.read(cx).now.is_some();
         let Some(s) = shortcut(&ev.keystroke, typing, owned, playing) else { return };
+        // The mini player keeps the transport keys; what changes the main window is not its own.
+        if super::mini::is(window, cx)
+            && matches!(s, Shortcut::Refresh | Shortcut::PlayerView | Shortcut::List)
+        {
+            return;
+        }
         cx.stop_propagation();
         // Held keys repeat; one quit is enough, and it goes before anything is drawn again.
         if s == Shortcut::Quit {

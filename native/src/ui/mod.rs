@@ -20,6 +20,7 @@ mod hover;
 mod keys;
 mod library;
 mod lyrics;
+mod mini;
 pub mod motion;
 pub mod nav;
 mod now;
@@ -138,8 +139,15 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let _ = window.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
-    // No tray yet, so closing the window quits, and quitting saves where the song was.
-    cx.on_window_closed(|cx, _| cx.quit()).detach();
+    // No tray yet, so closing the main window quits, and quitting saves where the song was. The
+    // mini player's window closing is not the app closing.
+    let main = window.window_id();
+    cx.on_window_closed(move |cx, id| {
+        if id == main {
+            cx.quit()
+        }
+    })
+    .detach();
     let st = state.clone();
     cx.on_app_quit(move |_| {
         st.flush_position();
@@ -151,6 +159,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
                 Msg::Raise => {
+                    mini::close(cx);
                     let _ = window.update(cx, |_, window, _| window.activate_window());
                 }
                 Msg::Event(name, json) => {
@@ -794,6 +803,30 @@ impl Shell {
                 )));
             h.track(el).into_any_element()
         });
+        let models = self.models.clone();
+        let mini_button = motion::hovered("title-mini", move |h, _, cx| {
+            let models = models.clone();
+            let el = div()
+                .id("title-mini")
+                .w_8()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().accent.opacity(h.t))
+                .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(t("a11y.toggle_mini")).build(window, cx)
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| mini::open(models.clone(), window, cx))
+                .child(icon("MinimizeScreenIcon").size(px(16.)).text_color(motion::mix(
+                    cx.theme().muted_foreground,
+                    cx.theme().foreground,
+                    h.t,
+                )));
+            h.track(el).into_any_element()
+        });
         let wide = window.viewport_size().width >= px(800.);
         let muted = cx.theme().muted_foreground;
         TitleBar::new().h(px(36.)).child(
@@ -836,6 +869,7 @@ impl Shell {
                 // After the name, so it draws over it in a narrow window.
                 .child(div().flex_1())
                 .child(theater_button)
+                .child(mini_button)
                 .child(account::control(window, cx)),
         )
     }
