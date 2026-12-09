@@ -17,8 +17,11 @@ use tokio::sync::mpsc::UnboundedSender;
 pub enum Msg {
     /// A UI event by name, its payload as JSON (the same ones the web UI listens to).
     Event(String, String),
-    /// Show and focus the window: an MPRIS Raise, or a second launch handing off to us.
+    /// Show and focus the window: an MPRIS Raise, a second launch handing off to us, the tray.
     Raise,
+    /// The tray's Quit and Restart.
+    Quit,
+    Restart,
 }
 
 pub struct NativeFront(pub UnboundedSender<Msg>);
@@ -30,6 +33,10 @@ impl Frontend for NativeFront {
 
     fn raise(&self) {
         let _ = self.0.send(Msg::Raise);
+    }
+
+    fn tray_playing(&self, playing: bool) {
+        crate::tray::set_playing(playing);
     }
 
     fn heal_session(
@@ -135,6 +142,7 @@ icons!(
     Alert02Icon,
     AlertCircleIcon,
     ArrowDown01Icon,
+    ArrowDown02Icon,
     ArrowDownRight01Icon,
     ArrowDownWideNarrowIcon,
     ArrowExpand01Icon,
@@ -145,9 +153,12 @@ icons!(
     ArrowUpBigIcon,
     ArrowUpNarrowWideIcon,
     ArrowUpRight01Icon,
+    BookmarkAdd02Icon,
+    BookmarkMinus02Icon,
     CameraVideoIcon,
     Cancel01Icon,
     CdIcon,
+    CharacterPhoneticIcon,
     Chart02Icon,
     CheckmarkCircle02Icon,
     Clock01Icon,
@@ -157,11 +168,14 @@ icons!(
     ComputerIcon,
     Copy01Icon,
     CopyIconFlip,
+    CrownIcon,
     Database02Icon,
     Delete02Icon,
     DiscordIcon,
     DriveIcon,
     DynamicShuffleIcon,
+    Exchange01Icon,
+    ExplicitIcon,
     FavouriteIcon,
     FavouriteIconFill,
     FireIcon,
@@ -179,12 +193,14 @@ icons!(
     KeyboardIcon,
     LastFmIcon,
     LibraryIcon,
+    Link01Icon,
     Link04Icon,
     LinkSquare02Icon,
     ListRestartIcon,
     Loading03Icon,
     LogoMark,
     Logout01Icon,
+    MagicWand01Icon,
     Maximize01Icon,
     MaximizeScreenIcon,
     Mic01Icon,
@@ -202,6 +218,7 @@ icons!(
     PaintBoardIcon,
     PauseIcon,
     PencilEdit02Icon,
+    PinIcon,
     PlayCircleIcon,
     PlayIcon,
     PlayListAddIcon,
@@ -216,12 +233,14 @@ icons!(
     RepeatOne01Icon,
     Search01Icon,
     SearchList01Icon,
+    ServerStack01Icon,
     Settings01Icon,
     Settings02Icon,
     Share08Icon,
     ShuffleIcon,
     SmileIcon,
     SparklesIcon,
+    SquareArrowRightDoubleIcon,
     SquareIcon,
     SquareStackIcon,
     StarAward02Icon,
@@ -230,18 +249,24 @@ icons!(
     Sun03Icon,
     SunriseIcon,
     SunsetIcon,
+    TextFontIcon,
     ThumbsUpIcon,
     ThumbsUpIconFill,
     ThumbsDownIcon,
     ThumbsDownIconFill,
     Tick02Icon,
+    Timer01Icon,
     TranslateIcon,
+    UserBlock01Icon,
     UserCircleIcon,
+    UserGroup02Icon,
+    UserGroupIcon,
     UserIcon,
     UserListIcon,
     UserMinus01Icon,
     UserMultiple02Icon,
     UserMultipleIcon,
+    UserRemove01Icon,
     UserSharingIcon,
     UserStar01Icon,
     Video01Icon,

@@ -42,6 +42,34 @@ thread_local! {
     /// A copy over one is faded the same, or a lit card at a row's end stands out of its fade. The
     /// page clears it when it draws; a page reused from its cache keeps it, being where it was.
     pub static FADES: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
+    /// The band a page's own sticky header paints over its list (Home's chips, Search's field),
+    /// reported by [`cover`] while the header is pinned. A copy is clipped below it like the page's
+    /// rows are, or a card scrolling under the header paints its copy over it: this layer is above
+    /// the page, and the list runs on under the header.
+    static COVER: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+}
+
+/// The page's sticky header covers `band` (window coordinates) of its list: copies stay under it.
+/// The page reports it while it draws its header over its list, and calls [`uncover`] when it
+/// draws without one. A page reused from its cache keeps it, being where it was.
+pub fn cover(band: Bounds<Pixels>) {
+    COVER.set(Some(band));
+}
+
+/// The page draws again and has no header over its list.
+pub fn uncover() {
+    COVER.set(None);
+}
+
+/// `clip`, stopped below a page's sticky header. The header spans the clip's width at its top (a
+/// pinned header does), so one rect is the whole of it.
+fn clip_below_cover(clip: Bounds<Pixels>, cover: Option<Bounds<Pixels>>) -> Bounds<Pixels> {
+    let Some(band) = cover else { return clip };
+    if band.top() > clip.top() || band.left() > clip.left() || band.right() < clip.right() {
+        return clip;
+    }
+    let top = band.bottom().max(clip.top()).min(clip.bottom());
+    Bounds::new(point(clip.left(), top), size(clip.size.width, clip.bottom() - top))
 }
 
 /// A row end's fade over `zone`, from what is under it (`bg`, or Home's header canvas where that
@@ -503,6 +531,7 @@ impl Element for Pinned {
         if gone {
             return None;
         }
+        let clip = clip_below_cover(clip, COVER.get());
         let shift = now.origin - placed.origin;
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
             window.with_element_offset(shift, |window| self.child.prepaint(window, cx))
@@ -523,5 +552,32 @@ impl Element for Pinned {
         let Some(clip) = clip else { return };
         let mask = clip.map(|bounds| ContentMask { bounds });
         window.with_content_mask(mask, |window| self.child.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn a_copy_stops_below_a_pinned_header() {
+        let page = at(0., 0., 1000., 800.);
+        // No header: the whole page.
+        assert_eq!(clip_below_cover(page, None), page);
+        // A header across the page's top cuts the copy off at its bottom.
+        assert_eq!(
+            clip_below_cover(page, Some(at(0., 0., 1000., 152.))),
+            at(0., 152., 1000., 648.)
+        );
+        // One that does not span the copy's width is no header over it (a centred panel).
+        assert_eq!(clip_below_cover(page, Some(at(100., 0., 400., 100.))), page);
+        // One lower down leaves the top of the page alone: it cannot be cut with a single rect.
+        assert_eq!(clip_below_cover(page, Some(at(0., 300., 1000., 100.))), page);
+        // A page's own mask already under it: nothing left to draw.
+        assert!(clip_below_cover(page, Some(at(0., 0., 1000., 900.))).is_empty());
     }
 }

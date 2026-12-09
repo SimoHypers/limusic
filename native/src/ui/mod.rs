@@ -31,10 +31,12 @@ mod rating;
 mod room;
 mod search;
 mod settings;
+mod share;
 mod skeleton;
 mod stats;
 mod theater;
 mod toast;
+mod together;
 mod tracks;
 mod video;
 mod widgets;
@@ -102,9 +104,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         nav,
         panels,
         hover,
+        shell: None,
     });
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
+    together::init(cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -123,8 +127,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
-    // No tray yet, so closing the main window quits, and quitting saves where the song was. Not
-    // when the mini player closed it to stand in for it, nor when the mini player closes.
+    // Closing the main window quits, and quitting saves where the song was. Not when the mini
+    // player or the tray stands in for it (`Main::window` is `None` then), nor when the mini player
+    // closes. GPUI's own rule, quit on the last window, would end the app in the tray.
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
     cx.on_window_closed(|cx, id| {
         if cx.global::<Main>().window.is_some_and(|w| w.window_id() == id) {
             cx.quit()
@@ -141,12 +147,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.spawn(async move |cx| {
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
-                Msg::Raise => match cx.global::<Main>().window {
-                    Some(window) => {
-                        let _ = window.update(cx, |_, window, _| window.activate_window());
-                    }
-                    None => mini::back(cx),
-                },
+                Msg::Raise => show_main(cx),
+                Msg::Quit => cx.quit(),
+                // The relaunch waits for this process to end, so it finds the single-instance
+                // name free.
+                Msg::Restart => cx.restart(),
                 Msg::Event(name, json) => {
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
@@ -185,6 +190,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                             rating::Ratings::forget(id, cx);
                         }
                     }
+                    settings::scrobbling_event(&name, &v, cx);
+                    together::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -235,9 +242,16 @@ fn main_window(
         ..TitleBar::window_options()
     };
     let mut made = None;
+    let keep = models.clone();
     let window = cx.open_window(options, |window, cx| {
         init(window, cx);
+        // ✕ from the desktop (a WM shortcut, a compositor's own frame).
+        window.on_window_should_close(cx, |window, cx| {
+            close_main(window, cx);
+            false
+        });
         let shell = cx.new(|cx| Shell::new(models, window, cx));
+        cx.global_mut::<Ui>().shell = Some(shell.downgrade());
         made = Some(shell.clone());
         let focus = shell.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -245,20 +259,75 @@ fn main_window(
     })?;
     if let Some(shell) = made {
         let keys = keys::init(shell.downgrade(), cx);
-        cx.set_global(Main { window: Some(window), _shell: shell, _keys: keys });
+        let shell = Some((shell, keys));
+        cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
     }
     Ok(window)
 }
 
-/// The main window while it is open. Its shell is kept while the mini player stands in for it, so
-/// the shortcuts still play from there; the next main window replaces both.
+/// ✕ on the main window, from its titlebar or the desktop: into the tray while an icon is showing
+/// and Settings allows it (`close_to_tray`, on unless turned off), otherwise quit. GPUI cannot hide
+/// a window, so it closes, and [`show_main`] opens it again where it was, on the same page, as
+/// after the mini player. Its pages go with it, and their pictures: nothing draws them there.
+pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
+    let hide = crate::tray::available()
+        && nav::state(cx).db.get_setting("close_to_tray").as_deref() != Some("false");
+    if !hide {
+        cx.quit();
+        return;
+    }
+    // A fullscreen window comes back as a window: theater mode, its reason, is gone.
+    let at = match window.window_bounds() {
+        WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
+        b => b,
+    };
+    theater::set_open(false, window, cx);
+    let main = cx.global_mut::<Main>();
+    main.window = None;
+    main.tray = Some(at);
+    main._shell = None;
+    window.remove_window();
+}
+
+/// Bring the main window back from the tray or the mini player, or forward when it is open: the
+/// tray, a second launch, an MPRIS Raise (`tray::show_main` in the Tauri app).
+fn show_main(cx: &mut App) {
+    let main = cx.global::<Main>();
+    if let Some(window) = main.window {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    let Some(at) = main.tray else { return mini::back(cx) };
+    match main_window(main.models.clone(), at, |_, _| {}, cx) {
+        Ok(window) => {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+        }
+        // Still in the tray, which can try again.
+        Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
+    }
+}
+
+/// The main window and its shell. The shell is kept while the mini player stands in for the
+/// window, so the shortcuts still play from there, and let go in the tray, where nothing can type
+/// into it; the next main window replaces it.
 pub(crate) struct Main {
     pub(crate) window: Option<WindowHandle<Root>>,
-    _shell: Entity<Shell>,
-    _keys: Subscription,
+    models: Models,
+    /// Where the window was when ✕ closed it into the tray, while it is there.
+    tray: Option<WindowBounds>,
+    _shell: Option<(Entity<Shell>, Subscription)>,
 }
 
 impl Global for Main {}
+
+/// Settings over the main window, from a view that has no way to the shell (the lyrics footer).
+pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
+    if let Some(shell) = shell {
+        shell.update(cx, |s, cx| s.open_settings(window, cx));
+    }
+}
 
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
@@ -276,12 +345,16 @@ pub enum Tab {
     Lyrics,
 }
 
+/// The ambient light (`prefs.ambient`): the Tauri app keeps it in the SQLite settings both apps
+/// read, so native keeps the same key rather than one of its own (D5).
+pub(super) const AMBIENT_KEY: &str = "ambient_light";
+
 /// What the window shows besides the page: the now-playing view, its tab, and the two side panels
 /// (the web UI's `np` and `+layout`'s panel state). Tabbed, the app's default
 /// (`appearance.tabbedPlayer`): the open view carries queue and lyrics as tabs, so the side panels
 /// step aside without closing and the bar's two buttons switch its tabs. Untabbed, the bar's
 /// buttons only ever open the side panels, which stay over the open view.
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Panels {
     pub player: bool,
     pub tab: Tab,
@@ -299,16 +372,49 @@ pub struct Panels {
     /// Theater's two columns, as last switched.
     pub theater_lyrics: bool,
     pub theater_queue: bool,
+    /// The stage's album and year line (`appearance.playerAlbum`).
+    pub album: bool,
+    /// A click on empty space closes the player view, and one on the bar toggles it
+    /// (`appearance.emptyClickTogglesPlayer`).
+    pub empty_click: bool,
+    /// The view glows with the music video's colours (`ambient_light`, in the settings the Tauri
+    /// app shares).
+    pub ambient: bool,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Panels {
+            player: false,
+            tab: Tab::Queue,
+            big: false,
+            queue: false,
+            lyrics: false,
+            classic: false,
+            untabbed: false,
+            theater: false,
+            theater_fs: false,
+            theater_lyrics: false,
+            theater_queue: false,
+            album: true,
+            empty_click: true,
+            ambient: false,
+        }
+    }
 }
 
 impl Panels {
-    /// The two layout switches, as Settings left them.
+    /// The player view's switches, as Settings left them.
     fn load(db: &limusic_core::db::Db) -> Self {
         Panels {
             classic: db.get_setting(now::CLASSIC_KEY).as_deref() == Some("1"),
             untabbed: db.get_setting(now::TABBED_KEY).as_deref() == Some("0"),
             theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
             theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
+            album: db.get_setting(now::ALBUM_KEY).as_deref() != Some("0"),
+            empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
+            // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
+            ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             ..Default::default()
         }
     }
@@ -321,6 +427,15 @@ impl Panels {
     }
     pub fn show_lyrics(&self) -> bool {
         self.lyrics && !self.tabs()
+    }
+    /// The queue list is on screen: the view's queue tab (tabbed), the side panel (untabbed), or
+    /// theater's queue column. Theater always covers the side panels, so it stands alone.
+    pub fn queue_open(&self) -> bool {
+        if self.theater {
+            self.theater_queue
+        } else {
+            self.queue_lit()
+        }
     }
     /// The bar's queue button reads as pressed.
     pub fn queue_lit(&self) -> bool {
@@ -423,6 +538,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
+    /// In a Listen Together room: the titlebar's button reads so.
+    in_room: bool,
     /// The account the pages were made for (`account::Account::epoch`).
     epoch: u32,
     /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
@@ -447,8 +564,10 @@ impl Shell {
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
-        let queue_list = cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), cx));
-        let lyrics_view = cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), cx));
+        let queue_list =
+            cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), panels.clone(), cx));
+        let lyrics_view =
+            cx.new(|cx| LyricsView::new(state.clone(), &models, panels.clone(), window, cx));
         let cover_lyric = cx.new(|cx| CoverLyric::new(&models, panels.clone(), cx));
         let flash = cx.new(|_| now::Flash::new());
         let glow = room::Glow::default();
@@ -519,7 +638,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
-            this.show_page(cx)
+            this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
@@ -541,6 +660,15 @@ impl Shell {
         }));
         let focus = cx.focus_handle();
         let showing = models.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let lt = together::model(cx);
+        let in_room = lt.read(cx).in_room();
+        subs.push(cx.observe(&lt, |this: &mut Shell, lt, cx| {
+            let on = lt.read(cx).in_room();
+            if on != this.in_room {
+                this.in_room = on;
+                cx.notify();
+            }
+        }));
         let account = account::entity(cx);
         let epoch = account.read(cx).epoch;
         subs.push(cx.observe_in(&account, window, |this, account, window, cx| {
@@ -580,15 +708,16 @@ impl Shell {
             theater_room,
             focus,
             showing,
+            in_room,
             epoch,
             _subs: subs,
         };
-        shell.show_page(cx);
+        shell.show_page(window, cx);
         shell
     }
 
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
-    fn show_page(&mut self, cx: &mut Context<Self>) {
+    fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layer = cx.global::<Ui>().hover.clone();
         layer.update(cx, |l, cx| {
             l.clear();
@@ -597,6 +726,7 @@ impl Shell {
         // Home draws its header canvas again when it shows; a page says where its fades are.
         hover::BACKDROP.take();
         hover::FADES.take();
+        hover::uncover();
         let page = self.nav.read(cx).page.clone();
         match &page {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
@@ -614,7 +744,12 @@ impl Shell {
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
-            Page::Home | Page::Search => {}
+            Page::Search => {
+                // Back and the sidebar land on the search this entry holds (`afterNavigate`).
+                let route = self.nav.read(cx).search().cloned();
+                self.search.update(cx, |s, cx| s.restore(route, window, cx));
+            }
+            Page::Home => {}
         }
         cx.notify();
     }
@@ -869,7 +1004,7 @@ impl Shell {
         });
         let wide = window.viewport_size().width >= px(800.);
         let muted = cx.theme().muted_foreground;
-        TitleBar::new().h(px(36.)).child(
+        TitleBar::new().h(px(36.)).on_close_window(|_, window, cx| close_main(window, cx)).child(
             div()
                 .relative()
                 .flex_1()
@@ -908,6 +1043,7 @@ impl Shell {
                 })
                 // After the name, so it draws over it in a narrow window.
                 .child(div().flex_1())
+                .child(together::title_button(cx))
                 .child(theater_button)
                 .child(mini_button)
                 .child(account::control(window, cx)),
@@ -1168,7 +1304,7 @@ impl Sidebar {
             .px_3()
             .mb_2()
             .rounded_full()
-            .on_click(|_, window, cx| playlists::open_new(None, window, cx));
+            .on_click(|_, window, cx| playlists::open_new(Vec::new(), false, window, cx));
         div()
             .mt_3()
             .pt_3()

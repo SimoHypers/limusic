@@ -11,6 +11,7 @@ mod model;
 mod probe;
 mod signin;
 mod theme;
+mod tray;
 mod ui;
 
 use std::path::Path;
@@ -40,12 +41,13 @@ fn main() {
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());
 
-    let front = host::App::new(front::NativeFront(tx));
+    let front = host::App::new(front::NativeFront(tx.clone()));
     // No webview here, so V8 is the only cipher engine.
     let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), None)
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
+    tray::init(state.clone(), tx);
 
     gpui_platform::application().with_assets(front::Assets).run(move |cx| {
         gpui_component::init(cx);

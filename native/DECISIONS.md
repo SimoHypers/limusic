@@ -855,7 +855,7 @@ video playing is a bug. Memory and GPU memory used by something (a page, a long 
 song's lyrics) go back to the baseline once it is done, within about a minute; nothing grows with how
 long the app has run.
 **Why:** the port exists to be lighter than the Tauri app (about 520 MB in the same use); a native
-app that keeps growing loses its reason to exist. After D51 the owner's own session still reached
+app that keeps growing loses its reason to exist. After D51 a real session still reached
 600 to 700 MB and 379 MiB of GPU memory at idle.
 **Binds:** every cache has a bound and a way to let go, and says both in a comment. A feature that
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
@@ -899,6 +899,43 @@ go there and are dropped while it is closed. Anything that must outlive the main
 video, the models, where the app is) lives in an app-level entity or global, not in a view. Another
 small window (picture-in-picture) takes the same split per platform and draws its own background,
 rem size and font.
+
+### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
+**Decision:** on Linux the tray is a StatusNotifierItem through `ksni` 0.3.6, the crate the Tauri
+app's Linux tray uses, with `default-features = false, features = ["async-io"]`. Its menu is the
+Tauri tray's (Show, play or pause, next, previous, restart, quit), translated; a click on the icon
+shows the window. ✕ (the titlebar's or the desktop's) closes the main window into the tray while
+an icon is showing and `close_to_tray` is not `"false"`, otherwise quits; the app runs with
+`QuitMode::Explicit` and quits only through `cx.quit()`. In the tray the shell and its pages are
+dropped; `show_main` builds the window again from `Main`'s models and saved bounds. Restart is
+GPUI's `cx.restart()`. Windows and macOS have no tray yet, so ✕ quits there and Settings shows no
+row for it. Start minimized waits for autostart.
+**Why:** ksni's default tokio feature switches zbus onto tokio for every crate in the build, and
+GPUI's own portal calls, made on the main thread, then panic ("there is no reactor running") a
+second after launch. GPUI cannot hide a window (D54), and GPUI's default quit mode ends the app
+when its last window closes. Nothing can type into a window that is not there, so its pages are
+only memory. `cx.restart()` relaunches once this process has exited, so the new one finds the
+single-instance name free.
+**Binds:** never enable zbus's `tokio` feature in `native/`, through any crate (check
+`Cargo.lock`'s zbus dependencies after adding one that uses D-Bus). Every way to bring the app back
+(tray, second launch, MPRIS Raise) goes through `show_main` in `ui/mod.rs`; every close of the main
+window through `close_main`. The Windows and macOS tray, when it comes, keeps these two entry
+points and the same menu.
+
+### D56. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
+Refines D24, D25.
+**Decision:** the hover layer draws above the page, and a page's sticky header (Home's chips,
+Search's field) is painted by the page over a list that runs on under it, so nothing in the list's
+content mask keeps a card out of that band. A page whose header is pinned over its list records the
+header's bounds with `hover::cover` in the header's own prepaint and clears it with
+`hover::uncover` in its render; the copy is clipped below that band, at the header's bottom edge,
+where the page paints its background opaquely.
+**Why:** a cover was drawn over the pinned header for a moment when scrolling Home or Search
+fast: the copy of a card the pointer had left was still drawn at the card's new bounds, under the
+header, and its clip was the whole page.
+**Binds:** a new page that paints its own header over an unclipped list reports its band the same
+way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
+floating control over the page occludes the surface, it does not clip the copy.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 

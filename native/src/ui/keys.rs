@@ -157,7 +157,7 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
             p.set_player(!p.player);
             cx.notify();
         }),
-        Refresh => shell.refresh(cx),
+        Refresh => shell.refresh(window, cx),
         List => toggle_list(window, cx),
         Quit => cx.quit(),
     }
@@ -340,8 +340,9 @@ pub(super) fn settings_chip() -> impl IntoElement {
 }
 
 impl Shell {
-    /// F5: the page on screen fetched again (`refreshView`).
-    fn refresh(&mut self, cx: &mut gpui::Context<Self>) {
+    /// F5: the page on screen fetched again (`refreshView`). Also the way a menu that changes
+    /// what a page lists fetches it again (`nav::block_artist`).
+    pub(super) fn refresh(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         match self.nav.read(cx).page.clone() {
             Page::Home => self.home.update(cx, |h, cx| h.reload(cx)),
             Page::Search => self.search.update(cx, |s, cx| s.search(cx)),
@@ -350,11 +351,11 @@ impl Shell {
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 self.detail = None;
-                self.show_page(cx);
+                self.show_page(window, cx);
             }
             Page::Grid { .. } => {
                 self.grid = None;
-                self.show_page(cx);
+                self.show_page(window, cx);
             }
         }
     }

@@ -5,6 +5,7 @@
 //! frames: line-synced lyrics move once a line, and the rest of the time this re-renders on the
 //! ticks that change the line.
 
+mod footer;
 mod sweep;
 mod voices;
 
@@ -12,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, App, Context, ElementId, Entity, FontWeight, Hsla,
-    ScrollEvent, ScrollHandle, Window,
+    div, point, prelude::*, px, relative, AnyView, App, Context, ElementId, Entity, FontWeight,
+    Global, Hsla, ScrollEvent, ScrollHandle, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -21,6 +22,7 @@ use limusic_core::lyrics::{LyricLine, LyricWord, Lyrics};
 use limusic_core::state::AppState;
 
 use super::motion::{self, LINE_HOVER};
+use super::widgets::icon;
 use super::{engine, Models, Panels};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
@@ -53,7 +55,17 @@ impl Prefs {
             size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
         }
     }
+
+    fn save(self, db: &limusic_core::db::Db) {
+        let flag = |on: bool| if on { "1" } else { "0" };
+        db.set_setting(ROMANIZED_KEY, flag(self.romanized));
+        db.set_setting(TRANSLATED_KEY, flag(self.translated));
+        db.set_setting(SIZE_KEY, &self.size.to_string());
+    }
 }
+
+/// One set for the app: every lyrics view follows the footer's switches.
+impl Global for Prefs {}
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
 fn synced<'a>(l: &'a NowLyrics, pb: &Playback) -> Option<&'a Lyrics> {
@@ -133,7 +145,7 @@ pub struct LyricsView {
     playback: Entity<Playback>,
     lyrics: Entity<NowLyrics>,
     panels: Entity<Panels>,
-    pub(super) prefs: Prefs,
+    footer: Entity<footer::Footer>,
     scroll: ScrollHandle,
     /// The line the view was last moved to, and what it was placed for.
     scrolled: Option<isize>,
@@ -154,8 +166,23 @@ impl LyricsView {
         state: Arc<AppState>,
         models: &Models,
         panels: Entity<Panels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Kept when the views are made again for a new language.
+        if !cx.has_global::<Prefs>() {
+            cx.set_global(Prefs::load(&state.db));
+        }
+        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
+        let footer = cx.new(|cx| {
+            footer::Footer::new(
+                state.clone(),
+                models.playback.clone(),
+                models.lyrics.clone(),
+                window,
+                cx,
+            )
+        });
         cx.observe(&models.playback, |this, _, cx| {
             if this.moved(cx) {
                 cx.notify();
@@ -165,7 +192,7 @@ impl LyricsView {
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         LyricsView {
-            prefs: Prefs::load(&state.db),
+            footer,
             state,
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
@@ -310,7 +337,7 @@ impl LyricsView {
 impl Render for LyricsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let (fg, muted) = (theme.foreground, theme.muted_foreground);
         let skeleton = theme.muted;
         let dark = theme.is_dark();
         let ink = ink(cx);
@@ -324,7 +351,7 @@ impl Render for LyricsView {
         let l = self.lyrics.read(cx);
         let (loading, id) = (l.loading, l.id.clone());
         let lyrics = l.lyrics.clone().filter(|_| pb.now.as_ref().is_some_and(|n| n.video_id == id));
-        let prefs = self.prefs;
+        let prefs = *cx.global::<Prefs>();
         let show_rom = prefs.romanized
             && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
         let show_tr = prefs.translated;
@@ -338,6 +365,10 @@ impl Render for LyricsView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            // The theater's column hides every scrollbar in it (`TheaterMode.svelte`): the
+            // scroller still takes the wheel, but reserves no bar width, so nothing is drawn
+            // beside the lines. The player's own tab keeps its bar.
+            .when(theater, |d| d.scrollbar_width(px(0.)))
             .when(expanded, |d| d.px_10())
             .when(!expanded, |d| d.px_5())
             .py_6()
@@ -376,7 +407,8 @@ impl Render for LyricsView {
                                 .text_xs()
                                 .text_color(muted.opacity(0.8))
                                 .child(t("lyrics.none_found_hint")),
-                        ),
+                        )
+                        .child(find_lyrics(self.footer.clone())),
                 )
                 .into_any_element(),
             None => scroller.into_any_element(),
@@ -654,24 +686,72 @@ impl Render for LyricsView {
                 .into_any_element(),
         };
 
-        // shortcut: the attribution only; the source picker, the switches and the size control
-        // come with the footer.
-        let footer = lyrics.filter(|_| !loading).map(|ly| {
-            div()
-                .flex_none()
-                .mt_3()
-                .px_4()
-                .pt_2()
-                .pb_1p5()
-                .border_t_1()
-                .border_color(border.opacity(0.6))
-                .text_xs()
-                .text_color(muted)
-                .truncate()
-                .child(ly.source.clone())
+        // Its own view: the lyrics redraw every frame of a sweep, the footer only when it changes.
+        let footer = (has_song && !loading).then(|| {
+            div().flex_none().mt_3().h(px(35.)).child(
+                AnyView::from(self.footer.clone())
+                    .cached(gpui::StyleRefinement::default().size_full()),
+            )
         });
         div().size_full().flex().flex_col().child(body).children(footer)
     }
+}
+
+/// "Find lyrics" on a song nothing was found for: the source picker, opened on its title search.
+fn find_lyrics(footer: Entity<footer::Footer>) -> impl IntoElement {
+    motion::hovered("lyrics-find", move |h, _, cx| {
+        let theme = cx.theme();
+        let el = div()
+            .id("lyrics-find")
+            .mt_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .px_3()
+            .py_1p5()
+            .bg(theme.foreground.opacity(0.05 * h.t))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.foreground)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                footer.update(cx, |f, cx| f.set_open(true, window, cx));
+            })
+            .child(icon("Search01Icon").size(px(14.)).text_color(theme.foreground))
+            .child(t("lyrics.find"));
+        h.track(el).into_any_element()
+    })
+}
+
+/// A reading with no timings of its own (only Apple's is timed) shares the line's sung span out
+/// by length, so a romanized line still sweeps (`words` in CoverLyric.svelte).
+fn spread(roman: &str, sung: &[&LyricWord]) -> Vec<LyricWord> {
+    let (Some(first), Some(last)) = (sung.first(), sung.last()) else { return Vec::new() };
+    let parts: Vec<&str> = roman.split_whitespace().collect();
+    let total: u64 = parts.iter().map(|p| p.chars().count() as u64).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    let span = last.end_ms.saturating_sub(first.start_ms);
+    let per = span as f64 / total as f64;
+    let mut at = first.start_ms as f64;
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let start_ms = at.round() as u64;
+            at += p.chars().count() as f64 * per;
+            LyricWord {
+                text: if i + 1 < parts.len() { format!("{p} ") } else { (*p).to_owned() },
+                start_ms,
+                end_ms: at.round() as u64,
+                bg: false,
+            }
+        })
+        .collect()
 }
 
 /// The line being sung, under the now-playing cover. Clicking it opens the enlarged lyrics.
@@ -695,6 +775,8 @@ impl CoverLyric {
         })
         .detach();
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
+        // The romanized switch is the footer's, so the cover line follows it.
+        cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
         CoverLyric {
             playback: models.playback.clone(),
             lyrics: models.lyrics.clone(),
@@ -723,11 +805,35 @@ impl Render for CoverLyric {
         // A line that is nothing but them sweeps them, or it would show flat.
         let all = line.and_then(|l| l.words.as_deref()).unwrap_or_default();
         let lead: Vec<&LyricWord> = all.iter().filter(|w| !w.bg).collect();
-        let words = if lead.is_empty() { all.iter().collect() } else { lead };
-        if playing && sweep::busy(all, ms) {
+        let sung: Vec<&LyricWord> = if lead.is_empty() { all.iter().collect() } else { lead };
+        // The reading, under the lyrics footer's own switch and from the same answer's
+        // `romanized` lines, so the two never disagree. The slot holds one script, not both.
+        let roman = line
+            .and_then(|l| l.romanized.as_deref())
+            .map(str::trim)
+            .filter(|_| cx.try_global::<Prefs>().is_some_and(|p| p.romanized))
+            .filter(|r| !r.is_empty());
+        let read: Vec<LyricWord> = match roman {
+            Some(r) => {
+                let rom = line.and_then(|l| l.romanized_words.as_deref()).unwrap_or_default();
+                let lead: Vec<LyricWord> = rom.iter().filter(|w| !w.bg).cloned().collect();
+                if !lead.is_empty() {
+                    lead
+                } else if rom.is_empty() {
+                    spread(r, &sung)
+                } else {
+                    rom.to_vec()
+                }
+            }
+            None => Vec::new(),
+        };
+        let words: Vec<&LyricWord> = if roman.is_some() { read.iter().collect() } else { sung };
+        if playing && (sweep::busy(all, ms) || roman.is_some() && sweep::busy(&read, ms)) {
             window.request_animation_frame();
         }
         let text = line.map(|l| l.text.trim()).unwrap_or_default();
+        let text = if text == "♪" { "" } else { text };
+        let whole = roman.unwrap_or(text);
         let content = match lyric {
             None => None,
             Some(_) if !words.is_empty() => Some(
@@ -736,8 +842,8 @@ impl Render for CoverLyric {
                     .child(sweep::run(&words, ms, true, true, FontWeight::SEMIBOLD, &ink))
                     .into_any_element(),
             ),
-            Some(_) if !text.is_empty() && text != "♪" => {
-                Some(div().line_clamp(2).text_color(fg).child(text.to_owned()).into_any_element())
+            Some(_) if !whole.is_empty() => {
+                Some(div().line_clamp(2).text_color(fg).child(whole.to_owned()).into_any_element())
             }
             // Before the first line and in a break, a pulsing note, so an intro reads as neither
             // a song without lyrics nor lyrics still loading.
@@ -775,6 +881,19 @@ impl Render for CoverLyric {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_without_timings_sweeps_over_the_sung_span() {
+        let sung = [LyricWord { text: "か".into(), start_ms: 1000, end_ms: 3000, bg: false }];
+        let refs: Vec<&LyricWord> = sung.iter().collect();
+        let read = spread("ka ki ku ke", &refs);
+        assert_eq!(read.len(), 4);
+        assert_eq!((read[0].start_ms, read[3].end_ms), (1000, 3000));
+        assert!(read.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
+        assert_eq!(read[0].text, "ka ");
+        assert_eq!(read[3].text, "ke");
+        assert!(spread("ka", &[]).is_empty(), "nothing sung, nothing to share out");
+    }
 
     fn line(t: Option<u64>) -> LyricLine {
         LyricLine { time_ms: t, text: "x".into(), ..Default::default() }

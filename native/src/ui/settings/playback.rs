@@ -126,9 +126,9 @@ impl Settings {
         rows
     }
 
-    /// Music videos on or off, and whether a song with a video starts as it (`setMusicVideos`,
-    /// `setVideosFirst`). The second only while the first is on, as the web's.
-    // shortcut: no ambient light switch: the room always takes the video's colours (room.rs).
+    /// Music videos on or off, whether a song with a video starts as it (`setMusicVideos`,
+    /// `setVideosFirst`), and the ambient light: the view glowing with the video's own colours.
+    /// The second and third only while the first is on, as the web's.
     fn video(&self, cx: &mut Context<Self>) -> Vec<Row> {
         let videos_on = super::super::video::videos(cx).read(cx).music_videos;
         let (st, view) = (self.state.clone(), cx.entity().downgrade());
@@ -163,6 +163,17 @@ impl Settings {
                     })
                 })
             }));
+            // The Tauri app's key, written the way it writes it: both apps read the same setting.
+            rows.push(
+                switch_row(self, "ambient_light", false, cx, |_, on, cx| {
+                    let panels = cx.global::<nav::Ui>().panels.clone();
+                    panels.update(cx, |p, cx| {
+                        p.ambient = on;
+                        cx.notify();
+                    })
+                })
+                .badge(t("settings.themes.experimental")),
+            );
         }
         // Applies to what is fetched from here on: the live queue keeps what is already in it.
         rows.push(switch_row(self, "hide_videos", false, cx, |st, on, _| {

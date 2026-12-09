@@ -586,6 +586,7 @@
 	"artist": {
 		"subscribe": "Subscribe",
 		"subscribed": "Subscribed",
+		"unsubscribe": "Unsubscribe",
 		"subscribe_to": "Subscribe to {name}",
 		"unsubscribe_from": "Unsubscribe from {name}",
 		"top_songs": "Top songs",
@@ -1482,6 +1483,7 @@
 		"off_hint": "Turned off in Settings. Check it for this song anyway?",
 		"translated": "Includes a translation",
 		"chosen": "Chosen for this song",
+		"choose_failed": "Couldn't switch to those lyrics. Try again.",
 		"timing": "Timing",
 		"timing_hint": "Lyrics ahead of the singer? Move them later.",
 		"timing_value": "{value} s",
@@ -2217,5 +2219,10 @@
 	"recovery": {
 		"crashed": "Limusic's window stopped responding and was reloaded. Your music kept playing.",
 		"unresponsive": "Limusic's window stopped responding and was reloaded. Your music kept playing."
+	},
+	"tray": {
+		"show": "Show Limusic",
+		"restart": "Restart",
+		"quit": "Quit"
 	}
 }

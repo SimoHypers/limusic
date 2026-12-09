@@ -48,7 +48,7 @@ enum Tab {
 }
 
 // shortcut: no new-playlist or import buttons, no Artists / Subscriptions split, and Uploads has no
-// albums sub-tab (owner, 2026-12-02).
+// albums sub-tab (2026-12-02).
 const TABS: [(Tab, &str, &str); 7] = [
     (Tab::All, "common.all", "SquareStackIcon"),
     (Tab::Playlists, "library.playlists_tab", "Playlist02Icon"),
@@ -63,6 +63,8 @@ const TABS: [(Tab, &str, &str); 7] = [
 enum Row {
     /// The title and the tabs.
     Head,
+    /// Above cards that did load: the half of the library that didn't, with its retry.
+    Notice,
     /// A grid with no cards: loading, failed or empty.
     Grid,
     /// The n-th row of the grid's cards. Its own item, so only the rows on screen are built.
@@ -263,10 +265,14 @@ impl LibraryPage {
     }
 
     /// Opening the page asks again, as the web UI does: a playlist made or saved elsewhere shows,
-    /// and the Local tab rescans.
+    /// and the Local tab rescans. The albums and artists are a load of their own, so one half
+    /// failing leaves the other where it is.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let st = self.state.clone();
-        self.library.update(cx, |l, cx| l.load(&st, cx));
+        self.library.update(cx, |l, cx| {
+            l.load(&st, cx);
+            l.load_extras(&st, cx);
+        });
         self.enter(cx);
     }
 
@@ -511,6 +517,11 @@ impl LibraryPage {
             _ => grid = Some(("lib", self.cards(cx).0)),
         }
         if let Some((key, items)) = grid {
+            // A failed refresh leaves the cards on screen (the web's `library.error` too), so the
+            // error and its retry sit above them rather than in place of them.
+            if !items.is_empty() && self.half(cx).1.is_some() {
+                rows.push(Row::Notice);
+            }
             if items.is_empty() {
                 rows.push(Row::Grid);
             } else {
@@ -548,6 +559,7 @@ impl LibraryPage {
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Head => self.head(cx),
+            Row::Notice => self.notice(cx),
             Row::Grid => self.grid(cx),
             Row::Cards(r) => {
                 let (key, items) = &self.grid;
@@ -595,35 +607,81 @@ impl LibraryPage {
                             .label(t("nav.new_playlist"))
                             .px_3()
                             .rounded_full()
-                            .on_click(|_, window, cx| super::playlists::open_new(None, window, cx)),
+                            .on_click(|_, window, cx| {
+                                super::playlists::open_new(Vec::new(), false, window, cx)
+                            }),
                     ),
             )
             .child(tabs)
             .into_any_element()
     }
 
-    /// A grid with no cards to show: the skeleton while the library loads, the error, or the note
-    /// for an empty tab (a filter that leaves Local with none shows nothing).
+    /// The half of the library a grid tab draws: whether it is still loading from nothing, why it
+    /// failed if it did, and whether that was the albums-and-artists half (`loadLibraryExtras`).
+    /// All draws both halves, so it reports whichever half failed.
+    fn half(&self, cx: &App) -> (bool, Option<String>, bool) {
+        let lib = self.library.read(cx);
+        match self.tab {
+            Tab::Albums | Tab::Artists => {
+                (lib.extras_loading && !lib.extras_loaded, lib.extras_error.clone(), true)
+            }
+            Tab::Playlists => (lib.loading && !lib.loaded, lib.error.clone(), false),
+            Tab::All => match (&lib.error, &lib.extras_error) {
+                (Some(e), _) => (lib.loading && !lib.loaded, Some(e.clone()), false),
+                (None, Some(e)) => {
+                    (lib.extras_loading && !lib.extras_loaded, Some(e.clone()), true)
+                }
+                (None, None) => (
+                    (lib.loading && !lib.loaded) || (lib.extras_loading && !lib.extras_loaded),
+                    None,
+                    false,
+                ),
+            },
+            _ => (false, None, false),
+        }
+    }
+
+    /// A grid with no cards to show: the skeleton while that half of the library loads, its own
+    /// error with a retry, or the note for an empty tab (a filter that leaves Local with none shows
+    /// nothing).
     fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.tab == Tab::Local {
             return div().into_any_element();
         }
         let muted = cx.theme().muted_foreground;
-        let lib = self.library.read(cx);
-        let body = if lib.loading && !lib.loaded {
+        let (loading, error, extras) = self.half(cx);
+        let body = if loading {
             skeleton::grid(12).into_any_element()
-        } else if let (Some(e), false) = (&lib.error, lib.loaded) {
-            let st = self.state.clone();
-            let library = self.library.clone();
-            error_state("lib-retry", e, cx, move |_, cx| {
-                library.update(cx, |l, cx| l.load(&st, cx))
-            })
-            .into_any_element()
+        } else if let Some(e) = error {
+            error_state("lib-retry", &e, cx, self.retry(extras)).into_any_element()
         } else {
             let empty = self.cards(cx).1;
             div().text_sm().text_color(muted).child(t(empty)).into_any_element()
         };
         div().px_6().child(body).into_any_element()
+    }
+
+    /// Above cards that did load: the half of the library that didn't, with its retry. A refresh
+    /// that fails leaves what the user was looking at on screen (the web's `library.error`), so the
+    /// error sits over the cards rather than replacing them.
+    fn notice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (_, Some(e), extras) = self.half(cx) else { return div().into_any_element() };
+        div().px_6().child(error_state("lib-notice", &e, cx, self.retry(extras))).into_any_element()
+    }
+
+    /// Asking again for the half of the library that failed.
+    fn retry(&self, extras: bool) -> impl Fn(&mut Window, &mut App) + 'static {
+        let st = self.state.clone();
+        let library = self.library.clone();
+        move |_, cx| {
+            library.update(cx, |l, cx| {
+                if extras {
+                    l.load_extras(&st, cx);
+                } else {
+                    l.load(&st, cx);
+                }
+            })
+        }
     }
 
     fn wash_art(

@@ -30,6 +30,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (Tab::Themes, None, &[("settings.tabs.themes", Some("settings.tabs.themes_hint"), None)]),
     (Tab::Playback, None, &[("settings.tabs.playback", Some("settings.tabs.playback_hint"), None)]),
     (Tab::Discord, None, &[("settings.tabs.discord", Some("settings.tabs.discord_hint"), None)]),
+    (
+        Tab::Scrobbling,
+        None,
+        &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
+    ),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (Tab::About, None, &[("settings.tabs.about", Some("settings.tabs.about_hint"), None)]),
     (
@@ -45,7 +50,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::General,
         Some("settings.sections.system"),
-        &[("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None)],
+        &[
+            ("settings.general.close_to_tray", Some("settings.general.close_to_tray_hint"), None),
+            ("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None),
+        ],
     ),
     (
         Tab::Themes,
@@ -89,6 +97,12 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Some("settings.sections.player_view"),
         &[
             ("settings.themes.classic_player", Some("settings.themes.classic_player_hint"), None),
+            ("settings.themes.player_album", Some("settings.themes.player_album_hint"), None),
+            (
+                "settings.themes.empty_click_player",
+                Some("settings.themes.empty_click_player_hint"),
+                None,
+            ),
             ("settings.themes.tabbed_player", Some("settings.themes.tabbed_player_hint"), None),
             ("settings.themes.theater_clock", Some("settings.themes.theater_clock_hint"), None),
             ("settings.themes.theater_clock_side", None, Some("settings.themes.theater_clock")),
@@ -142,6 +156,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             (
                 "settings.playback.videos_first",
                 Some("settings.playback.videos_first_hint"),
+                Some("settings.playback.music_videos"),
+            ),
+            (
+                "settings.playback.ambient_light",
+                Some("settings.playback.ambient_light_hint"),
                 Some("settings.playback.music_videos"),
             ),
             ("settings.playback.hide_videos", Some("settings.playback.hide_videos_hint"), None),
@@ -229,6 +248,62 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         ],
     ),
     (
+        Tab::Scrobbling,
+        None,
+        &[
+            // The account cards have no title of their own; these read as one in a result.
+            (
+                "integrations.lastfm_scrobble_to",
+                Some("settings.scrobbling.account_disconnected"),
+                None,
+            ),
+            (
+                "settings.scrobbling.lb_token_placeholder",
+                Some("settings.scrobbling.lb_disconnected"),
+                None,
+            ),
+            ("settings.scrobbling.enable", Some("settings.scrobbling.enable_hint"), None),
+            ("settings.scrobbling.now_playing", Some("settings.scrobbling.now_playing_hint"), None),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        Some("settings.scrobbling.section_timing"),
+        &[
+            ("settings.scrobbling.percent", Some("settings.scrobbling.percent_hint"), None),
+            ("settings.scrobbling.minutes", Some("settings.scrobbling.minutes_hint"), None),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        Some("settings.scrobbling.section_metadata"),
+        &[
+            (
+                "settings.scrobbling.split_titles",
+                Some("settings.scrobbling.split_titles_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lastfm_primary_artist",
+                Some("settings.playback.lastfm_primary_artist_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lastfm_primary_strict",
+                Some("settings.playback.lastfm_primary_strict_hint"),
+                Some("settings.playback.lastfm_primary_artist"),
+            ),
+        ],
+    ),
+    (
+        Tab::Scrobbling,
+        None,
+        &[
+            ("settings.scrobbling.section_rules", Some("settings.scrobbling.rules_hint"), None),
+            ("settings.scrobbling.section_edits", Some("settings.scrobbling.edits_hint"), None),
+        ],
+    ),
+    (
         Tab::Data,
         Some("settings.sections.network"),
         &[("settings.general.proxy", Some("settings.general.proxy_hint"), None)],
@@ -277,6 +352,8 @@ fn entries() -> impl Iterator<Item = Entry> {
         .filter(|e| {
             !(cfg!(target_os = "macos") && e.title == "settings.playback.auto_pause_other_audio")
         })
+        // Nor a tray off Linux (tray.rs).
+        .filter(|e| cfg!(target_os = "linux") || e.title != "settings.general.close_to_tray")
 }
 
 /// Every word of `query` somewhere in the row's words, in the window's language or English (the
@@ -331,8 +408,9 @@ impl Settings {
             Some(under) if !self.under_on(under) => under,
             _ => e.title,
         };
-        // A tab's own entry (no section) has no row: the tab opening is the answer.
-        if e.section.is_some() {
+        // A tab's own entry has no row: the tab opening is the answer. Other rows may sit under
+        // no label (the Scrobbling accounts, rules and edits).
+        if e.title != format!("settings.tabs.{}", e.tab.id()) {
             self.land = Some(SharedString::from(shown));
         }
         self.lit = None;
@@ -349,6 +427,7 @@ impl Settings {
                 self.state.db.get_setting(CLOCK_KEY).as_deref() == Some("1")
             }
             "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
+            "settings.playback.lastfm_primary_artist" => self.on("lastfm_primary_artist", false),
             _ => true,
         }
     }
@@ -505,12 +584,17 @@ mod tests {
             include_str!("playback.rs"),
             include_str!("data.rs"),
             include_str!("discord.rs"),
+            include_str!("scrobbling.rs"),
             include_str!("about.rs"),
         ]
         .concat();
         // `Row::new("…")` with a literal key; the rows built from a name are listed by hand above.
         for part in src.split("Row::new(\"").skip(1) {
             let key = part.split('"').next().unwrap();
+            // The tray's row is built on Linux only, and `entries` leaves it out elsewhere to match.
+            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray" {
+                continue;
+            }
             assert!(entries().any(|e| e.title == key), "{key} has no search entry");
         }
     }

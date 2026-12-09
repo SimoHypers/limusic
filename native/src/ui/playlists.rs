@@ -28,10 +28,10 @@ use crate::theme;
 /// on this machine does not say so every time. Unset, it is the account.
 const WHERE_KEY: &str = "native_new_playlist_where";
 
-/// "New playlist". `song` goes into it once it exists: the picker's row hands over the song it was
-/// opened for.
-pub fn open_new(song: Option<SongItem>, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| NewPlaylist::new(song, window, cx));
+/// "New playlist". `songs` go into it once it exists: the picker's row hands over the batch it was
+/// opened for (`partial` as the picker had it).
+pub fn open_new(songs: Vec<SongItem>, partial: bool, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| NewPlaylist::new(songs, partial, window, cx));
     window.open_dialog(cx, move |dialog, window, cx| {
         super::widgets::dialog(dialog, window, cx)
             .title(t("dialogs.edit_playlist.new_title"))
@@ -42,7 +42,9 @@ pub fn open_new(song: Option<SongItem>, window: &mut Window, cx: &mut App) {
 
 struct NewPlaylist {
     input: Entity<InputState>,
-    song: Option<SongItem>,
+    songs: Vec<SongItem>,
+    /// The batch came from a list with pages still unfetched.
+    partial: bool,
     /// The pick, this machine over the account; what is made also depends on the account.
     device: bool,
     creating: bool,
@@ -50,7 +52,12 @@ struct NewPlaylist {
 }
 
 impl NewPlaylist {
-    fn new(song: Option<SongItem>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        songs: Vec<SongItem>,
+        partial: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("dialogs.edit_playlist.name_placeholder"))
         });
@@ -62,12 +69,12 @@ impl NewPlaylist {
             });
         input.update(cx, |i, cx| i.focus(window, cx));
         let device = nav::state(cx).db.get_setting(WHERE_KEY).as_deref() == Some("device");
-        NewPlaylist { input, song, device, creating: false, _sub }
+        NewPlaylist { input, songs, partial, device, creating: false, _sub }
     }
 
-    /// A file on disk has no YouTube identity, so a song from one can only go on this machine.
+    /// A file on disk has no YouTube identity, so a batch holding one can only go on this machine.
     fn has_local_file(&self) -> bool {
-        self.song.as_ref().is_some_and(|s| limusic_core::local::is_local_song(&s.video_id))
+        self.songs.iter().any(|s| limusic_core::local::is_local_song(&s.video_id))
     }
 
     fn local(&self, cx: &App) -> bool {
@@ -88,7 +95,8 @@ impl NewPlaylist {
         }
         self.creating = true;
         cx.notify();
-        let (st, local, song) = (nav::state(cx), self.local(cx), self.song.clone());
+        let (st, local, songs, partial) =
+            (nav::state(cx), self.local(cx), self.songs.clone(), self.partial);
         let title = name.clone();
         let job =
             limusic_core::rt::spawn(
@@ -104,9 +112,9 @@ impl NewPlaylist {
                 }
             });
             // Outside the dialog: a Cancel while it was being made still leaves a playlist, which
-            // lists and takes its song like any other.
+            // lists and takes its songs like any other.
             let _ = cx.update(|_, cx| match got {
-                Ok(id) => made(id, name, local, song, cx),
+                Ok(id) => made(id, name, local, songs, partial, cx),
                 Err(e) => toast::error(cx, e),
             });
         })
@@ -206,10 +214,10 @@ impl Render for NewPlaylist {
     }
 }
 
-/// Put the new playlist where every list sees it, then add the song it was made for or say it
+/// Put the new playlist where every list sees it, then add the songs it was made for or say it
 /// exists. The account's library list takes a few seconds to include a new one, so it is added
 /// here rather than read back; this machine's are read back, one SQLite read.
-fn made(id: String, title: String, local: bool, song: Option<SongItem>, cx: &mut App) {
+fn made(id: String, title: String, local: bool, songs: Vec<SongItem>, partial: bool, cx: &mut App) {
     let st = nav::state(cx);
     let library = cx.global::<nav::Ui>().library.clone();
     let item = if local {
@@ -243,11 +251,12 @@ fn made(id: String, title: String, local: bool, song: Option<SongItem>, cx: &mut
         });
         item
     };
-    match song {
-        // Adding says what happened on its own ("Added to ..."), which covers the creation too.
-        Some(song) => super::picker::add(song, item, cx),
-        None => toast::success(cx, tf("toasts.playlist_created", &[("title", &title)])),
+    if songs.is_empty() {
+        return toast::success(cx, tf("toasts.playlist_created", &[("title", &title)]));
     }
+    // Adding says what happened on its own ("Added to ..."), which covers the creation too. A new
+    // playlist holds nothing yet, so there is no duplicates step to ask.
+    super::picker::add(songs, vec![item], super::picker::Mode::Skip, partial, cx);
 }
 
 fn blank() -> BrowseItem {

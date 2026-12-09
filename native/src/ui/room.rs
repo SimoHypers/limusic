@@ -6,9 +6,11 @@
 //!
 //! A view of its own under the stage and the tabs column, so its 700 ms fade on a new song redraws
 //! neither. Baked from the 120 the player bar already has, on a background thread. While a music
-//! video plays, the wash (or the classic blur) is baked again from the video's own small frames a
-//! few times a second (video.rs), each blended into the last so a cut eases in; the mesh keeps the
-//! cover's colour, so the room does not change hue with every shot.
+//! video plays and the ambient light is on, the wash (or the classic blur) is baked again from the
+//! video's own small frames a few times a second (video.rs), each blended into the last so a cut
+//! eases in; the mesh keeps the cover's colour, so the room does not change hue with every shot.
+//! The ambient light off (`prefs.ambient`, Panels::ambient), the room keeps the cover's, so a
+//! video's colours never leave its box.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -198,11 +200,13 @@ impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, dark) = (theme.background.to_rgb(), theme.is_dark());
-        let classic = !self.theater && self.panels.read(cx).classic;
+        let p = self.panels.read(cx);
+        let (classic, ambient) = (!self.theater && p.classic, p.ambient);
         let now = self.playback.read(cx).now.clone();
         let id = now.as_ref().map(|s| s.video_id.clone());
-        // In the key, so the room goes back to the cover's when the video does.
-        let video = self.videos.read(cx).on_stage(now.as_ref());
+        // The ambient light (`prefs.ambient`): off, the room stays the cover's whatever is on
+        // stage. In the key too, so switching it re-bakes from the cover or the video.
+        let video = self.videos.read(cx).on_stage(now.as_ref()) && ambient;
         let key = motion::hash((&id, classic, dark, video, [bg.r, bg.g, bg.b].map(f32::to_bits)));
         let ready = self.baked.as_ref().is_some_and(|(k, _)| *k == key);
         if !ready && self.baking.as_ref().is_none_or(|(k, _)| *k != key) {
