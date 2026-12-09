@@ -362,7 +362,8 @@ pub fn store_cover(
     // file this command goes on to refuse (wrong format, too big, unreadable) takes the artwork
     // already on screen down with it, and the toast talks about the new file while the old one is
     // the thing that just disappeared.
-    if let Some(old) = stored {
+    // Not when it is the file just written: two covers in one second share a name.
+    if let Some(old) = stored.filter(|old| std::path::Path::new(old) != dest) {
         let _ = std::fs::remove_file(old);
     }
     let dest = dest.to_string_lossy().to_string();

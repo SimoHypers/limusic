@@ -99,13 +99,15 @@ impl NewPlaylist {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.creating = false;
                 cx.notify();
-                match got {
-                    Ok(id) => {
-                        window.close_dialog(cx);
-                        made(id, name, local, song, cx);
-                    }
-                    Err(e) => toast::error(cx, e),
+                if got.is_ok() {
+                    window.close_dialog(cx);
                 }
+            });
+            // Outside the dialog: a Cancel while it was being made still leaves a playlist, which
+            // lists and takes its song like any other.
+            let _ = cx.update(|_, cx| match got {
+                Ok(id) => made(id, name, local, song, cx),
+                Err(e) => toast::error(cx, e),
             });
         })
         .detach();
@@ -268,9 +270,17 @@ pub(super) fn editable(id: &str, page: &PlaylistPage, cx: &App) -> bool {
     };
     let library = cx.global::<nav::Ui>().library.read(cx);
     let subtitle = library.playlists.iter().find(|p| p.id == id).and_then(|p| p.subtitle.clone());
+    subtitle.or(page.subtitle.clone()).is_some_and(|s| owned_by(&s, &me))
+}
+
+/// Whether a row's "Owner • N tracks" names `me`. Matched from the start, not split on the
+/// separator: a display name can hold one itself.
+fn owned_by(subtitle: &str, me: &str) -> bool {
     subtitle
-        .or(page.subtitle.clone())
-        .is_some_and(|s| s.split('\u{2022}').next().map(str::trim) == Some(me.as_str()))
+        .trim_start()
+        .strip_prefix(me)
+        .map(str::trim_start)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\u{2022}'))
 }
 
 /// Edit and Delete at the end of your own playlist's ⋮.
@@ -340,7 +350,8 @@ struct EditPlaylist {
     collab_busy: bool,
     /// A fresh link per request, so none is kept between openings.
     invite: Option<String>,
-    copied: bool,
+    /// Done's timer: a new copy drops the last one, so Done always lasts its full time.
+    copied: Option<gpui::Task<()>>,
     removing: bool,
     _subs: Vec<Subscription>,
 }
@@ -379,7 +390,7 @@ impl EditPlaylist {
             description,
             collab_busy: false,
             invite: None,
-            copied: false,
+            copied: None,
             removing: false,
             _subs,
         }
@@ -472,36 +483,39 @@ impl EditPlaylist {
         self.collaborative = on;
         cx.notify();
         let unlist = on && self.now.privacy.as_deref() == Some("PRIVATE");
-        let (st, id) = (nav::state(cx), self.now.id.clone());
+        let (st, id, page) = (nav::state(cx), self.now.id.clone(), self.page.clone());
         let job = limusic_core::rt::spawn(async move {
             writes::set_playlist_collaboration(&st, &id, on, unlist).await
         });
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = this.update(cx, |this, cx| {
+            let unlisted = Some("UNLISTED".to_owned());
+            let settled = match &got {
+                Ok(_) => {
+                    let privacy = if unlist { unlisted } else { None };
+                    Some(Edit { collaborative: Some(on), privacy, ..Default::default() })
+                }
+                Err(e) if e == writes::COLLAB_LEFT_UNLISTED => {
+                    Some(Edit { privacy: unlisted, ..Default::default() })
+                }
+                Err(_) => None,
+            };
+            let open = this.update(cx, |this, cx| {
                 this.collab_busy = false;
-                let unlisted = Some("UNLISTED".to_owned());
-                match got {
-                    Ok(link) => {
-                        this.invite = link;
-                        let privacy = if unlist { unlisted } else { None };
-                        this.patch(
-                            Edit { collaborative: Some(on), privacy, ..Default::default() },
-                            cx,
-                        );
-                        if !on {
-                            toast::success(cx, t("toasts.collab_disabled"));
-                        }
-                    }
-                    Err(e) => {
-                        this.collaborative = !on;
-                        if e == writes::COLLAB_LEFT_UNLISTED {
-                            this.patch(Edit { privacy: unlisted, ..Default::default() }, cx);
-                        }
-                        toast::error(cx, collab_error(e));
-                    }
+                match &got {
+                    Ok(link) => this.invite = link.clone(),
+                    Err(_) => this.collaborative = !on,
+                }
+                if let Some(s) = settled.clone() {
+                    this.patch(s, cx);
                 }
                 cx.notify();
+            });
+            settle_closed(open.is_err(), &page, settled, cx);
+            let _ = cx.update(|cx| match got {
+                Ok(_) if !on => toast::success(cx, t("toasts.collab_disabled")),
+                Ok(_) => {}
+                Err(e) => toast::error(cx, collab_error(e)),
             });
         })
         .detach();
@@ -533,16 +547,14 @@ impl EditPlaylist {
     fn copy_invite(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.invite.clone() else { return };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
-        self.copied = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
             let _ = this.update(cx, |this, cx| {
-                this.copied = false;
+                this.copied = None;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     /// JPEG and PNG only, which is what YouTube's uploader takes; the engine refuses anything
@@ -575,24 +587,29 @@ impl EditPlaylist {
         }
         self.removing = path.is_none();
         cx.notify();
-        let (st, id) = (nav::state(cx), self.now.id.clone());
+        let (st, id, page) = (nav::state(cx), self.now.id.clone(), self.page.clone());
         let job = limusic_core::rt::spawn(async move {
             let path = path.as_ref().map(|p| p.to_string_lossy().into_owned());
             writes::set_playlist_cover(&st, &id, path.as_deref()).await
         });
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = this.update(cx, |this, cx| {
+            let settled = got.as_ref().ok().map(|r| Edit {
+                cover: Some(r.cover.clone()),
+                thumbnail: r.thumbnail.clone(),
+                ..Default::default()
+            });
+            let open = this.update(cx, |this, cx| {
                 this.removing = false;
-                match got {
-                    Ok(r) => this.patch(
-                        Edit { cover: Some(r.cover), thumbnail: r.thumbnail, ..Default::default() },
-                        cx,
-                    ),
-                    Err(e) => toast::error(cx, e),
+                if let Some(s) = settled.clone() {
+                    this.patch(s, cx);
                 }
                 cx.notify();
             });
+            settle_closed(open.is_err(), &page, settled, cx);
+            if let Err(e) = got {
+                let _ = cx.update(|cx| toast::error(cx, e));
+            }
         })
         .detach();
     }
@@ -702,7 +719,7 @@ impl EditPlaylist {
                 )
                 .into_any_element();
         };
-        let (icon_name, label) = match self.copied {
+        let (icon_name, label) = match self.copied.is_some() {
             true => ("Tick02Icon", t("common.done")),
             false => ("Copy01Icon", t("dialogs.share.copy_link")),
         };
@@ -856,6 +873,18 @@ impl Render for EditPlaylist {
     }
 }
 
+/// A write that finished after Edit closed: the page still takes what YouTube now holds.
+fn settle_closed(
+    closed: bool,
+    page: &WeakEntity<DetailPage>,
+    settled: Option<Edit>,
+    cx: &mut gpui::AsyncApp,
+) {
+    if let (true, Some(s)) = (closed, settled) {
+        let _ = page.update(cx, |p, cx| p.apply_edit(s, cx));
+    }
+}
+
 /// Ask first: a YouTube playlist cannot be brought back. The dialog stays up until the delete
 /// lands, so the page never looks deleted while it might still come back with an error.
 pub(super) fn confirm_delete(id: String, title: String, window: &mut Window, cx: &mut App) {
@@ -914,4 +943,18 @@ fn delete(id: String, busy: std::rc::Rc<std::cell::Cell<bool>>, window: &mut Win
             });
         })
         .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owned_by;
+
+    #[test]
+    fn owner_line_matches_whole_names() {
+        assert!(owned_by("Sam \u{2022} 3 tracks", "Sam"));
+        assert!(owned_by("A \u{2022} B \u{2022} 0 tracks", "A \u{2022} B"));
+        assert!(owned_by("Sam", "Sam"));
+        assert!(!owned_by("Samuel \u{2022} 3 tracks", "Sam"));
+        assert!(!owned_by("Kim \u{2022} 3 tracks", "Sam"));
+    }
 }
