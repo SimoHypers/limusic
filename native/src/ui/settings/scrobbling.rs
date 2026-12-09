@@ -428,13 +428,12 @@ impl Settings {
     fn connect_lastfm(&self, cx: &mut Context<Self>) {
         cx.update_global::<Accounts, _>(|a, _| a.lastfm_connecting = true);
         let st = self.state.clone();
-        nav::fetch(cx, async move { lastfm::connect(st).await }, |_, r, cx| match r {
-            Ok(()) => toast::info(cx, t("integrations.lastfm_approve_in_browser")),
-            Err(e) => {
-                cx.update_global::<Accounts, _>(|a, _| a.lastfm_connecting = false);
-                toast::error(cx, e);
-            }
-        });
+        account_job(
+            cx,
+            async move { lastfm::connect(st).await },
+            Some("integrations.lastfm_approve_in_browser"),
+            |a| a.lastfm_connecting = false,
+        );
     }
 
     fn lb_ready(&self, cx: &App) -> bool {
@@ -457,11 +456,8 @@ impl Settings {
         };
         cx.update_global::<Accounts, _>(|a, _| a.lb_connecting = true);
         let st = self.state.clone();
-        nav::fetch(cx, async move { listenbrainz::connect(st, token, url).await }, |_, r, cx| {
-            if let Err(e) = r {
-                cx.update_global::<Accounts, _>(|a, _| a.lb_connecting = false);
-                toast::error(cx, e);
-            }
+        account_job(cx, async move { listenbrainz::connect(st, token, url).await }, None, |a| {
+            a.lb_connecting = false
         });
     }
 
@@ -601,6 +597,9 @@ impl Settings {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
+        // The rule errors below read the resolved preview, which the aside would only refresh after.
+        let (song, _) = self.scrob_track(cx);
+        self.scrob_resolve(&song);
         let accounts = div()
             .flex()
             .flex_col()
@@ -1724,6 +1723,32 @@ impl Settings {
 }
 
 /// The web's small pill (`bg-primary/12`, 10px semibold), not uppercased.
+/// A sign-in call. A failure clears its waiting flag even when Settings has closed meanwhile,
+/// which `nav::fetch` would skip, leaving every later attempt blocked.
+fn account_job<V: 'static>(
+    cx: &mut Context<V>,
+    job: impl std::future::Future<Output = Result<(), String>> + Send + 'static,
+    ok: Option<&'static str>,
+    clear: fn(&mut Accounts),
+) {
+    let job = limusic_core::rt::spawn(job);
+    cx.spawn(async move |_, cx| {
+        let Ok(r) = job.await else { return };
+        let _ = cx.update(|cx| match r {
+            Ok(()) => {
+                if let Some(key) = ok {
+                    toast::info(cx, t(key));
+                }
+            }
+            Err(e) => {
+                cx.update_global::<Accounts, _>(|a, _| clear(a));
+                toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
+}
+
 fn pill(text: String, primary: gpui::Hsla) -> Div {
     div()
         .flex_none()
