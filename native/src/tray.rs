@@ -13,8 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether an icon exists to come back from. A bar with no StatusNotifierWatcher (i3bar, dwm, a
 /// bare X11 session) shows none, and closing into a tray that is not there would leave the app
-/// running with no way back but a second launch (#232). Optimistic on Linux until ksni says.
-static AVAILABLE: AtomicBool = AtomicBool::new(cfg!(target_os = "linux"));
+/// running with no way back but a second launch (#232). Off until the icon has registered, so a
+/// close in the first moments of a launch on such a bar quits instead.
+static AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+/// ksni found no watcher. It says so before `spawn` returns, so this tells a registered icon from
+/// one waiting for a watcher.
+#[cfg(target_os = "linux")]
+static NO_WATCHER: AtomicBool = AtomicBool::new(false);
 
 /// Playing or paused, for the menu's first transport item. Kept here rather than in the tray, so
 /// a change that lands before the tray has registered is not lost.
@@ -48,7 +54,7 @@ mod imp {
     use limusic_core::state::AppState;
     use tokio::sync::mpsc::UnboundedSender;
 
-    use super::{AVAILABLE, PLAYING};
+    use super::{AVAILABLE, NO_WATCHER, PLAYING};
     use crate::front::Msg;
     use crate::i18n::t;
 
@@ -94,6 +100,7 @@ mod imp {
         }
 
         fn watcher_online(&self) {
+            NO_WATCHER.store(false, Ordering::Relaxed);
             AVAILABLE.store(true, Ordering::Relaxed);
         }
 
@@ -101,6 +108,7 @@ mod imp {
         /// watcher that starts later (`snixembed`, a restarted bar) still gets the icon.
         fn watcher_offline(&self, reason: OfflineReason) -> bool {
             tracing::warn!("tray: no StatusNotifierWatcher ({reason:?}); closing the window quits");
+            NO_WATCHER.store(true, Ordering::Relaxed);
             AVAILABLE.store(false, Ordering::Relaxed);
             true
         }
@@ -149,7 +157,10 @@ mod imp {
             let tray = LimusicTray { state, tx };
             match tray.assume_sni_available(true).spawn().await {
                 Ok(handle) => {
+                    AVAILABLE.store(!NO_WATCHER.load(Ordering::Relaxed), Ordering::Relaxed);
                     let _ = HANDLE.set(handle);
+                    // A play state that changed while it registered: its menu was built before.
+                    refresh();
                 }
                 Err(e) => {
                     AVAILABLE.store(false, Ordering::Relaxed);
