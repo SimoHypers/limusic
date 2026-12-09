@@ -2,7 +2,6 @@
 //! the web UI listens to. Each is its own entity, so a position tick re-renders the player bar and
 //! leaves the queue alone.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -222,42 +221,6 @@ pub fn clock_secs(s: &str) -> Option<f64> {
     ok.then(|| parts.iter().fold(0., |acc, p| acc * 60. + p.parse::<f64>().unwrap_or(0.)))
 }
 
-/// What a set of lyrics turned out to be (`lyricsKind` in lyricsSources.ts): the source picker
-/// names it with `KIND_LABEL` and colours it with `KIND_CLASS`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind {
-    Words,
-    Synced,
-    Plain,
-    Instrumental,
-}
-
-impl Kind {
-    pub fn of(ly: &Lyrics) -> Self {
-        if ly.instrumental {
-            Kind::Instrumental
-        } else if !ly.synced {
-            Kind::Plain
-        } else if ly.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty())) {
-            Kind::Words
-        } else {
-            Kind::Synced
-        }
-    }
-}
-
-/// One provider's answer for the song, as the source picker's rows badge it (`results` in
-/// LyricsSourcePicker.svelte).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Answer {
-    /// On its way: the row shows the spinner it shows for a pick.
-    Asking,
-    /// What the provider has for this song.
-    Kind(Kind),
-    /// It answered with nothing (or couldn't be reached): the row shows no pill.
-    None,
-}
-
 /// The playing song's lyrics, one fetch per song, shared by the lyrics view and the line under the
 /// now-playing cover (`nowlyrics.svelte.ts`).
 #[derive(Default)]
@@ -267,12 +230,6 @@ pub struct NowLyrics {
     pub loading: bool,
     /// `None`: none found (or the fetch failed).
     pub lyrics: Option<Arc<Lyrics>>,
-    /// The source picker's row being stored: a provider id, or `"auto"`. Its rows do nothing
-    /// while one is on its way (`busy` in LyricsSourcePicker.svelte).
-    pub choosing: Option<String>,
-    /// Each provider's answer for this song, asked once when the source picker opens, so the
-    /// rows carry a kind and reopening is instant. Emptied when the song moves on.
-    pub answers: BTreeMap<&'static str, Answer>,
 }
 
 impl NowLyrics {
@@ -289,118 +246,34 @@ impl NowLyrics {
         self.id = song.video_id.clone();
         self.loading = true;
         self.lyrics = None;
-        self.choosing = None;
-        self.answers.clear();
         cx.notify();
         self.fetch(state, song, cx);
     }
 
-    /// Every provider's answer for this song, asked once per song and provider when the source
-    /// picker opens (`refresh` in LyricsSourcePicker.svelte). The lyrics on screen are their
-    /// provider's answer already; a provider switched off in Settings isn't asked, as there.
-    pub fn probe(
-        &mut self,
-        state: &Arc<limusic_core::state::AppState>,
-        song: &SongItem,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.id != song.video_id {
-            return;
-        }
-        if let Some(ly) = self.lyrics.as_deref() {
-            if let Some(&p) = limusic_core::lyrics::PROVIDERS.iter().find(|p| ly.provider == **p) {
-                self.answers.entry(p).or_insert(Answer::Kind(Kind::of(ly)));
-            }
-        }
-        let mut asked = Vec::new();
-        for p in limusic_core::lyrics::providers(state) {
-            if !p.on || self.answers.contains_key(p.id) {
-                continue;
-            }
-            self.answers.insert(p.id, Answer::Asking);
-            asked.push(p.id);
-        }
-        if asked.is_empty() {
-            return;
-        }
-        cx.notify();
-        for provider in asked {
-            let req = Self::request(song);
-            let id = req.video_id.clone();
-            let st = state.clone();
-            let job = limusic_core::rt::spawn(async move {
-                limusic_core::lyrics::get_lyrics(&st, req, Some(provider.to_owned())).await
-            });
-            cx.spawn(async move |this, cx| {
-                let kind = job.await.ok().and_then(Result::ok).flatten().map(|l| Kind::of(&l));
-                let _ = this.update(cx, |this, cx| {
-                    // The song moved on, and its answers went with it.
-                    if this.id != id {
-                        return;
-                    }
-                    this.answers.insert(provider, kind.map_or(Answer::None, Answer::Kind));
-                    cx.notify();
-                });
-            })
-            .detach();
+    /// What the providers are asked about `song`.
+    pub fn request(song: &SongItem) -> limusic_core::lyrics::LyricsRequest {
+        limusic_core::lyrics::LyricsRequest {
+            video_id: song.video_id.clone(),
+            title: song.title.clone(),
+            artists: song.artists.clone(),
+            // From now-playing, not the queue row: on a gapless advance the queue event lands
+            // after this one, and the previous song's album makes the providers miss.
+            album: song.album.clone(),
+            // The track's own length, not mpv's, which still holds the previous track's.
+            duration: song.duration.as_deref().and_then(clock_secs),
+            searched: false,
         }
     }
 
-    /// The timing nudge the footer's stepper just made, applied at once: every view reads it off
-    /// the lyrics it draws. `set_offset` stores it (and pins it) behind this.
-    pub fn set_offset(&mut self, offset_ms: i64, cx: &mut gpui::Context<Self>) {
-        let Some(ly) = self.lyrics.as_mut() else { return };
-        let ly = Arc::make_mut(ly);
-        ly.offset_ms = offset_ms;
-        ly.pinned = true;
-        cx.notify();
-    }
-
-    /// The source picker's choice (`choose_source`): a provider id, or `None` for Automatic. A
-    /// pick lands as soon as the engine answers; a miss leaves what was on screen, and an
-    /// Automatic that finds nothing leaves nothing.
-    pub fn choose(
-        &mut self,
-        state: &Arc<limusic_core::state::AppState>,
-        song: &SongItem,
-        source: Option<String>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.choosing.is_some() {
+    /// Lyrics the source picker chose or nudged for `id`, shown at once. Dropped when the song
+    /// has moved on.
+    pub fn set(&mut self, id: &str, lyrics: Option<Lyrics>, cx: &mut gpui::Context<Self>) {
+        if self.id != id {
             return;
         }
-        self.choosing = Some(source.clone().unwrap_or_else(|| "auto".to_owned()));
+        self.loading = false;
+        self.lyrics = lyrics.map(Arc::new);
         cx.notify();
-        let req = Self::request(song);
-        let id = req.video_id.clone();
-        let auto = source.is_none();
-        let picked = source
-            .as_deref()
-            .and_then(|s| limusic_core::lyrics::PROVIDERS.iter().copied().find(|p| *p == s));
-        let st = state.clone();
-        let job = limusic_core::rt::spawn(async move {
-            limusic_core::lyrics::choose_source(&st, req, source).await
-        });
-        cx.spawn(async move |this, cx| {
-            let got = job.await.ok().flatten();
-            let kind = got.as_ref().map(Kind::of);
-            let _ = this.update(cx, |this, cx| {
-                if this.id != id {
-                    return;
-                }
-                this.choosing = None;
-                if let (Some(provider), Some(kind)) = (picked, kind) {
-                    this.answers.insert(provider, Answer::Kind(kind));
-                }
-                match got {
-                    Some(l) => this.lyrics = Some(Arc::new(l)),
-                    None if auto => this.lyrics = None,
-                    None => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The cache brought this song's lyrics up to date (`lyrics-updated`): swap them in where they
@@ -413,21 +286,6 @@ impl NowLyrics {
     ) {
         if self.id == song.video_id && !self.loading {
             self.fetch(state, song, cx);
-        }
-    }
-
-    /// What the engine is asked for this song, by a fetch and by the source picker alike.
-    fn request(song: &SongItem) -> limusic_core::lyrics::LyricsRequest {
-        limusic_core::lyrics::LyricsRequest {
-            video_id: song.video_id.clone(),
-            title: song.title.clone(),
-            artists: song.artists.clone(),
-            // From now-playing, not the queue row: on a gapless advance the queue event lands
-            // after this one, and the previous song's album makes the providers miss.
-            album: song.album.clone(),
-            // The track's own length, not mpv's, which still holds the previous track's.
-            duration: song.duration.as_deref().and_then(clock_secs),
-            searched: false,
         }
     }
 

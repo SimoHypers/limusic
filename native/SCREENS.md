@@ -41,7 +41,7 @@ the pinned crate.
 | `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
 | `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
 | `font-heading` | `.font_family(theme::heading())` |
-| `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped (Source picker's kind pill). At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
+| `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped. At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
 | `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
 | `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), `.rounded_full()`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
 | A filled pill in an arbitrary colour | Transparent `ButtonCustomVariant` + `.bg(fill)`: the kit draws a custom `color` at a fifth (D32) |
@@ -50,7 +50,7 @@ the pinned crate.
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49), `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
-| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new` |
+| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
 | Range input (seek, volume) | `widgets::range` |
 | Toast | `toast::error` / `success` / `info`; an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
@@ -354,9 +354,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
   `native_` key of our own (D5). Both are read once into `Panels` (defaults: album and empty click
   on, ambient light off), which every view that honours them observes (2026-12-05).
-- **A lyrics setting two views draw from is one `Entity<lyrics::Prefs>` in `Models`, observed by
-  both** (the lyrics tab and the cover line). Read per view from the DB, they disagree the moment
-  one footer switch flips; keep `Prefs` `Copy` so `render` reads a snapshot (2026-12-05).
+- **A view that draws a lyrics setting reads the footer's global `lyrics::Prefs` and observes it
+  with `observe_global`** (the lyrics tab and the cover line). Read per view from the DB, they
+  disagree the moment one footer switch flips; `Prefs` is `Copy`, so `render` reads a snapshot
+  (2026-12-05).
 - **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
   reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
@@ -371,13 +372,42 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A popover trigger that fills its slot sets `trigger_style`, never flex on the trigger.** The
   kit lays the trigger out in a container of its own and anchors the popup to that container, so a
   `Button` stretched with `.flex_1()` inside a row leaves the container at its natural width; pass
-  `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (the lyrics source picker,
-  2026-12-05).
-  read that returns `None` is not a failure (some platforms never read back).
+  `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
   line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+- **An app global that an engine event writes is made with `cx.default_global`, never assumed.**
+  `update_global` on a global nobody set panics, and an event (ListenBrainz refusing listens) can
+  arrive before the view that would have made it ever opened (`scrobbling::on_event`).
 - **A grid of many small cells: `grid().grid_cols(n)` with `aspect_ratio`, and tooltips only on
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
   frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
+- **Text beside something in a flex row wraps only with `flex_1().min_w_0()`.** Its minimum is
+  the whole line, not the web's longest word, so without `min_w_0` it runs out of its card. A
+  centred column (`items_center`) sizes children to their line: give long text `w_full()` (Listen
+  Together's host blurb, 2026-12-09).
+- **GPUI text has no letter spacing.** For a spaced-out code (`tracking-[0.3em]`), put each
+  character in its own child of a flex row with `gap` at the em fraction (Listen Together's room
+  code, 2026-12-09).
+- **Reaching the main window from outside it: `AnyWindowHandle`, never the typed
+  `WindowHandle<Root>`.** A typed handle's `update` holds the kit `Root` for the whole closure, and
+  every kit call that opens a dialog or a notification reads that `Root`: the app panics with
+  "cannot read Root while it is already being updated". `AnyWindowHandle::from(handle).update(..)`
+  hands over the window without holding it (every toast crashed for a day, 2026-12-09).
+- **No crate may turn on zbus's `tokio` feature.** Feature unification switches every zbus user,
+  GPUI's portal calls included, onto tokio, and those run on the main thread with no runtime: the
+  app panicked a second after launch. Take a D-Bus crate's async-io or blocking feature, and check
+  zbus's entry in `Cargo.lock` lists no `tokio` (the tray, D55).
+- **Controls on a view that animates every frame are a child view drawn with
+  `AnyView::cached`.** The lyrics redraw each frame of a sweep; their footer (two popovers, two
+  text fields) is its own entity, so it builds only when it notifies. State several views follow
+  (the lyric switches) is a `Global` written by one and watched with `observe_global` (lyrics
+  footer, 2026-12-10).
+- **Tiny capitals at 10.5 px, not 10.** At exactly 10 px the hinting draws Oxanium's B and C a
+  pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
+  10 px uppercase pills elsewhere (Settings' Experimental, the detail kicker, theater, now
+  playing, Listen Together) still use 10 (lyrics source picker, 2026-12-10).
+- **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
+  bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
+  mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

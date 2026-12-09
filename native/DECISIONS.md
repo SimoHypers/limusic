@@ -900,7 +900,29 @@ video, the models, where the app is) lives in an app-level entity or global, not
 small window (picture-in-picture) takes the same split per platform and draws its own background,
 rem size and font.
 
-### D55. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
+### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
+**Decision:** on Linux the tray is a StatusNotifierItem through `ksni` 0.3.6, the crate the Tauri
+app's Linux tray uses, with `default-features = false, features = ["async-io"]`. Its menu is the
+Tauri tray's (Show, play or pause, next, previous, restart, quit), translated; a click on the icon
+shows the window. ✕ (the titlebar's or the desktop's) closes the main window into the tray while
+an icon is showing and `close_to_tray` is not `"false"`, otherwise quits; the app runs with
+`QuitMode::Explicit` and quits only through `cx.quit()`. In the tray the shell and its pages are
+dropped; `show_main` builds the window again from `Main`'s models and saved bounds. Restart is
+GPUI's `cx.restart()`. Windows and macOS have no tray yet, so ✕ quits there and Settings shows no
+row for it. Start minimized waits for autostart.
+**Why:** ksni's default tokio feature switches zbus onto tokio for every crate in the build, and
+GPUI's own portal calls, made on the main thread, then panic ("there is no reactor running") a
+second after launch. GPUI cannot hide a window (D54), and GPUI's default quit mode ends the app
+when its last window closes. Nothing can type into a window that is not there, so its pages are
+only memory. `cx.restart()` relaunches once this process has exited, so the new one finds the
+single-instance name free.
+**Binds:** never enable zbus's `tokio` feature in `native/`, through any crate (check
+`Cargo.lock`'s zbus dependencies after adding one that uses D-Bus). Every way to bring the app back
+(tray, second launch, MPRIS Raise) goes through `show_main` in `ui/mod.rs`; every close of the main
+window through `close_main`. The Windows and macOS tray, when it comes, keeps these two entry
+points and the same menu.
+
+### D56. A copy is clipped below a page's own sticky header, which the page reports (2026-12-05, from a report)
 Refines D24, D25.
 **Decision:** the hover layer draws above the page, and a page's sticky header (Home's chips,
 Search's field) is painted by the page over a list that runs on under it, so nothing in the list's

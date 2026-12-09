@@ -1,5 +1,5 @@
 //! Settings ▸ General: the shortcuts chip, the language (`LanguagePicker.svelte`: a panel under the
-//! row, filtered as you type), the play history, and what happens when the app opens.
+//! row, filtered as you type), the play history, and what happens when the app opens or closes.
 
 use std::f32::consts::PI;
 
@@ -27,6 +27,20 @@ impl Settings {
             .control(self.language_trigger(window, cx));
         let language =
             if self.lang_open { language.below(self.language_list(window, cx)) } else { language };
+        let mut system = Vec::new();
+        // Only Linux has a tray here so far (tray.rs).
+        if cfg!(target_os = "linux") {
+            system.push(
+                Row::new("settings.general.close_to_tray")
+                    .hint("settings.general.close_to_tray_hint")
+                    .control(self.flag("close_to_tray", true, cx, |_, _, _| {})),
+            );
+        }
+        system.push(
+            Row::new("settings.general.play_on_start")
+                .hint("settings.general.play_on_start_hint")
+                .control(self.flag("play_on_start", false, cx, |_, _, _| {})),
+        );
         vec![
             // The shortcuts list has no other way in from the chrome but its key.
             Section::bare(keys::settings_chip()),
@@ -37,15 +51,10 @@ impl Settings {
                     .hint("settings.playback.play_history_hint")
                     .control(self.flag("enable_history", true, cx, |_, _, _| {}))],
             ),
-            // shortcut: no close to tray, song notifications, start at login or system titlebar
-            // rows: native has no tray, notifier, installed build or system frame yet. Add each
-            // with its feature.
-            Section::new(
-                "settings.sections.system",
-                vec![Row::new("settings.general.play_on_start")
-                    .hint("settings.general.play_on_start_hint")
-                    .control(self.flag("play_on_start", false, cx, |_, _, _| {}))],
-            ),
+            // shortcut: no song notifications, start at login (and its start in the tray) or
+            // system titlebar rows: native has no notifier, installed build or system frame yet.
+            // Add each with its feature.
+            Section::new("settings.sections.system", system),
         ]
     }
 
@@ -287,6 +296,7 @@ impl Settings {
         self.state.db.set_setting("locale", id);
         self.state.it.set_locale(id);
         i18n::init(Some(id));
+        crate::tray::relabel();
         self.lang_open = false;
         self.relabel(window, cx);
         (self.redraw)(cx);

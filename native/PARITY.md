@@ -22,7 +22,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Partial |
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Not started |
-| [History](#history) | Done | [Listen Together](#listen-together) | Not started |
+| [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
 | [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
@@ -69,7 +69,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Back and forward
 - [x] Account menu
 - [x] Sidebar entry: Stats (91f702d7)
-- [ ] Sidebar entries: Listen Together, Discord
+- [x] Titlebar entry: Listen Together (b0a1861f)
+- [ ] Titlebar entry: Discord
 - [ ] New playlist button
 - [ ] Command palette
 - [ ] Zoom and scale
@@ -80,7 +81,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Recap banner
 - [ ] Spotify nudge
 - [ ] Collaboration invite dialog
-- [ ] Tray (closing the window quits for now)
+- [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
+- [ ] Tray on Windows and macOS (closing the window quits there)
 
 ### Keyboard shortcuts
 
@@ -188,7 +190,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [ ] Comments tab
 - [x] The Tauri app's switches: album and year line, ambient light, click on empty space
       (41cc5535)
-- [ ] Romanized cover line
+- [x] Romanized cover line (2399c762)
 - [ ] Adaptive colours
 
 ### Queue
@@ -208,8 +210,12 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (6240a71b, da3359eb, 64e1ee34)
 - [x] Romanized and translated lines, text size, line scale and fade, staggered glide, note pulse
       (d2118ecd; merged 21aa7d7e)
-- [ ] Footer: source picker, timing offset, search by title, translation, romanized and size
-      switches
+- [x] Footer: source picker, timing offset, search by title, translation, romanized and size
+      switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
+- [ ] Footer: the picker's lyric editor row (comes with the editor), the karaoke switch (comes with
+      Karaoke)
+- [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
+      "115%" and commas for now)
 - [ ] LRC save and load
 - [ ] Rate and report
 - [ ] Lyric settings: sources list, enhanced lyrics card, cover-line switches
@@ -291,7 +297,15 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Listen Together
 
-- [ ] All of it
+- [x] Join with a code or a pasted link, host, the waiting screen, the change-server panel
+      (b0a1861f)
+- [x] The room: invite with copy code and copy link, now playing, people with make host and
+      remove, join requests, suggestions, auto-admit and guest-control switches, re-sync, leave
+      (b0a1861f)
+- [x] Titlebar button with the in-room dot; "joined" and engine notices as toasts (b0a1861f). The
+      dot does not ping: a ping redraws the window every frame for as long as the room lasts
+- [ ] Room links from outside (`limusic://listen/...`): needs the Open link dialog and the URL
+      scheme
 
 ### Spotify import
 
@@ -307,7 +321,10 @@ Windows and macOS are under [Platforms](#platforms).
 ### Discord and scrobbling
 
 - [x] Discord settings tab with every option and a live card preview (b9cfa090)
-- [ ] Scrobbling tab: Last.fm and ListenBrainz sign-in, options
+- [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
+      (319ac7e0)
+- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
 - [ ] Sidebar Discord entry
 
 ## Settings and system
@@ -321,8 +338,10 @@ Windows and macOS are under [Platforms](#platforms).
       interface and heading fonts, player layout, tabbed, live preview, reset (8f1a9203)
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
-- [ ] Tabs: Scrobbling, Contributing, Hotkeys, Devices, karaoke
-- [ ] General: close to tray, start minimized, notifications, autostart, system titlebar, updater,
+- [x] Scrobbling (319ac7e0)
+- [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
+- [x] General: close to tray, Linux only like the tray (6a2d1585)
+- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
       diagnostics
 - [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
       now-playing pill, lyric styling
@@ -332,7 +351,7 @@ Windows and macOS are under [Platforms](#platforms).
 ### System integration
 
 - [x] OS media keys and now playing (engine)
-- [ ] Tray menu
+- [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
 - [ ] Song notifications
 - [ ] Global hotkeys
 - [ ] Phone device link

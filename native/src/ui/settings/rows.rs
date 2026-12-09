@@ -211,21 +211,39 @@ pub(super) struct Section {
     rows: Vec<Row>,
     /// Drawn in place of the card (the About hero, a bare chip).
     bare: Option<AnyElement>,
+    /// Drawn over the card, `mb-2.5` above it (the Scrobbling accounts).
+    above: Option<AnyElement>,
 }
 
 impl Section {
     pub fn new(label_key: &str, rows: Vec<Row>) -> Self {
-        Section { label: Some(crate::i18n::t(label_key)), note: None, rows, bare: None }
+        Section {
+            label: Some(crate::i18n::t(label_key)),
+            note: None,
+            rows,
+            bare: None,
+            above: None,
+        }
     }
     /// A card with no label over it.
     pub fn plain(rows: Vec<Row>) -> Self {
-        Section { label: None, note: None, rows, bare: None }
+        Section { label: None, note: None, rows, bare: None, above: None }
     }
     pub fn bare(el: impl IntoElement) -> Self {
-        Section { label: None, note: None, rows: Vec::new(), bare: Some(el.into_any_element()) }
+        Section {
+            label: None,
+            note: None,
+            rows: Vec::new(),
+            bare: Some(el.into_any_element()),
+            above: None,
+        }
     }
     pub fn note(mut self, key: &str) -> Self {
         self.note = Some(crate::i18n::t(key));
+        self
+    }
+    pub fn above(mut self, el: impl IntoElement) -> Self {
+        self.above = Some(el.into_any_element());
         self
     }
 }
@@ -252,18 +270,8 @@ pub(super) fn sections(
                     .into_iter()
                     .map(|r| {
                         let on = lit.filter(|(k, ..)| *k == r.key.as_ref()).map(|(_, n, t)| (n, t));
-                        let (key, places, scroll) = (r.key.clone(), places.clone(), scroll.clone());
-                        div()
-                            .relative()
-                            .child(r.render(on, cx))
-                            .on_prepaint(move |b, _, _| {
-                                let view = scroll.bounds();
-                                let y = b.origin.y - view.origin.y - scroll.offset().y;
-                                places
-                                    .borrow_mut()
-                                    .insert(key, Bounds::new(point(b.origin.x, y), b.size));
-                            })
-                            .into_any_element()
+                        let key = r.key.clone();
+                        place(key, r.render(on, cx), places, scroll).into_any_element()
                     })
                     .collect(),
                 cx,
@@ -283,8 +291,25 @@ pub(super) fn sections(
                     .text_color(muted)
                     .child(n)
             }))
+            .children(s.above.map(|a| div().mb(px(10.)).child(a)))
             .child(body)
     }))
+}
+
+/// `el`, reporting where it landed under `key` for search to scroll to. Rows do it themselves; a
+/// block drawn in place of a card (the Scrobbling accounts, rules and edits) goes through this.
+pub(super) fn place(
+    key: SharedString,
+    el: impl IntoElement,
+    places: &Places,
+    scroll: &ScrollHandle,
+) -> Div {
+    let (places, scroll) = (places.clone(), scroll.clone());
+    div().relative().child(el).on_prepaint(move |b, _, _| {
+        let view = scroll.bounds();
+        let y = b.origin.y - view.origin.y - scroll.offset().y;
+        places.borrow_mut().insert(key, Bounds::new(point(b.origin.x, y), b.size));
+    })
 }
 
 /// A kit switch saying `on`, calling `set` with the new value.

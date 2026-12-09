@@ -46,6 +46,10 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features =
 # The single-instance name the Tauri app claims (tauri-plugin-single-instance), so the two never run
 # on one profile at once.
 zbus = "5"
+# The tray icon (tray.rs): a StatusNotifierItem, the Tauri app's Linux tray, on the same zbus.
+# async-io, never ksni's default tokio: that turns on zbus's tokio feature for the whole app, and
+# GPUI's own portal calls, made off any tokio runtime, then panic.
+ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 # `font-kit` is what lays out and rasterises text on macOS. Without it the platform compiles and

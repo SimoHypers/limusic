@@ -66,7 +66,7 @@ const ERR_TEMP_UNAVAILABLE: i64 = 16;
 /// `lastfm_config` setting, the same pattern as `discord_rpc_config`: a new knob is a field here,
 /// a field in `ui/src/lib/scrobble.ts`, and a control in the tab. Missing or unparseable fields
 /// fall back to [`Default`], which is exactly how Limusic scrobbled before the tab existed.
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct ScrobbleConfig {
     /// Scrobble at all. Off pauses scrobbling without signing out of Last.fm.
@@ -87,7 +87,10 @@ pub struct ScrobbleConfig {
     edits: Vec<Edit>,
     /// `lastfm_primary_artist` / `lastfm_primary_strict` (#231). They predate the tab and keep
     /// their own settings rows, so [`Self::load`] copies them in; the preview passes them inline.
+    /// Never written back into the blob: the rows are where they live.
+    #[serde(skip_serializing)]
     primary_artist: bool,
+    #[serde(skip_serializing)]
     primary_strict: bool,
 }
 
@@ -126,7 +129,7 @@ impl ScrobbleConfig {
 /// expression and ignores case (`(?-i)` turns that off). Named groups `artist`, `title` and
 /// `album` switch the rule to extraction: a match moves each group into its field instead, which
 /// is how a title like "Artist - Song" gets split without a dedicated option per site.
-#[derive(Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 struct Rule {
     enabled: bool,
@@ -144,7 +147,7 @@ impl Default for Rule {
 
 /// A fix for one track, applied every time it plays (#404). Last.fm has no API to change a
 /// scrobble already sent, so this is how a wrong one stops recurring.
-#[derive(Clone, Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 struct Edit {
     /// The video id this edit is for. Empty on edits imported from Pano Scrobbler, which match on
@@ -710,7 +713,7 @@ fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
 /// When the scrobble fires, in seconds into the track: `percent` of it or `minutes` in, whichever
 /// comes first. `None` means never: tracks under 30s don't scrobble (Last.fm's floor), and with the
 /// minutes cap off a track of unknown length has nothing to time from yet.
-fn scrobble_at(duration: f64, cfg: &ScrobbleConfig) -> Option<f64> {
+pub fn scrobble_at(duration: f64, cfg: &ScrobbleConfig) -> Option<f64> {
     if duration > 0.0 && duration < 30.0 {
         return None;
     }
