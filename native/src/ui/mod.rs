@@ -124,8 +124,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
 
     crate::probe::watch(cx);
-    // No tray yet, so closing the main window quits, and quitting saves where the song was. Not
-    // when the mini player closed it to stand in for it, nor when the mini player closes.
+    // Closing the main window quits, and quitting saves where the song was. Not when the mini
+    // player or the tray stands in for it (`Main::window` is `None` then), nor when the mini player
+    // closes. GPUI's own rule, quit on the last window, would end the app in the tray.
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
     cx.on_window_closed(|cx, id| {
         if cx.global::<Main>().window.is_some_and(|w| w.window_id() == id) {
             cx.quit()
@@ -142,12 +144,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.spawn(async move |cx| {
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
-                Msg::Raise => match cx.global::<Main>().window {
-                    Some(window) => {
-                        let _ = window.update(cx, |_, window, _| window.activate_window());
-                    }
-                    None => mini::back(cx),
-                },
+                Msg::Raise => show_main(cx),
+                Msg::Quit => cx.quit(),
+                // The relaunch waits for this process to end, so it finds the single-instance
+                // name free.
+                Msg::Restart => cx.restart(),
                 Msg::Event(name, json) => {
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
@@ -237,8 +238,14 @@ fn main_window(
         ..TitleBar::window_options()
     };
     let mut made = None;
+    let keep = models.clone();
     let window = cx.open_window(options, |window, cx| {
         init(window, cx);
+        // ✕ from the desktop (a WM shortcut, a compositor's own frame).
+        window.on_window_should_close(cx, |window, cx| {
+            close_main(window, cx);
+            false
+        });
         let shell = cx.new(|cx| Shell::new(models, window, cx));
         made = Some(shell.clone());
         let focus = shell.read(cx).focus.clone();
@@ -247,17 +254,64 @@ fn main_window(
     })?;
     if let Some(shell) = made {
         let keys = keys::init(shell.downgrade(), cx);
-        cx.set_global(Main { window: Some(window), _shell: shell, _keys: keys });
+        let shell = Some((shell, keys));
+        cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
     }
     Ok(window)
 }
 
-/// The main window while it is open. Its shell is kept while the mini player stands in for it, so
-/// the shortcuts still play from there; the next main window replaces both.
+/// ✕ on the main window, from its titlebar or the desktop: into the tray while an icon is showing
+/// and Settings allows it (`close_to_tray`, on unless turned off), otherwise quit. GPUI cannot hide
+/// a window, so it closes, and [`show_main`] opens it again where it was, on the same page, as
+/// after the mini player. Its pages go with it, and their pictures: nothing draws them there.
+pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
+    let hide = crate::tray::available()
+        && nav::state(cx).db.get_setting("close_to_tray").as_deref() != Some("false");
+    if !hide {
+        cx.quit();
+        return;
+    }
+    // A fullscreen window comes back as a window: theater mode, its reason, is gone.
+    let at = match window.window_bounds() {
+        WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
+        b => b,
+    };
+    theater::set_open(false, window, cx);
+    let main = cx.global_mut::<Main>();
+    main.window = None;
+    main.tray = Some(at);
+    main._shell = None;
+    window.remove_window();
+}
+
+/// Bring the main window back from the tray or the mini player, or forward when it is open: the
+/// tray, a second launch, an MPRIS Raise (`tray::show_main` in the Tauri app).
+fn show_main(cx: &mut App) {
+    let main = cx.global::<Main>();
+    if let Some(window) = main.window {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    let Some(at) = main.tray else { return mini::back(cx) };
+    match main_window(main.models.clone(), at, |_, _| {}, cx) {
+        Ok(window) => {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+        }
+        // Still in the tray, which can try again.
+        Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
+    }
+}
+
+/// The main window and its shell. The shell is kept while the mini player stands in for the
+/// window, so the shortcuts still play from there, and let go in the tray, where nothing can type
+/// into it; the next main window replaces it.
 pub(crate) struct Main {
     pub(crate) window: Option<WindowHandle<Root>>,
-    _shell: Entity<Shell>,
-    _keys: Subscription,
+    models: Models,
+    /// Where the window was when ✕ closed it into the tray, while it is there.
+    tray: Option<WindowBounds>,
+    _shell: Option<(Entity<Shell>, Subscription)>,
 }
 
 impl Global for Main {}
@@ -883,7 +937,7 @@ impl Shell {
         });
         let wide = window.viewport_size().width >= px(800.);
         let muted = cx.theme().muted_foreground;
-        TitleBar::new().h(px(36.)).child(
+        TitleBar::new().h(px(36.)).on_close_window(|_, window, cx| close_main(window, cx)).child(
             div()
                 .relative()
                 .flex_1()

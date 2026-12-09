@@ -17,8 +17,11 @@ use tokio::sync::mpsc::UnboundedSender;
 pub enum Msg {
     /// A UI event by name, its payload as JSON (the same ones the web UI listens to).
     Event(String, String),
-    /// Show and focus the window: an MPRIS Raise, or a second launch handing off to us.
+    /// Show and focus the window: an MPRIS Raise, a second launch handing off to us, the tray.
     Raise,
+    /// The tray's Quit and Restart.
+    Quit,
+    Restart,
 }
 
 pub struct NativeFront(pub UnboundedSender<Msg>);
@@ -30,6 +33,10 @@ impl Frontend for NativeFront {
 
     fn raise(&self) {
         let _ = self.0.send(Msg::Raise);
+    }
+
+    fn tray_playing(&self, playing: bool) {
+        crate::tray::set_playing(playing);
     }
 
     fn heal_session(
