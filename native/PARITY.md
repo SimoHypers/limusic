@@ -20,8 +20,8 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Not started |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
-| [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Partial |
-| [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Not started |
+| [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
+| [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
 | [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
@@ -71,7 +71,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Sidebar entry: Stats (91f702d7)
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [ ] Titlebar entry: Discord
-- [ ] New playlist button
+- [x] New playlist button (8aa6a7cc)
 - [ ] Command palette
 - [ ] Zoom and scale
 - [ ] Drag and drop import
@@ -122,7 +122,8 @@ help right now: see "What to test" in [README.md](README.md).
 ### Library
 
 - [x] Tabs: All, Playlists, Albums, Artists, Songs, Uploads, Local (f72c0323, 1ae2be02)
-- [ ] New playlist and Import buttons
+- [x] New playlist button (8aa6a7cc)
+- [ ] Import button (comes with Spotify import)
 - [ ] Subscriptions tab
 - [ ] Uploads: albums sub-tab
 - [ ] Remove from library
@@ -148,7 +149,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Column chooser
 - [ ] Multi-select
 - [ ] Now playing pill on the playlist page (build it as D47 says)
-- [ ] Edit and delete playlist
+- [x] Edit and delete playlist (8aa6a7cc)
 - [ ] Drag to reorder
 - [ ] Suggestions
 - [ ] Appears on
@@ -277,15 +278,17 @@ Windows and macOS are under [Platforms](#platforms).
 ### Save to playlist
 
 - [x] Dialog, filter as you type, one click adds (28c21db2)
-- [ ] Multi-select
-- [ ] Duplicates step
-- [ ] New playlist row
+- [x] Multi-select (c6d910de)
+- [x] Duplicates step (c6d910de)
+- [x] New playlist row (8aa6a7cc)
 
 ### Create and edit playlist
 
-- [ ] New playlist (account or device)
-- [ ] Edit cover, privacy, collaborate
-- [ ] Delete
+- [x] New playlist (account or device) (8aa6a7cc)
+- [x] Edit name, description, cover, privacy, collaborate (8aa6a7cc)
+- [x] Delete (8aa6a7cc)
+- [ ] Turning collaboration on or off reads the rows again (who added each, which ones you may
+  remove); they catch up on the next visit for now
 
 ## Accounts and features
 

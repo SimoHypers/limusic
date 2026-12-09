@@ -25,6 +25,7 @@ pub mod motion;
 pub mod nav;
 mod now;
 mod picker;
+mod playlists;
 mod queue;
 mod rating;
 mod room;
@@ -52,7 +53,7 @@ use gpui::{
     WindowHandle, WindowOptions,
 };
 use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{ActiveTheme as _, Root, TitleBar};
+use gpui_component::{ActiveTheme as _, Icon, Root, TitleBar};
 use limusic_core::rt;
 use limusic_core::state::AppState;
 use serde_json::Value;
@@ -164,9 +165,10 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         }
                     });
                     // The web UI toasts both (`player.svelte.ts`): a track that failed, and one it
-                    // skipped because it could not play.
+                    // skipped because it could not play. A playlist cover that stayed on this
+                    // machine says so too.
                     match (name.as_str(), v["message"].as_str()) {
-                        ("playback-error", Some(m)) => toast::error(cx, m),
+                        ("playback-error" | "cover-error", Some(m)) => toast::error(cx, m),
                         ("playback-notice", Some(m)) => toast::info(cx, m.to_owned()),
                         _ => {}
                     }
@@ -1293,23 +1295,46 @@ impl Sidebar {
                 );
             hovers[i].track(row).context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
         });
+        // Always there, signed out too: a playlist can live on this machine with no account.
+        let new = widgets::button("new-playlist")
+            .outline()
+            .icon(Icon::new(tracks::Hi("Add01Icon")))
+            .label(t("nav.new_playlist"))
+            .w_full()
+            .px_3()
+            .mb_2()
+            .rounded_full()
+            .on_click(|_, window, cx| playlists::open_new(Vec::new(), false, window, cx));
         div()
-            .id("sidebar-playlists")
             .mt_3()
             .pt_3()
             .border_t_1()
             .border_color(theme.sidebar_border)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .when(lib.loading && lib.playlists.is_empty(), |d| {
-                d.child(
-                    div().px_3().py_1p5().text_xs().text_color(muted).child(t("common.loading")),
-                )
-            })
-            .children(rows)
+            .child(new)
+            .child(
+                div()
+                    .id("sidebar-playlists")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .when(lib.loading && lib.playlists.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px_3()
+                                .py_1p5()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(t("common.loading")),
+                        )
+                    })
+                    .children(rows),
+            )
     }
 }
 

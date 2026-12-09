@@ -1246,7 +1246,7 @@ async fn set_cover(state: &Arc<AppState>, playlist_id: &str, url: &str) {
     };
     let tmp = std::env::temp_dir().join(format!("limusic-cover-{}.{ext}", rand::random::<u32>()));
     if std::fs::write(&tmp, &bytes).is_ok() {
-        if let Err(e) = crate::commands::store_cover(state, playlist_id, &tmp) {
+        if let Err(e) = crate::writes::store_cover(state, playlist_id, &tmp) {
             tracing::warn!(error = %e, "import: cover not set");
         }
     }
@@ -1296,11 +1296,7 @@ struct Source {
     checked: i64,
 }
 
-const SOURCE_PREFIX: &str = "spotify_source:";
-
-fn source_key(playlist_id: &str) -> String {
-    format!("{SOURCE_PREFIX}{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
-}
+use crate::pages::{import_source_key as source_key, IMPORT_SOURCE_PREFIX as SOURCE_PREFIX};
 
 /// The browse id a `spotify_source:` key is for.
 fn source_playlist(key: &str) -> Option<String> {

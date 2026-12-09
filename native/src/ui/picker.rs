@@ -24,7 +24,6 @@ use super::{cards, motion, nav, toast};
 use crate::i18n::{t, tf};
 use crate::theme;
 
-/// shortcut: no "New playlist" row, which the web picker has; every other step of it is here.
 pub fn open(song: &SongItem, window: &mut Window, cx: &mut App) {
     open_many(vec![song.clone()], false, window, cx);
 }
@@ -50,7 +49,7 @@ pub fn open_many(songs: Vec<SongItem>, partial: bool, window: &mut Window, cx: &
 /// What the add does with a song the playlist already holds: leave it to the playlist (YouTube
 /// refuses it, and a playlist on this machine never takes one), or ask YouTube for a second copy.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     Skip,
     Anyway,
 }
@@ -270,10 +269,21 @@ impl Picker {
         let n = self.shown.len();
         let loading = cx.global::<nav::Ui>().library.read(cx).loading;
         let me = cx.entity();
+        let local_song = self.songs.iter().any(|s| is_local_song(&s.video_id));
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .child(self.new_row())
+            .when(local_song, |d| {
+                d.child(
+                    div()
+                        .px_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(t("dialogs.new_playlist.local_files")),
+                )
+            })
             .when(filterable, |d| d.child(Input::new(&self.input)))
             .child(if n == 0 {
                 let note = t(if loading { "common.loading" } else { "common.no_matches" });
@@ -348,6 +358,47 @@ impl Picker {
                 ))
             })
             .into_any_element()
+    }
+}
+
+impl Picker {
+    /// "New playlist" over the list (`createNew`): this dialog gives way to that one, which adds
+    /// the songs once the playlist exists.
+    fn new_row(&self) -> AnyElement {
+        let (songs, partial) = (self.songs.clone(), self.partial);
+        motion::hovered("pick-new", move |h, _, cx| {
+            let theme = cx.theme();
+            let primary = theme.primary;
+            let songs = songs.clone();
+            let row = div()
+                .id("pick-new")
+                .w_full()
+                .p_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(theme::radius_lg())
+                .cursor_pointer()
+                .when(h.t > 0., |d| d.bg(theme.accent.opacity(h.t)))
+                .child(
+                    div()
+                        .size_10()
+                        .flex_none()
+                        .rounded(theme::radius_md())
+                        .bg(primary.opacity(0.1))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(super::widgets::icon("Add01Icon").size_5().text_color(primary)),
+                )
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t("nav.new_playlist")))
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    super::playlists::open_new(songs.clone(), partial, window, cx);
+                });
+            h.track(row).into_any_element()
+        })
+        .into_any_element()
     }
 }
 
@@ -712,7 +763,13 @@ struct Outcome {
 /// Add them and say what happened (`addSongsToPlaylists`): every ticked playlist, one after the
 /// other, and one toast for the batch. What went in moves the playlist's count where the sidebar
 /// and the cards read it.
-fn add(songs: Vec<SongItem>, targets: Vec<BrowseItem>, mode: Mode, partial: bool, cx: &mut App) {
+pub(super) fn add(
+    songs: Vec<SongItem>,
+    targets: Vec<BrowseItem>,
+    mode: Mode,
+    partial: bool,
+    cx: &mut App,
+) {
     let total = targets.len();
     let count = songs.len();
     let name = if total == 1 { targets[0].title.clone() } else { String::new() };

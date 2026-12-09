@@ -49,7 +49,7 @@ the pinned crate.
 | `<Tabs>` / `variant="line"` / the segmented picker | `TabBar::segmented()` / `.underline()` / `.segmented().small()` (D37). Tab with an icon: `widgets::icon_tab`, never `Tab::icon()` (D20) |
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
-| Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49), `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
+| Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
 | Range input (seek, volume) | `widgets::range` |
 | Toast | `toast::error` / `success` / `info`; an action that can fail runs through `nav::try_run` (D16) |
@@ -376,6 +376,15 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
   line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+- **A kit `Dialog` draws no buttons from `button_props`** (an `AlertDialog` does). The dialog's view
+  draws `widgets::dialog_footer` as its last child and closes with `window.close_dialog` once its
+  job answers, through `cx.spawn_in(window, ..)` (New playlist, 2026-12-09).
+- **An alert that stays up while its action runs:** `on_ok` returns `false`, and a shared
+  `Rc<Cell<bool>>` turns its ok text to Loading; the builder runs again on every draw, so
+  `window.refresh()` shows it. `on_cancel` returning `false` refuses Escape meanwhile
+  (`playlists::confirm_delete`, 2026-12-09).
+- **`prompt_for_paths` takes no file-type filter.** A picker for one kind of file offers every file;
+  the engine refuses the wrong kind with its own message (playlist cover, 2026-12-09).
 - **An app global that an engine event writes is made with `cx.default_global`, never assumed.**
   `update_global` on a global nobody set panics, and an event (ListenBrainz refusing listens) can
   arrive before the view that would have made it ever opened (`scrobbling::on_event`).

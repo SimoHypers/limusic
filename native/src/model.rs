@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use innertube::SongItem;
 use limusic_core::lyrics::Lyrics;
+use limusic_core::state::{is_local_playlist as is_local, ON_REPEAT_ID};
 use serde_json::Value;
 
 pub struct Playback {
@@ -394,6 +395,20 @@ impl Library {
         .detach();
     }
 
+    /// A playlist made on the account, before a reload says so: YouTube's library list takes a
+    /// few seconds to include a new one. It goes where the account's playlists start.
+    pub fn add_made(&mut self, item: innertube::BrowseItem) {
+        let at = self.playlists.iter().take_while(|p| p.id == ON_REPEAT_ID || is_local(&p.id));
+        self.playlists.insert(at.count(), item);
+    }
+
+    /// This machine's playlists read again (a new one, a name, a count), in their place after On
+    /// Repeat. One SQLite read, no network.
+    pub fn set_local(&mut self, fresh: Vec<innertube::BrowseItem>) {
+        self.playlists.retain(|p| !is_local(&p.id));
+        let at = usize::from(self.playlists.first().is_some_and(|p| p.id == ON_REPEAT_ID));
+        self.playlists.splice(at..at, fresh);
+    }
     /// Saved albums and artists, a load of their own so a failure here leaves the playlists (and
     /// the other way round) alone (`loadLibraryExtras`).
     pub fn load_extras(
@@ -534,6 +549,35 @@ fn grouped(n: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn made_playlists_land_where_their_kind_starts() {
+        let item = |id: &str| innertube::BrowseItem {
+            kind: "playlist",
+            id: id.into(),
+            title: String::new(),
+            subtitle: None,
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            explicit: false,
+            is_upload: false,
+        };
+        let ids = |l: &Library| l.playlists.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let mut l = Library::default();
+        l.playlists = vec![item(ON_REPEAT_ID), item("LOCALPLAYLIST:1"), item("VLa")];
+        l.add_made(item("VLnew"));
+        assert_eq!(ids(&l), [ON_REPEAT_ID, "LOCALPLAYLIST:1", "VLnew", "VLa"]);
+        l.set_local(vec![item("LOCALPLAYLIST:2"), item("LOCALPLAYLIST:1")]);
+        assert_eq!(ids(&l), [ON_REPEAT_ID, "LOCALPLAYLIST:2", "LOCALPLAYLIST:1", "VLnew", "VLa"]);
+        // Signed out with no On Repeat yet: they go first.
+        let mut l = Library::default();
+        l.set_local(vec![item("LOCALPLAYLIST:1")]);
+        assert_eq!(ids(&l), ["LOCALPLAYLIST:1"]);
+    }
 
     #[test]
     fn queue_follows_changed_index_and_appended() {

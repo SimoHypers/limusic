@@ -589,10 +589,28 @@ impl LibraryPage {
             .child(
                 div()
                     .mb_6()
-                    .font_family(theme::heading())
-                    .text_2xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child(t("library.title")),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_family(theme::heading())
+                            .text_2xl()
+                            .font_weight(FontWeight::BOLD)
+                            .child(t("library.title")),
+                    )
+                    // Signed out too: a playlist can live on this machine with no account.
+                    .child(
+                        button("lib-new-playlist")
+                            .outline()
+                            .icon(Icon::new(Hi("Add01Icon")))
+                            .label(t("nav.new_playlist"))
+                            .px_3()
+                            .rounded_full()
+                            .on_click(|_, window, cx| {
+                                super::playlists::open_new(Vec::new(), false, window, cx)
+                            }),
+                    ),
             )
             .child(tabs)
             .into_any_element()
