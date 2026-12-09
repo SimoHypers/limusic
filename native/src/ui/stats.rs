@@ -1542,7 +1542,7 @@ fn dayparts(hours: &[i64]) -> [i64; 4] {
 /// Day and month names in the window's language, from glibc's tables through chrono, laid out in
 /// the order the language writes a date (the web asks Intl for both).
 #[derive(Clone, Copy)]
-struct Dates {
+pub(super) struct Dates {
     loc: Locale,
     order: Order,
     /// Hours as "3 PM": English only, as theater mode's clock decides it. Elsewhere "15:00".
@@ -1569,7 +1569,7 @@ enum Order {
 
 impl Dates {
     /// A language missing from the table writes day first, which most do.
-    fn new(lang: &str) -> Self {
+    pub(super) fn new(lang: &str) -> Self {
         let order = match lang {
             "en" => Order::Md,
             "de" | "cs" | "et" => Order::DotDm,
@@ -1643,7 +1643,7 @@ impl Dates {
 
     // shortcut: glibc's month names are the form a date takes (Russian "ноября"), so a month on its
     // own reads in that case too. Use pure-rust-locales' ALT_MON if a Slavic translator flags it.
-    fn month_long(&self, d: NaiveDate) -> String {
+    pub(super) fn month_long(&self, d: NaiveDate) -> String {
         let f = ["%B %Y", "%B %Y", "%B %Y", "%B de %Y", "%Y. %B", "%Y年%-m月", "%Y년 %-m월"];
         self.fmt(d, f)
     }

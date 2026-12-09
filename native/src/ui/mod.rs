@@ -183,6 +183,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                             rating::Ratings::forget(id, cx);
                         }
                     }
+                    settings::scrobbling_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {

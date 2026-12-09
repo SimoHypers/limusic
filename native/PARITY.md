@@ -304,7 +304,10 @@ Windows and macOS are under [Platforms](#platforms).
 ### Discord and scrobbling
 
 - [x] Discord settings tab with every option and a live card preview (b9cfa090)
-- [ ] Scrobbling tab: Last.fm and ListenBrainz sign-in, options
+- [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
+      (319ac7e0)
+- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
 - [ ] Sidebar Discord entry
 
 ## Settings and system
@@ -318,7 +321,8 @@ Windows and macOS are under [Platforms](#platforms).
       interface and heading fonts, player layout, tabbed, live preview, reset (8f1a9203)
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
-- [ ] Tabs: Scrobbling, Contributing, Hotkeys, Devices, karaoke
+- [x] Scrobbling (319ac7e0)
+- [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
 - [ ] General: close to tray, start minimized, notifications, autostart, system titlebar, updater,
       diagnostics
 - [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
