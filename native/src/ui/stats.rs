@@ -159,6 +159,9 @@ impl StatsPage {
     /// Counted again on every visit. The last numbers stay up meanwhile: a local query is quicker
     /// than a skeleton would be.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        // Artists without a photo (none on their page, or the ask failed) are asked again once a
+        // visit, as the Tauri page does; photos found stay.
+        self.photos.retain(|_, src| src.is_some());
         self.load(cx);
     }
 
@@ -1366,9 +1369,15 @@ fn start_day(range: Range, today: NaiveDate) -> Option<NaiveDate> {
 
 /// Where a range starts, unix secs, local midnight; 0 for all time.
 fn range_start(range: Range, today: NaiveDate) -> i64 {
-    start_day(range, today)
-        .and_then(|d| Local.from_local_datetime(&d.and_time(NaiveTime::MIN)).earliest())
-        .map_or(0, |d| d.timestamp())
+    let Some(day) = start_day(range, today) else { return 0 };
+    let midnight = day.and_time(NaiveTime::MIN);
+    // A midnight a clock change skips (Havana, Beirut) starts the day an hour on, as
+    // `new Date(y, m, d)` does: 0 would read as all time.
+    Local
+        .from_local_datetime(&midnight)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&(midnight + chrono::Duration::hours(1))).earliest())
+        .map_or_else(|| midnight.and_utc().timestamp(), |d| d.timestamp())
 }
 
 struct Bar {
