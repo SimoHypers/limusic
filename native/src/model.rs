@@ -250,6 +250,32 @@ impl NowLyrics {
         self.fetch(state, song, cx);
     }
 
+    /// What the providers are asked about `song`.
+    pub fn request(song: &SongItem) -> limusic_core::lyrics::LyricsRequest {
+        limusic_core::lyrics::LyricsRequest {
+            video_id: song.video_id.clone(),
+            title: song.title.clone(),
+            artists: song.artists.clone(),
+            // From now-playing, not the queue row: on a gapless advance the queue event lands
+            // after this one, and the previous song's album makes the providers miss.
+            album: song.album.clone(),
+            // The track's own length, not mpv's, which still holds the previous track's.
+            duration: song.duration.as_deref().and_then(clock_secs),
+            searched: false,
+        }
+    }
+
+    /// Lyrics the source picker chose or nudged for `id`, shown at once. Dropped when the song
+    /// has moved on.
+    pub fn set(&mut self, id: &str, lyrics: Option<Lyrics>, cx: &mut gpui::Context<Self>) {
+        if self.id != id {
+            return;
+        }
+        self.loading = false;
+        self.lyrics = lyrics.map(Arc::new);
+        cx.notify();
+    }
+
     /// The cache brought this song's lyrics up to date (`lyrics-updated`): swap them in where they
     /// are, with no loading state.
     pub fn refresh(
@@ -269,17 +295,7 @@ impl NowLyrics {
         song: &SongItem,
         cx: &mut gpui::Context<Self>,
     ) {
-        let req = limusic_core::lyrics::LyricsRequest {
-            video_id: song.video_id.clone(),
-            title: song.title.clone(),
-            artists: song.artists.clone(),
-            // From now-playing, not the queue row: on a gapless advance the queue event lands
-            // after this one, and the previous song's album makes the providers miss.
-            album: song.album.clone(),
-            // The track's own length, not mpv's, which still holds the previous track's.
-            duration: song.duration.as_deref().and_then(clock_secs),
-            searched: false,
-        };
+        let req = Self::request(song);
         let id = req.video_id.clone();
         let st = state.clone();
         let job = limusic_core::rt::spawn(async move {
