@@ -628,6 +628,8 @@ struct Job {
     picked: Vec<usize>,
     /// Those of `picked` whose playlists are all made, so Try again leaves them out.
     made: Vec<usize>,
+    /// Which read `picked` and `made` index into ([`Importer::read`]).
+    read: u64,
     rows: Vec<Row>,
     index: HashMap<String, usize>,
     /// An "Update from Spotify" of this playlist: no review, and the writes are a diff.
@@ -714,6 +716,7 @@ impl Job {
             lists,
             picked: Vec::new(),
             made: Vec::new(),
+            read: 0,
             rows,
             index,
             update_of: None,
@@ -781,13 +784,15 @@ impl Job {
 struct Importer {
     /// The last source read, kept until the next one so a failed import can be started again.
     pending: Option<spotify::Library>,
+    /// Counts the reads, so a failed job's `made` is only applied to the read it came from.
+    read: u64,
     job: Option<Job>,
     gen: u64,
 }
 
 // ponytail: one import per process, in a static rather than an AppState field. There is one
 // window and one dialog; a second concurrent import is refused (`busy`), not queued.
-static IMPORT: Mutex<Importer> = Mutex::new(Importer { pending: None, job: None, gen: 0 });
+static IMPORT: Mutex<Importer> = Mutex::new(Importer { pending: None, read: 0, job: None, gen: 0 });
 
 /// Run `f` on the job if it is still generation `gen` and still running (not cancelled, not
 /// replaced by a newer import).
@@ -876,7 +881,9 @@ fn keep(lib: spotify::Library) -> Preview {
             })
             .collect(),
     };
-    IMPORT.lock().unwrap().pending = Some(lib);
+    let mut g = IMPORT.lock().unwrap();
+    g.pending = Some(lib);
+    g.read += 1;
     preview
 }
 
@@ -908,7 +915,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
     let made: Vec<usize> = g
         .job
         .as_ref()
-        .filter(|j| j.phase == Phase::Failed)
+        .filter(|j| j.phase == Phase::Failed && j.read == g.read)
         .map(|j| j.made.clone())
         .unwrap_or_default();
     let picked: Vec<usize> =
@@ -917,6 +924,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
     let mut job = Job::new(g.gen + 1, lists);
     job.picked = picked;
     job.made = made;
+    job.read = g.read;
     g.gen += 1;
     let gen = g.gen;
     let snapshot = job.snapshot();
