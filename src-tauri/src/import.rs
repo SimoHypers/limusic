@@ -462,11 +462,9 @@ async fn search(
     rank(src, songs.items, &mut out);
     if out.iter().all(|(s, _)| *s < CHECK) {
         before_youtube(state, gen, Ask::Search).await?;
-        match state.it.search_videos(client, &q).await {
-            Ok(r) => rank(src, r.items, &mut out),
-            Err(e) if pushed_back(&e) => return Err(halt_for(state, e)),
-            Err(_) => {}
-        }
+        // A failed fallback is a failed search: read as "not found", it would be cached for a week.
+        let videos = state.it.search_videos(client, &q).await.map_err(|e| halt_for(state, e))?;
+        rank(src, videos.items, &mut out);
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.truncate(6);
@@ -626,6 +624,10 @@ struct Job {
     gen: u64,
     phase: Phase,
     lists: Vec<Picked>,
+    /// Each list's index in the read source, in `lists`' order. Empty for an update.
+    picked: Vec<usize>,
+    /// Those of `picked` whose playlists are all made, so Try again leaves them out.
+    made: Vec<usize>,
     rows: Vec<Row>,
     index: HashMap<String, usize>,
     /// An "Update from Spotify" of this playlist: no review, and the writes are a diff.
@@ -710,6 +712,8 @@ impl Job {
             gen,
             phase: Phase::Matching,
             lists,
+            picked: Vec::new(),
+            made: Vec::new(),
             rows,
             index,
             update_of: None,
@@ -899,8 +903,20 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
         return Err("busy".into());
     }
     let lib = g.pending.as_ref().ok_or("nothing_read")?;
-    let lists: Vec<SourceList> = picked.iter().filter_map(|&i| lib.lists.get(i).cloned()).collect();
-    let job = Job::new(g.gen + 1, lists);
+    // Try again after a failed create: the lists it finished are left out, so they aren't made
+    // twice. Carried on, since the UI asks for the same lists every time.
+    let made: Vec<usize> = g
+        .job
+        .as_ref()
+        .filter(|j| j.phase == Phase::Failed)
+        .map(|j| j.made.clone())
+        .unwrap_or_default();
+    let picked: Vec<usize> =
+        picked.into_iter().filter(|i| *i < lib.lists.len() && !made.contains(i)).collect();
+    let lists: Vec<SourceList> = picked.iter().map(|&i| lib.lists[i].clone()).collect();
+    let mut job = Job::new(g.gen + 1, lists);
+    job.picked = picked;
+    job.made = made;
     g.gen += 1;
     let gen = g.gen;
     let snapshot = job.snapshot();
@@ -945,7 +961,9 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             Err(Halt::Failed(e)) => {
                 tracing::warn!(error = %e, "import: search failed");
                 failures += 1;
-                if failures >= 3 {
+                // An update stops at the first: it would save the Spotify list as applied, and
+                // this track would never come over.
+                if failures >= 3 || with_job(gen, |j| j.update_of.is_some()).unwrap_or(true) {
                     return finish(&state, gen, Phase::Failed, Some(e));
                 }
                 // Not remembered: a failed search is not an answer.
@@ -1087,6 +1105,9 @@ struct Plan {
     keys: Vec<String>,
     songs: Vec<SongItem>,
     missing: usize,
+    /// The list's index in the read source when this part finishes it (the first part, made
+    /// last).
+    finishes: Option<usize>,
 }
 
 /// The songs a list becomes, in order, without a video twice (two Spotify versions of one song
@@ -1108,6 +1129,36 @@ fn songs_for(j: &Job, keys: &[String]) -> (Vec<SongItem>, usize) {
     (songs, missing)
 }
 
+/// What `create` makes, in the lists' order: a list over YouTube's cap becomes several parts.
+fn plan(j: &Job, names: &HashMap<usize, String>, local: bool) -> Vec<Plan> {
+    let mut plan = Vec::new();
+    for (i, l) in j.lists.iter().enumerate() {
+        let (songs, missing) = songs_for(j, &l.keys);
+        let whole = missing + songs.len();
+        let name =
+            names.get(&i).map(|n| n.trim()).filter(|n| !n.is_empty()).unwrap_or(&l.name).to_owned();
+        let parts: Vec<Vec<SongItem>> = if local || songs.len() <= YTM_PLAYLIST_MAX {
+            vec![songs]
+        } else {
+            songs.chunks(YTM_PLAYLIST_MAX).map(<[SongItem]>::to_vec).collect()
+        };
+        for (n, songs) in parts.into_iter().enumerate() {
+            plan.push(Plan {
+                kind: l.kind,
+                name: if n == 0 { name.clone() } else { format!("{name} ({})", n + 1) },
+                cover: l.cover.clone(),
+                // A split list can't be updated as one, so it isn't offered.
+                url: l.url.clone().filter(|_| n == 0 && whole <= YTM_PLAYLIST_MAX),
+                keys: l.keys.clone(),
+                songs,
+                missing: if n == 0 { missing } else { 0 },
+                finishes: j.picked.get(i).copied().filter(|_| n == 0),
+            });
+        }
+    }
+    plan
+}
+
 async fn run_create(
     state: Arc<AppState>,
     gen: u64,
@@ -1116,36 +1167,7 @@ async fn run_create(
     auto: bool,
 ) {
     let plan = with_job(gen, |j| {
-        let mut plan = Vec::new();
-        for (i, l) in j.lists.iter().enumerate() {
-            let (songs, missing) = songs_for(j, &l.keys);
-            let name = names
-                .get(&i)
-                .map(|n| n.trim())
-                .filter(|n| !n.is_empty())
-                .unwrap_or(&l.name)
-                .to_owned();
-            let parts: Vec<Vec<SongItem>> = if local || songs.len() <= YTM_PLAYLIST_MAX {
-                vec![songs]
-            } else {
-                songs.chunks(YTM_PLAYLIST_MAX).map(<[SongItem]>::to_vec).collect()
-            };
-            for (n, songs) in parts.into_iter().enumerate() {
-                plan.push(Plan {
-                    kind: l.kind,
-                    name: if n == 0 { name.clone() } else { format!("{name} ({})", n + 1) },
-                    cover: l.cover.clone(),
-                    // A split list can't be updated as one, so it isn't offered.
-                    url: l
-                        .url
-                        .clone()
-                        .filter(|_| n == 0 && missing + songs.len() <= YTM_PLAYLIST_MAX),
-                    keys: l.keys.clone(),
-                    songs,
-                    missing: if n == 0 { missing } else { 0 },
-                });
-            }
-        }
+        let plan = plan(j, &names, local);
         j.step = (0, plan.len());
         plan
     });
@@ -1159,6 +1181,10 @@ async fn run_create(
     // Last list first: the library shows the newest playlist on top, so this is what puts them
     // there in Spotify's order. The results go back the right way round for the done screen.
     for p in plan.into_iter().rev() {
+        // Stopped: nothing more is made (on this machine no request is there to notice it).
+        if !alive(gen) {
+            return;
+        }
         if !p.songs.is_empty() {
             match make_playlist(&state, gen, &p.name, &p.songs, local).await {
                 Ok((id, added)) => {
@@ -1194,7 +1220,10 @@ async fn run_create(
                 Err(h) => return halt(&state, gen, h),
             }
         }
-        with_job(gen, |j| j.step.0 += 1);
+        with_job(gen, |j| {
+            j.made.extend(p.finishes);
+            j.step.0 += 1;
+        });
         emit(&state, gen, true);
     }
     finish(&state, gen, Phase::Done, None);
@@ -1202,8 +1231,8 @@ async fn run_create(
 
 /// Add `ids` to an account playlist, answering the ones that went in. YouTube applies a batch
 /// whole or not at all, so a refused one is halved until the track it won't take (taken down,
-/// blocked in the region) is alone: a few requests to find it, not one per track. Pushback or an
-/// expired session stops it at once. Each added video comes back with its row's handle.
+/// blocked in the region) is alone: a few requests to find it, not one per track. Anything else
+/// ([`stops_adding`]) stops it at once. Each added video comes back with its row's handle.
 async fn add_all(
     state: &AppState,
     gen: Option<u64>,
@@ -1217,9 +1246,7 @@ async fn add_all(
         before_youtube(state, gen, Ask::Write).await?;
         match state.it.playlist_add_many(client, playlist_id, piece).await {
             Ok(rows) => added.extend(rows),
-            Err(e) if pushed_back(&e) || matches!(e, innertube::Error::SessionExpired) => {
-                return Err(halt_for(state, e));
-            }
+            Err(e) if stops_adding(&e) => return Err(halt_for(state, e)),
             Err(e) if piece.len() == 1 => {
                 tracing::warn!(error = %e, video_id = %piece[0], "import: YouTube won't take this track")
             }
@@ -1231,6 +1258,18 @@ async fn add_all(
         }
     }
     Ok(added)
+}
+
+/// An add failure that isn't a refused track: pushback, an expired session, a server error or a
+/// lost connection. Halving the batch on one would only spend writes on it.
+fn stops_adding(e: &innertube::Error) -> bool {
+    match e {
+        innertube::Error::SessionExpired => true,
+        innertube::Error::Http(h) => {
+            pushed_back(e) || h.status().map_or(true, |s| s.is_server_error())
+        }
+        _ => false,
+    }
 }
 
 /// Create the playlist and fill it. Answers the browse id the UI opens and how many went in.
@@ -2060,6 +2099,57 @@ mod tests {
         // After a long idle the next one goes straight away.
         let later = now + Duration::from_secs(60);
         assert_eq!(reserve(&mut p, later, gap), later);
+    }
+
+    #[test]
+    fn only_a_refused_track_halves_the_batch() {
+        let http = |code: u16| {
+            let r = tauri::http::Response::builder().status(code).body(Vec::<u8>::new()).unwrap();
+            innertube::Error::Http(reqwest::Response::from(r).error_for_status().unwrap_err())
+        };
+        for code in [500, 503, 429, 403] {
+            assert!(stops_adding(&http(code)), "{code}");
+        }
+        assert!(stops_adding(&innertube::Error::SessionExpired));
+        assert!(!stops_adding(&http(400)));
+        assert!(!stops_adding(&innertube::Error::Other(
+            "YouTube refused the playlist edit.".into()
+        )));
+    }
+
+    #[test]
+    fn try_again_knows_which_lists_are_finished() {
+        let list = |name: &str, n: usize| SourceList {
+            kind: ListKind::Playlist,
+            name: name.into(),
+            owner: None,
+            cover: None,
+            url: Some(format!("https://open.spotify.com/playlist/{name}")),
+            tracks: (0..n).map(|k| src(&format!("{name} {k}"), &["x"], None, None)).collect(),
+            skipped: 0,
+            truncated: false,
+        };
+        // Lists 4 and 1 of what was read; the second is over YouTube's cap, nothing missing.
+        let mut j = Job::new(1, vec![list("a", 2), list("b", YTM_PLAYLIST_MAX + 1)]);
+        j.picked = vec![4, 1];
+        let mut s = song("", "t", "x", None, "3:00");
+        for i in 0..j.rows.len() {
+            s.video_id = format!("v{i}");
+            j.resolve(i, (Tier::Matched, Some(s.clone()), Vec::new()));
+        }
+        let got: Vec<_> = plan(&j, &HashMap::new(), false)
+            .iter()
+            .map(|p| (p.name.clone(), p.finishes, p.url.is_some()))
+            .collect();
+        // Made last, the first part finishes its list. A split list isn't linked to Spotify.
+        assert_eq!(
+            got,
+            [
+                ("a".into(), Some(4), true),
+                ("b".into(), Some(1), false),
+                ("b (2)".into(), None, false)
+            ]
+        );
     }
 
     #[test]
