@@ -52,13 +52,24 @@ zbus = "5"
 ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
+# `font-kit` is what lays out and rasterises text on macOS. Without it the platform compiles and
+# draws, but logs "no text will be rendered" and every label comes out blank.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
 
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
 opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
+
+# For iterating: dependencies at opt-level 1 and no debuginfo, which is most of a cold build's cost
+# (`dev` optimises every dependency at level 3 so the app feels right when judged by hand). Use this
+# while working, then build `dev` once for a final look.
+[profile.fastdev]
+inherits = "dev"
+debug = 0
+[profile.fastdev.package."*"]
+opt-level = 1
 
 # The app's release profile, so Phase 4 compares like with like.
 [profile.release]
