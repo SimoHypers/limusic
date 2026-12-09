@@ -341,6 +341,7 @@ impl Shell {
             Page::Search => self.search.update(cx, |s, cx| s.search(cx)),
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
+            Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 self.detail = None;
                 self.show_page(cx);
