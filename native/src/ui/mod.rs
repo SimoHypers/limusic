@@ -34,6 +34,7 @@ mod skeleton;
 mod stats;
 mod theater;
 mod toast;
+mod together;
 mod tracks;
 mod video;
 mod widgets;
@@ -104,6 +105,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     });
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
+    together::init(cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -184,6 +186,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         }
                     }
                     settings::scrobbling_event(&name, &v, cx);
+                    together::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -422,6 +425,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// The song the bar and the view are showing, so a position tick does not re-render this.
     showing: Option<String>,
+    /// In a Listen Together room: the titlebar's button reads so.
+    in_room: bool,
     /// The account the pages were made for (`account::Account::epoch`).
     epoch: u32,
     /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
@@ -540,6 +545,15 @@ impl Shell {
         }));
         let focus = cx.focus_handle();
         let showing = models.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let lt = together::model(cx);
+        let in_room = lt.read(cx).in_room();
+        subs.push(cx.observe(&lt, |this: &mut Shell, lt, cx| {
+            let on = lt.read(cx).in_room();
+            if on != this.in_room {
+                this.in_room = on;
+                cx.notify();
+            }
+        }));
         let account = account::entity(cx);
         let epoch = account.read(cx).epoch;
         subs.push(cx.observe_in(&account, window, |this, account, window, cx| {
@@ -579,6 +593,7 @@ impl Shell {
             theater_room,
             focus,
             showing,
+            in_room,
             epoch,
             _subs: subs,
         };
@@ -907,6 +922,7 @@ impl Shell {
                 })
                 // After the name, so it draws over it in a narrow window.
                 .child(div().flex_1())
+                .child(together::title_button(cx))
                 .child(theater_button)
                 .child(mini_button)
                 .child(account::control(window, cx)),
