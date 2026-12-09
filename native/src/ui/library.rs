@@ -48,7 +48,7 @@ enum Tab {
 }
 
 // shortcut: no new-playlist or import buttons, no Artists / Subscriptions split, and Uploads has no
-// albums sub-tab (owner, 2026-12-02).
+// albums sub-tab (2026-12-02).
 const TABS: [(Tab, &str, &str); 7] = [
     (Tab::All, "common.all", "SquareStackIcon"),
     (Tab::Playlists, "library.playlists_tab", "Playlist02Icon"),

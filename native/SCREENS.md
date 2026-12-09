@@ -295,8 +295,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A face that has no glyph draws no outline: cut a crest, a halo or any other outline from the
   bundled face that has the character.** Oxanium, Outfit, DM Sans and Google Sans carry no
   Cyrillic, so a heading set to one of them left every cresting Cyrillic letter clear with nothing
-  painted over it, though the text itself drew it from a fallback: the owner's line read "лы" alone
-  under it. `theme::outline_face` takes the letter and falls back to a face that draws it, and
+  painted over it, though the text itself drew it from a fallback: the line read "лы" alone under
+  it. `theme::outline_face` takes the letter and falls back to a face that draws it, and
   `paint_over` paints the glyph itself when no outline is found (`lyrics/sweep.rs`, 2026-12-05).
 - **To leave a span of a `StyledText` blank, highlight it with `fade_out: Some(1.)`, never a
   transparent colour.** `TextStyle::highlight` blends the highlight's colour over the text's, and a

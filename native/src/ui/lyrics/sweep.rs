@@ -826,8 +826,8 @@ mod tests {
         );
     }
 
-    /// The owner's song (`UI50xTjonPM`, "обезболы"): word-timed, two held notes, and the line that
-    /// broke apart on screen.
+    /// The song from the report (`UI50xTjonPM`, "обезболы"): word-timed, two held notes, and the
+    /// line that broke apart on screen.
     fn nezabud(line: usize) -> Vec<LyricWord> {
         let words = [
             ("Не ", 18668, 19166),
@@ -895,10 +895,10 @@ mod tests {
 
     /// Every heading a theme can pick must give an outline for a Cyrillic letter: four of the
     /// bundled faces carry no Cyrillic, and a letter left clear with no outline to paint over it
-    /// vanished (the owner's line read "лы" alone under it).
+    /// vanished (the line read "лы" alone under it).
     #[test]
     fn every_bundled_heading_can_cut_a_cyrillic_letter() {
-        // The owner's heading: Google Sans has no Cyrillic, so its crest comes from the face the
+        // The reported heading: Google Sans has no Cyrillic, so its crest comes from the face the
         // text itself falls back to, IBM Plex Sans.
         assert_eq!(
             theme::outline_face("Google Sans", FontWeight::BOLD, 'о').as_ptr(),

@@ -1,7 +1,7 @@
 //! What a page draws while it loads: the kit's `Skeleton` in the shape of what is coming
 //! (`MediaCardSkeleton.svelte`, `TrackRowSkeleton.svelte`), so nothing moves when it lands. The
-//! album, playlist and artist pages get one too where the web UI shows its loader: the owner
-//! found a bare spinner there meaningless (2026-12-02).
+//! album, playlist and artist pages get one too where the web UI shows its loader, since a bare
+//! spinner there says nothing about what is coming (2026-12-02).
 //!
 //! Each of these animates, which re-renders the view holding it every frame (D6). They only stand
 //! in for a page that has nothing else to draw yet, so that view is these and little more.
