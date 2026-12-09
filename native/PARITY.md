@@ -24,7 +24,7 @@ Last full check: 2026-12-04, `feat/gpui-native` at 21aa7d7e.
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Not started |
 | [History](#history) | Done | [Listen Together](#listen-together) | Not started |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
-| [Stats and Recap](#stats-and-recap) | Not started | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
+| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -68,7 +68,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Sidebar: Home, Search, Library, Settings and playlists
 - [x] Back and forward
 - [x] Account menu
-- [ ] Sidebar entries: Stats, Listen Together, Discord
+- [x] Sidebar entry: Stats (91f702d7)
+- [ ] Sidebar entries: Listen Together, Discord
 - [ ] New playlist button
 - [ ] Command palette
 - [ ] Zoom and scale
@@ -156,8 +157,11 @@ help right now: see "What to test" in [README.md](README.md).
 
 ### Stats and Recap
 
-- [ ] Stats page: ranges, tops, charts, clear history
+- [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
+- [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
+- [ ] Stats: numbers grouped by the language ("1,234 plays")
 - [ ] Recap slideshow
+- [ ] Stats: the Recap banner over the page (comes with the slideshow)
 
 ## Player
 

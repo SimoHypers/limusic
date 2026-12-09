@@ -861,6 +861,24 @@ app that keeps growing loses its reason to exist. After D51 the owner's own sess
 holds memory (a list, a player, a bake, a texture) is measured before it merges: the peak while used
 and the level a minute after. A video may go above the budget only while it plays.
 
+### D53. Dates and hours read in the app's language through chrono's locale tables (2026-12-09, maintainer)
+**Decision:** a date or an hour shown in words goes through chrono's `format_localized` (feature
+`unstable-locales`: glibc's tables, compiled in by `pure-rust-locales`) with the locale mapped from
+the app's language (`stats::Dates`). The order of day, month and year comes from a table per
+language: month first in English; `22. November` in German, Czech and Estonian; `22 de noviembre`
+in Spanish and Portuguese; year first in Hungarian; `2026年11月22日` in Chinese and Japanese, and
+Korean in its own order; day first everywhere else. Hours read `3 PM` in English and `15:00` in
+the other languages.
+**Why:** the Tauri app gets all of this from `Intl.DateTimeFormat`, and native has no ICU. The
+tables give month and weekday names in all 26 languages for one small dependency. Reading the
+order off each locale's `%x` instead put a stray dot after the day in Russian, Ukrainian,
+Bulgarian, Romanian, Albanian and Polish, dropped the Spanish and Portuguese `de`, and failed on
+Thai. Left as known gaps: a Slavic month name stands alone in its genitive form ("ноября 2026"
+where Intl writes "ноябрь 2026"), and numbers are not grouped.
+**Binds:** dates in words use `Dates`; move it out of `stats.rs` into its own module when a second
+screen needs it. A new language adds its locale, its row in the order table and its case in the
+`dates_read_in_every_language` test.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

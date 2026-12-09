@@ -67,6 +67,7 @@ the pinned crate.
 | `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
+| `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3) |
 | Hover on something above the page (panel, dialog, tabs) | `motion::hovered(id, \|hover, window, cx\| ..)` fading in place (D26) |
 | `in:fade`, `in:fly` (something arriving) | `motion::arrive(id, key, dur, &easing, window, cx)` driving opacity |
@@ -291,3 +292,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
+- **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
+  `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
+  line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+- **A grid of many small cells: `grid().grid_cols(n)` with `aspect_ratio`, and tooltips only on
+  cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
+  `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
+  frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
