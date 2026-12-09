@@ -4,8 +4,10 @@
 //! 320x88 (#301): the cover, the title and the transport. Which of the two is the window's width,
 //! as in the Tauri app, so the mode has one copy: [`set_compact`] only resizes the window.
 //!
-//! Opening it minimizes the main window; its restore button, closing it from the desktop, or
-//! anything that raises the app brings the main window back and closes it. Per platform:
+//! Opening it closes the main window, as the Tauri app hides it: GPUI cannot hide a window, and
+//! Hyprland and sway ignore a minimize. Its restore button, closing it from the desktop, or anything
+//! that raises the app opens the main window again where it was, on the same page, and closes the
+//! widget. Per platform:
 //! - Windows and macOS: a `PopUp` window, which GPUI keeps above every other window and out of the
 //!   taskbar (a tool window) and the Dock (a non-activating panel).
 //! - Wayland: a layer surface (`limusic-mini`) in the bottom-right corner, above the windows, on
@@ -15,7 +17,6 @@
 //!   window manager will move. Its title is the Tauri app's, so a rule written for one matches
 //!   both (#362).
 //! - WebKit's 200px floor does not exist here: compact is 88px tall on Linux too.
-//! - Hyprland and sway ignore a minimize, so there the main window stays where it is.
 //!
 //! No kit `Root` in this window: on Linux it frames a client-decorated window with a shadow and
 //! resize edges (`window_border`), which would eat the card. So no toasts or dialogs here either,
@@ -73,7 +74,9 @@ impl Global for Mini {}
 
 struct Open {
     window: WindowHandle<MiniPlayer>,
-    main: AnyWindowHandle,
+    /// What the main window is built again from, and where it was.
+    models: Models,
+    main: WindowBounds,
     /// Saves where it sits when the app quits with it up.
     _quit: Subscription,
 }
@@ -88,6 +91,7 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
         let _ = w.update(cx, |_, window, _| window.activate_window());
         return;
     }
+    let keep = models.clone();
     let st = nav::state(cx);
     let (w, h) =
         if st.db.get_setting(COMPACT_KEY).as_deref() == Some("true") { COMPACT } else { FULL };
@@ -134,8 +138,15 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
                 save_position(cx);
                 async {}
             });
-            cx.set_global(Mini(Some(Open { window, main: main.window_handle(), _quit: quit })));
-            main.minimize_window();
+            // A fullscreen window comes back as a window: theater mode, its reason, is gone.
+            let at = match main.window_bounds() {
+                WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
+                b => b,
+            };
+            cx.set_global(Mini(Some(Open { window, models: keep, main: at, _quit: quit })));
+            // Not a quit: the app goes on in the widget.
+            cx.global_mut::<super::Main>().window = None;
+            main.remove_window();
         }
     }
 }
@@ -195,7 +206,7 @@ fn build(models: Models) -> impl FnOnce(&mut Window, &mut App) -> Entity<MiniPla
 }
 
 /// Take the widget down, remembering where it sat. Nothing when it is not up.
-pub fn close(cx: &mut App) {
+fn close(cx: &mut App) {
     save_position(cx);
     let Some(open) = cx.default_global::<Mini>().0.take() else { return };
     let _ = open.window.update(cx, |_, window, _| window.remove_window());
@@ -206,14 +217,19 @@ pub fn is(window: &Window, cx: &App) -> bool {
     open_one(cx).is_some_and(|o| AnyWindowHandle::from(o.window) == window.window_handle())
 }
 
-/// Back to the app: the main window up and focused, the widget gone (`tray::show_main`). Deferred
-/// from the widget's own handlers: a window cannot be closed from inside its own update.
-fn back(cx: &mut App) {
-    if let Some(main) = open_one(cx).map(|o| o.main) {
-        let _ = main.update(cx, |_, window, _| window.activate_window());
+/// Back to the app: the main window open again and focused, the widget gone (`tray::show_main`).
+/// Deferred from the widget's own handlers: a window cannot be closed from inside its own update.
+pub fn back(cx: &mut App) {
+    let Some((models, at)) = open_one(cx).map(|o| (o.models.clone(), o.main)) else { return };
+    match super::main_window(models, at, |_, _| {}, cx) {
+        Ok(main) => {
+            let _ = main.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+            close(cx);
+        }
+        // The widget stays: closing it would leave the app with no window.
+        Err(e) => tracing::error!("mini player: the main window would not open again: {e:#}"),
     }
-    cx.activate(true);
-    close(cx);
 }
 
 /// Switch between full and compact, and remember it. GPUI 0.3.12 cannot move a window, so the
@@ -911,9 +927,12 @@ impl Render for MiniPlayer {
                 window,
                 cx,
                 move |art, _, cx| match art {
+                    // The box's own shape: left unset, GPUI gives the picture its file's (a 4:3
+                    // cover), which stretches it past the window's bottom, rounded corners with it.
                     Some(a) => motion::art(a)
                         .w(px(art_w))
                         .h(px(art_h))
+                        .aspect_ratio(art_w / art_h)
                         .rounded_tl(r)
                         .rounded_bl(r)
                         .into_any_element(),

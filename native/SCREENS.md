@@ -232,6 +232,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   floating window is a layer surface (`WindowKind::LayerShell`), with a plain window as the
   fallback where `open_window` fails (GNOME). A layer surface ignores `start_window_move` (mini
   player, 2026-12-09).
+- **An `img` sized on both sides still takes its file's aspect ratio** when none is set, and the
+  layout's automatic minimum grows the box from it: a 4:3 cover in a 314x180 box was 235px tall,
+  its bottom corners below the window and drawn square. Give a picture whose box is not its file's
+  shape `.aspect_ratio(w / h)` of the box (mini player, 2026-12-09).
 - **Maintainer, 2026-12-04: a web hover animation is carried over, not dropped under D25.** Find where
   it can move without the page redrawing (the hover copy, a baked picture) before naming it as
   not copied.

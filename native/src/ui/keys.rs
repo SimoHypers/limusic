@@ -102,8 +102,9 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
     })
 }
 
-/// Listen for the shortcuts in every window of the app (there is one).
-pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) {
+/// Listen for the shortcuts in every window of the app, run in `shell`, until the subscription
+/// is dropped (a new main window has its own shell).
+pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(move |ev, window, cx| {
         let Some(shell) = shell.upgrade() else { return };
         let typing = ev.context_stack.iter().any(|c| c.contains("Input"));
@@ -129,7 +130,6 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) {
         }
         shell.update(cx, |shell, cx| run(shell, s, window, cx));
     })
-    .detach();
 }
 
 fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Context<Shell>) {
