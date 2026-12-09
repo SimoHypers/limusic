@@ -137,7 +137,6 @@ pub fn shed_queue_context(s: SongItem) -> SongItem {
         queued_by: None,
         autoplay: false,
         suggested: false,
-        pinned: false,
         set_video_id: None,
         added_by: None,
         added_by_avatars: Vec::new(),

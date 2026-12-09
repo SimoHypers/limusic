@@ -68,12 +68,6 @@ pub fn toggle_like(song: &SongItem, cx: &mut App) {
     toggle(song, Rating::Like, cx)
 }
 
-/// Dislike it, or take the dislike back. The three states are exclusive, so this clears a like
-/// and a like clears it, in the one write.
-pub fn toggle_dislike(song: &SongItem, cx: &mut App) {
-    toggle(song, Rating::Dislike, cx)
-}
-
 /// Click the rating you already have to clear it (`toggleRating`), the same write either way.
 fn toggle(song: &SongItem, want: Rating, cx: &mut App) {
     let prev = rating_of(song, cx);
