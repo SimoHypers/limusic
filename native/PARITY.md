@@ -206,8 +206,12 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (6240a71b, da3359eb, 64e1ee34)
 - [x] Romanized and translated lines, text size, line scale and fade, staggered glide, note pulse
       (d2118ecd; merged 21aa7d7e)
-- [ ] Footer: source picker, timing offset, search by title, translation, romanized and size
-      switches
+- [x] Footer: source picker, timing offset, search by title, translation, romanized and size
+      switches, Find lyrics on a song with none (2463eace)
+- [ ] Footer: the picker's lyric editor row (comes with the editor), the karaoke switch (comes with
+      Karaoke)
+- [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
+      "115%" and commas for now)
 - [ ] LRC save and load
 - [ ] Rate and report
 - [ ] Lyric settings: sources list, enhanced lyrics card, cover-line switches
