@@ -90,7 +90,9 @@ the pinned crate.
    or above the page, never inside it (D30, D44).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
-   lit copy. The resting surface holds no kit control and no `.hover()` style. A ⋯ on it is
+   lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
+   the page's face only, never in that function: the copy fills the face's bounds, which leave the
+   margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.

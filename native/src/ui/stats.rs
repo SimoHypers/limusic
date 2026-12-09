@@ -849,7 +849,9 @@ struct ArtistFace {
 /// pointer through the hover layer (D24).
 fn artist_surface(f: ArtistFace, cx: &App) -> AnyElement {
     let id = ElementId::from(("stats-artist", f.rank));
-    let face = artist_face(&id, &f, 0., cx);
+    // The gap under the top card sits on the page's face only: the copy fills the face's bounds,
+    // which leave a margin out, so drawn there too it landed 8 px low.
+    let face = artist_face(&id, &f, 0., cx).when(f.rank == 2, |d| d.mt(px(8.)));
     let Some(page) = f.id.clone() else { return face.into_any_element() };
     let key = id.clone();
     let draw: Draw = Rc::new(move |look, _, cx| {
@@ -918,8 +920,7 @@ fn artist_face(id: &ElementId, f: &ArtistFace, lit: f32, cx: &App) -> Stateful<D
                     ),
             );
     }
-    face.mt(px(if f.rank == 2 { 8. } else { 0. }))
-        .gap_3()
+    face.gap_3()
         .rounded(theme::radius_lg())
         .bg(fg.opacity(0.05 * lit))
         .px_2()
