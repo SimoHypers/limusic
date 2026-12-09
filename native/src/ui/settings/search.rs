@@ -50,7 +50,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::General,
         Some("settings.sections.system"),
-        &[("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None)],
+        &[
+            ("settings.general.close_to_tray", Some("settings.general.close_to_tray_hint"), None),
+            ("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None),
+        ],
     ),
     (
         Tab::Themes,
@@ -338,6 +341,8 @@ fn entries() -> impl Iterator<Item = Entry> {
         .filter(|e| {
             !(cfg!(target_os = "macos") && e.title == "settings.playback.auto_pause_other_audio")
         })
+        // Nor a tray off Linux (tray.rs).
+        .filter(|e| cfg!(target_os = "linux") || e.title != "settings.general.close_to_tray")
 }
 
 /// Every word of `query` somewhere in the row's words, in the window's language or English (the
