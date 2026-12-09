@@ -150,7 +150,7 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
         } else {
             st.add_to_queue(items, from, more).await;
         }
-        Ok(Some(nav::queued_toast(n, next)))
+        Ok((!st.lt.is_guest().await).then(|| nav::queued_toast(n, next)))
     });
 }
 

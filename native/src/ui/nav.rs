@@ -208,7 +208,8 @@ pub fn enqueue(
         } else {
             st.add_to_queue(songs, from, more).await;
         }
-        Ok(Some(queued_toast(n, next)))
+        // A guest's songs go to the host as suggestions, which the engine says itself.
+        Ok((!st.lt.is_guest().await).then(|| queued_toast(n, next)))
     });
 }
 
