@@ -1253,7 +1253,7 @@ fn seeded_heading(
 
 /// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte),
 /// none for a mixed one.
-fn mode(items: &[BrowseItem]) -> Option<&'static str> {
+pub(super) fn mode(items: &[BrowseItem]) -> Option<&'static str> {
     let most = |n: usize| !items.is_empty() && n * 4 >= items.len() * 3;
     // Music videos are songs to YouTube; it is their 16:9 picture that sets them apart.
     if most(items.iter().filter(|i| i.is_video).count()) {
@@ -1269,9 +1269,9 @@ fn mode(items: &[BrowseItem]) -> Option<&'static str> {
     most(best.1).then_some(best.0)
 }
 
-/// How a shelf draws what it holds. Home picks one by what YouTube calls the shelf (D60); every
-/// other page, and any shelf Home does not know, draws `Cards`.
-#[derive(Clone, Copy)]
+/// How a shelf draws what it holds. Home picks one by what YouTube calls the shelf, else by what it
+/// holds (D60, D61); every other page draws `Cards`.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape<'a> {
     /// Each item as what it is: a card, an artist's poster, a music video's wide card (`mode`).
     Cards,

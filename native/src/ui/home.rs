@@ -63,6 +63,8 @@ pub struct HomePage {
     landed: Option<Instant>,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
+    /// How each shelf in `sections` is drawn (`shapes`).
+    shapes: Vec<cards::Shape<'static>>,
     /// What plays: its song's id and its album's, for the card that holds it.
     now: Option<(String, Option<String>)>,
     /// The header's light, drawn by the shell under the page (D58).
@@ -143,6 +145,7 @@ impl HomePage {
             stale: false,
             landed: None,
             shelf_scroll: Vec::new(),
+            shapes: Vec::new(),
             now,
             sky,
             up,
@@ -244,6 +247,7 @@ impl HomePage {
         let old = self.rows();
         let mut sections = home.sections;
         (self.picks, self.labels) = take_picks(&mut sections);
+        self.shapes = shapes(&sections);
         self.sections = sections;
         self.picks_scroll = ScrollHandle::new();
         self.shelf_scroll.clear();
@@ -317,6 +321,7 @@ impl HomePage {
                         sections.retain(|s| s.items.len() >= FEWEST);
                         let n = sections.len();
                         this.sections.extend(sections);
+                        this.shapes = shapes(&this.sections);
                         this.list.splice(at..at, n);
                     }
                     Err(e) => {
@@ -618,7 +623,7 @@ impl HomePage {
                         &title,
                         Some(&seed),
                         &s.items,
-                        shape_of(s.kind),
+                        self.shapes[ix - HEAD],
                         more,
                         &scroll,
                         window,
@@ -742,16 +747,40 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
     }
 }
 
-/// How Home draws a shelf it knows (D60), so a glance tells one from another; any other, or a
-/// shelf this account's feed lacks, is plain cards (D57).
-fn shape_of(kind: Option<&str>) -> cards::Shape<'static> {
-    match kind {
-        Some("trending") => cards::Shape::Ranked,
-        Some("new_releases" | "fresh_finds") => cards::Shape::Lead,
-        Some("featured_playlists" | "community") => cards::Shape::Tiles,
-        Some("listen_again") => cards::Shape::Large,
-        _ => cards::Shape::Cards,
-    }
+/// How Home draws each shelf, so a glance tells one from another on any account's feed (D60, D61).
+/// A kind Home knows keeps its own shape. Any other takes one from what it holds (albums lead with
+/// a wide card, playlists are tiles, songs cards), or the next one along when the shelf above
+/// already looks that way: YouTube names each account's shelves its own way, but no two running
+/// look alike.
+fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
+    use cards::Shape::{Cards, Large, Lead, Ranked, Tiles};
+    let mut above = None;
+    sections
+        .iter()
+        .map(|s| {
+            let mode = cards::mode(&s.items);
+            // Plain cards look like what they hold: 16:9 videos and posters are no square covers.
+            let look = |shape| (shape, mode.filter(|_| shape == Cards));
+            let shape = match s.kind {
+                Some("trending") => Ranked,
+                Some("new_releases" | "fresh_finds") => Lead,
+                Some("featured_playlists" | "community") => Tiles,
+                Some("listen_again") => Large,
+                _ => {
+                    let options: &[cards::Shape<'static>] = match mode {
+                        Some("album") => &[Lead, Cards],
+                        Some("playlist") => &[Tiles, Large],
+                        Some("song") => &[Cards, Large],
+                        _ => &[Cards],
+                    };
+                    let fresh = options.iter().find(|&&o| Some(look(o)) != above);
+                    *fresh.unwrap_or(&options[0])
+                }
+            };
+            above = Some(look(shape));
+            shape
+        })
+        .collect()
 }
 
 /// A Heavy rotation card: the album, its artist, and how often it was played, which the card sets
@@ -884,6 +913,23 @@ mod tests {
         ];
         let (picks, _) = take_picks(&mut feed);
         assert_eq!((picks.len(), feed.len(), feed[0].items.len()), (4, 1, 4));
+    }
+
+    #[test]
+    fn a_shelf_takes_its_shape_from_what_it_holds_and_never_repeats_the_one_above() {
+        use cards::Shape::*;
+        let feed = [
+            shelf("Forgotten favorites", Some("forgotten"), &["song"; 8]),
+            shelf("Daily discover", None, &["song"; 8]),
+            shelf("More songs", None, &["song"; 8]),
+            shelf("Albums", None, &["album"; 6]),
+            shelf("From your library", Some("from_library"), &["playlist"; 6]),
+            shelf("From the community", Some("community"), &["playlist"; 6]),
+            shelf("Other playlists", None, &["playlist"; 6]),
+            shelf("Artists", None, &["artist"; 6]),
+            shelf("More artists", None, &["artist"; 6]),
+        ];
+        assert_eq!(shapes(&feed), [Cards, Large, Cards, Lead, Tiles, Tiles, Large, Cards, Cards]);
     }
 
     #[test]
