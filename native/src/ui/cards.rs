@@ -27,7 +27,7 @@ use super::motion;
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::theme;
 
 /// A card's slot (`w-40`, the web UI's medium card size).
@@ -54,6 +54,10 @@ const TILE_H: f32 = 112.;
 /// A banner: a playlist's cover filling a 16:9 card (D62).
 const BANNER_W: f32 = 320.;
 const BANNER_H: f32 = BANNER_W * 9. / 16.;
+/// A mix card (D63): its picture cropped to 16:9 over a panel this tall.
+const MIX_W: f32 = 288.;
+const MIX_H: f32 = MIX_W * 9. / 16.;
+const MIX_TEXT: f32 = 76.;
 /// A song tile in Quick picks' grid (D61), and how many stand in a column. The play button is the
 /// cover's own, so the cover is the button with 8px round it.
 const GRID_W: f32 = 300.;
@@ -352,18 +356,55 @@ pub fn item_menu_then(
 /// drawn, the page's card keeps two bare, unseen hit areas: no kit button and no hover style, since
 /// either makes GPUI redraw the whole page when the pointer crosses it (D24).
 pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    sized(item, id.into(), CARD_W, CARD_W, cx)
+    sized(item, id.into(), CARD_W, CARD_W, Tag::None, cx)
 }
 
-/// A music video's card: the same card, its picture 16:9, as wide as the frame it came in.
-pub fn wide(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    sized(item, id.into(), WIDE_W, WIDE_H, cx)
-}
-
-fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, cx: &App) -> AnyElement {
+/// A card whose picture is `w` by `h`: a music video's is 16:9, as wide as the frame it came in.
+fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, tag: Tag, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        face(item, id, look, live, on, w, h, false, cx)
+        face(item, id, look, live, on, w, h, tag, cx)
     })
+}
+
+/// A word on a card's picture, at its bottom right as YouTube's LIVE (D63).
+#[derive(Clone, Copy, PartialEq)]
+enum Tag {
+    None,
+    /// `item.play_count`, as "50 plays" (Heavy rotation).
+    Plays,
+    /// STATION, in the danger red: a live stream (Stations).
+    Station,
+}
+
+/// `tag` on a picture whose ⋯ fades in over the same corner: it fades out as the ⋯ comes, `fade` of
+/// the way in.
+fn tag_on(tag: Tag, item: &BrowseItem, fade: f32, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    let (word, fill, ink) = match tag {
+        Tag::None => return None,
+        // White on black over the cover's own colour, as Top picks' words are.
+        Tag::Plays => (
+            tf("library.play_count", &[("count", item.play_count.as_deref()?)]),
+            gpui::black().opacity(0.6),
+            gpui::white(),
+        ),
+        Tag::Station => (t("home.station").to_uppercase(), theme.danger, theme.danger_foreground),
+    };
+    Some(
+        div()
+            .absolute()
+            .bottom_2()
+            .right_2()
+            .px_1p5()
+            .py_0p5()
+            .rounded(px(4.))
+            .bg(fill)
+            .text_size(px(10.5))
+            .font_weight(FontWeight::BOLD)
+            .text_color(ink)
+            .opacity(1. - fade)
+            .child(word),
+    )
 }
 
 /// A card surface whose face, at rest and as the hover layer's lit copy, is one function:
@@ -539,65 +580,6 @@ fn song_tile_face(
         .child(more_spot(id, live, look.t, 0., (GRID_H - 32.) / 2., bg.opacity(0.9), fg))
 }
 
-/// A card whose play count leads its caption as big type (Heavy rotation, D60): `item.play_count`.
-fn counted(item: &BrowseItem, id: ElementId, cx: &App) -> AnyElement {
-    surface(item, id, cx, |item, id, look, live, on, cx| {
-        face(item, id, look, live, on, CARD_W, CARD_W, true, cx)
-    })
-}
-
-/// A counted card's caption: the plays as big type over their word, the title and the artist
-/// beside them.
-fn counted_caption(item: &BrowseItem, plays: &str, on: bool, cx: &App) -> Div {
-    let theme = cx.theme();
-    let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
-    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
-    div()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div()
-                        .font_family(theme::heading())
-                        .text_size(px(30.))
-                        .line_height(px(30.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(if on { primary } else { fg })
-                        .child(plays.to_owned()),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(muted)
-                        .child(t("stats.plays").to_uppercase()),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate()
-                        .when(on, |d| d.text_color(primary))
-                        .child(item.title.clone()),
-                )
-                .when_some(sub, |d, sub| {
-                    d.child(div().text_xs().truncate().text_color(muted).child(sub))
-                }),
-        )
-}
-
 /// A ranked shelf's card (Trending, D60): its place as big type before the cover, the type
 /// carrying the data, then the card. `rank` counts from 1.
 fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement {
@@ -628,7 +610,7 @@ fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement
                     .text_color(ink)
                     .child(rank.to_string()),
             )
-            .child(face(item, id, look, live, on, CARD_W, CARD_W, false, cx))
+            .child(face(item, id, look, live, on, CARD_W, CARD_W, Tag::None, cx))
     })
 }
 
@@ -645,7 +627,7 @@ fn face(
     on: bool,
     w: f32,
     h: f32,
-    count: bool,
+    tag: Tag,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -679,6 +661,7 @@ fn face(
         .when(!live, |d| d.child(dim(radius, look.t)))
         .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
         .when(on, |d| d.child(now_badge(cx)))
+        .children(tag_on(tag, item, look.t, cx))
         .children(play)
         .child(more_spot(id, live, look.t, 8., h - 40., bg.opacity(0.9), fg));
     let open = item.clone();
@@ -694,10 +677,7 @@ fn face(
         .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
-        .child(match item.play_count.as_deref().filter(|_| count) {
-            Some(plays) => counted_caption(item, plays, on, cx),
-            None => caption(item, round, true, on, cx),
-        })
+        .child(caption(item, round, true, on, cx))
 }
 
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
@@ -943,8 +923,8 @@ fn pick_face(
         .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
 
-/// A shelf's lead (D60): its first item as a wide card, the cover beside a panel in its own colour
-/// (Top picks' `tint_of`), the release kind over the title when YouTube names one.
+/// A lead card (D60, D63): a wide card, the cover beside a panel in its own colour (Top picks'
+/// `tint_of`), the release kind over the title, or the item's own kind when YouTube names none.
 fn lead(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
         lead_face(item, tint, id, look, live, on, LEAD_W, LEAD_H, cx)
@@ -980,6 +960,14 @@ fn lead_face(
         linear_color_stop(shade.opacity(0.), 1.),
     );
     let (kind, sub) = release(item);
+    // Every tile carries its kind: a playlist names none in its subtitle (D63).
+    let kind = kind.or_else(|| match item.kind {
+        "album" => Some(t("common.album_singular")),
+        "playlist" => Some(t("common.playlist_singular")),
+        "song" if item.is_video => Some(t("player.video")),
+        "song" => Some(t("common.song_singular")),
+        _ => None,
+    });
     let label = kind.map(|k| {
         // A chip sized to its word, not stretched across the column.
         div().flex().child(
@@ -1056,6 +1044,96 @@ fn lead_face(
                 }),
         )
         .child(more_spot(id, live, look.t, 8., 8., bg.opacity(0.9), fg))
+        .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
+}
+
+/// A mix (D63): the picture's middle, 16:9, over a panel in its own colour with the mix's name in
+/// big type and the artists under it. YouTube draws a mix's name into the foot of its square art;
+/// the crop leaves that out, so the name is set once, by us, where it reads.
+fn mix(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        mix_face(item, tint, id, look, live, on, cx)
+    })
+}
+
+fn mix_face(
+    item: &BrowseItem,
+    tint: Hsla,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg) = (theme.background, theme.foreground);
+    let (radius, white) = (theme::radius_xl(), gpui::white());
+    let foot =
+        linear_gradient(180., linear_color_stop(tint.opacity(0.), 0.), linear_color_stop(tint, 1.));
+    let shade = gpui::black().opacity(0.25 * look.t);
+    let dim = linear_gradient(
+        180.,
+        linear_color_stop(shade, 0.6),
+        linear_color_stop(shade.opacity(0.), 1.),
+    );
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(MIX_W))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(radius)
+        // Opaque, so the hover layer's copy covers the card under it.
+        .bg(tint)
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(
+            div()
+                .relative()
+                .w(px(MIX_W))
+                .h(px(MIX_H))
+                .flex_none()
+                .child(div().absolute().inset_0().child(photo(
+                    item,
+                    MIX_W,
+                    MIX_H,
+                    radius,
+                    "MusicNote01Icon",
+                    cx,
+                )))
+                .child(div().absolute().left_0().right_0().bottom_0().h(px(MIX_H * 0.4)).bg(foot))
+                .when(!live, |d| {
+                    d.child(
+                        div().absolute().inset_0().rounded_tl(radius).rounded_tr(radius).bg(dim),
+                    )
+                })
+                .when(on, |d| d.child(now_badge(cx)))
+                .child(play_spot(item, id, live, look, cx))
+                .child(more_spot(id, live, look.t, 8., MIX_H - 40., bg.opacity(0.9), fg)),
+        )
+        .child(
+            div()
+                .h(px(MIX_TEXT))
+                .min_w_0()
+                .px_4()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .font_family(theme::heading())
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .text_color(if on { theme.primary } else { white })
+                        .child(item.title.clone()),
+                )
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_xs().line_clamp(2).text_color(white.opacity(0.7)).child(sub))
+                }),
+        )
         .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
 }
 
@@ -1382,10 +1460,15 @@ pub enum Shape<'a> {
     Picks(&'a [String]),
     /// A chart: each card after its place as big type (`ranked`).
     Ranked,
-    /// New things: the first a wide card in its colour (`lead`), the rest as `Cards`.
+    /// New things: wide cards in their covers' colours, the kind over the title (`lead`, D63).
     Lead,
-    /// Cards whose play count leads the caption as big type (`counted`; Heavy rotation).
+    /// Cards with their play count on the cover's corner (`Tag::Plays`; Heavy rotation, D63).
     Counts,
+    /// YouTube's stations, live streams: cards tagged STATION, no Play all (D63).
+    Stations,
+    /// The account's mixes: the picture's middle over a panel in its colour, the name in big type
+    /// and the artists under it (`mix`, D63).
+    Mixes,
     /// Wide, low tiles, each in its cover's colour, the cover beside the words (`tile`, D62).
     Tiles,
     /// Covers filling 16:9 cards, the title on their colour at the top (`banner`, D62).
@@ -1442,8 +1525,12 @@ pub fn seeded_shelf(
     // which after the window grew left cards out until something redrew the page.
     let view = f32::from(window.viewport_size().width);
     let mut head = seeded_heading(title.to_owned(), None, more.as_ref(), seed, cx).px_6();
-    let songs: Vec<SongItem> = match mode {
-        Some("song" | "video") => items.iter().filter(|i| i.kind == "song").map(as_song).collect(),
+    // Stations are live streams, one at a time: nothing to play all of.
+    let songs: Vec<SongItem> = match (shape, mode) {
+        (Shape::Stations, _) => Vec::new(),
+        (_, Some("song" | "video")) => {
+            items.iter().filter(|i| i.kind == "song").map(as_song).collect()
+        }
         _ => Vec::new(),
     };
     if !songs.is_empty() {
@@ -1482,6 +1569,8 @@ pub fn seeded_shelf(
         + match (shape, mode) {
             (Shape::Picks(_), _) => PICK_W,
             (Shape::Ranked, _) => RANK_W + CARD_W,
+            (Shape::Lead, _) => LEAD_W,
+            (Shape::Mixes, _) => MIX_W,
             (Shape::Tiles, _) => TILE_W,
             (Shape::Banner, _) => BANNER_W,
             (Shape::Large, _) => LARGE_W,
@@ -1494,11 +1583,8 @@ pub fn seeded_shelf(
         Shape::Grid => items.len().div_ceil(GRID_ROWS),
         _ => items.len(),
     };
-    // A lead card comes first, and the windowed run of the rest starts after it.
-    let base = usize::from(matches!(shape, Shape::Lead) && !items.is_empty());
-    let at = if base == 1 { PAD + LEAD_W + GAP } else { PAD };
     // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
-    let content = at + PAD + (units - base) as f32 * slot;
+    let content = PAD + PAD + units as f32 * slot;
     let laid = f32::from(scroll.bounds().size.width);
     let (left, end) = if laid > 0. {
         (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
@@ -1567,18 +1653,18 @@ pub fn seeded_shelf(
                 .child(if can_right { arrow(1.) } else { gap() }),
         );
     }
-    let shown = on_screen(scroll, units - base, slot, view, at);
-    let shown = shown.start + base..shown.end + base;
-    let first = (base == 1).then(|| {
-        let tint = tint_of(&items[0], window, cx);
-        lead(&items[0], tint, SharedString::from(format!("{key}-0")).into(), cx)
-    });
+    let shown = on_screen(scroll, units, slot, view);
     // Top picks' panels, in their covers' colours, read in the render that draws them (D51).
     let tints: Vec<Hsla> = match shape {
-        Shape::Picks(_) | Shape::Tiles | Shape::Banner => {
+        Shape::Picks(_) | Shape::Lead | Shape::Mixes | Shape::Tiles | Shape::Banner => {
             items[shown.clone()].iter().map(|i| tint_of(i, window, cx)).collect()
         }
         _ => Vec::new(),
+    };
+    let tag = match shape {
+        Shape::Counts => Tag::Plays,
+        Shape::Stations => Tag::Station,
+        _ => Tag::None,
     };
     // The flex gap sits after a spacer too, so each is a gap short of its room.
     let spacer = |w: f32| div().flex_none().w(px(w - GAP));
@@ -1614,13 +1700,14 @@ pub fn seeded_shelf(
                         pick(item, label, tints[i - shown.start], id, cx)
                     }
                     (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
-                    (Shape::Counts, _, _) => counted(item, id.into(), cx),
+                    (Shape::Lead, _, _) => lead(item, tints[i - shown.start], id.into(), cx),
+                    (Shape::Mixes, _, _) => mix(item, tints[i - shown.start], id.into(), cx),
                     (Shape::Tiles, _, _) => tile(item, tints[i - shown.start], id.into(), cx),
                     (Shape::Banner, _, _) => banner(item, tints[i - shown.start], id.into(), cx),
-                    (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, cx),
+                    (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, tag, cx),
                     (_, Some("artist"), "artist") => portrait(item, id, cx),
-                    (_, Some("video"), _) => wide(item, id, cx),
-                    _ => card(item, id, cx),
+                    (_, Some("video"), _) => sized(item, id.into(), WIDE_W, WIDE_H, tag, cx),
+                    _ => sized(item, id.into(), CARD_W, CARD_W, tag, cx),
                 }
             })
             .collect(),
@@ -1637,8 +1724,7 @@ pub fn seeded_shelf(
         .track_scroll(scroll)
         .pb_2()
         .child(spacer(PAD))
-        .children(first)
-        .when(shown.start > base, |d| d.child(spacer((shown.start - base) as f32 * slot)))
+        .when(shown.start > 0, |d| d.child(spacer(shown.start as f32 * slot)))
         .children(cells)
         .when(shown.end < units, |d| d.child(spacer((units - shown.end) as f32 * slot)))
         .child(spacer(PAD));
@@ -1690,8 +1776,8 @@ const GRID_GAP: f32 = 16.;
 /// never uncovers an empty slot. `at` is where their run starts in the row: a shelf of songs leads
 /// with its other items as cards, and its columns follow them.
 /// The row is taken as wide as the window (`width`): a little more than it is, never less.
-fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32, width: f32, at: f32) -> Range<usize> {
-    let left = -f32::from(scroll.offset().x) - at;
+fn on_screen(scroll: &ScrollHandle, n: usize, slot: f32, width: f32) -> Range<usize> {
+    let left = -f32::from(scroll.offset().x) - PAD;
     let first = ((left / slot).floor().max(0.) as usize).saturating_sub(1).min(n);
     let last = (((left + width) / slot).ceil() as usize + 1).clamp(first, n);
     first..last
@@ -1743,15 +1829,12 @@ mod tests {
         let scroll = ScrollHandle::new();
         // Not laid out: a big window's worth, one spare.
         assert_eq!(
-            (on_screen(&scroll, 5, slot, 2560., 0.), on_screen(&scroll, 40, slot, 2560., 0.)),
+            (on_screen(&scroll, 5, slot, 2560.), on_screen(&scroll, 40, slot, 2560.)),
             (0..5, 0..16)
         );
         scroll.set_offset(gpui::point(px(-1000.), px(0.)));
-        assert_eq!(on_screen(&scroll, 40, slot, 2560., 0.), 4..22);
-        assert_eq!(on_screen(&scroll, 3, slot, 2560., 0.), 3..3);
-        // The row's margin, or its lead card, comes before its first card.
-        assert_eq!(on_screen(&scroll, 40, slot, 2560., 24.), 4..22);
-        assert_eq!(on_screen(&scroll, 40, slot, 2560., 600.), 1..18);
+        assert_eq!(on_screen(&scroll, 40, slot, 2560.), 4..22);
+        assert_eq!(on_screen(&scroll, 3, slot, 2560.), 3..3);
     }
 
     #[test]

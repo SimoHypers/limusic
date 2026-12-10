@@ -164,6 +164,8 @@ impl HomePage {
             sky,
             up,
         };
+        // Before any feed shows: Top picks pass over what Jump back in holds (D63).
+        page.load_recents();
         // The last feed at once, the fresh one behind it: a skeleton on every launch is the
         // opposite of premium (D58).
         match saved_feed(&page.state) {
@@ -283,7 +285,7 @@ impl HomePage {
         }
         let old = self.rows();
         let mut sections = home.sections;
-        (self.picks, self.labels) = take_picks(&mut sections);
+        (self.picks, self.labels) = take_picks(&mut sections, &self.recents);
         self.shapes = shapes(&sections);
         self.sections = sections;
         self.picks_scroll = ScrollHandle::new();
@@ -303,7 +305,7 @@ impl HomePage {
     fn refresh_behind(&mut self, home: HomeFeed) {
         self.stale = false;
         let top = self.list.logical_scroll_top().item_ix;
-        let picks = !take_picks(&mut home.sections.clone()).0.is_empty();
+        let picks = !take_picks(&mut home.sections.clone(), &self.recents).0.is_empty();
         if swaps_in_place(top, !self.picks.is_empty(), picks) {
             self.show(home, Some(top));
         } else {
@@ -693,15 +695,18 @@ impl HomePage {
                 let scroll = cards::shelf_scroll(&mut self.shelf_scroll, ix - HEAD);
                 let s = &self.sections[ix - HEAD];
                 // Our name for it, as Edit home's: YouTube calls it "Song mixes". Not on a mood feed.
-                let title = if s.kind.as_deref() == Some("quick_picks") && self.selected.is_none() {
-                    t("home.kinds.quick_picks")
-                } else {
-                    s.title.clone()
+                // YouTube heads its stations "STATION" over "Listen together", which is also the
+                // name of our own feature: one word says it (D63), and each card carries the tag.
+                let stations = s.kind == Some("listen_together");
+                let title = match s.kind {
+                    Some("quick_picks") if self.selected.is_none() => t("home.kinds.quick_picks"),
+                    _ if stations => t("home.stations"),
+                    _ => s.title.clone(),
                 };
                 let more =
                     cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
                 let seed = cards::Seed {
-                    strapline: s.strapline.as_deref(),
+                    strapline: s.strapline.as_deref().filter(|_| !stations),
                     picture: s.seed.as_deref(),
                     round: s.seed_round,
                 };
@@ -841,12 +846,12 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
 }
 
 /// How Home draws each shelf, so a glance tells one from another on any account's feed (D60 to
-/// D62). A kind Home knows keeps its own shape. Any other takes one from what it holds (albums lead
-/// with a wide card, playlists are banners, tiles or large cards, songs cards), the one the page
+/// D63). A kind Home knows keeps its own shape. Any other takes one from what it holds (albums wide
+/// lead cards, playlists are banners, tiles or large cards, songs cards), the one the page
 /// has drawn least so far and never the look of the shelf above: YouTube names each account's
 /// shelves its own way, but no two running look alike and no look takes over the page.
 fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
-    use cards::Shape::{Banner, Cards, Grid, Large, Lead, Ranked, Tiles};
+    use cards::Shape::{Banner, Cards, Grid, Large, Lead, Mixes, Ranked, Stations, Tiles};
     let mut above = None;
     let mut used: Vec<cards::Shape<'static>> = Vec::new();
     sections
@@ -860,6 +865,8 @@ fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
                 Some("trending") => Ranked,
                 Some("new_releases" | "fresh_finds") => Lead,
                 Some("listen_again") => Large,
+                Some("listen_together") => Stations,
+                Some("mixed_for_you") => Mixes,
                 _ => {
                     let options: &[cards::Shape<'static>] = match mode {
                         Some("album") => &[Lead, Cards],
@@ -903,8 +910,8 @@ fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
 const FEWEST: usize = 4;
 
 /// YouTube can send the account's mixes pages below the first (one account's first page held three
-/// shelves, its mixes two pages on). Up to two more pages come before the feed draws, so Top picks
-/// leads with them instead of whatever shelf came first (D61). Scrolling would load the same pages.
+/// shelves, its mixes two pages on). Up to two more pages come before the feed draws, so the mixes
+/// lead the shelves instead of waiting far down (D61, D63). Scrolling would load the same pages.
 async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut HomeFeed) {
     for _ in 0..2 {
         if home.sections.iter().any(|s| s.kind == Some("mixed_for_you")) {
@@ -972,31 +979,39 @@ fn song_card(s: innertube::SongItem) -> BrowseItem {
     }
 }
 
-/// Top picks out of a feed's first pages, each with the title of the shelf it came from, taken out
-/// of that shelf so nothing shows twice: the mixes YouTube made for the account, then a few of the
-/// day's discoveries and new releases. YouTube sends each account its own home, and any of these
-/// may be missing (D57), so with none of them the first shelf of cards leads instead; a shelf of
-/// songs never does, its rows are no cards. A shelf it would leave under `FEWEST` gives all it has,
-/// and every shelf under `FEWEST` goes (D61).
-fn take_picks(sections: &mut Vec<Section>) -> (Vec<BrowseItem>, Vec<String>) {
-    const FROM: [(&str, usize); 3] =
-        [("mixed_for_you", usize::MAX), ("daily_discover", 4), ("new_releases", 4)];
-    let (mut picks, mut labels) = (Vec::new(), Vec::new());
-    for (kind, most) in FROM {
-        if let Some(s) = sections.iter_mut().find(|s| s.kind == Some(kind)) {
-            let n = match s.items.len() {
-                n if n < most.saturating_add(FEWEST) => n,
-                _ => most,
-            };
-            labels.extend(std::iter::repeat_n(s.title.clone(), n));
-            picks.extend(s.items.drain(..n));
-        }
+/// Top picks out of a feed's first pages (D63): two from each shelf of albums or playlists, in the
+/// feed's order, up to ten, each under the title of the shelf it came from and taken out of it so
+/// nothing shows twice. What Jump back in already shows (`skip`) is passed over. Never the mixes:
+/// they lead the shelves in a row of their own. Only a shelf that keeps `FEWEST` gives, and fewer
+/// than two such shelves give nothing: a row of one or two picks is a scrap. YouTube sends each
+/// account its own home, so no particular shelf is counted on (D57). Every shelf under `FEWEST`
+/// goes (D61).
+fn take_picks(sections: &mut Vec<Section>, skip: &[BrowseItem]) -> (Vec<BrowseItem>, Vec<String>) {
+    const EACH: usize = 2;
+    const MOST: usize = 10;
+    // The mixes lead the shelves: they were Top picks once, and the maintainer wanted them apart.
+    if let Some(i) = sections.iter().position(|s| s.kind == Some("mixed_for_you")) {
+        let mixes = sections.remove(i);
+        sections.insert(0, mixes);
     }
-    if picks.is_empty() {
-        let songs = |s: &Section| s.items.iter().filter(|i| i.kind == "song").count() * 4;
-        if let Some(s) = sections.iter_mut().find(|s| songs(s) < s.items.len() * 3) {
-            labels = vec![s.title.clone(); s.items.len()];
-            picks = std::mem::take(&mut s.items);
+    let gives = |s: &Section| {
+        s.kind != Some("mixed_for_you")
+            && s.items.len() >= EACH + FEWEST
+            && matches!(cards::mode(&s.items), Some("album" | "playlist"))
+    };
+    let (mut picks, mut labels) = (Vec::new(), Vec::new());
+    if sections.iter().filter(|s| gives(s)).count() >= 2 {
+        for s in sections.iter_mut().filter(|s| gives(s)).take(MOST / EACH) {
+            let mut n = 0;
+            let (took, kept): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut s.items).into_iter().partition(|i| {
+                    let take = n < EACH && !skip.iter().any(|r| r.id == i.id);
+                    n += usize::from(take);
+                    take
+                });
+            s.items = kept;
+            labels.extend(std::iter::repeat_n(s.title.clone(), took.len()));
+            picks.extend(took);
         }
     }
     sections.retain(|s| s.items.len() >= FEWEST);
@@ -1035,26 +1050,47 @@ mod tests {
     }
 
     #[test]
-    fn top_picks_take_the_mixes_then_a_few_new_releases_out_of_their_shelves() {
+    fn top_picks_take_two_of_each_shelf_of_cards_and_the_mixes_lead_the_shelves() {
+        let mut again = shelf("Listen again", Some("listen_again"), &["playlist"; 8]);
+        again.items[0].id = "played".into();
+        let jump = vec![again.items[0].clone()];
         let mut feed = vec![
             shelf("Quick picks", Some("quick_picks"), &["song"; 8]),
+            again,
             shelf("New releases", Some("new_releases"), &["album"; 6]),
-            shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 3]),
-        ];
-        let (picks, labels) = take_picks(&mut feed);
-        // Four of six new releases would leave a scrap of two: all six come.
-        assert_eq!(picks.len(), 9);
-        assert_eq!(labels[0], "Mixed for you");
-        assert_eq!(labels[8], "New releases");
-        let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
-        assert_eq!(left, [("Quick picks", 8)]);
-        // Eight leave four, which stay a shelf; a shelf of three is dropped.
-        let mut feed = vec![
-            shelf("New releases", Some("new_releases"), &["album"; 8]),
             shelf("Thin", None, &["album"; 3]),
+            shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 5]),
+            shelf("Albums", None, &["album"; 7]),
         ];
-        let (picks, _) = take_picks(&mut feed);
-        assert_eq!((picks.len(), feed.len(), feed[0].items.len()), (4, 1, 4));
+        let (picks, labels) = take_picks(&mut feed, &jump);
+        assert_eq!(
+            labels,
+            ["Listen again", "Listen again", "New releases", "New releases", "Albums", "Albums"]
+        );
+        // What Jump back in shows stays in its shelf.
+        assert!(picks.iter().all(|p| p.id != "played"));
+        let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
+        assert_eq!(
+            left,
+            [
+                ("Mixed for you", 5),
+                ("Quick picks", 8),
+                ("Listen again", 6),
+                ("New releases", 4),
+                ("Albums", 5)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_shelf_to_pick_from_gives_no_top_picks() {
+        let mut feed = vec![
+            shelf("Songs", None, &["song"; 8]),
+            shelf("Calm albums", None, &["album"; 8]),
+            shelf("Short", None, &["playlist"; 5]),
+        ];
+        assert!(take_picks(&mut feed, &[]).0.is_empty());
+        assert_eq!(feed.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [8, 8, 5]);
     }
 
     #[test]
@@ -1072,6 +1108,11 @@ mod tests {
             shelf("Artists", None, &["artist"; 6]),
             shelf("More artists", None, &["artist"; 6]),
         ];
+        let named = [
+            shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 6]),
+            shelf("Listen together", Some("listen_together"), &["song"; 5]),
+        ];
+        assert_eq!(shapes(&named), [Mixes, Stations]);
         assert_eq!(
             shapes(&feed),
             [Grid, Cards, Large, Cards, Lead, Banner, Tiles, Banner, Cards, Cards]
@@ -1101,20 +1142,5 @@ mod tests {
         assert!(!swaps_in_place(2, true, false));
         assert!(swaps_in_place(3, false, false));
         assert!(!swaps_in_place(HEAD, true, true));
-    }
-
-    #[test]
-    fn a_feed_without_them_leads_with_its_first_shelf_of_cards() {
-        let mut feed = vec![
-            shelf("Relax", None, &["song"; 8]),
-            shelf("Calm albums", None, &["album"; 5]),
-            shelf("More", None, &["playlist"; 4]),
-        ];
-        let (picks, labels) = take_picks(&mut feed);
-        assert_eq!((picks.len(), labels[0].as_str()), (5, "Calm albums"));
-        assert_eq!(feed.len(), 2);
-        let mut songs = vec![shelf("Songs", None, &["song"; 4])];
-        assert!(take_picks(&mut songs).0.is_empty());
-        assert_eq!(songs.len(), 1);
     }
 }
