@@ -555,8 +555,15 @@ impl Shell {
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
-        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
+        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), window, cx));
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
+        // A search typed into Home's header runs on the search page.
+        let to_search = search.clone();
+        let home_search =
+            cx.subscribe_in(&home, window, move |_, _, ev: &home::Search, window, cx| {
+                to_search.update(cx, |s, cx| s.run(ev.0.clone(), window, cx));
+                nav::go(Page::Search, cx);
+            });
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
@@ -638,6 +645,7 @@ impl Shell {
             this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
+        subs.push(home_search);
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
@@ -907,6 +915,7 @@ impl Shell {
         let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
         let arrow = |id: &'static str,
                      name: &'static str,
+                     size: f32,
                      label: String,
                      on: bool,
                      go: fn(&mut App) -> bool| {
@@ -933,7 +942,7 @@ impl Shell {
                             go(cx);
                         }
                     })
-                    .child(icon(name).size(px(20.)).text_color(motion::mix(
+                    .child(icon(name).size(px(size)).text_color(motion::mix(
                         fg.opacity(0.8),
                         fg,
                         t,
@@ -1010,6 +1019,7 @@ impl Shell {
                 .child(arrow(
                     "title-back",
                     "ArrowLeft01Icon",
+                    20.,
                     t("common.back"),
                     can_back,
                     nav::back,
@@ -1017,9 +1027,19 @@ impl Shell {
                 .child(arrow(
                     "title-forward",
                     "ArrowRight01Icon",
+                    20.,
                     t("common.forward"),
                     can_forward,
                     nav::forward,
+                ))
+                // Third in the browser's own group, never off: the page it fetches is always there.
+                .child(arrow(
+                    "title-refresh",
+                    "Refresh03Icon",
+                    16.,
+                    t("common.refresh"),
+                    true,
+                    nav::refresh,
                 ))
                 // Below about 800px the buttons would run into it (#688).
                 .when(wide, |d| {

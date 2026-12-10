@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 
 use chrono::Timelike as _;
 use gpui::{
-    div, list, prelude::*, px, AnyElement, Context, Div, Entity, FontWeight, ListAlignment,
-    ListOffset, ListState, ScrollHandle, SharedString, Window,
+    div, img, list, prelude::*, px, AnyElement, Context, Div, Entity, EventEmitter, FontWeight,
+    ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::models::browse::{HomeChip, Section};
@@ -21,7 +22,7 @@ use limusic_core::state::AppState;
 use super::nav::{self, fetch, Page};
 use super::sky::Sky;
 use super::tracks::Hi;
-use super::widgets::{button, error_state, icon};
+use super::widgets::{button, error_state, icon, thumb};
 use super::{cards, motion};
 use crate::i18n::t;
 use crate::model::Playback;
@@ -33,9 +34,15 @@ enum Status {
     Failed(String),
 }
 
+/// A search typed into the header, for the shell to run on the search page.
+pub struct Search(pub String);
+
 pub struct HomePage {
     state: Arc<AppState>,
     greeting: String,
+    /// The account's picture, signed in only (`HomeHero.svelte`).
+    avatar: Option<String>,
+    input: Entity<InputState>,
     chips: Vec<HomeChip>,
     chip_scroll: ScrollHandle,
     /// The chip the feed is for; none is "All".
@@ -94,6 +101,7 @@ impl HomePage {
     pub(super) fn new(
         state: Arc<AppState>,
         playback: Entity<Playback>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         // Fixed when the page is made: a greeting that flips mid-session is uncanny.
@@ -111,6 +119,20 @@ impl HomePage {
             Some(name) => format!("{}, {name}", t(key)),
             None => t(key),
         };
+        let avatar = account["thumbnail"]
+            .as_str()
+            .filter(|u| !u.is_empty() && account["signedIn"].as_bool() != Some(false))
+            .map(|u| thumb(u, 128));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search")));
+        cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, _, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                let query = input.read(cx).value().trim().to_owned();
+                if !query.is_empty() {
+                    cx.emit(Search(query));
+                }
+            }
+        })
+        .detach();
         let list = ListState::new(HEAD + 1, ListAlignment::Top, px(600.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
@@ -136,6 +158,8 @@ impl HomePage {
         let mut page = HomePage {
             state,
             greeting,
+            avatar,
+            input,
             chips: Vec::new(),
             chip_scroll: ScrollHandle::new(),
             selected: None,
@@ -415,19 +439,18 @@ impl HomePage {
         );
     }
 
-    /// The header: the greeting, History and Refresh at the right. No search box: the sidebar and
-    /// Ctrl+K have search, and a field here was a third way to it (D57).
+    /// The header (`HomeHero.svelte`): the avatar and the greeting, History and the search box at
+    /// the right. Refresh is in the titlebar, beside back and forward (D65).
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        // The outlined circles the header has always had (`HomeHero.svelte`).
-        let round = |id: &'static str, name: &'static str, label: String| {
-            button(id)
-                .outline()
-                .icon(Icon::new(Hi(name)))
-                .with_size(px(20. / 0.75))
-                .size(px(36.))
+        let muted = cx.theme().muted_foreground;
+        let avatar = self.avatar.clone().map(|url| {
+            img(super::covers::net(url))
+                .size_12()
+                .flex_none()
                 .rounded_full()
-                .tooltip(label)
-        };
+                .shadow_md()
+                .into_any_element()
+        });
         div()
             .w_full()
             .flex()
@@ -438,14 +461,16 @@ impl HomePage {
             .pt_10()
             .pb_4()
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(theme::heading())
-                    .text_size(px(36.))
-                    .line_height(px(40.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.greeting.clone()),
+                div().flex().min_w_0().items_center().gap_4().children(avatar).child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme::heading())
+                        .text_size(px(36.))
+                        .line_height(px(40.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(self.greeting.clone()),
+                ),
             )
             .child(
                 div()
@@ -454,12 +479,21 @@ impl HomePage {
                     .items_center()
                     .gap_2()
                     .child(
-                        round("home-history", "HistoryIcon", t("nav.history"))
+                        button("home-history")
+                            .outline()
+                            .icon(Icon::new(Hi("HistoryIcon")))
+                            .with_size(px(20. / 0.75))
+                            .size(px(36.))
+                            .rounded_full()
+                            .tooltip(t("nav.history"))
                             .on_click(|_, _, cx| nav::go(Page::History, cx)),
                     )
                     .child(
-                        round("home-refresh", "Refresh01Icon", t("common.refresh"))
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                        div().w(px(320.)).child(
+                            Input::new(&self.input)
+                                .rounded_full()
+                                .prefix(icon("Search01Icon").size_4().text_color(muted)),
+                        ),
                     ),
             )
     }
@@ -751,6 +785,8 @@ impl HomePage {
         }
     }
 }
+
+impl EventEmitter<Search> for HomePage {}
 
 impl Render for HomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

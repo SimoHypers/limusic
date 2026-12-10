@@ -641,6 +641,12 @@ fn song_tile_face(
 /// A ranked shelf's card (Trending, D60): its place as big type before the cover, the type
 /// carrying the data, then the card. `rank` counts from 1.
 fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement {
+    // Two digits at full size are wider than the slot and wrapped: smaller, on the same foot.
+    let size = match rank {
+        ..10 => RANK_PX,
+        ..100 => RANK_PX * 0.72,
+        _ => RANK_PX * 0.5,
+    };
     surface(item, id, cx, move |item, id, look, live, on, cx| {
         let theme = cx.theme();
         let ink = if on { theme.primary } else { theme.muted_foreground.opacity(0.6) };
@@ -656,14 +662,15 @@ fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement
                     .absolute()
                     // The digits' foot on the cover's: a line box puts the baseline about three
                     // quarters down.
-                    .top(px(CARD_W - RANK_PX * 0.78))
+                    .top(px(CARD_W - size * 0.78))
                     .left_0()
                     .w(px(RANK_W))
                     .pr_2()
                     .text_right()
+                    .whitespace_nowrap()
                     .font_family(theme::heading())
-                    .text_size(px(RANK_PX))
-                    .line_height(px(RANK_PX))
+                    .text_size(px(size))
+                    .line_height(px(size))
                     .font_weight(FontWeight::BOLD)
                     .text_color(ink)
                     .child(rank.to_string()),
