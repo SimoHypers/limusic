@@ -750,8 +750,8 @@ control. Reason: a kit button takes focus when clicked and presses itself on Spa
 leaves a key alone when the focus path holds an `Input` (plain keys only; Ctrl keys work from a
 field, as on the web) or when a binding in the focus path claims it (`bindings_for_input`: a
 select's Space, a menu's arrows). F, Esc and Alt+arrows stay in the shell's `on_key_down`, because
-they depend on what the window shows. Not carried over: Ctrl+K and the zoom keys (no palette or
-zoom natively yet), and the list's "SPACE or ;", an English word in every language, is "Space / ;".
+they depend on what the window shows. Not carried over: the zoom keys (no zoom natively yet;
+Ctrl+K came with the palette), and the list's "SPACE or ;", an English word in every language, is "Space / ;".
 **Binds:** a new app-wide key is a `Shortcut` variant in `keys::shortcut` plus its row in the
 list (`playback_rows` / `general_rows`), never a second listener.
 

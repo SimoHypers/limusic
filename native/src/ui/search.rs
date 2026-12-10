@@ -938,15 +938,9 @@ impl SearchPage {
         }
         for (i, item) in items.iter().enumerate() {
             let (take, menu_item, this) = (item.clone(), item.clone(), this.clone());
-            let round = item.kind == "artist";
-            let r = if round { px(20.) } else { theme::radius_md() };
-            let meta = row_meta(item);
-            let marked = item.explicit;
-            let title = item.title.clone();
-            let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-            let pic = cover(&song, 40., r, 400, cx);
+            let (pic, text) = suggest_face(item, cx);
             rows.push(
-                motion::hovered(("suggest-item", i), move |h, _, cx| {
+                motion::hovered(("suggest-item", i), move |h, _, _| {
                     let row = div()
                         .id(("suggest-item", i))
                         .flex()
@@ -961,23 +955,7 @@ impl SearchPage {
                             let _ = this.update(cx, |this, cx| this.take_item(&take, cx));
                         })
                         .child(pic)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .child(div().truncate().text_sm().child(title))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .when(marked, |d| d.child(explicit_mark(12., muted)))
-                                        .child(div().min_w_0().truncate().child(meta)),
-                                ),
-                        );
+                        .child(text);
                     // A right-click opens the same menu the cards and rows do (SearchSuggest's
                     // hidden `ItemMenu`): the row is too small for its own ⋯.
                     h.track(row)
@@ -2005,6 +1983,26 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 fn hex(s: &str) -> Option<Rgba> {
     let v = u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)?;
     Some(gpui::rgb(v))
+}
+
+/// A suggested item's cover and its two lines, as the typeahead and the Ctrl+K palette draw it.
+pub(super) fn suggest_face(item: &BrowseItem, cx: &App) -> (AnyElement, Div) {
+    let muted = cx.theme().muted_foreground;
+    let r = if item.kind == "artist" { px(20.) } else { theme::radius_md() };
+    let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+    let text =
+        div().min_w_0().flex_1().child(div().truncate().text_sm().child(item.title.clone())).child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(muted)
+                .when(item.explicit, |d| d.child(explicit_mark(12., muted)))
+                .child(div().min_w_0().truncate().child(row_meta(item))),
+        );
+    (cover(&song, 40., r, 400, cx), text)
 }
 
 /// A suggested item's second line (`rowMeta`): a song says so before its artist, anything else
