@@ -48,10 +48,10 @@ impl Schedule {
 #[serde(rename_all = "camelCase")]
 struct SavedSchedule {
     schedule: Schedule,
-    #[serde(alias = "last_success")]
     last_success: Option<i64>,
-    // Older builds used unscoped names. Only prune files with this installation's ID.
-    owner: Option<u64>,
+    /// This installation's ID in file names, so two installs sharing a folder never prune each
+    /// other's backups.
+    owner: u64,
 }
 
 impl Default for SavedSchedule {
@@ -59,7 +59,7 @@ impl Default for SavedSchedule {
         Self {
             schedule: Schedule { interval_hours: 24, ..Schedule::default() },
             last_success: None,
-            owner: None,
+            owner: rand::random(),
         }
     }
 }
@@ -169,12 +169,7 @@ impl AutoBackup {
         schedule.validate()?;
         let _operation = self.operation.lock().unwrap();
         let mut saved = self.runtime.lock().unwrap().saved.clone();
-        let mut changed = saved.schedule != schedule;
-        if schedule.enabled && saved.owner.is_none() {
-            saved.owner = Some(rand::random());
-            changed = true;
-        }
-        if changed || self.runtime.lock().unwrap().error.is_some() {
+        if saved.schedule != schedule || self.runtime.lock().unwrap().error.is_some() {
             if saved.schedule.folder != schedule.folder
                 || (!saved.schedule.enabled && schedule.enabled)
             {
@@ -251,16 +246,7 @@ impl AutoBackup {
             saved.save(db)?;
             *pending_success = false;
         }
-        if saved.owner.is_none() {
-            // Persist identity before writing any file, including on upgrade from the PR's
-            // original schedule format.
-            saved.owner = Some(rand::random());
-            if let Err(error) = saved.save(db) {
-                saved.owner = None;
-                return Err(error);
-            }
-        }
-        let prefix = format!("limusic-auto-backup-{:016x}-", saved.owner.unwrap());
+        let prefix = format!("limusic-auto-backup-{:016x}-", saved.owner);
         let folder = Path::new(&saved.schedule.folder);
         let mut files = BackupFiles::read(folder, &prefix).map_err(|e| e.to_string())?;
         // Recover an interrupted or failed prune first. This also bounds growth if the oldest
@@ -550,7 +536,7 @@ mod tests {
         let automatic = AutoBackup::new(&db);
         automatic.configure(&db, schedule(folder.path())).unwrap();
         automatic.sync_web(&db, web(), false).unwrap();
-        let owner = SavedSchedule::load(&db).unwrap().owner.unwrap();
+        let owner = SavedSchedule::load(&db).unwrap().owner;
         let prefix = format!("limusic-auto-backup-{owner:016x}-");
         let owned =
             |sequence| folder.path().join(format!("{prefix}{sequence:020}-0000000000000000.json"));
@@ -563,7 +549,6 @@ mod tests {
                 "limusic-auto-backup-{:016x}-00000000000000000001-0000000000000000.json",
                 !owner
             ),
-            "limusic-auto-backup-1700000000-0000000000000000.json".to_owned(),
             format!("{prefix}00000000000000000000-0000000000000000.partial"),
         ];
         for name in &unrelated {
@@ -586,17 +571,13 @@ mod tests {
     }
 
     #[test]
-    fn older_schedule_json_loads_and_serializes_with_consistent_casing() {
+    fn a_backup_is_due_one_interval_after_the_last_or_when_the_clock_went_back() {
         let saved: SavedSchedule = serde_json::from_str(
-            r#"{"schedule":{"enabled":true,"folder":"","intervalHours":1},"last_success":50000}"#,
+            r#"{"schedule":{"enabled":true,"folder":"","intervalHours":1},"lastSuccess":50000,"owner":7}"#,
         )
         .unwrap();
         assert!(!saved.is_due(53_599));
         assert!(saved.is_due(53_600));
         assert!(saved.is_due(49_999));
-        assert!(saved.owner.is_none());
-        let json = serde_json::to_value(saved).unwrap();
-        assert_eq!(json["lastSuccess"], 50_000);
-        assert!(json.get("last_success").is_none());
     }
 }

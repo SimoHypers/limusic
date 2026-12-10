@@ -3,7 +3,6 @@
 	import { open } from '@tauri-apps/plugin-dialog';
 	import { listen } from '@tauri-apps/api/event';
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as Select from '$lib/components/ui/select';
 	import * as api from '$lib/api';
@@ -11,149 +10,144 @@
 	import { backupInterval, HOURS, units, type Unit } from '$lib/backup-interval';
 	import { syncBackupWebPrefs } from '$lib/automatic-backup';
 
+	// Every change applies at once, like the rest of Settings: the fields mirror the saved schedule
+	// and fall back to it whenever a save fails.
 	let status = $state<api.AutomaticBackupStatus>();
 	let enabled = $state(false);
-	let folder = $state('');
-	let amount = $state<number | undefined>(1);
+	let amount = $state(1);
 	let unit = $state<Unit>('days');
 	let saving = $state(false);
-	let dirty = false;
-	let disposed = false;
-	let pendingRefresh: Promise<void> | undefined;
-	let refreshAgain = false;
 	let error = $state('');
-	const max = $derived(Math.floor(8760 / HOURS[unit]));
 
-	function apply(schedule: api.AutomaticBackupSchedule) {
+	function showSaved(schedule: api.AutomaticBackupSchedule) {
 		enabled = schedule.enabled;
-		folder = schedule.folder;
-		const interval = backupInterval(schedule.intervalHours);
-		unit = interval.unit;
-		amount = interval.amount;
+		({ amount, unit } = backupInterval(schedule.intervalHours));
 	}
 
-	function refresh(): Promise<void> {
-		refreshAgain = true;
-		pendingRefresh ??= (async () => {
-			while (!disposed && refreshAgain) {
-				refreshAgain = false;
-				try {
-					const next = await api.autoBackupStatus();
-					if (disposed) return;
-					if (!status) error = '';
-					const current = status?.schedule;
-					if (!dirty && !saving && (current?.enabled !== next.schedule.enabled ||
-						current.folder !== next.schedule.folder ||
-						current.intervalHours !== next.schedule.intervalHours)) {
-						apply(next.schedule);
-					}
-					status = next;
-				} catch {
-					if (!disposed && !status) error = t('settings.data.auto_backup_load_failed');
-				}
+	async function refresh() {
+		try {
+			const next = await api.autoBackupStatus();
+			// A status event arrives after every run; only a changed schedule resets the fields, so
+			// one mid-edit keeps what is being typed.
+			const old = status?.schedule;
+			if (
+				!old ||
+				old.enabled !== next.schedule.enabled ||
+				old.intervalHours !== next.schedule.intervalHours
+			) {
+				showSaved(next.schedule);
 			}
-		})().finally(() => {
-			pendingRefresh = undefined;
-			if (refreshAgain && !disposed) void refresh();
-		});
-		return pendingRefresh;
+			status = next;
+		} catch {
+			if (!status) error = t('settings.data.auto_backup_load_failed');
+		}
 	}
 
 	onMount(() => {
-		const listener = listen('auto-backup-status', () => void refresh()).catch((error) => {
-			console.error('Automatic backup status listener failed', error);
-		});
-		void listener.then(() => {
-			if (!disposed) void refresh();
-		});
-		return () => {
-			disposed = true;
-			void listener.then((unlisten) => unlisten?.());
-		};
+		const listener = listen('auto-backup-status', () => void refresh());
+		void refresh();
+		return () => void listener.then((unlisten) => unlisten());
 	});
 
-	async function chooseFolder() {
-		try {
-			const chosen = await open({ directory: true, multiple: false });
-			if (chosen) {
-				folder = chosen;
-				dirty = true;
-			}
-		} catch (cause) {
-			error = t('settings.data.auto_backup_save_failed', { error: String(cause) });
-		}
-	}
-
-	async function saveSchedule() {
+	async function save(patch: Partial<api.AutomaticBackupSchedule>) {
 		if (!status) return;
-		const interval = enabled ? (amount ?? 0) : status.schedule.intervalHours;
-		if (enabled && (!Number.isInteger(interval) || interval < 1 || interval > max)) {
-			error = t('settings.data.auto_backup_invalid_interval', { max });
-			return;
-		}
+		const next = { ...status.schedule, ...patch };
 		saving = true;
 		error = '';
 		try {
-			// Cache current web preferences before enabling a schedule that can run immediately.
-			if (enabled) await syncBackupWebPrefs(status.pausedForRestore);
-			await api.setAutoBackup({
-				enabled,
-				folder,
-				intervalHours: enabled ? interval * HOURS[unit] : interval
-			});
-			dirty = false;
-			await refresh();
+			// Cache the preferences first: turning backups on can run one straight away.
+			if (next.enabled) await syncBackupWebPrefs(status.pausedForRestore);
+			await api.setAutoBackup(next);
 		} catch (cause) {
 			error = t('settings.data.auto_backup_save_failed', { error: String(cause) });
-		} finally {
-			saving = false;
 		}
+		saving = false;
+		await refresh();
+		if (status) showSaved(status.schedule);
+	}
+
+	async function pickFolder(): Promise<string | null> {
+		try {
+			const chosen = await open({ directory: true, multiple: false });
+			return typeof chosen === 'string' ? chosen : null;
+		} catch (cause) {
+			error = t('settings.data.auto_backup_save_failed', { error: String(cause) });
+			return null;
+		}
+	}
+
+	async function toggle(on: boolean) {
+		if (on && !status?.schedule.folder) {
+			// Nothing to back up into yet: turning on starts with the folder.
+			const folder = await pickFolder();
+			if (!folder) {
+				enabled = false;
+				return;
+			}
+			return save({ enabled: true, folder });
+		}
+		await save({ enabled: on });
+	}
+
+	async function changeFolder() {
+		const folder = await pickFolder();
+		if (folder && folder !== status?.schedule.folder) await save({ folder });
+	}
+
+	function commitInterval() {
+		if (!status) return;
+		const max = Math.floor(8760 / HOURS[unit]);
+		if (!Number.isInteger(amount) || amount < 1 || amount > max) {
+			error = t('settings.data.auto_backup_invalid_interval', { max });
+			showSaved(status.schedule);
+			return;
+		}
+		const intervalHours = amount * HOURS[unit];
+		if (intervalHours !== status.schedule.intervalHours) void save({ intervalHours });
 	}
 </script>
 
-<div data-setting-row class="space-y-3 px-4 py-3.5">
-	<div class="flex items-start justify-between gap-4">
-		<div>
-			<p class="text-sm font-medium">{t('settings.data.auto_backup')}</p>
-			<p class="mt-1 text-xs text-muted-foreground">{t('settings.data.auto_backup_hint')}</p>
+<div data-setting-row class="px-4 py-3.5">
+	<div class="flex items-start justify-between gap-6">
+		<div class="min-w-0">
+			<span class="text-sm font-medium">{t('settings.data.auto_backup')}</span>
+			<p class="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
+				{t('settings.data.auto_backup_hint')}
+			</p>
 		</div>
 		<Switch
+			class="shrink-0"
 			aria-label={t('settings.data.auto_backup_enable')}
-			checked={enabled}
+			bind:checked={enabled}
 			disabled={!status || saving}
-			onCheckedChange={(checked) => {
-				enabled = checked;
-				dirty = true;
-			}}
+			onCheckedChange={toggle}
 		/>
 	</div>
-	{#if status}
-		{#if enabled}
+	{#if status?.schedule.enabled}
+		<div class="mt-3 space-y-2 text-xs">
 			<div class="flex flex-wrap items-center gap-2">
-				<label for="automatic-backup-interval" class="text-xs">{t('settings.data.auto_backup_interval')}</label>
-				<Input
+				<label for="automatic-backup-interval">{t('settings.data.auto_backup_interval')}</label>
+				<input
 					id="automatic-backup-interval"
-					class="h-8 w-20"
+					class="w-12 border-b border-border bg-transparent px-0.5 py-0.5 text-center tabular-nums outline-none focus:border-primary"
 					type="number"
 					min={1}
-					{max}
+					max={Math.floor(8760 / HOURS[unit])}
 					step={1}
 					disabled={saving}
 					bind:value={amount}
-					oninput={() => (dirty = true)}
+					onchange={commitInterval}
 				/>
 				<Select.Root
 					type="single"
 					value={unit}
 					onValueChange={(value) => {
-						if (value === 'hours' || value === 'days' || value === 'weeks') {
-							unit = value;
-							dirty = true;
-						}
+						unit = value as Unit;
+						commitInterval();
 					}}
 					disabled={saving}
 				>
-					<Select.Trigger class="h-8 w-24" aria-label={t('settings.data.auto_backup_unit')}>
+					<Select.Trigger size="sm" class="w-24" aria-label={t('settings.data.auto_backup_unit')}>
 						{t(`settings.data.auto_backup_${unit}`)}
 					</Select.Trigger>
 					<Select.Content>
@@ -164,36 +158,34 @@
 					</Select.Content>
 				</Select.Root>
 			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<Button variant="outline" size="xs" disabled={saving} onclick={chooseFolder}>
+			<div class="flex items-center gap-2">
+				<span class="min-w-0 break-all text-muted-foreground">{status.schedule.folder}</span>
+				<Button variant="outline" size="xs" class="shrink-0" disabled={saving} onclick={changeFolder}>
 					{t('settings.data.auto_backup_folder')}
 				</Button>
-				{#if folder}<span class="min-w-0 break-all text-xs text-muted-foreground">{folder}</span>{/if}
 			</div>
-			<p class="text-xs text-muted-foreground">
+			<p class="text-muted-foreground">
 				{t('settings.data.auto_backup_retention', { count: status.retainedBackups })}
 			</p>
-		{/if}
-		<Button size="xs" disabled={saving || (enabled && !folder)} onclick={saveSchedule}>
-			{t('settings.data.auto_backup_save')}
-		</Button>
-		{#if status.error && status.schedule.enabled}
-			<p class="break-words text-xs text-destructive" role="status">
-				{t('settings.data.auto_backup_failed', { error: status.error })}
-			</p>
-		{/if}
-		{#if status.pausedForRestore && status.schedule.enabled}
-			<p class="text-xs text-muted-foreground" role="status">{t('settings.data.auto_backup_paused')}</p>
-		{/if}
-		{#if status.lastSuccess !== null}
-			<p class="text-xs text-muted-foreground" role="status">
-				{t('settings.data.auto_backup_last', { date: new Date(status.lastSuccess * 1000).toLocaleString() })}
-			</p>
-		{:else if status.schedule.enabled && !status.error && !status.pausedForRestore}
-			<p class="text-xs text-muted-foreground" role="status">{t('settings.data.auto_backup_pending')}</p>
-		{/if}
+			{#if status.error}
+				<p class="break-words text-destructive" role="status">
+					{t('settings.data.auto_backup_failed', { error: status.error })}
+				</p>
+			{/if}
+			{#if status.pausedForRestore}
+				<p class="text-muted-foreground" role="status">{t('settings.data.auto_backup_paused')}</p>
+			{:else if status.lastSuccess !== null}
+				<p class="text-muted-foreground" role="status">
+					{t('settings.data.auto_backup_last', {
+						date: new Date(status.lastSuccess * 1000).toLocaleString()
+					})}
+				</p>
+			{:else if !status.error}
+				<p class="text-muted-foreground" role="status">{t('settings.data.auto_backup_pending')}</p>
+			{/if}
+		</div>
 	{/if}
 	{#if error}
-		<p class="break-words text-xs text-destructive" role="alert">{error}</p>
+		<p class="mt-2 break-words text-xs text-destructive" role="alert">{error}</p>
 	{/if}
 </div>
