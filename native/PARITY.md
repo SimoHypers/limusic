@@ -172,6 +172,9 @@ help right now: see "What to test" in [README.md](README.md).
 ### Album, playlist and artist pages
 
 - [x] Each page's own header and layout (f806d951, 2ce1f348)
+- [x] Past the Tauri app (D66): album and playlist headers with a big cover, a title sized to
+      fit, the maker's picture and name, the facts as badges, the filter beside the buttons
+      (978c7f31)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
