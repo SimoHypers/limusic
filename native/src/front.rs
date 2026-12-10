@@ -223,6 +223,7 @@ icons!(
     PlayIcon,
     PlayListAddIcon,
     PlayListIcon,
+    PlayListRemoveIcon,
     Playlist02Icon,
     PlusSignIcon,
     PreviousIcon,

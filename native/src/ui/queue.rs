@@ -352,7 +352,7 @@ impl QueueList {
                     })
                 });
             h.track(row)
-                .context_menu(move |m, _, cx| tracks::track_menu(m, &song, from, cx))
+                .context_menu(move |m, _, cx| tracks::track_menu(m, &song, from.clone(), cx))
                 .into_any_element()
         });
         // Where the drop lands: a bar across the edge of the row it goes in front of. The last

@@ -340,7 +340,8 @@ pub struct Library {
 }
 
 impl Library {
-    /// One song went into a playlist in this list: move its count (`bumpLibraryTrackCount`), which
+    /// Songs went into or out of a playlist in this list: move its count by `delta`
+    /// (`bumpLibraryTrackCount`), which
     /// the sidebar and the Library cards both read. A playlist of this machine is counted again
     /// from the database; YouTube writes its count in the UI's language, so only the number in it
     /// moves and the words stay. Answers whether the list held that playlist.
@@ -348,6 +349,7 @@ impl Library {
         &mut self,
         state: &Arc<limusic_core::state::AppState>,
         id: &str,
+        delta: i64,
     ) -> bool {
         let Some(item) = self.playlists.iter_mut().find(|p| p.id == id) else { return false };
         if let Some(n) = id
@@ -359,7 +361,7 @@ impl Library {
             }
             return true;
         }
-        if let Some(next) = item.subtitle.as_deref().and_then(one_more_track) {
+        if let Some(next) = item.subtitle.as_deref().and_then(|s| track_count_by(s, delta)) {
             item.subtitle = Some(next);
         }
         true
@@ -506,10 +508,10 @@ fn with_local(
     rest
 }
 
-/// A card subtitle with the last number in it one higher: "6 tracks" -> "7 tracks". The number
-/// can carry thousands separators ("1,234 tracks"), and English's singular follows the new count.
-/// None when the subtitle has no number to read.
-fn one_more_track(text: &str) -> Option<String> {
+/// A card subtitle with the last number in it moved by `delta`, never under 0: "6 tracks" -> "7
+/// tracks". The number can carry thousands separators ("1,234 tracks"), and English's singular
+/// follows the new count. None when the subtitle has no number to read.
+fn track_count_by(text: &str, delta: i64) -> Option<String> {
     let end = text.rfind(|c: char| c.is_ascii_digit())? + 1;
     let start = text[..end]
         .char_indices()
@@ -520,7 +522,7 @@ fn one_more_track(text: &str) -> Option<String> {
         .unwrap_or(0);
     let span = &text[start..end];
     let digits: String = span.chars().filter(|c| c.is_ascii_digit()).collect();
-    let n = digits.parse::<u64>().ok()? + 1;
+    let n = digits.parse::<u64>().ok()?.saturating_add_signed(delta);
     let start = start + (span.len() - span.trim_start().len());
     let tail = &text[end..];
     let mut out = format!("{}{}{}", &text[..start], grouped(n), tail);
@@ -616,13 +618,17 @@ mod tests {
 
     #[test]
     fn track_count_moves_by_one() {
-        assert_eq!(one_more_track("6 tracks").as_deref(), Some("7 tracks"));
-        assert_eq!(one_more_track("0 tracks").as_deref(), Some("1 track"));
-        assert_eq!(one_more_track("1 track").as_deref(), Some("2 tracks"));
-        assert_eq!(one_more_track("1,234 tracks").as_deref(), Some("1,235 tracks"));
-        assert_eq!(one_more_track("999 tracks").as_deref(), Some("1,000 tracks"));
-        assert_eq!(one_more_track("12 композицій").as_deref(), Some("13 композицій"));
-        assert_eq!(one_more_track("nothing to count"), None);
+        assert_eq!(track_count_by("6 tracks", 1).as_deref(), Some("7 tracks"));
+        assert_eq!(track_count_by("0 tracks", 1).as_deref(), Some("1 track"));
+        assert_eq!(track_count_by("1 track", 1).as_deref(), Some("2 tracks"));
+        assert_eq!(track_count_by("1,234 tracks", 1).as_deref(), Some("1,235 tracks"));
+        assert_eq!(track_count_by("999 tracks", 1).as_deref(), Some("1,000 tracks"));
+        assert_eq!(track_count_by("12 композицій", 1).as_deref(), Some("13 композицій"));
+        assert_eq!(track_count_by("nothing to count", 1), None);
+        assert_eq!(track_count_by("7 tracks", -1).as_deref(), Some("6 tracks"));
+        assert_eq!(track_count_by("2 tracks", -1).as_deref(), Some("1 track"));
+        assert_eq!(track_count_by("1,000 tracks", -1).as_deref(), Some("999 tracks"));
+        assert_eq!(track_count_by("0 tracks", -1).as_deref(), Some("0 tracks"));
         assert_eq!(grouped(1234567), "1,234,567");
     }
 

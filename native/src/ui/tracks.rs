@@ -29,11 +29,13 @@ impl IconNamed for Hi {
 }
 
 /// Where a row's menu was opened, for the items only that list has.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone)]
 pub enum From {
     List,
     /// A queue row, by its index: the menu can take it out.
     Queue(usize),
+    /// A row of a playlist you can edit: the menu can take it out, through the page's own remove.
+    Playlist(Rc<dyn Fn(&mut App)>),
     /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
     /// unless the window is too narrow for the bar's heart.
     Bar {
@@ -42,7 +44,7 @@ pub enum From {
 }
 
 /// What the menu offers for `song`: play next, add to queue, radio, like, the artist and the
-/// album, blocking the artist, a link to share, and from the queue, taking it out.
+/// album, blocking the artist, a link to share, and from the queue or your playlist, taking it out.
 // shortcut: no dislike (it is the mini player's, not built) or edit scrobble; left out of M3's
 // gaps.
 pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
@@ -77,7 +79,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         ));
     }
-    if !local && from != (From::Bar { narrow: false }) {
+    if !local && !matches!(from, From::Bar { narrow: false }) {
         let liked = super::rating::rating_of(song, cx) == Rating::Like;
         let s = song.clone();
         menu = menu.item(
@@ -153,6 +155,13 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         ));
     }
+    if let From::Playlist(remove) = from {
+        menu = menu.separator().item(item(
+            &t("player.remove_from_playlist"),
+            "PlayListRemoveIcon",
+            remove,
+        ));
+    }
     menu
 }
 
@@ -201,7 +210,7 @@ pub fn track_row(
     let row =
         row_face(&id, song, opts, Look::REST, true, None, cx).on_click(move |_, _, cx| on_play(cx));
     hover::report(row, id, draw)
-        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from, cx))
+        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from.clone(), cx))
         .into_any_element()
 }
 
