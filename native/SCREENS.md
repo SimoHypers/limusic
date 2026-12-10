@@ -56,10 +56,19 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
-| `PortraitCard`, `StackCard` (a shelf picks its card from `mode`) | `cards::portrait` / `cards::stack`, same arguments; anything in the shelf that is not that kind keeps `cards::card` |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
-| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
-| SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
+| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
+| A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63) |
+| A word on a card's picture (STATION, a play count) | A `cards::Tag` at the picture's bottom right, fading out as the ⋯ fades in over that corner (D63) |
+| A Home row from this device (Jump back in, Heavy rotation, Around this hour) | A fixed row after Top picks (`JUMP`, `ROTATION`, `HOUR`), filled from SQLite or a `native_` setting with no YouTube request, empty below its floor and on a mood's feed, re-measured with `splice` when it lands (D61) |
+| A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
+| SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
+| A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
+| `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(s, width, right, cx)` in the box (D65) |
+| Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
+| Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
+| The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
@@ -81,6 +90,9 @@ the pinned crate.
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
+| Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
+| A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
+| A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
 
@@ -99,8 +111,9 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
-4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
-   copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
+4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, as
+   `(picture, where it is stretched, the clip it is drawn in)`, and
+   copied faces honour `hover::under()` (D32, D41).
    A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
 5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
    pixels, so travel under about 8px steps visibly. Zoom a picture inside its frame with
@@ -339,10 +352,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
-- **A shelf's row is not one pitch.** A shelf of songs leads with its non-song items as cards
-  before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
-  what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
-  whole row (shelves, 2026-12-05).
+- **A shelf's row runs in one pitch per unit, and a unit may be more than a card.** A `Grid` runs
+  in columns of `GRID_ROWS` songs: its units, spacers and arrows count columns, not items (D61).
+  A wider first card broke the pitch and needed its own offset; every `Lead` card is now one
+  width (D63).
+- **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
+  `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
+  feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
@@ -382,7 +398,27 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
-  line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+  line under a header that has scrolled up (Stats, 2026-12-09; Search still passes the page).
+- **Crop a picture with a content mask, never by `paint_image`'s bounds.** Bounds that cut a
+  picture off round to whole texels, so a stretched, cropped picture shifts as it moves. Wrap
+  `room::stretch(window, at, at, art)` in `with_content_mask` at the crop instead (Home's light,
+  2026-12-10).
+- **`#[derive(Deserialize)]` borrows any field spelled `&str` or `Option<&str>`,** even with
+  `deserialize_with`, which then asks for `'de: 'static` and fails to compile. Spell the type
+  through an alias (`type Kind = &'static str;`) and serde leaves it alone (saved Home feed,
+  2026-12-10). The `native` crate has no `serde` of its own: read and write with `serde_json::Value`.
+- **A refreshed list replaces rows from below the one on screen.** `ListState::splice` moves the
+  scroll top to the range's start when the top item falls inside it, so a whole-list swap under a
+  reader jumps them; `splice(top + 1..old, new - top - 1)` keeps their row (saved Home feed,
+  2026-12-10).
+- **An animation that runs only while the window has focus restarts by itself.** A change of
+  activation calls `window.refresh()`, so a view that reads `window.is_window_active()` in render
+  and stops scheduling ticks when it is false needs no focus listener. A probe window never has
+  focus, so a probe that measures such an animation forces it on (Home's light, 2026-12-10).
+- **A view that ticks under the page costs the shell's redraw per tick, not its own paint.** Home's
+  light at ten ticks a second measured about 42M user instructions a second over a still page,
+  about 4M a tick, nearly all of it the shell re-rendering above it (D23). Keep such ticks rare and
+  gate them on being seen (2026-12-10).
 - **A kit `Dialog` draws no buttons from `button_props`** (an `AlertDialog` does). The dialog's view
   draws `widgets::dialog_footer` as its last child and closes with `window.close_dialog` once its
   job answers, through `cx.spawn_in(window, ..)` (New playlist, 2026-12-09).
@@ -431,6 +467,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
   shared by the next page that draws it: a page opened from one in select mode faded out a bar it
   never had. Put the entity in the id (`select::SelectBar`, 2026-12-10).
+- **A dropdown never hangs off `widgets::icon_button`.** It stops the left mouse-down, and the kit
+  popover opens on the mouse-down reaching its wrapper: the menu never opened and the click did
+  nothing. Build the trigger from `widgets::button` with the same ghost, size and tooltip, and
+  `.on_click(|_, _, cx| cx.stop_propagation())`, as the now-playing ⋮ does (queue Clear menu,
+  2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

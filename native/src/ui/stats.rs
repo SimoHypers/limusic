@@ -585,7 +585,7 @@ impl Render for StatsPage {
                     // hero that texel (and its atlas neighbour) showed as a line.
                     room::stretch(window, b.intersect(&at), at, art.clone());
                 }
-                hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
+                hover::BACKDROP.set(art.map(|a| (a, at, at)).into_iter().collect());
             },
         )
         .absolute()
@@ -599,7 +599,7 @@ impl Render for StatsPage {
 
 /// The Tauri app's `listening_stats` command for `[since, now)`: the same engine calls, in the
 /// same order.
-fn query(st: &AppState, since: i64) -> Stats {
+pub(super) fn query(st: &AppState, since: i64) -> Stats {
     let now = Local::now().timestamp();
     let since = since.clamp(0, now);
     let raw = st.db.listening(since, now);

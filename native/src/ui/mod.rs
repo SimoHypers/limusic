@@ -36,7 +36,9 @@ mod select;
 mod settings;
 mod share;
 mod skeleton;
+mod sky;
 mod stats;
+mod suggest;
 mod theater;
 mod toast;
 mod together;
@@ -726,9 +728,8 @@ impl Shell {
             l.clear();
             cx.notify();
         });
-        // Home draws its header canvas again when it shows; a page says where its fades are.
+        // Home draws its header canvas again when it shows.
         hover::BACKDROP.take();
-        hover::FADES.take();
         hover::uncover();
         let page = self.nav.read(cx).page.clone();
         match &page {
@@ -752,7 +753,7 @@ impl Shell {
                 let route = self.nav.read(cx).search().cloned();
                 self.search.update(cx, |s, cx| s.restore(route, window, cx));
             }
-            Page::Home => {}
+            Page::Home => self.home.update(cx, |h, cx| h.shown(cx)),
         }
         cx.notify();
     }
@@ -915,6 +916,7 @@ impl Shell {
         let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
         let arrow = |id: &'static str,
                      name: &'static str,
+                     size: f32,
                      label: String,
                      on: bool,
                      go: fn(&mut App) -> bool| {
@@ -941,7 +943,7 @@ impl Shell {
                             go(cx);
                         }
                     })
-                    .child(icon(name).size(px(20.)).text_color(motion::mix(
+                    .child(icon(name).size(px(size)).text_color(motion::mix(
                         fg.opacity(0.8),
                         fg,
                         t,
@@ -1018,6 +1020,7 @@ impl Shell {
                 .child(arrow(
                     "title-back",
                     "ArrowLeft01Icon",
+                    20.,
                     t("common.back"),
                     can_back,
                     nav::back,
@@ -1025,9 +1028,19 @@ impl Shell {
                 .child(arrow(
                     "title-forward",
                     "ArrowRight01Icon",
+                    20.,
                     t("common.forward"),
                     can_forward,
                     nav::forward,
+                ))
+                // Third in the browser's own group, never off: the page it fetches is always there.
+                .child(arrow(
+                    "title-refresh",
+                    "Refresh03Icon",
+                    16.,
+                    t("common.refresh"),
+                    true,
+                    nav::refresh,
                 ))
                 // Below about 800px the buttons would run into it (#688).
                 .when(wide, |d| {
@@ -1296,7 +1309,9 @@ impl Sidebar {
                             )
                         }),
                 );
-            hovers[i].track(row).context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
+            hovers[i]
+                .track(row)
+                .context_menu(move |m, window, cx| cards::item_menu(m, &item, window, cx))
         });
         // Always there, signed out too: a playlist can live on this machine with no account.
         let new = widgets::button("new-playlist")
@@ -1586,7 +1601,20 @@ impl Render for Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
+                        .relative()
                         .opacity(arrive)
+                        // Home's header light, under the page so the page stays cached while it
+                        // moves (D58).
+                        .when(page == Page::Home, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(rise))
+                                    .left_0()
+                                    .size_full()
+                                    .child(AnyView::from(self.home.read(cx).sky.clone())),
+                            )
+                        })
                         .child(page_view.cached(fill().relative().top(px(rise)))),
                 )
             })

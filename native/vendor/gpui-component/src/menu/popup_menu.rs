@@ -10,7 +10,7 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
-    prelude::FluentBuilder, px, rems,
+    prelude::FluentBuilder, px, rems, AnimationExt as _,
 };
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::TestSupportExt as _;
@@ -68,6 +68,34 @@ pub enum PopupMenuItem {
         disabled: bool,
         menu: Entity<PopupMenu>,
     },
+    /// LIMUSIC: a row of icon buttons for the quick actions, across the menu's top. The arrows
+    /// reach it like any row; Left and Right move between its buttons and Enter presses the lit one.
+    Strip(Vec<StripButton>),
+}
+
+/// LIMUSIC: one button of a [`PopupMenuItem::Strip`]: an icon, the label its tooltip reads, and
+/// whether it is on (a like already given), which draws it in the primary colour.
+pub struct StripButton {
+    icon: Icon,
+    label: SharedString,
+    active: bool,
+    handler: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
+
+impl StripButton {
+    pub fn new(
+        icon: impl Into<Icon>,
+        label: impl Into<SharedString>,
+        active: bool,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: icon.into(),
+            label: label.into(),
+            active,
+            handler: Rc::new(handler),
+        }
+    }
 }
 
 impl FluentBuilder for PopupMenuItem {}
@@ -244,7 +272,7 @@ impl PopupMenuItem {
                 } | PopupMenuItem::Submenu {
                     disabled: false,
                     ..
-                }
+                } | PopupMenuItem::Strip(_)
             )
     }
 
@@ -280,7 +308,9 @@ impl PopupMenuItem {
             PopupMenuItem::Item { label, .. }
             | PopupMenuItem::Label(label)
             | PopupMenuItem::Submenu { label, .. } => Some(label.clone()),
-            PopupMenuItem::Separator | PopupMenuItem::ElementItem { .. } => None,
+            PopupMenuItem::Separator
+            | PopupMenuItem::ElementItem { .. }
+            | PopupMenuItem::Strip(_) => None,
         }
     }
 }
@@ -300,6 +330,8 @@ pub struct PopupMenu {
     /// rendered frame, and the trigger was in it when the menu was not yet.
     pub(crate) trigger_focus_handle: Option<FocusHandle>,
     selected_index: Option<usize>,
+    /// LIMUSIC: the lit button of a selected strip.
+    strip_ix: usize,
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
     max_height: Option<Pixels>,
@@ -352,6 +384,7 @@ impl PopupMenu {
             parent_menu: None,
             menu_items: Vec::new(),
             selected_index: None,
+            strip_ix: 0,
             min_width: None,
             max_width: None,
             max_height: None,
@@ -922,6 +955,14 @@ impl PopupMenu {
                     }) => {
                         self._select_submenu(window, cx);
                     }
+                    // LIMUSIC: the strip presses its lit button.
+                    Some(PopupMenuItem::Strip(buttons)) => {
+                        if let Some(handler) = buttons.get(self.strip_ix).map(|b| b.handler.clone())
+                        {
+                            handler(event, window, cx);
+                        }
+                        self.dismiss(&Cancel, window, cx)
+                    }
                     _ => {}
                 }
             }
@@ -1045,7 +1086,24 @@ impl PopupMenu {
         }
     }
 
+    /// LIMUSIC: Left and Right walk a selected strip's buttons, wrapping at its ends.
+    fn step_strip(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(PopupMenuItem::Strip(buttons)) =
+            self.selected_index.and_then(|ix| self.menu_items.get(ix))
+        else {
+            return false;
+        };
+        let n = buttons.len().max(1) as isize;
+        self.strip_ix = (self.strip_ix as isize + by).rem_euclid(n) as usize;
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step_strip(-1, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._unselect_submenu(window, cx)
         } else {
@@ -1067,6 +1125,9 @@ impl PopupMenu {
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.step_strip(1, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._select_submenu(window, cx)
         } else {
@@ -1272,7 +1333,7 @@ impl PopupMenu {
             Icon::empty()
         };
 
-        Some(icon.xsmall())
+        Some(icon.size(px(16.))) // LIMUSIC: the web's 16px menu icons
     }
 
     /// Calculate the anchor corner and left offset for child submenu
@@ -1331,7 +1392,7 @@ impl PopupMenu {
 
         let (item_height, radius) = match self.size {
             Size::Small => (rems(1.25), options.radius.half()),
-            _ => (rems(1.625), options.radius),
+            _ => (rems(1.75), options.radius), // LIMUSIC: 28px rows
         };
 
         let this = MenuItemElement::new(ix)
@@ -1372,19 +1433,20 @@ impl PopupMenu {
             );
 
         match item {
+            // LIMUSIC: a hairline with room either side, between groups.
             PopupMenuItem::Separator => this
                 .h_auto()
                 .p_0()
-                .my_0p5()
-                .mx_neg_1()
-                .border_b(px(2.))
+                .my(px(3.))
+                .mx_1()
+                .border_b(px(1.))
                 .border_color(cx.theme().border)
                 .disabled(true),
             PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
                 h_flex()
                     .cursor_default()
                     .items_center()
-                    .gap_x_1()
+                    .gap_x(px(10.)) // LIMUSIC
                     .children(Self::render_icon(has_left_icon, false, None, window, cx))
                     .child(div().flex_1().child(label.clone())),
             ),
@@ -1405,7 +1467,7 @@ impl PopupMenu {
                         .flex_1()
                         .min_h(item_height)
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(px(10.)) // LIMUSIC
                         .children(Self::render_icon(
                             has_left_icon,
                             is_left_check,
@@ -1435,7 +1497,7 @@ impl PopupMenu {
                 })
                 .disabled(*disabled)
                 .h(item_height)
-                .gap_x_1()
+                .gap_x(px(10.)) // LIMUSIC
                 .children(Self::render_icon(
                     has_left_icon,
                     is_left_check,
@@ -1468,6 +1530,65 @@ impl PopupMenu {
                         .children(key),
                 )
             }
+            // LIMUSIC: one row of buttons; the lit one is under the pointer, or the arrows' pick.
+            PopupMenuItem::Strip(buttons) => {
+                let theme = cx.theme();
+                let (lit, fg, on) = (
+                    crate::menu::menu_item::highlight(cx),
+                    theme.popover_foreground,
+                    theme.primary,
+                );
+                let strip_ix = self.strip_ix;
+                let rule = theme.border;
+                this.disabled(true).p_0().h_auto().child(
+                    h_flex()
+                        .w_full()
+                        .gap_0p5()
+                        .children(buttons.iter().enumerate().flat_map(|(b, button)| {
+                            let label = button.label.clone();
+                            let hairline = (b > 0).then(|| {
+                                div().w(px(1.)).h(px(14.)).flex_none().bg(rule).into_any_element()
+                            });
+                            let button = div()
+                                .id(("strip", b))
+                                .role(Role::Button)
+                                .aria_label(label.clone())
+                                .flex_1()
+                                .h(rems(2.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius)
+                                .when(selected && strip_ix == b, |d| d.bg(lit))
+                                .tooltip(move |window, cx| {
+                                    crate::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                                })
+                                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    if *hovered {
+                                        this.selected_index = Some(ix);
+                                        this.strip_ix = b;
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(cx.listener(move |this, event, window, cx| {
+                                    this.strip_ix = b;
+                                    this.on_click(ix, event, window, cx)
+                                }))
+                                .child(
+                                    button
+                                        .icon
+                                        .clone()
+                                        .size(px(17.))
+                                        .text_color(if button.active { on } else { fg }),
+                                )
+                                .into_any_element();
+                            hairline.into_iter().chain([button])
+                        })),
+                )
+            }
             PopupMenuItem::Submenu {
                 icon,
                 label,
@@ -1487,7 +1608,7 @@ impl PopupMenu {
                         .min_h(item_height)
                         .size_full()
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(px(10.)) // LIMUSIC
                         .children(Self::render_icon(
                             has_left_icon,
                             false,
@@ -1504,7 +1625,7 @@ impl PopupMenu {
                                 .child(label.clone())
                                 .child(
                                     Icon::new(IconName::ChevronRight)
-                                        .xsmall()
+                                        .size(px(14.))
                                         .text_color(cx.theme().muted_foreground),
                                 ),
                         ),
@@ -1608,14 +1729,15 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
+            .rounded(cx.theme().radius_lg) // LIMUSIC: rounder than a field
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
+                    .p(px(5.)) // LIMUSIC
+                    .gap_y(px(1.))
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .map(|this| match self.max_width {
@@ -1654,6 +1776,13 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
+            // LIMUSIC: a quick fade as it opens; nothing moves, GPUI steps a few pixels of travel.
+            .with_animation(
+                "popup-menu-in",
+                gpui::Animation::new(std::time::Duration::from_millis(120))
+                    .with_easing(gpui::ease_out_quint()),
+                |this, t| this.opacity(t),
+            )
     }
 }
 

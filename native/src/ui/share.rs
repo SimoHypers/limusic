@@ -86,6 +86,29 @@ pub fn share_entry(menu: PopupMenu, share: ShareItem) -> PopupMenu {
     ))
 }
 
+/// A menu's Copy link row: the link straight onto the clipboard, no dialog.
+pub fn copy_entry(menu: PopupMenu, share: ShareItem) -> PopupMenu {
+    let Some(url) = share.url() else { return menu };
+    menu.item(PopupMenuItem::new(t("player.copy_link")).icon(Icon::new(Hi("Link04Icon"))).on_click(
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            if put(&url, cx) {
+                super::toast::success(cx, t("toasts.link_copied"));
+            }
+        },
+    ))
+}
+
+/// Put `url` on the clipboard, or say it could not be. GPUI's write reports nothing, so reading
+/// it back is what tells the two apart: a readback that disagrees means it never landed.
+fn put(url: &str, cx: &mut App) -> bool {
+    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+    let landed = cx.read_from_clipboard().and_then(|i| i.text()).is_none_or(|t| t == url);
+    if !landed {
+        super::toast::error(cx, t("toasts.could_not_copy_link"));
+    }
+    landed
+}
+
 pub fn open(item: &ShareItem, window: &mut Window, cx: &mut App) {
     let Some(url) = item.url() else { return };
     let content = cx.new(|_| Share { item: item.clone(), url, copied: false, copies: 0 });
@@ -106,14 +129,9 @@ struct Share {
 }
 
 impl Share {
-    /// Put the link on the clipboard and say so, or say it could not be put there. GPUI's write
-    /// reports nothing, so reading it back is what tells the two apart: a readback that disagrees
-    /// means it never landed.
+    /// Put the link on the clipboard and say so, or say it could not be put there.
     fn copy(&mut self, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(self.url.clone()));
-        let landed = cx.read_from_clipboard().and_then(|i| i.text()).is_none_or(|t| t == self.url);
-        if !landed {
-            super::toast::error(cx, t("toasts.could_not_copy_link"));
+        if !put(&self.url, cx) {
             return;
         }
         self.copied = true;

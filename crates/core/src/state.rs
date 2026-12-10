@@ -609,6 +609,29 @@ impl QueueState {
         });
     }
 
+    /// Empty the queue, every track and what it came from, keeping it as the context Back to
+    /// restores (at `position` in the track that was playing). The repeat and the modes stay: they
+    /// are the user's, not the queue's. False when there was nothing to clear.
+    fn clear(&mut self, position: f64) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+        // `keep_context` takes the shuffle order and dynamic with the queue; the mode stays on.
+        let (shuffled, dynamic) = (self.shuffle_orig.is_some(), self.dynamic);
+        self.keep_context(position);
+        self.shuffle_orig = shuffled.then(Vec::new);
+        self.dynamic = dynamic;
+        self.current = 0;
+        self.epoch += 1;
+        self.lookahead_loaded = None;
+        self.hydrating = None;
+        self.radio = false;
+        self.retried = None;
+        self.duration = 0.0;
+        self.live = false;
+        true
+    }
+
     /// Put a kept queue back. Returns the track to start and where to resume it.
     fn restore_context(&mut self, prev: PrevContext) -> (String, f64) {
         let video_id = prev.items[prev.current].video_id.clone();
@@ -2753,6 +2776,10 @@ impl AppState {
         // room's Play. Sent after, a skip while paused reaches guests as "play" on the old track
         // first. At the position mpv starts at, so a retry or a restored context isn't sent as 0.
         self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, true).await;
+        // The broadcast waits on the room: a clear or another track may have come in meanwhile.
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return false;
+        }
         let _ = self.player.play();
         // Items played from cards/radio can arrive without a duration; the player response knows
         // the exact length of the cut we stream. Backfill before emitting — lyrics matching keys
@@ -2768,6 +2795,9 @@ impl AppState {
         self.attach_video(&item.video_id, item.is_video && !data.live, &play_u);
         {
             let mut q = self.queue.lock().await;
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return false; // cleared or replaced while this waited for the lock
+            }
             q.current_client = Some(data.stream_client.clone());
             q.current_loudness_db = data.loudness_db;
             let engine_model = self.karaoke_engine().map(|e| e.model());
@@ -4760,6 +4790,10 @@ impl AppState {
         self.freshen_radio(&mut fresh);
         let (added, trimmed) = {
             let mut q = self.queue.lock().await;
+            // Again under the lock: a clear may have landed while `freshen_radio` ran.
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return 0;
+            }
             // Against the queue as it is *now*, not a snapshot from before the fetch: a playlist
             // fill, a guest add or `play_song`'s own hydration can all have appended something
             // while we were on the network, and dropping a stale set on top of it duplicates.
@@ -6090,6 +6124,39 @@ impl AppState {
             return;
         }
         self.drop_upcoming(|item| item.queued || item.queued_end).await;
+    }
+
+    /// The panel's "Clear entire queue": playback stops and every track goes, the played and the
+    /// playing one too, so nothing is current, as at a first launch. The cleared queue is kept as
+    /// the context Back to restores, so a slip is one click to undo. Guests own no queue, and a
+    /// linked phone has no such action to receive.
+    // shortcut: the OS media widget keeps the last track's title, shown paused; add a clear to
+    // `media.rs` if a stale title there is reported.
+    pub async fn clear_queue(self: &std::sync::Arc<Self>) {
+        if self.link_route(|_| None) || self.lt.is_guest().await {
+            return;
+        }
+        let position = self.current_position();
+        // Every load, radio fetch and playlist walk still running is for a queue that is gone.
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if !self.queue.lock().await.clear(position) {
+            return;
+        }
+        *self.pending_seek.lock().unwrap() = None;
+        let _ = self.player.stop();
+        self.latest_position.store(0f64.to_bits(), Ordering::SeqCst);
+        self.emit_own("now-playing", serde_json::Value::Null);
+        self.emit_own("position", serde_json::json!({ "position": 0.0 }));
+        self.emit_own("duration", serde_json::json!({ "duration": 0.0 }));
+        if !self.showing_remote() {
+            self.app.now_playing(None);
+        }
+        self.emit_queue().await;
+        self.persist_queue().await;
+        self.lt_broadcast_queue().await;
+        // mpv's stop flips no pause flag, so no Pause reaches a room or a linked phone by itself:
+        // the guests would play on.
+        self.lt_on_play_state(false).await;
     }
 
     /// The Autoplay switch flipped. Off: the upcoming tracks autoplay brought in go, so the queue
@@ -8242,6 +8309,34 @@ mod tests {
 
     // "Start radio" on the song that's already playing: the track keeps playing, the tail is
     // replaced, and the manual adds the user made are not collateral damage (Metrolist drops them).
+    #[test]
+    fn clearing_the_queue_keeps_it_for_back_to() {
+        let mut q = QueueState {
+            items: vec![song("done", None), song("now", None), song("mine", Some("me"))],
+            current: 1,
+            source_name: Some("Mix".into()),
+            repeat: RepeatMode::All,
+            shuffle_orig: Some(vec![song("now", None)]),
+            dynamic: true,
+            ..QueueState::default()
+        };
+        assert!(q.clear(42.0));
+        assert!(q.items.is_empty());
+        assert_eq!((q.current, q.source_name.as_deref()), (0, None));
+        assert_eq!(q.repeat, RepeatMode::All, "the user's mode stays");
+        assert!(q.shows_shuffle() && q.dynamic, "and so does shuffle");
+        // Back to names the track that was playing, and puts the whole queue back there.
+        assert_eq!(prev_track_title(&q), Some("now"));
+        let prev = q.prev_context.take().unwrap();
+        assert_eq!(prev.shuffle_orig.as_ref().map(Vec::len), Some(1), "Back to keeps the order");
+        assert_eq!(q.restore_context(prev), ("now".to_owned(), 42.0));
+        assert_eq!((q.items.len(), q.current, q.source_name.as_deref()), (3, 1, Some("Mix")));
+        // Nothing to clear: no context is made from an empty queue.
+        let mut empty = QueueState::default();
+        assert!(!empty.clear(0.0));
+        assert!(empty.prev_context.is_none());
+    }
+
     #[test]
     fn radio_replaces_the_tail_but_keeps_history_and_manual_adds() {
         let ids = |items: &[innertube::SongItem]| {

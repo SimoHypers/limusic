@@ -288,6 +288,11 @@ const BY_TITLE: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// `name` as the static name of one of these kinds, when it is one: a cached feed read back.
+pub(super) fn known(name: &str) -> Option<&'static str> {
+    BY_MORE.iter().map(|&(_, k)| k).chain(BY_TITLE.iter().map(|&(k, _)| k)).find(|k| *k == name)
+}
+
 pub(super) fn kind(title: &str, more_browse_id: Option<&str>) -> Option<&'static str> {
     if let Some(&(_, k)) = BY_MORE.iter().find(|(id, _)| Some(*id) == more_browse_id) {
         return Some(k);

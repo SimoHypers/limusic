@@ -21,11 +21,12 @@ use super::metadata::{
 /// One clickable card in a home carousel or library grid. Flat + `kind`-tagged so the UI can
 /// switch cheaply: `song` plays `id` (a videoId); `playlist`/`album`/`artist` navigate to the
 /// browse page for `id` (a browseId).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowseItem {
     /// `song` | `playlist` | `album` | `artist`.
-    pub kind: &'static str,
+    #[serde(deserialize_with = "static_kind")]
+    pub kind: Kind,
     /// videoId (song) or browseId (playlist/album/artist).
     pub id: String,
     pub title: String,
@@ -46,7 +47,7 @@ pub struct BrowseItem {
     /// the player bar with the same navigable artists a track row has; on an album or playlist card
     /// it is the only structured artist identity there is, which is what the blocked-artist filter
     /// matches. Empty when nothing in the line links a channel.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artist_runs: Vec<ArtistRun>,
     /// Song rows only: the play count as YouTube abbreviates it ("2.5B"), from a search row's
     /// plays column. Absent on rows that carry no such column (home cards, carousels).
@@ -66,30 +67,42 @@ pub struct BrowseItem {
 }
 
 /// A titled row of cards on the home feed.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
     pub title: String,
     /// Which of home's known sections this is, whatever language the title is in (#476). `None`
     /// for anything else, which home leaves out; a mood chip's feed shows it all.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kind: Option<&'static str>,
+    #[serde(default, deserialize_with = "static_shelf", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
     pub items: Vec<BrowseItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_browse_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_params: Option<String>,
+    /// The small line YouTube sets over some titles ("SIMILAR TO" over an artist's name, "MORE
+    /// FROM" over an album's, the account's name over Listen again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strapline: Option<String>,
+    /// The picture beside such a title: the artist, album or account the shelf grew from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    /// That picture is round (an artist or an account), not square (an album or a playlist).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed_round: bool,
 }
 
 /// A mood/genre filter chip above the home feed (`chipCloudChipRenderer`): its label plus the
 /// `params` token to re-browse `FEmusic_home` with, which returns a home feed filtered to it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HomeChip {
     pub title: String,
     pub params: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A home feed's page. It reads back from JSON too, so a front-end can keep the last one and draw
+/// it at launch while the next is on its way.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HomePage {
     /// Empty when YouTube sends no chip cloud (it does for the unfiltered and filtered feeds alike).
     #[serde(default)]
@@ -97,6 +110,24 @@ pub struct HomePage {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuation: Option<String>,
+}
+
+/// `&'static str` behind a name: serde's derive borrows a field it sees spelled `&str` (bare or in an
+/// `Option`) from the input, which a `'static` one never can, even with `deserialize_with`.
+type Kind = &'static str;
+
+/// A card's `kind` read back as the parser's own static name. One this build does not know (saved
+/// by a newer one) is kept as it is: leaked, a few bytes once per read of a saved page.
+fn static_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    const KINDS: [&str; 4] = ["song", "album", "playlist", "artist"];
+    let k = String::deserialize(d)?;
+    Ok(KINDS.into_iter().find(|s| *s == k).unwrap_or_else(|| Box::leak(k.into_boxed_str())))
+}
+
+/// A home shelf's `kind` read back; one this build does not know is no kind, as the parser would
+/// have made it.
+fn static_shelf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<&'static str>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.and_then(|k| super::home_shelves::known(&k)))
 }
 
 /// The orders YouTube can put a playlist in. context/08.
@@ -372,7 +403,26 @@ pub fn parse_home(root: &Value) -> HomePage {
             let more_params =
                 more.and_then(|e| e.get("params")).and_then(Value::as_str).map(str::to_owned);
             let kind = super::home_shelves::kind(&title, more_browse_id.as_deref());
-            sections.push(Section { title, kind, items, more_browse_id, more_params });
+            let strapline = header.and_then(|h| runs_text(h.get("strapline")));
+            let thumb = header.and_then(|h| h.get("thumbnail"));
+            let seed = thumb.and_then(last_thumbnail);
+            // Round when YouTube crops it so, or when it is a person: an artist or a channel.
+            let seed_round = thumb.is_some_and(|t| {
+                find_first_str(t, "thumbnailCrop").as_deref() == Some("MUSIC_THUMBNAIL_CROP_CIRCLE")
+                    || find_first_str(t, "pageType").is_some_and(|p| {
+                        p == "MUSIC_PAGE_TYPE_ARTIST" || p == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+                    })
+            });
+            sections.push(Section {
+                title,
+                kind,
+                items,
+                more_browse_id,
+                more_params,
+                strapline,
+                seed,
+                seed_round,
+            });
         }
     }
     HomePage { chips, sections, continuation: continuation_token(root) }
@@ -1640,6 +1690,66 @@ mod tests {
         // Dropping it here left Quick picks without "Go to album" (issue #253).
         assert_eq!(song.album_id.as_deref(), Some("MPREb_old"));
         assert_eq!(home.continuation.as_deref(), Some("HOME_MORE"));
+
+        // Saved and read back (a front-end's cache of the last feed), it is the same feed: kinds
+        // come back as the parser's names, and one this build does not know is no shelf kind.
+        let json = serde_json::to_value(&home).unwrap();
+        let back: HomePage = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+        assert_eq!(back.sections[0].kind, Some("mixed_for_you"));
+        assert_eq!(back.sections[2].items[0].kind, "song");
+        let mut odd = json;
+        odd["sections"][0]["kind"] = "some_new_shelf".into();
+        let back: HomePage = serde_json::from_value(odd).unwrap();
+        assert_eq!(back.sections[0].kind, None);
+    }
+
+    /// A shelf YouTube grew from one artist or album says so over its title, with that seed's
+    /// picture beside it ("SIMILAR TO" over an artist's name); the round crop marks a person.
+    #[test]
+    fn a_seeded_shelf_keeps_its_strapline_and_picture() {
+        let card = json!({ "musicTwoRowItemRenderer": {
+            "title": { "runs": [{ "text": "An album" }] },
+            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_x" } }
+        } });
+        let shelf = |header: Value| {
+            json!({ "musicCarouselShelfRenderer": {
+            "header": { "musicCarouselShelfBasicHeaderRenderer": header },
+            "contents": [card.clone()]
+        } })
+        };
+        let root = json!({ "contents": [
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "SIMILAR TO" }] },
+                "title": { "runs": [{ "text": "Some Artist" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "small.jpg" }, { "url": "big.jpg" }] },
+                    "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+                } }
+            })),
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "MORE FROM" }] },
+                "title": { "runs": [{ "text": "An album" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "cover.jpg" }] }
+                } }
+            })),
+            shelf(json!({ "title": { "runs": [{ "text": "Plain" }] } }))
+        ] });
+        let home = parse_home(&root);
+        let got: Vec<_> = home
+            .sections
+            .iter()
+            .map(|s| (s.strapline.as_deref(), s.seed.as_deref(), s.seed_round))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("SIMILAR TO"), Some("big.jpg"), true),
+                (Some("MORE FROM"), Some("cover.jpg"), false),
+                (None, None, false)
+            ]
+        );
     }
 
     /// A song *card* (`musicTwoRowItemRenderer`, used by home shelves and the artist page's

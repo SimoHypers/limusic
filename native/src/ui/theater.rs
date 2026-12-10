@@ -30,7 +30,7 @@ use gpui_component::menu::DropdownMenu as _;
 use gpui_component::slider::SliderState;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{Rating, SongItem};
-use limusic_core::state::{AppState, RepeatMode};
+use limusic_core::state::AppState;
 
 use super::nav::{self, Page, Ui};
 use super::now::Flash;
@@ -759,17 +759,22 @@ impl Chrome {
     }
 
     /// The time in the UI's language's way (`toLocaleTimeString`, hour and minute).
-    // shortcut: Automatic is 12-hour for English and 24-hour for the rest; upgrade when a locale
-    // time formatter lands in i18n.rs.
     fn clock_text(&self) -> String {
-        let db = &self.state.db;
-        let h12 = match db.get_setting(CLOCK_FORMAT_KEY).as_deref() {
-            Some("12") => true,
-            Some("24") => false,
-            _ => crate::i18n::current(db.get_setting("locale").as_deref()) == "en",
-        };
-        chrono::Local::now().format(if h12 { "%-I:%M %p" } else { "%H:%M" }).to_string()
+        time_of_day(&self.state, chrono::Local::now())
     }
+}
+
+/// `at` as the clock shows it, hour and minute: the queue's end time reads the same way.
+// shortcut: Automatic is 12-hour for English and 24-hour for the rest; upgrade when a locale
+// time formatter lands in i18n.rs.
+pub(super) fn time_of_day(state: &AppState, at: chrono::DateTime<chrono::Local>) -> String {
+    let db = &state.db;
+    let h12 = match db.get_setting(CLOCK_FORMAT_KEY).as_deref() {
+        Some("12") => true,
+        Some("24") => false,
+        _ => crate::i18n::current(db.get_setting("locale").as_deref()) == "en",
+    };
+    at.format(if h12 { "%-I:%M %p" } else { "%H:%M" }).to_string()
 }
 
 /// A round ghost button in the dock, at `box_px` with its icon at `icon_px`.
@@ -995,8 +1000,8 @@ impl Render for Chrome {
                     .size(px(40.))
                     .rounded_full()
                     .tooltip(t("a11y.track_options"))
-                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, _, cx| {
-                        tracks::track_menu(m, &menu, tracks::From::Bar { narrow: false }, cx)
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
+                        tracks::track_menu(m, &menu, tracks::From::Bar, window, cx)
                     });
                 d.when(!local, |d| {
                     d.child(
@@ -1026,16 +1031,7 @@ impl Render for Chrome {
             },
         );
 
-        let (repeat_icon, next_mode) = match repeat.as_str() {
-            "all" => ("RepeatIcon", RepeatMode::One),
-            "one" => ("RepeatOne01Icon", RepeatMode::Off),
-            _ => ("RepeatIcon", RepeatMode::All),
-        };
-        let repeat_label = match repeat.as_str() {
-            "all" => t("player.repeat_all"),
-            "one" => t("player.repeat_one"),
-            _ => t("player.repeat_off"),
-        };
+        let (repeat_icon, next_mode, repeat_label) = bar::repeat_step(&repeat);
         let (step, step_icon) = if g.short { (40., 20.) } else { (48., 24.) };
         let st = self.state.clone();
         let transport = div()

@@ -9,7 +9,7 @@
 use gpui::{div, prelude::*, px, relative, Div};
 use gpui_component::skeleton::Skeleton;
 
-use super::cards::CARD_W;
+use super::cards::{CARD_W, PICK_TEXT, PICK_W};
 use crate::theme;
 
 /// The web UI's `rounded` on a skeleton's text lines.
@@ -17,11 +17,10 @@ const LINE_R: f32 = 4.;
 
 /// A card: the cover, a title line and a shorter subtitle.
 pub fn card() -> Div {
-    let side = CARD_W - 16.;
+    let side = CARD_W;
     div()
         .w(px(CARD_W))
         .flex_none()
-        .p_2()
         .flex()
         .flex_col()
         .gap_2()
@@ -41,12 +40,25 @@ pub fn grid(n: usize) -> Div {
     div().flex().flex_wrap().gap_4().children((0..n).map(|_| card()))
 }
 
+/// Home's Top picks: a heading over a row of tall cards.
+pub fn picks() -> Div {
+    div().child(Skeleton::new().mb_3().h_6().w(px(120.)).rounded(px(LINE_R))).child(
+        div().flex().gap_4().overflow_hidden().children((0..6).map(|_| {
+            Skeleton::new()
+                .w(px(PICK_W))
+                .h(px(PICK_W + PICK_TEXT))
+                .flex_none()
+                .rounded(theme::radius_xl())
+        })),
+    )
+}
+
 /// `n` shelves, each a heading over a row of six cards (Home's `shelfSkeletons`).
 pub fn shelves(n: usize) -> Div {
     div().flex().flex_col().gap_12().children((0..n).map(|_| {
         div()
             .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(px(LINE_R)))
-            .child(div().flex().gap_2().overflow_hidden().pb_2().children((0..6).map(|_| card())))
+            .child(div().flex().gap_4().overflow_hidden().pb_2().children((0..6).map(|_| card())))
     }))
 }
 

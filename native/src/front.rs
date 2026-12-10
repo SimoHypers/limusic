@@ -235,6 +235,7 @@ icons!(
     Queue01Icon,
     Radio02Icon,
     Refresh01Icon,
+    Refresh03Icon,
     RepeatIcon,
     RepeatOne01Icon,
     Search01Icon,

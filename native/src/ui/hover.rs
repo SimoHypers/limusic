@@ -20,10 +20,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement,
-    AnyView, App, Bounds, ContentMask, Context, Div, ElementId, Entity, GlobalElementId, Hsla,
-    InspectorElementId, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, RenderImage, Rgba, Stateful, Window,
+    canvas, div, point, prelude::*, size, AnyElement, AnyView, App, Bounds, ContentMask, Context,
+    Div, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage, Stateful, Window,
 };
 
 use gpui_component::ActiveTheme as _;
@@ -32,16 +31,13 @@ use super::motion;
 use super::nav::Ui;
 
 thread_local! {
-    /// The pictures a page painted under its surfaces (Home's header canvas, Search's wash and its
-    /// top result's light) and where it last drew each, bottom first. A copy over one is painted
-    /// on it, not on `background`, or it would show as a plain box on the wash (D24).
-    pub static BACKDROP: RefCell<Vec<(Arc<RenderImage>, Bounds<Pixels>)>> =
+    /// The pictures a page painted under its surfaces (Home's header light, Search's wash and its
+    /// top result's light), where it last drew each and the box it was clipped to, bottom first. A
+    /// copy over one is painted on it, not on `background`, or it would show as a plain box on the
+    /// wash (D24).
+    pub static BACKDROP: RefCell<Vec<(Arc<RenderImage>, Bounds<Pixels>, Bounds<Pixels>)>> =
         const { RefCell::new(Vec::new()) };
     static UNDER: Cell<bool> = const { Cell::new(false) };
-    /// The fades at the ends of the rows the page drew, and whether each fades toward its left.
-    /// A copy over one is faded the same, or a lit card at a row's end stands out of its fade. The
-    /// page clears it when it draws; a page reused from its cache keeps it, being where it was.
-    pub static FADES: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
     /// The band a page's own sticky header paints over its list (Home's chips, Search's field),
     /// reported by [`cover`] while the header is pinned. A copy is clipped below it like the page's
     /// rows are, or a card scrolling under the header paints its copy over it: this layer is above
@@ -70,54 +66,6 @@ fn clip_below_cover(clip: Bounds<Pixels>, cover: Option<Bounds<Pixels>>) -> Boun
     }
     let top = band.bottom().max(clip.top()).min(clip.bottom());
     Bounds::new(point(clip.left(), top), size(clip.size.width, clip.bottom() - top))
-}
-
-/// A row end's fade over `zone`, from what is under it (`bg`, or Home's header canvas where that
-/// runs) to nothing, toward its left edge or its right.
-pub fn paint_fade(window: &mut Window, zone: Bounds<Pixels>, left: bool, bg: Hsla) {
-    let edge = if left { zone.left() } else { zone.right() };
-    let band = |window: &mut Window, b: Bounds<Pixels>, c: Hsla| {
-        let (from, to) = (linear_color_stop(c, 0.), linear_color_stop(c.opacity(0.), 1.));
-        window.paint_quad(gpui::fill(b, linear_gradient(if left { 90. } else { 270. }, from, to)));
-    };
-    let backdrop =
-        BACKDROP.with_borrow(|b| b.iter().rev().find(|(_, at)| at.intersects(&zone)).cloned());
-    let Some((art, at)) = backdrop else { return band(window, zone, bg) };
-    // The canvas changes colour downwards: a band every 4px, in the colour at its edge.
-    let (top, bottom) = (f32::from(zone.top()), f32::from(zone.bottom()));
-    let mut y = top;
-    while y < bottom {
-        let h = (bottom - y).min(4.);
-        let c = canvas_colour(&art, at, f32::from(edge), y + h / 2.).unwrap_or(bg);
-        band(window, Bounds::new(point(zone.left(), px(y)), size(zone.size.width, px(h))), c);
-        y += h;
-    }
-}
-
-/// The colour of Home's header canvas `art`, stretched over `at` as `room::stretch` does (its
-/// outermost texels cut off), at (x, y); none below it, where the page's background is.
-fn canvas_colour(art: &RenderImage, at: Bounds<Pixels>, x: f32, y: f32) -> Option<Hsla> {
-    if y >= f32::from(at.bottom()) {
-        return None;
-    }
-    let s = art.size(0);
-    let (w, h) = (s.width.0 as usize, s.height.0 as usize);
-    let bytes = art.as_bytes(0)?;
-    let texel = |d: f32, from: Pixels, len: Pixels, n: usize| {
-        ((d - f32::from(from)) / f32::from(len) * (n as f32 - 2.) + 0.5).clamp(0., n as f32 - 1.)
-    };
-    let (fx, fy) = (texel(x, at.left(), at.size.width, w), texel(y, at.top(), at.size.height, h));
-    let (x0, y0) = (fx as usize, fy as usize);
-    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-    let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-    let at_px = |x: usize, y: usize, c: usize| bytes[(y * w + x) * 4 + c] as f32 / 255.;
-    // BGRA.
-    let [b, g, r] = [0, 1, 2].map(|c| {
-        let top = at_px(x0, y0, c) + (at_px(x1, y0, c) - at_px(x0, y0, c)) * tx;
-        let low = at_px(x0, y1, c) + (at_px(x1, y1, c) - at_px(x0, y1, c)) * tx;
-        top + (low - top) * ty
-    });
-    Some(Rgba { r, g, b, a: 1. }.into())
 }
 
 /// Whether the copy being drawn sits on Home's header canvas: its face then leaves out its opaque
@@ -427,7 +375,9 @@ impl Render for HoverLayer {
                 // The loader turns.
                 window.request_animation_frame();
             }
-            let under = BACKDROP.with_borrow(|b| b.iter().any(|(_, at)| at.intersects(&l.bounds)));
+            let under = BACKDROP.with_borrow(|b| {
+                b.iter().any(|(_, at, clip)| at.intersect(clip).intersects(&l.bounds))
+            });
             UNDER.set(under);
             let face = (l.draw)(Look { t, zoom, play, busy: l.held, since: l.since }, window, cx);
             UNDER.set(false);
@@ -437,11 +387,15 @@ impl Render for HoverLayer {
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.paint_quad(gpui::fill(b, bg));
-                        for (art, at) in BACKDROP.with_borrow(|x| x.clone()) {
-                            // Clipped to the picture too: a top result's light ends at its card.
-                            let clip = b.intersect(&at);
+                        for (art, at, clip) in BACKDROP.with_borrow(|x| x.clone()) {
+                            // Clipped as the page clipped it (a top result's light ends at its
+                            // card), by a mask: a picture cut short by its bounds shifts by up to
+                            // half a texel, which over a stretched light is a visible step.
+                            let clip = b.intersect(&at).intersect(&clip);
                             if !clip.is_empty() {
-                                super::room::stretch(window, clip, at, art);
+                                window.with_content_mask(Some(ContentMask { bounds: clip }), |w| {
+                                    super::room::stretch(w, at, at, art)
+                                });
                             }
                         }
                     },
@@ -457,26 +411,7 @@ impl Render for HoverLayer {
                 .w(at.size.width)
                 .h(at.size.height)
                 .children(base)
-                .child(face)
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |b, _, window, _| {
-                            for (zone, left) in FADES.with_borrow(|f| f.clone()) {
-                                if zone.intersects(&b) {
-                                    let mask = Some(ContentMask { bounds: b });
-                                    window.with_content_mask(mask, |window| {
-                                        paint_fade(window, zone, left, bg)
-                                    });
-                                }
-                            }
-                        },
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                );
+                .child(face);
             faces.push(Pinned { key: l.key.clone(), child: placed.into_any_element() });
         }
         let mut i = 0;
@@ -583,6 +518,7 @@ impl Element for Pinned {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::px;
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))

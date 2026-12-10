@@ -494,6 +494,9 @@ impl DetailPage {
 
     /// Play next or Add to queue, the ticked songs only: never the rest of the list after them.
     pub(super) fn queue_selected(&mut self, next: bool, cx: &mut Context<Self>) {
+        if let Some(name) = self.name() {
+            super::queue::remember_art(&name, self.art(), cx);
+        }
         nav::enqueue(cx, self.picked_songs(), next, self.name(), None);
     }
 
@@ -671,7 +674,44 @@ impl DetailPage {
     }
 
     fn play(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
-        play_source(self.source(), start, shuffle, cx)
+        if let Some(item) = self.as_recent() {
+            super::home::note_recent(&nav::state(cx), &item);
+        }
+        let src = self.source();
+        super::queue::remember_art(&src.2, self.art(), cx);
+        play_source(src, start, shuffle, cx)
+    }
+
+    /// The page's own picture, which the queue's "Playing from" shows while its songs play.
+    fn art(&self) -> Option<String> {
+        match &self.data {
+            Some(Data::Album(a)) => a.thumbnail.clone(),
+            Some(Data::Playlist(p)) => p.cover.clone().or(p.thumbnail.clone()),
+            Some(Data::Artist(a)) => a.avatar.clone().or_else(|| a.thumbnail.clone()),
+            None => None,
+        }
+    }
+
+    /// The page as Jump back in's card: an album or a playlist, as its header shows it.
+    fn as_recent(&self) -> Option<BrowseItem> {
+        let (kind, id, title, subtitle, thumbnail) = match (&self.data, &self.page) {
+            (Some(Data::Album(a)), Page::Album(id)) => {
+                ("album", id, a.title.clone(), a.artist.clone(), a.thumbnail.clone())
+            }
+            (Some(Data::Playlist(p)), Page::Playlist(id)) => {
+                let art = p.cover.clone().or(p.thumbnail.clone());
+                ("playlist", id, p.title.clone(), p.subtitle.clone(), art)
+            }
+            _ => return None,
+        };
+        Some(BrowseItem {
+            kind,
+            id: id.clone(),
+            title: title?,
+            subtitle,
+            thumbnail,
+            ..header_item()
+        })
     }
 
     /// Whether a playlist is in the library: what this page last did to it, else the library's own
@@ -760,6 +800,7 @@ impl DetailPage {
         let Some(Data::Artist(a)) = &self.data else { return };
         let Some(pid) = a.top_songs_id.clone() else { return self.play(None, true, cx) };
         let (fallback, name) = (a.top_songs.clone(), a.name.clone().unwrap_or_default());
+        super::queue::remember_art(&name, self.art(), cx);
         nav::open_player(cx);
         nav::run(cx, move |st| {
             Box::pin(async move {
@@ -933,12 +974,13 @@ impl DetailPage {
             )
             .child(more_button("album-more", muted, cx, {
                 let page_item = item.clone();
-                move |m, _, cx| {
+                move |m, window, cx| {
                     let songs = songs.clone();
                     cards::item_menu_then(
                         m,
                         &page_item,
                         move |m| save_to_playlist(m, songs, partial),
+                        window,
                         cx,
                     )
                 }
@@ -1144,7 +1186,7 @@ impl DetailPage {
                         let page_item = item.clone();
                         let savable = account && !local && id != ON_REPEAT_ID;
                         let (pid, this) = (id.clone(), this.clone());
-                        move |m, _, cx| {
+                        move |m, window, cx| {
                             let songs = songs.clone();
                             let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
                             let m = cards::item_menu_then(
@@ -1157,6 +1199,7 @@ impl DetailPage {
                                     }
                                     m.separator().item(library_entry(saved, card, pid, this))
                                 },
+                                window,
                                 cx,
                             );
                             match mine.clone() {
@@ -1498,7 +1541,11 @@ impl DetailPage {
                                 let range = ev.modifiers().shift;
                                 this.update(cx, |this, cx| this.pick(i, range, cx));
                             } else {
-                                let src = this.read(cx).source();
+                                let (src, art) = {
+                                    let page = this.read(cx);
+                                    (page.source(), page.art())
+                                };
+                                super::queue::remember_art(&src.2, art, cx);
                                 play_source(src, Some(i), false, cx);
                             }
                         },
@@ -1514,16 +1561,15 @@ impl DetailPage {
                 let border = cx.theme().border;
                 let more =
                     cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
+                // No side padding: a shelf runs to the page's edge and keeps its own margin (D57).
                 div()
-                    .px_6()
                     .pt_8()
                     .when(first, |d| d.mt_2().border_t_1().border_color(border))
                     .child(cards::shelf(
                         &format!("detail-{i}"),
                         &s.title,
-                        None,
                         items,
-                        self.now.as_deref(),
+                        cards::Shape::Cards,
                         more,
                         &scroll,
                         window,
@@ -1812,8 +1858,6 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 
 impl Render for DetailPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The shelves drawn below say where their fades are.
-        super::hover::FADES.take();
         div().size_full().child(
             list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full(),

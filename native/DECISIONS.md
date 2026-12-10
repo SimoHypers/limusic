@@ -937,6 +937,235 @@ header, and its clip was the whole page.
 way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
 floating control over the page occludes the surface, it does not clip the copy.
 
+### D57. Home redrawn: Top picks, shelves to the edge, a quieter card hover (2026-12-10, maintainer)
+Refines D24, D34, D56.
+**Decision:** Home keeps its greeting on the playing cover's light and loses the search box and
+the avatar; History and Refresh sit at the header's right. The mood chips scroll away with the page
+instead of pinning. The first row is Top picks: tall cards (`cards::pick`), the cover over a panel
+in the colour of its foot, darkened until white reads on it, each labelled with the shelf it came
+from. They are taken out of the feed's first page (`home::take_picks`): the account's mixes, then
+up to four each of Daily discover and New releases; with none of those, the first shelf of cards
+leads. Every shelf (`cards::shelf`: Home, Search, the detail pages) runs to the page's right edge
+with no end fades, its heading and first card keeping the 24px margin. Its heading is smaller and
+has no icon, and its title with a chevron after it is its See all (the separate See all link is
+gone, from Search's song lists too). Its arrows keep their room when one is hidden, with a line
+between them that shows where the row is, and 16px between its cards. A card is plain: the cover
+at the card's full width, under a hairline in the ink at a tenth (so it takes the cover's own
+colour), the caption below, no padding. A playlist is a card like any other (no sheet stack), a
+shelf of songs draws song cards (no columns of rows), and a shelf of music videos draws 16:9 cards.
+A card's hover dims its picture and fades in play at the bottom left and the ⋯ at the bottom right;
+nothing zooms or lifts, and the card takes no wash. After Top picks, Heavy rotation: the albums
+this device played three times or more in 30 days, with their counts, from the Stats query.
+**Why:** the maintainer found Home the weakest page, crowded and cheap-looking, and took another
+player's home as the model: one row of a different shape gives the page a lead, uniform shelves around it
+read calm, and a card cut by the window's edge says the row goes on better than a fade. The search
+box was a third way to search, after the sidebar and Ctrl+K. The maintainer rejected the song
+shelves' columns of rows and the playlist stack outright after the first pass. YouTube sends each
+account a different home, which is what kept breaking Edit home; Top picks needs no particular
+shelf, and Heavy rotation needs no YouTube at all.
+**Binds:** nothing on Home depends on a given YouTube shelf being in the feed. A shelf's caller
+gives it no side padding. Edit home (D34) comes after this pass, on the same rule.
+
+### D58. Menus open on a strip of quick actions and read in groups (2026-12-10, maintainer)
+Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
+**Decision:** a song's menu opens on a row of icon buttons: like, dislike (each lit in the primary
+colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
+added to, in one click, then "Add to playlist" as a submenu of every playlist the song can go in,
+ending in New playlist; then play next, add to queue, radio; then go to artist (a submenu naming
+each, with their picture, when several are credited with a page), go to album, copy link; then block artist and remove
+together. An album's or playlist's menu names it ("Play "Name"", "Shuffle
+"Name"", clipped to 32 characters) and, signed in, carries its library button and Share in the
+strip; with only Share to offer there is no strip and Share is the last row. An album's menu goes
+to its artist, and every menu with a link copies it in one click. The lit row is a solid pill (the
+foreground at 16% over the popover), not the page's faint hover wash. A calmer rhythm: 28px rows,
+16px icons 10px from the label, groups parted by a hairline with 3px either side, strip buttons
+32px with hairlines between them, the popover rounded at `radius_lg`, fading in over 120 ms.
+**Why:** the actions people reach for most were rows among a dozen, and saving to the usual
+playlist took a dialog every time. No frosted background: GPUI cannot blur what lies behind an
+element, and a baked blur of the page would redraw with it (#341's lesson). A see-through menu without the
+blur was tried and dropped: sharp art behind the text is noise, not glass. After launch (the
+maintainer's call, 2026-12-10): a backdrop-blur step patched into GPUI's renderers (core scene,
+wgpu, DirectX, Metal), which the wgpu renderer can take where it already ends its pass for paths;
+menus first, then the bar, dialogs and panels.
+**Binds:** every menu builds through `tracks::track_menu` or `cards::item_menu(_then)`, which take
+the `Window` and the menu's `Context` (a submenu is an entity). The strip is the kit's
+`PopupMenuItem::Strip(vec![StripButton::new(icon, label, lit, on_click)])`, a vendored patch marked
+`LIMUSIC`: arrows reach it as a row, Left and Right move along it, Enter presses. A one-click
+playlist add goes through `picker::add` with `Mode::Skip`, which also records the playlist as the
+last used (`picker::LAST_PLAYLIST`). An artist's picture in a menu comes from the library, else from their
+page, fetched only when the submenu shows them, once a session per artist (`tracks::face`).
+
+### D59. Home's light moves, Home opens on its last feed, and what plays marks its card (2026-12-10, maintainer)
+Refines D23, D42, D57.
+**Decision:** Home's header light is a view of its own (`sky::Sky`) that the shell lays under the
+Home page, never inside it. It paints the playing cover's main colours (k-means, at most five, each
+weighted by its share) as soft pools over a wash of their mean, and the pools drift slowly while
+music plays, the window has focus, the header is on screen and motion is on, at ten ticks a second.
+Anything else stands it still, and a still header costs nothing. A new cover crossfades in over
+1.2 s, and the light scrolls at half the page's speed. Its pools go to `hover::BACKDROP`, whose
+entries now carry a clip as well as a place.
+Home's first page is saved, keyed by account and language, and Home opens on it at once while the
+fresh feed loads behind. The fresh feed replaces only the rows below the one on screen, or the
+whole list while the reader is still at the top or Top picks are unchanged above them; a refresh
+that fails keeps the saved feed. A feed that arrives from the network fades and rises in over its
+skeleton (320 ms, 12px, 45 ms apart for up to six rows); a saved one shows at once.
+The card of the song playing, or of the album it plays from, takes a 2px ring in the primary
+colour, a speaker badge at its top left and its title in primary. The mark is still, holds no
+control and no text.
+A shelf YouTube sends with a strapline and a seed picture ("Similar to" over an artist or a cover)
+draws the picture before its title, round for an artist, with the strapline over the title.
+**Why:** the maintainer asked for a Home that feels alive and opens without a wait. YouTube's home
+takes one to three seconds to answer, and a skeleton on every launch read as slow. The drift was
+measured at about 42M more user instructions a second than a still page (about 4M a tick, the
+shell's redraw, D23), which is why it runs at ten ticks and only while seen. A moving equaliser on
+the playing card would cost either a stepped look at that rate or the shell's redraw every frame,
+so the mark is still. A saved feed that swapped wholesale under a reader who had scrolled would
+move the row they were reading.
+**Binds:** a moving backdrop is a view the shell owns beside the page; the page itself still
+animates nothing (D42). A cached page shows at once and refreshes behind without moving what is on
+screen. A "this is playing" mark is still and carries no transport (the player bar keeps those).
+
+### D60. Home's known shelves each take a shape of their own (2026-12-10, maintainer)
+Refines D57.
+**Decision:** a shelf is drawn in a `cards::Shape`, and Home picks it by the shelf's kind
+(`home::shape_of`). Trending songs is `Ranked`: each card after its place in the row as big type in
+the heading face. New releases and Fresh finds are `Lead`: the first item a wide card, its cover
+beside a panel in its own colour (Top picks' tint), the release kind YouTube names ("Single", "EP")
+as a small label over the title, then plain cards. Featured playlists and From the community are
+`Tiles`: two card slots wide and lower than a card, the cover inset at the left of a card-coloured
+panel with the title over two lines and the subtitle. Listen again is `Large`: 200px cards, fewer
+to a screen. Heavy rotation is `Counts`: the play count leads each caption as big type. Every other
+kind, every shelf on another page, and any kind Home does not know stay `Cards`. Artist shelves
+keep their poster, already a shape of its own. Quick picks stays plain cards until the maintainer
+decides on a paged grid of song tiles, which sits close to the rejected columns of rows.
+Every card shape draws its rest and its lit copy from one face function through `cards::surface`.
+**Why:** with every shelf the same row of square cards, nothing told one section from another and
+the page had no rhythm after Top picks. A shape per known section lets a glance say what it is, and
+the type carries the data (a chart's place, a play count) instead of an illustration. The release
+kind comes from the subtitle only where the item links an artist and the first part is none of
+them, so an unlinked artist's name is never shown as a kind.
+**Binds:** a shape is chosen by kind and falls back to `Cards`, so nothing depends on a shelf being
+in the feed (D57). A new shape is one face function through `cards::surface`, theme tokens only,
+and its slot width in `seeded_shelf`; a shape whose first item is wider shifts the windowed run
+after it (`Lead`), it never breaks the one-pitch run of the rest.
+
+### D61. Home shapes a shelf by what it holds, leads with the mixes, and has rows of its own (2026-12-10, maintainer)
+Refines D57, D60.
+**Decision:** a Home shelf whose kind D60 does not name takes its shape from what it holds:
+albums `Lead`, playlists `Tiles`, songs `Cards`, videos and artists their own cards. When the shelf
+above already looks that way it takes the next one along (albums `Cards`, playlists and songs
+`Large`), so no two shelves running look alike. Quick picks is `Grid`: songs as small tiles, a
+48px cover beside the title and artist, four to a column, a hairline between them, the columns
+paged sideways like any shelf. YouTube shelves with fewer than four cards are dropped; a shelf Top
+picks takes four from gives all it has when four would leave a scrap. When the feed's first page
+has no Mixed for you, Home loads up to two more pages before it draws, so Top picks leads with the
+mixes; a page that fails stays for scrolling to ask again. Under Top picks come three rows of
+Home's own, from this device and never from YouTube, each shown only with enough to fill it and
+never on a mood's feed: Jump back in (the albums and playlists plays last started from, wide
+tiles, from four), Heavy rotation, and Around this hour (the songs played most from an hour before
+now to two after over 60 days, large covers, from six). Jump back in is kept under the native
+setting `native_recents` (twenty, newest first), noted where a card's play button or a detail
+page's play starts an album or a playlist, and read again each time Home is opened, never while it
+is on screen.
+**Why:** YouTube names each account's shelves its own way and changes them by the day; on the
+maintainer's feed D60's kinds reshaped three of eleven shelves and the rest were the same row. What
+a shelf holds is in every feed. That account's first page held three shelves, with the mixes two
+pages on, so Top picks fell back to Listen again; the extra pages are the ones scrolling would
+load, at most two more requests per Home load. Rows of one to three cards read as scraps (the
+maintainer's call), and so was the grid, after the columns of rows were rejected (D57): tiles
+with covers in pages, not track rows. Home's own rows are the only sections every listener is sure
+to have. Your artists waits: Stats keeps artist photos only while the window lives, and a request
+per artist on each Home load is not acceptable. Recently added has no local record to come from.
+**Binds:** a Home shape comes from the kind when D60 names it, else from what the shelf holds,
+and never repeats the shelf above unless the kind insists. Home's own rows send nothing to YouTube.
+The extra pages are fetched only for the plain feed, only while the mixes are missing, at most two.
+A list that changes under the reader waits until the page is opened again.
+
+### D62. Playlist shelves take banners, coloured tiles or large cards, the least drawn first (2026-12-10, maintainer)
+Refines D60, D61.
+**Decision:** a tile is a small lead card: each in its own cover's colour (Top picks' tint), the
+cover flush at its left and running into the panel, the title in the heading face in white, one
+face with the lead card at another size. A banner is a new shape: the cover filling a 16:9 card
+(320 wide), its colour running down from the top where the title sits, play and the ⋯ over the
+picture's foot. A Home shelf of playlists takes whichever of banner, large cards and tiles the page
+has drawn least so far, never the look of the shelf above; From the community and Featured
+playlists no longer pin tiles by kind. Jump back in keeps the tiles. A song tile in Quick picks'
+grid shows a plain play mark on its dimmed cover, no disc, and has no button of its own: the whole
+tile plays.
+**Why:** the maintainer found the card-coloured tile (the cover inset in a grey panel) bland, and
+on the maintainer's feed it drew four rows (Jump back in, From your library, From the community, a mood
+playlist shelf). Colour from each cover makes a row of tiles lively without an illustration, and
+a third playlist shape plus the least-drawn rule spreads the looks down the page. The disc on a
+48px cover read as heavy.
+**Binds:** no shape takes over Home: a content-picked shape is the least drawn of its options. A
+card coloured by its cover reads its tint in the render that draws it (`tint_of`, D51), and its
+words over the colour are white, as Top picks' and the lead's are.
+
+### D63. Mixes get a row and a card of their own, Top picks samples the shelves, stations are tagged (2026-12-10, maintainer)
+Refines D57, D60, D61, D62.
+**Decision:** the account's mixes leave Top picks. Their shelf leads YouTube's shelves (the extra
+pages of D61 still fetch it) and is drawn as `Mixes`: each mix's art cropped to its middle at
+16:9 over a panel in its own colour, the mix's name in big type in the heading face, the artists
+under it on two lines. Top picks takes two items from each shelf of albums or playlists that keeps
+four after it, in the feed's order, up to ten, each under its shelf's title; what Jump back in
+shows is passed over, and fewer than two such shelves give no Top picks at all. YouTube's
+"Listen together" shelf of artists' 24/7 streams is headed "Stations" alone (no strapline, no Play
+all), and each card carries a STATION tag in the danger red at its picture's bottom right. Every
+`Lead` shelf draws all its items as lead cards, not only the first. A tile or lead card shows the
+item's own kind (Playlist, Album) when its subtitle names none. Heavy rotation's count is a small
+"50 plays" tag, white on black at the cover's bottom right, and the caption is a card's own. A tag
+fades out as the ⋯ fades in over the same corner.
+**Why:** the maintainer did not want Top picks to be a mixes section, and the mixes' art clashed
+with it: YouTube bakes "My Mix 03" into the foot of the square, where the pick's panel fades in. The
+16:9 crop drops that band and keeps the artists' photo, so the name is set once, by us. Sampling
+the shelves gives Top picks a reason on any feed, with varied labels. "Listen together" is also our
+own feature's name, its strapline read as clutter, and playing all of a row of live streams means
+nothing. The first lead card was the one the maintainer liked, and a playlist tile beside an
+album's with no label read as inconsistent. The big count beside the caption was crammed.
+**Binds:** mixes are never Top picks. Top picks depends on no particular shelf (D57). A word on a
+picture is a tag at its bottom right that yields to the ⋯ (`cards::Tag`).
+
+### D64. The queue header goes past the Tauri app's, and the UI remembers its source's cover (2026-12-10, from the maintainer)
+Refines D39.
+**Decision:** the queue header shows the source's picture beside
+"Playing from", the time left with the clock time it runs out ("until 5:00 PM", only while
+playing and not on repeat), and one row of icon buttons: shuffle, repeat and autoplay, lit in the
+primary colour when on, then Save queue to playlist (without autoplay's rows) and a Clear menu:
+Clear added songs (Play next and Add to queue, off when there are none) or Clear entire queue
+(`AppState::clear_queue`: playback stops, nothing is current, and the cleared queue becomes the
+one Back to restores, so the empty panel offers it as an undo). The Autoplay switch is gone. The
+playing row sits on a `muted` card at 60%. "Playing from" and its picture follow the playing row's
+block: an album or playlist added with Play next or Add to queue (`queued_from`) names itself
+while it plays. Upcoming rows get a heading where their block changes ("Continue
+playing"): "Up next / From X" over an added album, "Up next / Added by you" over songs added one
+at a time, "Continue playing / From <source>" when the queue's own list resumes, and autoplay's in
+the same shape; none while shuffled, when the blocks are mixed into one list (the maintainer
+found a shuffled queue cut into many one-song sections); each a 56px list row, so the list stays uniform. The engine keeps only the source's name, so the picture comes from
+the page: whatever starts a queue from a page calls `queue::remember_art(name, picture)`, which
+keeps the last eight names in the `native_queue_art` setting; a queue with no picture remembered
+shows its first song's art (an album's cover, a radio's seed).
+**Why:** the maintainer asked for the queue's buttons and the source's cover. Shuffle and repeat
+repeat the player bar's on purpose: here they act on the list being read. Carrying the picture
+through the engine would change `play_tracks`, the saved queue and the phone link for something
+only this header draws.
+**Binds:** a new way to start or queue songs from something with a picture calls `remember_art`
+with the name it passes as `source_name` or `from`. Every repeat button takes `bar::repeat_step`.
+
+### D65. Home's header gets its avatar and search box back; Refresh moves to the titlebar (2026-12-10, from the maintainer)
+Overturns D57's header.
+**Decision:** Home's header is `HomeHero.svelte`'s again: the account's picture before the
+greeting (signed in only), History and a 320px search box at the right, Enter running the search
+on the Search page. The box has the Search page's typeahead (`suggest`), its panel 416px wide and
+hanging off the field's right edge, as `HomeHero.svelte`'s. Refresh leaves Home for the titlebar, third after back and forward as in
+`Titlebar.svelte` (`Refresh03Icon` at 16px, never off), and fetches whatever page is on screen as
+F5 does (`nav::refresh`).
+**Why:** the maintainer found the header without them worse than before: the picture says whose
+home it is, and the box is where people go to type. Refresh acts on any page, so it belongs to the
+window, not to Home.
+**Binds:** no page adds a Refresh of its own for the whole page; F5 and the titlebar cover every
+page (a retry on an error state stays). A search field with suggestions implements `suggest::Host`
+and draws `suggest::keys` and `suggest::panel`; no page keeps a typeahead of its own.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

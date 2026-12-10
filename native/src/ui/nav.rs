@@ -210,6 +210,12 @@ pub fn forward(cx: &mut App) -> bool {
     step(cx, Nav::forward)
 }
 
+/// The titlebar's Refresh: the page on screen fetched again, as F5 does (`refreshView`).
+pub fn refresh(cx: &mut App) -> bool {
+    refetch_page(cx);
+    true
+}
+
 fn step(cx: &mut App, f: fn(&mut Nav) -> bool) -> bool {
     let nav = cx.global::<Ui>().nav.clone();
     nav.update(cx, |n, cx| {

@@ -1,5 +1,5 @@
-//! Home (`routes/+page.svelte`, `HomeHero.svelte`): the greeting on the playing cover's light, the
-//! mood chips, pinned to the top once the header has scrolled away, and YouTube Music's shelves,
+//! Home (`routes/+page.svelte`, `HomeHero.svelte`, redrawn in D57): the greeting on
+//! the playing cover's light, the mood chips, Top picks in tall cards, and YouTube Music's shelves,
 //! more of them loaded as the page nears its end.
 
 use std::sync::Arc;
@@ -7,25 +7,24 @@ use std::time::{Duration, Instant};
 
 use chrono::Timelike as _;
 use gpui::{
-    canvas, div, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative,
-    size, AnyElement, Bounds, Context, Div, Entity, EventEmitter, FontWeight, ListAlignment,
-    ListOffset, ListState, Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Window,
+    div, img, list, prelude::*, px, AnyElement, Context, Div, Entity, EventEmitter, FontWeight,
+    ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use image::imageops::FilterType;
-use image::RgbaImage;
 use innertube::models::browse::{HomeChip, Section};
-use innertube::SongItem;
+use innertube::BrowseItem;
 use limusic_core::state::AppState;
 
 use super::nav::{self, fetch, Page};
+use super::sky::Sky;
+use super::suggest::{self, Host, Typeahead};
 use super::tracks::Hi;
-use super::widgets::{button, cover_src, error_state, icon, thumb};
-use super::{cards, hover, motion, room};
+use super::widgets::{button, error_state, icon, thumb};
+use super::{cards, motion};
 use crate::i18n::t;
 use crate::model::Playback;
 use crate::theme;
@@ -42,8 +41,10 @@ pub struct Search(pub String);
 pub struct HomePage {
     state: Arc<AppState>,
     greeting: String,
+    /// The account's picture, signed in only (`HomeHero.svelte`).
     avatar: Option<String>,
     input: Entity<InputState>,
+    typeahead: Typeahead,
     chips: Vec<HomeChip>,
     chip_scroll: ScrollHandle,
     /// The chip the feed is for; none is "All".
@@ -51,39 +52,52 @@ pub struct HomePage {
     /// Bumped by every load, so a reply to an earlier one (chip A, B, then A again) is dropped.
     gen: u64,
     sections: Vec<Section>,
+    /// Top picks, taken out of `sections` (`take_picks`), and the shelf each came from.
+    picks: Vec<BrowseItem>,
+    labels: Vec<String>,
+    picks_scroll: ScrollHandle,
+    /// Jump back in: the albums and playlists plays last started from (`note_recent`).
+    recents: Vec<BrowseItem>,
+    recents_scroll: ScrollHandle,
+    /// Heavy rotation: the albums this device has played most these 30 days.
+    rotation: Vec<BrowseItem>,
+    rotation_scroll: ScrollHandle,
+    /// Around this hour: the songs this device plays at this time of day.
+    hour: Vec<BrowseItem>,
+    hour_scroll: ScrollHandle,
     continuation: Option<String>,
     status: Status,
     loading_more: bool,
     more_since: Instant,
     more_failed: bool,
     list: ListState,
+    /// What shows is the feed saved at the end of the last session (`saved_feed`), while the
+    /// fresh one loads behind it.
+    stale: bool,
+    /// When the feed on screen landed over the skeleton, while its rows arrive (`arriving`).
+    landed: Option<Instant>,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
-    /// The playing song: the header's light, and the row a song shelf lights.
-    song: Option<SongItem>,
-    /// The header's canvas, under the key of what it was baked from, and the one before it (the
-    /// hover layer may still draw it this frame).
-    hero: Option<(u64, Arc<RenderImage>)>,
-    spent: Option<Arc<RenderImage>>,
-    /// The header's and the chip row's heights, last laid out: the row pins once the header is
-    /// scrolled past, and leaves its room behind.
-    head_h: Pixels,
-    chips_h: Pixels,
-    /// This frame's: the chip row is pinned, and how far its background has faded in.
-    stuck: bool,
-    fill: f32,
+    /// How each shelf in `sections` is drawn (`shapes`).
+    shapes: Vec<cards::Shape<'static>>,
+    /// What plays: its song's id and its album's, for the card that holds it.
+    now: Option<(String, Option<String>)>,
+    /// The header's light, drawn by the shell under the page (D58).
+    pub(super) sky: Entity<Sky>,
     pub(super) up: Entity<BackToTop>,
 }
 
-/// Rows before the shelves: the header, the chips.
-const HEAD: usize = 2;
-/// The header's canvas (`h-[30rem]`) and the part the picture fills (`bottom-16`).
-const HERO_H: f32 = 480.;
-const HERO_ART: f32 = 416.;
-/// The sidebar, which the page's width leaves out.
-const SIDEBAR: f32 = 240.;
-
-impl EventEmitter<Search> for HomePage {}
+/// Home's own rows after Top picks (D61): Jump back in, Heavy rotation, Around this hour.
+const JUMP: usize = 3;
+const ROTATION: usize = 4;
+const HOUR: usize = 5;
+/// Rows before the shelves: the header, the chips, Top picks and Home's own rows.
+const HEAD: usize = 6;
+/// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
+/// after the row above it it starts.
+const ARRIVE: Duration = Duration::from_millis(320);
+const RISE: f32 = 12.;
+const STAGGER: f32 = 0.045;
 
 impl HomePage {
     pub(super) fn new(
@@ -112,27 +126,21 @@ impl HomePage {
             .filter(|u| !u.is_empty() && account["signedIn"].as_bool() != Some(false))
             .map(|u| thumb(u, 128));
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search")));
-        cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                let query = input.read(cx).value().trim().to_owned();
-                if !query.is_empty() {
-                    cx.emit(Search(query));
-                }
-            }
-        })
-        .detach();
-        cx.observe(&playback, |this, pb, cx| {
-            let song = pb.read(cx).now.clone();
-            let key = |s: &Option<SongItem>| {
-                s.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()))
-            };
-            if key(&song) != key(&this.song) {
-                this.song = song;
+        cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| match ev {
+            InputEvent::PressEnter { .. } => this.submit(cx),
+            InputEvent::Change => {
+                let typed = input.read(cx).value().trim().to_owned();
+                suggest::typed(this, typed, cx);
                 cx.notify();
             }
+            // Clicking anywhere else moves the focus away, which is when the panel goes.
+            InputEvent::Blur if this.typeahead.open.is_some() => {
+                this.typeahead.close();
+                cx.notify();
+            }
+            _ => {}
         })
         .detach();
-        let song = playback.read(cx).now.clone();
         let list = ListState::new(HEAD + 1, ListAlignment::Top, px(600.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
@@ -143,33 +151,64 @@ impl HomePage {
         });
         let page = cx.entity().downgrade();
         let up = cx.new(|_| BackToTop { list: list.clone(), page, on: false });
+        let sky = cx.new(|cx| Sky::new(list.clone(), &playback, cx));
+        let ids = |pb: &Playback| pb.now.as_ref().map(|s| (s.video_id.clone(), s.album_id.clone()));
+        cx.observe(&playback, move |this, pb, cx| {
+            // Playback notifies on every tick: only a new song redraws the cards.
+            let now = ids(pb.read(cx));
+            if now != this.now {
+                this.now = now;
+                cx.notify();
+            }
+        })
+        .detach();
+        let now = ids(playback.read(cx));
         let mut page = HomePage {
             state,
             greeting,
             avatar,
             input,
+            typeahead: Typeahead::default(),
             chips: Vec::new(),
             chip_scroll: ScrollHandle::new(),
             selected: None,
             gen: 0,
             sections: Vec::new(),
+            picks: Vec::new(),
+            labels: Vec::new(),
+            picks_scroll: ScrollHandle::new(),
+            recents: Vec::new(),
+            recents_scroll: ScrollHandle::new(),
+            rotation: Vec::new(),
+            rotation_scroll: ScrollHandle::new(),
+            hour: Vec::new(),
+            hour_scroll: ScrollHandle::new(),
             continuation: None,
             status: Status::Loading,
             loading_more: false,
             more_since: Instant::now(),
             more_failed: false,
             list,
+            stale: false,
+            landed: None,
             shelf_scroll: Vec::new(),
-            song,
-            hero: None,
-            spent: None,
-            head_h: px(0.),
-            chips_h: px(52.),
-            stuck: false,
-            fill: 0.,
+            shapes: Vec::new(),
+            now,
+            sky,
             up,
         };
-        page.load(None, cx);
+        // Before any feed shows: Top picks pass over what Jump back in holds (D63).
+        page.load_recents();
+        // The last feed at once, the fresh one behind it: a skeleton on every launch is the
+        // opposite of premium (D58).
+        match saved_feed(&page.state) {
+            Some(home) => {
+                page.show(home, None);
+                page.stale = true;
+                page.fetch(None, true, cx);
+            }
+            None => page.load(None, cx),
+        }
         page
     }
 
@@ -182,44 +221,183 @@ impl HomePage {
         self.load(self.selected.clone(), cx);
     }
 
+    /// Home is opened again: Jump back in takes in what was played since. Only then, never while
+    /// Home is on screen, where the card just played would move under the pointer.
+    pub(super) fn shown(&mut self, cx: &mut Context<Self>) {
+        if self.load_recents() {
+            cx.notify();
+        }
+        // The hour has moved on, or Stats cleared the history, since Home last showed.
+        if self.selected.is_none() {
+            self.load_rotation(cx);
+            self.load_hour(cx);
+        }
+    }
+
+    /// Reads Jump back in, shown from four up; whether it changed.
+    fn load_recents(&mut self) -> bool {
+        let list = recents(&self.state);
+        let list = if list.len() >= FEWEST { list } else { Vec::new() };
+        if list.iter().map(|i| &i.id).eq(self.recents.iter().map(|i| &i.id)) {
+            return false;
+        }
+        self.recents = list;
+        self.recents_scroll = ScrollHandle::new();
+        self.list.splice(JUMP..JUMP + 1, 1);
+        true
+    }
+
     fn load(&mut self, params: Option<String>, cx: &mut Context<Self>) {
+        self.fetch(params, false, cx);
+    }
+
+    /// The feed for `params` (a chip; none is "All"). `behind`: the saved feed is on screen and
+    /// stays until this one lands; otherwise what was there goes at once, so a chip or Refresh
+    /// shows its answer coming, not the old feed with a loader under it.
+    fn fetch(&mut self, params: Option<String>, behind: bool, cx: &mut Context<Self>) {
         self.selected = params.clone();
-        self.status = Status::Loading;
         self.loading_more = false;
         self.more_failed = false;
         self.gen += 1;
         let gen = self.gen;
-        cx.notify();
+        if !behind {
+            self.stale = false;
+            self.status = Status::Loading;
+            self.sections.clear();
+            self.picks.clear();
+            self.continuation = None;
+            self.list.reset(self.rows());
+            cx.notify();
+        }
+        if params.is_none() {
+            self.load_recents();
+            self.load_rotation(cx);
+            self.load_hour(cx);
+        }
         let st = self.state.clone();
-        let want = params.clone();
+        let key = feed_key(&st);
         fetch(
             cx,
             async move {
                 let client = limusic_core::pages::metadata_client(&st)?;
-                st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())
+                let mut home =
+                    st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())?;
+                if params.is_none() {
+                    find_mixes(&st, client, &mut home).await;
+                    save_feed(&key, &home);
+                }
+                Ok(home)
             },
-            move |this, got, cx| {
+            move |this, got: Result<HomeFeed, String>, cx| {
                 // A newer load started while this one ran.
                 if this.gen != gen {
                     return;
                 }
                 match got {
+                    Ok(home) if behind => this.refresh_behind(home),
                     Ok(home) => {
-                        // The chips come with the plain feed; a chip's own feed repeats or drops them.
-                        if want.is_none() || this.chips.is_empty() {
-                            this.chips = home.chips;
-                        }
-                        this.sections = home.sections;
-                        this.shelf_scroll.clear();
-                        this.continuation = home.continuation;
-                        this.status = Status::Ready;
+                        // It lands over the skeleton (a saved feed swapped in arrives as nothing).
+                        this.landed = Some(Instant::now());
+                        this.show(home, None);
                     }
-                    Err(e) => this.status = Status::Failed(e),
+                    // The saved feed stays: a failed refresh never replaces what is on screen.
+                    Err(e) if behind => {
+                        tracing::warn!("home: the feed behind the saved one failed: {e}");
+                        this.stale = false;
+                    }
+                    Err(e) => {
+                        this.status = Status::Failed(e);
+                        this.list.reset(this.rows());
+                    }
                 }
-                this.list.reset(this.rows());
                 cx.notify();
             },
         );
+    }
+
+    /// Puts `home` on the page. With no `under`, the list starts again from the top; `under` is
+    /// the row the reader is at, which stays where it is with only the rows below it replaced.
+    fn show(&mut self, home: HomeFeed, under: Option<usize>) {
+        // The chips come with the plain feed; a chip's own feed repeats or drops them.
+        if self.selected.is_none() || self.chips.is_empty() {
+            self.chips = home.chips;
+        }
+        let old = self.rows();
+        let mut sections = home.sections;
+        (self.picks, self.labels) = take_picks(&mut sections, &self.recents);
+        self.shapes = shapes(&sections);
+        self.sections = sections;
+        self.picks_scroll = ScrollHandle::new();
+        self.shelf_scroll.clear();
+        self.continuation = home.continuation;
+        self.status = Status::Ready;
+        match under {
+            Some(top) => self.list.splice(top + 1..old, self.rows() - top - 1),
+            None => self.list.reset(self.rows()),
+        }
+    }
+
+    /// The fresh feed has come while the saved one shows. Near the top it takes the saved one's
+    /// place without moving what the reader sees; further down, where shelves of other heights
+    /// would shift under them, the saved shelves stay for now and the fresh feed's next page
+    /// carries on after them.
+    fn refresh_behind(&mut self, home: HomeFeed) {
+        self.stale = false;
+        let top = self.list.logical_scroll_top().item_ix;
+        let picks = !take_picks(&mut home.sections.clone(), &self.recents).0.is_empty();
+        if swaps_in_place(top, !self.picks.is_empty(), picks) {
+            self.show(home, Some(top));
+        } else {
+            self.continuation = home.continuation;
+        }
+    }
+
+    /// Heavy rotation, from this device's own plays (the Stats page's query, no request to
+    /// YouTube): the albums played three times or more these 30 days, shown from four up. YouTube's
+    /// shelves differ by account; this row is the one every listener's history fills (D57).
+    fn load_rotation(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let since = chrono::Local::now().timestamp() - 30 * 86_400;
+        fetch(cx, async move { super::stats::query(&st, since) }, |this, stats, cx| {
+            let albums: Vec<BrowseItem> =
+                stats.top_albums.into_iter().filter(|a| a.plays >= 3).map(rotation_card).collect();
+            let albums = if albums.len() >= 4 { albums } else { Vec::new() };
+            if same(&albums, &this.rotation) {
+                return;
+            }
+            this.rotation = albums;
+            this.rotation_scroll = ScrollHandle::new();
+            // Its row was measured empty.
+            this.list.splice(ROTATION..ROTATION + 1, 1);
+            cx.notify();
+        });
+    }
+
+    /// Around this hour, from this device's plays (no request to YouTube either): the songs heard
+    /// most from an hour before now to two after, these 60 days, shown from six up (D61).
+    fn load_hour(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let now = chrono::Local::now();
+        let (at, hour) = (now.timestamp(), i64::from(now.hour()));
+        let job = async move {
+            let rows = st.db.hour_songs(at - 60 * 86_400, at, (hour + 23) % 24, (hour + 2) % 24);
+            limusic_core::stats::hour_songs(rows, 20)
+        };
+        fetch(cx, job, |this, songs, cx| {
+            let songs: Vec<BrowseItem> = songs
+                .into_iter()
+                .map(|s| song_card(limusic_core::pages::shed_queue_context(s.song)))
+                .collect();
+            let songs = if songs.len() >= 6 { songs } else { Vec::new() };
+            if same(&songs, &this.hour) {
+                return;
+            }
+            this.hour = songs;
+            this.hour_scroll = ScrollHandle::new();
+            // Its row was measured empty.
+            this.list.splice(HOUR..HOUR + 1, 1);
+            cx.notify();
+        });
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -245,10 +423,18 @@ impl HomePage {
                 match got {
                     Ok(more) => {
                         let at = HEAD + this.sections.len();
-                        let n = more.sections.len();
-                        this.sections.extend(more.sections);
                         // An empty page would leave the end in view with nothing to show: the end.
-                        this.continuation = if n > 0 { more.continuation } else { None };
+                        this.continuation =
+                            if more.sections.is_empty() { None } else { more.continuation };
+                        let mut sections = more.sections;
+                        // The saved shelves can run past where the fresh feed's next page starts.
+                        sections.retain(|s| {
+                            s.items.len() >= FEWEST
+                                && !this.sections.iter().any(|o| o.title == s.title)
+                        });
+                        let n = sections.len();
+                        this.sections.extend(sections);
+                        this.shapes = shapes(&this.sections);
                         this.list.splice(at..at, n);
                     }
                     Err(e) => {
@@ -262,7 +448,8 @@ impl HomePage {
         );
     }
 
-    /// The header (`HomeHero.svelte`): the avatar and the greeting, the search box at the right.
+    /// The header (`HomeHero.svelte`): the avatar and the greeting, History and the search box at
+    /// the right. Refresh is in the titlebar, beside back and forward (D65).
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let avatar = self.avatar.clone().map(|url| {
@@ -300,7 +487,6 @@ impl HomePage {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    // History is the page you reach for from here (`HomeHero.svelte`).
                     .child(
                         button("home-history")
                             .outline()
@@ -312,11 +498,20 @@ impl HomePage {
                             .on_click(|_, _, cx| nav::go(Page::History, cx)),
                     )
                     .child(
-                        div().w(px(320.)).child(
-                            Input::new(&self.input)
-                                .rounded_full()
-                                .prefix(icon("Search01Icon").size_4().text_color(muted)),
-                        ),
+                        // The panel is wider than the field and hangs off its right edge: its rows
+                        // carry artwork and two lines, which 320px can't hold (`HomeHero.svelte`).
+                        suggest::keys(div().id("home-search").relative().w(px(320.)), cx)
+                            .children(
+                                self.typeahead
+                                    .open
+                                    .as_ref()
+                                    .map(|s| suggest::panel(s, 416., true, cx)),
+                            )
+                            .child(
+                                Input::new(&self.input)
+                                    .rounded_full()
+                                    .prefix(icon("Search01Icon").size_4().text_color(muted)),
+                            ),
                     ),
             )
     }
@@ -362,17 +557,6 @@ impl HomePage {
             .into_any_element()
     }
 
-    /// The chip row, its background `fill` of the page's (opaque once pinned, over the header's
-    /// canvas at rest).
-    fn chip_row(&self, cx: &mut Context<Self>) -> Div {
-        let bg = cx.theme().background;
-        div()
-            .px_6()
-            .py(px(10.))
-            .when(self.fill > 0., |d| d.bg(bg.opacity(self.fill)))
-            .child(self.chips(cx))
-    }
-
     /// The end of the feed: its skeletons, its error, the loader while the next page comes, or
     /// what to do about an empty feed.
     fn tail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -383,10 +567,12 @@ impl HomePage {
             let _ = this.update(cx, |h, cx| h.load(h.selected.clone(), cx));
         };
         match &self.status {
+            // Every load starts from an empty page (`load`): Top picks' shape, then shelves.
             Status::Loading => div()
                 .px_6()
-                .when(self.sections.is_empty(), |d| d.pt_4())
-                .child(super::skeleton::shelves(3))
+                .pt_4()
+                .child(super::skeleton::picks())
+                .child(div().pt_12().child(super::skeleton::shelves(2)))
                 .into_any_element(),
             Status::Failed(e) => {
                 div().px_6().child(error_state("home-error", e, cx, reload)).into_any_element()
@@ -451,36 +637,161 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The cards mark what plays (`cards::NOW`), here only: Home has no track rows to do it.
+        cards::NOW.set(self.now.clone());
+        let el = self.row_content(ix, window, cx);
+        cards::NOW.set(None);
+        if ix < 2 || ix >= HEAD + self.sections.len() {
+            return el;
+        }
+        self.arriving(ix, el, window, cx)
+    }
+
+    /// Row `ix` as it arrives after a load that showed the skeleton: it fades and rises in, a beat
+    /// after the row above it, while the skeleton it replaces fades out where it stands, so the
+    /// skeleton hands over to the shelves instead of blinking out first.
+    fn arriving(
+        &self,
+        ix: usize,
+        el: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(at) = self.landed else { return el };
+        let delay = ix.saturating_sub(2).min(6) as f32 * STAGGER;
+        let p = ((at.elapsed().as_secs_f32() - delay) / ARRIVE.as_secs_f32()).clamp(0., 1.);
+        if p >= 1. {
+            return el;
+        }
+        window.request_animation_frame();
+        let shown = motion::enter(cx).sample(p);
+        let rise = if motion::still(cx) { 0. } else { RISE * (1. - shown) };
+        // The skeleton drew Top picks and two shelves: each fades out over the row that took it.
+        let skeleton = match ix {
+            2 => Some(super::skeleton::picks().pt_4()),
+            ix if ix == HEAD || ix == HEAD + 1 => Some(super::skeleton::shelves(1)),
+            _ => None,
+        };
+        div()
+            .relative()
+            .child(div().relative().top(px(rise)).opacity(shown).child(el))
+            .children(skeleton.map(|sk| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_6()
+                    .right_0()
+                    .overflow_hidden()
+                    .opacity(1. - shown)
+                    .child(sk)
+            }))
+            .into_any_element()
+    }
+
+    fn row_content(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match ix {
             0 => self.header(cx).into_any_element(),
-            // Pinned: the overlay draws it, and this keeps its room.
-            1 if self.stuck => div().h(self.chips_h).into_any_element(),
-            1 => self.chip_row(cx).into_any_element(),
+            // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
+            1 => div().px_6().py(px(10.)).child(self.chips(cx)).into_any_element(),
+            2 if self.picks.is_empty() => div().into_any_element(),
+            2 => div()
+                .pt_4()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-picks",
+                    &t("home.top_picks"),
+                    &self.picks,
+                    cards::Shape::Picks(&self.labels),
+                    None,
+                    &self.picks_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            // Home's own rows are not on a mood's feed: it answers the chip, and these are about
+            // you. Jump back in is tiles, as Spotify's recents, after Top picks' tall cards.
+            JUMP if self.recents.is_empty() || self.selected.is_some() => div().into_any_element(),
+            JUMP => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-jump",
+                    &t("home.jump_back_in"),
+                    &self.recents,
+                    cards::Shape::Tiles,
+                    None,
+                    &self.recents_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            ROTATION if self.rotation.is_empty() || self.selected.is_some() => {
+                div().into_any_element()
+            }
+            ROTATION => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-rotation",
+                    &t("home.heavy_rotation"),
+                    &self.rotation,
+                    cards::Shape::Counts,
+                    None,
+                    &self.rotation_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            // Larger covers than the rows round it: Heavy rotation's cards above, and whatever
+            // song shelf YouTube sends first below.
+            HOUR if self.hour.is_empty() || self.selected.is_some() => div().into_any_element(),
+            HOUR => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-hour",
+                    &t("home.around_this_hour"),
+                    &self.hour,
+                    cards::Shape::Large,
+                    None,
+                    &self.hour_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
             ix if ix < HEAD + self.sections.len() => {
                 let scroll = cards::shelf_scroll(&mut self.shelf_scroll, ix - HEAD);
                 let s = &self.sections[ix - HEAD];
                 // Our name for it, as Edit home's: YouTube calls it "Song mixes". Not on a mood feed.
-                let title = if s.kind.as_deref() == Some("quick_picks") && self.selected.is_none() {
-                    t("home.kinds.quick_picks")
-                } else {
-                    s.title.clone()
+                // YouTube heads its stations "STATION" over "Listen together", which is also the
+                // name of our own feature: one word says it (D63), and each card carries the tag.
+                let stations = s.kind == Some("listen_together");
+                let title = match s.kind {
+                    Some("quick_picks") if self.selected.is_none() => t("home.kinds.quick_picks"),
+                    _ if stations => t("home.stations"),
+                    _ => s.title.clone(),
                 };
-                let mark =
-                    (s.kind.as_deref() == Some("listen_again")).then_some("IterationCcwIcon");
                 let more =
                     cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
+                let seed = cards::Seed {
+                    strapline: s.strapline.as_deref().filter(|_| !stations),
+                    picture: s.seed.as_deref(),
+                    round: s.seed_round,
+                };
                 // Nothing but space between shelves (#319): any closer than 48px and a heading
-                // reads as the caption of the row above it.
+                // reads as the caption of the row above it. No side padding: a shelf runs to the
+                // page's edge and keeps its own margin.
                 div()
-                    .px_6()
                     .pb_12()
-                    .when(ix == HEAD, |d| d.pt_4())
-                    .child(cards::shelf(
+                    .when(ix == HEAD && self.picks.is_empty(), |d| d.pt_4())
+                    .child(cards::seeded_shelf(
                         &format!("home-{ix}"),
                         &title,
-                        mark,
+                        Some(&seed),
                         &s.items,
-                        self.song.as_ref().map(|s| s.video_id.as_str()),
+                        self.shapes[ix - HEAD],
                         more,
                         &scroll,
                         window,
@@ -491,58 +802,40 @@ impl HomePage {
             _ => self.tail(window, cx),
         }
     }
+}
 
-    /// The header's canvas for what is playing, the theme and the page's width, baked when one of
-    /// them changed and the bar's cover has loaded (until then, the last one stays).
-    fn canvas_art(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Arc<RenderImage>> {
-        let theme = cx.theme();
-        let (bg, primary) = (theme.background.to_rgb(), theme.primary.to_rgb());
-        // In steps: it is stretched over the page, and its blur hides the rest.
-        let width =
-            ((f32::from(window.viewport_size().width) - SIDEBAR) / 128.).round().max(4.) * 128.;
-        let id = self.song.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()));
-        let colours = [bg.r, bg.g, bg.b, primary.r, primary.g, primary.b].map(f32::to_bits);
-        let key = motion::hash((&id, width as u32, colours));
-        if self.hero.as_ref().is_none_or(|(k, _)| *k != key) {
-            let cover = match &self.song {
-                Some(s) => motion::resolve(&cover_src(s, 120), window, cx),
-                None => Some(None),
-            };
-            if let Some(cover) = cover {
-                let art = hero(cover.and_then(|c| room::rgba(&c)).as_ref(), bg, primary, width);
-                if let Some((_, old)) = self.hero.replace((key, art)) {
-                    if let Some(older) = self.spent.replace(old) {
-                        let _ = window.drop_image(older);
-                    }
-                }
-            }
+impl EventEmitter<Search> for HomePage {}
+
+impl Host for HomePage {
+    fn typeahead(&mut self) -> &mut Typeahead {
+        &mut self.typeahead
+    }
+
+    fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        self.typeahead.close();
+        cx.notify();
+        cards::open_item(item, cx);
+    }
+
+    fn take_query(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.submit(cx);
+    }
+
+    /// The search runs on the search page (the shell's `home_search`).
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().trim().to_owned();
+        if !query.is_empty() {
+            self.typeahead.close();
+            cx.notify();
+            cx.emit(Search(query));
         }
-        self.hero.as_ref().map(|(_, a)| a.clone())
     }
 }
 
 impl Render for HomePage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bg = cx.theme().background;
-        // The shelves drawn below say where their fades are; the pinned header says what it covers.
-        hover::FADES.take();
-        hover::uncover();
-        if let Some(b) = self.list.bounds_for_item(0) {
-            self.head_h = b.size.height;
-        }
-        if let Some(b) = self.list.bounds_for_item(1).filter(|_| !self.stuck) {
-            self.chips_h = b.size.height;
-        }
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let off = -self.list.scroll_px_offset_for_scrollbar().y;
-        self.stuck = self.head_h > px(0.) && off >= self.head_h;
-        // Its background fades in as it pins and out as it lets go (`transition-colors`).
-        let ease = motion::hover_curve();
-        let ms = Duration::from_millis;
-        self.fill = motion::follow("home-pin", self.stuck, ms(200), ease, false, window, cx);
         // Past the first 400px: the way back up shows (drawn by the shell, above the hovers).
         let far = off > px(400.);
         if self.up.read(cx).on != far {
@@ -555,63 +848,9 @@ impl Render for HomePage {
             });
         }
 
-        let art = self.canvas_art(window, cx);
-        let at_top = self.list.clone();
-        // Behind the list, scrolled with it: the list builds only what shows, and the canvas runs on
-        // under the chips and the first shelf after the header has gone.
-        let backdrop = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                let top = b.origin.y + at_top.scroll_px_offset_for_scrollbar().y;
-                let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(HERO_H)));
-                let art = art.filter(|_| at.bottom() > b.origin.y);
-                if let Some(art) = &art {
-                    // Clipped to the art's box, not the page: `room::stretch` draws a texel past
-                    // the box on every side to cut the picture's own edges off, and over the page
-                    // that margin showed as a line of the atlas's next picture under the header.
-                    room::stretch(window, at.intersect(&b), at, art.clone());
-                }
-                hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
-            },
-        )
-        .absolute()
-        .size_full();
-
-        let pinned = self.stuck.then(|| {
-            // Under it, a short fade instead of a rule.
-            let fade = linear_gradient(
-                180.,
-                linear_color_stop(bg, 0.),
-                linear_color_stop(bg.opacity(0.), 1.),
-            );
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .child(
-                    // Says where the list runs under the header, so no copy is drawn over it.
-                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                )
-                .child(self.chip_row(cx))
-                .child(div().absolute().left_0().right_0().top(relative(1.)).h_5().bg(fade))
-        });
-        div()
+        // The header's light is under the page, drawn by the shell (`sky`).
+        list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
             .size_full()
-            .relative()
-            .child(backdrop)
-            .child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
-                )
-                .size_full(),
-            )
-            .children(pinned)
     }
 }
 
@@ -657,78 +896,382 @@ impl Render for BackToTop {
     }
 }
 
-/// `HomeHero.svelte`'s canvas as one opaque picture over `bg` for a page `width` wide: the cover at
-/// 70%, blurred as `blur-2xl` blurs it at that width (with none, the primary as a 20% wash from the
-/// top left), under the fades back to the background, downwards and from the left. Stretched over
-/// the page; small, since nothing in it is sharp.
-fn hero(cover: Option<&RgbaImage>, bg: Rgba, primary: Rgba, width: f32) -> Arc<RenderImage> {
-    const W: u32 = 192;
-    const SIDE: u32 = 96;
-    let h = ((W as f32 * HERO_H / width).round() as u32).clamp(24, 192);
-    let n = SIDE as usize;
-    // object-cover at 110%: the cover is drawn this many px across.
-    let shown = 1.1 * width.max(HERO_ART);
-    let art = cover.map(|c| {
-        let mut px = room::floats(&image::imageops::resize(c, SIDE, SIDE, FilterType::Triangle));
-        room::blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
-        px
-    });
-    let rgb = |c: Rgba| [c.r * 255., c.g * 255., c.b * 255.];
-    let (back, prim) = (rgb(bg), rgb(primary));
-    let over = room::over;
-    room::render(W, h, |i| {
-        let x = ((i as u32 % W) as f32 + 0.5) / W as f32 * width;
-        let y = ((i as u32 / W) as f32 + 0.5) / h as f32 * HERO_H;
-        let mut c = back;
-        if y < HERO_ART {
-            match &art {
-                Some(px) => {
-                    let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
-                    over(&mut c, room::sample(px, n, to(x, width / 2.), to(y, HERO_ART / 2.)), 0.7);
+/// Whether a fresh feed can take the saved one's place with the reader at row `top`: only above
+/// the shelves, and from Top picks down only when they keep their height (both feeds have some, or
+/// neither has).
+fn swaps_in_place(top: usize, picks_before: bool, picks_now: bool) -> bool {
+    top < 2 || (top < HEAD && picks_before == picks_now)
+}
+
+type HomeFeed = innertube::models::browse::HomePage;
+
+/// Where the last plain feed is kept between sessions.
+fn saved_path() -> std::path::PathBuf {
+    crate::data_dir().join("native-home.json")
+}
+
+/// Whose feed one is: the account's and in the app's language. Another account's or language's
+/// saved feed is never drawn.
+fn feed_key(st: &AppState) -> String {
+    let a = st.account_snapshot();
+    // The first that is there: two accounts can share a name, never a handle or a channel.
+    let who = ["channelId", "handle", "email", "name"]
+        .iter()
+        .find_map(|k| a[k].as_str().filter(|v| !v.is_empty()))
+        .unwrap_or("");
+    format!("{who}|{}", crate::i18n::current(st.db.get_setting("locale").as_deref()))
+}
+
+/// The feed saved at the end of the last load, when it is this account's and language's. Its next
+/// page's token is long dead by now: the fresh feed brings one.
+fn saved_feed(st: &AppState) -> Option<HomeFeed> {
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(saved_path()).ok()?).ok()?;
+    if saved["key"].as_str() != Some(feed_key(st).as_str()) {
+        return None;
+    }
+    let home: HomeFeed = serde_json::from_value(saved["home"].take()).ok()?;
+    Some(HomeFeed { continuation: None, ..home })
+}
+
+/// Keeps `home` for the next launch, off the main thread (the caller runs on the engine's). Written
+/// whole and then moved into place, so a crash mid-write leaves the last good one.
+fn save_feed(key: &str, home: &HomeFeed) {
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let saved = serde_json::json!({ "key": key, "home": home });
+    // Its own file per write: a launch refresh and a Refresh can overlap.
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (path, tmp) = (saved_path(), saved_path().with_extension(format!("json.{n}.tmp")));
+    let written = serde_json::to_vec(&saved)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&tmp, bytes))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        tracing::warn!("home: could not keep the feed: {e}");
+    }
+}
+
+/// How Home draws each shelf, so a glance tells one from another on any account's feed (D60 to
+/// D63). A kind Home knows keeps its own shape. Any other takes one from what it holds (albums wide
+/// lead cards, playlists are banners, tiles or large cards, songs cards), the one the page
+/// has drawn least so far and never the look of the shelf above: YouTube names each account's
+/// shelves its own way, but no two running look alike and no look takes over the page.
+fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
+    use cards::Shape::{Banner, Cards, Grid, Large, Lead, Mixes, Ranked, Stations, Tiles};
+    let mut above = None;
+    let mut used: Vec<cards::Shape<'static>> = Vec::new();
+    sections
+        .iter()
+        .map(|s| {
+            let mode = cards::mode(&s.items);
+            // Plain cards look like what they hold: 16:9 videos and posters are no square covers.
+            let look = |shape| (shape, mode.filter(|_| shape == Cards));
+            let shape = match s.kind {
+                Some("quick_picks") if mode == Some("song") => Grid,
+                Some("trending") => Ranked,
+                Some("new_releases" | "fresh_finds") => Lead,
+                Some("listen_again") => Large,
+                Some("listen_together") => Stations,
+                Some("mixed_for_you") => Mixes,
+                _ => {
+                    let options: &[cards::Shape<'static>] = match mode {
+                        Some("album") => &[Lead, Cards],
+                        Some("playlist") => &[Banner, Large, Tiles],
+                        Some("song") => &[Cards, Large],
+                        _ => &[Cards],
+                    };
+                    let count = |o: &cards::Shape| used.iter().filter(|&u| u == o).count();
+                    let fresh = options.iter().filter(|&&o| Some(look(o)) != above);
+                    *fresh.min_by_key(|&o| count(o)).unwrap_or(&options[0])
                 }
-                None => {
-                    // radial-gradient(90% 75% at 10% 0%, primary 0%, transparent 70%), at 20%
-                    let t = ((x - 0.1 * width) / (0.9 * width)).hypot(y / (0.75 * HERO_ART));
-                    over(&mut c, prim, 0.2 * (1. - t / 0.7).max(0.));
-                }
+            };
+            above = Some(look(shape));
+            used.push(shape);
+            shape
+        })
+        .collect()
+}
+
+/// Whether two of Home's own rows hold the same items in the same order.
+fn same(a: &[BrowseItem], b: &[BrowseItem]) -> bool {
+    a.iter().map(|i| &i.id).eq(b.iter().map(|i| &i.id))
+}
+
+/// A Heavy rotation card: the album, its artist, and how often it was played, which the card sets
+/// as big type (`Shape::Counts`).
+fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
+    BrowseItem {
+        kind: "album",
+        id: a.id,
+        title: a.title,
+        subtitle: Some(a.artist).filter(|s| !s.is_empty()),
+        thumbnail: a.thumbnail,
+        duration: None,
+        album_id: None,
+        artist_runs: Vec::new(),
+        play_count: Some(a.plays.to_string()),
+        is_video: false,
+        is_upload: false,
+        explicit: false,
+    }
+}
+
+/// The fewest cards a YouTube shelf shows with: a row of one to three reads as a scrap, and the
+/// maintainer chose to drop them (D61). Top picks and Home's own rows have their own floors.
+const FEWEST: usize = 4;
+
+/// YouTube can send the account's mixes pages below the first (one account's first page held three
+/// shelves, its mixes two pages on). Up to two more pages come before the feed draws, so the mixes
+/// lead the shelves instead of waiting far down (D61, D63). Scrolling would load the same pages.
+async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut HomeFeed) {
+    for _ in 0..2 {
+        if home.sections.iter().any(|s| s.kind == Some("mixed_for_you")) {
+            return;
+        }
+        let Some(token) = home.continuation.take() else { return };
+        match st.it.home_continuation(client, &token).await {
+            Ok(more) => {
+                home.continuation = if more.sections.is_empty() { None } else { more.continuation };
+                home.sections.extend(more.sections);
+            }
+            Err(e) => {
+                // The page stays for scrolling to ask for again.
+                tracing::warn!("home: the page after the first failed: {e}");
+                home.continuation = Some(token);
+                return;
             }
         }
-        // from-background/25 via-background/70 to-background to-85%
-        let v = y / HERO_H;
-        let down = if v < 0.5 { 0.25 + 0.9 * v } else { (0.7 + 0.3 * (v - 0.5) / 0.35).min(1.) };
-        over(&mut c, back, down);
-        // from-background/60 via-background/15 to-transparent, left to right
-        let u = x / width;
-        let left = if u < 0.5 { 0.6 - 0.9 * u } else { 0.3 * (1. - u) };
-        over(&mut c, back, left);
-        [c[0], c[1], c[2], 255.]
-    })
+    }
+}
+
+/// Jump back in's list in the settings: the albums and playlists plays started from, newest first.
+/// Native's own key (D5): the Tauri app keeps its list in the webview's storage.
+const RECENTS: &str = "native_recents";
+
+/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61).
+pub(super) fn note_recent(st: &AppState, item: &BrowseItem) {
+    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
+        return;
+    }
+    match serde_json::to_string(&noted(recents(st), item)) {
+        Ok(json) => st.db.set_setting(RECENTS, &json),
+        Err(e) => tracing::warn!("home: could not keep what played: {e}"),
+    }
+}
+
+/// `list` with `item` at its front, once, and the twenty newest kept.
+fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
+    list.retain(|i| i.id != item.id);
+    list.insert(0, BrowseItem { play_count: None, ..item.clone() });
+    list.truncate(20);
+    list
+}
+
+/// Jump back in: what plays last started from, newest first.
+fn recents(st: &AppState) -> Vec<BrowseItem> {
+    st.db.get_setting(RECENTS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// A song from this device's history as a card.
+fn song_card(s: innertube::SongItem) -> BrowseItem {
+    BrowseItem {
+        kind: "song",
+        id: s.video_id,
+        title: s.title,
+        subtitle: Some(s.artists).filter(|a| !a.is_empty()),
+        thumbnail: s.thumbnail,
+        duration: s.duration,
+        album_id: s.album_id,
+        artist_runs: s.artist_runs,
+        play_count: None,
+        is_video: false,
+        is_upload: s.is_upload,
+        explicit: s.explicit,
+    }
+}
+
+/// Top picks out of a feed's first pages (D63): two from each shelf of albums or playlists, in the
+/// feed's order, up to ten, each under the title of the shelf it came from and taken out of it so
+/// nothing shows twice. What Jump back in already shows (`skip`) is passed over. Never the mixes:
+/// they lead the shelves in a row of their own. Only a shelf that keeps `FEWEST` gives, and fewer
+/// than two such shelves give nothing: a row of one or two picks is a scrap. YouTube sends each
+/// account its own home, so no particular shelf is counted on (D57). Every shelf under `FEWEST`
+/// goes (D61).
+fn take_picks(sections: &mut Vec<Section>, skip: &[BrowseItem]) -> (Vec<BrowseItem>, Vec<String>) {
+    const EACH: usize = 2;
+    const MOST: usize = 10;
+    // The mixes lead the shelves: they were Top picks once, and the maintainer wanted them apart.
+    if let Some(i) = sections.iter().position(|s| s.kind == Some("mixed_for_you")) {
+        let mixes = sections.remove(i);
+        sections.insert(0, mixes);
+    }
+    let gives = |s: &Section| {
+        s.kind != Some("mixed_for_you")
+            && s.items.len() >= EACH + FEWEST
+            && matches!(cards::mode(&s.items), Some("album" | "playlist"))
+    };
+    // What each shelf would give, by place, past what Jump back in shows; counted before taking.
+    let chosen: Vec<(usize, Vec<usize>)> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| gives(s))
+        .map(|(at, s)| {
+            let fresh = |(_, i): &(usize, &BrowseItem)| !skip.iter().any(|r| r.id == i.id);
+            (at, s.items.iter().enumerate().filter(fresh).map(|(i, _)| i).take(EACH).collect())
+        })
+        .filter(|(_, items): &(usize, Vec<usize>)| !items.is_empty())
+        .take(MOST / EACH)
+        .collect();
+    let (mut picks, mut labels) = (Vec::new(), Vec::new());
+    if chosen.len() >= 2 {
+        for (at, items) in chosen {
+            let s = &mut sections[at];
+            // From the back, so the places in front stay where they were.
+            let mut took: Vec<BrowseItem> =
+                items.iter().rev().map(|&i| s.items.remove(i)).collect();
+            took.reverse();
+            labels.extend(std::iter::repeat_n(s.title.clone(), took.len()));
+            picks.extend(took);
+        }
+    }
+    sections.retain(|s| s.items.len() >= FEWEST);
+    (picks, labels)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn px(img: &RenderImage, x: u32, y: u32) -> [u8; 4] {
-        let w = img.size(0).width.0 as u32;
-        let b = img.as_bytes(0).unwrap();
-        let i = ((y * w + x) * 4) as usize;
-        [b[i], b[i + 1], b[i + 2], b[i + 3]]
+    fn shelf(title: &str, kind: Option<&'static str>, items: &[&'static str]) -> Section {
+        let item = |k: &'static str| BrowseItem {
+            kind: k,
+            id: "x".into(),
+            title: format!("{title} {k}"),
+            subtitle: None,
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+        };
+        Section {
+            title: title.into(),
+            kind,
+            items: items.iter().map(|&k| item(k)).collect(),
+            more_browse_id: None,
+            more_params: None,
+            strapline: None,
+            seed: None,
+            seed_round: false,
+        }
     }
 
     #[test]
-    fn the_header_canvas_fades_to_the_background() {
-        let bg = Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1. };
-        let red = Rgba { r: 1., g: 0., b: 0., a: 1. };
-        let cover = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255]));
-        for cover in [None, Some(&cover)] {
-            let art = hero(cover, bg, red, 1280.);
-            let h = art.size(0).height.0 as u32;
-            // Its last rows are the page's own colour, so it ends without a line (BGRA).
-            assert_eq!(px(&art, 100, h - 1), [26, 26, 26, 255]);
-            // Near the top it carries the light: the cover's blue, or the primary's red.
-            let top = px(&art, 40, 1);
-            assert!(if cover.is_some() { top[0] > 60 } else { top[2] > 34 }, "{top:?}");
+    fn top_picks_take_two_of_each_shelf_of_cards_and_the_mixes_lead_the_shelves() {
+        let mut again = shelf("Listen again", Some("listen_again"), &["playlist"; 8]);
+        again.items[0].id = "played".into();
+        let jump = vec![again.items[0].clone()];
+        let mut feed = vec![
+            shelf("Quick picks", Some("quick_picks"), &["song"; 8]),
+            again,
+            shelf("New releases", Some("new_releases"), &["album"; 6]),
+            shelf("Thin", None, &["album"; 3]),
+            shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 5]),
+            shelf("Albums", None, &["album"; 7]),
+        ];
+        let (picks, labels) = take_picks(&mut feed, &jump);
+        assert_eq!(
+            labels,
+            ["Listen again", "Listen again", "New releases", "New releases", "Albums", "Albums"]
+        );
+        // What Jump back in shows stays in its shelf.
+        assert!(picks.iter().all(|p| p.id != "played"));
+        let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
+        assert_eq!(
+            left,
+            [
+                ("Mixed for you", 5),
+                ("Quick picks", 8),
+                ("Listen again", 6),
+                ("New releases", 4),
+                ("Albums", 5)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_shelf_to_pick_from_gives_no_top_picks() {
+        let mut feed = vec![
+            shelf("Songs", None, &["song"; 8]),
+            shelf("Calm albums", None, &["album"; 8]),
+            shelf("Short", None, &["playlist"; 5]),
+        ];
+        assert!(take_picks(&mut feed, &[]).0.is_empty());
+        assert_eq!(feed.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [8, 8, 5]);
+        // A shelf whose every item Jump back in shows gives nothing, and is not counted.
+        let mut played = shelf("Played", None, &["album"; 6]);
+        for (n, i) in played.items.iter_mut().enumerate() {
+            i.id = format!("p{n}");
         }
+        let jump = played.items.clone();
+        let mut feed = vec![played.clone(), shelf("Albums", None, &["album"; 6])];
+        assert!(take_picks(&mut feed, &jump).0.is_empty());
+        let mut feed =
+            vec![played, shelf("A", None, &["album"; 6]), shelf("B", None, &["album"; 6])];
+        assert_eq!(take_picks(&mut feed, &jump).0.len(), 4);
+    }
+
+    #[test]
+    fn a_shelf_takes_its_shape_from_what_it_holds_and_never_repeats_the_one_above() {
+        use cards::Shape::*;
+        let feed = [
+            shelf("Quick picks", Some("quick_picks"), &["song"; 20]),
+            shelf("Forgotten favorites", Some("forgotten"), &["song"; 8]),
+            shelf("Daily discover", None, &["song"; 8]),
+            shelf("More songs", None, &["song"; 8]),
+            shelf("Albums", None, &["album"; 6]),
+            shelf("From your library", Some("from_library"), &["playlist"; 6]),
+            shelf("From the community", Some("community"), &["playlist"; 6]),
+            shelf("Other playlists", None, &["playlist"; 6]),
+            shelf("Artists", None, &["artist"; 6]),
+            shelf("More artists", None, &["artist"; 6]),
+        ];
+        let named = [
+            shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 6]),
+            shelf("Listen together", Some("listen_together"), &["song"; 5]),
+        ];
+        assert_eq!(shapes(&named), [Mixes, Stations]);
+        assert_eq!(
+            shapes(&feed),
+            [Grid, Cards, Large, Cards, Lead, Banner, Tiles, Banner, Cards, Cards]
+        );
+    }
+
+    #[test]
+    fn what_played_last_leads_jump_back_in_once_and_the_list_keeps_twenty() {
+        let item = |id: usize| BrowseItem {
+            id: id.to_string(),
+            ..shelf("", None, &["album"]).items[0].clone()
+        };
+        let list = (0..20).fold(Vec::new(), |list, i| noted(list, &item(i)));
+        let list = noted(list, &item(5));
+        let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!((ids.len(), ids[0], ids[1]), (20, "5", "19"));
+        assert_eq!(ids.iter().filter(|&&i| i == "5").count(), 1);
+        let list = noted(list, &item(20));
+        assert_eq!((list.len(), list[0].id.as_str(), list[19].id.as_str()), (20, "20", "1"));
+    }
+
+    #[test]
+    fn a_fresh_feed_replaces_the_saved_one_only_where_nothing_moves() {
+        assert!(swaps_in_place(0, true, false));
+        assert!(swaps_in_place(1, false, true));
+        assert!(swaps_in_place(2, true, true));
+        assert!(!swaps_in_place(2, true, false));
+        assert!(swaps_in_place(3, false, false));
+        assert!(!swaps_in_place(HEAD, true, true));
     }
 }
