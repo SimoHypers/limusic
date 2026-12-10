@@ -121,6 +121,8 @@ the pinned crate.
 12. **A control floating over content is a solid `div` in an `.occlude()`** (D47): opaque
     `Hsla { a: 1., ..theme.popover }` fill, the accent wash blended over it, never a kit Button's
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
+   Over a page with hover surfaces it is its own small view the shell draws above the hover
+   layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
 13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
     `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
@@ -426,7 +428,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   changes, never on every tick (`effects.rs`, 2026-12-10).
 - **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
   shared by the next page that draws it: a page opened from one in select mode faded out a bar it
-  never had. Put the entity in the id (`select::shown`, 2026-12-10).
+  never had. Put the entity in the id (`select::SelectBar`, 2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

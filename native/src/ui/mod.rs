@@ -1490,6 +1490,11 @@ impl Render for Shell {
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         self.video(np, false, window, cx);
+        // An album's or playlist's selection bar, above the hover layer like Home's way up.
+        let select_bar = match (&page, &self.detail) {
+            (Page::Album(_) | Page::Playlist(_), Some(d)) => Some(d.read(cx).select_bar.clone()),
+            _ => None,
+        };
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
@@ -1589,6 +1594,7 @@ impl Render for Shell {
             .when(np < 1. && page == Page::Home, |d| {
                 d.child(AnyView::from(self.home.read(cx).up.clone()))
             })
+            .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
             .when(np > 0., |d| {
                 d.child(
                     div()

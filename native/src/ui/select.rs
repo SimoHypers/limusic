@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, EntityId, FontWeight, Hsla, SharedString,
+    div, prelude::*, px, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Subscription,
     WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -279,11 +279,34 @@ pub(super) fn check(on: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The bar rising in or sinking away (the web's `fly`, 220 ms), one per page: a page opened after
-/// one in select mode starts with no bar to fade out.
-pub(super) fn shown(page: EntityId, on: bool, window: &mut Window, cx: &mut App) -> f32 {
-    let id = SharedString::from(format!("select-bar-{page}"));
-    motion::follow(id, on, motion::normal(cx), motion::enter(cx), true, window, cx)
+/// The page's bar as its own view, drawn by the shell above the hover layer: in the page, the lit
+/// copy of a row under it covered it. It follows the page, which it reads in `render`.
+pub struct SelectBar {
+    page: WeakEntity<DetailPage>,
+    _sub: Subscription,
+}
+
+impl SelectBar {
+    pub(super) fn new(page: &Entity<DetailPage>, cx: &mut Context<Self>) -> Self {
+        let _sub = cx.observe(page, |_, _, cx| cx.notify());
+        SelectBar { page: page.downgrade(), _sub }
+    }
+}
+
+impl Render for SelectBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(page) = self.page.upgrade() else { return div() };
+        let on = page.read(cx).selecting();
+        // Rising in or sinking away, the web's `fly` (220 ms). One per page: a page opened after
+        // one in select mode has no bar to fade out.
+        let id = gpui::SharedString::from(format!("select-bar-{}", cx.entity_id()));
+        let shown = motion::follow(id, on, motion::normal(cx), motion::enter(cx), true, window, cx);
+        if shown <= 0. {
+            return div();
+        }
+        let state = page.read(cx).bar_state(cx);
+        bar(state, shown, self.page.clone(), cx)
+    }
 }
 
 #[cfg(test)]

@@ -89,6 +89,8 @@ pub struct DetailPage {
     removing: bool,
     /// The bar's Remove was clicked once and waits for its confirming click.
     confirm: bool,
+    /// The bar, which the shell draws over the page and its hovers.
+    pub(super) select_bar: Entity<select::SelectBar>,
 }
 
 impl DetailPage {
@@ -138,6 +140,10 @@ impl DetailPage {
             select_all: false,
             removing: false,
             confirm: false,
+            select_bar: {
+                let page = cx.entity();
+                cx.new(|cx| select::SelectBar::new(&page, cx))
+            },
         };
         me.load(cx);
         me
@@ -569,8 +575,12 @@ impl DetailPage {
         .detach();
     }
 
+    pub(super) fn selecting(&self) -> bool {
+        self.selecting
+    }
+
     /// What the bar shows.
-    fn bar_state(&self, cx: &App) -> select::Bar {
+    pub(super) fn bar_state(&self, cx: &App) -> select::Bar {
         let shown = self.shown();
         let complete = !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
         let all =
@@ -1782,23 +1792,13 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 }
 
 impl Render for DetailPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The shelves drawn below say where their fades are.
         super::hover::FADES.take();
-        let shown = select::shown(cx.entity_id(), self.selecting, window, cx);
-        let bar = (shown > 0.)
-            .then(|| select::bar(self.bar_state(cx), shown, cx.entity().downgrade(), cx));
-        div()
-            .size_full()
-            .relative()
-            .child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
-                )
+        div().size_full().child(
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full(),
-            )
-            .children(bar)
+        )
     }
 }
 
