@@ -254,6 +254,12 @@ impl DetailPage {
                     Err(e) => this.error = Some(e),
                 }
                 this.layout();
+                // A sort kept here (Most played, a reversed own order) covers the whole list, as
+                // picking it does.
+                if this.sorting() {
+                    this.walk = true;
+                    this.load_more(cx);
+                }
                 cx.notify();
             },
         );
@@ -452,7 +458,8 @@ impl DetailPage {
     /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
     /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
     fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
-        if self.removing {
+        // A sort fetching the list again would bring the song back (`set_sort`).
+        if self.removing || self.resorting {
             return super::toast::info(cx, t("common.loading"));
         }
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
@@ -668,7 +675,7 @@ impl DetailPage {
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
             return;
         };
-        if self.removing || self.singles > 0 || self.select_all {
+        if self.removing || self.singles > 0 || self.select_all || self.resorting {
             return;
         }
         let id = id.clone();
@@ -825,6 +832,8 @@ impl DetailPage {
             self.load_more(cx);
             return cx.notify();
         }
+        // The newest play wins: a Play still waiting on the list must not replace it later.
+        self.pending = None;
         self.start(start, shuffle, cx);
     }
 
@@ -849,7 +858,9 @@ impl DetailPage {
     /// the play counts it ranks by are in.
     fn ready(&self) -> bool {
         let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
-        !self.sorting() || (!rest && (self.sort != Key::Plays || self.plays.is_some()))
+        // Most played waits for the counts it was picked with, not an older read.
+        let counts = self.plays.is_some() && !self.plays_loading;
+        !self.sorting() || (!rest && (self.sort != Key::Plays || counts))
     }
 
     /// The play that waited for the list, once it is in. A page that never arrived plays what
@@ -897,22 +908,36 @@ impl DetailPage {
         if (key, desc) == (self.sort, self.desc) {
             return;
         }
+        // A list fetched while a remove is in the air would bring the song back, and twice over if
+        // the remove then failed and put it back.
+        if self.removing || self.singles > 0 {
+            return super::toast::info(cx, t("common.loading"));
+        }
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
             return;
         };
+        let prev = (self.sort, self.desc);
         (self.sort, self.desc) = (key, desc);
         let (id, menu) = (id.clone(), p.sort_menu.clone());
         // Liked Music has no editable menu, but YouTube remembers the order it was last asked for.
         let keeps = menu.as_ref().is_some_and(|m| m.editable || id == LIKED_MUSIC_ID);
-        sort::remember(&self.state, &id, key, desc, keeps && sort::stored_exactly(key, desc));
+        let remember = {
+            let id = id.clone();
+            move |st: &AppState, (k, d): (Key, bool)| {
+                sort::remember(st, &id, k, d, keeps && sort::stored_exactly(k, d))
+            }
+        };
+        remember(&self.state, (key, desc));
         if key == Key::Plays {
             self.load_plays(cx);
         }
+        // Every pick supersedes the one in the air, a pick that needs no request too.
+        self.sort_gen += 1;
+        self.resorting = false;
         let ask = (sort::fetch_sort(key), server_desc(key, desc));
         match menu {
             Some(menu) if self.fetched != Some(ask) => {
                 let store = if menu.editable { sort::persisted(key, desc) } else { None };
-                self.sort_gen += 1;
                 let gen = self.sort_gen;
                 self.resorting = true;
                 let st = self.state.clone();
@@ -962,7 +987,10 @@ impl DetailPage {
                                 }
                                 this.play_pending(false, cx);
                             }
+                            // The rows are still the old order, so the old sort is what they show.
                             Err(e) => {
+                                (this.sort, this.desc) = prev;
+                                remember(&this.state, prev);
                                 super::toast::error(cx, tf("toasts.sort_failed", &[("error", &e)]))
                             }
                         }
