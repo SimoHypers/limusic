@@ -494,6 +494,9 @@ impl DetailPage {
 
     /// Play next or Add to queue, the ticked songs only: never the rest of the list after them.
     pub(super) fn queue_selected(&mut self, next: bool, cx: &mut Context<Self>) {
+        if let Some(name) = self.name() {
+            super::queue::remember_art(&name, self.art(), cx);
+        }
         nav::enqueue(cx, self.picked_songs(), next, self.name(), None);
     }
 

@@ -142,21 +142,21 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
         return nav::enqueue(cx, vec![as_song(item)], next, None, None);
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
+    // Its block in the queue is named as the card is, so its heading and "Playing from" find this.
+    super::queue::remember_art(&title, item.thumbnail.clone(), cx);
     nav::try_run(cx, move |st| async move {
         let got = if kind == "album" {
-            limusic_core::pages::album(&st, id.clone())
-                .await
-                .map(|a| (a.items, a.title, a.continuation))
+            limusic_core::pages::album(&st, id.clone()).await.map(|a| (a.items, a.continuation))
         } else {
             limusic_core::pages::playlist(&st, id.clone(), None, None)
                 .await
-                .map(|p| (p.items, p.title, p.continuation))
+                .map(|p| (p.items, p.continuation))
         };
-        let (items, name, more) = got.map_err(|e| {
+        let (items, more) = got.map_err(|e| {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
-        let (n, from) = (items.len(), Some(name.unwrap_or(title)));
+        let (n, from) = (items.len(), Some(title));
         if next {
             st.play_next(items, from).await;
         } else {
