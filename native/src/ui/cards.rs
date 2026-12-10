@@ -46,6 +46,8 @@ const RANK_PX: f32 = 72.;
 /// A lead card (D60): as tall as a card with its caption, its square cover beside a panel.
 const LEAD_H: f32 = 208.;
 const LEAD_W: f32 = 440.;
+/// A calm shelf's card (Listen again, D60): a bigger cover, fewer to a screen.
+const LARGE_W: f32 = 200.;
 /// A playlist tile (D60): two card slots wide, its cover inset at the left.
 const TILE_W: f32 = 2. * CARD_W + GAP;
 const TILE_H: f32 = 112.;
@@ -1283,6 +1285,8 @@ pub enum Shape<'a> {
     Counts,
     /// Playlists as wide, low tiles, the cover beside the words (`tile`).
     Tiles,
+    /// Bigger cards, fewer to a screen: a calmer row (Listen again).
+    Large,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1371,6 +1375,7 @@ pub fn seeded_shelf(
             (Shape::Picks(_), _) => PICK_W,
             (Shape::Ranked, _) => RANK_W + CARD_W,
             (Shape::Tiles, _) => TILE_W,
+            (Shape::Large, _) => LARGE_W,
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
@@ -1486,6 +1491,7 @@ pub fn seeded_shelf(
                 (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
                 (Shape::Counts, _, _) => counted(item, id.into(), cx),
                 (Shape::Tiles, _, _) => tile(item, id.into(), cx),
+                (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, cx),
                 (_, Some("artist"), "artist") => portrait(item, id, cx),
                 (_, Some("video"), _) => wide(item, id, cx),
                 _ => card(item, id, cx),
