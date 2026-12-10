@@ -61,6 +61,7 @@ the pinned crate.
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
+| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
@@ -96,6 +97,8 @@ the pinned crate.
    the page's face only, never in that function: the copy fills the face's bounds, which leave the
    margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
+   The lit copy follows the page's newest draw of its surface a frame after the page redraws
+   it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
    A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
@@ -118,6 +121,8 @@ the pinned crate.
 12. **A control floating over content is a solid `div` in an `.occlude()`** (D47): opaque
     `Hsla { a: 1., ..theme.popover }` fill, the accent wash blended over it, never a kit Button's
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
+   Over a page with hover surfaces it is its own small view the shell draws above the hover
+   layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
 13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
     `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
@@ -423,6 +428,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the window draws.** A footer button that follows the dialog's state (Reset all, off at the
   original sound) stays stale after the view notifies: call `window.refresh()` when what it shows
   changes, never on every tick (`effects.rs`, 2026-12-10).
+- **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
+  shared by the next page that draws it: a page opened from one in select mode faded out a bar it
+  never had. Put the entity in the id (`select::SelectBar`, 2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

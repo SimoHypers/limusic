@@ -988,7 +988,7 @@ pub fn shelf(
                             tracks::From::List,
                             cx,
                             // A home shelf is a pile of suggestions: one plays, autoplay takes over.
-                            move |cx| play_song(s.clone(), cx),
+                            move |_, cx| play_song(s.clone(), cx),
                         )
                     }),
                 )

@@ -172,6 +172,7 @@ icons!(
     Copy01Icon,
     CopyIconFlip,
     CrownIcon,
+    CursorMagicSelection04Icon,
     Database02Icon,
     Delete02Icon,
     DiscordIcon,

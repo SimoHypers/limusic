@@ -149,7 +149,10 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Song filter (cc98e0f8)
 - [ ] Sort
 - [ ] Column chooser
-- [ ] Multi-select
+- [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
+      the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
+      (8a594e6c)
+- [ ] Multi-select: Remove on Liked Music (an unlike per song, as Songs rows lack too)
 - [ ] Now playing pill on the playlist page (build it as D47 says)
 - [x] Edit and delete playlist (8aa6a7cc)
 - [ ] Drag to reorder
@@ -355,7 +358,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
       now-playing pill, lyric styling
 - [ ] Playback: lyric sources, ambient light, Experimental badges
-- [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far)
+- [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
+      select mode's Space, Escape and Ctrl+A come with it)
 
 ### System integration
 

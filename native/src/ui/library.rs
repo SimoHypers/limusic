@@ -954,7 +954,7 @@ impl LibraryPage {
                 },
                 tracks::From::List,
                 cx,
-                move |cx| {
+                move |_, cx| {
                     let Some(this) = this.upgrade() else { return };
                     if let Some((src, start)) = this.read(cx).row_source(k) {
                         play_source(src, Some(start), false, cx);

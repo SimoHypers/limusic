@@ -149,6 +149,31 @@ pub async fn remove_from_playlist(
     Ok(())
 }
 
+/// Take several rows out of one playlist in a single request (the bulk bar's Remove), each a
+/// `(video_id, set_video_id)`.
+///
+/// All or nothing: YouTube applies the whole action list or rejects it, so the UI can revert its
+/// optimistic removal on an error without working out which rows made it.
+pub async fn remove_many_from_playlist(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    tracks: &[(String, String)],
+) -> Result<(), String> {
+    if is_local_playlist(playlist_id) {
+        let rows = tracks
+            .iter()
+            .map(|(_, row)| row.parse().map_err(|_| GONE.to_string()))
+            .collect::<Result<Vec<i64>, _>>()?;
+        return remove_local_rows(state, playlist_id, &rows);
+    }
+    let client = editable_playlist(state, playlist_id)?;
+    state.it.playlist_remove_many(client, playlist_id, tracks).await.map_err(|e| e.to_string())?;
+    for (video_id, _) in tracks {
+        state.db.remove_playlist_track(playlist_id, video_id);
+    }
+    Ok(())
+}
+
 /// Rows out of a playlist on this machine, by their row numbers.
 pub fn remove_local_rows(
     state: &Arc<AppState>,
