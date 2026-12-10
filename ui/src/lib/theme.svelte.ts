@@ -13,6 +13,12 @@
 // and survives switching presets. Anything the user hasn't touched stays null and the preset shows
 // through — the customization is a set of overrides, not a rival theme to maintain.
 
+import {
+	LYRICS_ANIMS,
+	LYRICS_STYLES,
+	type LyricsAnim,
+	type LyricsStyle
+} from './lyricmotion';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { logUi } from './errlog';
 import { hexToHsv, hexToOklch, isLight } from './color';
@@ -176,10 +182,7 @@ export const appearance = $state({
 	lyricsWholeLine: false
 });
 
-export type LyricsAnim = 'bounce' | 'float' | 'wave' | 'pop' | 'slide' | 'none';
-export type LyricsStyle = 'feather' | 'accent' | 'crisp' | 'word';
-export const LYRICS_ANIMS: LyricsAnim[] = ['bounce', 'float', 'wave', 'pop', 'slide', 'none'];
-export const LYRICS_STYLES: LyricsStyle[] = ['feather', 'accent', 'crisp', 'word'];
+export { LYRICS_ANIMS, LYRICS_STYLES, type LyricsAnim, type LyricsStyle };
 
 export function setAppearance(patch: Partial<typeof appearance>): void {
 	Object.assign(appearance, patch);
