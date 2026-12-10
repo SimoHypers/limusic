@@ -496,7 +496,9 @@
 			"theater_clock_format_12": "12 ore",
 			"theater_clock_format_24": "24 ore",
 			"matugen": "Tavolozza dello sfondo",
-			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento."
+			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento.",
+			"match": "Allinea ai miei altri dispositivi",
+			"match_hint": "Usa il tema del telefono collegato e ne segue le modifiche. Attivalo anche lì e le modifiche fatte qui passeranno al telefono."
 		},
 		"playback": {
 			"audio_quality": "Qualità audio",
@@ -554,7 +556,9 @@
 			"videos_first_hint": "I brani di album e playlist che hanno un video musicale partono dal video. Disattiva per partire dal brano. L'interruttore Brano/Video nella schermata del player permette di passare dall'uno all'altro in ogni caso.",
 			"lyrics_prefer_words": "Preferisci i testi parola per parola",
 			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo.",
-			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata."
+			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata.",
+			"lyrics_whole_line": "Evidenzia intere righe",
+			"lyrics_whole_line_hint": "Si illumina l'intera riga mentre viene cantata, invece di una parola alla volta."
 		},
 		"data": {
 			"clear_cache_button": "Cancella cache",
@@ -836,7 +840,14 @@
 			"more": "Altro",
 			"unlink": "Scollega",
 			"unlink_title": "Scollegare {name}?",
-			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice."
+			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice.",
+			"share": "Condividi cronologia e ricerche",
+			"share_hint": "Funziona quando è attivo su entrambi i dispositivi. Ascolti e ricerche recenti vengono poi scambiati nei due sensi finché entrambe le app sono aperte.",
+			"share_off_there": "Disattivato su {name}. Attivalo anche lì.",
+			"share_title": "Condividere con {name}?",
+			"share_message": "La cronologia di ascolto e le ricerche recenti verranno condivise tra questo computer e {name} finché entrambe le app sono aperte, così le statistiche contano entrambi. Rispondi di sì solo per i tuoi dispositivi. Potrai cambiare questa scelta più tardi in Dispositivi.",
+			"share_not_now": "Non ora",
+			"share_yes": "Condividi"
 		}
 	},
 	"dialogs": {
@@ -1680,7 +1691,8 @@
 		"clear_title": "Cancellare la cronologia di ascolto?",
 		"clear_desc": "Vengono dimenticate tutte le riproduzioni conteggiate su questo dispositivo: le statistiche ripartono da zero e Ascolti frequenti si svuota. La cronologia di YouTube Music non viene modificata.",
 		"clear_confirm": "Cancella cronologia",
-		"cleared": "Cronologia di ascolto cancellata"
+		"cleared": "Cronologia di ascolto cancellata",
+		"on_linked": "Conteggiato in base a ciò che riproduci in Limusic, su questo computer e su ogni dispositivo collegato con cui condividi la cronologia. Resta sui tuoi dispositivi."
 	},
 	"lyrics_editor": {
 		"step_text": "Testo",
