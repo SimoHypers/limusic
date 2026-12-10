@@ -107,7 +107,10 @@ impl Palette {
                 this.typed(q, cx);
             }
         });
-        input.update(cx, |i, cx| i.focus(window, cx));
+        // Deferred: the dialog takes the focus as it opens, after this constructor runs.
+        cx.defer_in(window, |this: &mut Self, window, cx| {
+            this.input.update(cx, |i, cx| i.focus(window, cx))
+        });
         Palette {
             input,
             query: String::new(),

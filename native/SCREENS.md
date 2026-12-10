@@ -338,6 +338,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
   what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
   whole row (shelves, 2026-12-05).
+- **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
+  Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
