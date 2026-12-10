@@ -1,10 +1,11 @@
 //! A song as a row (`TrackRow.svelte`), and the one track menu every list opens, on right-click
 //! and on the row's ⋯ (`TrackMenu.svelte`).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Hsla,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla,
     SharedString, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
@@ -171,7 +172,17 @@ fn artist_rows(
             cx,
             move |sub, _, _| {
                 linked.iter().fold(sub.max_w(px(320.)), |sub, (id, name)| {
-                    sub.item(PopupMenuItem::new(clip(name)).on_click(go(id.clone())))
+                    let (face_id, name) = (id.clone(), clip(name));
+                    let row = move |_: &mut Window, cx: &mut App| {
+                        let face = SongItem { thumbnail: face(&face_id, cx), ..Default::default() };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(cover(&face, 22., px(11.), 48, cx))
+                            .child(name.clone())
+                    };
+                    sub.item(PopupMenuItem::element(row).on_click(go(id.clone())))
                 })
             },
         );
@@ -183,6 +194,55 @@ fn artist_rows(
                 .on_click(go(id)),
         ),
         None => menu,
+    }
+}
+
+/// Artists' pictures for the artists submenu, by channel id. `None` is asked and not (yet) found.
+#[derive(Default)]
+struct Faces(HashMap<String, Option<String>>);
+
+impl Global for Faces {}
+
+/// An artist's picture: the library's when they are in it, else their page's, fetched the first
+/// time the submenu shows them and kept for the session (one request per artist, never on the
+/// parent menu's open). A failed fetch leaves the placeholder.
+fn face(id: &str, cx: &mut App) -> Option<String> {
+    if let Some(url) = cx.default_global::<Faces>().0.get(id) {
+        return url.clone();
+    }
+    let library = cx.global::<nav::Ui>().library.read(cx);
+    let known = library.artists.iter().find(|a| a.id == id).and_then(|a| a.thumbnail.clone());
+    cx.global_mut::<Faces>().0.insert(id.to_owned(), known.clone());
+    if known.is_some() {
+        return known;
+    }
+    let (st, key) = (nav::state(cx), id.to_owned());
+    let job = limusic_core::rt::spawn(async move {
+        let client = limusic_core::pages::metadata_client(&st)?;
+        let page = st.it.artist(client, &key).await.map_err(|e| e.to_string())?;
+        Ok::<_, String>(page.avatar.or(page.thumbnail))
+    });
+    let id = id.to_owned();
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(url))) = job.await {
+            let _ = cx.update(|cx| {
+                cx.global_mut::<Faces>().0.insert(id, Some(square(&url)));
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+    None
+}
+
+/// An artist page's picture is a wide banner: ask Google's CDN for a square crop of it, which
+/// `thumb` then sizes.
+fn square(url: &str) -> String {
+    match url.split_once('=') {
+        Some((base, _)) if url.contains("googleusercontent.com") => {
+            format!("{base}=w48-h48-p-l90-rj")
+        }
+        _ => url.to_owned(),
     }
 }
 
@@ -480,7 +540,14 @@ pub(super) fn suggested_mark(id: &ElementId, cx: &App) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::clip;
+    use super::{clip, square};
+
+    #[test]
+    fn a_banner_is_asked_for_square() {
+        let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj";
+        assert_eq!(square(banner), "https://lh3.googleusercontent.com/abc=w48-h48-p-l90-rj");
+        assert_eq!(square("/home/me/art.jpg"), "/home/me/art.jpg");
+    }
 
     #[test]
     fn a_long_name_is_clipped_on_a_character() {

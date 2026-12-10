@@ -89,7 +89,7 @@ pub fn share_entry(menu: PopupMenu, share: ShareItem) -> PopupMenu {
 /// A menu's Copy link row: the link straight onto the clipboard, no dialog.
 pub fn copy_entry(menu: PopupMenu, share: ShareItem) -> PopupMenu {
     let Some(url) = share.url() else { return menu };
-    menu.item(PopupMenuItem::new(t("player.copy_link")).icon(Icon::new(Hi("Link01Icon"))).on_click(
+    menu.item(PopupMenuItem::new(t("player.copy_link")).icon(Icon::new(Hi("Link04Icon"))).on_click(
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             if put(&url, cx) {
                 super::toast::success(cx, t("toasts.link_copied"));

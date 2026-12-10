@@ -943,7 +943,7 @@ Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
 colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
 added to, in one click, then "Add to playlist" as a submenu of every playlist the song can go in,
 ending in New playlist; then play next, add to queue, radio; then go to artist (a submenu naming
-each when several are credited with a page), go to album, copy link; then block artist and remove
+each, with their picture, when several are credited with a page), go to album, copy link; then block artist and remove
 together. An album's or playlist's menu names it ("Play "Name"", "Shuffle
 "Name"", clipped to 32 characters) and, signed in, carries its library button and Share in the
 strip; with only Share to offer there is no strip and Share is the last row. An album's menu goes
@@ -959,7 +959,8 @@ the `Window` and the menu's `Context` (a submenu is an entity). The strip is the
 `PopupMenuItem::Strip(vec![StripButton::new(icon, label, lit, on_click)])`, a vendored patch marked
 `LIMUSIC`: arrows reach it as a row, Left and Right move along it, Enter presses. A one-click
 playlist add goes through `picker::add` with `Mode::Skip`, which also records the playlist as the
-last used (`picker::LAST_PLAYLIST`).
+last used (`picker::LAST_PLAYLIST`). An artist's picture in a menu comes from the library, else from their
+page, fetched only when the submenu shows them, once a session per artist (`tracks::face`).
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
