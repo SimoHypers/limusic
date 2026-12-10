@@ -109,6 +109,7 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
     let st = nav::state(cx);
+    super::home::note_recent(&st, item);
     let fetch = {
         let st = st.clone();
         limusic_core::rt::spawn(async move {

@@ -744,7 +744,7 @@ impl Shell {
                 let route = self.nav.read(cx).search().cloned();
                 self.search.update(cx, |s, cx| s.restore(route, window, cx));
             }
-            Page::Home => {}
+            Page::Home => self.home.update(cx, |h, cx| h.shown(cx)),
         }
         cx.notify();
     }

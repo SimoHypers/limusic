@@ -47,6 +47,9 @@ pub struct HomePage {
     picks: Vec<BrowseItem>,
     labels: Vec<String>,
     picks_scroll: ScrollHandle,
+    /// Jump back in: the albums and playlists plays last started from (`note_recent`).
+    recents: Vec<BrowseItem>,
+    recents_scroll: ScrollHandle,
     /// Heavy rotation: the albums this device has played most these 30 days.
     rotation: Vec<BrowseItem>,
     rotation_scroll: ScrollHandle,
@@ -75,8 +78,12 @@ pub struct HomePage {
     pub(super) up: Entity<BackToTop>,
 }
 
-/// Rows before the shelves: the header, the chips, Top picks, Heavy rotation, Around this hour.
-const HEAD: usize = 5;
+/// Home's own rows after Top picks (D61): Jump back in, Heavy rotation, Around this hour.
+const JUMP: usize = 3;
+const ROTATION: usize = 4;
+const HOUR: usize = 5;
+/// Rows before the shelves: the header, the chips, Top picks and Home's own rows.
+const HEAD: usize = 6;
 /// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
 /// after the row above it it starts.
 const ARRIVE: Duration = Duration::from_millis(320);
@@ -137,6 +144,8 @@ impl HomePage {
             picks: Vec::new(),
             labels: Vec::new(),
             picks_scroll: ScrollHandle::new(),
+            recents: Vec::new(),
+            recents_scroll: ScrollHandle::new(),
             rotation: Vec::new(),
             rotation_scroll: ScrollHandle::new(),
             hour: Vec::new(),
@@ -177,6 +186,27 @@ impl HomePage {
         self.load(self.selected.clone(), cx);
     }
 
+    /// Home is opened again: Jump back in takes in what was played since. Only then, never while
+    /// Home is on screen, where the card just played would move under the pointer.
+    pub(super) fn shown(&mut self, cx: &mut Context<Self>) {
+        if self.load_recents() {
+            cx.notify();
+        }
+    }
+
+    /// Reads Jump back in, shown from four up; whether it changed.
+    fn load_recents(&mut self) -> bool {
+        let list = recents(&self.state);
+        let list = if list.len() >= FEWEST { list } else { Vec::new() };
+        if list.iter().map(|i| &i.id).eq(self.recents.iter().map(|i| &i.id)) {
+            return false;
+        }
+        self.recents = list;
+        self.recents_scroll = ScrollHandle::new();
+        self.list.splice(JUMP..JUMP + 1, 1);
+        true
+    }
+
     fn load(&mut self, params: Option<String>, cx: &mut Context<Self>) {
         self.fetch(params, false, cx);
     }
@@ -200,6 +230,7 @@ impl HomePage {
             cx.notify();
         }
         if params.is_none() {
+            self.load_recents();
             self.load_rotation(cx);
             self.load_hour(cx);
         }
@@ -292,7 +323,7 @@ impl HomePage {
             this.rotation = if albums.len() >= 4 { albums } else { Vec::new() };
             this.rotation_scroll = ScrollHandle::new();
             // Its row was measured empty.
-            this.list.splice(3..4, 1);
+            this.list.splice(ROTATION..ROTATION + 1, 1);
             cx.notify();
         });
     }
@@ -315,7 +346,7 @@ impl HomePage {
             this.hour = if songs.len() >= 6 { songs } else { Vec::new() };
             this.hour_scroll = ScrollHandle::new();
             // Its row was measured empty.
-            this.list.splice(4..5, 1);
+            this.list.splice(HOUR..HOUR + 1, 1);
             cx.notify();
         });
     }
@@ -610,9 +641,26 @@ impl HomePage {
                     cx,
                 ))
                 .into_any_element(),
-            // Not on a mood's feed: it answers the chip, and this row is about you.
-            3 if self.rotation.is_empty() || self.selected.is_some() => div().into_any_element(),
-            3 => div()
+            // Home's own rows are not on a mood's feed: it answers the chip, and these are about
+            // you. Jump back in is tiles, as Spotify's recents, after Top picks' tall cards.
+            JUMP if self.recents.is_empty() || self.selected.is_some() => div().into_any_element(),
+            JUMP => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-jump",
+                    &t("home.jump_back_in"),
+                    &self.recents,
+                    cards::Shape::Tiles,
+                    None,
+                    &self.recents_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            ROTATION if self.rotation.is_empty() || self.selected.is_some() => {
+                div().into_any_element()
+            }
+            ROTATION => div()
                 .pb_12()
                 .child(cards::shelf(
                     "home-rotation",
@@ -627,8 +675,8 @@ impl HomePage {
                 .into_any_element(),
             // Larger covers than the rows round it: Heavy rotation's cards above, and whatever
             // song shelf YouTube sends first below.
-            4 if self.hour.is_empty() || self.selected.is_some() => div().into_any_element(),
-            4 => div()
+            HOUR if self.hour.is_empty() || self.selected.is_some() => div().into_any_element(),
+            HOUR => div()
                 .pb_12()
                 .child(cards::shelf(
                     "home-hour",
@@ -876,6 +924,34 @@ async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut
     }
 }
 
+/// Jump back in's list in the settings: the albums and playlists plays started from, newest first.
+/// Native's own key (D5): the Tauri app keeps its list in the webview's storage.
+const RECENTS: &str = "native_recents";
+
+/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61).
+pub(super) fn note_recent(st: &AppState, item: &BrowseItem) {
+    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
+        return;
+    }
+    match serde_json::to_string(&noted(recents(st), item)) {
+        Ok(json) => st.db.set_setting(RECENTS, &json),
+        Err(e) => tracing::warn!("home: could not keep what played: {e}"),
+    }
+}
+
+/// `list` with `item` at its front, once, and the twenty newest kept.
+fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
+    list.retain(|i| i.id != item.id);
+    list.insert(0, BrowseItem { play_count: None, ..item.clone() });
+    list.truncate(20);
+    list
+}
+
+/// Jump back in: what plays last started from, newest first.
+fn recents(st: &AppState) -> Vec<BrowseItem> {
+    st.db.get_setting(RECENTS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
 /// A song from this device's history as a card.
 fn song_card(s: innertube::SongItem) -> BrowseItem {
     BrowseItem {
@@ -998,6 +1074,21 @@ mod tests {
             shapes(&feed),
             [Grid, Cards, Large, Cards, Lead, Tiles, Tiles, Large, Cards, Cards]
         );
+    }
+
+    #[test]
+    fn what_played_last_leads_jump_back_in_once_and_the_list_keeps_twenty() {
+        let item = |id: usize| BrowseItem {
+            id: id.to_string(),
+            ..shelf("", None, &["album"]).items[0].clone()
+        };
+        let list = (0..20).fold(Vec::new(), |list, i| noted(list, &item(i)));
+        let list = noted(list, &item(5));
+        let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!((ids.len(), ids[0], ids[1]), (20, "5", "19"));
+        assert_eq!(ids.iter().filter(|&&i| i == "5").count(), 1);
+        let list = noted(list, &item(20));
+        assert_eq!((list.len(), list[0].id.as_str(), list[19].id.as_str()), (20, "20", "1"));
     }
 
     #[test]

@@ -671,7 +671,32 @@ impl DetailPage {
     }
 
     fn play(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
+        if let Some(item) = self.as_recent() {
+            super::home::note_recent(&nav::state(cx), &item);
+        }
         play_source(self.source(), start, shuffle, cx)
+    }
+
+    /// The page as Jump back in's card: an album or a playlist, as its header shows it.
+    fn as_recent(&self) -> Option<BrowseItem> {
+        let (kind, id, title, subtitle, thumbnail) = match (&self.data, &self.page) {
+            (Some(Data::Album(a)), Page::Album(id)) => {
+                ("album", id, a.title.clone(), a.artist.clone(), a.thumbnail.clone())
+            }
+            (Some(Data::Playlist(p)), Page::Playlist(id)) => {
+                let art = p.cover.clone().or(p.thumbnail.clone());
+                ("playlist", id, p.title.clone(), p.subtitle.clone(), art)
+            }
+            _ => return None,
+        };
+        Some(BrowseItem {
+            kind,
+            id: id.clone(),
+            title: title?,
+            subtitle,
+            thumbnail,
+            ..header_item()
+        })
     }
 
     /// Whether a playlist is in the library: what this page last did to it, else the library's own
