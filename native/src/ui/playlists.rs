@@ -284,7 +284,7 @@ pub(super) fn editable(id: &str, page: &PlaylistPage, cx: &App) -> bool {
 
 /// Whether a row's "Owner • N tracks" names `me`. Matched from the start, not split on the
 /// separator: a display name can hold one itself.
-fn owned_by(subtitle: &str, me: &str) -> bool {
+pub(super) fn owned_by(subtitle: &str, me: &str) -> bool {
     subtitle
         .trim_start()
         .strip_prefix(me)

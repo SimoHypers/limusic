@@ -50,6 +50,41 @@ pub fn editable_playlist<'a>(
     require_login(state)
 }
 
+/// A card's "Save to library" or "Remove from library" on the account (`pushSaved` and
+/// `removeFromLibrary` in player.svelte.ts). An album is saved by liking its audio playlist and an
+/// artist by subscribing to its channel, and only their pages carry those ids (the browseId was a
+/// 400 for every artist, #193). The pages also say where the account already stands, so `Ok(false)`
+/// means nothing needed sending. A playlist's card has no such answer, so it is always sent.
+pub async fn set_in_library(
+    state: &Arc<AppState>,
+    kind: &str,
+    id: &str,
+    save: bool,
+) -> Result<bool, String> {
+    let client = require_login(state)?;
+    let it = &state.it;
+    match kind {
+        "album" => {
+            let album = it.album(client, id).await.map_err(|e| e.to_string())?;
+            if album.in_library == save {
+                return Ok(false);
+            }
+            let playlist = album.playlist_id.ok_or("This album can't be saved.")?;
+            it.like_playlist(client, &playlist, save).await.map_err(|e| e.to_string())?;
+        }
+        "artist" => {
+            let artist = it.artist(client, id).await.map_err(|e| e.to_string())?;
+            if artist.subscribed == save {
+                return Ok(false);
+            }
+            it.subscribe(client, &artist.channel_id, save).await.map_err(|e| e.to_string())?;
+        }
+        "playlist" => it.like_playlist(client, id, save).await.map_err(|e| e.to_string())?,
+        _ => return Err("This can't be saved to the library.".into()),
+    }
+    Ok(true)
+}
+
 /// Like, dislike, or clear a track's rating. One call for all three: YouTube's states are
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Result<(), String> {

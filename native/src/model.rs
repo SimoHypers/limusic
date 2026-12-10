@@ -351,6 +351,26 @@ pub struct Library {
 }
 
 impl Library {
+    /// The list a card of this kind sits in.
+    pub fn list_mut(&mut self, kind: &str) -> &mut Vec<innertube::BrowseItem> {
+        match kind {
+            "album" => &mut self.albums,
+            "artist" => &mut self.artists,
+            _ => &mut self.playlists,
+        }
+    }
+
+    /// Whether this card is in the account's library (`inLibrary`). Albums and artists only answer
+    /// once `load_extras` has run.
+    pub fn has(&self, item: &innertube::BrowseItem) -> bool {
+        let list = match item.kind {
+            "album" => &self.albums,
+            "artist" => &self.artists,
+            _ => &self.playlists,
+        };
+        list.iter().any(|i| i.id == item.id)
+    }
+
     /// Songs went into or out of a playlist in this list: move its count by `delta`
     /// (`bumpLibraryTrackCount`), which
     /// the sidebar and the Library cards both read. A playlist of this machine is counted again

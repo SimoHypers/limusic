@@ -126,7 +126,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Import button (comes with Spotify import)
 - [ ] Subscriptions tab
 - [ ] Uploads: albums sub-tab
-- [ ] Remove from library
+- [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
+      album, artist and playlist card (d77aadd6)
+- [ ] Remove from library on Songs rows (the row's library token, or an unlike)
 - [ ] Filter and playlist search
 - [ ] Local folders: add, remove, rescan
 - [ ] Local playlists
