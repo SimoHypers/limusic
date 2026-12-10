@@ -937,6 +937,28 @@ header, and its clip was the whole page.
 way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
 floating control over the page occludes the surface, it does not clip the copy.
 
+### D57. Home redrawn: Top picks, shelves to the edge, a quieter card hover (2026-12-10, maintainer)
+Refines D24, D34, D56.
+**Decision:** Home keeps its greeting on the playing cover's light and loses the search box and
+the avatar; History and Refresh sit at the header's right. The mood chips scroll away with the page
+instead of pinning. The first row is Top picks: tall cards (`cards::pick`), the cover over a panel
+in the colour of its foot, darkened until white reads on it, each labelled with the shelf it came
+from. They are taken out of the feed's first page (`home::take_picks`): the account's mixes, then
+up to four each of Daily discover and New releases; with none of those, the first shelf of cards
+leads. Every shelf (`cards::shelf`: Home, Search, the detail pages) runs to the page's right edge
+with no end fades, its heading and first card keeping the 24px margin. Its heading is smaller and
+has no icon, and its title with a chevron after it is its See all (the separate See all link is
+gone, from Search's song lists too). Its arrows keep their room when one is hidden, with a line
+between them that shows where the row is. A card's hover dims its picture and fades in play at the
+bottom left and the ⋯ at the bottom right; nothing zooms or lifts, and the card takes no wash.
+**Why:** the maintainer found Home the weakest page, crowded and cheap-looking, and took another player's
+home as the model: one row of a different shape gives the page a lead, uniform shelves around it
+read calm, and a card cut by the window's edge says the row goes on better than a fade. The search
+box was a third way to search, after the sidebar and Ctrl+K. YouTube sends each account a
+different home, which is what kept breaking Edit home; Top picks needs no particular shelf.
+**Binds:** nothing on Home depends on a given YouTube shelf being in the feed. A shelf's caller
+gives it no side padding. Edit home (D34) comes after this pass, on the same rule.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

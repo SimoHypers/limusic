@@ -100,12 +100,13 @@ help right now: see "What to test" in [README.md](README.md).
 
 - [x] Greeting hero, search box, pinned mood chips (4027473f)
 - [x] Shelves with arrows, load more, back to top (74305e92)
+- [x] Home design pass (D57): Top picks, shelves to the edge, chips that scroll away,
+      Refresh in the header, no search box, the quieter card hover (9a68db7a)
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
 - [ ] Jump back in
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages
-- [ ] Header search typeahead
 
 ### Search
 

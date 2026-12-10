@@ -58,8 +58,8 @@ the pinned crate.
 | `MediaCard` | `cards::card(item, id, cx)` |
 | `PortraitCard`, `StackCard` (a shelf picks its card from `mode`) | `cards::portrait` / `cards::stack`, same arguments; anything in the shelf that is not that kind keeps `cards::card` |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
-| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
-| SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
+| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). With `labels` it is Home's Top picks (`cards::pick`) |
+| SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
@@ -100,7 +100,7 @@ the pinned crate.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
-   copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
+   copied faces honour `hover::under()` (D32, D41).
    A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
 5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
    pixels, so travel under about 8px steps visibly. Zoom a picture inside its frame with
