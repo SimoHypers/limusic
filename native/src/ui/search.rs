@@ -1603,7 +1603,6 @@ impl SearchPage {
                         &title,
                         &items,
                         None,
-                        self.now.as_deref(),
                         Some(more),
                         &scroll,
                         window,

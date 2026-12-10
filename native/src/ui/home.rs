@@ -25,7 +25,7 @@ use super::nav::{self, fetch, Page};
 use super::tracks::Hi;
 use super::widgets::{button, cover_src, error_state, icon};
 use super::{cards, hover, motion, room};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::model::Playback;
 use crate::theme;
 
@@ -49,6 +49,9 @@ pub struct HomePage {
     picks: Vec<BrowseItem>,
     labels: Vec<String>,
     picks_scroll: ScrollHandle,
+    /// Heavy rotation: the albums this device has played most these 30 days.
+    rotation: Vec<BrowseItem>,
+    rotation_scroll: ScrollHandle,
     continuation: Option<String>,
     status: Status,
     loading_more: bool,
@@ -66,8 +69,8 @@ pub struct HomePage {
     pub(super) up: Entity<BackToTop>,
 }
 
-/// Rows before the shelves: the header, the chips, Top picks.
-const HEAD: usize = 3;
+/// Rows before the shelves: the header, the chips, Top picks, Heavy rotation.
+const HEAD: usize = 4;
 /// The header's canvas (`h-[30rem]`) and the part the picture fills (`bottom-16`).
 const HERO_H: f32 = 480.;
 const HERO_ART: f32 = 416.;
@@ -128,6 +131,8 @@ impl HomePage {
             picks: Vec::new(),
             labels: Vec::new(),
             picks_scroll: ScrollHandle::new(),
+            rotation: Vec::new(),
+            rotation_scroll: ScrollHandle::new(),
             continuation: None,
             status: Status::Loading,
             loading_more: false,
@@ -167,6 +172,9 @@ impl HomePage {
         self.continuation = None;
         self.list.reset(self.rows());
         cx.notify();
+        if params.is_none() {
+            self.load_rotation(cx);
+        }
         let st = self.state.clone();
         let want = params.clone();
         fetch(
@@ -200,6 +208,23 @@ impl HomePage {
                 cx.notify();
             },
         );
+    }
+
+    /// Heavy rotation, from this device's own plays (the Stats page's query, no request to
+    /// YouTube): the albums played three times or more these 30 days, shown from four up. YouTube's
+    /// shelves differ by account; this row is the one every listener's history fills (D57).
+    fn load_rotation(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let since = chrono::Local::now().timestamp() - 30 * 86_400;
+        fetch(cx, async move { super::stats::query(&st, since) }, |this, stats, cx| {
+            let albums: Vec<BrowseItem> =
+                stats.top_albums.into_iter().filter(|a| a.plays >= 3).map(rotation_card).collect();
+            this.rotation = if albums.len() >= 4 { albums } else { Vec::new() };
+            this.rotation_scroll = ScrollHandle::new();
+            // Its row was measured empty.
+            this.list.splice(3..4, 1);
+            cx.notify();
+        });
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -412,7 +437,6 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let now = self.song.as_ref().map(|s| s.video_id.clone());
         match ix {
             0 => self.header(cx).into_any_element(),
             // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
@@ -426,9 +450,23 @@ impl HomePage {
                     &t("home.top_picks"),
                     &self.picks,
                     Some(&self.labels),
-                    now.as_deref(),
                     None,
                     &self.picks_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            // Not on a mood's feed: it answers the chip, and this row is about you.
+            3 if self.rotation.is_empty() || self.selected.is_some() => div().into_any_element(),
+            3 => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-rotation",
+                    &t("home.heavy_rotation"),
+                    &self.rotation,
+                    None,
+                    None,
+                    &self.rotation_scroll.clone(),
                     window,
                     cx,
                 ))
@@ -455,7 +493,6 @@ impl HomePage {
                         &title,
                         &s.items,
                         None,
-                        now.as_deref(),
                         more,
                         &scroll,
                         window,
@@ -583,6 +620,29 @@ impl Render for BackToTop {
                     }),
             )
         })
+    }
+}
+
+/// A Heavy rotation card: the album, its artist and how often it was played.
+fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
+    let plays = tf("library.play_count", &[("count", &a.plays.to_string())]);
+    BrowseItem {
+        kind: "album",
+        id: a.id,
+        title: a.title,
+        subtitle: Some(if a.artist.is_empty() {
+            plays
+        } else {
+            format!("{} • {plays}", a.artist)
+        }),
+        thumbnail: a.thumbnail,
+        duration: None,
+        album_id: None,
+        artist_runs: Vec::new(),
+        play_count: None,
+        is_video: false,
+        is_upload: false,
+        explicit: false,
     }
 }
 

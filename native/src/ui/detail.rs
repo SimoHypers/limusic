@@ -1523,7 +1523,6 @@ impl DetailPage {
                         &s.title,
                         items,
                         None,
-                        self.now.as_deref(),
                         more,
                         &scroll,
                         window,
