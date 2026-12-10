@@ -59,6 +59,8 @@ pub struct HomePage {
     /// What shows is the feed saved at the end of the last session (`saved_feed`), while the
     /// fresh one loads behind it.
     stale: bool,
+    /// When the feed on screen landed over the skeleton, while its rows arrive (`arriving`).
+    landed: Option<Instant>,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
     /// The header's light, drawn by the shell under the page (D58).
@@ -68,6 +70,11 @@ pub struct HomePage {
 
 /// Rows before the shelves: the header, the chips, Top picks, Heavy rotation.
 const HEAD: usize = 4;
+/// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
+/// after the row above it it starts.
+const ARRIVE: Duration = Duration::from_millis(320);
+const RISE: f32 = 12.;
+const STAGGER: f32 = 0.045;
 
 impl HomePage {
     pub(super) fn new(
@@ -121,6 +128,7 @@ impl HomePage {
             more_failed: false,
             list,
             stale: false,
+            landed: None,
             shelf_scroll: Vec::new(),
             sky,
             up,
@@ -191,7 +199,11 @@ impl HomePage {
                 }
                 match got {
                     Ok(home) if behind => this.refresh_behind(home),
-                    Ok(home) => this.show(home, None),
+                    Ok(home) => {
+                        // It lands over the skeleton (a saved feed swapped in arrives as nothing).
+                        this.landed = Some(Instant::now());
+                        this.show(home, None);
+                    }
                     // The saved feed stays: a failed refresh never replaces what is on screen.
                     Err(e) if behind => {
                         tracing::warn!("home: the feed behind the saved one failed: {e}");
@@ -470,6 +482,60 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let el = self.row_content(ix, window, cx);
+        if ix < 2 || ix >= HEAD + self.sections.len() {
+            return el;
+        }
+        self.arriving(ix, el, window, cx)
+    }
+
+    /// Row `ix` as it arrives after a load that showed the skeleton: it fades and rises in, a beat
+    /// after the row above it, while the skeleton it replaces fades out where it stands, so the
+    /// skeleton hands over to the shelves instead of blinking out first.
+    fn arriving(
+        &self,
+        ix: usize,
+        el: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(at) = self.landed else { return el };
+        let delay = ix.saturating_sub(2).min(6) as f32 * STAGGER;
+        let p = ((at.elapsed().as_secs_f32() - delay) / ARRIVE.as_secs_f32()).clamp(0., 1.);
+        if p >= 1. {
+            return el;
+        }
+        window.request_animation_frame();
+        let shown = motion::enter(cx).sample(p);
+        let rise = if motion::still(cx) { 0. } else { RISE * (1. - shown) };
+        // The skeleton drew Top picks and two shelves: each fades out over the row that took it.
+        let skeleton = match ix {
+            2 => Some(super::skeleton::picks().pt_4()),
+            ix if ix == HEAD || ix == HEAD + 1 => Some(super::skeleton::shelves(1)),
+            _ => None,
+        };
+        div()
+            .relative()
+            .child(div().relative().top(px(rise)).opacity(shown).child(el))
+            .children(skeleton.map(|sk| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_6()
+                    .right_0()
+                    .overflow_hidden()
+                    .opacity(1. - shown)
+                    .child(sk)
+            }))
+            .into_any_element()
+    }
+
+    fn row_content(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match ix {
             0 => self.header(cx).into_any_element(),
             // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
