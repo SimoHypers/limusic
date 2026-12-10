@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla,
-    SharedString, Window,
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, ElementId, FontWeight,
+    Global, Hsla, SharedString, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
 use innertube::{Rating, SongItem};
 
+use super::columns::{Col, Set};
 use super::hover::{self, Draw, Look};
 use super::motion;
 use super::nav::{self, Page};
@@ -350,6 +351,28 @@ pub struct RowOpts {
     /// Select mode, and whether this row is ticked: a box leads the row, a ticked one is tinted,
     /// and the number stays put under the pointer (a click ticks it, it does not play).
     pub select: Option<bool>,
+    /// Under a column header (album and playlist pages): the row lays out as the header does
+    /// (`columns`), one cell per column, and decides the plays and the length by them.
+    pub columns: Option<Cells>,
+}
+
+/// What a row under a column header shows beyond the song itself.
+#[derive(Clone, Copy)]
+pub struct Cells {
+    pub set: Set,
+    /// Its plays on this device (Your plays); blank, not 0, when never played.
+    pub mine: Option<i64>,
+    pub dates: super::stats::Dates,
+}
+
+/// The fixed slot that ends every row and the header over it: the length (`min-w-[5ch]`) and the
+/// ⋯, so no column can move with what a row holds. The web's is wider: its rows carry rating
+/// thumbs and a saved mark there too.
+pub(super) const END_W: f32 = 74.;
+
+/// The title's share of the room the fixed cells leave (`flex-[4_1_0%]`); the album takes 3.
+pub(super) fn share<E: Styled>(e: E, parts: f32) -> E {
+    e.flex_grow(parts).flex_shrink_1().flex_basis(relative(0.)).min_w_0()
 }
 
 /// A song row: number, cover, title over artists and length, the ⋯ menu. A click goes to `on_play`
@@ -442,7 +465,8 @@ pub(super) fn row_face(
         div().flex_none().min_w(px(34.)).text_right().text_xs().text_color(muted).child(duration)
     });
     // Next to the length, or, on a wide row that is mostly empty between them, a column of its own.
-    let plays = song.play_count.as_deref().filter(|_| opts.plays && !opts.compact).map(|n| {
+    let plays = song.play_count.as_deref().filter(|_| opts.plays && !opts.compact);
+    let plays = plays.filter(|_| opts.columns.is_none()).map(|n| {
         div()
             .map(|d| if opts.wide { d.flex_1().flex_shrink_0() } else { d.flex_none() })
             .flex()
@@ -468,6 +492,35 @@ pub(super) fn row_face(
     } else {
         dots.into_any_element()
     };
+    let title_lines = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .truncate()
+                .when(opts.active, |d| d.text_color(primary))
+                .child(song.title.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(muted)
+                // In front of the artist, where the explicit mark goes: it says where the
+                // track came from, and the title keeps its whole width to truncate in.
+                // The narrow queue panel drops it (`hideRating`): the queue is not where you
+                // decide what to listen to.
+                .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
+                .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
+                .child(div().min_w_0().truncate().child(second)),
+        );
     div()
         .id(id.clone())
         // A uniform_list lays a row out as its own root: without this it is as wide as its text,
@@ -489,42 +542,97 @@ pub(super) fn row_face(
             (None, false) => d,
         })
         .children(opts.select.map(|on| super::select::check(on, cx)))
-        .children(number)
-        .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
                 .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate()
-                        .when(opts.active, |d| d.text_color(primary))
-                        .child(song.title.clone()),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(muted)
-                        // In front of the artist, where the explicit mark goes: it says where the
-                        // track came from, and the title keeps its whole width to truncate in.
-                        // The narrow queue panel drops it (`hideRating`): the queue is not where you
-                        // decide what to listen to.
-                        .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
-                        .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
-                        .child(div().min_w_0().truncate().child(second)),
-                ),
+                .items_center()
+                .gap_3()
+                .map(|d| if opts.columns.is_some() { share(d, 4.) } else { d.flex_1().min_w_0() })
+                .children(number)
+                .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
+                .child(title_lines),
         )
         .children(plays)
-        .children(length)
-        .child(more)
+        .map(|d| match opts.columns {
+            Some(c) => d.children(cells(id, song, c, live, cx)).child(
+                div()
+                    .flex_none()
+                    .w(px(END_W))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .children(length.filter(|_| c.set.has(Col::Duration)))
+                    .child(more),
+            ),
+            None => d.children(length).child(more),
+        })
+}
+
+/// A row's cells under the column header, one per column whether it has a value or not, so none
+/// pulls its neighbours out from under their labels.
+fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec<AnyElement> {
+    let (muted, bg) = (cx.theme().muted_foreground, cx.theme().background);
+    let text = |col: Col, s: String| {
+        div()
+            .flex_none()
+            .w(px(col.width()))
+            .truncate()
+            .text_xs()
+            .text_color(muted)
+            .when(matches!(col, Col::Plays | Col::Mine), |d| d.text_right())
+            .child(s)
+    };
+    c.set
+        .iter()
+        .filter(|&col| col != Col::Duration)
+        .map(|col| match col {
+            Col::Album => {
+                let cell = share(div(), 3.).truncate().text_xs().text_color(muted);
+                let name = song.album.clone().unwrap_or_default();
+                match song.album_id.clone().filter(|_| live) {
+                    Some(album) => cell
+                        .id(SharedString::from(format!("{id}-album")))
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            nav::go(Page::Album(album.clone()), cx);
+                        })
+                        .child(name)
+                        .into_any_element(),
+                    None => cell.child(name).into_any_element(),
+                }
+            }
+            Col::Added => {
+                let day = song.added_at.and_then(|at| {
+                    use chrono::TimeZone as _;
+                    chrono::Local.timestamp_opt(at, 0).single().map(|d| d.date_naive())
+                });
+                text(col, day.map(|d| c.dates.medium(d)).unwrap_or_default()).into_any_element()
+            }
+            // Several members' avatars overlap on a Taste Match row, three at most.
+            Col::By => div()
+                .flex_none()
+                .w(px(col.width()))
+                .flex()
+                .children(song.added_by_avatars.iter().take(3).enumerate().map(|(i, url)| {
+                    gpui::img(super::covers::net(thumb(url, 60)))
+                        .size_5()
+                        .flex_none()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(bg)
+                        .when(i > 0, |d| d.ml(px(-6.)))
+                }))
+                .into_any_element(),
+            Col::Plays => text(col, song.play_count.clone().unwrap_or_default()).into_any_element(),
+            Col::Mine => {
+                text(col, c.mine.filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
+                    .into_any_element()
+            }
+            Col::Duration => div().into_any_element(),
+        })
+        .collect()
 }
 
 /// Dynamic shuffle's star (`SuggestedIcon`), in the primary colour, saying so on hover.

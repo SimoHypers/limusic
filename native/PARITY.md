@@ -8,7 +8,7 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-10, `feat/gpui-native` at 1fdadec1.
+Last full check: 2026-12-11, `feat/gpui-native` at 808afad4.
 
 ## Overview
 
@@ -177,8 +177,14 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
       Subscribe (artist)
 - [x] Song filter (cc98e0f8)
-- [ ] Sort
-- [ ] Column chooser
+- [x] Sort: YouTube's order where it offers a menu (stored on your own playlist), the rest ordered
+      here over the whole list, Play waiting for it (5b0aef23)
+- [x] Column chooser: the header, pinned once it scrolls up, and its picker; one choice for every
+      list, columns giving way as the list narrows (1a359b46)
+- [ ] The page menu's Play next and Add to queue in the sort on screen (they queue YouTube's order)
+- [ ] Scroll to end, beside the sort
+- [ ] Rows' like and dislike thumbs and the saved-in-your-playlists mark (`TrackRow`'s `showRating`)
+- [ ] Date added's full date and time on hover
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)

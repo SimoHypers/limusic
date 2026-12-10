@@ -11,6 +11,7 @@
 mod account;
 mod bar;
 mod cards;
+mod columns;
 mod covers;
 mod detail;
 mod effects;
@@ -37,6 +38,7 @@ mod settings;
 mod share;
 mod skeleton;
 mod sky;
+mod sort;
 mod stats;
 mod suggest;
 mod theater;
