@@ -146,16 +146,25 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
     super::queue::remember_art(&title, item.thumbnail.clone(), cx);
     nav::try_run(cx, move |st| async move {
         let got = if kind == "album" {
-            limusic_core::pages::album(&st, id.clone()).await.map(|a| (a.items, a.continuation))
+            limusic_core::pages::album(&st, id.clone())
+                .await
+                .map(|a| (a.items, a.playlist_id, a.continuation))
         } else {
+            let source = (id != ON_REPEAT_ID).then(|| id.clone());
             limusic_core::pages::playlist(&st, id.clone(), None, None)
                 .await
-                .map(|p| (p.items, p.continuation))
+                .map(|p| (p.items, source, p.continuation))
         };
-        let (items, more) = got.map_err(|e| {
+        let (items, source, more) = got.map_err(|e| {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
+        // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
+        // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
+        if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
+            st.play_tracks(items, None, source, Some(title), false, more, None).await;
+            return Ok(None);
+        }
         let (n, from) = (items.len(), Some(title));
         if next {
             st.play_next(items, from).await;
