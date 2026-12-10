@@ -31,10 +31,11 @@ use super::motion;
 use super::nav::Ui;
 
 thread_local! {
-    /// The pictures a page painted under its surfaces (Home's header canvas, Search's wash and its
-    /// top result's light) and where it last drew each, bottom first. A copy over one is painted
-    /// on it, not on `background`, or it would show as a plain box on the wash (D24).
-    pub static BACKDROP: RefCell<Vec<(Arc<RenderImage>, Bounds<Pixels>)>> =
+    /// The pictures a page painted under its surfaces (Home's header light, Search's wash and its
+    /// top result's light), where it last drew each and the box it was clipped to, bottom first. A
+    /// copy over one is painted on it, not on `background`, or it would show as a plain box on the
+    /// wash (D24).
+    pub static BACKDROP: RefCell<Vec<(Arc<RenderImage>, Bounds<Pixels>, Bounds<Pixels>)>> =
         const { RefCell::new(Vec::new()) };
     static UNDER: Cell<bool> = const { Cell::new(false) };
     /// The band a page's own sticky header paints over its list (Home's chips, Search's field),
@@ -374,7 +375,9 @@ impl Render for HoverLayer {
                 // The loader turns.
                 window.request_animation_frame();
             }
-            let under = BACKDROP.with_borrow(|b| b.iter().any(|(_, at)| at.intersects(&l.bounds)));
+            let under = BACKDROP.with_borrow(|b| {
+                b.iter().any(|(_, at, clip)| at.intersect(clip).intersects(&l.bounds))
+            });
             UNDER.set(under);
             let face = (l.draw)(Look { t, zoom, play, busy: l.held, since: l.since }, window, cx);
             UNDER.set(false);
@@ -384,11 +387,15 @@ impl Render for HoverLayer {
                     |_, _, _| {},
                     move |b, _, window, _| {
                         window.paint_quad(gpui::fill(b, bg));
-                        for (art, at) in BACKDROP.with_borrow(|x| x.clone()) {
-                            // Clipped to the picture too: a top result's light ends at its card.
-                            let clip = b.intersect(&at);
+                        for (art, at, clip) in BACKDROP.with_borrow(|x| x.clone()) {
+                            // Clipped as the page clipped it (a top result's light ends at its
+                            // card), by a mask: a picture cut short by its bounds shifts by up to
+                            // half a texel, which over a stretched light is a visible step.
+                            let clip = b.intersect(&at).intersect(&clip);
                             if !clip.is_empty() {
-                                super::room::stretch(window, clip, at, art);
+                                window.with_content_mask(Some(ContentMask { bounds: clip }), |w| {
+                                    super::room::stretch(w, at, at, art)
+                                });
                             }
                         }
                     },

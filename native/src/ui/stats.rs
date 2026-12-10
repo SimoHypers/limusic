@@ -585,7 +585,7 @@ impl Render for StatsPage {
                     // hero that texel (and its atlas neighbour) showed as a line.
                     room::stretch(window, b.intersect(&at), at, art.clone());
                 }
-                hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
+                hover::BACKDROP.set(art.map(|a| (a, at, at)).into_iter().collect());
             },
         )
         .absolute()

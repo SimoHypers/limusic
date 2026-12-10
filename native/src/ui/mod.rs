@@ -36,6 +36,7 @@ mod select;
 mod settings;
 mod share;
 mod skeleton;
+mod sky;
 mod stats;
 mod theater;
 mod toast;
@@ -1577,7 +1578,20 @@ impl Render for Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
+                        .relative()
                         .opacity(arrive)
+                        // Home's header light, under the page so the page stays cached while it
+                        // moves (D58).
+                        .when(page == Page::Home, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(rise))
+                                    .left_0()
+                                    .size_full()
+                                    .child(AnyView::from(self.home.read(cx).sky.clone())),
+                            )
+                        })
                         .child(page_view.cached(fill().relative().top(px(rise)))),
                 )
             })

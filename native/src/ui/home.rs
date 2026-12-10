@@ -7,24 +7,22 @@ use std::time::{Duration, Instant};
 
 use chrono::Timelike as _;
 use gpui::{
-    canvas, div, list, point, prelude::*, px, size, AnyElement, Bounds, Context, Div, Entity,
-    FontWeight, ListAlignment, ListOffset, ListState, RenderImage, Rgba, ScrollHandle,
-    SharedString, Window,
+    div, list, prelude::*, px, AnyElement, Context, Div, Entity, FontWeight, ListAlignment,
+    ListOffset, ListState, ScrollHandle, SharedString, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use image::imageops::FilterType;
-use image::RgbaImage;
 use innertube::models::browse::{HomeChip, Section};
-use innertube::{BrowseItem, SongItem};
+use innertube::BrowseItem;
 use limusic_core::state::AppState;
 
 use super::nav::{self, fetch, Page};
+use super::sky::Sky;
 use super::tracks::Hi;
-use super::widgets::{button, cover_src, error_state, icon};
-use super::{cards, hover, motion, room};
+use super::widgets::{button, error_state, icon};
+use super::{cards, motion};
 use crate::i18n::{t, tf};
 use crate::model::Playback;
 use crate::theme;
@@ -60,22 +58,13 @@ pub struct HomePage {
     list: ListState,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
-    /// The playing song: the header's light, and the row a song shelf lights.
-    song: Option<SongItem>,
-    /// The header's canvas, under the key of what it was baked from, and the one before it (the
-    /// hover layer may still draw it this frame).
-    hero: Option<(u64, Arc<RenderImage>)>,
-    spent: Option<Arc<RenderImage>>,
+    /// The header's light, drawn by the shell under the page (D58).
+    pub(super) sky: Entity<Sky>,
     pub(super) up: Entity<BackToTop>,
 }
 
 /// Rows before the shelves: the header, the chips, Top picks, Heavy rotation.
 const HEAD: usize = 4;
-/// The header's canvas (`h-[30rem]`) and the part the picture fills (`bottom-16`).
-const HERO_H: f32 = 480.;
-const HERO_ART: f32 = 416.;
-/// The sidebar, which the page's width leaves out.
-const SIDEBAR: f32 = 240.;
 
 impl HomePage {
     pub(super) fn new(
@@ -98,18 +87,6 @@ impl HomePage {
             Some(name) => format!("{}, {name}", t(key)),
             None => t(key),
         };
-        cx.observe(&playback, |this, pb, cx| {
-            let song = pb.read(cx).now.clone();
-            let key = |s: &Option<SongItem>| {
-                s.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()))
-            };
-            if key(&song) != key(&this.song) {
-                this.song = song;
-                cx.notify();
-            }
-        })
-        .detach();
-        let song = playback.read(cx).now.clone();
         let list = ListState::new(HEAD + 1, ListAlignment::Top, px(600.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
@@ -120,6 +97,7 @@ impl HomePage {
         });
         let page = cx.entity().downgrade();
         let up = cx.new(|_| BackToTop { list: list.clone(), page, on: false });
+        let sky = cx.new(|cx| Sky::new(list.clone(), &playback, cx));
         let mut page = HomePage {
             state,
             greeting,
@@ -140,9 +118,7 @@ impl HomePage {
             more_failed: false,
             list,
             shelf_scroll: Vec::new(),
-            song,
-            hero: None,
-            spent: None,
+            sky,
             up,
         };
         page.load(None, cx);
@@ -503,42 +479,10 @@ impl HomePage {
             _ => self.tail(window, cx),
         }
     }
-
-    /// The header's canvas for what is playing, the theme and the page's width, baked when one of
-    /// them changed and the bar's cover has loaded (until then, the last one stays).
-    fn canvas_art(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Arc<RenderImage>> {
-        let theme = cx.theme();
-        let (bg, primary) = (theme.background.to_rgb(), theme.primary.to_rgb());
-        // In steps: it is stretched over the page, and its blur hides the rest.
-        let width =
-            ((f32::from(window.viewport_size().width) - SIDEBAR) / 128.).round().max(4.) * 128.;
-        let id = self.song.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()));
-        let colours = [bg.r, bg.g, bg.b, primary.r, primary.g, primary.b].map(f32::to_bits);
-        let key = motion::hash((&id, width as u32, colours));
-        if self.hero.as_ref().is_none_or(|(k, _)| *k != key) {
-            let cover = match &self.song {
-                Some(s) => motion::resolve(&cover_src(s, 120), window, cx),
-                None => Some(None),
-            };
-            if let Some(cover) = cover {
-                let art = hero(cover.and_then(|c| room::rgba(&c)).as_ref(), bg, primary, width);
-                if let Some((_, old)) = self.hero.replace((key, art)) {
-                    if let Some(older) = self.spent.replace(old) {
-                        let _ = window.drop_image(older);
-                    }
-                }
-            }
-        }
-        self.hero.as_ref().map(|(_, a)| a.clone())
-    }
 }
 
 impl Render for HomePage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let off = -self.list.scroll_px_offset_for_scrollbar().y;
         // Past the first 400px: the way back up shows (drawn by the shell, above the hovers).
         let far = off > px(400.);
@@ -552,32 +496,9 @@ impl Render for HomePage {
             });
         }
 
-        let art = self.canvas_art(window, cx);
-        let at_top = self.list.clone();
-        // Behind the list, scrolled with it: the list builds only what shows, and the canvas runs on
-        // under the chips and the first shelf after the header has gone.
-        let backdrop = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                let top = b.origin.y + at_top.scroll_px_offset_for_scrollbar().y;
-                let at = Bounds::new(point(b.origin.x, top), size(b.size.width, px(HERO_H)));
-                let art = art.filter(|_| at.bottom() > b.origin.y);
-                if let Some(art) = &art {
-                    // Clipped to the art's box, not the page: `room::stretch` draws a texel past
-                    // the box on every side to cut the picture's own edges off, and over the page
-                    // that margin showed as a line of the atlas's next picture under the header.
-                    room::stretch(window, at.intersect(&b), at, art.clone());
-                }
-                hover::BACKDROP.set(art.map(|a| (a, at)).into_iter().collect());
-            },
-        )
-        .absolute()
-        .size_full();
-
-        div().size_full().relative().child(backdrop).child(
-            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
-                .size_full(),
-        )
+        // The header's light is under the page, drawn by the shell (`sky`).
+        list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+            .size_full()
     }
 }
 
@@ -673,64 +594,9 @@ fn take_picks(sections: &mut Vec<Section>) -> (Vec<BrowseItem>, Vec<String>) {
     (picks, labels)
 }
 
-/// `HomeHero.svelte`'s canvas as one opaque picture over `bg` for a page `width` wide: the cover at
-/// 70%, blurred as `blur-2xl` blurs it at that width (with none, the primary as a 20% wash from the
-/// top left), under the fades back to the background, downwards and from the left. Stretched over
-/// the page; small, since nothing in it is sharp.
-fn hero(cover: Option<&RgbaImage>, bg: Rgba, primary: Rgba, width: f32) -> Arc<RenderImage> {
-    const W: u32 = 192;
-    const SIDE: u32 = 96;
-    let h = ((W as f32 * HERO_H / width).round() as u32).clamp(24, 192);
-    let n = SIDE as usize;
-    // object-cover at 110%: the cover is drawn this many px across.
-    let shown = 1.1 * width.max(HERO_ART);
-    let art = cover.map(|c| {
-        let mut px = room::floats(&image::imageops::resize(c, SIDE, SIDE, FilterType::Triangle));
-        room::blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
-        px
-    });
-    let rgb = |c: Rgba| [c.r * 255., c.g * 255., c.b * 255.];
-    let (back, prim) = (rgb(bg), rgb(primary));
-    let over = room::over;
-    room::render(W, h, |i| {
-        let x = ((i as u32 % W) as f32 + 0.5) / W as f32 * width;
-        let y = ((i as u32 / W) as f32 + 0.5) / h as f32 * HERO_H;
-        let mut c = back;
-        if y < HERO_ART {
-            match &art {
-                Some(px) => {
-                    let to = |d: f32, mid: f32| ((d - mid) / shown + 0.5) * n as f32 - 0.5;
-                    over(&mut c, room::sample(px, n, to(x, width / 2.), to(y, HERO_ART / 2.)), 0.7);
-                }
-                None => {
-                    // radial-gradient(90% 75% at 10% 0%, primary 0%, transparent 70%), at 20%
-                    let t = ((x - 0.1 * width) / (0.9 * width)).hypot(y / (0.75 * HERO_ART));
-                    over(&mut c, prim, 0.2 * (1. - t / 0.7).max(0.));
-                }
-            }
-        }
-        // from-background/25 via-background/70 to-background to-85%
-        let v = y / HERO_H;
-        let down = if v < 0.5 { 0.25 + 0.9 * v } else { (0.7 + 0.3 * (v - 0.5) / 0.35).min(1.) };
-        over(&mut c, back, down);
-        // from-background/60 via-background/15 to-transparent, left to right
-        let u = x / width;
-        let left = if u < 0.5 { 0.6 - 0.9 * u } else { 0.3 * (1. - u) };
-        over(&mut c, back, left);
-        [c[0], c[1], c[2], 255.]
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn px(img: &RenderImage, x: u32, y: u32) -> [u8; 4] {
-        let w = img.size(0).width.0 as u32;
-        let b = img.as_bytes(0).unwrap();
-        let i = ((y * w + x) * 4) as usize;
-        [b[i], b[i + 1], b[i + 2], b[i + 3]]
-    }
 
     fn shelf(title: &str, kind: Option<&'static str>, items: &[&'static str]) -> Section {
         let item = |k: &'static str| BrowseItem {
@@ -785,21 +651,5 @@ mod tests {
         let mut songs = vec![shelf("Songs", None, &["song"; 4])];
         assert!(take_picks(&mut songs).0.is_empty());
         assert_eq!(songs.len(), 1);
-    }
-
-    #[test]
-    fn the_header_canvas_fades_to_the_background() {
-        let bg = Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1. };
-        let red = Rgba { r: 1., g: 0., b: 0., a: 1. };
-        let cover = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 255, 255]));
-        for cover in [None, Some(&cover)] {
-            let art = hero(cover, bg, red, 1280.);
-            let h = art.size(0).height.0 as u32;
-            // Its last rows are the page's own colour, so it ends without a line (BGRA).
-            assert_eq!(px(&art, 100, h - 1), [26, 26, 26, 255]);
-            // Near the top it carries the light: the cover's blue, or the primary's red.
-            let top = px(&art, 40, 1);
-            assert!(if cover.is_some() { top[0] > 60 } else { top[2] > 34 }, "{top:?}");
-        }
     }
 }

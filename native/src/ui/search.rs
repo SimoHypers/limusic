@@ -1373,7 +1373,7 @@ impl SearchPage {
                 |_, _, _| {},
                 move |b, _, window, _| {
                     room::stretch_round(window, b, b, art.clone(), Corners::all(r - px(1.)));
-                    super::hover::BACKDROP.with_borrow_mut(|v| v.push((art, b)));
+                    super::hover::BACKDROP.with_borrow_mut(|v| v.push((art, b, b)));
                 },
             )
             .absolute()
@@ -2091,7 +2091,7 @@ impl Render for SearchPage {
                     // clip that texel row lands on screen as a strip across the results.
                     room::stretch(window, at.intersect(&b), at, art.clone());
                 }
-                super::hover::BACKDROP.set(if shown { vec![(art, at)] } else { Vec::new() });
+                super::hover::BACKDROP.set(if shown { vec![(art, at, at)] } else { Vec::new() });
             },
         )
         .absolute()
