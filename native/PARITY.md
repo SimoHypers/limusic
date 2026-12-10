@@ -128,7 +128,7 @@ help right now: see "What to test" in [README.md](README.md).
       Heavy rotation's count a tag on the cover
 - [x] Seventh pass (D65): the avatar and the search box back in Home's header, Refresh in the
       titlebar beside back and forward, Trending's two-digit ranks on one line (0ea04ea9)
-- [ ] Typeahead under Home's search box (`SearchSuggest`): Enter searches, nothing suggests yet
+- [x] Typeahead under Home's search box, the Search page's own moved into `suggest` (84140890)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
