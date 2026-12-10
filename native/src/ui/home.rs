@@ -56,6 +56,9 @@ pub struct HomePage {
     more_since: Instant,
     more_failed: bool,
     list: ListState,
+    /// What shows is the feed saved at the end of the last session (`saved_feed`), while the
+    /// fresh one loads behind it.
+    stale: bool,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
     /// The header's light, drawn by the shell under the page (D58).
@@ -117,11 +120,21 @@ impl HomePage {
             more_since: Instant::now(),
             more_failed: false,
             list,
+            stale: false,
             shelf_scroll: Vec::new(),
             sky,
             up,
         };
-        page.load(None, cx);
+        // The last feed at once, the fresh one behind it: a skeleton on every launch is the
+        // opposite of premium (D58).
+        match saved_feed(&page.state) {
+            Some(home) => {
+                page.show(home, None);
+                page.stale = true;
+                page.fetch(None, true, cx);
+            }
+            None => page.load(None, cx),
+        }
         page
     }
 
@@ -135,55 +148,99 @@ impl HomePage {
     }
 
     fn load(&mut self, params: Option<String>, cx: &mut Context<Self>) {
+        self.fetch(params, false, cx);
+    }
+
+    /// The feed for `params` (a chip; none is "All"). `behind`: the saved feed is on screen and
+    /// stays until this one lands; otherwise what was there goes at once, so a chip or Refresh
+    /// shows its answer coming, not the old feed with a loader under it.
+    fn fetch(&mut self, params: Option<String>, behind: bool, cx: &mut Context<Self>) {
         self.selected = params.clone();
-        self.status = Status::Loading;
         self.loading_more = false;
         self.more_failed = false;
         self.gen += 1;
         let gen = self.gen;
-        // What was there goes at once: a chip or Refresh shows its answer coming, not the old feed
-        // with a loader under it.
-        self.sections.clear();
-        self.picks.clear();
-        self.continuation = None;
-        self.list.reset(self.rows());
-        cx.notify();
+        if !behind {
+            self.stale = false;
+            self.status = Status::Loading;
+            self.sections.clear();
+            self.picks.clear();
+            self.continuation = None;
+            self.list.reset(self.rows());
+            cx.notify();
+        }
         if params.is_none() {
             self.load_rotation(cx);
         }
         let st = self.state.clone();
-        let want = params.clone();
         fetch(
             cx,
             async move {
                 let client = limusic_core::pages::metadata_client(&st)?;
-                st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())
+                let home =
+                    st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())?;
+                if params.is_none() {
+                    save_feed(&st, &home);
+                }
+                Ok(home)
             },
-            move |this, got, cx| {
+            move |this, got: Result<HomeFeed, String>, cx| {
                 // A newer load started while this one ran.
                 if this.gen != gen {
                     return;
                 }
                 match got {
-                    Ok(home) => {
-                        // The chips come with the plain feed; a chip's own feed repeats or drops them.
-                        if want.is_none() || this.chips.is_empty() {
-                            this.chips = home.chips;
-                        }
-                        let mut sections = home.sections;
-                        (this.picks, this.labels) = take_picks(&mut sections);
-                        this.sections = sections;
-                        this.picks_scroll = ScrollHandle::new();
-                        this.shelf_scroll.clear();
-                        this.continuation = home.continuation;
-                        this.status = Status::Ready;
+                    Ok(home) if behind => this.refresh_behind(home),
+                    Ok(home) => this.show(home, None),
+                    // The saved feed stays: a failed refresh never replaces what is on screen.
+                    Err(e) if behind => {
+                        tracing::warn!("home: the feed behind the saved one failed: {e}");
+                        this.stale = false;
                     }
-                    Err(e) => this.status = Status::Failed(e),
+                    Err(e) => {
+                        this.status = Status::Failed(e);
+                        this.list.reset(this.rows());
+                    }
                 }
-                this.list.reset(this.rows());
                 cx.notify();
             },
         );
+    }
+
+    /// Puts `home` on the page. With no `under`, the list starts again from the top; `under` is
+    /// the row the reader is at, which stays where it is with only the rows below it replaced.
+    fn show(&mut self, home: HomeFeed, under: Option<usize>) {
+        // The chips come with the plain feed; a chip's own feed repeats or drops them.
+        if self.selected.is_none() || self.chips.is_empty() {
+            self.chips = home.chips;
+        }
+        let old = self.rows();
+        let mut sections = home.sections;
+        (self.picks, self.labels) = take_picks(&mut sections);
+        self.sections = sections;
+        self.picks_scroll = ScrollHandle::new();
+        self.shelf_scroll.clear();
+        self.continuation = home.continuation;
+        self.status = Status::Ready;
+        match under {
+            Some(top) => self.list.splice(top + 1..old, self.rows() - top - 1),
+            None => self.list.reset(self.rows()),
+        }
+    }
+
+    /// The fresh feed has come while the saved one shows. Near the top it takes the saved one's
+    /// place without moving what the reader sees; further down, where shelves of other heights
+    /// would shift under them, the saved shelves stay for now and the fresh feed's next page
+    /// carries on after them.
+    fn refresh_behind(&mut self, home: HomeFeed) {
+        self.stale = false;
+        let top = self.list.logical_scroll_top().item_ix;
+        let picks = !take_picks(&mut home.sections.clone()).0.is_empty();
+        if swaps_in_place(top, !self.picks.is_empty(), picks) {
+            self.show(home, Some(top));
+        } else {
+            self.continuation = home.continuation;
+        }
     }
 
     /// Heavy rotation, from this device's own plays (the Stats page's query, no request to
@@ -544,6 +601,54 @@ impl Render for BackToTop {
     }
 }
 
+/// Whether a fresh feed can take the saved one's place with the reader at row `top`: only above
+/// the shelves, and from Top picks down only when they keep their height (both feeds have some, or
+/// neither has).
+fn swaps_in_place(top: usize, picks_before: bool, picks_now: bool) -> bool {
+    top < 2 || (top < HEAD && picks_before == picks_now)
+}
+
+type HomeFeed = innertube::models::browse::HomePage;
+
+/// Where the last plain feed is kept between sessions.
+fn saved_path() -> std::path::PathBuf {
+    crate::data_dir().join("native-home.json")
+}
+
+/// Whose feed one is: the account's and in the app's language. Another account's or language's
+/// saved feed is never drawn.
+fn feed_key(st: &AppState) -> String {
+    let a = st.account_snapshot();
+    let who = a["channelId"].as_str().or(a["name"].as_str()).unwrap_or("");
+    format!("{who}|{}", crate::i18n::current(st.db.get_setting("locale").as_deref()))
+}
+
+/// The feed saved at the end of the last load, when it is this account's and language's. Its next
+/// page's token is long dead by now: the fresh feed brings one.
+fn saved_feed(st: &AppState) -> Option<HomeFeed> {
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(saved_path()).ok()?).ok()?;
+    if saved["key"].as_str() != Some(feed_key(st).as_str()) {
+        return None;
+    }
+    let home: HomeFeed = serde_json::from_value(saved["home"].take()).ok()?;
+    Some(HomeFeed { continuation: None, ..home })
+}
+
+/// Keeps `home` for the next launch, off the main thread (the caller runs on the engine's). Written
+/// whole and then moved into place, so a crash mid-write leaves the last good one.
+fn save_feed(st: &AppState, home: &HomeFeed) {
+    let saved = serde_json::json!({ "key": feed_key(st), "home": home });
+    let (path, tmp) = (saved_path(), saved_path().with_extension("json.tmp"));
+    let written = serde_json::to_vec(&saved)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&tmp, bytes))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        tracing::warn!("home: could not keep the feed: {e}");
+    }
+}
+
 /// A Heavy rotation card: the album, its artist and how often it was played.
 fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
     let plays = tf("library.play_count", &[("count", &a.plays.to_string())]);
@@ -636,6 +741,16 @@ mod tests {
         // The mixes' shelf is gone, two new releases stay, the songs are untouched.
         let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
         assert_eq!(left, [("Quick picks", 8), ("New releases", 2)]);
+    }
+
+    #[test]
+    fn a_fresh_feed_replaces_the_saved_one_only_where_nothing_moves() {
+        assert!(swaps_in_place(0, true, false));
+        assert!(swaps_in_place(1, false, true));
+        assert!(swaps_in_place(2, true, true));
+        assert!(!swaps_in_place(2, true, false));
+        assert!(swaps_in_place(3, false, false));
+        assert!(!swaps_in_place(HEAD, true, true));
     }
 
     #[test]

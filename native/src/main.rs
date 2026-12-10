@@ -19,9 +19,13 @@ use std::sync::Arc;
 
 use limusic_core::{boot, cipher, host};
 
+/// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
+pub fn data_dir() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
+}
+
 fn main() {
-    // The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
-    let data_dir = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop");
+    let data_dir = data_dir();
     std::fs::create_dir_all(&data_dir).ok();
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
