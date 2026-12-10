@@ -11,14 +11,17 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, img, point, prelude::*, px, size, AnyElement, App, Bounds, ClickEvent, Div,
-    ElementId, FontWeight, Hsla, MouseButton, Pixels, RenderImage, ScrollHandle, SharedString,
-    Stateful, Window,
+    ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels, RenderImage, ScrollHandle,
+    SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
+use limusic_core::writes::LIKED_MUSIC_ID;
+
+use crate::model::Library;
 
 use super::hover::{self, Draw, Look};
 use super::motion;
@@ -162,7 +165,94 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
 /// shuffles, queues it or starts its radio; an artist's starts the artist's radio. Share is last.
 pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
-    item_menu_then(menu, item, |m| m, cx)
+    item_menu_then(menu, item, |m| library_row(m, item, cx), cx)
+}
+
+/// A card's library row (`PlaylistMenu.svelte`): save it to the account, take it back out, or say
+/// it is there. Signed in only: this app keeps no library of its own while signed out. Your own
+/// playlists, uploads and Liked Music are in the library by being what they are, and so is an
+/// artist in Library > Artists, which is built from your songs: those rows only say so.
+fn library_row(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
+    let st = nav::state(cx);
+    let onyt = !item.id.starts_with("LOCAL") && item.id != ON_REPEAT_ID;
+    if !st.it.is_logged_in() || !onyt || !matches!(item.kind, "album" | "artist" | "playlist") {
+        return menu;
+    }
+    let library = cx.global::<nav::Ui>().library.clone();
+    let lib = library.read(cx);
+    let owned = item.id == LIKED_MUSIC_ID
+        || item.is_upload
+        || item.kind == "artist"
+        || (item.kind == "playlist" && {
+            let me = st.account_snapshot()["name"].as_str().map(str::trim).unwrap_or("").to_owned();
+            // The library's own row wins: a card from a home shelf carries a different subtitle.
+            let row = lib.playlists.iter().find(|p| p.id == item.id).unwrap_or(item);
+            !me.is_empty() && super::playlists::owned_by(row.subtitle.as_deref().unwrap_or(""), &me)
+        });
+    let saved = lib.has(item);
+    if saved && owned {
+        let row = PopupMenuItem::new(t("library.in_library"))
+            .icon(Icon::new(Hi("BookmarkCheck02Icon")))
+            .disabled(true);
+        return menu.item(row);
+    }
+    let (label, icon) = match saved {
+        false => ("library.save_to_library", "BookPlusIcon"),
+        true => ("library.remove_from_library", "BookmarkMinus02Icon"),
+    };
+    let card = item.clone();
+    menu.item(PopupMenuItem::new(t(label)).icon(Icon::new(Hi(icon))).on_click(
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            set_in_library(card.clone(), !saved, library.clone(), cx)
+        },
+    ))
+}
+
+/// Save a card to the account's library or take it out (`addToLibrary`, `removeFromLibrary`):
+/// the library's lists change at once and go back if YouTube says no.
+fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
+    let was = library.update(cx, |l, cx| {
+        let list = l.list_mut(card.kind);
+        let at = list.iter().position(|i| i.id == card.id);
+        match (save, at) {
+            (true, None) => list.push(card.clone()),
+            (false, Some(at)) => drop(list.remove(at)),
+            _ => {}
+        }
+        cx.notify();
+        at
+    });
+    let st = nav::state(cx);
+    let (kind, id) = (card.kind, card.id.clone());
+    let job = limusic_core::rt::spawn(async move {
+        limusic_core::writes::set_in_library(&st, kind, &id, save).await
+    });
+    cx.spawn(async move |cx| {
+        let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| match answer {
+            Ok(sent) => {
+                let key = match (save, sent) {
+                    (true, true) => "library.saved_to_library",
+                    (true, false) => "toasts.already_in_library",
+                    (false, _) => "toasts.removed_from_library",
+                };
+                super::toast::success(cx, t(key));
+            }
+            Err(e) => {
+                library.update(cx, |l, cx| {
+                    let list = l.list_mut(card.kind);
+                    match (save, was) {
+                        (true, None) => list.retain(|i| i.id != card.id),
+                        (false, Some(at)) => list.insert(at.min(list.len()), card),
+                        _ => {}
+                    }
+                    cx.notify();
+                });
+                super::toast::error(cx, e);
+            }
+        });
+    })
+    .detach();
 }
 
 /// A page's ⋮: the item's own entries, then what only the page can act on (`page`): "Save to
