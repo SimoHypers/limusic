@@ -614,7 +614,7 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
         .iter()
         .map(|col| match col {
             Col::Album => {
-                let cell = share(div(), 3.).flex().justify_center().text_xs();
+                let cell = share(div(), 3.).flex().text_xs();
                 let name = div().min_w_0().truncate().text_color(muted);
                 let name = name.child(song.album.clone().unwrap_or_default());
                 cell.child(match song.album_id.clone() {

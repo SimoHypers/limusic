@@ -1623,7 +1623,7 @@ impl DetailPage {
         let label = |c: Col| {
             let d = div().truncate().child(c.label());
             match c {
-                Col::Album => tracks::share(d, 3.).text_center(),
+                Col::Album => tracks::share(d, 3.),
                 _ => d
                     .flex_none()
                     .w(px(c.width()))
