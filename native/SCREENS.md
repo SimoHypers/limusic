@@ -60,6 +60,9 @@ the pinned crate.
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). With `labels` it is Home's Top picks (`cards::pick`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
+| A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
+| Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
+| The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
@@ -99,7 +102,8 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
-4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
+4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, as
+   `(picture, where it is stretched, the clip it is drawn in)`, and
    copied faces honour `hover::under()` (D32, D41).
    A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
 5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
@@ -385,7 +389,27 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
 - **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
   `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
-  line under a header that has scrolled up (Stats, 2026-12-09; Home and Search still pass the page).
+  line under a header that has scrolled up (Stats, 2026-12-09; Search still passes the page).
+- **Crop a picture with a content mask, never by `paint_image`'s bounds.** Bounds that cut a
+  picture off round to whole texels, so a stretched, cropped picture shifts as it moves. Wrap
+  `room::stretch(window, at, at, art)` in `with_content_mask` at the crop instead (Home's light,
+  2026-12-10).
+- **`#[derive(Deserialize)]` borrows any field spelled `&str` or `Option<&str>`,** even with
+  `deserialize_with`, which then asks for `'de: 'static` and fails to compile. Spell the type
+  through an alias (`type Kind = &'static str;`) and serde leaves it alone (saved Home feed,
+  2026-12-10). The `native` crate has no `serde` of its own: read and write with `serde_json::Value`.
+- **A refreshed list replaces rows from below the one on screen.** `ListState::splice` moves the
+  scroll top to the range's start when the top item falls inside it, so a whole-list swap under a
+  reader jumps them; `splice(top + 1..old, new - top - 1)` keeps their row (saved Home feed,
+  2026-12-10).
+- **An animation that runs only while the window has focus restarts by itself.** A change of
+  activation calls `window.refresh()`, so a view that reads `window.is_window_active()` in render
+  and stops scheduling ticks when it is false needs no focus listener. A probe window never has
+  focus, so a probe that measures such an animation forces it on (Home's light, 2026-12-10).
+- **A view that ticks under the page costs the shell's redraw per tick, not its own paint.** Home's
+  light at ten ticks a second measured about 42M user instructions a second over a still page,
+  about 4M a tick, nearly all of it the shell re-rendering above it (D23). Keep such ticks rare and
+  gate them on being seen (2026-12-10).
 - **A kit `Dialog` draws no buttons from `button_props`** (an `AlertDialog` does). The dialog's view
   draws `widgets::dialog_footer` as its last child and closes with `window.close_dialog` once its
   job answers, through `cx.spawn_in(window, ..)` (New playlist, 2026-12-09).

@@ -104,9 +104,15 @@ help right now: see "What to test" in [README.md](README.md).
       Refresh in the header, no search box, the quieter card hover (9a68db7a); plain cards,
       song shelves as cards, wide video cards (cdabcee5)
 - [x] Heavy rotation: this device's most played albums of 30 days, new in the native app (cdabcee5)
+- [x] Third pass (D59): the header's light takes the playing cover's colours and drifts while music
+      plays (b3869d71); Home opens on its last feed and refreshes behind it (6604eefa); a feed from
+      the network fades in over its skeleton (b8ed0a59); the card of what plays is marked
+      (1a12f565); a shelf YouTube seeds shows its picture and strapline (5917beeb)
+- [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
-- [ ] Jump back in
+- [ ] Jump back in (the Tauri app notes what each play started from in the webview's storage; the
+      native app needs a `native_` store of its own for it first, D5)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages
 

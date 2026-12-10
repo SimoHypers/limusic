@@ -966,6 +966,36 @@ shelf, and Heavy rotation needs no YouTube at all.
 **Binds:** nothing on Home depends on a given YouTube shelf being in the feed. A shelf's caller
 gives it no side padding. Edit home (D34) comes after this pass, on the same rule.
 
+### D59. Home's light moves, Home opens on its last feed, and what plays marks its card (2026-12-10, maintainer)
+Refines D23, D42, D57.
+**Decision:** Home's header light is a view of its own (`sky::Sky`) that the shell lays under the
+Home page, never inside it. It paints the playing cover's main colours (k-means, at most five, each
+weighted by its share) as soft pools over a wash of their mean, and the pools drift slowly while
+music plays, the window has focus, the header is on screen and motion is on, at ten ticks a second.
+Anything else stands it still, and a still header costs nothing. A new cover crossfades in over
+1.2 s, and the light scrolls at half the page's speed. Its pools go to `hover::BACKDROP`, whose
+entries now carry a clip as well as a place.
+Home's first page is saved, keyed by account and language, and Home opens on it at once while the
+fresh feed loads behind. The fresh feed replaces only the rows below the one on screen, or the
+whole list while the reader is still at the top or Top picks are unchanged above them; a refresh
+that fails keeps the saved feed. A feed that arrives from the network fades and rises in over its
+skeleton (320 ms, 12px, 45 ms apart for up to six rows); a saved one shows at once.
+The card of the song playing, or of the album it plays from, takes a 2px ring in the primary
+colour, a speaker badge at its top left and its title in primary. The mark is still, holds no
+control and no text.
+A shelf YouTube sends with a strapline and a seed picture ("Similar to" over an artist or a cover)
+draws the picture before its title, round for an artist, with the strapline over the title.
+**Why:** the maintainer asked for a Home that feels alive and opens without a wait. YouTube's home
+takes one to three seconds to answer, and a skeleton on every launch read as slow. The drift was
+measured at about 42M more user instructions a second than a still page (about 4M a tick, the
+shell's redraw, D23), which is why it runs at ten ticks and only while seen. A moving equaliser on
+the playing card would cost either a stepped look at that rate or the shell's redraw every frame,
+so the mark is still. A saved feed that swapped wholesale under a reader who had scrolled would
+move the row they were reading.
+**Binds:** a moving backdrop is a view the shell owns beside the page; the page itself still
+animates nothing (D42). A cached page shows at once and refreshes behind without moving what is on
+screen. A "this is playing" mark is still and carries no transport (the player bar keeps those).
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
