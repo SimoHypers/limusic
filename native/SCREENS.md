@@ -417,6 +417,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
   10 px uppercase pills elsewhere (Settings' Experimental, the detail kicker, theater, now
   playing, Listen Together) still use 10 (lyrics source picker, 2026-12-10).
+- **A dialog's `title` and `footer` are built by the `open_dialog` closure, which runs only when
+  the window draws.** A footer button that follows the dialog's state (Reset all, off at the
+  original sound) stays stale after the view notifies: call `window.refresh()` when what it shows
+  changes, never on every tick (`effects.rs`, 2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

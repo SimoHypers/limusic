@@ -177,7 +177,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
 - [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
 - [x] Dislike, in the mini player and not the bar (6d076d35, D54)
-- [ ] Speed: the effects panel's tempo, pitch and reverb, and the episode's rate chip
+- [x] Tempo, pitch and reverb: the dialog, its button, and its entry in the player's ⋮ menus
+      (87b5b90b)
+- [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
 - [ ] Comments and karaoke buttons
 - [ ] Device picker
 - [ ] Skip N seconds
