@@ -101,28 +101,28 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Greeting hero, search box, pinned mood chips (4027473f)
 - [x] Shelves with arrows, load more, back to top (74305e92)
 - [x] Home design pass (D57): Top picks, shelves to the edge, chips that scroll away,
-      Refresh in the header, no search box, the quieter card hover (9a68db7a); plain cards,
-      song shelves as cards, wide video cards (cdabcee5)
-- [x] Heavy rotation: this device's most played albums of 30 days, new in the native app (cdabcee5)
+      Refresh in the header, no search box, the quieter card hover (4619467b); plain cards,
+      song shelves as cards, wide video cards (510dee21)
+- [x] Heavy rotation: this device's most played albums of 30 days, new in the native app (510dee21)
 - [x] Third pass (D59): the header's light takes the playing cover's colours and drifts while music
-      plays (b3869d71); Home opens on its last feed and refreshes behind it (6604eefa); a feed from
-      the network fades in over its skeleton (b8ed0a59); the card of what plays is marked
-      (1a12f565); a shelf YouTube seeds shows its picture and strapline (5917beeb)
+      plays (e6954035); Home opens on its last feed and refreshes behind it (8d6ad561); a feed from
+      the network fades in over its skeleton (756a8307); the card of what plays is marked
+      (13cf6851); a shelf YouTube seeds shows its picture and strapline (d893ff8e)
 - [x] Fourth pass (D60): Home's known shelves take shapes of their own: Trending ranked with big
-      numbers (a1ec65e6), New releases and Fresh finds led by a wide card in its colour with the
-      release kind (6dc3cbb6), Heavy rotation's play counts as big type (bf82714c), featured and
-      community playlists as wide tiles (b0d95aa8), Listen again in bigger covers (459166a5)
+      numbers (9a30b8da), New releases and Fresh finds led by a wide card in its colour with the
+      release kind (4aabf650), Heavy rotation's play counts as big type (3c269799), featured and
+      community playlists as wide tiles (650bb9a7), Listen again in bigger covers (b8818d8d)
 - [x] Fifth pass (D61): Home loads up to two more feed pages when the first lacks the account's
-      mixes, so Top picks leads with them, and drops YouTube shelves under four cards (23936fb4);
-      every other shelf takes a shape from what it holds, never the one above it (004cefdd)
-- [x] Quick picks as a paged grid of song tiles, four to a column (0b15dd95, the maintainer's call)
+      mixes, so Top picks leads with them, and drops YouTube shelves under four cards (6c5e1d36);
+      every other shelf takes a shape from what it holds, never the one above it (2292cc20)
+- [x] Quick picks as a paged grid of song tiles, four to a column (7629a716, the maintainer's call)
 - [x] Playlist shelves as banners, tiles in each cover's colour or large cards, the least drawn
-      first (D62, c0718271)
+      first (D62, 941b1ec9)
 - [x] Around this hour: the songs this device plays at this time of day, new in the native app
-      (3d4f1b52)
+      (e3bd34f4)
 - [x] Jump back in: the albums and playlists plays last started from, kept in `native_recents`
-      (D5), as wide tiles after Top picks (bb53f8c5)
-- [x] Sixth pass (D63, d311045f): the mixes lead the shelves as mix cards and Top picks samples
+      (D5), as wide tiles after Top picks (7b6ed5ef)
+- [x] Sixth pass (D63, 95346054): the mixes lead the shelves as mix cards and Top picks samples
       two from each shelf of albums or playlists; stations headed "Stations" with a STATION tag
       and no Play all; every New releases item a lead card; tiles name a playlist's kind too;
       Heavy rotation's count a tag on the cover
@@ -236,7 +236,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Past the Tauri app (D64): source cover, shuffle, repeat and autoplay buttons, save queue to
       playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
 - [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
-      added songs or the entire queue with Back to as its undo (39ad166d)
+      added songs or the entire queue with Back to as its undo (9b5c4a62)
 - [ ] Pin to top (the sidebar's playlist pin, in the Tauri app)
 - [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
@@ -309,7 +309,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Card menus
 - [x] Quick-action strip, one-click "Add to" last playlist, playlist submenu, dislike, named
       Play and Shuffle, copy link, an artists submenu, an album's artist (better than the web,
-      D58; 33711dd7)
+      D58; feeee7e7)
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
