@@ -8,7 +8,7 @@ use innertube::{Rating, SongItem};
 
 use crate::pages::{
     collab_key, cover_key, db_err, import_source_key, local_key, metadata_client,
-    shed_queue_context,
+    shed_queue_context, GONE,
 };
 use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID};
 
@@ -90,6 +90,38 @@ pub async fn add_to_playlist(
     // exactly what the index should say. A stale index is how it got asked in the first place.
     state.db.add_playlist_track(playlist_id, video_id);
     Ok(added)
+}
+
+/// Take one row out of a playlist, by its `set_video_id` (a duplicate is its own row). A playlist
+/// on this machine numbers its rows itself, so there the `set_video_id` is that number.
+pub async fn remove_from_playlist(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    video_id: &str,
+    set_video_id: &str,
+) -> Result<(), String> {
+    if is_local_playlist(playlist_id) {
+        let row = set_video_id.parse().map_err(|_| GONE.to_string())?;
+        return remove_local_rows(state, playlist_id, &[row]);
+    }
+    let client = editable_playlist(state, playlist_id)?;
+    state
+        .it
+        .playlist_remove(client, playlist_id, video_id, set_video_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.db.remove_playlist_track(playlist_id, video_id);
+    Ok(())
+}
+
+/// Rows out of a playlist on this machine, by their row numbers.
+pub fn remove_local_rows(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    rows: &[i64],
+) -> Result<(), String> {
+    let key = local_key(playlist_id)?;
+    state.db.remove_local_playlist_tracks(key, rows, crate::db::now_secs()).map_err(db_err)
 }
 
 /// What a track keeps once it is in a playlist: the song, none of the context it was added from

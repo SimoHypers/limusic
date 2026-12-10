@@ -275,7 +275,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
 - [ ] Add shortcut
-- [ ] Remove from playlist or queue
+- [x] Remove from playlist or queue (573fa035; the queue's was already there)
+- [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
+      web's `removable`, which also drops it from the queue)
 
 ### Save to playlist
 

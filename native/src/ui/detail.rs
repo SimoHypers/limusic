@@ -2,6 +2,7 @@
 //! header with the art and the play buttons, the songs, then the shelves under them. One list, so
 //! the header scrolls away with the songs and a 5,000-song playlist only draws what is on screen.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -267,6 +268,56 @@ impl DetailPage {
             }
             None => Default::default(),
         }
+    }
+
+    /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
+    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
+    fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
+            return;
+        };
+        let Some(at) = p.items.iter().position(|s| s.set_video_id.as_deref() == Some(&row)) else {
+            return;
+        };
+        let song = p.items.remove(at);
+        // `Track(i)` draws `items[i]`, so one item fewer is the last track row fewer.
+        self.rows.remove(1 + p.items.len());
+        self.list.splice(1 + at..2 + at, 0);
+        cx.notify();
+        let (st, id, video) = (self.state.clone(), id.clone(), song.video_id.clone());
+        let job_id = id.clone();
+        let job = limusic_core::rt::spawn(async move {
+            writes::remove_from_playlist(&st, &job_id, &video, &row).await
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            cx.update(|cx| match got {
+                Ok(()) => {
+                    let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+                    library.update(cx, |l, cx| {
+                        if l.bump_track_count(&st, &id, -1) {
+                            cx.notify();
+                        }
+                    });
+                    super::toast::success(cx, t("toasts.removed_from_playlist"));
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
+                    super::toast::error(cx, e);
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// A removed row back at `at` after the write failed.
+    fn put_back(&mut self, at: usize, song: SongItem, cx: &mut Context<Self>) {
+        let Some(Data::Playlist(p)) = &mut self.data else { return };
+        let at = at.min(p.items.len());
+        p.items.insert(at, song);
+        self.rows.insert(p.items.len(), Row::Track(p.items.len() - 1));
+        self.list.splice(1 + at..1 + at, 1);
+        cx.notify();
     }
 
     /// Your playlist as the Edit dialog opens on it.
@@ -647,6 +698,13 @@ impl DetailPage {
                 1 => Some(t("library.songs_count_one")),
                 n => Some(tf("library.songs_count", &[("count", &n.to_string())])),
             }
+        } else if p.continuation.is_none() && !p.items.is_empty() {
+            // Every row is in, so they are the count, and it follows a removal (the web's
+            // `withSubtitleCount`). Until then YouTube's own count is the only total there is.
+            p.subtitle
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::model::with_subtitle_count(s, p.items.len()))
         } else {
             p.subtitle.clone().filter(|s| !s.is_empty())
         };
@@ -1005,6 +1063,18 @@ impl DetailPage {
                     matches!(self.data, Some(Data::Artist(_))),
                 );
                 let this = cx.entity().downgrade();
+                let from = match (&self.data, &self.page, song.set_video_id.clone()) {
+                    (Some(Data::Playlist(p)), Page::Playlist(id), Some(row))
+                        if super::playlists::editable(id, p, cx) =>
+                    {
+                        let this = this.clone();
+                        tracks::From::Playlist(Rc::new(move |cx| {
+                            let row = row.clone();
+                            let _ = this.update(cx, |this, cx| this.remove_track(row, cx));
+                        }))
+                    }
+                    _ => tracks::From::List,
+                };
                 // The web's lists: the album's `p-6 pt-2`, the playlist's `p-4`, the artist's `p-6`.
                 div()
                     .map(|d| if album || artist { d.px_6() } else { d.px_4() })
@@ -1021,7 +1091,7 @@ impl DetailPage {
                             wide: window.viewport_size().width >= px(1024.),
                             ..Default::default()
                         },
-                        tracks::From::List,
+                        from,
                         cx,
                         move |cx| {
                             if let Some(this) = this.upgrade() {

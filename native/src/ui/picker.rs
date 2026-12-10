@@ -847,7 +847,7 @@ fn finish(cx: &mut App, out: Outcome, songs: usize, partial: bool) {
         library.update(cx, |l, cx| {
             for (id, _, n) in &out.added {
                 for _ in 0..*n {
-                    l.bump_track_count(&st, id);
+                    l.bump_track_count(&st, id, 1);
                 }
             }
             cx.notify();
