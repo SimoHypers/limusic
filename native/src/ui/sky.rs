@@ -134,8 +134,14 @@ impl Sky {
         // The first light shows at once; a later one fades in over what is there.
         let old = self.light.replace(light);
         if old.is_some() {
+            // A cover that comes mid-fade fades in over whichever light showed more, not over the
+            // one that had barely begun.
+            let early = self.before.is_some() && self.since.elapsed() < FADE / 2;
+            let (keep, gone) =
+                if early { (self.before.take(), old) } else { (old, self.before.take()) };
+            self.before = keep;
             self.since = Instant::now();
-            if let Some(gone) = std::mem::replace(&mut self.before, old) {
+            if let Some(gone) = gone {
                 self.spent.extend(gone.pools.into_iter().map(|p| p.art));
             }
         }
@@ -254,7 +260,17 @@ impl Render for Sky {
             .left_0()
             .size_full()
             .overflow_hidden()
-            .when(!under.is_empty(), |d| d.child(layer(under, list.clone())))
+            // The old light fades out as the new comes: its pools are see-through, so one left at
+            // full strength would step away when the fade ends.
+            .when(!under.is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .opacity(1. - eased)
+                        .child(layer(under, list.clone())),
+                )
+            })
             .child(div().absolute().size_full().opacity(eased).child(layer(over, list)))
             .child(top)
     }

@@ -194,6 +194,11 @@ impl HomePage {
         if self.load_recents() {
             cx.notify();
         }
+        // The hour has moved on, or Stats cleared the history, since Home last showed.
+        if self.selected.is_none() {
+            self.load_rotation(cx);
+            self.load_hour(cx);
+        }
     }
 
     /// Reads Jump back in, shown from four up; whether it changed.
@@ -237,6 +242,7 @@ impl HomePage {
             self.load_hour(cx);
         }
         let st = self.state.clone();
+        let key = feed_key(&st);
         fetch(
             cx,
             async move {
@@ -245,7 +251,7 @@ impl HomePage {
                     st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())?;
                 if params.is_none() {
                     find_mixes(&st, client, &mut home).await;
-                    save_feed(&st, &home);
+                    save_feed(&key, &home);
                 }
                 Ok(home)
             },
@@ -322,7 +328,11 @@ impl HomePage {
         fetch(cx, async move { super::stats::query(&st, since) }, |this, stats, cx| {
             let albums: Vec<BrowseItem> =
                 stats.top_albums.into_iter().filter(|a| a.plays >= 3).map(rotation_card).collect();
-            this.rotation = if albums.len() >= 4 { albums } else { Vec::new() };
+            let albums = if albums.len() >= 4 { albums } else { Vec::new() };
+            if same(&albums, &this.rotation) {
+                return;
+            }
+            this.rotation = albums;
             this.rotation_scroll = ScrollHandle::new();
             // Its row was measured empty.
             this.list.splice(ROTATION..ROTATION + 1, 1);
@@ -345,7 +355,11 @@ impl HomePage {
                 .into_iter()
                 .map(|s| song_card(limusic_core::pages::shed_queue_context(s.song)))
                 .collect();
-            this.hour = if songs.len() >= 6 { songs } else { Vec::new() };
+            let songs = if songs.len() >= 6 { songs } else { Vec::new() };
+            if same(&songs, &this.hour) {
+                return;
+            }
+            this.hour = songs;
             this.hour_scroll = ScrollHandle::new();
             // Its row was measured empty.
             this.list.splice(HOUR..HOUR + 1, 1);
@@ -380,7 +394,11 @@ impl HomePage {
                         this.continuation =
                             if more.sections.is_empty() { None } else { more.continuation };
                         let mut sections = more.sections;
-                        sections.retain(|s| s.items.len() >= FEWEST);
+                        // The saved shelves can run past where the fresh feed's next page starts.
+                        sections.retain(|s| {
+                            s.items.len() >= FEWEST
+                                && !this.sections.iter().any(|o| o.title == s.title)
+                        });
                         let n = sections.len();
                         this.sections.extend(sections);
                         this.shapes = shapes(&this.sections);
@@ -815,7 +833,11 @@ fn saved_path() -> std::path::PathBuf {
 /// saved feed is never drawn.
 fn feed_key(st: &AppState) -> String {
     let a = st.account_snapshot();
-    let who = a["channelId"].as_str().or(a["name"].as_str()).unwrap_or("");
+    // The first that is there: two accounts can share a name, never a handle or a channel.
+    let who = ["channelId", "handle", "email", "name"]
+        .iter()
+        .find_map(|k| a[k].as_str().filter(|v| !v.is_empty()))
+        .unwrap_or("");
     format!("{who}|{}", crate::i18n::current(st.db.get_setting("locale").as_deref()))
 }
 
@@ -833,9 +855,12 @@ fn saved_feed(st: &AppState) -> Option<HomeFeed> {
 
 /// Keeps `home` for the next launch, off the main thread (the caller runs on the engine's). Written
 /// whole and then moved into place, so a crash mid-write leaves the last good one.
-fn save_feed(st: &AppState, home: &HomeFeed) {
-    let saved = serde_json::json!({ "key": feed_key(st), "home": home });
-    let (path, tmp) = (saved_path(), saved_path().with_extension("json.tmp"));
+fn save_feed(key: &str, home: &HomeFeed) {
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let saved = serde_json::json!({ "key": key, "home": home });
+    // Its own file per write: a launch refresh and a Refresh can overlap.
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (path, tmp) = (saved_path(), saved_path().with_extension(format!("json.{n}.tmp")));
     let written = serde_json::to_vec(&saved)
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::fs::write(&tmp, bytes))
@@ -884,6 +909,11 @@ fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
             shape
         })
         .collect()
+}
+
+/// Whether two of Home's own rows hold the same items in the same order.
+fn same(a: &[BrowseItem], b: &[BrowseItem]) -> bool {
+    a.iter().map(|i| &i.id).eq(b.iter().map(|i| &i.id))
 }
 
 /// A Heavy rotation card: the album, its artist, and how often it was played, which the card sets
@@ -999,17 +1029,26 @@ fn take_picks(sections: &mut Vec<Section>, skip: &[BrowseItem]) -> (Vec<BrowseIt
             && s.items.len() >= EACH + FEWEST
             && matches!(cards::mode(&s.items), Some("album" | "playlist"))
     };
+    // What each shelf would give, by place, past what Jump back in shows; counted before taking.
+    let chosen: Vec<(usize, Vec<usize>)> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| gives(s))
+        .map(|(at, s)| {
+            let fresh = |(_, i): &(usize, &BrowseItem)| !skip.iter().any(|r| r.id == i.id);
+            (at, s.items.iter().enumerate().filter(fresh).map(|(i, _)| i).take(EACH).collect())
+        })
+        .filter(|(_, items): &(usize, Vec<usize>)| !items.is_empty())
+        .take(MOST / EACH)
+        .collect();
     let (mut picks, mut labels) = (Vec::new(), Vec::new());
-    if sections.iter().filter(|s| gives(s)).count() >= 2 {
-        for s in sections.iter_mut().filter(|s| gives(s)).take(MOST / EACH) {
-            let mut n = 0;
-            let (took, kept): (Vec<_>, Vec<_>) =
-                std::mem::take(&mut s.items).into_iter().partition(|i| {
-                    let take = n < EACH && !skip.iter().any(|r| r.id == i.id);
-                    n += usize::from(take);
-                    take
-                });
-            s.items = kept;
+    if chosen.len() >= 2 {
+        for (at, items) in chosen {
+            let s = &mut sections[at];
+            // From the back, so the places in front stay where they were.
+            let mut took: Vec<BrowseItem> =
+                items.iter().rev().map(|&i| s.items.remove(i)).collect();
+            took.reverse();
             labels.extend(std::iter::repeat_n(s.title.clone(), took.len()));
             picks.extend(took);
         }
@@ -1091,6 +1130,17 @@ mod tests {
         ];
         assert!(take_picks(&mut feed, &[]).0.is_empty());
         assert_eq!(feed.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [8, 8, 5]);
+        // A shelf whose every item Jump back in shows gives nothing, and is not counted.
+        let mut played = shelf("Played", None, &["album"; 6]);
+        for (n, i) in played.items.iter_mut().enumerate() {
+            i.id = format!("p{n}");
+        }
+        let jump = played.items.clone();
+        let mut feed = vec![played.clone(), shelf("Albums", None, &["album"; 6])];
+        assert!(take_picks(&mut feed, &jump).0.is_empty());
+        let mut feed =
+            vec![played, shelf("A", None, &["album"; 6]), shelf("B", None, &["album"; 6])];
+        assert_eq!(take_picks(&mut feed, &jump).0.len(), 4);
     }
 
     #[test]

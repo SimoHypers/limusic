@@ -115,7 +115,7 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
     let st = nav::state(cx);
-    super::home::note_recent(&st, item);
+    let source = item.clone();
     let fetch = {
         let st = st.clone();
         limusic_core::rt::spawn(async move {
@@ -138,10 +138,12 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
     };
     cx.spawn(async move |cx| {
         let failed = match fetch.await.unwrap_or_else(|e| Err(e.to_string())) {
-            Ok((items, source, more)) => {
+            Ok((items, from, more)) => {
+                // Only a play that started goes to Jump back in.
+                super::home::note_recent(&st, &source);
                 cx.update(nav::open_player);
                 let _ = limusic_core::rt::spawn(async move {
-                    st.play_tracks(items, None, source, Some(title), shuffle, more, None).await
+                    st.play_tracks(items, None, from, Some(title), shuffle, more, None).await
                 })
                 .await;
                 None
@@ -916,9 +918,7 @@ fn pick_face(
                         .text_color(white)
                         .child(item.title.clone()),
                 )
-                .when_some(sub, |d, sub| {
-                    d.child(div().text_xs().truncate().text_color(white.opacity(0.65)).child(sub))
-                }),
+                .children(sub_line(item, sub, white.opacity(0.65)).map(|d| d.text_xs())),
         )
         .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
@@ -1032,16 +1032,13 @@ fn lead_face(
                         .text_color(white)
                         .child(item.title.clone()),
                 )
-                .when_some(sub, |d, sub| {
-                    d.child(
-                        div()
-                            .when(big, |d| d.text_sm())
-                            .when(!big, |d| d.text_xs())
-                            .truncate()
-                            .text_color(white.opacity(0.7))
-                            .child(sub),
-                    )
-                }),
+                .children(sub_line(item, sub, white.opacity(0.7)).map(|d| {
+                    if big {
+                        d.text_sm()
+                    } else {
+                        d.text_xs()
+                    }
+                })),
         )
         .child(more_spot(id, live, look.t, 8., 8., bg.opacity(0.9), fg))
         .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
@@ -1137,6 +1134,20 @@ fn mix_face(
         .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
 }
 
+/// A subtitle over a cover's colour, after YouTube's explicit mark when the item has one, as a
+/// card's caption shows it; the line shows for the mark alone.
+fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla) -> Option<Div> {
+    (item.explicit || sub.is_some()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_color(ink)
+            .when(item.explicit, |d| d.child(explicit_mark(12., ink)))
+            .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub)))
+    })
+}
+
 /// A release's kind and the rest of its subtitle: "Single • Foo" is ("Single", "Foo"). YouTube
 /// leads a release's subtitle with its kind and links its artists after it, so the first part is
 /// the kind only when the item links an artist and that part is none of them.
@@ -1167,7 +1178,14 @@ fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> Hsla {
     let song = SongItem { thumbnail: Some(url.clone()), ..Default::default() };
     let Some(Some(art)) = motion::resolve(&cover_src(&song, 400), window, cx) else { return none };
     let c = tint(&art).unwrap_or(none);
-    TINTS.with_borrow_mut(|t| t.insert(url, c));
+    TINTS.with_borrow_mut(|t| {
+        // shortcut: starts over past a few thousand covers, not least-recently-used; a long
+        // session browses that many only rarely, and a tint costs one bottom-quarter mean again.
+        if t.len() >= 4096 {
+            t.clear();
+        }
+        t.insert(url, c)
+    });
     c
 }
 
