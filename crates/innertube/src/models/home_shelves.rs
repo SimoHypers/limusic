@@ -24,8 +24,9 @@ const BY_MORE: &[(&str, &str)] = &[
 ];
 
 /// Kinds named by title, every language in one list. Each title was paired with its kind by the
-/// cards it shared with the English shelf, or by its "More" target; a language missing from a kind
-/// is one whose feed did not carry that shelf on the day of the capture. Compared through
+/// cards it shared with the English shelf, or by its "More" target; pt-BR's first titles came from
+/// shelves a Portuguese UI had shown, by meaning. A language missing from a kind is one whose feed
+/// did not carry that shelf on the day of the capture. Compared through
 /// [`normalise`], so case and spacing never matter.
 const BY_TITLE: &[(&str, &[&str])] = &[
     (
@@ -59,6 +60,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        // A "STATION" shelf of song cards, new by 2026-11-15.
         "listen_together",
         &[
             "Listen together",   // en
