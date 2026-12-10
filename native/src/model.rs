@@ -512,6 +512,27 @@ fn with_local(
 /// tracks". The number can carry thousands separators ("1,234 tracks"), and English's singular
 /// follows the new count. None when the subtitle has no number to read.
 fn track_count_by(text: &str, delta: i64) -> Option<String> {
+    count_mapped(text, |n| n.saturating_add_signed(delta))
+}
+
+/// A playlist header's subtitle with its track count set to `count` (the web's
+/// `withSubtitleCount`). The count is found by place, not word, since the text is in the UI's
+/// language: the part just before the duration, or the only part ("601 views • 305 tracks • 18+
+/// hours", #490). Unchanged when that part has no number.
+pub fn with_subtitle_count(subtitle: &str, count: usize) -> String {
+    let mut parts: Vec<String> = subtitle.split(SEP).map(str::to_owned).collect();
+    let i = parts.len().saturating_sub(2);
+    if let Some(part) = count_mapped(&parts[i], |_| count as u64) {
+        parts[i] = part;
+    }
+    parts.join(SEP)
+}
+
+/// How YouTube joins a subtitle's parts.
+const SEP: &str = " \u{2022} ";
+
+/// `text` with its last number replaced by `f` of it, grouped, and English's "track(s)" agreeing.
+fn count_mapped(text: &str, f: impl FnOnce(u64) -> u64) -> Option<String> {
     let end = text.rfind(|c: char| c.is_ascii_digit())? + 1;
     let start = text[..end]
         .char_indices()
@@ -522,7 +543,7 @@ fn track_count_by(text: &str, delta: i64) -> Option<String> {
         .unwrap_or(0);
     let span = &text[start..end];
     let digits: String = span.chars().filter(|c| c.is_ascii_digit()).collect();
-    let n = digits.parse::<u64>().ok()?.saturating_add_signed(delta);
+    let n = f(digits.parse::<u64>().ok()?);
     let start = start + (span.len() - span.trim_start().len());
     let tail = &text[end..];
     let mut out = format!("{}{}{}", &text[..start], grouped(n), tail);
@@ -629,6 +650,16 @@ mod tests {
         assert_eq!(track_count_by("2 tracks", -1).as_deref(), Some("1 track"));
         assert_eq!(track_count_by("1,000 tracks", -1).as_deref(), Some("999 tracks"));
         assert_eq!(track_count_by("0 tracks", -1).as_deref(), Some("0 tracks"));
+        assert_eq!(
+            with_subtitle_count("190 tracks \u{2022} 9+ hours", 189),
+            "189 tracks \u{2022} 9+ hours"
+        );
+        assert_eq!(
+            with_subtitle_count("601 views \u{2022} 2 tracks \u{2022} 7 minutes", 1),
+            "601 views \u{2022} 1 track \u{2022} 7 minutes"
+        );
+        assert_eq!(with_subtitle_count("12 композицій", 11), "11 композицій");
+        assert_eq!(with_subtitle_count("Playlist", 3), "Playlist");
         assert_eq!(grouped(1234567), "1,234,567");
     }
 

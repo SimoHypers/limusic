@@ -698,6 +698,13 @@ impl DetailPage {
                 1 => Some(t("library.songs_count_one")),
                 n => Some(tf("library.songs_count", &[("count", &n.to_string())])),
             }
+        } else if p.continuation.is_none() && !p.items.is_empty() {
+            // Every row is in, so they are the count, and it follows a removal (the web's
+            // `withSubtitleCount`). Until then YouTube's own count is the only total there is.
+            p.subtitle
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::model::with_subtitle_count(s, p.items.len()))
         } else {
             p.subtitle.clone().filter(|s| !s.is_empty())
         };
