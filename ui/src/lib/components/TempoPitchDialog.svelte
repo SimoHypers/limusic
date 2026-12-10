@@ -247,7 +247,18 @@
 		await tick();
 		if (open) closeButtonEl?.focus();
 	}
-	const deletePreset = (name: string) => persistPresets(presets.filter((p) => p.name !== name));
+	const deletePreset = async (name: string) => {
+		const focusedBefore = document.activeElement as HTMLElement | null;
+		if (!persistPresets(presets.filter((p) => p.name !== name))) return;
+		await tick();
+		// The delete button (or preset card) that had focus may have left the DOM with
+		// its preset. Move focus back into the panel so Escape still reaches this panel's
+		// handler instead of dumping the user to document.body. Limited to this deletion
+		// path: deliberate focus movement to the player bar is unaffected.
+		if (focusedBefore && !focusedBefore.isConnected) {
+			closeButtonEl?.focus({ preventScroll: true });
+		}
+	};
 
 	// --- wording ----------------------------------------------------------------------------------
 	const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
