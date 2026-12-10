@@ -112,13 +112,19 @@ help right now: see "What to test" in [README.md](README.md).
       numbers (a1ec65e6), New releases and Fresh finds led by a wide card in its colour with the
       release kind (6dc3cbb6), Heavy rotation's play counts as big type (bf82714c), featured and
       community playlists as wide tiles (b0d95aa8), Listen again in bigger covers (459166a5)
-- [ ] Quick picks as a paged grid of song tiles (waits on the maintainer: close to the rejected
-      columns of rows, D57)
+- [x] Fifth pass (D61): Home loads up to two more feed pages when the first lacks the account's
+      mixes, so Top picks leads with them, and drops YouTube shelves under four cards (23936fb4);
+      every other shelf takes a shape from what it holds, never the one above it (004cefdd)
+- [x] Quick picks as a paged grid of song tiles, four to a column (0b15dd95, the maintainer's call)
+- [x] Around this hour: the songs this device plays at this time of day, new in the native app
+      (3d4f1b52)
+- [x] Jump back in: the albums and playlists plays last started from, kept in `native_recents`
+      (D5), as wide tiles after Top picks (bb53f8c5)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
-- [ ] Jump back in (the Tauri app notes what each play started from in the webview's storage; the
-      native app needs a `native_` store of its own for it first, D5)
+- [ ] Your artists from Stats (needs artist photos kept between sessions first: one request per
+      artist on each visit is not acceptable)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages
 

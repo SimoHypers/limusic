@@ -1020,6 +1020,38 @@ in the feed (D57). A new shape is one face function through `cards::surface`, th
 and its slot width in `seeded_shelf`; a shape whose first item is wider shifts the windowed run
 after it (`Lead`), it never breaks the one-pitch run of the rest.
 
+### D61. Home shapes a shelf by what it holds, leads with the mixes, and has rows of its own (2026-12-10, maintainer)
+Refines D57, D60.
+**Decision:** a Home shelf whose kind D60 does not name takes its shape from what it holds:
+albums `Lead`, playlists `Tiles`, songs `Cards`, videos and artists their own cards. When the shelf
+above already looks that way it takes the next one along (albums `Cards`, playlists and songs
+`Large`), so no two shelves running look alike. Quick picks is `Grid`: songs as small tiles, a
+48px cover beside the title and artist, four to a column, a hairline between them, the columns
+paged sideways like any shelf. YouTube shelves with fewer than four cards are dropped; a shelf Top
+picks takes four from gives all it has when four would leave a scrap. When the feed's first page
+has no Mixed for you, Home loads up to two more pages before it draws, so Top picks leads with the
+mixes; a page that fails stays for scrolling to ask again. Under Top picks come three rows of
+Home's own, from this device and never from YouTube, each shown only with enough to fill it and
+never on a mood's feed: Jump back in (the albums and playlists plays last started from, wide
+tiles, from four), Heavy rotation, and Around this hour (the songs played most from an hour before
+now to two after over 60 days, large covers, from six). Jump back in is kept under the native
+setting `native_recents` (twenty, newest first), noted where a card's play button or a detail
+page's play starts an album or a playlist, and read again each time Home is opened, never while it
+is on screen.
+**Why:** YouTube names each account's shelves its own way and changes them by the day; on the
+maintainer's feed D60's kinds reshaped three of eleven shelves and the rest were the same row. What
+a shelf holds is in every feed. That account's first page held three shelves, with the mixes two
+pages on, so Top picks fell back to Listen again; the extra pages are the ones scrolling would
+load, at most two more requests per Home load. Rows of one to three cards read as scraps (the
+maintainer's call), and so was the grid, after the columns of rows were rejected (D57): tiles
+with covers in pages, not track rows. Home's own rows are the only sections every listener is sure
+to have. Your artists waits: Stats keeps artist photos only while the window lives, and a request
+per artist on each Home load is not acceptable. Recently added has no local record to come from.
+**Binds:** a Home shape comes from the kind when D60 names it, else from what the shelf holds,
+and never repeats the shelf above unless the kind insists. Home's own rows send nothing to YouTube.
+The extra pages are fetched only for the plain feed, only while the mixes are missing, at most two.
+A list that changes under the reader waits until the page is opened again.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
