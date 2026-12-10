@@ -953,7 +953,11 @@ foreground at 16% over the popover), not the page's faint hover wash. A calmer r
 32px with hairlines between them, the popover rounded at `radius_lg`, fading in over 120 ms.
 **Why:** the actions people reach for most were rows among a dozen, and saving to the usual
 playlist took a dialog every time. No frosted background: GPUI cannot blur what lies behind an
-element, and a baked blur of the page would redraw with it (#341's lesson).
+element, and a baked blur of the page would redraw with it (#341's lesson). A see-through menu without the
+blur was tried and dropped: sharp art behind the text is noise, not glass. After launch (the
+maintainer's call, 2026-12-10): a backdrop-blur step patched into GPUI's renderers (core scene,
+wgpu, DirectX, Metal), which the wgpu renderer can take where it already ends its pass for paths;
+menus first, then the bar, dialogs and panels.
 **Binds:** every menu builds through `tracks::track_menu` or `cards::item_menu(_then)`, which take
 the `Window` and the menu's `Context` (a submenu is an entity). The strip is the kit's
 `PopupMenuItem::Strip(vec![StripButton::new(icon, label, lit, on_click)])`, a vendored patch marked
