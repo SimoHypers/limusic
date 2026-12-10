@@ -50,6 +50,9 @@ pub struct HomePage {
     /// Heavy rotation: the albums this device has played most these 30 days.
     rotation: Vec<BrowseItem>,
     rotation_scroll: ScrollHandle,
+    /// Around this hour: the songs this device plays at this time of day.
+    hour: Vec<BrowseItem>,
+    hour_scroll: ScrollHandle,
     continuation: Option<String>,
     status: Status,
     loading_more: bool,
@@ -72,8 +75,8 @@ pub struct HomePage {
     pub(super) up: Entity<BackToTop>,
 }
 
-/// Rows before the shelves: the header, the chips, Top picks, Heavy rotation.
-const HEAD: usize = 4;
+/// Rows before the shelves: the header, the chips, Top picks, Heavy rotation, Around this hour.
+const HEAD: usize = 5;
 /// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
 /// after the row above it it starts.
 const ARRIVE: Duration = Duration::from_millis(320);
@@ -136,6 +139,8 @@ impl HomePage {
             picks_scroll: ScrollHandle::new(),
             rotation: Vec::new(),
             rotation_scroll: ScrollHandle::new(),
+            hour: Vec::new(),
+            hour_scroll: ScrollHandle::new(),
             continuation: None,
             status: Status::Loading,
             loading_more: false,
@@ -196,6 +201,7 @@ impl HomePage {
         }
         if params.is_none() {
             self.load_rotation(cx);
+            self.load_hour(cx);
         }
         let st = self.state.clone();
         fetch(
@@ -287,6 +293,29 @@ impl HomePage {
             this.rotation_scroll = ScrollHandle::new();
             // Its row was measured empty.
             this.list.splice(3..4, 1);
+            cx.notify();
+        });
+    }
+
+    /// Around this hour, from this device's plays (no request to YouTube either): the songs heard
+    /// most from an hour before now to two after, these 60 days, shown from six up (D61).
+    fn load_hour(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let now = chrono::Local::now();
+        let (at, hour) = (now.timestamp(), i64::from(now.hour()));
+        let job = async move {
+            let rows = st.db.hour_songs(at - 60 * 86_400, at, (hour + 23) % 24, (hour + 2) % 24);
+            limusic_core::stats::hour_songs(rows, 20)
+        };
+        fetch(cx, job, |this, songs, cx| {
+            let songs: Vec<BrowseItem> = songs
+                .into_iter()
+                .map(|s| song_card(limusic_core::pages::shed_queue_context(s.song)))
+                .collect();
+            this.hour = if songs.len() >= 6 { songs } else { Vec::new() };
+            this.hour_scroll = ScrollHandle::new();
+            // Its row was measured empty.
+            this.list.splice(4..5, 1);
             cx.notify();
         });
     }
@@ -596,6 +625,22 @@ impl HomePage {
                     cx,
                 ))
                 .into_any_element(),
+            // Larger covers than the rows round it: Heavy rotation's cards above, and whatever
+            // song shelf YouTube sends first below.
+            4 if self.hour.is_empty() || self.selected.is_some() => div().into_any_element(),
+            4 => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-hour",
+                    &t("home.around_this_hour"),
+                    &self.hour,
+                    cards::Shape::Large,
+                    None,
+                    &self.hour_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
             ix if ix < HEAD + self.sections.len() => {
                 let scroll = cards::shelf_scroll(&mut self.shelf_scroll, ix - HEAD);
                 let s = &self.sections[ix - HEAD];
@@ -828,6 +873,24 @@ async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut
                 return;
             }
         }
+    }
+}
+
+/// A song from this device's history as a card.
+fn song_card(s: innertube::SongItem) -> BrowseItem {
+    BrowseItem {
+        kind: "song",
+        id: s.video_id,
+        title: s.title,
+        subtitle: Some(s.artists).filter(|a| !a.is_empty()),
+        thumbnail: s.thumbnail,
+        duration: s.duration,
+        album_id: s.album_id,
+        artist_runs: s.artist_runs,
+        play_count: None,
+        is_video: false,
+        is_upload: s.is_upload,
+        explicit: s.explicit,
     }
 }
 
