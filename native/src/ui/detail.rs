@@ -14,11 +14,13 @@ use gpui::{
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
 use limusic_core::state::{is_local_playlist, AppState, RepeatMode, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
+use super::columns::{self, Col, Set};
 use super::nav::{self, fetch, Page};
 use super::playlists::Edit;
 use super::select::{self, Selection};
@@ -26,7 +28,7 @@ use super::share::ShareItem;
 use super::sort::{self, Key};
 use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
-use super::{cards, motion, room};
+use super::{cards, hover, motion, room};
 use crate::i18n::{t, tf};
 use crate::model::Playback;
 use crate::theme;
@@ -40,8 +42,10 @@ enum Data {
 #[derive(Clone, Copy)]
 enum Row {
     Header,
-    /// A section title over the songs (the artist's top songs).
+    /// A section title over the songs (the artist's top songs), or the column header over an
+    /// album's or playlist's (`TrackColumns`). Either way the songs start one row below.
     Songs,
+    Columns,
     Track(usize),
     Shelf(usize),
     Footer,
@@ -111,6 +115,15 @@ pub struct DetailPage {
     /// A play waiting for the rest of a sorted playlist (or its play counts): the clicked song, by
     /// its video and playlist row ids (a sort fetched meanwhile moves its place), or none for Play.
     pending: Option<Option<(String, Option<String>)>>,
+    /// The play counts are being read.
+    plays_loading: bool,
+    /// The columns the rows show: the ones chosen that this list fills and its width fits, set
+    /// each render.
+    cols: Set,
+    /// Which column picker is open: the header's in the list, or its pinned copy.
+    cols_open: Option<&'static str>,
+    /// Date added in the app's language.
+    dates: super::stats::Dates,
 }
 
 impl DetailPage {
@@ -172,6 +185,15 @@ impl DetailPage {
             resorting: false,
             plays: None,
             pending: None,
+            plays_loading: false,
+            cols: Set::default(),
+            cols_open: None,
+            dates: {
+                let st = nav::state(cx);
+                super::stats::Dates::new(crate::i18n::current(
+                    st.db.get_setting("locale").as_deref(),
+                ))
+            },
         };
         me.load(cx);
         me
@@ -270,7 +292,12 @@ impl DetailPage {
         };
         let all = self.songs();
         let order = self.order().into_iter();
+        let at = rows.len();
         rows.extend(order.filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
+        let listed = matches!(self.data, Some(Data::Album(_) | Data::Playlist(_)));
+        if listed && rows.len() > at {
+            rows.insert(at, Row::Columns);
+        }
         rows.extend((0..shelves).map(Row::Shelf));
         rows.push(Row::Footer);
         rows
@@ -843,11 +870,16 @@ impl DetailPage {
 
     /// This device's play counts, read again each time (they change as you listen).
     fn load_plays(&mut self, cx: &mut Context<Self>) {
+        if self.plays_loading {
+            return;
+        }
+        self.plays_loading = true;
         let st = self.state.clone();
         fetch(
             cx,
             async move { st.db.play_counts(0).into_iter().collect::<HashMap<_, _>>() },
             |this, plays, cx| {
+                this.plays_loading = false;
                 this.plays = Some(plays);
                 if this.sorting() {
                     this.relayout();
@@ -1528,6 +1560,102 @@ impl DetailPage {
             .into_any_element()
     }
 
+    /// The columns this list can fill: the picker's options.
+    fn available_cols(&self) -> Set {
+        match &self.data {
+            Some(Data::Album(a)) => columns::available(&a.items, true, false),
+            Some(Data::Playlist(p)) => columns::available(&p.items, false, p.collaborative),
+            _ => Set::default(),
+        }
+    }
+
+    /// The header over the songs (`TrackColumns`), laid out exactly as a row is, which keeps every
+    /// label over its cells; its picker at the end, over the ⋯. `id` tells the one in the list
+    /// from its pinned copy.
+    fn columns_header(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, fg, bg, border) =
+            (theme.muted_foreground, theme.foreground, theme.background, theme.border);
+        let set = self.cols;
+        let open = self.cols_open == Some(id);
+        let page = cx.entity();
+        let weak = page.downgrade();
+        let label = |c: Col| {
+            let d = div().truncate().child(c.label());
+            match c {
+                Col::Album => tracks::share(d, 3.),
+                _ => d
+                    .flex_none()
+                    .w(px(c.width()))
+                    .when(matches!(c, Col::Plays | Col::Mine), |d| d.text_right()),
+            }
+        };
+        let picker = Popover::new(id)
+            .anchor(Anchor::TopRight)
+            .open(open)
+            .on_open_change(move |on, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.cols_open = on.then_some(id);
+                    cx.notify();
+                });
+            })
+            .trigger(
+                button(SharedString::from(format!("{id}-btn")))
+                    .custom(ghost(if open { fg } else { muted }, cx))
+                    .icon(Icon::new(Hi("ArrowDown01Icon")))
+                    .with_size(px(16. / 0.75))
+                    .size(px(28.))
+                    .rounded(theme::radius_md())
+                    .tooltip(t("columns.choose")),
+            )
+            .p_1()
+            .content(move |_, _, cx| column_picker(&page, cx));
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .py_1p5()
+            .border_b_1()
+            .border_color(border)
+            .bg(bg)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            // The rows carry a box in front in select mode, so the labels step right with them.
+            .when(self.selecting, |d| d.child(div().flex_none().w_4()))
+            .child(
+                tracks::share(div().flex().items_center().gap_3(), 4.)
+                    .child(div().flex_none().w_5().text_center().child("#"))
+                    // Starts over the artwork, the way the title column reads in a table.
+                    .child(div().min_w_0().truncate().child(t("columns.title"))),
+            )
+            .children(set.iter().filter(|&c| c != Col::Duration).map(label))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(tracks::END_W))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    // Over the length, which the rows end on just before the ⋯.
+                    .when(set.has(Col::Duration), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .min_w(px(34.))
+                                .flex()
+                                .justify_end()
+                                .child(icon("Clock01Icon").size(px(14.)).text_color(muted)),
+                        )
+                    })
+                    .child(picker),
+            )
+            .into_any_element()
+    }
+
     /// The sort, at the far end of the header's controls, away from the play buttons (`ml-auto`):
     /// the menu's pick, then its direction.
     fn sort_controls(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1802,6 +1930,14 @@ impl DetailPage {
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
             Row::Header => self.header(window, cx),
             Row::Songs => self.top_songs_heading(cx),
+            Row::Columns => {
+                let album = matches!(self.data, Some(Data::Album(_)));
+                // The web's lists: the album's `p-6 pt-2`, the playlist's `p-4`.
+                div()
+                    .map(|d| if album { d.px_6().pt_2() } else { d.px_4().pt_4() })
+                    .child(self.columns_header("track-cols", cx))
+                    .into_any_element()
+            }
             Row::Track(i) => {
                 let Some(song) = self.songs().get(i) else { return div().into_any_element() };
                 let (album, artist) = (
@@ -1835,13 +1971,16 @@ impl DetailPage {
                     None => tracks::From::List,
                 };
                 let selecting = self.selecting;
-                // Its place on screen, the sort and the filter applied: the number it wears.
-                let n = ix - if artist { 2 } else { 1 };
-                // The web's lists: the album's `p-6 pt-2`, the playlist's `p-4`, the artist's `p-6`.
+                // Its place on screen, the sort and the filter applied: the number it wears. The
+                // songs start under the artist's heading or the column header.
+                let n = ix.saturating_sub(2);
+                let cells = (!artist).then(|| tracks::Cells {
+                    set: self.cols,
+                    mine: self.plays.as_ref().and_then(|p| p.get(&song.video_id).copied()),
+                    dates: self.dates,
+                });
                 div()
                     .map(|d| if album || artist { d.px_6() } else { d.px_4() })
-                    .when(n == 0 && album, |d| d.pt_2())
-                    .when(n == 0 && !album && !artist, |d| d.pt_4())
                     // A YouTube sort is in the air: these are the old order (`opacity-50`).
                     .when(self.resorting, |d| d.opacity(0.5))
                     .child(tracks::track_row(
@@ -1851,9 +1990,10 @@ impl DetailPage {
                             index: (!artist).then_some(n),
                             hide_thumb: album,
                             active: self.now.as_deref() == Some(song.video_id.as_str()),
-                            plays: album || artist,
+                            plays: artist,
                             wide: window.viewport_size().width >= px(1024.),
                             select: selecting.then_some(ticked),
+                            columns: cells,
                             ..Default::default()
                         },
                         from,
@@ -2181,12 +2321,103 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 }
 
 impl Render for DetailPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(
-            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pinned column header says what it covers of the list.
+        hover::uncover();
+        let album = matches!(self.data, Some(Data::Album(_)));
+        // Which columns fit goes by the list's own width (`fitColumns`), so it follows the sidebar
+        // and the queue panel as well as the window. The row at the top is always laid out.
+        let top = self.list.logical_scroll_top();
+        let width = self.list.bounds_for_item(top.item_ix).map_or_else(
+            || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
+            |b| f32::from(b.size.width),
+        ) - if album { 48. } else { 32. };
+        let chosen = columns::chosen(cx);
+        self.cols = columns::fit(self.available_cols().and(chosen), width);
+        if self.cols.has(Col::Mine) && self.plays.is_none() {
+            self.load_plays(cx);
+        }
+        // Sticky (`sticky top-0`): once the header has scrolled up past the top, a copy of it
+        // stays over the rows.
+        let at = self.rows.iter().position(|r| matches!(r, Row::Columns));
+        let pad = px(if album { 8. } else { 16. });
+        let stuck =
+            at.is_some_and(|c| top.item_ix > c || (top.item_ix == c && top.offset_in_item > pad));
+        let pinned = stuck.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .occlude()
+                .bg(cx.theme().background)
+                .map(|d| if album { d.px_6() } else { d.px_4() })
+                .child(
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+                .child(self.columns_header("track-cols-pinned", cx))
+        });
+        div()
+            .size_full()
+            .relative()
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
+                )
                 .size_full(),
-        )
+            )
+            .children(pinned)
     }
+}
+
+/// The column picker's list (`TrackColumns`): what this list can fill, each with its box. It
+/// stays open while you tick, like any checklist; the choice holds on every list.
+fn column_picker(page: &Entity<DetailPage>, cx: &mut App) -> AnyElement {
+    let avail = page.read(cx).available_cols();
+    let chosen = columns::chosen(cx);
+    let (muted, accent) = (cx.theme().muted_foreground, cx.theme().accent);
+    div()
+        .min_w(px(192.))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px_2()
+                .pt_1p5()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(t("columns.label")),
+        )
+        .children(avail.iter().map(|c| {
+            let page = page.clone();
+            div()
+                .id(("track-col", c as usize))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_6()
+                .rounded(theme::radius_md())
+                .px_2()
+                .py_1p5()
+                .text_sm()
+                .cursor_pointer()
+                .hover(move |s| s.bg(accent))
+                .child(c.label())
+                .child(select::check(chosen.has(c), cx))
+                .on_click(move |_, window, cx| {
+                    columns::toggle(c, cx);
+                    page.update(cx, |_, cx| cx.notify());
+                    window.refresh();
+                })
+        }))
+        .into_any_element()
 }
 
 #[cfg(test)]

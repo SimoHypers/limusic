@@ -1587,6 +1587,20 @@ impl Dates {
         render(d, f[self.order as usize], self.loc)
     }
 
+    /// The day a song went into a playlist: "Aug 17, 2025" (Intl's `dateStyle: 'medium'`).
+    pub(super) fn medium(&self, d: NaiveDate) -> String {
+        let f = [
+            "%b %-d, %Y",
+            "%-d %b %Y",
+            "%-d. %b %Y",
+            "%-d %b %Y",
+            "%Y. %b %-d.",
+            "%Y年%-m月%-d日",
+            "%Y. %-m. %-d.",
+        ];
+        self.fmt(d, f)
+    }
+
     /// A chart label: "Nov 22".
     fn day_short(&self, d: NaiveDate) -> String {
         let f = ["%b %-d", "%-d %b", "%-d. %b", "%-d %b", "%b %-d.", "%-m月%-d日", "%-m월 %-d일"];

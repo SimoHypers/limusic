@@ -11,6 +11,7 @@
 mod account;
 mod bar;
 mod cards;
+mod columns;
 mod covers;
 mod detail;
 mod effects;
