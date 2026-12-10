@@ -175,23 +175,57 @@ jobs:
       # Slowed + Reverb.
       - name: Build FFmpeg's libavfilter with librubberband
         timeout-minutes: 20
+        # Same reason as the install step: `brew info` must describe the formula that was poured,
+        # not whatever a mid-job auto-update fetched, or the checksum and version disagree with the
+        # bottle the app links.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           set -euo pipefail
           export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig"
-          VERSION="$(ffmpeg -version | sed -n '1s/^ffmpeg version \([0-9][0-9.]*\).*/\1/p')"
-          [ -n "$VERSION" ] || { echo "::error::cannot read the FFmpeg version this runner links"; exit 1; }
+          # The tarball and its checksum come from the formula Homebrew just poured, so the rebuild
+          # is the exact source of the FFmpeg this runner links, and the download is verified before
+          # it is compiled into an artifact users auto-update to. It also means the version is read
+          # from the same place rather than parsed out of `ffmpeg -version`.
+          INFO="$(brew info --json=v2 ffmpeg)"
+          URL="$(printf '%s' "$INFO" | jq -r '.formulae[0].urls.stable.url')"
+          SHA="$(printf '%s' "$INFO" | jq -r '.formulae[0].urls.stable.checksum')"
+          SHA="${SHA#sha256:}"
+          [ -n "$URL" ] && [ "${#SHA}" -eq 64 ] \
+            || { echo "::error::Homebrew's ffmpeg formula gave no stable url/checksum: url=$URL checksum=$SHA"; exit 1; }
+          VERSION="$(basename "$URL")"
+          VERSION="${VERSION#ffmpeg-}"
+          VERSION="${VERSION%.tar.xz}"
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] \
+            || { echo "::error::cannot read an FFmpeg version from $URL"; exit 1; }
+          # The formula describes the newest release, not necessarily the keg this runner has: a
+          # preinstalled ffmpeg makes `brew install mpv` keep the older one. Their sonames match
+          # across a minor bump, so the ABI guard further down would not notice, and the app would
+          # then die on a missing symbol. Rebuild only the version actually linked.
+          INSTALLED="$(brew list --versions ffmpeg | awk '{print $2}')"
+          INSTALLED="${INSTALLED%%_*}"
+          [ "$INSTALLED" = "$VERSION" ] || {
+            echo "::error::Homebrew has ffmpeg ${INSTALLED:-<none>} installed but the formula points at $VERSION; rebuild would not match the keg this app links"
+            exit 1
+          }
           echo "rebuilding libavfilter for FFmpeg $VERSION"
-          curl -fsSL --retry 3 --max-time 300 -o "$RUNNER_TEMP/ffmpeg.tar.xz" \
-            "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz"
+          curl -fsSL --retry 3 --max-time 300 -o "$RUNNER_TEMP/ffmpeg.tar.xz" "$URL"
+          printf '%s  %s\n' "$SHA" "$RUNNER_TEMP/ffmpeg.tar.xz" | shasum -a 256 -c -
           tar -xf "$RUNNER_TEMP/ffmpeg.tar.xz" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/ffmpeg-$VERSION"
           # --disable-autodetect keeps every external library out except rubberband, which is what
           # makes this minutes instead of half an hour and what keeps the .dylib small. The built-in
           # filters, demuxers and decoders all stay: `amovie` decodes the reverb IR, and mpv's lavfi
           # wrapper must not meet a filter this job forgot to switch on.
+          #
+          # pthreads is in THREADS_LIST, which configure still autodetects even under
+          # --disable-autodetect (it disables only the external and hwaccel lists). Asking for it
+          # explicitly keeps the rebuild aligned with the bottle if that ever changes.
           ./configure --prefix="$RUNNER_TEMP/ffmpeg-lavfilter" \
             --disable-programs --disable-doc --disable-network --disable-autodetect \
-            --disable-avdevice --enable-gpl --enable-librubberband --enable-shared
+            --disable-avdevice --enable-gpl --enable-pthreads --enable-librubberband \
+            --enable-shared
           grep -q '^#define CONFIG_RUBBERBAND_FILTER 1' config_components.h \
             || { echo "::error::this FFmpeg configure has no rubberband filter"; exit 1; }
           make -j"$(sysctl -n hw.ncpu)"
@@ -369,9 +403,10 @@ jobs:
           EOF
           PROBE="$APP/Contents/MacOS/lavfi-probe"
           clang -o "$PROBE" "$RUNNER_TEMP/lavfi-probe.c"
-          # rubberband is the one #944 is about; the rest are the graph around it, so a rebuild that
-          # lost a built-in filter fails here instead of as "Reverb isn't available" for a user.
-          for filter in rubberband afir amovie aeval asplit amix alimiter volume aformat; do
+          # rubberband is the one #944 is about; the rest are every filter reverb_filter() uses, so a
+          # rebuild that lost one fails here instead of as "Reverb isn't available" for a user.
+          for filter in rubberband asetrate aresample aeval volume aformat asplit afir lowpass \
+                       adelay amix alimiter asetpts amovie; do
             "$PROBE" "$1" "$filter" \
               || { echo "::error::the bundled libavfilter has no '$filter' filter"; exit 1; }
           done
@@ -468,16 +503,20 @@ jobs:
           # [[:space:]], not \s: this runs under BSD grep, whose POSIX regex has no \s, and a
           # pattern that quietly matches nothing is worse than no guard at all.
           #
+          # $RUNNER_TEMP is in the pattern because the rebuilt libavfilter lives there: if
+          # dylibbundler ever leaves a reference to it unresolved, the bundle still passes every
+          # other check and then fails to start on every Mac that never had that directory.
+          #
           # `|| true` on the inner pipeline is load-bearing: grep exits 1 on every clean file, and
           # under `set -e` + pipefail that would abort the command substitution, failing the step
           # on exactly the builds that are fine.
           LEAKS="$(find "$APP" -type f -print0 | while IFS= read -r -d '' f; do
             otool -L "$f" 2>/dev/null | tail -n +2 \
-              | grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/' \
+              | grep -E -e '^[[:space:]]+/(opt/homebrew|usr/local)/' -e "^[[:space:]]+${RUNNER_TEMP}/" \
               | sed "s|^|${f#$APP/} <- |" || true
           done)"
           if [ -n "$LEAKS" ]; then
-            echo "::error::the bundle still links libraries from Homebrew, so it only runs on a machine that has them:"
+            echo "::error::the bundle still links libraries from a build machine path, so it only runs on a machine that has them:"
             echo "$LEAKS"
             echo "Add the missing search path to the dylibbundler step, or bundle them by hand."
             exit 1
