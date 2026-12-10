@@ -368,6 +368,8 @@ impl QueueList {
             let q = q.read(cx);
             this.left = q.left();
             this.ends = ends_at(this.left, this.playback.read(cx));
+            // Where the playing row was, before a heading coming or going moves it.
+            let was = this.row_of(this.current);
             (this.rows, this.at) = layout_of(q, this.left.0);
             let list = list_id(&q.items);
             let playing = q.items.get(q.current).map(|song| song.video_id.clone());
@@ -375,7 +377,7 @@ impl QueueList {
                 this.current = q.current;
                 this.place(this.row_of(q.current));
             } else if q.current != this.current {
-                this.follow(this.current, q.current);
+                this.follow(was, this.row_of(q.current));
                 this.current = q.current;
             }
             (this.list, this.playing) = (list, playing);
@@ -442,15 +444,16 @@ impl QueueList {
     /// The playing row keeps its place on screen when the track changes: the list scrolls by the
     /// rows the pointer moved. Only while that row was in view, so someone reading the far end of
     /// a long playlist is not dragged back every three minutes (`followPlaying`).
+    /// `from` and `to` are list rows: where the playing row was drawn, and where it is now.
     fn follow(&self, from: usize, to: usize) {
         let handle = &self.scroll.0.borrow().base_handle;
         let (offset, view) = (handle.offset(), handle.bounds().size.height);
-        let top = px(self.row_of(from) as f32 * ROW);
+        let top = px(from as f32 * ROW);
         let shown = top + px(ROW) > -offset.y && top < -offset.y + view;
         if !shown || view <= px(0.) {
             return;
         }
-        let moved = px((self.row_of(to) as f32 - self.row_of(from) as f32) * ROW);
+        let moved = px((to as f32 - from as f32) * ROW);
         let y = (offset.y - moved).clamp(-handle.max_offset().y, px(0.));
         handle.set_offset(point(offset.x, y));
     }

@@ -616,7 +616,11 @@ impl QueueState {
         if self.items.is_empty() {
             return false;
         }
+        // `keep_context` takes the shuffle order and dynamic with the queue; the mode stays on.
+        let (shuffled, dynamic) = (self.shuffle_orig.is_some(), self.dynamic);
         self.keep_context(position);
+        self.shuffle_orig = shuffled.then(Vec::new);
+        self.dynamic = dynamic;
         self.current = 0;
         self.epoch += 1;
         self.lookahead_loaded = None;
@@ -2772,6 +2776,10 @@ impl AppState {
         // room's Play. Sent after, a skip while paused reaches guests as "play" on the old track
         // first. At the position mpv starts at, so a retry or a restored context isn't sent as 0.
         self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, true).await;
+        // The broadcast waits on the room: a clear or another track may have come in meanwhile.
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return false;
+        }
         let _ = self.player.play();
         // Items played from cards/radio can arrive without a duration; the player response knows
         // the exact length of the cut we stream. Backfill before emitting — lyrics matching keys
@@ -2787,6 +2795,9 @@ impl AppState {
         self.attach_video(&item.video_id, item.is_video && !data.live, &play_u);
         {
             let mut q = self.queue.lock().await;
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return false; // cleared or replaced while this waited for the lock
+            }
             q.current_client = Some(data.stream_client.clone());
             q.current_loudness_db = data.loudness_db;
             let engine_model = self.karaoke_engine().map(|e| e.model());
@@ -4779,6 +4790,10 @@ impl AppState {
         self.freshen_radio(&mut fresh);
         let (added, trimmed) = {
             let mut q = self.queue.lock().await;
+            // Again under the lock: a clear may have landed while `freshen_radio` ran.
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return 0;
+            }
             // Against the queue as it is *now*, not a snapshot from before the fetch: a playlist
             // fill, a guest add or `play_song`'s own hydration can all have appended something
             // while we were on the network, and dropping a stale set on top of it duplicates.
@@ -6139,6 +6154,9 @@ impl AppState {
         self.emit_queue().await;
         self.persist_queue().await;
         self.lt_broadcast_queue().await;
+        // mpv's stop flips no pause flag, so no Pause reaches a room or a linked phone by itself:
+        // the guests would play on.
+        self.lt_on_play_state(false).await;
     }
 
     /// The Autoplay switch flipped. Off: the upcoming tracks autoplay brought in go, so the queue
@@ -8298,15 +8316,19 @@ mod tests {
             current: 1,
             source_name: Some("Mix".into()),
             repeat: RepeatMode::All,
+            shuffle_orig: Some(vec![song("now", None)]),
+            dynamic: true,
             ..QueueState::default()
         };
         assert!(q.clear(42.0));
         assert!(q.items.is_empty());
         assert_eq!((q.current, q.source_name.as_deref()), (0, None));
         assert_eq!(q.repeat, RepeatMode::All, "the user's mode stays");
+        assert!(q.shows_shuffle() && q.dynamic, "and so does shuffle");
         // Back to names the track that was playing, and puts the whole queue back there.
         assert_eq!(prev_track_title(&q), Some("now"));
         let prev = q.prev_context.take().unwrap();
+        assert_eq!(prev.shuffle_orig.as_ref().map(Vec::len), Some(1), "Back to keeps the order");
         assert_eq!(q.restore_context(prev), ("now".to_owned(), 42.0));
         assert_eq!((q.items.len(), q.current, q.source_name.as_deref()), (3, 1, Some("Mix")));
         // Nothing to clear: no context is made from an empty queue.
