@@ -126,6 +126,9 @@ help right now: see "What to test" in [README.md](README.md).
       two from each shelf of albums or playlists; stations headed "Stations" with a STATION tag
       and no Play all; every New releases item a lead card; tiles name a playlist's kind too;
       Heavy rotation's count a tag on the cover
+- [x] Seventh pass (D65): the avatar and the search box back in Home's header, Refresh in the
+      titlebar beside back and forward, Trending's two-digit ranks on one line (0ea04ea9)
+- [ ] Typeahead under Home's search box (`SearchSuggest`): Enter searches, nothing suggests yet
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row

@@ -1151,6 +1151,19 @@ only this header draws.
 **Binds:** a new way to start or queue songs from something with a picture calls `remember_art`
 with the name it passes as `source_name` or `from`. Every repeat button takes `bar::repeat_step`.
 
+### D65. Home's header gets its avatar and search box back; Refresh moves to the titlebar (2026-12-10, from the maintainer)
+Overturns D57's header.
+**Decision:** Home's header is `HomeHero.svelte`'s again: the account's picture before the
+greeting (signed in only), History and a 320px search box at the right, Enter running the search
+on the Search page. Refresh leaves Home for the titlebar, third after back and forward as in
+`Titlebar.svelte` (`Refresh03Icon` at 16px, never off), and fetches whatever page is on screen as
+F5 does (`nav::refresh`).
+**Why:** the maintainer found the header without them worse than before: the picture says whose
+home it is, and the box is where people go to type. Refresh acts on any page, so it belongs to the
+window, not to Home.
+**Binds:** no page adds a Refresh of its own for the whole page; F5 and the titlebar cover every
+page (a retry on an error state stays).
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
