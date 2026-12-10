@@ -85,6 +85,20 @@
 		if (opener?.isConnected) opener.focus();
 		opener = null;
 	});
+	// A press outside closes it, except on the player bar: pause, seek and skip keep working while
+	// effects are compared, and the bar's own button already toggles the panel.
+	$effect(() => {
+		if (!open) return;
+		const onDown = (e: PointerEvent) => {
+			const target = e.target instanceof Element ? e.target : null;
+			if (!target || panelEl?.contains(target) || target.closest('[data-player-bar]')) return;
+			// Focus goes to what was pressed, not back to the opener.
+			(document.activeElement as HTMLElement | null)?.blur();
+			open = false;
+		};
+		document.addEventListener('pointerdown', onDown, true);
+		return () => document.removeEventListener('pointerdown', onDown, true);
+	});
 	$effect(() => {
 		if (!open) return;
 		// The bar is mounted only while a track is loaded and can be replaced when one starts, so
@@ -355,8 +369,9 @@
 	</div>
 {/snippet}
 
-<!-- No backdrop and no outside-click dismissal: the player bar must stay reachable while effects are
-     compared live. The ✕, Done, the player-bar button and Escape (with focus in the panel) close it. -->
+<!-- No backdrop: the player bar must stay reachable while effects are compared live. The ✕, Done,
+     the player-bar button, a press outside the panel and the bar, and Escape (with focus in the
+     panel) close it. -->
 {#if open}
 	<div
 		bind:this={panelEl}
