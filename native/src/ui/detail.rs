@@ -488,6 +488,7 @@ impl DetailPage {
                 });
                 match got {
                     Ok(()) => {
+                        super::rating::reindex(cx);
                         let (st, library) =
                             (nav::state(cx), cx.global::<nav::Ui>().library.clone());
                         library.update(cx, |l, cx| {
@@ -720,6 +721,7 @@ impl DetailPage {
                 });
                 match got {
                     Ok(()) => {
+                        super::rating::reindex(cx);
                         let (st, library) =
                             (nav::state(cx), cx.global::<nav::Ui>().library.clone());
                         library.update(cx, |l, cx| {
@@ -1625,7 +1627,7 @@ impl DetailPage {
                 _ => d
                     .flex_none()
                     .w(px(c.width()))
-                    .when(matches!(c, Col::Plays | Col::Mine), |d| d.text_right()),
+                    .when(matches!(c, Col::Plays | Col::Mine), |d| d.text_center()),
             }
         };
         let picker = Popover::new(id)
@@ -1669,7 +1671,7 @@ impl DetailPage {
                     // Starts over the artwork, the way the title column reads in a table.
                     .child(div().min_w_0().truncate().child(t("columns.title"))),
             )
-            .children(set.iter().filter(|&c| c != Col::Duration).map(label))
+            .children(set.iter().map(label))
             .child(
                 div()
                     .flex_none()
@@ -1678,18 +1680,17 @@ impl DetailPage {
                     .items_center()
                     .justify_end()
                     .gap_2()
-                    // Over the length, which the rows end on just before the ⋯.
-                    .when(set.has(Col::Duration), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .min_w(px(34.))
-                                .flex()
-                                .justify_end()
-                                .child(icon("Clock01Icon").size(px(14.)).text_color(muted)),
-                        )
-                    })
-                    .child(picker),
+                    // Centred over the length, which every row ends on just before the ⋯.
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w(px(34.))
+                            .flex()
+                            .justify_center()
+                            .child(icon("Clock01Icon").size(px(14.)).text_color(muted)),
+                    )
+                    // As wide as the rows' ⋯, so the clock sits over the length's centre.
+                    .child(div().flex_none().w_8().flex().justify_center().child(picker)),
             )
             .into_any_element()
     }

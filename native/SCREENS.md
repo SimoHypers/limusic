@@ -71,7 +71,8 @@ the pinned crate.
 | The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
 | An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero` for `page_width`: the cover at `art_side`, the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
-| `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`) |
+| `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
+| `SavedInPlaylists` (the saved mark) | `rating::saved_in(song, cx)` from the index `Ratings` loads; a write to a playlist calls `rating::reindex` (D67) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
@@ -479,6 +480,14 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   nothing. Build the trigger from `widgets::button` with the same ghost, size and tooltip, and
   `.on_click(|_, _, cx| cx.stop_propagation())`, as the now-playing ⋮ does (queue Clear menu,
   2026-12-10).
+- **A link inside a hover surface (an artist in a row) lights in the copy, not on the page.** The
+  copy covers the page's element, so a `.hover()` style there never shows, and would redraw the
+  page. The live element's `on_hover` records its key and notifies the hover layer; the copy's
+  face reads the key and underlines that link (`tracks::link`). Clear the key on click: the page
+  goes before the pointer leaves (2026-12-11).
+- **A card that opens on a mark in a row is a `hoverable_tooltip` holding a small view.** It stays
+  open while the pointer is on it, its links take clicks, and it vanishes with its row. The
+  default show delay is 500 ms; set `tooltip_show_delay` (the saved card, 2026-12-11).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

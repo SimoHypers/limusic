@@ -1198,6 +1198,21 @@ redrew. A playlist with every fact as a badge was too much: its kind and year we
 text, and earns its place against the ones there. An artist or mood header that takes this shape
 is a question first.
 
+### D67. Album and playlist rows: marks after the title, links, the length and ⋯ always shown (2026-12-11, from the maintainer)
+
+**Decision:** a row under the column header (`RowOpts.columns`) sets its title bold and follows it
+with the saved mark (CheckmarkCircle03 in `primary`: your playlists holding the song, the
+playlist on screen left out, a card naming them on hover, each a link) and, when the song is
+liked, a filled thumb in `primary`. Each artist with a channel and the album cell are links,
+underlined in the hover copy. The ⋯ always shows, muted at rest. The length is no longer a column
+the picker can hide: every row ends on it. Plays, Your plays and the length sit centred under
+their labels; the album stays at the start of its column (centred, it was tried and turned down).
+**Why:** the maintainer wanted the marks where the eye reads the title, not at the row's end where
+the web keeps them, and every row on your own playlist saying "saved in this playlist" told
+nothing. The like is a mark, not a button: the track menu likes and unlikes.
+**Binds:** other lists (Search, Library, History, the queue) keep the plain row until the
+maintainer asks for the same there. A new mark about a song goes after the title, in `primary`.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

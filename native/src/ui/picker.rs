@@ -861,6 +861,8 @@ async fn add_one(
 }
 
 fn finish(cx: &mut App, out: Outcome, songs: usize, partial: bool) {
+    // A song a playlist already held is in it too: the mark shows either way.
+    super::rating::reindex(cx);
     let took = out.added.iter().any(|(_, _, n)| *n > 0);
     if took {
         let st = nav::state(cx);
