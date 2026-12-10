@@ -63,6 +63,8 @@ pub struct HomePage {
     landed: Option<Instant>,
     /// Each shelf's sideways scroll, by its place in `sections`.
     shelf_scroll: Vec<ScrollHandle>,
+    /// What plays: its song's id and its album's, for the card that holds it.
+    now: Option<(String, Option<String>)>,
     /// The header's light, drawn by the shell under the page (D58).
     pub(super) sky: Entity<Sky>,
     pub(super) up: Entity<BackToTop>,
@@ -108,6 +110,17 @@ impl HomePage {
         let page = cx.entity().downgrade();
         let up = cx.new(|_| BackToTop { list: list.clone(), page, on: false });
         let sky = cx.new(|cx| Sky::new(list.clone(), &playback, cx));
+        let ids = |pb: &Playback| pb.now.as_ref().map(|s| (s.video_id.clone(), s.album_id.clone()));
+        cx.observe(&playback, move |this, pb, cx| {
+            // Playback notifies on every tick: only a new song redraws the cards.
+            let now = ids(pb.read(cx));
+            if now != this.now {
+                this.now = now;
+                cx.notify();
+            }
+        })
+        .detach();
+        let now = ids(playback.read(cx));
         let mut page = HomePage {
             state,
             greeting,
@@ -130,6 +143,7 @@ impl HomePage {
             stale: false,
             landed: None,
             shelf_scroll: Vec::new(),
+            now,
             sky,
             up,
         };
@@ -482,7 +496,10 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The cards mark what plays (`cards::NOW`), here only: Home has no track rows to do it.
+        cards::NOW.set(self.now.clone());
         let el = self.row_content(ix, window, cx);
+        cards::NOW.set(None);
         if ix < 2 || ix >= HEAD + self.sections.len() {
             return el;
         }

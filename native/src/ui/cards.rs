@@ -340,23 +340,26 @@ pub fn wide(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
 }
 
 fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, cx: &App) -> AnyElement {
-    let (copy, key) = (item.clone(), id.clone());
+    let (copy, key, on) = (item.clone(), id.clone(), playing(item));
     let draw: Draw =
-        Rc::new(move |look, _, cx| face(&copy, &key, look, false, w, h, cx).into_any_element());
+        Rc::new(move |look, _, cx| face(&copy, &key, look, false, on, w, h, cx).into_any_element());
     let menu = item.clone();
-    hover::report(face(item, &id, Look::REST, true, w, h, cx), id, draw)
+    hover::report(face(item, &id, Look::REST, true, on, w, h, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 
 /// A card drawn at `look`, its picture `w` by `h`. `live` is the page's card: it takes the clicks
 /// and holds the real buttons, see-through. Otherwise it is the hover layer's copy: opaque, so it
-/// covers the card under it exactly, and inert, its buttons only drawn.
+/// covers the card under it exactly, and inert, its buttons only drawn. `on`: what it holds is
+/// playing (`playing`).
+#[allow(clippy::too_many_arguments)]
 fn face(
     item: &BrowseItem,
     id: &ElementId,
     look: Look,
     live: bool,
+    on: bool,
     w: f32,
     h: f32,
     cx: &App,
@@ -390,7 +393,8 @@ fn face(
         .flex_none()
         .child(div().absolute().inset_0().child(art))
         .when(!live, |d| d.child(dim(radius, look.t)))
-        .child(hairline(radius, fg))
+        .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
+        .when(on, |d| d.child(now_badge(cx)))
         .children(play)
         .child(more_spot(id, live, look.t, 8., h - 40., bg.opacity(0.9), fg));
     let open = item.clone();
@@ -406,7 +410,7 @@ fn face(
         .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
-        .child(caption(item, round, true, cx))
+        .child(caption(item, round, true, on, cx))
 }
 
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
@@ -414,6 +418,45 @@ fn face(
 /// border under its children.
 fn hairline(radius: Pixels, ink: Hsla) -> Div {
     div().absolute().inset_0().rounded(radius).border_1().border_color(ink.opacity(0.1))
+}
+
+/// The line round the cover of what is playing: the primary, as a playing track row's title.
+fn ring(radius: Pixels, primary: Hsla) -> Div {
+    div().absolute().inset_0().rounded(radius).border_2().border_color(primary)
+}
+
+/// The speaker a playing track row has for its number, on the cover's top left corner.
+fn now_badge(cx: &App) -> Div {
+    let (primary, on_primary) = (cx.theme().primary, cx.theme().primary_foreground);
+    div()
+        .absolute()
+        .top_2()
+        .left_2()
+        .size_7()
+        .rounded_full()
+        .bg(primary)
+        .shadow_md()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon("VolumeHighIcon").size(px(14.)).text_color(on_primary))
+}
+
+thread_local! {
+    /// What is playing, as Home hands it to the cards it builds: the song's id and its album's.
+    /// Unset elsewhere: a page with its own playing mark (a track row's) draws none on its cards.
+    pub static NOW: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+}
+
+/// Whether `item` is what plays: the song, or the album it is from.
+fn playing(item: &BrowseItem) -> bool {
+    NOW.with_borrow(|now| {
+        now.as_ref().is_some_and(|(song, album)| match item.kind {
+            "song" => item.id == *song,
+            "album" => album.as_deref() == Some(item.id.as_str()),
+            _ => false,
+        })
+    })
 }
 
 /// The shade a lit card's picture takes, `t` of the way in.
@@ -527,16 +570,17 @@ pub fn pick(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let label = SharedString::from(label.to_owned());
-    let (copy, key, l) = (item.clone(), id.clone(), label.clone());
+    let (copy, key, l, on) = (item.clone(), id.clone(), label.clone(), playing(item));
     let draw: Draw = Rc::new(move |look, _, cx| {
-        pick_face(&copy, &l, tint, &key, look, false, cx).into_any_element()
+        pick_face(&copy, &l, tint, &key, look, false, on, cx).into_any_element()
     });
     let menu = item.clone();
-    hover::report(pick_face(item, &label, tint, &id, Look::REST, true, cx), id, draw)
+    hover::report(pick_face(item, &label, tint, &id, Look::REST, true, on, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pick_face(
     item: &BrowseItem,
     label: &SharedString,
@@ -544,6 +588,7 @@ fn pick_face(
     id: &ElementId,
     look: Look,
     live: bool,
+    on: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -586,6 +631,7 @@ fn pick_face(
                         div().absolute().inset_0().rounded_tl(radius).rounded_tr(radius).bg(dim),
                     )
                 })
+                .when(on, |d| d.child(now_badge(cx)))
                 .child(play_spot(item, id, live, look, cx))
                 .child(more_spot(id, live, look.t, 8., side - 40., bg.opacity(0.9), fg)),
         )
@@ -618,7 +664,7 @@ fn pick_face(
                     d.child(div().text_xs().truncate().text_color(white.opacity(0.65)).child(sub))
                 }),
         )
-        .child(hairline(radius, white))
+        .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
 
 thread_local! {
@@ -666,13 +712,20 @@ fn shade(c: Hsla) -> Hsla {
 /// A card's title and subtitle under its picture. `mark` puts YouTube's explicit mark in front of
 /// the subtitle (MediaCard.svelte's; PortraitCard and StackCard have none), and the line shows for
 /// the mark alone.
-fn caption(item: &BrowseItem, round: bool, mark: bool, cx: &App) -> Div {
-    let muted = cx.theme().muted_foreground;
+fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Div {
+    let (muted, primary) = (cx.theme().muted_foreground, cx.theme().primary);
     let sub = item.subtitle.clone().filter(|s| !s.is_empty());
     div()
         .min_w_0()
         .when(round, |d| d.text_center())
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(item.title.clone()))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .truncate()
+                .when(on, |d| d.text_color(primary))
+                .child(item.title.clone()),
+        )
         .when((mark && item.explicit) || sub.is_some(), |d| {
             d.child(
                 div()
