@@ -144,7 +144,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Play, shuffle, radio
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
       Subscribe (artist)
-- [ ] Song filter
+- [x] Song filter (cc98e0f8)
 - [ ] Sort
 - [ ] Column chooser
 - [ ] Multi-select

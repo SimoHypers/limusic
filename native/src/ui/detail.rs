@@ -8,9 +8,10 @@ use std::sync::Arc;
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative, Anchor,
     AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Hsla, ListAlignment, ListState,
-    RenderImage, ScrollHandle, SharedString, WeakEntity, Window,
+    RenderImage, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
@@ -70,6 +71,13 @@ pub struct DetailPage {
     saved: Option<bool>,
     /// The artist's subscription as this page last set it, over what the page reported.
     subscribed: Option<bool>,
+    /// The filter box over an album's or playlist's songs (`TrackFilter`), made on the header's
+    /// first draw: `new` has no window to make an input with.
+    filter: Option<(Entity<InputState>, Subscription)>,
+    /// What the songs are narrowed by, trimmed and lowercased.
+    query: String,
+    /// The filter was used: a long playlist walks its remaining pages, so a query covers it all.
+    walk: bool,
 }
 
 impl DetailPage {
@@ -111,6 +119,9 @@ impl DetailPage {
             backdrop: None,
             saved: None,
             subscribed: None,
+            filter: None,
+            query: String::new(),
+            walk: false,
         };
         me.load(cx);
         me
@@ -171,7 +182,8 @@ impl DetailPage {
             }
             None => (0, 0),
         };
-        rows.extend((0..songs).map(Row::Track));
+        let all = self.songs();
+        rows.extend((0..songs).filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
         rows.extend((0..shelves).map(Row::Shelf));
         rows.push(Row::Footer);
         self.list.reset(rows.len());
@@ -199,7 +211,7 @@ impl DetailPage {
                     let Some(Data::Playlist(p)) = &mut this.data else { return };
                     match got {
                         Ok(more) => {
-                            let (at, n) = (1 + p.items.len(), more.items.len());
+                            let (from, n) = (p.items.len(), more.items.len());
                             p.items.extend(more.items);
                             // An empty page is the end of the list. A page handing back the token
                             // it was fetched with made no progress: the retry asks again with it
@@ -207,8 +219,14 @@ impl DetailPage {
                             let stalled =
                                 more.continuation.is_some() && more.continuation == p.continuation;
                             p.continuation = if n == 0 { None } else { more.continuation };
-                            this.rows.splice(at..at, (at - 1..at - 1 + n).map(Row::Track));
-                            this.list.splice(at..at, n);
+                            // A playlist has no shelves: the new rows go in over the footer.
+                            let new: Vec<Row> = (from..from + n)
+                                .filter(|&i| matches(&p.items[i], &this.query))
+                                .map(Row::Track)
+                                .collect();
+                            let at = this.rows.len() - 1;
+                            this.list.splice(at..at, new.len());
+                            this.rows.splice(at..at, new);
                             stalled
                         }
                         Err(e) => {
@@ -220,6 +238,8 @@ impl DetailPage {
                 if failed {
                     this.more_failed = true;
                     super::toast::error(cx, t("toasts.could_not_load_more"));
+                } else if this.walk {
+                    this.load_more(cx);
                 }
                 cx.notify();
             },
@@ -280,9 +300,19 @@ impl DetailPage {
             return;
         };
         let song = p.items.remove(at);
-        // `Track(i)` draws `items[i]`, so one item fewer is the last track row fewer.
-        self.rows.remove(1 + p.items.len());
-        self.list.splice(1 + at..2 + at, 0);
+        // `Track(i)` draws `items[i]`: the rows after it move up one song.
+        let shown = self.rows.iter().position(|r| matches!(r, Row::Track(i) if *i == at));
+        for r in &mut self.rows {
+            if let Row::Track(i) = r {
+                if *i > at {
+                    *i -= 1;
+                }
+            }
+        }
+        if let Some(ix) = shown {
+            self.rows.remove(ix);
+            self.list.splice(ix..ix + 1, 0);
+        }
         cx.notify();
         let (st, id, video) = (self.state.clone(), id.clone(), song.video_id.clone());
         let job_id = id.clone();
@@ -314,9 +344,24 @@ impl DetailPage {
     fn put_back(&mut self, at: usize, song: SongItem, cx: &mut Context<Self>) {
         let Some(Data::Playlist(p)) = &mut self.data else { return };
         let at = at.min(p.items.len());
+        let shown = matches(&song, &self.query);
         p.items.insert(at, song);
-        self.rows.insert(p.items.len(), Row::Track(p.items.len() - 1));
-        self.list.splice(1 + at..1 + at, 1);
+        for r in &mut self.rows {
+            if let Row::Track(i) = r {
+                if *i >= at {
+                    *i += 1;
+                }
+            }
+        }
+        if shown {
+            let ix = self
+                .rows
+                .iter()
+                .position(|r| matches!(r, Row::Track(i) if *i > at) || matches!(r, Row::Footer))
+                .unwrap_or(self.rows.len());
+            self.rows.insert(ix, Row::Track(at));
+            self.list.splice(ix..ix, 1);
+        }
         cx.notify();
     }
 
@@ -480,10 +525,70 @@ impl DetailPage {
         }
     }
 
+    /// The filter box at the header's top right (`absolute right-6 top-6`), over a list with songs.
+    fn filter_box(
+        &mut self,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.songs().is_empty() {
+            return None;
+        }
+        let input = match &self.filter {
+            Some((input, _)) => input.clone(),
+            None => {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(placeholder)));
+                let sub = cx.subscribe(&input, |this, input, ev: &InputEvent, cx| match ev {
+                    InputEvent::Change => this.set_query(input.read(cx).value().to_string(), cx),
+                    // The walk starts when the box takes focus, so it runs while the query is typed.
+                    InputEvent::Focus => {
+                        this.walk = true;
+                        this.load_more(cx);
+                    }
+                    _ => {}
+                });
+                self.filter = Some((input.clone(), sub));
+                input
+            }
+        };
+        let (this, field) = (cx.entity().downgrade(), input.clone());
+        Some(
+            div()
+                .absolute()
+                .top_6()
+                .right_6()
+                // Escape empties the box, as the web's does; `set_value` sends no `Change`. An empty
+                // box lets Escape through.
+                .capture_action(move |_: &Escape, window, cx| {
+                    if field.read(cx).value().is_empty() {
+                        return;
+                    }
+                    field.update(cx, |i, cx| i.set_value("", window, cx));
+                    let _ = this.update(cx, |this, cx| this.set_query(String::new(), cx));
+                    cx.stop_propagation();
+                })
+                .child(super::library::filter_input(&input, cx)),
+        )
+    }
+
+    fn set_query(&mut self, value: String, cx: &mut Context<Self>) {
+        let query = value.trim().to_lowercase();
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.walk = true;
+        self.layout();
+        self.load_more(cx);
+        cx.notify();
+    }
+
     /// `routes/album`: the cover's wash under the art, what it is, the artist line, the
     /// description, then Play, Shuffle and the ⋮.
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wash = self.wash_art(window, cx);
+        let filter = self.filter_box("common.search_this_album", window, cx);
         let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
@@ -591,6 +696,7 @@ impl DetailPage {
                     .children(self.description(description, true, cx))
                     .child(controls),
             )
+            .children(filter)
             .into_any_element()
     }
 
@@ -637,6 +743,7 @@ impl DetailPage {
     /// `routes/playlist`: its own cover (else a song's) across the header under two fades, the art,
     /// what it is with its badges, the title, the count, the description, Play, Shuffle and the ⋮.
     fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let filter = self.filter_box("common.search_this_playlist", window, cx);
         let Some(Data::Playlist(p)) = &self.data else { return div().into_any_element() };
         let Page::Playlist(id) = &self.page else { return div().into_any_element() };
         let theme = cx.theme();
@@ -826,6 +933,7 @@ impl DetailPage {
                     .children(self.description(description, long, cx).map(|d| d.mt_2()))
                     .child(controls),
             )
+            .children(filter)
             .into_any_element()
     }
 
@@ -1180,6 +1288,17 @@ impl DetailPage {
                     .px_4()
                     .children((0..3).map(|_| super::skeleton::row(true)))
                     .into_any_element(),
+                _ if !self.query.is_empty()
+                    && !self.rows.iter().any(|r| matches!(r, Row::Track(_))) =>
+                {
+                    div()
+                        .px_6()
+                        .pb_10()
+                        .child(
+                            div().p_4().text_sm().text_color(muted).child(t("common.no_matches")),
+                        )
+                        .into_any_element()
+                }
                 _ => div().py_10().into_any_element(),
             },
         }
@@ -1343,6 +1462,16 @@ fn is_collage(url: &str) -> bool {
 }
 
 /// The header's page as a card, for its ⋮ menu.
+/// The filter's match (`filterTracks`): `query`, already lowercased, in the title, the artists or
+/// the album.
+fn matches(song: &SongItem, query: &str) -> bool {
+    let has = |s: &str| s.to_lowercase().contains(query);
+    query.is_empty()
+        || has(&song.title)
+        || has(&song.artists)
+        || song.album.as_deref().is_some_and(has)
+}
+
 pub(super) fn header_item() -> BrowseItem {
     BrowseItem {
         kind: "album",
@@ -1400,6 +1529,21 @@ impl Render for DetailPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_filter_finds_title_artist_or_album() {
+        let song = SongItem {
+            title: "Blue Line".into(),
+            artists: "Kay".into(),
+            album: Some("Night Drives".into()),
+            ..Default::default()
+        };
+        assert!(matches(&song, ""));
+        assert!(matches(&song, "blue"));
+        assert!(matches(&song, "kay"));
+        assert!(matches(&song, "drives"));
+        assert!(!matches(&song, "red"));
+    }
 
     #[test]
     fn only_youtubes_collage_counts_as_one() {
