@@ -21,6 +21,7 @@ use limusic_core::state::AppState;
 
 use super::nav::{self, fetch, Page};
 use super::sky::Sky;
+use super::suggest::{self, Host, Typeahead};
 use super::tracks::Hi;
 use super::widgets::{button, error_state, icon, thumb};
 use super::{cards, motion};
@@ -43,6 +44,7 @@ pub struct HomePage {
     /// The account's picture, signed in only (`HomeHero.svelte`).
     avatar: Option<String>,
     input: Entity<InputState>,
+    typeahead: Typeahead,
     chips: Vec<HomeChip>,
     chip_scroll: ScrollHandle,
     /// The chip the feed is for; none is "All".
@@ -124,13 +126,19 @@ impl HomePage {
             .filter(|u| !u.is_empty() && account["signedIn"].as_bool() != Some(false))
             .map(|u| thumb(u, 128));
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search")));
-        cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                let query = input.read(cx).value().trim().to_owned();
-                if !query.is_empty() {
-                    cx.emit(Search(query));
-                }
+        cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| match ev {
+            InputEvent::PressEnter { .. } => this.submit(cx),
+            InputEvent::Change => {
+                let typed = input.read(cx).value().trim().to_owned();
+                suggest::typed(this, typed, cx);
+                cx.notify();
             }
+            // Clicking anywhere else moves the focus away, which is when the panel goes.
+            InputEvent::Blur if this.typeahead.open.is_some() => {
+                this.typeahead.close();
+                cx.notify();
+            }
+            _ => {}
         })
         .detach();
         let list = ListState::new(HEAD + 1, ListAlignment::Top, px(600.));
@@ -160,6 +168,7 @@ impl HomePage {
             greeting,
             avatar,
             input,
+            typeahead: Typeahead::default(),
             chips: Vec::new(),
             chip_scroll: ScrollHandle::new(),
             selected: None,
@@ -489,11 +498,20 @@ impl HomePage {
                             .on_click(|_, _, cx| nav::go(Page::History, cx)),
                     )
                     .child(
-                        div().w(px(320.)).child(
-                            Input::new(&self.input)
-                                .rounded_full()
-                                .prefix(icon("Search01Icon").size_4().text_color(muted)),
-                        ),
+                        // The panel is wider than the field and hangs off its right edge: its rows
+                        // carry artwork and two lines, which 320px can't hold (`HomeHero.svelte`).
+                        suggest::keys(div().id("home-search").relative().w(px(320.)), cx)
+                            .children(
+                                self.typeahead
+                                    .open
+                                    .as_ref()
+                                    .map(|s| suggest::panel(s, 416., true, cx)),
+                            )
+                            .child(
+                                Input::new(&self.input)
+                                    .rounded_full()
+                                    .prefix(icon("Search01Icon").size_4().text_color(muted)),
+                            ),
                     ),
             )
     }
@@ -787,6 +805,33 @@ impl HomePage {
 }
 
 impl EventEmitter<Search> for HomePage {}
+
+impl Host for HomePage {
+    fn typeahead(&mut self) -> &mut Typeahead {
+        &mut self.typeahead
+    }
+
+    fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        self.typeahead.close();
+        cx.notify();
+        cards::open_item(item, cx);
+    }
+
+    fn take_query(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.submit(cx);
+    }
+
+    /// The search runs on the search page (the shell's `home_search`).
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().trim().to_owned();
+        if !query.is_empty() {
+            self.typeahead.close();
+            cx.notify();
+            cx.emit(Search(query));
+        }
+    }
+}
 
 impl Render for HomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

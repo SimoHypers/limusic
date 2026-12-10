@@ -12,23 +12,24 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, canvas, deferred, div, img, linear_color_stop, linear_gradient, list, point,
-    prelude::*, px, relative, size, Anchor, AnyElement, App, Bounds, Context, Corners, Div, Entity,
-    FontWeight, ImageSource, ListAlignment, ListState, MouseButton, ObjectFit, Pixels, RenderImage,
-    Rgba, ScrollHandle, SharedString, SharedUri, Task, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative,
+    size, Anchor, AnyElement, App, Bounds, Context, Corners, Div, Entity, FontWeight, ImageSource,
+    ListAlignment, ListState, ObjectFit, Pixels, RenderImage, Rgba, ScrollHandle, SharedString,
+    SharedUri, Window,
 };
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::DropdownMenu as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use innertube::models::browse::{Mood, MoodSection, SearchResults, SearchSuggestions};
+use innertube::models::browse::{Mood, MoodSection, SearchResults};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::AppState;
 
 use super::cards::{self, as_song, More};
 use super::hover::{self, Draw, Look};
 use super::nav::{self, fetch, Page};
+use super::suggest::{self, Host, Typeahead};
 use super::tracks::{track_row, From, Hi, RowOpts};
 use super::widgets::{
     button, cover, cover_src, error_state, explicit_mark, ghost, icon, icon_button, thumb,
@@ -176,21 +177,6 @@ fn tile_grid(kind: Kind, width: f32) -> (usize, f32) {
     (cols, (width - TILE_GAP * (cols - 1) as f32) / cols as f32)
 }
 
-/// The typeahead under the field: what YouTube suggests for `query`, the row the arrow keys are on.
-#[derive(Default)]
-struct Suggest {
-    query: String,
-    loading: bool,
-    found: SearchSuggestions,
-    active: Option<usize>,
-}
-
-impl Suggest {
-    fn len(&self) -> usize {
-        self.found.items.len() + self.found.queries.len()
-    }
-}
-
 /// The wash behind the title (`h-72`).
 const WASH_H: f32 = 288.;
 /// The All tab's top result and songs go side by side from this content width (`@4xl`).
@@ -241,9 +227,7 @@ pub struct SearchPage {
     art: HashMap<String, (String, u64)>,
     /// The Moods and Genres tiles' baked pictures, by `params`, under the key they were baked from.
     tiles: HashMap<String, (u64, Rc<TileBake>, Arc<RenderImage>)>,
-    /// The typeahead, open while it is `Some`; the wait before it asks.
-    suggest: Option<Suggest>,
-    _debounce: Option<Task<()>>,
+    typeahead: Typeahead,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -258,17 +242,17 @@ impl SearchPage {
                 // Emptying the field by hand is the X (#647): back to the start, not the old
                 // results under an empty box.
                 InputEvent::Change if input.read(cx).value().is_empty() => {
-                    this.close_suggest();
+                    this.typeahead.close();
                     this.clear(cx)
                 }
                 InputEvent::Change => {
                     let typed = input.read(cx).value().trim().to_owned();
-                    this.typed(typed, cx);
+                    suggest::typed(this, typed, cx);
                     cx.notify()
                 }
                 // Clicking anywhere else moves the focus away, which is when the panel goes.
-                InputEvent::Blur if this.suggest.is_some() => {
-                    this.close_suggest();
+                InputEvent::Blur if this.typeahead.open.is_some() => {
+                    this.typeahead.close();
                     cx.notify()
                 }
                 _ => {}
@@ -318,8 +302,7 @@ impl SearchPage {
             moods_asked: false,
             art: art.unwrap_or_default(),
             tiles: HashMap::new(),
-            suggest: None,
-            _debounce: None,
+            typeahead: Typeahead::default(),
             _subs: subs,
         };
         me.layout();
@@ -347,7 +330,7 @@ impl SearchPage {
     /// The three searches the web's page runs at once: the unfiltered one (the one that goes to the
     /// account's history, #203), and songs and videos filtered, which may fail on their own.
     fn start(&mut self, query: String, cx: &mut Context<Self>) {
-        self.close_suggest();
+        self.typeahead.close();
         self.note_recent(&query);
         self.latest = query.clone();
         self.searching = true;
@@ -450,87 +433,6 @@ impl SearchPage {
         }
         self.input.update(cx, |s, cx| s.set_value(route.query.clone(), window, cx));
         self.start(route.query, cx);
-    }
-
-    /// The field's text changed by hand: the typeahead opens from two characters, and asks once
-    /// typing has paused for 300 ms. Its rows clear as soon as the text moves on, or the old ones
-    /// read as the answer for the whole wait.
-    fn typed(&mut self, query: String, cx: &mut Context<Self>) {
-        if query.chars().count() < 2 {
-            self.close_suggest();
-            return;
-        }
-        let s = self.suggest.get_or_insert_with(Suggest::default);
-        if s.query == query {
-            return;
-        }
-        *s = Suggest { query: query.clone(), loading: true, ..Suggest::default() };
-        let st = self.state.clone();
-        self._debounce = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(300)).await;
-            let want = query.clone();
-            let job = async move {
-                let client = st.clients.get(innertube::METADATA_CLIENT)?;
-                st.it.search_suggestions(client, &query).await.ok()
-            };
-            let _ = this.update(cx, |_, cx| {
-                fetch(cx, job, move |this: &mut Self, got, cx| {
-                    let Some(s) = this.suggest.as_mut().filter(|s| s.query == want) else { return };
-                    s.loading = false;
-                    s.found = got.unwrap_or_default();
-                    cx.notify();
-                })
-            });
-        }));
-    }
-
-    fn close_suggest(&mut self) {
-        self.suggest = None;
-        self._debounce = None;
-    }
-
-    /// The arrow keys walk the panel's rows, items first and then the completions, and wrap.
-    fn step(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
-        let Some(s) = self.suggest.as_mut().filter(|s| s.len() > 0) else { return false };
-        let n = s.len();
-        s.active = Some(match (s.active, down) {
-            (None, true) => 0,
-            (None, false) => n - 1,
-            (Some(i), true) => (i + 1) % n,
-            (Some(i), false) => (i + n - 1) % n,
-        });
-        cx.notify();
-        true
-    }
-
-    /// A suggested item: a song plays, anything else opens its page; what was typed is a search
-    /// made all the same.
-    fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
-        let typed = self.input.read(cx).value().trim().to_owned();
-        self.close_suggest();
-        self.note_recent(&typed);
-        cx.notify();
-        cards::open_item(item, cx);
-    }
-
-    /// A completion runs as if it had been typed.
-    fn take_query(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
-        self.search(cx);
-    }
-
-    /// The highlighted row, as Enter takes it. False with none, and Enter is the field's search.
-    fn take_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(s) = &self.suggest else { return false };
-        let Some(i) = s.active else { return false };
-        let items = s.found.items.len();
-        if let Some(item) = s.found.items.get(i).cloned() {
-            self.take_item(&item, cx);
-        } else if let Some(q) = s.found.queries.get(i - items) {
-            let text = q.text.clone();
-            self.take_query(text, window, cx);
-        }
-        true
     }
 
     fn note_recent(&mut self, query: &str) {
@@ -837,35 +739,12 @@ impl SearchPage {
             .pb_3()
             .when(self.fill > 0., |d| d.bg(bg.opacity(self.fill)))
             .child(
-                div()
-                    .id("search-field")
-                    .relative()
-                    .max_w(px(672.))
-                    // Ahead of the field's own bindings, while the panel is open: the arrows walk
-                    // its rows, Enter takes the highlighted one, Escape closes it.
-                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                        if this.step(true, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                        if this.step(false, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .capture_action(cx.listener(|this, _: &Enter, window, cx| {
-                        if this.take_active(window, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                        if this.suggest.is_some() {
-                            this.close_suggest();
-                            cx.notify();
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .children(self.suggest.as_ref().map(|s| self.panel(s, window, cx)))
+                suggest::keys(div().id("search-field").relative().max_w(px(672.)), cx)
+                    .children(
+                        self.typeahead.open.as_ref().map(|s| {
+                            suggest::panel(s, Self::content_w(window).min(672.), false, cx)
+                        }),
+                    )
                     .child(
                         Input::new(&self.input)
                             .rounded_full()
@@ -886,173 +765,6 @@ impl SearchPage {
     /// The width the results get: the sidebar and the page's padding come off.
     fn content_w(window: &Window) -> f32 {
         f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.
-    }
-
-    /// The typeahead's panel under the field (`SearchSuggest.svelte`): a few matching songs, artists
-    /// and albums, then completions, then "All results". Drawn above the page; rows act on press,
-    /// before the field's blur could close the panel under them.
-    fn panel(&self, s: &Suggest, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (muted, border, pop, fg) =
-            (theme.muted_foreground, theme.border, theme.popover, theme.foreground);
-        let (accent, muted_bg) = (theme.accent, theme.muted);
-        let width = Self::content_w(window).min(672.);
-        // `accent` is the accent at a tenth: the web's `bg-accent/60` for the arrow keys' row and
-        // `bg-accent/40` under the pointer.
-        let active = s.active;
-        let lit =
-            move |i: usize, t: f32| accent.opacity(if active == Some(i) { 6. } else { 4. * t });
-        let this = cx.entity().downgrade();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let items = &s.found.items;
-        if s.loading && s.len() == 0 {
-            let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(4.));
-            rows.extend((0..4).map(|_| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .child(Skeleton::new().size_10().rounded(theme::radius_md()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(line(160., 12.))
-                            .child(line(96., 10.)),
-                    )
-                    .into_any_element()
-            }));
-        } else if s.len() == 0 {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(t("common.nothing_quick"))
-                    .into_any_element(),
-            );
-        }
-        for (i, item) in items.iter().enumerate() {
-            let (take, menu_item, this) = (item.clone(), item.clone(), this.clone());
-            let (pic, text) = suggest_face(item, cx);
-            rows.push(
-                motion::hovered(("suggest-item", i), move |h, _, _| {
-                    let row = div()
-                        .id(("suggest-item", i))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_1p5()
-                        .cursor_pointer()
-                        .bg(lit(i, h.t))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            cx.stop_propagation();
-                            let _ = this.update(cx, |this, cx| this.take_item(&take, cx));
-                        })
-                        .child(pic)
-                        .child(text);
-                    // A right-click opens the same menu the cards and rows do (SearchSuggest's
-                    // hidden `ItemMenu`): the row is too small for its own ⋯.
-                    h.track(row)
-                        .context_menu(move |m, window, cx| {
-                            cards::item_menu(m, &menu_item, window, cx)
-                        })
-                        .into_any_element()
-                })
-                .into_any_element(),
-            );
-        }
-        for (j, q) in s.found.queries.iter().enumerate() {
-            let i = items.len() + j;
-            let (text, this) = (q.text.clone(), this.clone());
-            let mark = if q.history { "HistoryIcon" } else { "Search01Icon" };
-            let first = j == 0 && !items.is_empty();
-            rows.push(
-                motion::hovered(("suggest-query", j), move |h, _, _| {
-                    let label = text.clone();
-                    let row = div()
-                        .id(("suggest-query", j))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .text_sm()
-                        .cursor_pointer()
-                        .bg(lit(i, h.t))
-                        .when(first, |d| d.border_t_1().border_color(border))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            let text = text.clone();
-                            let _ = this.update(cx, |this, cx| this.take_query(text, window, cx));
-                        })
-                        .child(icon(mark).size_4().text_color(muted))
-                        .child(div().min_w_0().truncate().child(label));
-                    h.track(row).into_any_element()
-                })
-                .into_any_element(),
-            );
-        }
-        let all = tf("common.all_results_for", &[("query", &s.query)]);
-        let footer = motion::hovered("suggest-all", move |h, _, _| {
-            let colour = motion::mix(muted, fg, h.t);
-            let row = div()
-                .id("suggest-all")
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(border)
-                .bg(muted_bg.opacity(0.3))
-                .cursor_pointer()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colour)
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = this.update(cx, |this, cx| this.search(cx));
-                })
-                .child(icon("Search01Icon").size_3p5().text_color(colour))
-                .child(all.clone());
-            h.track(row).into_any_element()
-        });
-        div()
-            .absolute()
-            .top_full()
-            .left_0()
-            .child(deferred(
-                anchored().child(
-                    div()
-                        .id("search-suggest")
-                        .occlude()
-                        .mt_2()
-                        .w(px(width))
-                        .overflow_hidden()
-                        .rounded(theme::radius_xl())
-                        .border_1()
-                        .border_color(border)
-                        .bg(pop)
-                        .shadow_xl()
-                        // The pointer takes over from the arrow keys, and never arms Enter: a row
-                        // left lit on the way back to the field played instead of searching (#334).
-                        .on_mouse_move(cx.listener(|this, _, _, cx| {
-                            if let Some(s) = this.suggest.as_mut().filter(|s| s.active.is_some()) {
-                                s.active = None;
-                                cx.notify();
-                            }
-                        }))
-                        .children(rows)
-                        .child(footer),
-                ),
-            ))
-            .into_any_element()
     }
 
     /// The recent searches (`RECENT_KEY`): each a chip that searches it again, with an X that
@@ -1987,6 +1699,32 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 fn hex(s: &str) -> Option<Rgba> {
     let v = u32::from_str_radix(s.strip_prefix('#')?, 16).ok().filter(|_| s.len() == 7)?;
     Some(gpui::rgb(v))
+}
+
+impl Host for SearchPage {
+    fn typeahead(&mut self) -> &mut Typeahead {
+        &mut self.typeahead
+    }
+
+    /// A suggested item: a song plays, anything else opens its page; what was typed is a search
+    /// made all the same.
+    fn take_item(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value().trim().to_owned();
+        self.typeahead.close();
+        self.note_recent(&typed);
+        cx.notify();
+        cards::open_item(item, cx);
+    }
+
+    /// A completion runs as if it had been typed.
+    fn take_query(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.search(cx);
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        self.search(cx);
+    }
 }
 
 /// A suggested item's cover and its two lines, as the typeahead and the Ctrl+K palette draw it.

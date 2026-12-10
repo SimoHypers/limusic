@@ -38,6 +38,7 @@ mod share;
 mod skeleton;
 mod sky;
 mod stats;
+mod suggest;
 mod theater;
 mod toast;
 mod together;
