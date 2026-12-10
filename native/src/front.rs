@@ -166,6 +166,7 @@ icons!(
     CharacterPhoneticIcon,
     Chart02Icon,
     CheckmarkCircle02Icon,
+    CheckmarkCircle03Icon,
     Clock01Icon,
     CloudIcon,
     CloudUploadIcon,

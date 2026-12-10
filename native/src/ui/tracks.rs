@@ -1,16 +1,18 @@
 //! A song as a row (`TrackRow.svelte`), and the one track menu every list opens, on right-click
 //! and on the row's ⋯ (`TrackMenu.svelte`).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, ElementId, FontWeight,
-    Global, Hsla, SharedString, Window,
+    div, prelude::*, px, relative, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId,
+    FontWeight, Global, Hsla, MouseButton, SharedString, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
-use innertube::{Rating, SongItem};
+use innertube::{BrowseItem, Rating, SongItem};
 
 use super::columns::{Col, Set};
 use super::hover::{self, Draw, Look};
@@ -367,7 +369,7 @@ pub struct Cells {
 
 /// The fixed slot that ends every row and the header over it: the length (`min-w-[5ch]`) and the
 /// ⋯, so no column can move with what a row holds. The web's is wider: its rows carry rating
-/// thumbs and a saved mark there too.
+/// thumbs and a saved mark there; ours sit after the title.
 pub(super) const END_W: f32 = 74.;
 
 /// The title's share of the room the fixed cells leave (`flex-[4_1_0%]`); the album takes 3.
@@ -423,6 +425,8 @@ pub(super) fn row_face(
     let (muted, primary, wash, fg) =
         (theme.muted_foreground, theme.primary, theme.accent, theme.foreground);
     let t = look.t;
+    // Under a column header (album and playlist pages): links, marks and a ⋯ that always shows.
+    let table = opts.columns.is_some();
     // In select mode the row keeps its number under the pointer: a click ticks, it does not play.
     let play_t = if opts.select.is_some() { 0. } else { t };
     let centred = || div().absolute().inset_0().flex().items_center().justify_center();
@@ -462,7 +466,13 @@ pub(super) fn row_face(
     };
     // A fixed slot, `min-w-[5ch]`, so the ⋯ stays in its column whatever the digits (#463).
     let length = (!opts.compact && !duration.is_empty()).then(|| {
-        div().flex_none().min_w(px(34.)).text_right().text_xs().text_color(muted).child(duration)
+        div()
+            .flex_none()
+            .min_w(px(34.))
+            .map(|d| if table { d.text_center() } else { d.text_right() })
+            .text_xs()
+            .text_color(muted)
+            .child(duration)
     });
     // Next to the length, or, on a wide row that is mostly empty between them, a column of its own.
     let plays = song.play_count.as_deref().filter(|_| opts.plays && !opts.compact);
@@ -476,13 +486,11 @@ pub(super) fn row_face(
             .text_color(muted)
             .child(div().truncate().child(tf("library.play_count", &[("count", n)])))
     });
-    let dots = div()
-        .flex_none()
-        .size_8()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(motion::reveal(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg), t));
+    let dots = div().flex_none().size_8().flex().items_center().justify_center().child(if table {
+        icon("MoreHorizontalIcon").size(px(16.)).text_color(muted.blend(fg.opacity(t)))
+    } else {
+        motion::reveal(icon("MoreHorizontalIcon").size(px(16.)).text_color(fg), t)
+    });
     let more = if live {
         hover::menu_spot(SharedString::from(format!("{id}-more")))
             .flex_none()
@@ -492,6 +500,9 @@ pub(super) fn row_face(
     } else {
         dots.into_any_element()
     };
+    let local = limusic_core::local::is_local_song(&song.video_id);
+    let liked = table && !local && super::rating::rating_of(song, cx) == Rating::Like;
+    let saved = if table && !local { super::rating::saved_in(song, cx) } else { Vec::new() };
     let title_lines = div()
         .flex_1()
         .min_w_0()
@@ -499,11 +510,23 @@ pub(super) fn row_face(
         .flex_col()
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .truncate()
-                .when(opts.active, |d| d.text_color(primary))
-                .child(song.title.clone()),
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(if table { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                        .truncate()
+                        .when(opts.active, |d| d.text_color(primary))
+                        .child(song.title.clone()),
+                )
+                .when(!saved.is_empty(), |d| d.child(saved_mark(id, saved, live, primary)))
+                .when(liked, |d| {
+                    d.child(icon("ThumbsUpIconFill").size(px(14.)).flex_none().text_color(primary))
+                }),
         )
         .child(
             div()
@@ -519,7 +542,10 @@ pub(super) fn row_face(
                 // decide what to listen to.
                 .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
-                .child(div().min_w_0().truncate().child(second)),
+                .map(|d| match table {
+                    true => d.child(artist_links(id, song, live, fg)),
+                    false => d.child(div().min_w_0().truncate().child(second)),
+                }),
         );
     div()
         .id(id.clone())
@@ -562,7 +588,7 @@ pub(super) fn row_face(
                     .items_center()
                     .justify_end()
                     .gap_2()
-                    .children(length.filter(|_| c.set.has(Col::Duration)))
+                    .children(length)
                     .child(more),
             ),
             None => d.children(length).child(more),
@@ -572,7 +598,8 @@ pub(super) fn row_face(
 /// A row's cells under the column header, one per column whether it has a value or not, so none
 /// pulls its neighbours out from under their labels.
 fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec<AnyElement> {
-    let (muted, bg) = (cx.theme().muted_foreground, cx.theme().background);
+    let (muted, fg, bg) =
+        (cx.theme().muted_foreground, cx.theme().foreground, cx.theme().background);
     let text = |col: Col, s: String| {
         div()
             .flex_none()
@@ -580,28 +607,23 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
             .truncate()
             .text_xs()
             .text_color(muted)
-            .when(matches!(col, Col::Plays | Col::Mine), |d| d.text_right())
+            .when(matches!(col, Col::Plays | Col::Mine), |d| d.text_center())
             .child(s)
     };
     c.set
         .iter()
-        .filter(|&col| col != Col::Duration)
         .map(|col| match col {
             Col::Album => {
-                let cell = share(div(), 3.).truncate().text_xs().text_color(muted);
-                let name = song.album.clone().unwrap_or_default();
-                match song.album_id.clone().filter(|_| live) {
-                    Some(album) => cell
-                        .id(SharedString::from(format!("{id}-album")))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            nav::go(Page::Album(album.clone()), cx);
-                        })
-                        .child(name)
-                        .into_any_element(),
-                    None => cell.child(name).into_any_element(),
-                }
+                let cell = share(div(), 3.).flex().justify_center().text_xs();
+                let name = div().min_w_0().truncate().text_color(muted);
+                let name = name.child(song.album.clone().unwrap_or_default());
+                cell.child(match song.album_id.clone() {
+                    Some(album) => link(format!("{id}-album").into(), name, live, fg, move |cx| {
+                        nav::go(Page::Album(album.clone()), cx)
+                    }),
+                    None => name.into_any_element(),
+                })
+                .into_any_element()
             }
             Col::Added => {
                 let day = song.added_at.and_then(|at| {
@@ -630,9 +652,203 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
                 text(col, c.mine.filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
                     .into_any_element()
             }
-            Col::Duration => div().into_any_element(),
         })
         .collect()
+}
+
+thread_local! {
+    /// The link in a row the pointer is on (an artist, the album), by key: the row's lit copy draws
+    /// it underlined in the foreground. The page's row carries no hover style (D24), and the copy
+    /// over it would hide one anyway.
+    static LINK: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+}
+
+/// A link inside a row: `el` going to `go` on a click instead of playing the row (`ArtistLine`'s
+/// buttons, the album cell). Live, it tells the hover layer when the pointer is on it; the copy
+/// then draws it lit and underlined.
+fn link(
+    key: SharedString,
+    el: Div,
+    live: bool,
+    fg: Hsla,
+    go: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    if !live {
+        let lit = LINK.with_borrow(|l| l.as_ref() == Some(&key));
+        return el.when(lit, |d| d.text_color(fg).underline()).into_any_element();
+    }
+    let hovered = key.clone();
+    el.id(key)
+        .on_hover(move |on, _, cx| {
+            let changed = LINK.with_borrow_mut(|l| match on {
+                true => l.replace(hovered.clone()).as_ref() != Some(&hovered),
+                // Only its own: the next link may have taken it in the same move.
+                false => l.take_if(|k| *k == hovered).is_some(),
+            });
+            if changed {
+                let layer = cx.global::<nav::Ui>().hover.entity_id();
+                cx.notify(layer);
+            }
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            // The page goes before the pointer leaves the link: it would stay lit for its row.
+            LINK.set(None);
+            go(cx)
+        })
+        .into_any_element()
+}
+
+/// The artist line under a table row's title (`ArtistLine.svelte`): each artist with a channel
+/// links to its page, the rest is plain text, the last part cut at the end.
+fn artist_links(id: &ElementId, song: &SongItem, live: bool, fg: Hsla) -> Div {
+    let line = div().min_w_0().flex().overflow_hidden().whitespace_nowrap();
+    let runs = &song.artist_runs;
+    if !runs.iter().any(|r| r.id.is_some()) {
+        return line.child(div().min_w_0().truncate().child(song.artists.clone()));
+    }
+    line.children(runs.iter().enumerate().map(|(i, r)| {
+        let part = div().child(r.text.clone());
+        let part = if i + 1 == runs.len() { part.min_w_0().truncate() } else { part.flex_none() };
+        match r.id.clone() {
+            Some(artist) => link(format!("{id}-artist-{i}").into(), part, live, fg, move |cx| {
+                nav::go(Page::Artist(artist.clone()), cx)
+            }),
+            None => part.into_any_element(),
+        }
+    }))
+}
+
+/// The saved mark after a table row's title (`SavedInPlaylists.svelte`): your playlists holding
+/// the song. Pointing at it opens a card naming them, each a link; the copy draws the mark alone.
+fn saved_mark(id: &ElementId, lists: Vec<BrowseItem>, live: bool, primary: Hsla) -> AnyElement {
+    let mark = icon("CheckmarkCircle03Icon").size(px(14.)).text_color(primary);
+    if !live {
+        return div().flex_none().child(mark).into_any_element();
+    }
+    let lists = Rc::new(lists);
+    div()
+        .id(SharedString::from(format!("{id}-saved")))
+        .flex_none()
+        .child(mark)
+        // A click stays out of the row's way: the card is what it is for.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .tooltip_show_delay(Duration::from_millis(150))
+        .hoverable_tooltip(move |_, cx| {
+            let lists = lists.clone();
+            AnyView::from(cx.new(|_| SavedCard { lists }))
+        })
+        .into_any_element()
+}
+
+/// The card the saved mark opens: the covers and how many, then each playlist (three at most,
+/// "and N more"); one playlist is the whole card, and the link. The web fans the covers out like
+/// a hand of sleeves; GPUI cannot turn a picture, so they overlap flat.
+struct SavedCard {
+    lists: Rc<Vec<BrowseItem>>,
+}
+
+impl Render for SavedCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const SHOWN: usize = 3;
+        let theme = cx.theme();
+        let (muted, primary, accent, border, pop, pop_fg) = (
+            theme.muted_foreground,
+            theme.primary,
+            theme.accent,
+            theme.border,
+            theme.popover,
+            theme.popover_foreground,
+        );
+        let lists = self.lists.clone();
+        let single = lists.len() == 1;
+        let go = |p: &BrowseItem| {
+            let p = p.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| super::cards::open_item(&p, cx)
+        };
+        let side = if single { 56. } else { 40. };
+        let covers = div().flex_none().flex().children(lists.iter().take(SHOWN).enumerate().map(
+            |(i, p)| {
+                let art = SongItem { thumbnail: p.thumbnail.clone(), ..Default::default() };
+                div()
+                    .flex_none()
+                    .rounded(theme::radius_md())
+                    .border_2()
+                    .border_color(pop)
+                    .when(i > 0, |d| d.ml(px(-20.)))
+                    .child(cover(&art, side, theme::radius_md(), 96, cx))
+            },
+        ));
+        let count = lists.len().to_string();
+        let names = div()
+            .min_w_0()
+            .flex_1()
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(primary)
+                    .child(t("library.saved_in").to_uppercase()),
+            )
+            .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(if single {
+                lists[0].title.clone()
+            } else {
+                tf("library.saved_in_count", &[("count", &count)])
+            }))
+            .when_some(lists[0].subtitle.clone().filter(|_| single), |d, s| {
+                d.child(div().truncate().text_xs().text_color(muted).child(s))
+            });
+        let head = div().flex().items_center().gap_3().p_3().child(covers).child(names);
+        let extra = (lists.len().saturating_sub(SHOWN)).to_string();
+        div()
+            .w(px(256.))
+            .overflow_hidden()
+            .rounded(theme::radius_xl())
+            .border_1()
+            .border_color(border)
+            .bg(pop)
+            .text_color(pop_fg)
+            .shadow_lg()
+            .map(|d| match single {
+                true => d.child(
+                    head.id("saved-card-one")
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(accent))
+                        .on_click(go(&lists[0])),
+                ),
+                false => d.child(head).child(
+                    div()
+                        .px_1p5()
+                        .pb_1p5()
+                        .children(lists.iter().take(SHOWN).enumerate().map(|(i, p)| {
+                            div()
+                                .id(("saved-card", i))
+                                .rounded(theme::radius_lg())
+                                .px_2()
+                                .py_1p5()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(accent))
+                                .on_click(go(p))
+                                .child(div().truncate().text_sm().child(p.title.clone()))
+                                .when_some(p.subtitle.clone(), |d, s| {
+                                    d.child(div().truncate().text_xs().text_color(muted).child(s))
+                                })
+                        }))
+                        .when(lists.len() > SHOWN, |d| {
+                            d.child(
+                                div()
+                                    .px_2()
+                                    .pt_1()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(tf("library.saved_in_more", &[("count", &extra)])),
+                            )
+                        }),
+                ),
+            })
+    }
 }
 
 /// Dynamic shuffle's star (`SuggestedIcon`), in the primary colour, saying so on hover.

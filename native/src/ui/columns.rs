@@ -6,6 +6,7 @@
 //! none. The row lays out the same way as the header over it (`tracks::row_face`), so each label
 //! sits over its cells without a grid: number, art and title take 4 parts of what is left, the
 //! album 3, the other cells a fixed width, and the length and ⋯ end every row in a fixed slot.
+//! The length is no column here: every row shows it (the web lets you hide it).
 
 use gpui::{App, Global};
 use innertube::SongItem;
@@ -19,12 +20,10 @@ pub(super) enum Col {
     By,
     Plays,
     Mine,
-    Duration,
 }
 
-/// The picker's order, which is also the cells' left to right. Duration stays last, by the ⋯.
-pub(super) const COLUMNS: [Col; 6] =
-    [Col::Album, Col::Added, Col::By, Col::Plays, Col::Mine, Col::Duration];
+/// The picker's order, which is also the cells' left to right.
+pub(super) const COLUMNS: [Col; 5] = [Col::Album, Col::Added, Col::By, Col::Plays, Col::Mine];
 
 impl Col {
     pub fn label(self) -> String {
@@ -34,7 +33,6 @@ impl Col {
             Col::By => "columns.by",
             Col::Plays => "columns.plays",
             Col::Mine => "columns.mine",
-            Col::Duration => "columns.duration",
         })
     }
 
@@ -46,7 +44,6 @@ impl Col {
             Col::By => "by",
             Col::Plays => "plays",
             Col::Mine => "mine",
-            Col::Duration => "duration",
         }
     }
 
@@ -58,7 +55,7 @@ impl Col {
             Col::Album => 640.,
             Col::Mine => 704.,
             Col::Added => 832.,
-            Col::Plays | Col::Duration => 0.,
+            Col::Plays => 0.,
         }
     }
 
@@ -68,7 +65,7 @@ impl Col {
             Col::Added => 112.,
             Col::By | Col::Mine => 64.,
             Col::Plays => 56.,
-            Col::Album | Col::Duration => 0.,
+            Col::Album => 0.,
         }
     }
 }
@@ -100,7 +97,7 @@ impl Set {
 }
 
 /// A fresh install: Added by and Plays keep what the rows always showed; Your plays is opt-in.
-const DEFAULT: Set = Set(0b10_1111);
+const DEFAULT: Set = Set(0b1111);
 
 /// The columns this list can fill. An album page leaves Album out (every row would repeat the
 /// title above it), and a collaborative playlist Date added: the value it reads is what "Top
@@ -111,8 +108,8 @@ pub(super) fn available(items: &[SongItem], album_page: bool, collaborative: boo
         Col::Added => !collaborative && items.iter().any(|i| i.added_at.is_some()),
         Col::By => items.iter().any(|i| !i.added_by_avatars.is_empty()),
         Col::Plays => items.iter().any(|i| i.play_count.is_some()),
-        // Your plays is this device's history, and every row has a length.
-        Col::Mine | Col::Duration => true,
+        // Your plays is this device's history.
+        Col::Mine => true,
     }))
 }
 
@@ -162,7 +159,7 @@ mod tests {
     fn a_list_offers_only_what_its_rows_fill() {
         let song = SongItem { album: Some("A".into()), ..Default::default() };
         let all = available(&[song.clone()], false, false);
-        assert_eq!(all.iter().collect::<Vec<_>>(), [Col::Album, Col::Mine, Col::Duration]);
+        assert_eq!(all.iter().collect::<Vec<_>>(), [Col::Album, Col::Mine]);
         assert!(!available(&[song], true, false).has(Col::Album));
         let dated = SongItem { added_at: Some(1), ..Default::default() };
         assert!(available(&[dated.clone()], false, false).has(Col::Added));
@@ -174,13 +171,13 @@ mod tests {
         let all = Set::of(COLUMNS);
         assert_eq!(fit(all, 900.), all);
         let narrow = fit(all, 650.).iter().collect::<Vec<_>>();
-        assert_eq!(narrow, [Col::Album, Col::By, Col::Plays, Col::Duration]);
-        assert_eq!(fit(all, 400.).iter().collect::<Vec<_>>(), [Col::Plays, Col::Duration]);
+        assert_eq!(narrow, [Col::Album, Col::By, Col::Plays]);
+        assert_eq!(fit(all, 400.).iter().collect::<Vec<_>>(), [Col::Plays]);
     }
 
     #[test]
     fn a_stored_choice_reads_back_and_a_broken_one_is_the_default() {
-        assert_eq!(DEFAULT, Set::of([Col::Album, Col::Added, Col::By, Col::Plays, Col::Duration]));
+        assert_eq!(DEFAULT, Set::of([Col::Album, Col::Added, Col::By, Col::Plays]));
         assert_eq!(parse(Some(r#"["mine","nope","album"]"#)), Set::of([Col::Album, Col::Mine]));
         assert_eq!(parse(Some("[]")), Set::default());
         assert_eq!(parse(Some("{")), DEFAULT);

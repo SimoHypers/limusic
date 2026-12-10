@@ -4,17 +4,19 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Global};
-use innertube::{Rating, SongItem};
+use innertube::{BrowseItem, Rating, SongItem};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
 use super::{nav, toast};
 use crate::i18n::t;
 
-/// Ratings this window set, and the songs the saved-in index has in Liked Music.
+/// Ratings this window set, the songs the saved-in index has in Liked Music, and the rest of
+/// that index: your other playlists holding each song.
 #[derive(Default)]
 pub struct Ratings {
     overrides: HashMap<String, Rating>,
     liked: HashSet<String>,
+    saved: HashMap<String, Vec<String>>,
     /// Times the playing song turned liked here: the bar's heart pops on each.
     pub pops: u32,
 }
@@ -25,19 +27,53 @@ impl Ratings {
     /// The index the Tauri app keeps in SQLite (`playlist_index`). Read only: this app never
     /// crawls it, so it sends nothing to YouTube for it.
     pub fn load(db: &limusic_core::db::Db) -> Self {
-        let liked = db
-            .playlist_memberships()
-            .into_iter()
+        let mut r = Ratings::default();
+        r.index(db);
+        r
+    }
+
+    fn index(&mut self, db: &limusic_core::db::Db) {
+        let mut saved = db.playlist_memberships();
+        self.liked = saved
+            .iter()
             .filter(|(_, lists)| lists.iter().any(|l| l == LIKED_MUSIC_ID))
-            .map(|(id, _)| id)
+            .map(|(id, _)| id.clone())
             .collect();
-        Ratings { overrides: HashMap::new(), liked, pops: 0 }
+        // Liked Music is never named in the saved mark: the like beside it says so.
+        saved.retain(|_, lists| {
+            lists.retain(|l| l != LIKED_MUSIC_ID);
+            !lists.is_empty()
+        });
+        self.saved = saved;
     }
 
     /// YouTube said what the playing song's rating is; that beats anything set here before.
     pub fn forget(id: &str, cx: &mut App) {
         cx.global_mut::<Ratings>().overrides.remove(id);
     }
+}
+
+/// Read the index again: this window just put songs in a playlist or took them out (the writes
+/// keep it in SQLite), and a row's saved mark must not wait for the next crawl.
+pub fn reindex(cx: &mut App) {
+    let st = nav::state(cx);
+    cx.global_mut::<Ratings>().index(&st.db);
+    cx.refresh_windows();
+}
+
+/// Your playlists holding `song`, in the library's order (`savedPlaylists`): one the library no
+/// longer lists is not named, nor the playlist on screen, where every row would say it (the web
+/// marks them all).
+pub fn saved_in(song: &SongItem, cx: &App) -> Vec<BrowseItem> {
+    let Some(ids) = cx.global::<Ratings>().saved.get(&song.video_id) else { return Vec::new() };
+    let ui = cx.global::<nav::Ui>();
+    let here = match &ui.nav.read(cx).page {
+        nav::Page::Playlist(id) => Some(id.as_str()),
+        _ => None,
+    };
+    let library = ui.library.read(cx);
+    let named = |p: &&BrowseItem| ids.contains(&p.id) && Some(p.id.as_str()) != here;
+    library.playlists.iter().filter(named).cloned().collect()
 }
 
 /// The playing song's own rating when it is known, then one set here, then the row's, then the
@@ -150,6 +186,21 @@ mod tests {
         assert_eq!(pick(None, None, Some(Dislike), true), Dislike);
         assert_eq!(pick(None, None, None, true), Like, "a search row lit by the index");
         assert_eq!(pick(None, None, None, false), Indifferent);
+    }
+
+    #[test]
+    fn the_saved_mark_leaves_liked_music_out() {
+        let dir = std::env::temp_dir().join(format!("limusic-rating-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = limusic_core::db::Db::open(&dir.join("t.db")).unwrap();
+        db.set_playlist_tracks(LIKED_MUSIC_ID, &["a".into(), "b".into()]);
+        db.set_playlist_tracks("VL2", &["b".into()]);
+        let r = Ratings::load(&db);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(r.liked.contains("a") && r.liked.contains("b"));
+        assert_eq!(r.saved.get("b"), Some(&vec!["VL2".to_owned()]));
+        assert!(!r.saved.contains_key("a"), "only liked: no saved mark");
     }
 
     #[test]
