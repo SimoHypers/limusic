@@ -56,10 +56,11 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
-| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws `cards::wide` (16:9). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
-| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`) |
-| A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D62) |
+| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
+| A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63) |
+| A word on a card's picture (STATION, a play count) | A `cards::Tag` at the picture's bottom right, fading out as the ⋯ fades in over that corner (D63) |
 | A Home row from this device (Jump back in, Heavy rotation, Around this hour) | A fixed row after Top picks (`JUMP`, `ROTATION`, `HOUR`), filled from SQLite or a `native_` setting with no YouTube request, empty below its floor and on a mood's feed, re-measured with `splice` when it lands (D61) |
 | A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
@@ -346,10 +347,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
-- **A shelf's row is not one pitch.** A `Lead` shelf's first card is wider than the rest, so the
-  windowed run starts after it: what the row shows comes from `cards::on_screen`'s `at` offset,
-  never one slot width for the whole row (shelves, 2026-12-05; D60). A `Grid` runs in columns of
-  `GRID_ROWS` songs: its units, spacers and arrows count columns, not items (D61).
+- **A shelf's row runs in one pitch per unit, and a unit may be more than a card.** A `Grid` runs
+  in columns of `GRID_ROWS` songs: its units, spacers and arrows count columns, not items (D61).
+  A wider first card broke the pitch and needed its own offset; every `Lead` card is now one
+  width (D63).
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).

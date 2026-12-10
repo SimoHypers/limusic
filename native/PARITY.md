@@ -122,6 +122,10 @@ help right now: see "What to test" in [README.md](README.md).
       (3d4f1b52)
 - [x] Jump back in: the albums and playlists plays last started from, kept in `native_recents`
       (D5), as wide tiles after Top picks (bb53f8c5)
+- [x] Sixth pass (D63, d311045f): the mixes lead the shelves as mix cards and Top picks samples
+      two from each shelf of albums or playlists; stations headed "Stations" with a STATION tag
+      and no Play all; every New releases item a lead card; tiles name a playlist's kind too;
+      Heavy rotation's count a tag on the cover
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row

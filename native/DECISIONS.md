@@ -1072,6 +1072,30 @@ a third playlist shape plus the least-drawn rule spreads the looks down the page
 card coloured by its cover reads its tint in the render that draws it (`tint_of`, D51), and its
 words over the colour are white, as Top picks' and the lead's are.
 
+### D63. Mixes get a row and a card of their own, Top picks samples the shelves, stations are tagged (2026-12-10, maintainer)
+Refines D57, D60, D61, D62.
+**Decision:** the account's mixes leave Top picks. Their shelf leads YouTube's shelves (the extra
+pages of D61 still fetch it) and is drawn as `Mixes`: each mix's art cropped to its middle at
+16:9 over a panel in its own colour, the mix's name in big type in the heading face, the artists
+under it on two lines. Top picks takes two items from each shelf of albums or playlists that keeps
+four after it, in the feed's order, up to ten, each under its shelf's title; what Jump back in
+shows is passed over, and fewer than two such shelves give no Top picks at all. YouTube's
+"Listen together" shelf of artists' 24/7 streams is headed "Stations" alone (no strapline, no Play
+all), and each card carries a STATION tag in the danger red at its picture's bottom right. Every
+`Lead` shelf draws all its items as lead cards, not only the first. A tile or lead card shows the
+item's own kind (Playlist, Album) when its subtitle names none. Heavy rotation's count is a small
+"50 plays" tag, white on black at the cover's bottom right, and the caption is a card's own. A tag
+fades out as the ⋯ fades in over the same corner.
+**Why:** the maintainer did not want Top picks to be a mixes section, and the mixes' art clashed
+with it: YouTube bakes "My Mix 03" into the foot of the square, where the pick's panel fades in. The
+16:9 crop drops that band and keeps the artists' photo, so the name is set once, by us. Sampling
+the shelves gives Top picks a reason on any feed, with varied labels. "Listen together" is also our
+own feature's name, its strapline read as clutter, and playing all of a row of live streams means
+nothing. The first lead card was the one the maintainer liked, and a playlist tile beside an
+album's with no label read as inconsistent. The big count beside the caption was crammed.
+**Binds:** mixes are never Top picks. Top picks depends on no particular shelf (D57). A word on a
+picture is a tag at its bottom right that yields to the ⋯ (`cards::Tag`).
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
