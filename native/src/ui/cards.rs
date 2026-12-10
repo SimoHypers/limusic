@@ -46,6 +46,10 @@ const RANK_PX: f32 = 72.;
 /// A lead card (D60): as tall as a card with its caption, its square cover beside a panel.
 const LEAD_H: f32 = 208.;
 const LEAD_W: f32 = 440.;
+/// A playlist tile (D60): two card slots wide, its cover inset at the left.
+const TILE_W: f32 = 2. * CARD_W + GAP;
+const TILE_H: f32 = 112.;
+const TILE_ART: f32 = 96.;
 
 /// A song card as the queue takes it (`asSong`): the links, the album and the upload flag ride
 /// along, or the player bar's artist and the menu's "Go to album" have nothing to open.
@@ -366,6 +370,79 @@ where
     hover::report(face(item, &id, Look::REST, true, on, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
+}
+
+/// A playlist tile (D60): its cover at the left of a panel in the card colour, the title over two
+/// lines and the subtitle (whose it is, how many songs) beside it. Wider and lower than a card, so a
+/// shelf of them reads as playlists at a glance; no sheets stacked behind it (D57).
+fn tile(item: &BrowseItem, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, |item, id, look, live, on, cx| tile_face(item, id, look, live, on, cx))
+}
+
+fn tile_face(
+    item: &BrowseItem,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg, muted, primary) =
+        (theme.background, theme.foreground, theme.muted_foreground, theme.primary);
+    // Opaque, so the hover layer's copy covers the tile under it.
+    let fill = bg.blend(theme::extra(cx).card);
+    let (radius, art) = (theme::radius_xl(), theme::radius_lg());
+    let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(TILE_W))
+        .h(px(TILE_H))
+        .flex_none()
+        .flex()
+        .items_center()
+        .p_2()
+        .rounded(radius)
+        .bg(fill)
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(
+            div()
+                .relative()
+                .size(px(TILE_ART))
+                .flex_none()
+                .child(div().absolute().inset_0().child(cover(&song, TILE_ART, art, 400, cx)))
+                .when(!live, |d| d.child(dim(art, look.t)))
+                .child(hairline(art, fg))
+                .when(on, |d| d.child(now_badge(cx)))
+                .child(play_spot(item, id, live, look, cx)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl_4()
+                .pr_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .font_family(theme::heading())
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .when(on, |d| d.text_color(primary))
+                        .child(item.title.clone()),
+                )
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_xs().line_clamp(2).text_color(muted).child(sub))
+                }),
+        )
+        .child(more_spot(id, live, look.t, 8., TILE_H - 40., bg.opacity(0.9), fg))
+        .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
 }
 
 /// A card whose play count leads its caption as big type (Heavy rotation, D60): `item.play_count`.
@@ -1204,6 +1281,8 @@ pub enum Shape<'a> {
     Lead,
     /// Cards whose play count leads the caption as big type (`counted`; Heavy rotation).
     Counts,
+    /// Playlists as wide, low tiles, the cover beside the words (`tile`).
+    Tiles,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1291,6 +1370,7 @@ pub fn seeded_shelf(
         + match (shape, mode) {
             (Shape::Picks(_), _) => PICK_W,
             (Shape::Ranked, _) => RANK_W + CARD_W,
+            (Shape::Tiles, _) => TILE_W,
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
@@ -1405,6 +1485,7 @@ pub fn seeded_shelf(
                 }
                 (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
                 (Shape::Counts, _, _) => counted(item, id.into(), cx),
+                (Shape::Tiles, _, _) => tile(item, id.into(), cx),
                 (_, Some("artist"), "artist") => portrait(item, id, cx),
                 (_, Some("video"), _) => wide(item, id, cx),
                 _ => card(item, id, cx),

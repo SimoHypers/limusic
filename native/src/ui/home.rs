@@ -744,6 +744,7 @@ fn shape_of(kind: Option<&str>) -> cards::Shape<'static> {
     match kind {
         Some("trending") => cards::Shape::Ranked,
         Some("new_releases" | "fresh_finds") => cards::Shape::Lead,
+        Some("featured_playlists" | "community") => cards::Shape::Tiles,
         _ => cards::Shape::Cards,
     }
 }
