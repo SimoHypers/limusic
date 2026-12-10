@@ -270,8 +270,6 @@ pub struct PlaylistPage {
     /// links when it links one, and their picture.
     pub owner: Option<ArtistRun>,
     pub owner_thumbnail: Option<String>,
-    /// The year from the header's subtitle ("Playlist • Public • 2024").
-    pub year: Option<String>,
 }
 
 /// A page of extra tracks fetched via a continuation token.
@@ -567,10 +565,6 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         == Some("PEOPLE");
     let contributor = collaborative && (banner || !find_all(root, "votingViewModel").is_empty());
     let (owner, owner_thumbnail) = header.map(playlist_owner).unwrap_or_default();
-    let year = header
-        .and_then(|h| runs_text(h.get("subtitle")))
-        .and_then(|s| s.rsplit('•').next().map(|y| y.trim().to_owned()))
-        .filter(|y| is_year(y));
     PlaylistPage {
         title,
         subtitle,
@@ -587,7 +581,6 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         suggestions: owned.then(|| suggestions_token(root)).flatten(),
         owner,
         owner_thumbnail,
-        year,
     }
 }
 
@@ -2021,9 +2014,9 @@ mod tests {
     }
 
     /// The header names its maker in the facepile (the channel it opens, the avatar's largest
-    /// source) and ends its subtitle with the year; an older header keeps them in the strapline.
+    /// source); an older header keeps it in the strapline.
     #[test]
-    fn a_playlist_header_names_its_owner_and_year() {
+    fn a_playlist_header_names_its_owner() {
         let page = |header: serde_json::Value| {
             json!({ "contents": { "sectionListRenderer": { "contents": [
                 { "musicResponsiveHeaderRenderer": header }
@@ -2042,7 +2035,6 @@ mod tests {
         let owner = p.owner.unwrap();
         assert_eq!((owner.text.as_str(), owner.id.as_deref()), ("Some Maker", Some("UCmaker")));
         assert_eq!(p.owner_thumbnail.as_deref(), Some("https://yt3/big"));
-        assert_eq!(p.year.as_deref(), Some("2024"));
 
         let old = parse_playlist(&page(json!({
             "subtitle": { "runs": [{ "text": "Playlist" }] },
@@ -2050,7 +2042,6 @@ mod tests {
                 "browseEndpoint": { "browseId": "UCold" } } }] }
         })));
         assert_eq!(old.owner.and_then(|o| o.id).as_deref(), Some("UCold"));
-        assert_eq!(old.year, None, "a subtitle with no year gives none");
     }
 
     /// A collaborative playlist someone only saved keeps the Collaborate facepile, so only the

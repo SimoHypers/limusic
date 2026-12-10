@@ -93,7 +93,6 @@ pub async fn playlist(
             suggestions: None,
             owner: None,
             owner_thumbnail: None,
-            year: None,
         });
     }
     if is_local_playlist(&id) {
@@ -353,7 +352,6 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         suggestions: None, // YouTube suggests only for its own playlists
         owner: None,
         owner_thumbnail: None,
-        year: None,
     })
 }
 /// Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that

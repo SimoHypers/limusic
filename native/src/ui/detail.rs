@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative, Anchor,
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Hsla, ListAlignment, ListState,
-    RenderImage, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Font, FontFeatures, FontStyle, FontWeight,
+    Hsla, ListAlignment, ListState, RenderImage, ScrollHandle, SharedString, Subscription, TextRun,
+    WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Escape, InputEvent, InputState};
@@ -120,9 +121,6 @@ pub struct DetailPage {
     /// The columns the rows show: the ones chosen that this list fills and its width fits, set
     /// each render.
     cols: Set,
-    /// The list's width, measured each render before the list draws: a row may not ask the list
-    /// itself while it is being drawn (its state is borrowed then).
-    row_w: f32,
     /// Which column picker is open: the header's in the list, or its pinned copy.
     cols_open: Option<&'static str>,
     /// Date added in the app's language.
@@ -190,7 +188,6 @@ impl DetailPage {
             pending: None,
             plays_loading: false,
             cols: Set::default(),
-            row_w: 0.,
             cols_open: None,
             dates: {
                 let st = nav::state(cx);
@@ -1220,7 +1217,7 @@ impl DetailPage {
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wash = self.wash_art(window, cx);
         let filter = self.filter_box("common.search_this_album", window, cx);
-        let width = self.row_w;
+        let width = page_width(window, cx);
         let plays = self.your_plays();
         let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
@@ -1306,21 +1303,12 @@ impl DetailPage {
                         cx,
                     )
                 }
-            }))
-            .children(filter.map(|f| f.ml_auto()));
-        let info = div()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .child(title(
-                a.title.clone().unwrap_or_default(),
-                title_size(a.title.as_deref().unwrap_or_default(), title_room(width, side)),
-            ))
-            .children(artist.map(|d| d.mt_3()))
-            .child(badge_row(badges).mt_4())
-            .children(self.description(description, true, cx).map(|d| d.mt_4()))
-            .child(controls.mt_5());
+            }));
+        let name = a.title.clone().unwrap_or_default();
+        let size = title_size(title_width(&name, window), title_room(width, side), width);
+        let head = div().min_w_0().child(title(name, size)).children(artist.map(|d| d.mt_3()));
+        let tools = filter.map(|f| div().flex().child(f));
+        let description = self.description(description, true, cx);
         let r_wash = wash.map(|art| {
             canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
                 .absolute()
@@ -1333,7 +1321,15 @@ impl DetailPage {
             .relative()
             .overflow_hidden()
             .children(r_wash)
-            .child(div().relative().p_6().pt_12().child(hero(width, art, info)))
+            .child(div().relative().p_6().pt_10().child(hero(
+                width,
+                art,
+                head,
+                badge_row(badges),
+                controls,
+                description,
+                tools,
+            )))
             .into_any_element()
     }
 
@@ -1395,7 +1391,7 @@ impl DetailPage {
     /// description, then Play, Shuffle, select, the ⋮, and the filter and sort at the row's end.
     fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.filter_box("common.search_this_playlist", window, cx);
-        let width = self.row_w;
+        let width = page_width(window, cx);
         let plays = self.your_plays();
         let Some(Data::Playlist(p)) = &self.data else { return div().into_any_element() };
         let Page::Playlist(id) = &self.page else { return div().into_any_element() };
@@ -1445,7 +1441,7 @@ impl DetailPage {
         } else {
             p.subtitle.clone().filter(|s| !s.is_empty())
         };
-        let mut badges = vec![badge("PlayListIcon", t("common.playlist_singular"), cx)];
+        let mut badges = Vec::new();
         if local {
             badges.push(badge("ComputerIcon", t("library.on_this_device"), cx));
         }
@@ -1461,7 +1457,6 @@ impl DetailPage {
             }
             .map(|(i, k)| badge(i, t(k), cx)),
         );
-        badges.extend(p.year.clone().map(|y| badge("Calendar03Icon", y, cx)));
         // "601 views • 305 tracks • 18+ hours": the parts by place, as `with_subtitle_count`
         // reads them, since the words are in the UI's language. The length comes last when
         // there are two or more.
@@ -1561,31 +1556,18 @@ impl DetailPage {
                         None => m,
                     }
                 }
-            }))
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .children(filter)
-                    .child(self.sort_controls(none, cx)),
-            );
-        let info = div()
-            .relative()
-            .min_w_0()
-            .flex_1()
+            }));
+        let tools = div()
             .flex()
-            .flex_col()
-            .child(title(
-                p.title.clone().unwrap_or_default(),
-                title_size(p.title.as_deref().unwrap_or_default(), title_room(width, side)),
-            ))
-            .children(owner.map(|d| d.mt_3()))
-            .child(badge_row(badges).mt_4())
-            .children(self.description(description, long, cx).map(|d| d.mt_4()))
-            .child(controls.mt_5());
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(filter)
+            .child(div().ml_auto().child(self.sort_controls(none, cx)));
+        let name = p.title.clone().unwrap_or_default();
+        let size = title_size(title_width(&name, window), title_room(width, side), width);
+        let head = div().min_w_0().child(title(name, size)).children(owner.map(|d| d.mt_3()));
+        let description = self.description(description, long, cx);
         // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
         // first song) gives way to a song's art.
         let own =
@@ -1605,11 +1587,14 @@ impl DetailPage {
             .flex_col()
             .justify_end()
             .p_6()
-            .pt_12()
+            .pt_10()
             .children(backdrop)
             .children(fade(true, [bg, bg.opacity(0.6), bg.opacity(0.2)]))
             .children(fade(false, [bg, bg.opacity(0.5), bg.opacity(0.)]))
-            .child(hero(width, art, info))
+            .child(
+                hero(width, art, head, badge_row(badges), controls, description, Some(tools))
+                    .relative(),
+            )
             .into_any_element()
     }
 
@@ -2172,44 +2157,104 @@ fn title(text: String, size: f32) -> Div {
         .child(text)
 }
 
-/// Under this header width the cover sits over the title instead of beside it.
-const STACK_W: f32 = 620.;
+/// From this page width the cover sits beside everything; under it, beside the title alone.
+const WIDE: f32 = 1000.;
 
-/// An album's or playlist's cover: about a fifth of the header, 168 to 248 px.
-fn art_side(width: f32) -> f32 {
-    (width * 0.22).clamp(168., 248.)
+/// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
+/// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
+/// the page from 1024 px up (under that they float over it).
+fn page_width(window: &Window, cx: &App) -> f32 {
+    let w = f32::from(window.viewport_size().width);
+    let p = cx.global::<nav::Ui>().panels.read(cx);
+    let open = p.show_queue() as u8 + p.show_lyrics() as u8;
+    let panels = if w < 1024. { 0. } else { super::PANEL_W * open as f32 };
+    w - super::now::SIDEBAR_W - panels
 }
 
-/// The width the title has: the header less its padding, and the cover and its gap beside it.
-fn title_room(width: f32, side: f32) -> f32 {
-    let inner = width - 48.;
-    if width < STACK_W {
-        inner
-    } else {
-        inner - side - 24.
+/// An album's or playlist's cover: wide, about a fifth of the page (220 to 248 px); compact, a
+/// fixed 152, or 120 on the narrowest pages.
+fn art_side(width: f32) -> f32 {
+    match width {
+        w if w >= WIDE => (w * 0.18).clamp(220., 248.),
+        w if w >= 560. => 152.,
+        _ => 120.,
     }
 }
 
-/// The title's size: the largest display size whose one line fits `room`, failing that the
-/// largest whose two lines do. Widths are guessed at 0.58 em a character, 1 em a wide (CJK) one.
-fn title_size(text: &str, room: f32) -> f32 {
-    let ems: f32 = text.chars().map(|c| if c.len_utf8() >= 3 { 1. } else { 0.58 }).sum();
-    [64., 52., 44.]
-        .into_iter()
-        .find(|s| ems * s <= room)
-        .or_else(|| [44., 36.].into_iter().find(|s| ems * s <= room * 1.8))
-        .unwrap_or(30.)
+/// The width the title has beside the cover: the page less its padding, the cover and the gap.
+fn title_room(width: f32, side: f32) -> f32 {
+    width - 48. - side - if width >= WIDE { 24. } else { 20. }
 }
 
-/// The cover beside the column of words, their bottoms level; stacked on a narrow page.
-fn hero(width: f32, art: impl IntoElement, info: Div) -> Div {
-    let stacked = width < STACK_W;
+/// The title's width on one line at 64 px in the heading face, bold. Other sizes scale it.
+fn title_width(text: &str, window: &Window) -> f32 {
+    let line = text.replace('\n', " ");
+    let run = TextRun {
+        len: line.len(),
+        font: Font {
+            family: theme::heading(),
+            weight: FontWeight::BOLD,
+            style: FontStyle::Normal,
+            features: FontFeatures::default(),
+            fallbacks: None,
+        },
+        ..Default::default()
+    };
+    f32::from(window.text_system().shape_line(line.into(), px(64.), &[run], None).width())
+}
+
+/// The title's size from its width at 64 px: the largest display size whose one line fits
+/// `room`, else the largest whose two lines do (a wrap wastes some of the second), else the
+/// smallest, cut after two lines. A compact page tops out at 44.
+fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
+    let max = if width >= WIDE { 64. } else { 44. };
+    let fits = |s: &f32, lines: f32| *s <= max && at_64 * s / 64. <= room * lines;
+    [64., 56., 48., 44., 40.]
+        .into_iter()
+        .find(|s| fits(s, 1.))
+        .or_else(|| [40., 34.].into_iter().find(|s| fits(s, 1.75)))
+        .unwrap_or(28.)
+}
+
+/// The header for the page's width (D66). Wide: the cover beside the title, maker, badges and
+/// buttons, whose column ends level with the cover and never rises above its top. Compact: a
+/// smaller cover beside the title and maker, the badges and buttons under both. The description
+/// and the tools (filter, sort) close it at the page's width.
+fn hero(
+    width: f32,
+    art: impl IntoElement,
+    head: Div,
+    badges: Div,
+    controls: Div,
+    description: Option<Div>,
+    tools: Option<Div>,
+) -> Div {
+    let top = if width >= WIDE {
+        let column = div()
+            .min_w_0()
+            .flex_1()
+            .min_h(px(art_side(width)))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(head)
+            .child(badges.mt_4())
+            .child(controls.mt_5());
+        div().flex().items_start().gap_6().child(art).child(column)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().items_center().gap_5().child(art).child(head.flex_1()))
+            .child(badges.mt_5())
+            .child(controls.mt_5())
+    };
     div()
         .flex()
-        .gap_6()
-        .map(|d| if stacked { d.flex_col().items_start() } else { d.items_end() })
-        .child(art)
-        .child(info.when(stacked, |d| d.w_full()))
+        .flex_col()
+        .child(top)
+        .children(description.map(|d| d.mt_6()))
+        .children(tools.map(|d| d.mt_6()))
 }
 
 /// Who made the page: their picture, then the name or names, each linking to its channel.
@@ -2478,11 +2523,10 @@ impl Render for DetailPage {
         // Which columns fit goes by the list's own width (`fitColumns`), so it follows the sidebar
         // and the queue panel as well as the window. The row at the top is always laid out.
         let top = self.list.logical_scroll_top();
-        self.row_w = self.list.bounds_for_item(top.item_ix).map_or_else(
+        let width = self.list.bounds_for_item(top.item_ix).map_or_else(
             || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
             |b| f32::from(b.size.width),
-        );
-        let width = self.row_w - if album { 48. } else { 32. };
+        ) - if album { 48. } else { 32. };
         let chosen = columns::chosen(cx);
         self.cols = columns::fit(self.available_cols().and(chosen), width);
         if self.cols.has(Col::Mine) && self.plays.is_none() {
@@ -2574,6 +2618,17 @@ fn column_picker(page: &Entity<DetailPage>, cx: &mut App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_takes_the_largest_size_that_fits() {
+        // 400 px wide at 64: one line at 64 on a wide page, 44 at most on a compact one.
+        assert_eq!(title_size(400., 500., 1200.), 64.);
+        assert_eq!(title_size(400., 500., 800.), 44.);
+        // Too long for one line at 40: two lines at the largest size they hold.
+        assert_eq!(title_size(1000., 500., 1200.), 40.);
+        assert_eq!(title_size(1500., 500., 1200.), 34.);
+        assert_eq!(title_size(3000., 500., 1200.), 28.);
+    }
 
     #[test]
     fn the_filter_finds_title_artist_or_album() {
