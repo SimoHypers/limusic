@@ -186,7 +186,11 @@ help right now: see "What to test" in [README.md](README.md).
       list, columns giving way as the list narrows (1a359b46)
 - [ ] The page menu's Play next and Add to queue in the sort on screen (they queue YouTube's order)
 - [ ] Scroll to end, beside the sort
-- [ ] Rows' like and dislike thumbs and the saved-in-your-playlists mark (`TrackRow`'s `showRating`)
+- [x] Past the Tauri app (D67): rows' saved-in-your-playlists mark with its card and a liked mark
+      after the title, artist and album links, bold titles, the ⋯ and length always shown, the
+      cells centred (09d95a77)
+- [ ] Rows' like and dislike buttons (the web reveals them on hover; ours shows the liked mark and
+      leaves rating to the menu)
 - [ ] Date added's full date and time on hover
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
