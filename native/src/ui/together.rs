@@ -34,6 +34,10 @@ impl Lt {
     fn role(&self) -> &str {
         self.0["role"].as_str().unwrap_or("none")
     }
+    /// A guest adds to the room's queue and never replaces it.
+    pub fn is_guest(&self) -> bool {
+        self.role() == "guest"
+    }
     pub fn in_room(&self) -> bool {
         self.role() != "none"
     }

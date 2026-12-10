@@ -546,6 +546,16 @@ fn track_count_by(text: &str, delta: i64) -> Option<String> {
     count_mapped(text, |n| n.saturating_add_signed(delta))
 }
 
+/// The track count in a playlist header's subtitle (the web's `subtitleCount`), found the way
+/// [`with_subtitle_count`] finds it. YouTube's own number: an upper bound, since it counts rows
+/// that never arrive.
+pub fn subtitle_count(subtitle: &str) -> Option<u64> {
+    let parts: Vec<&str> = subtitle.split(SEP).collect();
+    let mut found = None;
+    count_mapped(parts[parts.len().saturating_sub(2)], |n| *found.insert(n));
+    found
+}
+
 /// A playlist header's subtitle with its track count set to `count` (the web's
 /// `withSubtitleCount`). The count is found by place, not word, since the text is in the UI's
 /// language: the part just before the duration, or the only part ("601 views • 305 tracks • 18+
@@ -691,6 +701,13 @@ mod tests {
         );
         assert_eq!(with_subtitle_count("12 композицій", 11), "11 композицій");
         assert_eq!(with_subtitle_count("Playlist", 3), "Playlist");
+        assert_eq!(subtitle_count("190 tracks \u{2022} 9+ hours"), Some(190));
+        // #490: the views came first and were offered as the count.
+        assert_eq!(
+            subtitle_count("601 views \u{2022} 1,305 tracks \u{2022} 18+ hours"),
+            Some(1305)
+        );
+        assert_eq!(subtitle_count("Playlist"), None);
         assert_eq!(grouped(1234567), "1,234,567");
     }
 

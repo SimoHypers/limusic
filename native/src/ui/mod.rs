@@ -31,6 +31,7 @@ mod queue;
 mod rating;
 mod room;
 mod search;
+mod select;
 mod settings;
 mod share;
 mod skeleton;

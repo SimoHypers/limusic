@@ -478,7 +478,7 @@ impl StatsPage {
                 opts(song, i),
                 tracks::From::List,
                 cx,
-                move |cx| {
+                move |_, cx| {
                     play_source(
                         ((*all).clone(), None, t("stats.top_songs"), None),
                         Some(i),

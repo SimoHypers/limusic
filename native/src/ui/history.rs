@@ -323,7 +323,7 @@ impl HistoryPage {
                 },
                 tracks::From::List,
                 cx,
-                move |cx| {
+                move |_, cx| {
                     if let Some(this) = this.upgrade() {
                         let src = this.read(cx).source();
                         play_source(src, Some(k), false, cx);

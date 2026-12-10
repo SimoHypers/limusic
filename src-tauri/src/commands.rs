@@ -1834,33 +1834,15 @@ pub async fn remove_from_playlist(
     writes::remove_from_playlist(&state, &playlist_id, &video_id, &set_video_id).await
 }
 
-/// Remove several tracks from one playlist in a single request (the bulk bar's Remove).
-///
-/// All or nothing: YouTube applies the whole action list or rejects it, so the UI can revert its
-/// optimistic removal on an error without working out which rows made it.
+/// Remove several tracks from one playlist in a single request (the bulk bar's Remove). All or
+/// nothing; see `writes::remove_many_from_playlist`.
 #[tauri::command]
 pub async fn remove_many_from_playlist(
     state: St<'_>,
     playlist_id: String,
     tracks: Vec<(String, String)>,
 ) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        let rows = tracks
-            .iter()
-            .map(|(_, row)| row.parse().map_err(|_| GONE.to_string()))
-            .collect::<Result<Vec<i64>, _>>()?;
-        return writes::remove_local_rows(&state, &playlist_id, &rows);
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_remove_many(client, &playlist_id, &tracks)
-        .await
-        .map_err(|e| e.to_string())?;
-    for (video_id, _) in &tracks {
-        state.db.remove_playlist_track(&playlist_id, video_id);
-    }
-    Ok(())
+    writes::remove_many_from_playlist(&state, &playlist_id, &tracks).await
 }
 
 /// Move a track within a playlist. `before_set_video_id` None = move to the end;

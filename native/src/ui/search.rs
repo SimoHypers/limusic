@@ -1330,7 +1330,7 @@ impl SearchPage {
             opts,
             From::List,
             cx,
-            move |cx| cards::play_song(play.clone(), cx),
+            move |_, cx| cards::play_song(play.clone(), cx),
         )
     }
 

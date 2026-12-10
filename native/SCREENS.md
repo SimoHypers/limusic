@@ -61,6 +61,7 @@ the pinned crate.
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`, `cards::see_all` |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
+| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
@@ -421,6 +422,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the window draws.** A footer button that follows the dialog's state (Reset all, off at the
   original sound) stays stale after the view notifies: call `window.refresh()` when what it shows
   changes, never on every tick (`effects.rs`, 2026-12-10).
+- **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
+  shared by the next page that draws it: a page opened from one in select mode faded out a bar it
+  never had. Put the entity in the id (`select::shown`, 2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

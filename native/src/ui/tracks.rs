@@ -36,6 +36,9 @@ pub enum From {
     Queue(usize),
     /// A row of a playlist you can edit: the menu can take it out, through the page's own remove.
     Playlist(Rc<dyn Fn(&mut App)>),
+    /// A ticked row while others are ticked with it: Save to playlist takes all of them
+    /// (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
+    Picked(Rc<Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
     /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
     /// unless the window is too narrow for the bar's heart.
     Bar {
@@ -109,12 +112,19 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
         );
     }
     {
-        let s = song.clone();
+        let (s, many) = (
+            song.clone(),
+            match &from {
+                From::Picked(many, _) => Some(many.clone()),
+                _ => None,
+            },
+        );
         menu = menu.item(
             PopupMenuItem::new(t("player.save_to_playlist"))
                 .icon(Icon::new(Hi("PlayListAddIcon")))
-                .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    super::picker::open(&s, window, cx)
+                .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| match &many {
+                    Some(many) => super::picker::open_many(many.to_vec(), false, window, cx),
+                    None => super::picker::open(&s, window, cx),
                 }),
         );
     }
@@ -165,7 +175,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         ));
     }
-    if let From::Playlist(remove) = from {
+    if let From::Playlist(remove) | From::Picked(_, Some(remove)) = from {
         menu = menu.separator().item(item(
             &t("player.remove_from_playlist"),
             "PlayListRemoveIcon",
@@ -193,10 +203,14 @@ pub struct RowOpts {
     pub wide: bool,
     /// A queue row: a track dynamic shuffle lined up wears its mark before the artist.
     pub queue: bool,
+    /// Select mode, and whether this row is ticked: a box leads the row, a ticked one is tinted,
+    /// and the number stays put under the pointer (a click ticks it, it does not play).
+    pub select: Option<bool>,
 }
 
-/// A song row: number, cover, title over artists and length, the ⋯ menu. A click plays it through
-/// `on_play`; a right-click opens the same menu as the ⋯.
+/// A song row: number, cover, title over artists and length, the ⋯ menu. A click goes to `on_play`
+/// (which plays it, or in select mode ticks it, Shift ranging); a right-click opens the same menu
+/// as the ⋯.
 ///
 /// The page draws it at rest; under the pointer the hover layer draws its lit copy over it (D24):
 /// the wash fades in over 150 ms with the ⋯, and the number gives way to a play button. Rows were
@@ -207,7 +221,7 @@ pub fn track_row(
     opts: RowOpts,
     from: From,
     cx: &App,
-    on_play: impl Fn(&mut App) + 'static,
+    on_play: impl Fn(&ClickEvent, &mut App) + 'static,
 ) -> AnyElement {
     let id: ElementId = id.into();
     let (copy, key) = (song.clone(), id.clone());
@@ -217,8 +231,8 @@ pub fn track_row(
         row_face(&key, &copy, opts, look, false, base, cx).into_any_element()
     });
     let menu_song = song.clone();
-    let row =
-        row_face(&id, song, opts, Look::REST, true, None, cx).on_click(move |_, _, cx| on_play(cx));
+    let row = row_face(&id, song, opts, Look::REST, true, None, cx)
+        .on_click(move |ev, _, cx| on_play(ev, cx));
     hover::report(row, id, draw)
         .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from.clone(), cx))
         .into_any_element()
@@ -240,6 +254,8 @@ pub(super) fn row_face(
     let (muted, primary, wash, fg) =
         (theme.muted_foreground, theme.primary, theme.accent, theme.foreground);
     let t = look.t;
+    // In select mode the row keeps its number under the pointer: a click ticks, it does not play.
+    let play_t = if opts.select.is_some() { 0. } else { t };
     let centred = || div().absolute().inset_0().flex().items_center().justify_center();
     let number = opts.index.map(|ix| {
         let lit = opts.active;
@@ -252,16 +268,18 @@ pub(super) fn row_face(
             .text_xs()
             .text_color(if lit { primary } else { muted })
             // Kept in the flow, invisible on the playing row: it sizes the column.
-            .child(div().when(lit, |d| d.invisible()).opacity(1. - t).child((ix + 1).to_string()))
+            .child(
+                div().when(lit, |d| d.invisible()).opacity(1. - play_t).child((ix + 1).to_string()),
+            )
             .when(lit, |d| {
                 d.child(
                     centred()
-                        .opacity(1. - t)
+                        .opacity(1. - play_t)
                         .child(icon("VolumeHighIcon").size(px(14.)).text_color(primary)),
                 )
             })
-            .when(t > 0., |d| {
-                d.child(centred().opacity(t).child(
+            .when(play_t > 0., |d| {
+                d.child(centred().opacity(play_t).child(
                     icon("PlayIcon").size(px(14.)).text_color(if lit { primary } else { muted }),
                 ))
             })
@@ -316,11 +334,15 @@ pub(super) fn row_face(
         .gap_3()
         .rounded(theme::radius_lg())
         .when(live, |d| d.cursor_pointer())
-        .map(|d| match base {
-            Some(b) => d.bg(b.blend(wash.opacity(t))),
-            None if t > 0. => d.bg(wash.opacity(t)),
-            None => d,
+        // A ticked row is tinted (`bg-primary/15`), the hover wash over it.
+        .map(|d| match (base, opts.select == Some(true)) {
+            (Some(b), true) => d.bg(b.blend(primary.opacity(0.15)).blend(wash.opacity(t))),
+            (Some(b), false) => d.bg(b.blend(wash.opacity(t))),
+            (None, true) => d.bg(primary.opacity(0.15).blend(wash.opacity(t))),
+            (None, false) if t > 0. => d.bg(wash.opacity(t)),
+            (None, false) => d,
         })
+        .children(opts.select.map(|on| super::select::check(on, cx)))
         .children(number)
         .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
         .child(
