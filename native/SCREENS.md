@@ -433,6 +433,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
   shared by the next page that draws it: a page opened from one in select mode faded out a bar it
   never had. Put the entity in the id (`select::SelectBar`, 2026-12-10).
+- **A dropdown never hangs off `widgets::icon_button`.** It stops the left mouse-down, and the kit
+  popover opens on the mouse-down reaching its wrapper: the menu never opened and the click did
+  nothing. Build the trigger from `widgets::button` with the same ghost, size and tooltip, and
+  `.on_click(|_, _, cx| cx.stop_propagation())`, as the now-playing ⋮ does (queue Clear menu,
+  2026-12-10).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

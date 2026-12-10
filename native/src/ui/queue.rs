@@ -68,20 +68,23 @@ fn block(song: &SongItem) -> Block<'_> {
 }
 
 /// The list's rows, and where each queue row sits in them: the queue in order, a heading where
-/// the upcoming rows change block (none in front of the playing block's own rows), autoplay's
+/// the upcoming rows change block (none in front of the playing block's own rows, and none while
+/// shuffled, when the blocks are mixed into one list), autoplay's
 /// heading before its first track and nothing after it, the end line last when `ends`.
 fn layout(
     items: &[SongItem],
     current: usize,
     autoplay_from: Option<usize>,
     ends: bool,
+    shuffled: bool,
 ) -> (Vec<Row>, Vec<usize>) {
     let mut rows = Vec::with_capacity(items.len() + 4);
     let mut at = Vec::with_capacity(items.len());
     for (i, song) in items.iter().enumerate() {
         if Some(i) == autoplay_from {
             rows.push(Row::Autoplay);
-        } else if i > current
+        } else if !shuffled
+            && i > current
             && autoplay_from.is_none_or(|a| i < a)
             && block(song) != block(&items[i - 1])
         {
@@ -331,7 +334,7 @@ pub struct QueueList {
 fn layout_of(q: &Queue, left: usize) -> (Vec<Row>, Vec<usize>) {
     let autoplay_from = q.autoplay_from();
     let ends = left == 0 && autoplay_from.is_none() && !q.autoplay && q.repeat == "off";
-    layout(&q.items, q.current, autoplay_from, ends)
+    layout(&q.items, q.current, autoplay_from, ends, q.shuffle)
 }
 
 /// A scroll from `from` to `to` (list offsets), started at `start`. `last` is the offset the
@@ -810,33 +813,35 @@ impl QueueList {
             ))
             // What was added by hand (Play next, Add to queue), or everything, playing song too.
             .child(
-                icon_button(
-                    "queue-clear",
-                    "Delete02Icon",
-                    16.,
-                    t("player.clear_queue"),
-                    muted,
-                    cx,
-                    |_, _, _| {},
-                )
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
-                    let added = clear.read(cx).queued();
-                    let item = |label: String, icon: &'static str| {
-                        PopupMenuItem::new(label).icon(Icon::new(Hi(icon)))
-                    };
-                    m.item(
-                        item(t("player.clear_added"), "PlayListRemoveIcon")
-                            .disabled(added == 0)
-                            .on_click(|_, _, cx| {
-                                nav::run(cx, |st| Box::pin(async move { st.clear_queued().await }))
+                // Not `icon_button`: it keeps its mouse-down, which is what opens a dropdown.
+                super::widgets::button("queue-clear")
+                    .custom(ghost(muted, cx))
+                    .icon(Icon::new(Hi("Delete02Icon")))
+                    .with_size(px(16. / 0.75))
+                    .size(px(32.))
+                    .rounded_full()
+                    .tooltip(t("player.clear_queue"))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
+                        let added = clear.read(cx).queued();
+                        let item = |label: String, icon: &'static str| {
+                            PopupMenuItem::new(label).icon(Icon::new(Hi(icon)))
+                        };
+                        m.item(
+                            item(t("player.clear_added"), "PlayListRemoveIcon")
+                                .disabled(added == 0)
+                                .on_click(|_, _, cx| {
+                                    nav::run(cx, |st| {
+                                        Box::pin(async move { st.clear_queued().await })
+                                    })
+                                }),
+                        )
+                        .item(
+                            item(t("player.clear_all"), "Delete02Icon").on_click(|_, _, cx| {
+                                nav::run(cx, |st| Box::pin(async move { st.clear_queue().await }))
                             }),
-                    )
-                    .item(
-                        item(t("player.clear_all"), "Delete02Icon").on_click(|_, _, cx| {
-                            nav::run(cx, |st| Box::pin(async move { st.clear_queue().await }))
-                        }),
-                    )
-                }),
+                        )
+                    }),
             );
 
         let back = self.back(cx);
@@ -1004,23 +1009,27 @@ mod tests {
         use Row::*;
         // Plain list, autoplay after the fourth song: only autoplay's heading.
         let items = songs(&["", "", "", "", "a", "a"]);
-        let (rows, at) = layout(&items, 1, Some(4), false);
+        let (rows, at) = layout(&items, 1, Some(4), false, false);
         assert_eq!(rows, [Song(0), Song(1), Song(2), Song(3), Autoplay, Song(4), Song(5)]);
         assert_eq!((at[3], at[4]), (3, 5));
         // Playing the list's first song, an album added next, one song added alone, the list again.
         let items = songs(&["", "n:X", "n:X", "n", "", ""]);
-        let (rows, at) = layout(&items, 0, None, true);
+        let (rows, at) = layout(&items, 0, None, true, false);
         assert_eq!(
             rows,
             [Song(0), From(1), Song(1), Song(2), From(3), Song(3), From(4), Song(4), Song(5), Ends]
         );
         assert_eq!((at[0], at[1], at[5]), (0, 2, 8));
         // Playing inside the album: its own rows need no heading; the list after it does.
-        let (rows, _) = layout(&items, 1, None, false);
+        let (rows, _) = layout(&items, 1, None, false, false);
         assert_eq!(rows[..4], [Song(0), Song(1), Song(2), From(3)]);
         // History never gets headings.
-        let (rows, _) = layout(&items, 4, None, false);
+        let (rows, _) = layout(&items, 4, None, false, false);
         assert_eq!(rows[..5], [Song(0), Song(1), Song(2), Song(3), Song(4)]);
+        // Shuffled: one list, autoplay's heading kept.
+        let mixed = songs(&["", "n:X", "", "n", "n:X", "a"]);
+        let (rows, _) = layout(&mixed, 0, Some(5), false, true);
+        assert_eq!(rows, [Song(0), Song(1), Song(2), Song(3), Song(4), Autoplay, Song(5)]);
     }
 
     #[test]
@@ -1059,7 +1068,7 @@ mod tests {
     fn drops_land_among_the_upcoming_rows() {
         let half = ROW / 2.;
         // Six rows, the third playing, autoplay from the fifth: list rows 0 1 2 3 [div] 4 5.
-        let (rows, _) = layout(&songs(&["", "", "", "", "a", "a"]), 2, Some(4), false);
+        let (rows, _) = layout(&songs(&["", "", "", "", "a", "a"]), 2, Some(4), false, false);
         let at = |y: f32| drop_slot(y, &rows, 2, 6);
         assert_eq!(at(0.), 3, "never in front of the playing row");
         assert_eq!(at(3. * ROW + 1.), 3, "upper half of row 3: in front of it");

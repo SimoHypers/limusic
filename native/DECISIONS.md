@@ -951,7 +951,8 @@ block: an album or playlist added with Play next or Add to queue (`queued_from`)
 while it plays. Upcoming rows get a heading where their block changes ("Continue
 playing"): "Up next / From X" over an added album, "Up next / Added by you" over songs added one
 at a time, "Continue playing / From <source>" when the queue's own list resumes, and autoplay's in
-the same shape; each a 56px list row, so the list stays uniform. The engine keeps only the source's name, so the picture comes from
+the same shape; none while shuffled, when the blocks are mixed into one list (the maintainer
+found a shuffled queue cut into many one-song sections); each a 56px list row, so the list stays uniform. The engine keeps only the source's name, so the picture comes from
 the page: whatever starts a queue from a page calls `queue::remember_art(name, picture)`, which
 keeps the last eight names in the `native_queue_art` setting; a queue with no picture remembered
 shows its first song's art (an album's cover, a radio's seed).
