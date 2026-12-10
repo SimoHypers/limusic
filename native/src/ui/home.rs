@@ -23,7 +23,7 @@ use super::sky::Sky;
 use super::tracks::Hi;
 use super::widgets::{button, error_state, icon};
 use super::{cards, motion};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::model::Playback;
 use crate::theme;
 
@@ -580,7 +580,7 @@ impl HomePage {
                     "home-rotation",
                     &t("home.heavy_rotation"),
                     &self.rotation,
-                    cards::Shape::Cards,
+                    cards::Shape::Counts,
                     None,
                     &self.rotation_scroll.clone(),
                     window,
@@ -748,23 +748,19 @@ fn shape_of(kind: Option<&str>) -> cards::Shape<'static> {
     }
 }
 
-/// A Heavy rotation card: the album, its artist and how often it was played.
+/// A Heavy rotation card: the album, its artist, and how often it was played, which the card sets
+/// as big type (`Shape::Counts`).
 fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
-    let plays = tf("library.play_count", &[("count", &a.plays.to_string())]);
     BrowseItem {
         kind: "album",
         id: a.id,
         title: a.title,
-        subtitle: Some(if a.artist.is_empty() {
-            plays
-        } else {
-            format!("{} • {plays}", a.artist)
-        }),
+        subtitle: Some(a.artist).filter(|s| !s.is_empty()),
         thumbnail: a.thumbnail,
         duration: None,
         album_id: None,
         artist_runs: Vec::new(),
-        play_count: None,
+        play_count: Some(a.plays.to_string()),
         is_video: false,
         is_upload: false,
         explicit: false,

@@ -347,7 +347,7 @@ pub fn wide(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
 
 fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        face(item, id, look, live, on, w, h, cx)
+        face(item, id, look, live, on, w, h, false, cx)
     })
 }
 
@@ -366,6 +366,65 @@ where
     hover::report(face(item, &id, Look::REST, true, on, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
+}
+
+/// A card whose play count leads its caption as big type (Heavy rotation, D60): `item.play_count`.
+fn counted(item: &BrowseItem, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, |item, id, look, live, on, cx| {
+        face(item, id, look, live, on, CARD_W, CARD_W, true, cx)
+    })
+}
+
+/// A counted card's caption: the plays as big type over their word, the title and the artist
+/// beside them.
+fn counted_caption(item: &BrowseItem, plays: &str, on: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .font_family(theme::heading())
+                        .text_size(px(30.))
+                        .line_height(px(30.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if on { primary } else { fg })
+                        .child(plays.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(muted)
+                        .child(t("stats.plays").to_uppercase()),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .when(on, |d| d.text_color(primary))
+                        .child(item.title.clone()),
+                )
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_xs().truncate().text_color(muted).child(sub))
+                }),
+        )
 }
 
 /// A ranked shelf's card (Trending, D60): its place as big type before the cover, the type
@@ -398,7 +457,7 @@ fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement
                     .text_color(ink)
                     .child(rank.to_string()),
             )
-            .child(face(item, id, look, live, on, CARD_W, CARD_W, cx))
+            .child(face(item, id, look, live, on, CARD_W, CARD_W, false, cx))
     })
 }
 
@@ -415,6 +474,7 @@ fn face(
     on: bool,
     w: f32,
     h: f32,
+    count: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -463,7 +523,10 @@ fn face(
         .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
-        .child(caption(item, round, true, on, cx))
+        .child(match item.play_count.as_deref().filter(|_| count) {
+            Some(plays) => counted_caption(item, plays, on, cx),
+            None => caption(item, round, true, on, cx),
+        })
 }
 
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
@@ -1139,6 +1202,8 @@ pub enum Shape<'a> {
     Ranked,
     /// New things: the first a wide card in its colour (`lead`), the rest as `Cards`.
     Lead,
+    /// Cards whose play count leads the caption as big type (`counted`; Heavy rotation).
+    Counts,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1339,6 +1404,7 @@ pub fn seeded_shelf(
                     pick(item, label, tints[i - shown.start], id, cx)
                 }
                 (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
+                (Shape::Counts, _, _) => counted(item, id.into(), cx),
                 (_, Some("artist"), "artist") => portrait(item, id, cx),
                 (_, Some("video"), _) => wide(item, id, cx),
                 _ => card(item, id, cx),
