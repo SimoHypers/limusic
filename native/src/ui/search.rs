@@ -959,7 +959,9 @@ impl SearchPage {
                     // A right-click opens the same menu the cards and rows do (SearchSuggest's
                     // hidden `ItemMenu`): the row is too small for its own ⋯.
                     h.track(row)
-                        .context_menu(move |m, _, cx| cards::item_menu(m, &menu_item, cx))
+                        .context_menu(move |m, window, cx| {
+                            cards::item_menu(m, &menu_item, window, cx)
+                        })
                         .into_any_element()
                 })
                 .into_any_element(),
@@ -1455,8 +1457,8 @@ impl SearchPage {
             .size(px(36.))
             .rounded_full()
             .tooltip(t("a11y.more_options"))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
-                cards::item_menu(m, &menu_item, cx)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                cards::item_menu(m, &menu_item, window, cx)
             });
         let rows = (!related.is_empty()).then(|| {
             div().border_t_1().border_color(border.opacity(0.6)).px_2().py_1p5().children(

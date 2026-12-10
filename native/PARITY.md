@@ -307,6 +307,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Track menu (right-click and ⋯): play next, add to queue, save to playlist, like, go to artist
       or album, radio
 - [x] Card menus
+- [x] Quick-action strip, one-click "Add to" last playlist, playlist submenu, dislike, named
+      Play and Shuffle, copy link, an artists submenu, an album's artist (better than the web,
+      D58; 33711dd7)
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)

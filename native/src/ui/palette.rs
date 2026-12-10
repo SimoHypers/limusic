@@ -303,7 +303,9 @@ impl Render for Palette {
                         .child(pic)
                         .child(text)
                         // The row is too small for a ⋯: a right-click opens the item's menu.
-                        .context_menu(move |m, _, cx| cards::item_menu(m, &menu_item, cx))
+                        .context_menu(move |m, window, cx| {
+                            cards::item_menu(m, &menu_item, window, cx)
+                        })
                         .into_any_element()
                 }
                 Pick::Query(j) => {

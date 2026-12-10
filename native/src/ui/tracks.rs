@@ -1,13 +1,14 @@
 //! A song as a row (`TrackRow.svelte`), and the one track menu every list opens, on right-click
 //! and on the row's ⋯ (`TrackMenu.svelte`).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, SharedString,
-    Window,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla,
+    SharedString, Window,
 };
-use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
 use gpui_component::{ActiveTheme as _, Icon, IconNamed};
 use innertube::{Rating, SongItem};
 
@@ -40,26 +41,38 @@ pub enum From {
     /// (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
     /// The songs are read when Save is chosen, never each time the row draws.
     Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
-    /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
-    /// unless the window is too narrow for the bar's heart.
-    Bar {
-        narrow: bool,
-    },
+    /// The player's ⋮ (`linksOnly`): the queue items are the bar's own.
+    Bar,
 }
 
-/// What the menu offers for `song`: play next, add to queue, radio, like, the artist and the
-/// album, blocking the artist, a link to share, and from the queue or your playlist, taking it out.
-// shortcut: no dislike (it is the mini player's, not built) or edit scrobble; left out of M3's
-// gaps.
-pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> PopupMenu {
+/// What the menu offers for `song`: a strip of quick actions on top (like, dislike,
+/// save to playlist, share), then saving to a playlist (the one last used in a click, the rest in a
+/// submenu), the queue and radio, where to go, and from the queue or your playlist, taking it out.
+// shortcut: no edit scrobble; left out of M3's gaps.
+pub fn track_menu(
+    menu: PopupMenu,
+    song: &SongItem,
+    from: From,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let local = limusic_core::local::is_local_song(&song.video_id);
     let item = |label: &str, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
         PopupMenuItem::new(label.to_owned())
             .icon(Icon::new(Hi(icon)))
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| f(cx))
     };
-    let mut menu = menu;
-    if !matches!(from, From::Bar { .. }) {
+    // What Save and the playlist rows add: the ticked rows when opened from a selection.
+    let songs = match &from {
+        From::Picked(many, _) => many(cx),
+        _ => vec![song.clone()],
+    };
+    let mut menu = menu.min_w(px(240.));
+    if !local {
+        menu = menu.item(strip(song, songs.clone(), cx)).separator();
+    }
+    menu = playlist_rows(menu, songs, window, cx).separator();
+    if !matches!(from, From::Bar) {
         let (s, s2) = (song.clone(), song.clone());
         menu = menu
             .item(item(
@@ -83,27 +96,8 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         ));
     }
-    if !local && !matches!(from, From::Bar { narrow: false }) {
-        let liked = super::rating::rating_of(song, cx) == Rating::Like;
-        let s = song.clone();
-        menu = menu.item(
-            PopupMenuItem::new(t(if liked {
-                "player.remove_from_liked"
-            } else {
-                "player.save_to_liked"
-            }))
-            .icon(if liked {
-                Icon::new(Hi("ThumbsUpIconFill")).text_color(cx.theme().primary)
-            } else {
-                Icon::new(Hi("ThumbsUpIcon"))
-            })
-            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                super::rating::toggle_like(&s, cx)
-            }),
-        );
-    }
     // The player's own menus (`linksOnly`) reach the effects too.
-    if matches!(from, From::Bar { .. }) {
+    if matches!(from, From::Bar) {
         menu = menu.item(
             PopupMenuItem::new(t("dialogs.tempo_pitch.title"))
                 .icon(Icon::new(Hi("PreferenceVerticalIcon")))
@@ -112,31 +106,19 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
                 }),
         );
     }
-    {
-        let (s, many) = (
-            song.clone(),
-            match &from {
-                From::Picked(many, _) => Some(many.clone()),
-                _ => None,
-            },
-        );
-        menu = menu.item(
-            PopupMenuItem::new(t("player.save_to_playlist"))
-                .icon(Icon::new(Hi("PlayListAddIcon")))
-                .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| match &many {
-                    Some(many) => super::picker::open_many(many(cx), false, window, cx),
-                    None => super::picker::open(&s, window, cx),
-                }),
-        );
-    }
-    menu = menu.separator();
-    if let Some(id) = song.artist_id.clone() {
+    menu = artist_rows(menu.separator(), song, window, cx);
+    if let Some(id) = song.album_id.clone().filter(|_| !local) {
         menu = menu.item(item(
-            &t("player.go_to_artist"),
-            "UserListIcon",
-            Rc::new(move |cx| nav::go(Page::Artist(id.clone()), cx)),
+            &t("player.go_to_album"),
+            "Vynil02Icon",
+            Rc::new(move |cx| nav::go(Page::Album(id.clone()), cx)),
         ));
     }
+    if !local {
+        menu = super::share::copy_entry(menu, super::share::ShareItem::from(song));
+    }
+    // Block and remove close the menu together, away from the rest.
+    menu = menu.separator();
     // Not gated on `artist_id` (`TrackMenu.svelte`): a row whose byline links nothing is exactly
     // the case this exists for, and the name is a key in its own right.
     if !local && !song.artists.trim().is_empty() {
@@ -150,25 +132,8 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
                 }),
         );
     }
-    if let Some(id) = song.album_id.clone().filter(|_| !local) {
-        menu = menu.item(item(
-            &t("player.go_to_album"),
-            "Vynil02Icon",
-            Rc::new(move |cx| nav::go(Page::Album(id.clone()), cx)),
-        ));
-    }
-    if !local {
-        let share = super::share::ShareItem::from(song);
-        menu = menu.item(
-            PopupMenuItem::new(t("player.share")).icon(Icon::new(Hi("Share08Icon"))).on_click(
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    super::share::open(&share, window, cx)
-                },
-            ),
-        );
-    }
     if let From::Queue(ix) = from {
-        menu = menu.separator().item(item(
+        menu = menu.item(item(
             &t("player.remove_from_queue"),
             "Delete02Icon",
             Rc::new(move |cx| {
@@ -177,13 +142,191 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
         ));
     }
     if let From::Playlist(remove) | From::Picked(_, Some(remove)) = from {
-        menu = menu.separator().item(item(
-            &t("player.remove_from_playlist"),
-            "PlayListRemoveIcon",
-            remove,
-        ));
+        menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove));
     }
     menu
+}
+
+/// Go to artist: a row for one artist, a submenu naming each when the song credits several with
+/// a page (a feature, a duet), where the web's menu only reached the first.
+fn artist_rows(
+    menu: PopupMenu,
+    song: &SongItem,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let linked: Vec<(String, String)> = song
+        .artist_runs
+        .iter()
+        .filter_map(|r| r.id.clone().map(|id| (id, r.text.clone())))
+        .collect();
+    let go = |id: String| {
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| nav::go(Page::Artist(id.clone()), cx)
+    };
+    if linked.len() > 1 {
+        let icon = Some(Icon::new(Hi("UserListIcon")));
+        return menu.submenu_with_icon(
+            icon,
+            t("player.go_to_artist"),
+            window,
+            cx,
+            move |sub, _, _| {
+                linked.iter().fold(sub.max_w(px(320.)), |sub, (id, name)| {
+                    let (face_id, name) = (id.clone(), clip(name));
+                    let row = move |_: &mut Window, cx: &mut App| {
+                        let face = SongItem { thumbnail: face(&face_id, cx), ..Default::default() };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(cover(&face, 22., px(11.), 48, cx))
+                            .child(name.clone())
+                    };
+                    sub.item(PopupMenuItem::element(row).on_click(go(id.clone())))
+                })
+            },
+        );
+    }
+    match song.artist_id.clone().or_else(|| linked.into_iter().next().map(|(id, _)| id)) {
+        Some(id) => menu.item(
+            PopupMenuItem::new(t("player.go_to_artist"))
+                .icon(Icon::new(Hi("UserListIcon")))
+                .on_click(go(id)),
+        ),
+        None => menu,
+    }
+}
+
+/// Artists' pictures for the artists submenu, by channel id. `None` is asked and not (yet) found.
+#[derive(Default)]
+struct Faces(HashMap<String, Option<String>>);
+
+impl Global for Faces {}
+
+/// An artist's picture: the library's when they are in it, else their page's, fetched the first
+/// time the submenu shows them and kept for the session (one request per artist, never on the
+/// parent menu's open). A failed fetch leaves the placeholder.
+fn face(id: &str, cx: &mut App) -> Option<String> {
+    if let Some(url) = cx.default_global::<Faces>().0.get(id) {
+        return url.clone();
+    }
+    let library = cx.global::<nav::Ui>().library.read(cx);
+    let known = library.artists.iter().find(|a| a.id == id).and_then(|a| a.thumbnail.clone());
+    cx.global_mut::<Faces>().0.insert(id.to_owned(), known.clone());
+    if known.is_some() {
+        return known;
+    }
+    let (st, key) = (nav::state(cx), id.to_owned());
+    let job = limusic_core::rt::spawn(async move {
+        let client = limusic_core::pages::metadata_client(&st)?;
+        let page = st.it.artist(client, &key).await.map_err(|e| e.to_string())?;
+        Ok::<_, String>(page.avatar.or(page.thumbnail))
+    });
+    let id = id.to_owned();
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(Some(url))) = job.await {
+            let _ = cx.update(|cx| {
+                cx.global_mut::<Faces>().0.insert(id, Some(square(&url)));
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+    None
+}
+
+/// An artist page's picture is a wide banner: ask Google's CDN for a square crop of it, which
+/// `thumb` then sizes.
+fn square(url: &str) -> String {
+    match url.split_once('=') {
+        Some((base, _)) if url.contains("googleusercontent.com") => {
+            format!("{base}=w48-h48-p-l90-rj")
+        }
+        _ => url.to_owned(),
+    }
+}
+
+/// The menu's quick actions: like and dislike (lit when given), save to playlist (the picker, for
+/// every playlist at once) and share. Like and dislike rate the song the menu is for.
+fn strip(song: &SongItem, songs: Vec<SongItem>, cx: &App) -> PopupMenuItem {
+    let rating = super::rating::rating_of(song, cx);
+    let (liked, disliked) = (rating == Rating::Like, rating == Rating::Dislike);
+    let (s, s2) = (song.clone(), song.clone());
+    let share = super::share::ShareItem::from(song);
+    PopupMenuItem::Strip(vec![
+        StripButton::new(
+            Hi(if liked { "ThumbsUpIconFill" } else { "ThumbsUpIcon" }),
+            t(if liked { "player.remove_from_liked" } else { "common.like" }),
+            liked,
+            move |_, _, cx| super::rating::toggle_like(&s, cx),
+        ),
+        StripButton::new(
+            Hi(if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" }),
+            t(if disliked { "player.remove_dislike" } else { "common.dislike" }),
+            disliked,
+            move |_, _, cx| super::rating::toggle_dislike(&s2, cx),
+        ),
+        StripButton::new(Hi("PlayListAddIcon"), t("player.save_to_playlist"), false, {
+            move |_, window, cx| super::picker::open_many(songs.clone(), false, window, cx)
+        }),
+        StripButton::new(Hi("Share08Icon"), t("player.share"), false, move |_, window, cx| {
+            super::share::open(&share, window, cx)
+        }),
+    ])
+}
+
+/// "Add to <the playlist last used>" in one click, then every playlist `songs` can go in as a
+/// submenu, ending in New playlist. A song a playlist already holds is left out, as the picker's
+/// Skip does.
+fn playlist_rows(
+    menu: PopupMenu,
+    songs: Vec<SongItem>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    use super::picker::{self, Mode};
+    let targets = picker::targets(&songs, cx);
+    let last = nav::state(cx).db.get_setting(picker::LAST_PLAYLIST);
+    let mut menu = menu;
+    if let Some(p) = last.and_then(|id| targets.iter().find(|p| p.id == id)).cloned() {
+        let songs = songs.clone();
+        menu = menu.item(
+            PopupMenuItem::new(tf("player.add_to_named", &[("name", &clip(&p.title))]))
+                .icon(Icon::new(Hi("PlayListAddIcon")))
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    picker::add(songs.clone(), vec![p.clone()], Mode::Skip, false, cx)
+                }),
+        );
+    }
+    let icon = Some(Icon::new(Hi("PlayListIcon")));
+    menu.submenu_with_icon(icon, t("player.add_to_playlist"), window, cx, move |sub, _, _| {
+        let mut sub = sub.scrollable(true).min_w(px(200.)).max_w(px(320.));
+        for p in &targets {
+            let (songs, p) = (songs.clone(), p.clone());
+            sub = sub.item(PopupMenuItem::new(clip(&p.title)).on_click(
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    picker::add(songs.clone(), vec![p.clone()], Mode::Skip, false, cx)
+                },
+            ));
+        }
+        let songs = songs.clone();
+        sub.separator().item(
+            PopupMenuItem::new(t("nav.new_playlist")).icon(Icon::new(Hi("Add01Icon"))).on_click(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::playlists::open_new(songs.clone(), false, window, cx)
+                },
+            ),
+        )
+    })
+}
+
+/// A name short enough for a menu row: a playlist or album title can run to a sentence.
+pub(super) fn clip(name: &str) -> String {
+    const MAX: usize = 32;
+    match name.char_indices().nth(MAX) {
+        Some((at, _)) => format!("{}\u{2026}", name[..at].trim_end()),
+        None => name.to_owned(),
+    }
 }
 
 /// Options for [`track_row`].
@@ -235,7 +378,9 @@ pub fn track_row(
     let row = row_face(&id, song, opts, Look::REST, true, None, cx)
         .on_click(move |ev, _, cx| on_play(ev, cx));
     hover::report(row, id, draw)
-        .context_menu(move |menu, _, cx| track_menu(menu, &menu_song, from.clone(), cx))
+        .context_menu(move |menu, window, cx| {
+            track_menu(menu, &menu_song, from.clone(), window, cx)
+        })
         .into_any_element()
 }
 
@@ -391,4 +536,27 @@ pub(super) fn suggested_mark(id: &ElementId, cx: &App) -> impl IntoElement {
         .tooltip(|window, cx| {
             gpui_component::tooltip::Tooltip::new(t("player.suggested")).build(window, cx)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clip, square};
+
+    #[test]
+    fn a_banner_is_asked_for_square() {
+        let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj";
+        assert_eq!(square(banner), "https://lh3.googleusercontent.com/abc=w48-h48-p-l90-rj");
+        assert_eq!(square("/home/me/art.jpg"), "/home/me/art.jpg");
+    }
+
+    #[test]
+    fn a_long_name_is_clipped_on_a_character() {
+        assert_eq!(clip("Daughter from Hell"), "Daughter from Hell");
+        assert_eq!(clip(&"é".repeat(40)), format!("{}\u{2026}", "é".repeat(32)));
+        // The space before the cut goes too.
+        assert_eq!(
+            clip(&format!("{} tail", "a".repeat(31))),
+            format!("{}\u{2026}", "a".repeat(31))
+        );
+    }
 }

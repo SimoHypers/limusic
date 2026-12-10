@@ -974,12 +974,13 @@ impl DetailPage {
             )
             .child(more_button("album-more", muted, cx, {
                 let page_item = item.clone();
-                move |m, _, cx| {
+                move |m, window, cx| {
                     let songs = songs.clone();
                     cards::item_menu_then(
                         m,
                         &page_item,
                         move |m| save_to_playlist(m, songs, partial),
+                        window,
                         cx,
                     )
                 }
@@ -1185,7 +1186,7 @@ impl DetailPage {
                         let page_item = item.clone();
                         let savable = account && !local && id != ON_REPEAT_ID;
                         let (pid, this) = (id.clone(), this.clone());
-                        move |m, _, cx| {
+                        move |m, window, cx| {
                             let songs = songs.clone();
                             let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
                             let m = cards::item_menu_then(
@@ -1198,6 +1199,7 @@ impl DetailPage {
                                     }
                                     m.separator().item(library_entry(saved, card, pid, this))
                                 },
+                                window,
                                 cx,
                             );
                             match mine.clone() {

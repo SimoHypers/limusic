@@ -1,5 +1,5 @@
 //! Likes (`ratingOf` / `toggleRating` in `player.svelte.ts`): what a song's rating is as far as
-//! this window knows, and the optimistic write behind the menu's like and the bar's heart.
+//! this window knows, and the optimistic write behind the menu's like and dislike and the bar's heart.
 
 use std::collections::{HashMap, HashSet};
 
@@ -68,28 +68,14 @@ pub fn toggle_like(song: &SongItem, cx: &mut App) {
     toggle(song, Rating::Like, cx)
 }
 
+/// Dislike it, or take the dislike back: the track menu's thumbs down.
+pub fn toggle_dislike(song: &SongItem, cx: &mut App) {
+    toggle(song, Rating::Dislike, cx)
+}
+
 /// Click the rating you already have to clear it (`toggleRating`), the same write either way.
 fn toggle(song: &SongItem, want: Rating, cx: &mut App) {
-    let prev = rating_of(song, cx);
-    let next = toggled(prev, want);
-    let id = song.video_id.clone();
-    set(&id, next, cx);
-    let st = nav::state(cx);
-    let job = {
-        let id = id.clone();
-        limusic_core::rt::spawn(async move { writes::rate(&st, &id, next).await })
-    };
-    cx.spawn(async move |cx| {
-        let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
-        let _ = cx.update(|cx| match answer {
-            Ok(()) => toast::success(cx, t(rated(next))),
-            Err(e) => {
-                set(&id, prev, cx);
-                toast::error(cx, e);
-            }
-        });
-    })
-    .detach();
+    rate(song, toggled(rating_of(song, cx), want), |_| {}, cx)
 }
 
 /// The rating `want` leaves behind: clicking the one you have clears it.
@@ -126,9 +112,7 @@ fn set(id: &str, rating: Rating, cx: &mut App) {
 }
 
 /// Set `song`'s rating to `next` (`setRating` plus its toast), shown at once and put back if
-/// YouTube refuses; `done` runs once YouTube took it. The mini player's dislike goes through here.
-/// shortcut: toggle_like's write again for any rating; fold the two into one once the track menu
-/// has its dislike.
+/// YouTube refuses; `done` runs once YouTube took it. Every rating goes through here.
 pub fn rate(song: &SongItem, next: Rating, done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let prev = rating_of(song, cx);
     let id = song.video_id.clone();
@@ -142,14 +126,7 @@ pub fn rate(song: &SongItem, next: Rating, done: impl FnOnce(&mut App) + 'static
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = cx.update(|cx| match answer {
             Ok(()) => {
-                toast::success(
-                    cx,
-                    t(match next {
-                        Rating::Like => "toasts.liked",
-                        Rating::Dislike => "toasts.disliked",
-                        Rating::Indifferent => "toasts.rating_removed",
-                    }),
-                );
+                toast::success(cx, t(rated(next)));
                 done(cx);
             }
             Err(e) => {

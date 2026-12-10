@@ -966,6 +966,35 @@ shelf, and Heavy rotation needs no YouTube at all.
 **Binds:** nothing on Home depends on a given YouTube shelf being in the feed. A shelf's caller
 gives it no side padding. Edit home (D34) comes after this pass, on the same rule.
 
+### D58. Menus open on a strip of quick actions and read in groups (2026-12-10, maintainer)
+Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
+**Decision:** a song's menu opens on a row of icon buttons: like, dislike (each lit in the primary
+colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
+added to, in one click, then "Add to playlist" as a submenu of every playlist the song can go in,
+ending in New playlist; then play next, add to queue, radio; then go to artist (a submenu naming
+each, with their picture, when several are credited with a page), go to album, copy link; then block artist and remove
+together. An album's or playlist's menu names it ("Play "Name"", "Shuffle
+"Name"", clipped to 32 characters) and, signed in, carries its library button and Share in the
+strip; with only Share to offer there is no strip and Share is the last row. An album's menu goes
+to its artist, and every menu with a link copies it in one click. The lit row is a solid pill (the
+foreground at 16% over the popover), not the page's faint hover wash. A calmer rhythm: 28px rows,
+16px icons 10px from the label, groups parted by a hairline with 3px either side, strip buttons
+32px with hairlines between them, the popover rounded at `radius_lg`, fading in over 120 ms.
+**Why:** the actions people reach for most were rows among a dozen, and saving to the usual
+playlist took a dialog every time. No frosted background: GPUI cannot blur what lies behind an
+element, and a baked blur of the page would redraw with it (#341's lesson). A see-through menu without the
+blur was tried and dropped: sharp art behind the text is noise, not glass. After launch (the
+maintainer's call, 2026-12-10): a backdrop-blur step patched into GPUI's renderers (core scene,
+wgpu, DirectX, Metal), which the wgpu renderer can take where it already ends its pass for paths;
+menus first, then the bar, dialogs and panels.
+**Binds:** every menu builds through `tracks::track_menu` or `cards::item_menu(_then)`, which take
+the `Window` and the menu's `Context` (a submenu is an entity). The strip is the kit's
+`PopupMenuItem::Strip(vec![StripButton::new(icon, label, lit, on_click)])`, a vendored patch marked
+`LIMUSIC`: arrows reach it as a row, Left and Right move along it, Enter presses. A one-click
+playlist add goes through `picker::add` with `Mode::Skip`, which also records the playlist as the
+last used (`picker::LAST_PLAYLIST`). An artist's picture in a menu comes from the library, else from their
+page, fetched only when the submenu shows them, once a session per artist (`tracks::face`).
+
 ### D59. Home's light moves, Home opens on its last feed, and what plays marks its card (2026-12-10, maintainer)
 Refines D23, D42, D57.
 **Decision:** Home's header light is a view of its own (`sky::Sky`) that the shell lays under the

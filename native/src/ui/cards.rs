@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
-    ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels, RenderImage, Rgba,
-    ScrollHandle, SharedString, Stateful, Window,
+    ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
+    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
-use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
@@ -206,20 +206,27 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
-/// shuffles, queues it or starts its radio; an artist's starts the artist's radio. Share is last.
-pub fn item_menu(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
-    item_menu_then(menu, item, |m| library_row(m, item, cx), cx)
+/// shuffles, queues it or starts its radio; an artist's starts the artist's radio. Saving it to the
+/// library and Share sit in a strip of buttons on top when both are there, Share is last otherwise.
+pub fn item_menu(
+    menu: PopupMenu,
+    item: &BrowseItem,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let library = library_button(item, cx);
+    item_menu_with(menu, item, library, |m| m, window, cx)
 }
 
-/// A card's library row (`PlaylistMenu.svelte`): save it to the account, take it back out, or say
-/// it is there. Signed in only: this app keeps no library of its own while signed out. Your own
-/// playlists, uploads and Liked Music are in the library by being what they are, and so is an
-/// artist in Library > Artists, which is built from your songs: those rows only say so.
-fn library_row(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
+/// A card's library button (`PlaylistMenu.svelte`): save it to the account or take it back out.
+/// Signed in only: this app keeps no library of its own while signed out. Your own playlists,
+/// uploads and Liked Music are in the library by being what they are, and so is an artist in
+/// Library > Artists, which is built from your songs: those offer none.
+fn library_button(item: &BrowseItem, cx: &App) -> Option<StripButton> {
     let st = nav::state(cx);
     let onyt = !item.id.starts_with("LOCAL") && item.id != ON_REPEAT_ID;
     if !st.it.is_logged_in() || !onyt || !matches!(item.kind, "album" | "artist" | "playlist") {
-        return menu;
+        return None;
     }
     let library = cx.global::<nav::Ui>().library.clone();
     let lib = library.read(cx);
@@ -234,21 +241,16 @@ fn library_row(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
         });
     let saved = lib.has(item);
     if saved && owned {
-        let row = PopupMenuItem::new(t("library.in_library"))
-            .icon(Icon::new(Hi("BookmarkCheck02Icon")))
-            .disabled(true);
-        return menu.item(row);
+        return None;
     }
     let (label, icon) = match saved {
         false => ("library.save_to_library", "BookPlusIcon"),
-        true => ("library.remove_from_library", "BookmarkMinus02Icon"),
+        true => ("library.remove_from_library", "BookmarkCheck02Icon"),
     };
     let card = item.clone();
-    menu.item(PopupMenuItem::new(t(label)).icon(Icon::new(Hi(icon))).on_click(
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            set_in_library(card.clone(), !saved, library.clone(), cx)
-        },
-    ))
+    Some(StripButton::new(Hi(icon), t(label), saved, move |_, _, cx| {
+        set_in_library(card.clone(), !saved, library.clone(), cx)
+    }))
 }
 
 /// Save a card to the account's library or take it out (`addToLibrary`, `removeFromLibrary`):
@@ -310,22 +312,52 @@ pub fn item_menu_then(
     menu: PopupMenu,
     item: &BrowseItem,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    item_menu_with(menu, item, None, page, window, cx)
+}
+
+/// The menu of `item`, with `library` beside Share in the strip.
+fn item_menu_with(
+    menu: PopupMenu,
+    item: &BrowseItem,
+    library: Option<StripButton>,
+    page: impl FnOnce(PopupMenu) -> PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     if item.kind == "song" {
-        return tracks::track_menu(menu, &as_song(item), tracks::From::List, cx);
+        return tracks::track_menu(menu, &as_song(item), tracks::From::List, window, cx);
     }
+    let share = super::share::ShareItem::from(item);
+    let strip = library.map(|library| {
+        let share = share.clone();
+        PopupMenuItem::Strip(vec![
+            library,
+            StripButton::new(Hi("Share08Icon"), t("player.share"), false, move |_, window, cx| {
+                super::share::open(&share, window, cx)
+            }),
+        ])
+    });
     let entry = |label: String, icon: &'static str, f: Rc<dyn Fn(&mut App)>| {
         PopupMenuItem::new(label)
             .icon(Icon::new(Hi(icon)))
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| f(cx))
     };
-    let mut menu = menu;
+    let has_strip = strip.is_some();
+    let mut menu = menu.min_w(px(240.));
+    if let Some(strip) = strip {
+        menu = menu.item(strip).separator();
+    }
     let local = item.id.starts_with("LOCAL");
     if item.kind != "artist" {
-        for (label, icon, shuffle) in
-            [(t("player.play"), "PlayIcon", false), (t("player.shuffle"), "ShuffleIcon", true)]
-        {
+        let name = tracks::clip(&item.title);
+        let named = |key: &str| tf(key, &[("name", &name)]);
+        for (label, icon, shuffle) in [
+            (named("player.play_named"), "PlayIcon", false),
+            (named("player.shuffle_named"), "ShuffleIcon", true),
+        ] {
             let it = item.clone();
             let play = Rc::new(move |cx: &mut App| play_item(&it, shuffle, None, cx));
             menu = menu.item(entry(label, icon, play));
@@ -357,8 +389,19 @@ pub fn item_menu_then(
             Rc::new(move |cx| nav::block_artist(cx, id.clone(), name.clone())),
         ));
     }
+    // An album's artist, where a card or a page names one with a page of its own.
+    menu = menu.separator();
+    let artist = item.artist_runs.iter().find_map(|r| r.id.clone());
+    if let Some(id) = artist.filter(|_| item.kind == "album") {
+        let go = Rc::new(move |cx: &mut App| nav::go(Page::Artist(id.clone()), cx));
+        menu = menu.item(entry(t("player.go_to_artist"), "UserListIcon", go));
+    }
+    menu = super::share::copy_entry(menu, share.clone());
     let menu = page(menu);
-    super::share::share_entry(menu, super::share::ShareItem::from(item))
+    if has_strip {
+        return menu;
+    }
+    super::share::share_entry(menu, share)
 }
 
 /// A card (D57): the cover filling the card's width (round for an artist) under a
@@ -435,7 +478,7 @@ where
         Rc::new(move |look, _, cx| f(&copy, &key, look, false, on, cx).into_any_element());
     let menu = item.clone();
     hover::report(face(item, &id, Look::REST, true, on, cx), id, draw)
-        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
+        .context_menu(move |m, window, cx| item_menu(m, &menu, window, cx))
         .into_any_element()
 }
 

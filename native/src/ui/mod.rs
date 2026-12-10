@@ -1288,7 +1288,9 @@ impl Sidebar {
                             )
                         }),
                 );
-            hovers[i].track(row).context_menu(move |m, _, cx| cards::item_menu(m, &item, cx))
+            hovers[i]
+                .track(row)
+                .context_menu(move |m, window, cx| cards::item_menu(m, &item, window, cx))
         });
         // Always there, signed out too: a playlist can live on this machine with no account.
         let new = widgets::button("new-playlist")
