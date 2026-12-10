@@ -199,6 +199,12 @@ thread_local! {
     /// (a page redraws whole or not at all, D24).
     static FRAME: Cell<u64> = const { Cell::new(0) };
     static PAGE_FRAME: Cell<u64> = const { Cell::new(0) };
+    /// Copies the page drew again while the layer showed them, newest last: what a surface looks
+    /// like may have changed under the pointer (a row ticked), and the layer's draw is the one it
+    /// was handed when the pointer came. The layer takes them on its next render.
+    static FRESH: RefCell<Vec<(ElementId, Draw)>> = const { RefCell::new(Vec::new()) };
+    /// A redraw of the layer is queued for [`FRESH`].
+    static FRESH_QUEUED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The bounds and clip `key`'s surface was last laid out at, if the layer shows it, and whether
@@ -224,19 +230,33 @@ fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>, bool)> {
 pub fn report(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Div> {
     let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>> = Rc::default();
     let seen = frame.clone();
-    let pin_key = key.clone();
+    let (pin_key, fresh) = (key.clone(), draw.clone());
     el.child(
         canvas(
-            move |bounds, window, _| {
+            move |bounds, window, cx| {
                 let clip = window.content_mask().bounds;
                 seen.set(Some((bounds, clip)));
                 let frame = FRAME.get();
                 PAGE_FRAME.set(frame);
-                PINS.with_borrow_mut(|v| {
-                    if let Some(p) = v.iter_mut().find(|p| p.key == pin_key) {
-                        (p.bounds, p.clip, p.at) = (bounds, clip, frame);
-                    }
+                let shown = PINS.with_borrow_mut(|v| {
+                    let p = v.iter_mut().find(|p| p.key == pin_key)?;
+                    (p.bounds, p.clip, p.at) = (bounds, clip, frame);
+                    Some(())
                 });
+                // The page drew this surface again while its copy shows: the copy follows it,
+                // a frame later. The layer has already rendered this frame, and a notify while
+                // the window draws schedules nothing, so it waits for the draw to end. The page
+                // is a cached view: the layer redrawing alone never lays it out again.
+                if shown.is_some() {
+                    FRESH.with_borrow_mut(|f| f.push((pin_key, fresh)));
+                    if !FRESH_QUEUED.replace(true) {
+                        let layer = cx.global::<Ui>().hover.entity_id();
+                        cx.defer(move |cx| {
+                            FRESH_QUEUED.set(false);
+                            cx.notify(layer);
+                        });
+                    }
+                }
             },
             |_, _, _, _| {},
         )
@@ -351,6 +371,11 @@ pub fn held(cx: &App, key: &ElementId) -> bool {
 impl Render for HoverLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         FRAME.set(FRAME.get() + 1);
+        for (key, draw) in FRESH.take() {
+            if let Some(l) = self.lit.iter_mut().find(|l| l.key == key) {
+                l.draw = draw;
+            }
+        }
         let origin = self.origin.get();
         let enter = motion::enter(cx);
         let mut faces = Vec::new();

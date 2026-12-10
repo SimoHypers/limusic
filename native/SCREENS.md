@@ -97,6 +97,8 @@ the pinned crate.
    the page's face only, never in that function: the copy fills the face's bounds, which leave the
    margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
+   The lit copy follows the page's newest draw of its surface a frame after the page redraws
+   it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, and
    copied faces honour `hover::under()` (D32, D41). Row-end fades go through `hover::paint_fade`.
    A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
