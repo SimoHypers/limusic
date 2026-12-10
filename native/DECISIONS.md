@@ -937,7 +937,7 @@ header, and its clip was the whole page.
 way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
 floating control over the page occludes the surface, it does not clip the copy.
 
-### D57. Menus open on a strip of quick actions and read in groups (2026-12-10, maintainer)
+### D58. Menus open on a strip of quick actions and read in groups (2026-12-10, maintainer)
 Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
 **Decision:** a song's menu opens on a row of icon buttons: like, dislike (each lit in the primary
 colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
