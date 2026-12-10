@@ -1377,7 +1377,7 @@ fn playlist_owner(header: &Value) -> (Option<ArtistRun>, Option<String>) {
     (owner, picture)
 }
 
-/// The playlist/album header node — recursion finds the detail renderer even when it's wrapped in
+/// The playlist/album header node: recursion finds the detail renderer even when it's wrapped in
 /// an editable-playlist header.
 fn playlist_header(root: &Value) -> Option<&Value> {
     ["musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer"]
