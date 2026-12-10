@@ -1602,7 +1602,7 @@ impl SearchPage {
                         &format!("search-{i}"),
                         &title,
                         &items,
-                        None,
+                        cards::Shape::Cards,
                         Some(more),
                         &scroll,
                         window,

@@ -1522,7 +1522,7 @@ impl DetailPage {
                         &format!("detail-{i}"),
                         &s.title,
                         items,
-                        None,
+                        cards::Shape::Cards,
                         more,
                         &scroll,
                         window,

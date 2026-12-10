@@ -40,6 +40,9 @@ const WIDE_H: f32 = WIDE_W * 9. / 16.;
 /// Home's Top picks card: its square cover, and the panel under it.
 pub const PICK_W: f32 = 192.;
 pub const PICK_TEXT: f32 = 72.;
+/// A ranked shelf's number (D60): the room it takes before each cover, and its type size.
+const RANK_W: f32 = 88.;
+const RANK_PX: f32 = 72.;
 
 /// A song card as the queue takes it (`asSong`): the links, the album and the upload flag ride
 /// along, or the player bar's artist and the menu's "Go to album" have nothing to open.
@@ -340,13 +343,60 @@ pub fn wide(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement
 }
 
 fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, cx: &App) -> AnyElement {
-    let (copy, key, on) = (item.clone(), id.clone(), playing(item));
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        face(item, id, look, live, on, w, h, cx)
+    })
+}
+
+/// A card surface whose face, at rest and as the hover layer's lit copy, is one function:
+/// `face(item, id, look, live, on, cx)` (D24). `on` is read here, while the page builds its row:
+/// the copy is drawn later, when `NOW` is unset.
+fn surface<F>(item: &BrowseItem, id: ElementId, cx: &App, face: F) -> AnyElement
+where
+    F: Fn(&BrowseItem, &ElementId, Look, bool, bool, &App) -> Stateful<Div> + 'static,
+{
+    let face = Rc::new(face);
+    let (copy, key, on, f) = (item.clone(), id.clone(), playing(item), face.clone());
     let draw: Draw =
-        Rc::new(move |look, _, cx| face(&copy, &key, look, false, on, w, h, cx).into_any_element());
+        Rc::new(move |look, _, cx| f(&copy, &key, look, false, on, cx).into_any_element());
     let menu = item.clone();
-    hover::report(face(item, &id, Look::REST, true, on, w, h, cx), id, draw)
+    hover::report(face(item, &id, Look::REST, true, on, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
+}
+
+/// A ranked shelf's card (Trending, D60): its place as big type before the cover, the type
+/// carrying the data, then the card. `rank` counts from 1.
+fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        let theme = cx.theme();
+        let ink = if on { theme.primary } else { theme.muted_foreground.opacity(0.6) };
+        div()
+            .id(id.clone())
+            .relative()
+            .flex_none()
+            .pl(px(RANK_W))
+            // Opaque like the card's copy, or the page's number shows through the lit one.
+            .when(!live && !hover::under(), |d| d.bg(theme.background))
+            .child(
+                div()
+                    .absolute()
+                    // The digits' foot on the cover's: a line box puts the baseline about three
+                    // quarters down.
+                    .top(px(CARD_W - RANK_PX * 0.78))
+                    .left_0()
+                    .w(px(RANK_W))
+                    .pr_2()
+                    .text_right()
+                    .font_family(theme::heading())
+                    .text_size(px(RANK_PX))
+                    .line_height(px(RANK_PX))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(ink)
+                    .child(rank.to_string()),
+            )
+            .child(face(item, id, look, live, on, CARD_W, CARD_W, cx))
+    })
 }
 
 /// A card drawn at `look`, its picture `w` by `h`. `live` is the page's card: it takes the clicks
@@ -468,14 +518,9 @@ fn dim(radius: Pixels, t: f32) -> Div {
 /// name set on it. A name under a circle crops the one picture worth seeing down to a face; the
 /// poster keeps it, and puts the words where the eye already is.
 pub fn portrait(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    let id: ElementId = id.into();
-    let (copy, key) = (item.clone(), id.clone());
-    let draw: Draw =
-        Rc::new(move |look, _, cx| portrait_face(&copy, &key, look, false, cx).into_any_element());
-    let menu = item.clone();
-    hover::report(portrait_face(item, &id, Look::REST, true, cx), id, draw)
-        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
-        .into_any_element()
+    surface(item, id.into(), cx, |item, id, look, live, _, cx| {
+        portrait_face(item, id, look, live, cx)
+    })
 }
 
 fn portrait_face(
@@ -568,16 +613,10 @@ pub fn pick(
     id: impl Into<ElementId>,
     cx: &App,
 ) -> AnyElement {
-    let id: ElementId = id.into();
     let label = SharedString::from(label.to_owned());
-    let (copy, key, l, on) = (item.clone(), id.clone(), label.clone(), playing(item));
-    let draw: Draw = Rc::new(move |look, _, cx| {
-        pick_face(&copy, &l, tint, &key, look, false, on, cx).into_any_element()
-    });
-    let menu = item.clone();
-    hover::report(pick_face(item, &label, tint, &id, Look::REST, true, on, cx), id, draw)
-        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
-        .into_any_element()
+    surface(item, id.into(), cx, move |item, id, look, live, on, cx| {
+        pick_face(item, &label, tint, id, look, live, on, cx)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -966,13 +1005,25 @@ fn mode(items: &[BrowseItem]) -> Option<&'static str> {
     most(best.1).then_some(best.0)
 }
 
+/// How a shelf draws what it holds. Home picks one by what YouTube calls the shelf (D60); every
+/// other page, and any shelf Home does not know, draws `Cards`.
+#[derive(Clone, Copy)]
+pub enum Shape<'a> {
+    /// Each item as what it is: a card, an artist's poster, a music video's wide card (`mode`).
+    Cards,
+    /// Home's Top picks: a tall card each, under the title of the shelf it came from (`pick`).
+    Picks(&'a [String]),
+    /// A chart: each card after its place as big type (`ranked`).
+    Ranked,
+}
+
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
 /// and down over it. Only what `scroll` shows is built (a spacer keeps the room of the rest), so a
 /// redraw of the page, which every scroll step is, costs a screenful of cards however long the
 /// shelf.
 /// What it holds picks the card: an artist's a poster with its name on the photo, a music video's
 /// a wide 16:9 card, everything else a square cover with a caption, songs included (they were
-/// columns of rows, D57); with `labels`, Home's Top picks, a tall card each under its label (`pick`).
+/// columns of rows, D57); `shape` can draw it otherwise (Home's Top picks, its charts).
 /// Its heading carries a shelf of songs' Play all, and a row that runs past its width the arrows
 /// that page it with a line between them saying where the row is (always there, so nothing in the
 /// page appears on hover, D24), each only on the side it can page to.
@@ -983,13 +1034,13 @@ pub fn shelf(
     key: &str,
     title: &str,
     items: &[BrowseItem],
-    labels: Option<&[String]>,
+    shape: Shape,
     more: Option<More>,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    seeded_shelf(key, title, None, items, labels, more, scroll, window, cx)
+    seeded_shelf(key, title, None, items, shape, more, scroll, window, cx)
 }
 
 /// `shelf` under a heading that names what it grew from (Home's "similar to" shelves).
@@ -999,13 +1050,13 @@ pub fn seeded_shelf(
     title: &str,
     seed: Option<&Seed>,
     items: &[BrowseItem],
-    labels: Option<&[String]>,
+    shape: Shape,
     more: Option<More>,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let mode = if labels.is_some() { None } else { mode(items) };
+    let mode = if matches!(shape, Shape::Picks(_)) { None } else { mode(items) };
     glide(key, scroll, window, cx);
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
@@ -1048,8 +1099,9 @@ pub fn seeded_shelf(
         );
     }
     let slot = GAP
-        + match (labels, mode) {
-            (Some(_), _) => PICK_W,
+        + match (shape, mode) {
+            (Shape::Picks(_), _) => PICK_W,
+            (Shape::Ranked, _) => RANK_W + CARD_W,
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
@@ -1125,9 +1177,9 @@ pub fn seeded_shelf(
     }
     let shown = on_screen(scroll, items.len(), slot, view, PAD);
     // Top picks' panels, in their covers' colours, read in the render that draws them (D51).
-    let tints: Vec<Hsla> = match labels {
-        Some(_) => items[shown.clone()].iter().map(|i| tint_of(i, window, cx)).collect(),
-        None => Vec::new(),
+    let tints: Vec<Hsla> = match shape {
+        Shape::Picks(_) => items[shown.clone()].iter().map(|i| tint_of(i, window, cx)).collect(),
+        _ => Vec::new(),
     };
     // The flex gap sits after a spacer too, so each is a gap short of its room.
     let spacer = |w: f32| div().flex_none().w(px(w - GAP));
@@ -1148,11 +1200,12 @@ pub fn seeded_shelf(
             let id = SharedString::from(format!("{key}-{i}"));
             // A shelf keeps its form even where one item does not fit it: a stray song in an
             // artist shelf gets the plain card, not a poster it is not.
-            match (labels, mode, item.kind) {
-                (Some(labels), _, _) => {
+            match (shape, mode, item.kind) {
+                (Shape::Picks(labels), _, _) => {
                     let label = labels.get(i).map_or("", String::as_str);
                     pick(item, label, tints[i - shown.start], id, cx)
                 }
+                (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
                 (_, Some("artist"), "artist") => portrait(item, id, cx),
                 (_, Some("video"), _) => wide(item, id, cx),
                 _ => card(item, id, cx),

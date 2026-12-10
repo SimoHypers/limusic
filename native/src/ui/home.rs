@@ -565,7 +565,7 @@ impl HomePage {
                     "home-picks",
                     &t("home.top_picks"),
                     &self.picks,
-                    Some(&self.labels),
+                    cards::Shape::Picks(&self.labels),
                     None,
                     &self.picks_scroll.clone(),
                     window,
@@ -580,7 +580,7 @@ impl HomePage {
                     "home-rotation",
                     &t("home.heavy_rotation"),
                     &self.rotation,
-                    None,
+                    cards::Shape::Cards,
                     None,
                     &self.rotation_scroll.clone(),
                     window,
@@ -614,7 +614,7 @@ impl HomePage {
                         &title,
                         Some(&seed),
                         &s.items,
-                        None,
+                        shape_of(s.kind),
                         more,
                         &scroll,
                         window,
@@ -735,6 +735,15 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
         .and_then(|_| std::fs::rename(&tmp, &path));
     if let Err(e) = written {
         tracing::warn!("home: could not keep the feed: {e}");
+    }
+}
+
+/// How Home draws a shelf it knows (D60), so a glance tells one from another; any other, or a
+/// shelf this account's feed lacks, is plain cards (D57).
+fn shape_of(kind: Option<&str>) -> cards::Shape<'static> {
+    match kind {
+        Some("trending") => cards::Shape::Ranked,
+        _ => cards::Shape::Cards,
     }
 }
 
