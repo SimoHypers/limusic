@@ -776,8 +776,10 @@ pub(super) fn add(
     let st = nav::state(cx);
     let job = limusic_core::rt::spawn(async move {
         let mut out = Outcome { name, added: Vec::new(), dupes: 0, done: 0, total, error: None };
+        // A batch belongs to the account it started under: a switch stops it where it is.
+        let who = st.account_snapshot();
         for target in targets {
-            match add_one(&st, &songs, &target, mode).await {
+            match add_one(&st, &songs, &target, mode, &who).await {
                 Ok((added, dupes)) => {
                     out.dupes += dupes;
                     if added > 0 {
@@ -817,6 +819,7 @@ async fn add_one(
     songs: &[SongItem],
     target: &BrowseItem,
     mode: Mode,
+    who: &serde_json::Value,
 ) -> Result<(usize, usize), String> {
     if is_local_playlist(&target.id) {
         let went = writes::add_to_local_playlist(st, &target.id, songs.to_vec())?;
@@ -825,6 +828,9 @@ async fn add_one(
     }
     let mut added = 0usize;
     for song in songs {
+        if st.account_snapshot() != *who {
+            return Err(t("selection.account_changed"));
+        }
         let went = writes::add_to_playlist(st, &target.id, &song.video_id, mode == Mode::Anyway)
             .await
             .map_err(|e| {
