@@ -50,6 +50,7 @@ enum Shortcut {
     Mute,
     PlayerView,
     Refresh,
+    Palette,
     Quit,
     List,
 }
@@ -89,6 +90,7 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         k if k == HELP_KEY => List,
         "m" if !MAC || m.shift => Mute,
         "q" => Quit,
+        "k" => Palette,
         "e" if playing => PlayerView,
         "f" => Next,
         "d" => Prev,
@@ -118,7 +120,10 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
         let Some(s) = shortcut(&ev.keystroke, typing, owned, playing) else { return };
         // The mini player keeps the transport keys; what changes the main window is not its own.
         if super::mini::is(window, cx)
-            && matches!(s, Shortcut::Refresh | Shortcut::PlayerView | Shortcut::List)
+            && matches!(
+                s,
+                Shortcut::Refresh | Shortcut::PlayerView | Shortcut::List | Shortcut::Palette
+            )
         {
             return;
         }
@@ -159,6 +164,7 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         }),
         Refresh => shell.refresh(window, cx),
         List => toggle_list(window, cx),
+        Palette => super::palette::toggle(window, cx),
         Quit => cx.quit(),
     }
 }
@@ -252,11 +258,11 @@ fn playback_rows() -> Vec<(String, String)> {
     ]
 }
 
-// shortcut: no Ctrl+K (search anywhere) or zoom rows, which the web lists; native has neither
-// yet. Add the rows with the features.
+// shortcut: no zoom rows, which the web lists; native has no zoom yet. Add them with it.
 fn general_rows() -> Vec<(String, String)> {
     vec![
         (t("dialogs.shortcuts.refresh_page"), "F5".into()),
+        (t("dialogs.shortcuts.search_anywhere"), format!("{MOD}K")),
         (t("dialogs.shortcuts.toggle_now_playing"), format!("{MOD}E")),
         (t("dialogs.shortcuts.quit_app"), format!("{MOD}Q")),
         (t("dialogs.shortcuts.show_this_list"), help_combo()),
@@ -397,6 +403,7 @@ mod tests {
         assert_eq!(shortcut(&key(&format!("{M}-e")), false, false, false), None);
         assert_eq!(shortcut(&key(&format!("{M}-alt-m")), false, false, true), None);
         assert_eq!(shortcut(&key("f5"), true, false, false), Some(Refresh));
+        assert_eq!(shortcut(&key(&format!("{M}-k")), true, false, false), Some(Palette));
     }
 
     #[test]

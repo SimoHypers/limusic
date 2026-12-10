@@ -72,7 +72,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [ ] Titlebar entry: Discord
 - [x] New playlist button (8aa6a7cc)
-- [ ] Command palette
+- [x] Command palette (18ffbefd)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
 - [ ] Open link dialog
@@ -90,7 +90,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Space or `;`, seek, volume, mute, like, shuffle, repeat, next and previous, F5, player view,
       quit (320d10fa)
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
-- [ ] Ctrl+K (needs the command palette)
+- [x] Ctrl+K (18ffbefd)
 - [ ] Zoom keys (need zoom)
 - [ ] Global hotkeys and the Hotkeys settings tab
 

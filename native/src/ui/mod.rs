@@ -25,6 +25,7 @@ mod mini;
 pub mod motion;
 pub mod nav;
 mod now;
+mod palette;
 mod picker;
 mod playlists;
 mod queue;

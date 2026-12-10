@@ -49,7 +49,7 @@ the pinned crate.
 | `<Tabs>` / `variant="line"` / the segmented picker | `TabBar::segmented()` / `.underline()` / `.segmented().small()` (D37). Tab with an icon: `widgets::icon_tab`, never `Tab::icon()` (D20) |
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
-| Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
+| Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
 | Range input (seek, volume) | `widgets::range` |
 | Toast | `toast::error` / `success` / `info`; an action that can fail runs through `nav::try_run` (D16) |
@@ -338,6 +338,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
   what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
   whole row (shelves, 2026-12-05).
+- **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
+  Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
   A dialog whose field is only sometimes there keeps the focus itself when it is not (a
   `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
