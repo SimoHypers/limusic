@@ -996,6 +996,30 @@ move the row they were reading.
 animates nothing (D42). A cached page shows at once and refreshes behind without moving what is on
 screen. A "this is playing" mark is still and carries no transport (the player bar keeps those).
 
+### D60. Home's known shelves each take a shape of their own (2026-12-10, maintainer)
+Refines D57.
+**Decision:** a shelf is drawn in a `cards::Shape`, and Home picks it by the shelf's kind
+(`home::shape_of`). Trending songs is `Ranked`: each card after its place in the row as big type in
+the heading face. New releases and Fresh finds are `Lead`: the first item a wide card, its cover
+beside a panel in its own colour (Top picks' tint), the release kind YouTube names ("Single", "EP")
+as a small label over the title, then plain cards. Featured playlists and From the community are
+`Tiles`: two card slots wide and lower than a card, the cover inset at the left of a card-coloured
+panel with the title over two lines and the subtitle. Listen again is `Large`: 200px cards, fewer
+to a screen. Heavy rotation is `Counts`: the play count leads each caption as big type. Every other
+kind, every shelf on another page, and any kind Home does not know stay `Cards`. Artist shelves
+keep their poster, already a shape of its own. Quick picks stays plain cards until the maintainer
+decides on a paged grid of song tiles, which sits close to the rejected columns of rows.
+Every card shape draws its rest and its lit copy from one face function through `cards::surface`.
+**Why:** with every shelf the same row of square cards, nothing told one section from another and
+the page had no rhythm after Top picks. A shape per known section lets a glance say what it is, and
+the type carries the data (a chart's place, a play count) instead of an illustration. The release
+kind comes from the subtitle only where the item links an artist and the first part is none of
+them, so an unlinked artist's name is never shown as a kind.
+**Binds:** a shape is chosen by kind and falls back to `Cards`, so nothing depends on a shelf being
+in the feed (D57). A new shape is one face function through `cards::surface`, theme tokens only,
+and its slot width in `seeded_shelf`; a shape whose first item is wider shifts the windowed run
+after it (`Lead`), it never breaks the one-pitch run of the rest.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

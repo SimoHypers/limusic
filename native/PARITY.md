@@ -108,6 +108,12 @@ help right now: see "What to test" in [README.md](README.md).
       plays (b3869d71); Home opens on its last feed and refreshes behind it (6604eefa); a feed from
       the network fades in over its skeleton (b8ed0a59); the card of what plays is marked
       (1a12f565); a shelf YouTube seeds shows its picture and strapline (5917beeb)
+- [x] Fourth pass (D60): Home's known shelves take shapes of their own: Trending ranked with big
+      numbers (a1ec65e6), New releases and Fresh finds led by a wide card in its colour with the
+      release kind (6dc3cbb6), Heavy rotation's play counts as big type (bf82714c), featured and
+      community playlists as wide tiles (b0d95aa8), Listen again in bigger covers (459166a5)
+- [ ] Quick picks as a paged grid of song tiles (waits on the maintainer: close to the rejected
+      columns of rows, D57)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row

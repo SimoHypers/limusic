@@ -58,7 +58,9 @@ the pinned crate.
 | `MediaCard` | `cards::card(item, id, cx)` |
 | `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws `cards::wide` (16:9). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
-| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). With `labels` it is Home's Top picks (`cards::pick`) |
+| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`) |
+| A Home shelf of a known kind (Trending, New releases, Listen again, playlists, Heavy rotation) | `home::shape_of(kind)` picks its `cards::Shape` (`Ranked`, `Lead`, `Large`, `Tiles`, `Counts`); an unknown kind stays `Cards` (D60) |
+| A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
@@ -343,10 +345,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the scroll offset. Set the offset to the target at once and glide each row's inner box back
   from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
   lagged then jumped (lyrics, 6240a71b vs da3359eb).
-- **A shelf's row is not one pitch.** A shelf of songs leads with its non-song items as cards
-  before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
-  what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
-  whole row (shelves, 2026-12-05).
+- **A shelf's row is not one pitch.** A `Lead` shelf's first card is wider than the rest, so the
+  windowed run starts after it: what the row shows comes from `cards::on_screen`'s `at` offset,
+  never one slot width for the whole row (shelves, 2026-12-05; D60).
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
