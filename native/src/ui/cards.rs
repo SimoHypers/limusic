@@ -87,6 +87,7 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
         hover::hold(cx, card, true);
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
+    let art = item.thumbnail.clone();
     let st = nav::state(cx);
     let fetch = {
         let st = st.clone();
@@ -111,7 +112,10 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
     cx.spawn(async move |cx| {
         let failed = match fetch.await.unwrap_or_else(|e| Err(e.to_string())) {
             Ok((items, source, more)) => {
-                cx.update(nav::open_player);
+                cx.update(|cx| {
+                    super::queue::remember_art(&title, art, cx);
+                    nav::open_player(cx)
+                });
                 let _ = limusic_core::rt::spawn(async move {
                     st.play_tracks(items, None, source, Some(title), shuffle, more, None).await
                 })

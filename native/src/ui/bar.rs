@@ -84,6 +84,16 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
     });
 }
 
+/// The repeat button for the mode `repeat` names: its icon, the mode a click moves to (off, all,
+/// one, off), and what it says on hover. The bar, theater and the queue draw the same one.
+pub(super) fn repeat_step(repeat: &str) -> (&'static str, RepeatMode, String) {
+    match repeat {
+        "all" => ("RepeatIcon", RepeatMode::One, t("player.repeat_all")),
+        "one" => ("RepeatOne01Icon", RepeatMode::Off, t("player.repeat_one")),
+        _ => ("RepeatIcon", RepeatMode::All, t("player.repeat_off")),
+    }
+}
+
 /// The artist line as it is drawn: the runs' own text, or `song.artists` when nothing links. The
 /// scroll measures this, so the copy it carries behind lines up with the first.
 fn artist_text(song: &SongItem) -> String {
@@ -456,16 +466,7 @@ impl Render for PlayerBar {
             None => track.into_any_element(),
         };
 
-        let (repeat_icon, next_mode) = match repeat.as_str() {
-            "all" => ("RepeatIcon", RepeatMode::One),
-            "one" => ("RepeatOne01Icon", RepeatMode::Off),
-            _ => ("RepeatIcon", RepeatMode::All),
-        };
-        let repeat_label = match repeat.as_str() {
-            "all" => t("player.repeat_all"),
-            "one" => t("player.repeat_one"),
-            _ => t("player.repeat_off"),
-        };
+        let (repeat_icon, next_mode, repeat_label) = repeat_step(&repeat);
         let st = self.state.clone();
         let transport = div()
             .flex()

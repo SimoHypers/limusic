@@ -671,7 +671,19 @@ impl DetailPage {
     }
 
     fn play(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
-        play_source(self.source(), start, shuffle, cx)
+        let src = self.source();
+        super::queue::remember_art(&src.2, self.art(), cx);
+        play_source(src, start, shuffle, cx)
+    }
+
+    /// The page's own picture, which the queue's "Playing from" shows while its songs play.
+    fn art(&self) -> Option<String> {
+        match &self.data {
+            Some(Data::Album(a)) => a.thumbnail.clone(),
+            Some(Data::Playlist(p)) => p.cover.clone().or(p.thumbnail.clone()),
+            Some(Data::Artist(a)) => a.avatar.clone().or_else(|| a.thumbnail.clone()),
+            None => None,
+        }
     }
 
     /// Whether a playlist is in the library: what this page last did to it, else the library's own
@@ -760,6 +772,7 @@ impl DetailPage {
         let Some(Data::Artist(a)) = &self.data else { return };
         let Some(pid) = a.top_songs_id.clone() else { return self.play(None, true, cx) };
         let (fallback, name) = (a.top_songs.clone(), a.name.clone().unwrap_or_default());
+        super::queue::remember_art(&name, self.art(), cx);
         nav::open_player(cx);
         nav::run(cx, move |st| {
             Box::pin(async move {
@@ -1498,7 +1511,11 @@ impl DetailPage {
                                 let range = ev.modifiers().shift;
                                 this.update(cx, |this, cx| this.pick(i, range, cx));
                             } else {
-                                let src = this.read(cx).source();
+                                let (src, art) = {
+                                    let page = this.read(cx);
+                                    (page.source(), page.art())
+                                };
+                                super::queue::remember_art(&src.2, art, cx);
                                 play_source(src, Some(i), false, cx);
                             }
                         },

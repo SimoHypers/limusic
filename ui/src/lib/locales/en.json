@@ -315,6 +315,8 @@
 		"left_minutes": "{count} min",
 		"queue_ends": "The queue ends after this song.",
 		"clear_queue": "Clear Queue",
+		"save_queue": "Save queue to playlist",
+		"left_until": "until {time}",
 		"empty_queue": "Queue is empty",
 		"play_next": "Play next",
 		"add_to_queue": "Add to queue",

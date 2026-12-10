@@ -1,6 +1,7 @@
-//! The queue (`QueueList.svelte`), shown in the queue side panel and in the now-playing view's
-//! Queue tab: where it plays from and what is left, the Autoplay switch, Back to and Clear queue,
-//! then the rows, autoplay's under a divider. Upcoming rows drag to a new place; a pill leads back
+//! The queue (`QueueList.svelte`), shown in the queue side panel, the now-playing view's Queue tab
+//! and theater's column: where it plays from, with its cover, and what is left and until when; a
+//! row of shuffle, repeat and autoplay, save to a playlist and clear; Back to; then the rows, the
+//! playing one on a card, autoplay's under a divider. Upcoming rows drag to a new place; a pill leads back
 //! to the playing row once it scrolls away. Opened, and handed another list of songs, it starts on
 //! its playing row.
 // shortcut: no row arrive/leave/flip motion and no shuffle settle; rows snap into place. Add them
@@ -10,16 +11,15 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, point, prelude::*, px, uniform_list, AnyElement, Context, DragMoveEvent, ElementId,
-    Entity, FontWeight, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString,
+    div, point, prelude::*, px, uniform_list, AnyElement, App, Context, DragMoveEvent, ElementId,
+    Entity, FontWeight, Global, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString,
     UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::SongItem;
 use limusic_core::state::AppState;
 
@@ -28,7 +28,7 @@ use super::tracks::{self, From, Hi, RowOpts};
 use super::widgets::*;
 use super::{engine, motion, nav, Panels};
 use crate::i18n::{t, tf};
-use crate::model::Queue;
+use crate::model::{Playback, Queue};
 use gpui_component::menu::ContextMenuExt as _;
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
@@ -132,6 +132,60 @@ fn format_left(secs: f64) -> String {
         .join(" ")
 }
 
+/// When what is left has played, in seconds since the epoch: the rest of the playing track and
+/// `left`'s seconds, at the playing speed. None while paused, when the time would slide, and when
+/// nothing is left.
+fn ends_at(left: (usize, f64), pb: &Playback) -> Option<f64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |d| d.as_secs_f64());
+    let rest = ((pb.duration - pb.position).max(0.) + left.1) / pb.speed.max(0.1);
+    (pb.playing && left.0 > 0).then_some(now + rest)
+}
+
+/// A new end time replaces the shown one only when it moved by more than half a minute: a tick on
+/// either side of a minute's edge would otherwise redraw the list four times a second.
+fn moved(shown: Option<f64>, new: Option<f64>) -> bool {
+    match (shown, new) {
+        (Some(a), Some(b)) => (a - b).abs() > 30.,
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
+/// The setting that keeps [`SourceArt`] between runs.
+const ART_KEY: &str = "native_queue_art";
+
+/// The cover each recent queue was started with, by the name "Playing from" shows, newest first.
+/// The engine keeps only the name; the page that started the queue had the picture.
+#[derive(Default)]
+struct SourceArt(Vec<(String, String)>);
+
+impl Global for SourceArt {}
+
+/// A page starts a queue named `name`: the header shows `art` while it plays, after a restart too.
+/// A page with no picture forgets an older one of the same name.
+pub(super) fn remember_art(name: &str, art: Option<String>, cx: &mut App) {
+    let json = {
+        let list = &mut cx.default_global::<SourceArt>().0;
+        list.retain(|(n, _)| n != name);
+        if let Some(art) = art.filter(|a| !a.is_empty()) {
+            list.insert(0, (name.to_owned(), art));
+        }
+        // A few, for Back to; an older queue shows its first song's art.
+        list.truncate(8);
+        serde_json::to_string(list).unwrap_or_default()
+    };
+    nav::state(cx).db.set_setting(ART_KEY, &json);
+}
+
+/// The picture beside "Playing from": the one the page had, else the queue's first song's (an
+/// album's cover, a radio's seed).
+fn source_art(name: &str, q: &Queue, cx: &App) -> SongItem {
+    let saved = cx.try_global::<SourceArt>().and_then(|a| a.0.iter().find(|(n, _)| n == name));
+    let thumbnail = saved
+        .map(|(_, art)| art.clone())
+        .or_else(|| q.items.first().and_then(|s| s.thumbnail.clone()));
+    SongItem { thumbnail, ..Default::default() }
+}
+
 /// Where queue row `i` sits in the list.
 fn list_index(i: usize, autoplay_from: Option<usize>) -> usize {
     i + autoplay_from.is_some_and(|a| i >= a) as usize
@@ -157,6 +211,11 @@ fn another_list(list: u64, playing: Option<&str>, was: (u64, Option<&str>)) -> b
 pub struct QueueList {
     state: Arc<AppState>,
     queue: Entity<Queue>,
+    playback: Entity<Playback>,
+    /// `Queue::left` as of the last queue event, so a playback tick never walks the rows.
+    left: (usize, f64),
+    /// When what is left has played (`ends_at`), as the header shows it.
+    ends: Option<f64>,
     /// What holds this list: the queue tab, the side panel or theater's column. Each of them
     /// leaves and comes back, and every return opens on the playing row (`onMount`).
     panels: Entity<Panels>,
@@ -206,8 +265,11 @@ impl QueueList {
         panels: Entity<Panels>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let playback = cx.global::<nav::Ui>().playback.clone();
         cx.observe(&queue, |this, q, cx| {
             let q = q.read(cx);
+            this.left = q.left();
+            this.ends = ends_at(this.left, this.playback.read(cx));
             let list = list_id(&q.items);
             let playing = q.items.get(q.current).map(|song| song.video_id.clone());
             if another_list(list, playing.as_deref(), (this.list, this.playing.as_deref())) {
@@ -221,6 +283,15 @@ impl QueueList {
             cx.notify();
         })
         .detach();
+        // Only the end time follows playback, and only when it moved: never a redraw per tick.
+        cx.observe(&playback, |this, pb, cx| {
+            let ends = ends_at(this.left, pb.read(cx));
+            if moved(this.ends, ends) {
+                this.ends = ends;
+                cx.notify();
+            }
+        })
+        .detach();
         // The panel left: the next time this list draws, it opens on the playing row again.
         cx.observe(&panels, |this, panels, cx| {
             if !panels.read(cx).queue_open() {
@@ -228,13 +299,20 @@ impl QueueList {
             }
         })
         .detach();
-        let (current, list, playing) = {
+        let (current, list, playing, left) = {
             let q = queue.read(cx);
-            (q.current, list_id(&q.items), q.items.get(q.current).map(|s| s.video_id.clone()))
+            let playing = q.items.get(q.current).map(|s| s.video_id.clone());
+            (q.current, list_id(&q.items), playing, q.left())
         };
+        let ends = ends_at(left, playback.read(cx));
+        let saved = state.db.get_setting(ART_KEY).and_then(|s| serde_json::from_str(&s).ok());
+        cx.set_global(SourceArt(saved.unwrap_or_default()));
         QueueList {
             state,
             queue,
+            playback,
+            left,
+            ends,
             panels,
             scroll: UniformListScrollHandle::new(),
             current,
@@ -330,11 +408,13 @@ impl QueueList {
         let state = self.state.clone();
         let id = ElementId::from(("queue", ix));
         let (list, title) = (cx.entity().downgrade(), SharedString::from(song.title.clone()));
+        // The playing row sits on a card of its own, under the hover wash like any row.
+        let card = current.then(|| cx.theme().muted.opacity(0.6));
         // A TrackRow like any other, faded in place: this list is a small view of its own, so a
         // hover frame redraws only it and the shell (D24).
         let face = motion::hovered(id.clone(), move |h, _, cx| {
             let look = Look { t: h.t, ..Look::REST };
-            let row = tracks::row_face(&id, &song, opts, look, true, None, cx)
+            let row = tracks::row_face(&id, &song, opts, look, true, card, cx)
                 .on_click(move |_, _, _| {
                     engine(&state, move |st| {
                         Box::pin(async move { st.play_index_at(ix, None).await })
@@ -459,61 +539,51 @@ impl QueueList {
         }
     }
 
-    /// The header: where it plays from, what is left, the Autoplay switch; under it Back to and
-    /// Clear queue when there is something for them to do.
+    /// The header: the source's cover, where it plays from and what is left until when; the
+    /// queue's buttons; Back to while there is a queue to go back to.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
         let q = self.queue.read(cx);
-        let (count, secs) = q.left();
-        // "12 songs left · 48 min": what plays before the queue ends or autoplay takes over.
+        let (count, secs) = self.left;
+        let repeating = q.repeat == "all" || q.repeat == "one";
+        // A queue on repeat never ends.
+        let until = self
+            .ends
+            .filter(|_| !repeating)
+            .and_then(|at| chrono::DateTime::from_timestamp(at as i64, 0))
+            .map(|at| {
+                let time =
+                    super::theater::time_of_day(&self.state, at.with_timezone(&chrono::Local));
+                tf("player.left_until", &[("time", &time)])
+            });
+        // "12 songs left · 48 min · until 5:00 PM": what plays before the queue ends or autoplay
+        // takes over.
         let left = match count {
             0 => None,
             1 => Some(t("player.songs_left_one")),
             n => Some(tf("player.songs_left", &[("count", &n.to_string())])),
         }
-        .map(|songs| match format_left(secs) {
-            time if time.is_empty() => songs,
-            time => format!("{songs} · {time}"),
+        .map(|songs| {
+            [Some(songs), Some(format_left(secs)).filter(|s| !s.is_empty()), until]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
         });
-        let (on, queue) = (q.autoplay, self.queue.clone());
-        let autoplay = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(muted)
-            .child(t("player.autoplay"))
-            .child(
-                Switch::new("queue-autoplay")
-                    .checked(on)
-                    .small()
-                    .tooltip(t("settings.playback.autoplay_hint"))
-                    .on_click(move |&on, _, cx| {
-                        queue.update(cx, |q, cx| {
-                            q.autoplay = on;
-                            cx.notify();
-                        });
-                        // shortcut: always this desktop's autoplay; the Tauri command flips a
-                        // linked phone's while the bar shows it. Native has no phone link yet.
-                        nav::run(cx, move |st| {
-                            Box::pin(async move {
-                                st.db.set_setting("autoplay", if on { "true" } else { "false" });
-                                st.autoplay_changed(on).await
-                            })
-                        });
-                    }),
-            );
+        let art = q
+            .source_name
+            .as_deref()
+            .map(|name| cover(&source_art(name, q, cx), 48., crate::theme::radius_md(), 96, cx));
         let top = div()
             .flex_none()
             .px_4()
             .pt_3()
-            .pb_2()
+            .pb_1()
             .flex()
             .items_center()
             .gap_3()
+            .children(art)
             .child(
                 div()
                     .flex_1()
@@ -533,18 +603,104 @@ impl QueueList {
                     .when_some(left, |d, left| {
                         d.child(div().text_xs().text_color(muted).truncate().child(left))
                     }),
-            )
-            .child(autoplay);
-        let small = |id: &'static str| {
-            super::widgets::button(id)
+            );
+
+        // The modes light up when on, as in the player bar.
+        let lit = |on: bool| if on { primary } else { muted };
+        let (shuffle, dynamic, autoplay) = (q.shuffle, q.dynamic, q.autoplay);
+        let (repeat_icon, next_mode, repeat_label) = super::bar::repeat_step(&q.repeat);
+        let (st, queue, save) = (self.state.clone(), self.queue.clone(), self.queue.clone());
+        let st_repeat = st.clone();
+        let tools = div()
+            .flex_none()
+            .px_2()
+            .pb_1()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .child(icon_button(
+                "queue-shuffle",
+                if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
+                16.,
+                t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
+                lit(shuffle),
+                cx,
+                move |_, _, _| engine(&st, |st| Box::pin(async move { st.toggle_shuffle().await })),
+            ))
+            .child(icon_button(
+                "queue-repeat",
+                repeat_icon,
+                16.,
+                repeat_label,
+                lit(repeating),
+                cx,
+                move |_, _, _| {
+                    engine(&st_repeat, move |st| {
+                        Box::pin(async move { st.set_repeat(next_mode).await })
+                    })
+                },
+            ))
+            .child(icon_button(
+                "queue-autoplay",
+                "InfinityIcon",
+                16.,
+                t("player.autoplay"),
+                lit(autoplay),
+                cx,
+                move |_, _, cx| {
+                    let on = !autoplay;
+                    queue.update(cx, |q, cx| {
+                        q.autoplay = on;
+                        cx.notify();
+                    });
+                    // shortcut: always this desktop's autoplay; the Tauri command flips a linked
+                    // phone's while the bar shows it. Native has no phone link yet.
+                    nav::run(cx, move |st| {
+                        Box::pin(async move {
+                            st.db.set_setting("autoplay", if on { "true" } else { "false" });
+                            st.autoplay_changed(on).await
+                        })
+                    });
+                },
+            ))
+            .child(div().flex_1())
+            // The queue as it plays, without what autoplay brought.
+            .child(icon_button(
+                "queue-save",
+                "PlayListAddIcon",
+                16.,
+                t("player.save_queue"),
+                muted,
+                cx,
+                move |_, window, cx| {
+                    let songs = {
+                        let q = save.read(cx);
+                        q.items[..q.autoplay_from().unwrap_or(q.items.len())].to_vec()
+                    };
+                    super::picker::open_many(songs, false, window, cx);
+                },
+            ))
+            // Only what was added by hand: Play next and Add to queue, not the playlist.
+            .child(
+                icon_button(
+                    "queue-clear",
+                    "Delete02Icon",
+                    16.,
+                    t("player.clear_queue"),
+                    muted,
+                    cx,
+                    |_, _, cx| nav::run(cx, |st| Box::pin(async move { st.clear_queued().await })),
+                )
+                .disabled(q.queued() == 0),
+            );
+
+        let back = q.prev_track.clone().map(|title| {
+            super::widgets::button("queue-back")
                 .custom(ghost(muted, cx))
                 .xsmall()
                 .h_7()
                 .px_2()
                 .rounded(crate::theme::radius_md())
-        };
-        let back = q.prev_track.clone().map(|title| {
-            small("queue-back")
                 .min_w_0()
                 .flex_shrink(1.)
                 .icon(Icon::new(Hi("ArrowTurnBackwardIcon")))
@@ -557,28 +713,13 @@ impl QueueList {
                     })
                 })
         });
-        // Only what was added by hand: Play next and Add to queue, not the playlist.
-        let clear = (q.queued() > 0).then(|| {
-            small("queue-clear").ml_auto().flex_none().label(t("player.clear_queue")).on_click(
-                |_, _, cx| nav::run(cx, |st| Box::pin(async move { st.clear_queued().await })),
-            )
-        });
-        div().flex_none().flex().flex_col().child(top).when(
-            back.is_some() || clear.is_some(),
-            |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .pb_1()
-                        .children(back)
-                        .children(clear),
-                )
-            },
-        )
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(tools)
+            .children(back.map(|b| div().flex_none().flex().px_2().pb_1().child(b)))
     }
 }
 
@@ -598,7 +739,7 @@ impl Render for QueueList {
                 .into_any_element();
         }
         let autoplay_from = q.autoplay_from();
-        let ends = q.left().0 == 0 && autoplay_from.is_none() && !q.autoplay && q.repeat == "off";
+        let ends = self.left.0 == 0 && autoplay_from.is_none() && !q.autoplay && q.repeat == "off";
         let (count, row_at) = rows(q.items.len(), autoplay_from, ends);
         let playing = list_index(q.current, autoplay_from);
         if self.panels.read(cx).queue_open() && !self.open {
@@ -742,6 +883,15 @@ mod tests {
         assert!(!another_list(list_id(&longer), Some("a"), was));
         // A click inside the same queue: the same rows, another row playing.
         assert!(!another_list(list_id(&a), Some("b"), was));
+    }
+
+    #[test]
+    fn the_end_time_moves_only_by_more_than_half_a_minute() {
+        assert!(!moved(Some(1000.), Some(1020.)), "tick jitter at a minute's edge");
+        assert!(moved(Some(1000.), Some(1090.)), "a seek");
+        assert!(moved(Some(1000.), None), "paused");
+        assert!(moved(None, Some(1000.)), "playing again");
+        assert!(!moved(None, None));
     }
 
     #[test]
