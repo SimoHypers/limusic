@@ -256,6 +256,8 @@ impl Render for PlayerBar {
         // the player view.
         let empty_click = p.empty_click;
         let (playing, volume, speed) = (pb.playing, pb.volume, pb.speed.max(0.01));
+        // Lit like shuffle while any effect is on.
+        let effects_on = super::effects::effects_on(pb);
         // Shown at the chosen tempo; mpv still seeks in track seconds.
         let (position, duration) = (pb.position / speed, pb.duration / speed);
         let can_seek = pb.duration > 0. && !pb.live;
@@ -594,6 +596,15 @@ impl Render for PlayerBar {
             .flex()
             .items_center()
             .gap_0p5()
+            .child(icon_button(
+                "effects",
+                "PreferenceVerticalIcon",
+                20.,
+                t("dialogs.tempo_pitch.title"),
+                if effects_on { primary } else { fg },
+                cx,
+                |_, window, cx| super::effects::open(window, cx),
+            ))
             .child(
                 icon_button(
                     "lyrics",

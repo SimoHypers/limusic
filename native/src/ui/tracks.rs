@@ -96,6 +96,16 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             }),
         );
     }
+    // The player's own menus (`linksOnly`) reach the effects too.
+    if matches!(from, From::Bar { .. }) {
+        menu = menu.item(
+            PopupMenuItem::new(t("dialogs.tempo_pitch.title"))
+                .icon(Icon::new(Hi("PreferenceVerticalIcon")))
+                .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    super::effects::open(window, cx)
+                }),
+        );
+    }
     {
         let s = song.clone();
         menu = menu.item(

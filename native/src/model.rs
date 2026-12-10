@@ -22,6 +22,9 @@ pub struct Playback {
     pub volume: i64,
     /// Tempo (`playback-params`): the song moves this many seconds a second.
     pub speed: f64,
+    /// Pitch in semitones and the reverb (`playback-params`), for the effects dialog.
+    pub semitones: i32,
+    pub reverb: player::Reverb,
     /// The last `playback-error`, until the next track starts.
     pub error: Option<String>,
 }
@@ -37,6 +40,8 @@ impl Default for Playback {
             duration: 0.,
             volume: 100,
             speed: 1.,
+            semitones: 0,
+            reverb: player::Reverb::default(),
             error: None,
         }
     }
@@ -58,7 +63,11 @@ impl Playback {
                 self.playing = v.as_str() == Some("playing");
             }
             "volume" => self.volume = v.as_i64().unwrap_or(self.volume),
-            "playback-params" => self.speed = v["speed"].as_f64().unwrap_or(1.),
+            "playback-params" => {
+                self.speed = v["speed"].as_f64().unwrap_or(1.);
+                self.semitones = v["semitones"].as_i64().unwrap_or(0) as i32;
+                self.reverb = serde_json::from_value(v["reverb"].clone()).unwrap_or_default();
+            }
             "now-playing" => {
                 self.now = now_playing(v);
                 self.live = v["live"].as_bool() == Some(true);
@@ -87,6 +96,8 @@ impl Playback {
             duration: v["duration"].as_f64().unwrap_or(0.),
             volume: v["volume"].as_i64().unwrap_or(100),
             speed: v["speed"].as_f64().unwrap_or(1.),
+            semitones: v["semitones"].as_i64().unwrap_or(0) as i32,
+            reverb: serde_json::from_value(v["reverb"].clone()).unwrap_or_default(),
             ..Default::default()
         }
     }

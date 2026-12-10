@@ -13,6 +13,7 @@ mod bar;
 mod cards;
 mod covers;
 mod detail;
+mod effects;
 mod grid;
 mod history;
 mod home;
