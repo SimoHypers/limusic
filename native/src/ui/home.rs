@@ -199,9 +199,10 @@ impl HomePage {
             cx,
             async move {
                 let client = limusic_core::pages::metadata_client(&st)?;
-                let home =
+                let mut home =
                     st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())?;
                 if params.is_none() {
+                    find_mixes(&st, client, &mut home).await;
                     save_feed(&st, &home);
                 }
                 Ok(home)
@@ -309,10 +310,13 @@ impl HomePage {
                 match got {
                     Ok(more) => {
                         let at = HEAD + this.sections.len();
-                        let n = more.sections.len();
-                        this.sections.extend(more.sections);
                         // An empty page would leave the end in view with nothing to show: the end.
-                        this.continuation = if n > 0 { more.continuation } else { None };
+                        this.continuation =
+                            if more.sections.is_empty() { None } else { more.continuation };
+                        let mut sections = more.sections;
+                        sections.retain(|s| s.items.len() >= FEWEST);
+                        let n = sections.len();
+                        this.sections.extend(sections);
                         this.list.splice(at..at, n);
                     }
                     Err(e) => {
@@ -769,18 +773,50 @@ fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
     }
 }
 
-/// Top picks out of a feed's first page, each with the title of the shelf it came from, taken out
+/// The fewest cards a YouTube shelf shows with: a row of one to three reads as a scrap, and the
+/// maintainer chose to drop them (D61). Top picks and Home's own rows have their own floors.
+const FEWEST: usize = 4;
+
+/// YouTube can send the account's mixes pages below the first (one account's first page held three
+/// shelves, its mixes two pages on). Up to two more pages come before the feed draws, so Top picks
+/// leads with them instead of whatever shelf came first (D61). Scrolling would load the same pages.
+async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut HomeFeed) {
+    for _ in 0..2 {
+        if home.sections.iter().any(|s| s.kind == Some("mixed_for_you")) {
+            return;
+        }
+        let Some(token) = home.continuation.take() else { return };
+        match st.it.home_continuation(client, &token).await {
+            Ok(more) => {
+                home.continuation = if more.sections.is_empty() { None } else { more.continuation };
+                home.sections.extend(more.sections);
+            }
+            Err(e) => {
+                // The page stays for scrolling to ask for again.
+                tracing::warn!("home: the page after the first failed: {e}");
+                home.continuation = Some(token);
+                return;
+            }
+        }
+    }
+}
+
+/// Top picks out of a feed's first pages, each with the title of the shelf it came from, taken out
 /// of that shelf so nothing shows twice: the mixes YouTube made for the account, then a few of the
 /// day's discoveries and new releases. YouTube sends each account its own home, and any of these
 /// may be missing (D57), so with none of them the first shelf of cards leads instead; a shelf of
-/// songs never does, its rows are no cards. Shelves left empty go.
+/// songs never does, its rows are no cards. A shelf it would leave under `FEWEST` gives all it has,
+/// and every shelf under `FEWEST` goes (D61).
 fn take_picks(sections: &mut Vec<Section>) -> (Vec<BrowseItem>, Vec<String>) {
     const FROM: [(&str, usize); 3] =
         [("mixed_for_you", usize::MAX), ("daily_discover", 4), ("new_releases", 4)];
     let (mut picks, mut labels) = (Vec::new(), Vec::new());
     for (kind, most) in FROM {
         if let Some(s) = sections.iter_mut().find(|s| s.kind == Some(kind)) {
-            let n = most.min(s.items.len());
+            let n = match s.items.len() {
+                n if n < most.saturating_add(FEWEST) => n,
+                _ => most,
+            };
             labels.extend(std::iter::repeat_n(s.title.clone(), n));
             picks.extend(s.items.drain(..n));
         }
@@ -792,7 +828,7 @@ fn take_picks(sections: &mut Vec<Section>) -> (Vec<BrowseItem>, Vec<String>) {
             picks = std::mem::take(&mut s.items);
         }
     }
-    sections.retain(|s| !s.items.is_empty());
+    sections.retain(|s| s.items.len() >= FEWEST);
     (picks, labels)
 }
 
@@ -835,12 +871,19 @@ mod tests {
             shelf("Mixed for you", Some("mixed_for_you"), &["playlist"; 3]),
         ];
         let (picks, labels) = take_picks(&mut feed);
-        assert_eq!(picks.len(), 7);
+        // Four of six new releases would leave a scrap of two: all six come.
+        assert_eq!(picks.len(), 9);
         assert_eq!(labels[0], "Mixed for you");
-        assert_eq!(labels[6], "New releases");
-        // The mixes' shelf is gone, two new releases stay, the songs are untouched.
+        assert_eq!(labels[8], "New releases");
         let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
-        assert_eq!(left, [("Quick picks", 8), ("New releases", 2)]);
+        assert_eq!(left, [("Quick picks", 8)]);
+        // Eight leave four, which stay a shelf; a shelf of three is dropped.
+        let mut feed = vec![
+            shelf("New releases", Some("new_releases"), &["album"; 8]),
+            shelf("Thin", None, &["album"; 3]),
+        ];
+        let (picks, _) = take_picks(&mut feed);
+        assert_eq!((picks.len(), feed.len(), feed[0].items.len()), (4, 1, 4));
     }
 
     #[test]
