@@ -753,7 +753,7 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
 /// already looks that way: YouTube names each account's shelves its own way, but no two running
 /// look alike.
 fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
-    use cards::Shape::{Cards, Large, Lead, Ranked, Tiles};
+    use cards::Shape::{Cards, Grid, Large, Lead, Ranked, Tiles};
     let mut above = None;
     sections
         .iter()
@@ -762,6 +762,7 @@ fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
             // Plain cards look like what they hold: 16:9 videos and posters are no square covers.
             let look = |shape| (shape, mode.filter(|_| shape == Cards));
             let shape = match s.kind {
+                Some("quick_picks") if mode == Some("song") => Grid,
                 Some("trending") => Ranked,
                 Some("new_releases" | "fresh_finds") => Lead,
                 Some("featured_playlists" | "community") => Tiles,
@@ -919,6 +920,7 @@ mod tests {
     fn a_shelf_takes_its_shape_from_what_it_holds_and_never_repeats_the_one_above() {
         use cards::Shape::*;
         let feed = [
+            shelf("Quick picks", Some("quick_picks"), &["song"; 20]),
             shelf("Forgotten favorites", Some("forgotten"), &["song"; 8]),
             shelf("Daily discover", None, &["song"; 8]),
             shelf("More songs", None, &["song"; 8]),
@@ -929,7 +931,10 @@ mod tests {
             shelf("Artists", None, &["artist"; 6]),
             shelf("More artists", None, &["artist"; 6]),
         ];
-        assert_eq!(shapes(&feed), [Cards, Large, Cards, Lead, Tiles, Tiles, Large, Cards, Cards]);
+        assert_eq!(
+            shapes(&feed),
+            [Grid, Cards, Large, Cards, Lead, Tiles, Tiles, Large, Cards, Cards]
+        );
     }
 
     #[test]

@@ -52,6 +52,12 @@ const LARGE_W: f32 = 200.;
 const TILE_W: f32 = 2. * CARD_W + GAP;
 const TILE_H: f32 = 112.;
 const TILE_ART: f32 = 96.;
+/// A song tile in Quick picks' grid (D61), and how many stand in a column. The play button is the
+/// cover's own, so the cover is the button with 8px round it.
+const GRID_W: f32 = 300.;
+const GRID_H: f32 = 64.;
+const GRID_ART: f32 = 48.;
+const GRID_ROWS: usize = 4;
 
 /// A song card as the queue takes it (`asSong`): the links, the album and the upload flag ride
 /// along, or the player bar's artist and the menu's "Go to album" have nothing to open.
@@ -445,6 +451,57 @@ fn tile_face(
         )
         .child(more_spot(id, live, look.t, 8., TILE_H - 40., bg.opacity(0.9), fg))
         .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
+}
+
+/// A song in Quick picks' grid (D61): a small cover beside the title and artist, a hairline under
+/// it unless it ends its column. The cover dims and takes the play button as a card's does, and the
+/// ⋯ fades in at the right.
+fn song_tile(item: &BrowseItem, last: bool, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        song_tile_face(item, id, look, live, on, last, cx)
+    })
+}
+
+fn song_tile_face(
+    item: &BrowseItem,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    last: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg, primary) = (theme.background, theme.foreground, theme.primary);
+    let radius = theme::radius_md();
+    let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(GRID_W))
+        .h(px(GRID_H))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_3()
+        .when(!last, |d| d.border_b_1().border_color(fg.opacity(0.06)))
+        // Opaque over the tile it covers; over Home's header canvas the layer paints the base.
+        .when(!live && !hover::under(), |d| d.bg(bg))
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(
+            div()
+                .relative()
+                .size(px(GRID_ART))
+                .flex_none()
+                .child(div().absolute().inset_0().child(cover(&song, GRID_ART, radius, 120, cx)))
+                .when(!live, |d| d.child(dim(radius, look.t)))
+                .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
+                .child(play_spot(item, id, live, look, cx)),
+        )
+        // Room at the right for the ⋯, so it never lands on the words.
+        .child(div().flex_1().min_w_0().pr_10().child(caption(item, false, true, on, cx)))
+        .child(more_spot(id, live, look.t, 0., (GRID_H - 32.) / 2., bg.opacity(0.9), fg))
 }
 
 /// A card whose play count leads its caption as big type (Heavy rotation, D60): `item.play_count`.
@@ -1287,6 +1344,9 @@ pub enum Shape<'a> {
     Tiles,
     /// Bigger cards, fewer to a screen: a calmer row (Listen again).
     Large,
+    /// Songs as small tiles, `GRID_ROWS` to a column, the columns paged sideways (`song_tile`;
+    /// Quick picks, D61).
+    Grid,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1376,14 +1436,20 @@ pub fn seeded_shelf(
             (Shape::Ranked, _) => RANK_W + CARD_W,
             (Shape::Tiles, _) => TILE_W,
             (Shape::Large, _) => LARGE_W,
+            (Shape::Grid, _) => GRID_W,
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
+    // What the row runs in steps of: an item, or a grid's column of them.
+    let units = match shape {
+        Shape::Grid => items.len().div_ceil(GRID_ROWS),
+        _ => items.len(),
+    };
     // A lead card comes first, and the windowed run of the rest starts after it.
     let base = usize::from(matches!(shape, Shape::Lead) && !items.is_empty());
     let at = if base == 1 { PAD + LEAD_W + GAP } else { PAD };
     // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
-    let content = at + PAD + (items.len() - base) as f32 * slot;
+    let content = at + PAD + (units - base) as f32 * slot;
     let laid = f32::from(scroll.bounds().size.width);
     let (left, end) = if laid > 0. {
         (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
@@ -1452,7 +1518,7 @@ pub fn seeded_shelf(
                 .child(if can_right { arrow(1.) } else { gap() }),
         );
     }
-    let shown = on_screen(scroll, items.len() - base, slot, view, at);
+    let shown = on_screen(scroll, units - base, slot, view, at);
     let shown = shown.start + base..shown.end + base;
     let first = (base == 1).then(|| {
         let tint = tint_of(&items[0], window, cx);
@@ -1465,6 +1531,48 @@ pub fn seeded_shelf(
     };
     // The flex gap sits after a spacer too, so each is a gap short of its room.
     let spacer = |w: f32| div().flex_none().w(px(w - GAP));
+    let cells: Vec<AnyElement> = match shape {
+        // A grid's run is in columns: each holds the next `GRID_ROWS` songs.
+        Shape::Grid => shown
+            .clone()
+            .map(|c| {
+                let rows = c * GRID_ROWS..((c + 1) * GRID_ROWS).min(items.len());
+                let last = rows.end - 1;
+                div()
+                    .w(px(GRID_W))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .children(items[rows.clone()].iter().zip(rows).map(|(item, i)| {
+                        let id = SharedString::from(format!("{key}-{i}"));
+                        song_tile(item, i == last, id.into(), cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect(),
+        _ => items[shown.clone()]
+            .iter()
+            .zip(shown.clone())
+            .map(|(item, i)| {
+                let id = SharedString::from(format!("{key}-{i}"));
+                // A shelf keeps its form even where one item does not fit it: a stray song in an
+                // artist shelf gets the plain card, not a poster it is not.
+                match (shape, mode, item.kind) {
+                    (Shape::Picks(labels), _, _) => {
+                        let label = labels.get(i).map_or("", String::as_str);
+                        pick(item, label, tints[i - shown.start], id, cx)
+                    }
+                    (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
+                    (Shape::Counts, _, _) => counted(item, id.into(), cx),
+                    (Shape::Tiles, _, _) => tile(item, id.into(), cx),
+                    (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, cx),
+                    (_, Some("artist"), "artist") => portrait(item, id, cx),
+                    (_, Some("video"), _) => wide(item, id, cx),
+                    _ => card(item, id, cx),
+                }
+            })
+            .collect(),
+    };
     let row = div()
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
@@ -1479,25 +1587,8 @@ pub fn seeded_shelf(
         .child(spacer(PAD))
         .children(first)
         .when(shown.start > base, |d| d.child(spacer((shown.start - base) as f32 * slot)))
-        .children(items[shown.clone()].iter().zip(shown.clone()).map(|(item, i)| {
-            let id = SharedString::from(format!("{key}-{i}"));
-            // A shelf keeps its form even where one item does not fit it: a stray song in an
-            // artist shelf gets the plain card, not a poster it is not.
-            match (shape, mode, item.kind) {
-                (Shape::Picks(labels), _, _) => {
-                    let label = labels.get(i).map_or("", String::as_str);
-                    pick(item, label, tints[i - shown.start], id, cx)
-                }
-                (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
-                (Shape::Counts, _, _) => counted(item, id.into(), cx),
-                (Shape::Tiles, _, _) => tile(item, id.into(), cx),
-                (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, cx),
-                (_, Some("artist"), "artist") => portrait(item, id, cx),
-                (_, Some("video"), _) => wide(item, id, cx),
-                _ => card(item, id, cx),
-            }
-        }))
-        .when(shown.end < items.len(), |d| d.child(spacer((items.len() - shown.end) as f32 * slot)))
+        .children(cells)
+        .when(shown.end < units, |d| d.child(spacer((units - shown.end) as f32 * slot)))
         .child(spacer(PAD));
     div().flex().flex_col().child(head).child(row)
 }
