@@ -359,6 +359,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   in columns of `GRID_ROWS` songs: its units, spacers and arrows count columns, not items (D61).
   A wider first card broke the pitch and needed its own offset; every `Lead` card is now one
   width (D63).
+- **A list row never reads its own `ListState`** (`bounds_for_item`, `logical_scroll_top`): the
+  list holds its state mutably borrowed while it builds rows, and the app panics with "RefCell
+  already mutably borrowed" on opening the page. Measure in `render`, before the list draws, and
+  keep the number in a field the row reads (`DetailPage::row_w`, D66).
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).

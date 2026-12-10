@@ -120,6 +120,9 @@ pub struct DetailPage {
     /// The columns the rows show: the ones chosen that this list fills and its width fits, set
     /// each render.
     cols: Set,
+    /// The list's width, measured each render before the list draws: a row may not ask the list
+    /// itself while it is being drawn (its state is borrowed then).
+    row_w: f32,
     /// Which column picker is open: the header's in the list, or its pinned copy.
     cols_open: Option<&'static str>,
     /// Date added in the app's language.
@@ -187,6 +190,7 @@ impl DetailPage {
             pending: None,
             plays_loading: false,
             cols: Set::default(),
+            row_w: 0.,
             cols_open: None,
             dates: {
                 let st = nav::state(cx);
@@ -1216,7 +1220,7 @@ impl DetailPage {
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wash = self.wash_art(window, cx);
         let filter = self.filter_box("common.search_this_album", window, cx);
-        let width = self.header_width(window);
+        let width = self.row_w;
         let plays = self.your_plays();
         let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
@@ -1333,14 +1337,6 @@ impl DetailPage {
             .into_any_element()
     }
 
-    /// The header's width: its row's last bounds, or the window less the sidebar before that.
-    fn header_width(&self, window: &Window) -> f32 {
-        self.list.bounds_for_item(0).map_or_else(
-            || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
-            |b| f32::from(b.size.width),
-        )
-    }
-
     /// This device's plays of the page's songs, a song in it twice counted once; none at zero.
     fn your_plays(&self) -> Option<i64> {
         let plays = self.plays.as_ref()?;
@@ -1399,7 +1395,7 @@ impl DetailPage {
     /// description, then Play, Shuffle, select, the ⋮, and the filter and sort at the row's end.
     fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.filter_box("common.search_this_playlist", window, cx);
-        let width = self.header_width(window);
+        let width = self.row_w;
         let plays = self.your_plays();
         let Some(Data::Playlist(p)) = &self.data else { return div().into_any_element() };
         let Page::Playlist(id) = &self.page else { return div().into_any_element() };
@@ -2482,10 +2478,11 @@ impl Render for DetailPage {
         // Which columns fit goes by the list's own width (`fitColumns`), so it follows the sidebar
         // and the queue panel as well as the window. The row at the top is always laid out.
         let top = self.list.logical_scroll_top();
-        let width = self.list.bounds_for_item(top.item_ix).map_or_else(
+        self.row_w = self.list.bounds_for_item(top.item_ix).map_or_else(
             || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
             |b| f32::from(b.size.width),
-        ) - if album { 48. } else { 32. };
+        );
+        let width = self.row_w - if album { 48. } else { 32. };
         let chosen = columns::chosen(cx);
         self.cols = columns::fit(self.available_cols().and(chosen), width);
         if self.cols.has(Col::Mine) && self.plays.is_none() {
