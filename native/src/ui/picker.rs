@@ -787,7 +787,10 @@ pub(super) fn add(
                     }
                     out.done += 1;
                 }
-                Err(e) => {
+                Err((added, e)) => {
+                    if added > 0 {
+                        out.added.push((target.id.clone(), target.title.clone(), added));
+                    }
                     out.error = Some(e);
                     break;
                 }
@@ -813,32 +816,35 @@ pub(super) fn add(
 }
 
 /// One playlist: a playlist on this machine takes the lot in one write, a YouTube one a request per
-/// song. Answers how many went in and how many it already held.
+/// song. Answers how many went in and how many it already held; a failure carries how many went in
+/// before it, so the counts still move for those.
 async fn add_one(
     st: &Arc<AppState>,
     songs: &[SongItem],
     target: &BrowseItem,
     mode: Mode,
     who: &serde_json::Value,
-) -> Result<(usize, usize), String> {
+) -> Result<(usize, usize), (usize, String)> {
     if is_local_playlist(&target.id) {
-        let went = writes::add_to_local_playlist(st, &target.id, songs.to_vec())?;
+        let went =
+            writes::add_to_local_playlist(st, &target.id, songs.to_vec()).map_err(|e| (0, e))?;
         let added = went.iter().filter(|went| **went).count();
         return Ok((added, songs.len() - added));
     }
     let mut added = 0usize;
     for song in songs {
         if st.account_snapshot() != *who {
-            return Err(t("selection.account_changed"));
+            return Err((added, t("selection.account_changed")));
         }
         let went = writes::add_to_playlist(st, &target.id, &song.video_id, mode == Mode::Anyway)
             .await
             .map_err(|e| {
-                if e == NOT_EDITABLE {
+                let e = if e == NOT_EDITABLE {
                     tf("toasts.playlist_not_editable", &[("playlist", &target.title)])
                 } else {
                     e
-                }
+                };
+                (added, e)
             })?;
         added += usize::from(went);
     }
