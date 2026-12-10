@@ -114,6 +114,7 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
         hover::hold(cx, card, true);
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
+    let art = item.thumbnail.clone();
     let st = nav::state(cx);
     let source = item.clone();
     let fetch = {
@@ -141,7 +142,10 @@ pub fn play_item(item: &BrowseItem, shuffle: bool, card: Option<ElementId>, cx: 
             Ok((items, from, more)) => {
                 // Only a play that started goes to Jump back in.
                 super::home::note_recent(&st, &source);
-                cx.update(nav::open_player);
+                cx.update(|cx| {
+                    super::queue::remember_art(&title, art, cx);
+                    nav::open_player(cx)
+                });
                 let _ = limusic_core::rt::spawn(async move {
                     st.play_tracks(items, None, from, Some(title), shuffle, more, None).await
                 })
@@ -168,21 +172,30 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
         return nav::enqueue(cx, vec![as_song(item)], next, None, None);
     }
     let (kind, id, title) = (item.kind, item.id.clone(), item.title.clone());
+    // Its block in the queue is named as the card is, so its heading and "Playing from" find this.
+    super::queue::remember_art(&title, item.thumbnail.clone(), cx);
     nav::try_run(cx, move |st| async move {
         let got = if kind == "album" {
             limusic_core::pages::album(&st, id.clone())
                 .await
-                .map(|a| (a.items, a.title, a.continuation))
+                .map(|a| (a.items, a.playlist_id, a.continuation))
         } else {
+            let source = (id != ON_REPEAT_ID).then(|| id.clone());
             limusic_core::pages::playlist(&st, id.clone(), None, None)
                 .await
-                .map(|p| (p.items, p.title, p.continuation))
+                .map(|p| (p.items, source, p.continuation))
         };
-        let (items, name, more) = got.map_err(|e| {
+        let (items, source, more) = got.map_err(|e| {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
-        let (n, from) = (items.len(), Some(name.unwrap_or(title)));
+        // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
+        // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
+        if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
+            st.play_tracks(items, None, source, Some(title), false, more, None).await;
+            return Ok(None);
+        }
+        let (n, from) = (items.len(), Some(title));
         if next {
             st.play_next(items, from).await;
         } else {

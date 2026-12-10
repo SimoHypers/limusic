@@ -1096,6 +1096,32 @@ album's with no label read as inconsistent. The big count beside the caption was
 **Binds:** mixes are never Top picks. Top picks depends on no particular shelf (D57). A word on a
 picture is a tag at its bottom right that yields to the ⋯ (`cards::Tag`).
 
+### D64. The queue header goes past the Tauri app's, and the UI remembers its source's cover (2026-12-10, from the maintainer)
+Refines D39.
+**Decision:** the queue header shows the source's picture beside
+"Playing from", the time left with the clock time it runs out ("until 5:00 PM", only while
+playing and not on repeat), and one row of icon buttons: shuffle, repeat and autoplay, lit in the
+primary colour when on, then Save queue to playlist (without autoplay's rows) and a Clear menu:
+Clear added songs (Play next and Add to queue, off when there are none) or Clear entire queue
+(`AppState::clear_queue`: playback stops, nothing is current, and the cleared queue becomes the
+one Back to restores, so the empty panel offers it as an undo). The Autoplay switch is gone. The
+playing row sits on a `muted` card at 60%. "Playing from" and its picture follow the playing row's
+block: an album or playlist added with Play next or Add to queue (`queued_from`) names itself
+while it plays. Upcoming rows get a heading where their block changes ("Continue
+playing"): "Up next / From X" over an added album, "Up next / Added by you" over songs added one
+at a time, "Continue playing / From <source>" when the queue's own list resumes, and autoplay's in
+the same shape; none while shuffled, when the blocks are mixed into one list (the maintainer
+found a shuffled queue cut into many one-song sections); each a 56px list row, so the list stays uniform. The engine keeps only the source's name, so the picture comes from
+the page: whatever starts a queue from a page calls `queue::remember_art(name, picture)`, which
+keeps the last eight names in the `native_queue_art` setting; a queue with no picture remembered
+shows its first song's art (an album's cover, a radio's seed).
+**Why:** the maintainer asked for the queue's buttons and the source's cover. Shuffle and repeat
+repeat the player bar's on purpose: here they act on the list being read. Carrying the picture
+through the engine would change `play_tracks`, the saved queue and the phone link for something
+only this header draws.
+**Binds:** a new way to start or queue songs from something with a picture calls `remember_art`
+with the name it passes as `source_name` or `from`. Every repeat button takes `bar::repeat_step`.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
