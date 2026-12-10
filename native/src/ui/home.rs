@@ -840,14 +840,15 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
     }
 }
 
-/// How Home draws each shelf, so a glance tells one from another on any account's feed (D60, D61).
-/// A kind Home knows keeps its own shape. Any other takes one from what it holds (albums lead with
-/// a wide card, playlists are tiles, songs cards), or the next one along when the shelf above
-/// already looks that way: YouTube names each account's shelves its own way, but no two running
-/// look alike.
+/// How Home draws each shelf, so a glance tells one from another on any account's feed (D60 to
+/// D62). A kind Home knows keeps its own shape. Any other takes one from what it holds (albums lead
+/// with a wide card, playlists are banners, tiles or large cards, songs cards), the one the page
+/// has drawn least so far and never the look of the shelf above: YouTube names each account's
+/// shelves its own way, but no two running look alike and no look takes over the page.
 fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
-    use cards::Shape::{Cards, Grid, Large, Lead, Ranked, Tiles};
+    use cards::Shape::{Banner, Cards, Grid, Large, Lead, Ranked, Tiles};
     let mut above = None;
+    let mut used: Vec<cards::Shape<'static>> = Vec::new();
     sections
         .iter()
         .map(|s| {
@@ -858,20 +859,21 @@ fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
                 Some("quick_picks") if mode == Some("song") => Grid,
                 Some("trending") => Ranked,
                 Some("new_releases" | "fresh_finds") => Lead,
-                Some("featured_playlists" | "community") => Tiles,
                 Some("listen_again") => Large,
                 _ => {
                     let options: &[cards::Shape<'static>] = match mode {
                         Some("album") => &[Lead, Cards],
-                        Some("playlist") => &[Tiles, Large],
+                        Some("playlist") => &[Banner, Large, Tiles],
                         Some("song") => &[Cards, Large],
                         _ => &[Cards],
                     };
-                    let fresh = options.iter().find(|&&o| Some(look(o)) != above);
-                    *fresh.unwrap_or(&options[0])
+                    let count = |o: &cards::Shape| used.iter().filter(|&u| u == o).count();
+                    let fresh = options.iter().filter(|&&o| Some(look(o)) != above);
+                    *fresh.min_by_key(|&o| count(o)).unwrap_or(&options[0])
                 }
             };
             above = Some(look(shape));
+            used.push(shape);
             shape
         })
         .collect()
@@ -1072,7 +1074,7 @@ mod tests {
         ];
         assert_eq!(
             shapes(&feed),
-            [Grid, Cards, Large, Cards, Lead, Tiles, Tiles, Large, Cards, Cards]
+            [Grid, Cards, Large, Cards, Lead, Banner, Tiles, Banner, Cards, Cards]
         );
     }
 
