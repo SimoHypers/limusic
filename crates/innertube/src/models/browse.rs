@@ -266,6 +266,10 @@ pub struct PlaylistPage {
     /// with `InnerTube::playlist_suggestions`. Withheld on anyone else's playlist, where the same
     /// token pages to related playlists instead.
     pub suggestions: Option<String>,
+    /// Who made it: the header's facepile (an older header's strapline), with the channel it
+    /// links when it links one, and their picture.
+    pub owner: Option<ArtistRun>,
+    pub owner_thumbnail: Option<String>,
 }
 
 /// A page of extra tracks fetched via a continuation token.
@@ -560,6 +564,7 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         .and_then(|i| i.as_str())
         == Some("PEOPLE");
     let contributor = collaborative && (banner || !find_all(root, "votingViewModel").is_empty());
+    let (owner, owner_thumbnail) = header.map(playlist_owner).unwrap_or_default();
     PlaylistPage {
         title,
         subtitle,
@@ -574,6 +579,8 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         contributor,
         sort_menu: sort_menu(root),
         suggestions: owned.then(|| suggestions_token(root)).flatten(),
+        owner,
+        owner_thumbnail,
     }
 }
 
@@ -1335,7 +1342,35 @@ pub(crate) fn podcast_show_id(browse_id: &str, root: &Value) -> Option<String> {
     (episodes && playlist_header(root).is_none()).then(|| format!("MPSP{id}"))
 }
 
-/// The playlist/album header node — recursion finds the detail renderer even when it's wrapped in
+/// A playlist header's maker and their picture: the facepile's name and the channel it opens, or
+/// an older header's strapline. A collaborative facepile opens the Collaborate panel instead, so
+/// its name links nowhere.
+fn playlist_owner(header: &Value) -> (Option<ArtistRun>, Option<String>) {
+    const CHANNEL: &str =
+        "/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId";
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let face = header.pointer("/facepile/avatarStackViewModel");
+    let named = text(face.and_then(|f| f.pointer("/text/content")));
+    let owner = match named.filter(|n| !n.trim().is_empty()) {
+        Some(name) => {
+            Some(ArtistRun { text: name, id: text(face.and_then(|f| f.pointer(CHANNEL))) })
+        }
+        None => header.pointer("/straplineTextOne/runs/0").and_then(|r| {
+            Some(ArtistRun {
+                text: text(r.get("text"))?,
+                id: text(r.pointer("/navigationEndpoint/browseEndpoint/browseId")),
+            })
+        }),
+    };
+    let picture = face
+        .and_then(|f| f.pointer("/avatars/0/avatarViewModel/image/sources"))
+        .and_then(Value::as_array)
+        .and_then(|s| text(s.last().and_then(|s| s.get("url"))))
+        .or_else(|| header.get("straplineThumbnail").and_then(last_thumbnail));
+    (owner, picture)
+}
+
+/// The playlist/album header node: recursion finds the detail renderer even when it's wrapped in
 /// an editable-playlist header.
 fn playlist_header(root: &Value) -> Option<&Value> {
     ["musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer"]
@@ -1976,6 +2011,37 @@ mod tests {
                 "identifier": { "tag": "PAplaylist_collaborate" } } } } } } } });
         assert!(!parse_playlist(&page(owner_only)).collaborative);
         assert!(parse_playlist(&page(collab)).collaborative);
+    }
+
+    /// The header names its maker in the facepile (the channel it opens, the avatar's largest
+    /// source); an older header keeps it in the strapline.
+    #[test]
+    fn a_playlist_header_names_its_owner() {
+        let page = |header: serde_json::Value| {
+            json!({ "contents": { "sectionListRenderer": { "contents": [
+                { "musicResponsiveHeaderRenderer": header }
+            ] } } })
+        };
+        let p = parse_playlist(&page(json!({
+            "subtitle": { "runs": [{ "text": "Playlist" }, { "text": " • " }, { "text": "Public" },
+                { "text": " • " }, { "text": "2024" }] },
+            "facepile": { "avatarStackViewModel": {
+                "text": { "content": "Some Maker" },
+                "avatars": [{ "avatarViewModel": { "image": { "sources": [
+                    { "url": "https://yt3/small" }, { "url": "https://yt3/big" }] } } }],
+                "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": {
+                    "browseEndpoint": { "browseId": "UCmaker" } } } } } } }
+        })));
+        let owner = p.owner.unwrap();
+        assert_eq!((owner.text.as_str(), owner.id.as_deref()), ("Some Maker", Some("UCmaker")));
+        assert_eq!(p.owner_thumbnail.as_deref(), Some("https://yt3/big"));
+
+        let old = parse_playlist(&page(json!({
+            "subtitle": { "runs": [{ "text": "Playlist" }] },
+            "straplineTextOne": { "runs": [{ "text": "Old Maker", "navigationEndpoint": {
+                "browseEndpoint": { "browseId": "UCold" } } }] }
+        })));
+        assert_eq!(old.owner.and_then(|o| o.id).as_deref(), Some("UCold"));
     }
 
     /// A collaborative playlist someone only saved keeps the Collaborate facepile, so only the

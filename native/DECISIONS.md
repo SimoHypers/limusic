@@ -1166,6 +1166,38 @@ window, not to Home.
 page (a retry on an error state stays). A search field with suggestions implements `suggest::Host`
 and draws `suggest::keys` and `suggest::panel`; no page keeps a typeahead of its own.
 
+### D66. Album and playlist headers: a big cover, a title sized to fit, the facts as badges (2026-12-11, from the maintainer)
+Refines D39.
+**Decision:** the album and playlist pages share one header shape (`detail::hero`), sized from
+the window less the sidebar and any side panel beside the page (`page_width`), never from the
+list's last layout. From 1000 px of page the cover (18% of it, 220 to 248 px) sits beside a
+column of the title, who made it, the badges and the buttons; the column ends level with the
+cover and never rises above its top. Under 1000 px a 152 px cover (120 under 560) sits beside the
+title and maker alone, the badges and buttons running the page's width under both. The title is
+the heading face, bold, measured with the text system at 64 px and set at the largest of 64, 56,
+48, 44 or 40 that fits one line (44 at most on a compact page), else 40 or 34 over two, else 28,
+cut after two (`title_size`). Who made it: an album's artists, a playlist's owner (the header's
+facepile, or an older header's strapline), with their picture, linking to their channel. Badges,
+each one fact with its icon: an album's kind (YouTube's word: Album, EP, Single), year, song
+count, length, Explicit; a playlist's privacy (your own), On this device, Collab, views, song
+count, length, "Updated <date>" (the newest song's day, once every row is in); on both "Played N
+times" (this device's plays of its songs, each song once). Buttons: Play and Shuffle as pills,
+select and the ⋮ as bordered circles. Under all of it, at the page's width, the description, then
+a row with the song filter at the start and a playlist's sort at the end. The kicker line above
+the title is gone: an album's first badge says what it is. The album keeps its wash and the
+playlist its picture backdrop. The playlist's cover is asked for at the backdrop's size, so the
+two share one download.
+**Why:** the maintainer asked for a bigger cover, a more prominent title and badges built from
+what YouTube sends. YouTube sends no genre, so none is shown; the counts and length were already
+in the subtitles, and the plays and the update date are this device's own. The first build
+failed on a narrower window (maintainer's recording, 2026-12-11): a guessed title width broke
+short titles over two lines, the description and the filter grew the column above the cover, and
+a size read from the list's last layout stayed small after the window grew until something
+redrew. A playlist with every fact as a badge was too much: its kind and year were dropped.
+**Binds:** a new fact about an album or playlist is a `badge` in that row, not another line of
+text, and earns its place against the ones there. An artist or mood header that takes this shape
+is a question first.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

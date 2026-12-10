@@ -91,6 +91,8 @@ pub async fn playlist(
             contributor: false,
             sort_menu: None, // built from local history, so YouTube has no order to give
             suggestions: None,
+            owner: None,
+            owner_thumbnail: None,
         });
     }
     if is_local_playlist(&id) {
@@ -348,6 +350,8 @@ pub fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPa
         contributor: false,
         sort_menu: None, // no server to keep an order, so every sort is done on the page
         suggestions: None, // YouTube suggests only for its own playlists
+        owner: None,
+        owner_thumbnail: None,
     })
 }
 /// Lowercase, accents off, apostrophes gone ("don't" is "dont"), `&` as "and", anything else that

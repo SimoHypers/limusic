@@ -8,7 +8,7 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-11, `feat/gpui-native` at 808afad4.
+Last full check: 2026-12-11, `feat/gpui-native` at 67edff1b.
 
 ## Overview
 
@@ -172,6 +172,9 @@ help right now: see "What to test" in [README.md](README.md).
 ### Album, playlist and artist pages
 
 - [x] Each page's own header and layout (f806d951, 2ce1f348)
+- [x] Past the Tauri app (D66): album and playlist headers with a big cover, a title sized to
+      fit, the maker's picture and name, the facts as badges, a compact layout for narrow
+      windows, the filter and sort under the header (978c7f31, c84198b9)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
