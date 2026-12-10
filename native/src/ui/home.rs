@@ -598,15 +598,21 @@ impl HomePage {
                 };
                 let more =
                     cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
+                let seed = cards::Seed {
+                    strapline: s.strapline.as_deref(),
+                    picture: s.seed.as_deref(),
+                    round: s.seed_round,
+                };
                 // Nothing but space between shelves (#319): any closer than 48px and a heading
                 // reads as the caption of the row above it. No side padding: a shelf runs to the
                 // page's edge and keeps its own margin.
                 div()
                     .pb_12()
                     .when(ix == HEAD && self.picks.is_empty(), |d| d.pt_4())
-                    .child(cards::shelf(
+                    .child(cards::seeded_shelf(
                         &format!("home-{ix}"),
                         &title,
+                        Some(&seed),
                         &s.items,
                         None,
                         more,
@@ -807,6 +813,9 @@ mod tests {
             items: items.iter().map(|&k| item(k)).collect(),
             more_browse_id: None,
             more_params: None,
+            strapline: None,
+            seed: None,
+            seed_round: false,
         }
     }
 

@@ -80,6 +80,16 @@ pub struct Section {
     pub more_browse_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_params: Option<String>,
+    /// The small line YouTube sets over some titles ("SIMILAR TO" over an artist's name, "MORE
+    /// FROM" over an album's, the account's name over Listen again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strapline: Option<String>,
+    /// The picture beside such a title: the artist, album or account the shelf grew from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    /// That picture is round (an artist or an account), not square (an album or a playlist).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed_round: bool,
 }
 
 /// A mood/genre filter chip above the home feed (`chipCloudChipRenderer`): its label plus the
@@ -393,7 +403,26 @@ pub fn parse_home(root: &Value) -> HomePage {
             let more_params =
                 more.and_then(|e| e.get("params")).and_then(Value::as_str).map(str::to_owned);
             let kind = super::home_shelves::kind(&title, more_browse_id.as_deref());
-            sections.push(Section { title, kind, items, more_browse_id, more_params });
+            let strapline = header.and_then(|h| runs_text(h.get("strapline")));
+            let thumb = header.and_then(|h| h.get("thumbnail"));
+            let seed = thumb.and_then(last_thumbnail);
+            // Round when YouTube crops it so, or when it is a person: an artist or a channel.
+            let seed_round = thumb.is_some_and(|t| {
+                find_first_str(t, "thumbnailCrop").as_deref() == Some("MUSIC_THUMBNAIL_CROP_CIRCLE")
+                    || find_first_str(t, "pageType").is_some_and(|p| {
+                        p == "MUSIC_PAGE_TYPE_ARTIST" || p == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+                    })
+            });
+            sections.push(Section {
+                title,
+                kind,
+                items,
+                more_browse_id,
+                more_params,
+                strapline,
+                seed,
+                seed_round,
+            });
         }
     }
     HomePage { chips, sections, continuation: continuation_token(root) }
@@ -1673,6 +1702,54 @@ mod tests {
         odd["sections"][0]["kind"] = "some_new_shelf".into();
         let back: HomePage = serde_json::from_value(odd).unwrap();
         assert_eq!(back.sections[0].kind, None);
+    }
+
+    /// A shelf YouTube grew from one artist or album says so over its title, with that seed's
+    /// picture beside it ("SIMILAR TO" over an artist's name); the round crop marks a person.
+    #[test]
+    fn a_seeded_shelf_keeps_its_strapline_and_picture() {
+        let card = json!({ "musicTwoRowItemRenderer": {
+            "title": { "runs": [{ "text": "An album" }] },
+            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_x" } }
+        } });
+        let shelf = |header: Value| {
+            json!({ "musicCarouselShelfRenderer": {
+            "header": { "musicCarouselShelfBasicHeaderRenderer": header },
+            "contents": [card.clone()]
+        } })
+        };
+        let root = json!({ "contents": [
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "SIMILAR TO" }] },
+                "title": { "runs": [{ "text": "Some Artist" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "small.jpg" }, { "url": "big.jpg" }] },
+                    "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+                } }
+            })),
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "MORE FROM" }] },
+                "title": { "runs": [{ "text": "An album" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "cover.jpg" }] }
+                } }
+            })),
+            shelf(json!({ "title": { "runs": [{ "text": "Plain" }] } }))
+        ] });
+        let home = parse_home(&root);
+        let got: Vec<_> = home
+            .sections
+            .iter()
+            .map(|s| (s.strapline.as_deref(), s.seed.as_deref(), s.seed_round))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("SIMILAR TO"), Some("big.jpg"), true),
+                (Some("MORE FROM"), Some("cover.jpg"), false),
+                (None, None, false)
+            ]
+        );
     }
 
     /// A song *card* (`musicTwoRowItemRenderer`, used by home shelves and the artist page's

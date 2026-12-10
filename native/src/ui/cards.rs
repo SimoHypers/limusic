@@ -876,10 +876,29 @@ pub fn see_more(id: Option<String>, params: Option<String>, title: &str) -> Opti
     }))
 }
 
+/// What a shelf grew from, as YouTube heads it: the small line over the title ("SIMILAR TO") and
+/// the seed's picture, round for a person (`Section::strapline`, `seed`, `seed_round`).
+pub struct Seed<'a> {
+    pub strapline: Option<&'a str>,
+    pub picture: Option<&'a str>,
+    pub round: bool,
+}
+
 /// A section title (`SectionHeading.svelte`), after its icon in the primary at 70% when it has one;
 /// what sits at its right end is the caller's. With `more` the title and a chevron after it are
-/// the way to its See all (D57). Its own hover: a heading is crossed once, not swept (D24).
+/// the way to its See all (D57). With a `seed`, the seed's picture leads and its line sits over the
+/// title ("More like [cover] X"). Its own hover: a heading is crossed once, not swept (D24).
 pub fn heading(title: String, mark: Option<&'static str>, more: Option<&More>, cx: &App) -> Div {
+    seeded_heading(title, mark, more, None, cx)
+}
+
+fn seeded_heading(
+    title: String,
+    mark: Option<&'static str>,
+    more: Option<&More>,
+    seed: Option<&Seed>,
+    cx: &App,
+) -> Div {
     let (primary, muted, fg) =
         (cx.theme().primary, cx.theme().muted_foreground, cx.theme().foreground);
     let group = SharedString::from(format!("heading-{title}"));
@@ -905,13 +924,28 @@ pub fn heading(title: String, mark: Option<&'static str>, more: Option<&More>, c
                 )
                 .on_click(move |_, w, cx| more(w, cx))
         });
+    let line = seed.and_then(|s| s.strapline).map(|l| {
+        div()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .truncate()
+            .text_color(muted)
+            .child(l.to_owned())
+    });
+    let picture = seed.and_then(|s| Some((s.picture?, s.round))).map(|(url, round)| {
+        const SIDE: f32 = 40.;
+        let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
+        let radius = if round { px(SIDE / 2.) } else { theme::radius_md() };
+        div().flex_none().child(cover(&song, SIDE, radius, 120, cx))
+    });
     div()
         .mb_3()
         .flex()
         .items_center()
         .gap_2p5()
         .children(mark.map(|m| icon(m).size_5().flex_none().text_color(primary.opacity(0.7))))
-        .child(name)
+        .children(picture)
+        .child(div().min_w_0().flex().flex_col().children(line).child(name))
 }
 
 /// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte),
@@ -955,12 +989,28 @@ pub fn shelf(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    seeded_shelf(key, title, None, items, labels, more, scroll, window, cx)
+}
+
+/// `shelf` under a heading that names what it grew from (Home's "similar to" shelves).
+#[allow(clippy::too_many_arguments)]
+pub fn seeded_shelf(
+    key: &str,
+    title: &str,
+    seed: Option<&Seed>,
+    items: &[BrowseItem],
+    labels: Option<&[String]>,
+    more: Option<More>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let mode = if labels.is_some() { None } else { mode(items) };
     glide(key, scroll, window, cx);
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
     let view = f32::from(window.viewport_size().width);
-    let mut head = heading(title.to_owned(), None, more.as_ref(), cx).px_6();
+    let mut head = seeded_heading(title.to_owned(), None, more.as_ref(), seed, cx).px_6();
     let songs: Vec<SongItem> = match mode {
         Some("song" | "video") => items.iter().filter(|i| i.kind == "song").map(as_song).collect(),
         _ => Vec::new(),
