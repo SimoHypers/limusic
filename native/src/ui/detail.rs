@@ -87,6 +87,9 @@ pub struct DetailPage {
     select_all: bool,
     /// The bar's Remove is in the air.
     removing: bool,
+    /// Single-row removes in the air. A failed remove puts rows back by their place, so a bulk
+    /// remove and a single one never run at once: either would move the other's places.
+    singles: usize,
     /// The bar's Remove was clicked once and waits for its confirming click.
     confirm: bool,
     /// The bar, which the shell draws over the page and its hovers.
@@ -139,6 +142,7 @@ impl DetailPage {
             picked: Selection::default(),
             select_all: false,
             removing: false,
+            singles: 0,
             confirm: false,
             select_bar: {
                 let page = cx.entity();
@@ -321,6 +325,9 @@ impl DetailPage {
     /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
     /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
     fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
+        if self.removing {
+            return super::toast::info(cx, t("common.loading"));
+        }
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
             return;
         };
@@ -329,6 +336,7 @@ impl DetailPage {
         };
         let id = id.clone();
         let Some(song) = self.take(at) else { return };
+        self.singles += 1;
         cx.notify();
         let (st, video) = (self.state.clone(), song.video_id.clone());
         let job_id = id.clone();
@@ -337,19 +345,26 @@ impl DetailPage {
         });
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            cx.update(|cx| match got {
-                Ok(()) => {
-                    let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
-                    library.update(cx, |l, cx| {
-                        if l.bump_track_count(&st, &id, -1) {
-                            cx.notify();
-                        }
-                    });
-                    super::toast::success(cx, t("toasts.removed_from_playlist"));
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
-                    super::toast::error(cx, e);
+            cx.update(|cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.singles -= 1;
+                    cx.notify();
+                });
+                match got {
+                    Ok(()) => {
+                        let (st, library) =
+                            (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+                        library.update(cx, |l, cx| {
+                            if l.bump_track_count(&st, &id, -1) {
+                                cx.notify();
+                            }
+                        });
+                        super::toast::success(cx, t("toasts.removed_from_playlist"));
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
+                        super::toast::error(cx, e);
+                    }
                 }
             })
         })
@@ -516,7 +531,7 @@ impl DetailPage {
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
             return;
         };
-        if self.removing || self.select_all {
+        if self.removing || self.singles > 0 || self.select_all {
             return;
         }
         let id = id.clone();
@@ -604,7 +619,7 @@ impl DetailPage {
             hidden: self.picked.hidden(&shown),
             all: (!all).then_some(offer),
             walking: self.select_all,
-            busy: self.removing,
+            busy: self.removing || self.singles > 0,
             remove: mine.then_some(self.confirm),
         }
     }
@@ -1448,7 +1463,11 @@ impl DetailPage {
                 let from = match remove {
                     // A ticked row's menu saves every ticked song (`rowAdd`), not just its own.
                     _ if self.selecting && ticked && self.picked.keys.len() > 1 => {
-                        tracks::From::Picked(Rc::new(self.picked_songs()), remove)
+                        let page = this.clone();
+                        let many = move |cx: &App| {
+                            page.upgrade().map(|p| p.read(cx).picked_songs()).unwrap_or_default()
+                        };
+                        tracks::From::Picked(Rc::new(many), remove)
                     }
                     Some(remove) => tracks::From::Playlist(remove),
                     None => tracks::From::List,

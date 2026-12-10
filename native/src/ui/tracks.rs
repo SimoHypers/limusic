@@ -38,7 +38,8 @@ pub enum From {
     Playlist(Rc<dyn Fn(&mut App)>),
     /// A ticked row while others are ticked with it: Save to playlist takes all of them
     /// (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
-    Picked(Rc<Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
+    /// The songs are read when Save is chosen, never each time the row draws.
+    Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
     /// The player bar's ⋮ (`linksOnly`): the queue items are the bar's own, and so is the like
     /// unless the window is too narrow for the bar's heart.
     Bar {
@@ -123,7 +124,7 @@ pub fn track_menu(menu: PopupMenu, song: &SongItem, from: From, cx: &App) -> Pop
             PopupMenuItem::new(t("player.save_to_playlist"))
                 .icon(Icon::new(Hi("PlayListAddIcon")))
                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| match &many {
-                    Some(many) => super::picker::open_many(many.to_vec(), false, window, cx),
+                    Some(many) => super::picker::open_many(many(cx), false, window, cx),
                     None => super::picker::open(&s, window, cx),
                 }),
         );
