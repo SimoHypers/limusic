@@ -995,8 +995,8 @@ impl Render for Chrome {
                     .size(px(40.))
                     .rounded_full()
                     .tooltip(t("a11y.track_options"))
-                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, _, cx| {
-                        tracks::track_menu(m, &menu, tracks::From::Bar { narrow: false }, cx)
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
+                        tracks::track_menu(m, &menu, tracks::From::Bar, window, cx)
                     });
                 d.when(!local, |d| {
                     d.child(

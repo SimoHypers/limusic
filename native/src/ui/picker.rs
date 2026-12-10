@@ -114,28 +114,8 @@ impl Picker {
         picker
     }
 
-    /// The library's playlists the songs can go in: not On Repeat (built from plays), not Liked
-    /// Music (likes, not edits), not a playlist saved from someone else (only its owner adds), and
-    /// for a batch holding a file on this machine, only playlists on this machine.
     fn targets(&self, cx: &App) -> Vec<BrowseItem> {
-        let state = nav::state(cx);
-        let read_only: Vec<String> = state
-            .db
-            .get_setting(PLAYLIST_INDEX_READONLY)
-            .and_then(|ids| serde_json::from_str(&ids).ok())
-            .unwrap_or_default();
-        let local_song = self.songs.iter().any(|s| is_local_song(&s.video_id));
-        cx.global::<nav::Ui>()
-            .library
-            .read(cx)
-            .playlists
-            .iter()
-            .filter(|p| {
-                p.id != ON_REPEAT_ID && p.id != LIKED_MUSIC_ID && !read_only.contains(&p.id)
-            })
-            .filter(|p| !local_song || is_local_playlist(&p.id))
-            .cloned()
-            .collect()
+        targets(&self.songs, cx)
     }
 
     /// The ticked playlists, in the library's order (`chosen` in `AddToPlaylist.svelte`).
@@ -745,6 +725,32 @@ fn held_by(songs: &[SongItem], cx: &App) -> HashMap<String, usize> {
     holds
 }
 
+/// The library's playlists `songs` can go in: not On Repeat (built from plays), not Liked Music
+/// (likes, not edits), not a playlist saved from someone else (only its owner adds), and for a
+/// batch holding a file on this machine, only playlists on this machine. The track menu's playlist
+/// rows offer the same.
+pub(super) fn targets(songs: &[SongItem], cx: &App) -> Vec<BrowseItem> {
+    let state = nav::state(cx);
+    let read_only: Vec<String> = state
+        .db
+        .get_setting(PLAYLIST_INDEX_READONLY)
+        .and_then(|ids| serde_json::from_str(&ids).ok())
+        .unwrap_or_default();
+    let local_song = songs.iter().any(|s| is_local_song(&s.video_id));
+    cx.global::<nav::Ui>()
+        .library
+        .read(cx)
+        .playlists
+        .iter()
+        .filter(|p| p.id != ON_REPEAT_ID && p.id != LIKED_MUSIC_ID && !read_only.contains(&p.id))
+        .filter(|p| !local_song || is_local_playlist(&p.id))
+        .cloned()
+        .collect()
+}
+
+/// The playlist songs last went into, for the track menu's one-click "Add to" row.
+pub(super) const LAST_PLAYLIST: &str = "native_last_playlist";
+
 /// What one batch of adds came to, for the toast and the counts (`addSongsToPlaylists`).
 struct Outcome {
     /// The one playlist asked for, when the batch is one (`toasts.already_in`).
@@ -770,6 +776,9 @@ pub(super) fn add(
     partial: bool,
     cx: &mut App,
 ) {
+    if let Some(last) = targets.last() {
+        nav::state(cx).db.set_setting(LAST_PLAYLIST, &last.id);
+    }
     let total = targets.len();
     let count = songs.len();
     let name = if total == 1 { targets[0].title.clone() } else { String::new() };

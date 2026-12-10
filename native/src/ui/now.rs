@@ -539,8 +539,8 @@ impl NowPlaying {
             .rounded_full()
             .tooltip(t("a11y.track_options"))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, _, cx| {
-                tracks::track_menu(m, &menu, tracks::From::Bar { narrow: false }, cx)
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
+                tracks::track_menu(m, &menu, tracks::From::Bar, window, cx)
             });
         let buttons = div()
             .flex_none()
@@ -625,8 +625,8 @@ impl Render for NowPlaying {
         // menu (`data-ctx`).
         let group = |el: Stateful<Div>| match song.clone() {
             Some(s) => keep(el)
-                .context_menu(move |m, _, cx| {
-                    tracks::track_menu(m, &s, tracks::From::Bar { narrow: false }, cx)
+                .context_menu(move |m, window, cx| {
+                    tracks::track_menu(m, &s, tracks::From::Bar, window, cx)
                 })
                 .into_any_element(),
             None => keep(el).into_any_element(),

@@ -937,6 +937,27 @@ header, and its clip was the whole page.
 way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
 floating control over the page occludes the surface, it does not clip the copy.
 
+### D57. Menus open on a strip of quick actions and read in groups (2026-12-10, maintainer)
+Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
+**Decision:** a song's menu opens on a row of icon buttons: like, dislike (each lit in the primary
+colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
+added to, in one click, then "Add to playlist" as a submenu of every playlist the song can go in,
+ending in New playlist; then play next, add to queue, radio; then go to artist and album; then
+block artist; then remove. An album's or playlist's menu names it ("Play "Name"", "Shuffle
+"Name"", clipped to 32 characters) and, signed in, carries its library button and Share in the
+strip; with only Share to offer there is no strip and Share is the last row. The lit row is a
+solid pill (the foreground at 12% over the popover), not the page's faint hover wash; rows are
+30px, the popover rounds at `radius_lg`, groups part on a hairline.
+**Why:** the actions people reach for most were rows among a dozen, and saving to the usual
+playlist took a dialog every time. No frosted background: GPUI cannot blur what lies behind an
+element, and a baked blur of the page would redraw with it (#341's lesson).
+**Binds:** every menu builds through `tracks::track_menu` or `cards::item_menu(_then)`, which take
+the `Window` and the menu's `Context` (a submenu is an entity). The strip is the kit's
+`PopupMenuItem::Strip(vec![StripButton::new(icon, label, lit, on_click)])`, a vendored patch marked
+`LIMUSIC`: arrows reach it as a row, Left and Right move along it, Enter presses. A one-click
+playlist add goes through `picker::add` with `Mode::Skip`, which also records the playlist as the
+last used (`picker::LAST_PLAYLIST`).
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

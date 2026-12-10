@@ -131,11 +131,11 @@ impl RenderOnce for MenuItemElement {
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
                 this.hover(|this| {
-                    this.bg(cx.theme().tokens.accent)
+                    this.bg(highlight(cx))
                         .text_color(cx.theme().accent_foreground)
                 })
                 .when(self.selected, |this| {
-                    this.bg(cx.theme().tokens.accent)
+                    this.bg(highlight(cx))
                         .text_color(cx.theme().accent_foreground)
                 })
                 .when_some(self.on_click, |this, on_click| {
@@ -150,6 +150,12 @@ impl RenderOnce for MenuItemElement {
             })
             .children(self.children)
     }
+}
+
+/// LIMUSIC: the lit row is a solid pill, the foreground at an eighth over the popover, so it reads in
+/// every theme; the kit's `accent` is the page's faint hover wash.
+pub(crate) fn highlight(cx: &App) -> gpui::Hsla {
+    cx.theme().popover.blend(cx.theme().popover_foreground.opacity(0.12))
 }
 
 #[cfg(test)]

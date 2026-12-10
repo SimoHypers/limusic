@@ -81,6 +81,7 @@ the pinned crate.
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
+| A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D57). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
 

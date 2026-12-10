@@ -403,8 +403,8 @@ impl Render for PlayerBar {
                     .rounded_full()
                     .tooltip(t("a11y.track_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, _, cx| {
-                        tracks::track_menu(m, &menu, tracks::From::Bar { narrow: !wide }, cx)
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
+                        tracks::track_menu(m, &menu, tracks::From::Bar, window, cx)
                     });
                 d.child(
                     div()
@@ -449,8 +449,8 @@ impl Render for PlayerBar {
         // Right-clicking the cover or the title opens the ⋮ menu (the web's `data-ctx`).
         let track = match menu_song {
             Some(s) => track
-                .context_menu(move |m, _, cx| {
-                    tracks::track_menu(m, &s, tracks::From::Bar { narrow: !wide }, cx)
+                .context_menu(move |m, window, cx| {
+                    tracks::track_menu(m, &s, tracks::From::Bar, window, cx)
                 })
                 .into_any_element(),
             None => track.into_any_element(),
