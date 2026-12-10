@@ -209,7 +209,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Past the Tauri app (D64): source cover, shuffle, repeat and autoplay buttons, save queue to
       playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
 - [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
-      added songs or the entire queue with Back to as its undo (see the branch's last commit)
+      added songs or the entire queue with Back to as its undo (39ad166d)
 - [ ] Pin to top (the sidebar's playlist pin, in the Tauri app)
 - [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
