@@ -116,6 +116,8 @@ help right now: see "What to test" in [README.md](README.md).
       mixes, so Top picks leads with them, and drops YouTube shelves under four cards (23936fb4);
       every other shelf takes a shape from what it holds, never the one above it (004cefdd)
 - [x] Quick picks as a paged grid of song tiles, four to a column (0b15dd95, the maintainer's call)
+- [x] Playlist shelves as banners, tiles in each cover's colour or large cards, the least drawn
+      first (D62, c0718271)
 - [x] Around this hour: the songs this device plays at this time of day, new in the native app
       (3d4f1b52)
 - [x] Jump back in: the albums and playlists plays last started from, kept in `native_recents`

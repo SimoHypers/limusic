@@ -1052,6 +1052,26 @@ and never repeats the shelf above unless the kind insists. Home's own rows send 
 The extra pages are fetched only for the plain feed, only while the mixes are missing, at most two.
 A list that changes under the reader waits until the page is opened again.
 
+### D62. Playlist shelves take banners, coloured tiles or large cards, the least drawn first (2026-12-10, maintainer)
+Refines D60, D61.
+**Decision:** a tile is a small lead card: each in its own cover's colour (Top picks' tint), the
+cover flush at its left and running into the panel, the title in the heading face in white, one
+face with the lead card at another size. A banner is a new shape: the cover filling a 16:9 card
+(320 wide), its colour running down from the top where the title sits, play and the ⋯ over the
+picture's foot. A Home shelf of playlists takes whichever of banner, large cards and tiles the page
+has drawn least so far, never the look of the shelf above; From the community and Featured
+playlists no longer pin tiles by kind. Jump back in keeps the tiles. A song tile in Quick picks'
+grid shows a plain play mark on its dimmed cover, no disc, and has no button of its own: the whole
+tile plays.
+**Why:** the maintainer found the card-coloured tile (the cover inset in a grey panel) bland, and
+on the maintainer's feed it drew four rows (Jump back in, From your library, From the community, a mood
+playlist shelf). Colour from each cover makes a row of tiles lively without an illustration, and
+a third playlist shape plus the least-drawn rule spreads the looks down the page. The disc on a
+48px cover read as heavy.
+**Binds:** no shape takes over Home: a content-picked shape is the least drawn of its options. A
+card coloured by its cover reads its tint in the render that draws it (`tint_of`, D51), and its
+words over the colour are white, as Top picks' and the lead's are.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
