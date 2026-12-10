@@ -214,7 +214,8 @@ impl DetailPage {
         (self.sort, self.desc) = saved.unwrap_or((sort::DEFAULT, false));
         let ask = saved.map(|(k, desc)| (sort::fetch_sort(k), server_desc(k, desc)));
         self.fetched = ask;
-        if self.sort == Key::Plays {
+        // The header's "Played N times", and Most played if that is the sort.
+        if !matches!(page, Page::Artist(_)) {
             self.load_plays(cx);
         }
         fetch(
@@ -1152,7 +1153,8 @@ impl DetailPage {
         }
     }
 
-    /// The filter box at the header's top right (`absolute right-6 top-6`), over a list with songs.
+    /// The filter box at the end of the header's buttons, over a list with songs (the web's sits
+    /// in the header's top right, where the bigger title now runs).
     fn filter_box(
         &mut self,
         placeholder: &str,
@@ -1182,9 +1184,6 @@ impl DetailPage {
         let (this, field) = (cx.entity().downgrade(), input.clone());
         Some(
             div()
-                .absolute()
-                .top_6()
-                .right_6()
                 // Escape empties the box, as the web's does; `set_value` sends no `Change`. An empty
                 // box lets Escape through.
                 .capture_action(move |_: &Escape, window, cx| {
@@ -1211,53 +1210,44 @@ impl DetailPage {
         cx.notify();
     }
 
-    /// `routes/album`: the cover's wash under the art, what it is, the artist line, the
-    /// description, then Play, Shuffle and the ⋮.
+    /// `routes/album`, redrawn larger: the cover's wash under a big cover, the title sized to fit,
+    /// the artist with their picture, the album's facts as badges, the description, then Play,
+    /// Shuffle, select and the ⋮, the filter at the row's end.
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let wash = self.wash_art(window, cx);
         let filter = self.filter_box("common.search_this_album", window, cx);
+        let width = self.header_width(window);
+        let plays = self.your_plays();
         let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
         let theme = cx.theme();
-        let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
         let on_primary = theme.primary_foreground;
         let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
-        let r = theme::radius_xl();
-        let art = div().flex_none().rounded(r).shadow_2xl().child(cover(&song, 112., r, 400, cx));
+        let (side, r) = (art_side(width), theme::radius_xl());
+        let art = div().flex_none().rounded(r).shadow_2xl().child(cover(&song, side, r, 544, cx));
         let artist = a.artist.clone().map(|name| {
             let runs = SongItem {
                 artists: name,
                 artist_runs: a.artist_runs.clone(),
                 ..Default::default()
             };
-            let face = SongItem { thumbnail: a.artist_thumbnail.clone(), ..Default::default() };
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(fg)
-                .when(a.artist_thumbnail.is_some(), |d| d.child(cover(&face, 20., px(10.), 40, cx)))
-                .child(artist_line("album-artist", &runs, cx))
+            byline("album-artist", &runs, a.artist_thumbnail.clone(), cx)
         });
-        let line = div()
-            .mt_2()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_2()
-            .gap_y_1()
-            .text_sm()
-            .text_color(muted)
-            .children(artist)
-            .when_some(a.second_subtitle.clone().filter(|l| !l.is_empty()), |d, l| {
-                d.child(div().text_color(muted.opacity(0.6)).child("•")).child(l)
-            });
-        let info = div()
-            .min_w_0()
-            .child(kicker(a.subtitle.clone().unwrap_or_else(|| t("common.album_singular")), cx))
-            .child(title(a.title.clone().unwrap_or_default(), false))
-            .child(line);
+        // "Album • 2021" and "12 songs • 39 minutes", each part its own badge.
+        let head = parts(a.subtitle.as_deref());
+        let year = head.last().filter(|y| is_year(y)).cloned();
+        let kind = head.first().filter(|k| !is_year(k)).cloned();
+        let mut badges =
+            vec![badge("Vynil02Icon", kind.unwrap_or_else(|| t("common.album_singular")), cx)];
+        badges.extend(year.map(|y| badge("Calendar03Icon", y, cx)));
+        let counts = parts(a.second_subtitle.as_deref());
+        badges.extend(counts.iter().enumerate().map(|(i, p)| {
+            badge(if i == 0 { "MusicNote01Icon" } else { "Clock01Icon" }, p.clone(), cx)
+        }));
+        if a.explicit {
+            badges.push(badge("ExplicitIcon", t("a11y.explicit"), cx));
+        }
+        badges.extend(plays.map(|n| badge("HeadphonesIcon", played(n), cx)));
         let item = BrowseItem {
             kind: "album",
             id: match &self.page {
@@ -1274,6 +1264,7 @@ impl DetailPage {
         let partial = a.continuation.is_some();
         let controls = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_3()
             .child(
@@ -1311,7 +1302,21 @@ impl DetailPage {
                         cx,
                     )
                 }
-            }));
+            }))
+            .children(filter.map(|f| f.ml_auto()));
+        let info = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(title(
+                a.title.clone().unwrap_or_default(),
+                title_size(a.title.as_deref().unwrap_or_default(), title_room(width, side)),
+            ))
+            .children(artist.map(|d| d.mt_3()))
+            .child(badge_row(badges).mt_4())
+            .children(self.description(description, true, cx).map(|d| d.mt_4()))
+            .child(controls.mt_5());
         let r_wash = wash.map(|art| {
             canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
                 .absolute()
@@ -1324,20 +1329,29 @@ impl DetailPage {
             .relative()
             .overflow_hidden()
             .children(r_wash)
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap_5()
-                    .p_6()
-                    .pt_10()
-                    .child(div().flex().items_end().gap_5().child(art).child(info))
-                    .children(self.description(description, true, cx))
-                    .child(controls),
-            )
-            .children(filter)
+            .child(div().relative().p_6().pt_12().child(hero(width, art, info)))
             .into_any_element()
+    }
+
+    /// The header's width: its row's last bounds, or the window less the sidebar before that.
+    fn header_width(&self, window: &Window) -> f32 {
+        self.list.bounds_for_item(0).map_or_else(
+            || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
+            |b| f32::from(b.size.width),
+        )
+    }
+
+    /// This device's plays of the page's songs, a song in it twice counted once; none at zero.
+    fn your_plays(&self) -> Option<i64> {
+        let plays = self.plays.as_ref()?;
+        let mut seen = std::collections::HashSet::new();
+        let n: i64 = self
+            .songs()
+            .iter()
+            .filter(|s| seen.insert(s.video_id.as_str()))
+            .filter_map(|s| plays.get(&s.video_id))
+            .sum();
+        (n > 0).then_some(n)
     }
 
     /// The album's wash (`thumb(.., 96)` at 50%, `blur-2xl`, under `from-background
@@ -1380,28 +1394,32 @@ impl DetailPage {
         self.wash.as_ref().map(|(_, a)| a.clone())
     }
 
-    /// `routes/playlist`: its own cover (else a song's) across the header under two fades, the art,
-    /// what it is with its badges, the title, the count, the description, Play, Shuffle and the ⋮.
+    /// `routes/playlist`, redrawn larger: its own cover (else a song's) across the header under
+    /// two fades, a big cover, the title sized to fit, who made it, the facts as badges, the
+    /// description, then Play, Shuffle, select, the ⋮, and the filter and sort at the row's end.
     fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let filter = self.filter_box("common.search_this_playlist", window, cx);
+        let width = self.header_width(window);
+        let plays = self.your_plays();
         let Some(Data::Playlist(p)) = &self.data else { return div().into_any_element() };
         let Page::Playlist(id) = &self.page else { return div().into_any_element() };
         let theme = cx.theme();
         let (muted, primary, bg) = (theme.muted_foreground, theme.primary, theme.background);
+        let on_primary = theme.primary_foreground;
         let local = is_local_playlist(id);
-        let r = theme::radius_xl();
+        let (side, r) = (art_side(width), theme::radius_xl());
         let art = if id == ON_REPEAT_ID {
             div()
                 .relative()
-                .size(px(160.))
+                .size(px(side))
                 .flex_none()
                 .rounded(r)
-                .shadow_lg()
+                .shadow_2xl()
                 .bg(primary.opacity(0.1))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("ListRestartIcon").size(px(80.)).text_color(primary))
+                .child(icon("ListRestartIcon").size(px(side / 2.)).text_color(primary))
                 .into_any_element()
         } else {
             let song = SongItem {
@@ -1412,34 +1430,10 @@ impl DetailPage {
                 .relative()
                 .flex_none()
                 .rounded(r)
-                .shadow_lg()
-                .child(cover(&song, 160., r, 400, cx))
+                .shadow_2xl()
+                .child(cover(&song, side, r, 1200, cx))
                 .into_any_element()
         };
-        let badge = |icon_name: Option<&'static str>, label: String| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .rounded_full()
-                .bg(primary.opacity(0.15))
-                .px_2()
-                .py_0p5()
-                .text_size(px(10.))
-                .text_color(primary)
-                .children(icon_name.map(|n| icon(n).size_3().text_color(primary)))
-                .child(label.to_uppercase())
-        };
-        let kicker = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(muted)
-            .child(t("common.playlist_singular").to_uppercase())
-            .when(local, |d| d.child(badge(Some("ComputerIcon"), t("library.on_this_device"))))
-            .when(p.collaborative, |d| d.child(badge(None, t("library.collab"))));
         let subtitle = if local {
             match p.items.len() {
                 1 => Some(t("library.songs_count_one")),
@@ -1455,6 +1449,51 @@ impl DetailPage {
         } else {
             p.subtitle.clone().filter(|s| !s.is_empty())
         };
+        let mut badges = vec![badge("PlayListIcon", t("common.playlist_singular"), cx)];
+        if local {
+            badges.push(badge("ComputerIcon", t("library.on_this_device"), cx));
+        }
+        if p.collaborative {
+            badges.push(badge("UserGroupIcon", t("library.collab"), cx));
+        }
+        badges.extend(
+            match p.privacy.as_deref() {
+                Some("PUBLIC") => Some(("Globe02Icon", "common.public")),
+                Some("PRIVATE") => Some(("SquareLock02Icon", "common.private")),
+                Some("UNLISTED") => Some(("Link04Icon", "common.unlisted")),
+                _ => None,
+            }
+            .map(|(i, k)| badge(i, t(k), cx)),
+        );
+        badges.extend(p.year.clone().map(|y| badge("Calendar03Icon", y, cx)));
+        // "601 views • 305 tracks • 18+ hours": the parts by place, as `with_subtitle_count`
+        // reads them, since the words are in the UI's language. The length comes last when
+        // there are two or more.
+        let counts = parts(subtitle.as_deref());
+        let n = counts.len();
+        badges.extend(counts.into_iter().enumerate().map(|(i, part)| {
+            let icon_name = match n - i {
+                1 if n > 1 => "Clock01Icon",
+                1 | 2 => "MusicNote01Icon",
+                _ => "ViewIcon",
+            };
+            badge(icon_name, part, cx)
+        }));
+        // The newest song's day, once every row is in (a page not yet fetched may hold a newer one).
+        let newest = p.items.iter().filter_map(|s| s.added_at).max();
+        let updated = newest.filter(|_| p.continuation.is_none()).and_then(|at| {
+            use chrono::TimeZone as _;
+            chrono::Local.timestamp_opt(at, 0).single().map(|d| d.date_naive())
+        });
+        badges.extend(updated.map(|d| {
+            badge("HistoryIcon", tf("common.updated_on", &[("date", &self.dates.medium(d))]), cx)
+        }));
+        badges.extend(plays.map(|n| badge("HeadphonesIcon", played(n), cx)));
+        let owner = p.owner.clone().map(|o| {
+            let runs =
+                SongItem { artists: o.text.clone(), artist_runs: vec![o], ..Default::default() };
+            byline("playlist-owner", &runs, p.owner_thumbnail.clone(), cx)
+        });
         let item = BrowseItem {
             kind: "playlist",
             id: id.clone(),
@@ -1476,78 +1515,81 @@ impl DetailPage {
         // Walking the rest in for a sorted play, or waiting on YouTube's sort.
         let preparing = self.pending.is_some() || self.resorting;
         let play_off = none || preparing;
+        let label = t(if preparing { "common.sorting" } else { "player.play" });
         let controls = div()
-            .mt_4()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap_3()
             .child(
-                button("play")
-                    .primary()
-                    .h(px(36.))
-                    .px_3()
-                    .rounded_full()
-                    .icon(Icon::new(Hi("PlayIcon")))
-                    .label(t(if preparing { "common.sorting" } else { "player.play" }))
+                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
                     .disabled(play_off)
                     .when(play_off, |b| b.cursor_default())
                     .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
             )
             .child(
-                icon_button("shuffle", "ShuffleIcon", 20., t("player.shuffle_play"), muted, cx, {
-                    let this = cx.entity().downgrade();
-                    move |_, _, cx| {
-                        let _ = this.update(cx, |this, cx| this.play(None, true, cx));
-                    }
-                })
-                .size(px(36.))
-                .disabled(none),
-            )
-            .child(
-                button("playlist-more")
-                    .custom(ghost(muted, cx))
-                    .icon(Icon::new(Hi("MoreVerticalIcon")))
-                    .with_size(px(20. / 0.75))
-                    .size(px(36.))
-                    .rounded_full()
-                    .ml(px(-8.))
-                    .tooltip(t("a11y.playlist_options"))
-                    .dropdown_menu_with_anchor(Anchor::TopLeft, {
-                        let page_item = item.clone();
-                        let savable = account && !local && id != ON_REPEAT_ID;
-                        let (pid, this) = (id.clone(), this.clone());
-                        move |m, window, cx| {
-                            let songs = songs.clone();
-                            let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
-                            let m = cards::item_menu_then(
-                                m,
-                                &page_item,
-                                move |m| {
-                                    let m = save_to_playlist(m, songs, partial);
-                                    if !savable {
-                                        return m;
-                                    }
-                                    m.separator().item(library_entry(saved, card, pid, this))
-                                },
-                                window,
-                                cx,
-                            );
-                            match mine.clone() {
-                                Some((id, name)) => {
-                                    super::playlists::owner_items(m, page.clone(), id, name, cx)
-                                }
-                                None => m,
-                            }
-                        }
-                    }),
+                outline("shuffle", "ShuffleIcon", t("common.shuffle"))
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, true, cx))),
             )
             .child(
                 select::toggle_button("playlist-select", self.selecting, none, this.clone(), cx)
-                    .size(px(36.))
-                    .ml(px(-8.)),
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .size(px(40.)),
             )
-            .child(self.sort_controls(none, cx));
+            .child(more_button("playlist-more", muted, cx, {
+                let page_item = item.clone();
+                let savable = account && !local && id != ON_REPEAT_ID;
+                let (pid, this) = (id.clone(), this.clone());
+                move |m, window, cx| {
+                    let songs = songs.clone();
+                    let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
+                    let m = cards::item_menu_then(
+                        m,
+                        &page_item,
+                        move |m| {
+                            let m = save_to_playlist(m, songs, partial);
+                            if !savable {
+                                return m;
+                            }
+                            m.separator().item(library_entry(saved, card, pid, this))
+                        },
+                        window,
+                        cx,
+                    );
+                    match mine.clone() {
+                        Some((id, name)) => {
+                            super::playlists::owner_items(m, page.clone(), id, name, cx)
+                        }
+                        None => m,
+                    }
+                }
+            }))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .children(filter)
+                    .child(self.sort_controls(none, cx)),
+            );
+        let info = div()
+            .relative()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(title(
+                p.title.clone().unwrap_or_default(),
+                title_size(p.title.as_deref().unwrap_or_default(), title_room(width, side)),
+            ))
+            .children(owner.map(|d| d.mt_3()))
+            .child(badge_row(badges).mt_4())
+            .children(self.description(description, long, cx).map(|d| d.mt_4()))
+            .child(controls.mt_5());
         // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
         // first song) gives way to a song's art.
         let own =
@@ -1564,27 +1606,14 @@ impl DetailPage {
             .overflow_hidden()
             .min_h(min_h)
             .flex()
-            .items_end()
-            .gap_6()
+            .flex_col()
+            .justify_end()
             .p_6()
+            .pt_12()
             .children(backdrop)
             .children(fade(true, [bg, bg.opacity(0.6), bg.opacity(0.2)]))
             .children(fade(false, [bg, bg.opacity(0.5), bg.opacity(0.)]))
-            .child(art)
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .flex_1()
-                    .child(kicker)
-                    .child(title(p.title.clone().unwrap_or_default(), false))
-                    .when_some(subtitle, |d, s| {
-                        d.child(div().mt_2().text_sm().text_color(muted).child(s))
-                    })
-                    .children(self.description(description, long, cx).map(|d| d.mt_2()))
-                    .child(controls),
-            )
-            .children(filter)
+            .child(hero(width, art, info))
             .into_any_element()
     }
 
@@ -1728,7 +1757,7 @@ impl DetailPage {
             },
         )
         .disabled(none);
-        div().ml_auto().flex().items_center().child(picker).child(flip)
+        div().flex().items_center().child(picker).child(flip)
     }
 
     /// `routes/artist`: the artist's picture across the hero under a fade, the name, the audience,
@@ -1836,7 +1865,7 @@ impl DetailPage {
                     .relative()
                     .max_w(px(768.))
                     .p_8()
-                    .child(title(a.name.clone().unwrap_or_default(), true))
+                    .child(title(a.name.clone().unwrap_or_default(), 48.))
                     .when(!audience.is_empty(), |d| {
                         d.child(
                             div()
@@ -2132,27 +2161,124 @@ impl DetailPage {
     }
 }
 
-/// What a header is, over its title (`text-xs font-semibold uppercase text-muted-foreground`).
-fn kicker(text: String, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .truncate()
-        .child(text.to_uppercase())
-}
-
-/// A header's title in the heading face, bold: `text-4xl`, an artist's `text-5xl`. GPUI has no
-/// letter spacing or text shadow, so no `tracking-tight` or `drop-shadow`.
-fn title(text: String, artist: bool) -> Div {
+/// A header's title in the heading face, bold, at `size` (an artist's is the web's `text-5xl`),
+/// cut after two lines. Display sizes set solid; GPUI has no letter spacing or text shadow, so no
+/// `tracking-tight` or `drop-shadow`.
+fn title(text: String, size: f32) -> Div {
+    let line = if size >= 48. { size } else { (size * 1.12).round() };
     div()
         .font_family(theme::heading())
         .font_weight(FontWeight::BOLD)
-        .map(|d| match artist {
-            true => d.text_size(px(48.)).line_height(px(48.)),
-            false => d.mt_1().text_size(px(36.)).line_height(px(40.)),
-        })
+        .text_size(px(size))
+        .line_height(px(line))
+        .line_clamp(2)
+        .text_ellipsis()
         .child(text)
+}
+
+/// Under this header width the cover sits over the title instead of beside it.
+const STACK_W: f32 = 620.;
+
+/// An album's or playlist's cover: about a fifth of the header, 168 to 248 px.
+fn art_side(width: f32) -> f32 {
+    (width * 0.22).clamp(168., 248.)
+}
+
+/// The width the title has: the header less its padding, and the cover and its gap beside it.
+fn title_room(width: f32, side: f32) -> f32 {
+    let inner = width - 48.;
+    if width < STACK_W {
+        inner
+    } else {
+        inner - side - 24.
+    }
+}
+
+/// The title's size: the largest display size whose one line fits `room`, failing that the
+/// largest whose two lines do. Widths are guessed at 0.58 em a character, 1 em a wide (CJK) one.
+fn title_size(text: &str, room: f32) -> f32 {
+    let ems: f32 = text.chars().map(|c| if c.len_utf8() >= 3 { 1. } else { 0.58 }).sum();
+    [64., 52., 44.]
+        .into_iter()
+        .find(|s| ems * s <= room)
+        .or_else(|| [44., 36.].into_iter().find(|s| ems * s <= room * 1.8))
+        .unwrap_or(30.)
+}
+
+/// The cover beside the column of words, their bottoms level; stacked on a narrow page.
+fn hero(width: f32, art: impl IntoElement, info: Div) -> Div {
+    let stacked = width < STACK_W;
+    div()
+        .flex()
+        .gap_6()
+        .map(|d| if stacked { d.flex_col().items_start() } else { d.items_end() })
+        .child(art)
+        .child(info.when(stacked, |d| d.w_full()))
+}
+
+/// Who made the page: their picture, then the name or names, each linking to its channel.
+fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) -> Div {
+    let face = SongItem { thumbnail: picture, ..Default::default() };
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .when(face.thumbnail.is_some(), |d| d.child(cover(&face, 28., px(14.), 120, cx)))
+        .child(artist_line(id, runs, cx))
+}
+
+/// One fact about the page in a pill (the year, the length, your plays): its icon and a few
+/// words, on a veil of the page's background so it reads over a playlist's picture too.
+fn badge(icon_name: &'static str, label: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let (fg, bg) = (cx.theme().foreground, cx.theme().background);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(26.))
+        .px_2p5()
+        .rounded_full()
+        .bg(bg.opacity(0.35))
+        .border_1()
+        .border_color(fg.opacity(0.14))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg.opacity(0.9))
+        .child(icon(icon_name).size(px(13.)).text_color(fg.opacity(0.7)))
+        .child(label.into())
+        .into_any_element()
+}
+
+fn badge_row(badges: Vec<AnyElement>) -> Div {
+    div().flex().flex_wrap().items_center().gap_1p5().children(badges)
+}
+
+/// A subtitle's parts ("Album • 2021" is two), trimmed, the empty ones dropped.
+fn parts(subtitle: Option<&str>) -> Vec<String> {
+    subtitle
+        .unwrap_or_default()
+        .split('\u{2022}')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_year(s: &str) -> bool {
+    s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// "Played 34 times": this device's plays of the page's songs.
+fn played(n: i64) -> String {
+    match n {
+        1 => t("common.played_once"),
+        n => tf("common.played_times", &[("count", &n.to_string())]),
+    }
 }
 
 /// A header's filled pill (`rounded-full px-* py-2.5 text-sm font-semibold hover:opacity-90`):

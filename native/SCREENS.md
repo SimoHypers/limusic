@@ -69,6 +69,7 @@ the pinned crate.
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
 | The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
+| An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero(width, art, column)`: the cover at `art_side`, the title at `title_size`, the maker as `byline`, each fact a `badge` in `badge_row` (D66) |
 | `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
 | `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
@@ -460,8 +461,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   footer, 2026-12-10).
 - **Tiny capitals at 10.5 px, not 10.** At exactly 10 px the hinting draws Oxanium's B and C a
   pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
-  10 px uppercase pills elsewhere (Settings' Experimental, the detail kicker, theater, now
-  playing, Listen Together) still use 10 (lyrics source picker, 2026-12-10).
+  10 px uppercase pills elsewhere (Settings' Experimental, theater, now playing, Listen
+  Together) still use 10 (lyrics source picker, 2026-12-10).
 - **A dialog's `title` and `footer` are built by the `open_dialog` closure, which runs only when
   the window draws.** A footer button that follows the dialog's state (Reset all, off at the
   original sound) stays stale after the view notifies: call `window.refresh()` when what it shows

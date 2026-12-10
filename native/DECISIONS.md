@@ -1166,6 +1166,29 @@ window, not to Home.
 page (a retry on an error state stays). A search field with suggestions implements `suggest::Host`
 and draws `suggest::keys` and `suggest::panel`; no page keeps a typeahead of its own.
 
+### D66. Album and playlist headers: a big cover, a title sized to fit, the facts as badges (2026-12-11, from the maintainer)
+Refines D39.
+**Decision:** the album and playlist pages share one header shape (`detail::hero`). The cover is
+about a fifth of the header, 168 to 248 px, beside a column whose bottom sits level with it; under
+620 px of header the cover stacks over the column. The column holds the title in the heading face
+at the largest of 64, 52 or 44 px that fits one line, else 44 or 36 over two, cut after two
+(`title_size`); then who made it with their picture (an album's artists; a playlist's owner, from
+the header's facepile or an older header's strapline, linking to their channel); then a row of
+badges, each one fact with its icon: what it is (YouTube's word: Album, EP, Single; Playlist), the
+year, the song count, the length, the views, Explicit, the privacy of your own playlist, On this
+device, Collab, "Updated <date>" (the newest song's day, once every row is in), and "Played N
+times" (this device's plays of its songs, each song once); then the description; then Play and
+Shuffle as pills, select and the ⋮ as bordered circles, and the song filter (a playlist's sort
+after it) at the row's end. The kicker line above the title is gone: the first badge says what
+the page is. The album keeps its wash and the playlist its picture backdrop. The playlist's cover
+is asked for at the backdrop's size, so the two share one download.
+**Why:** the maintainer asked for a bigger cover, a more prominent title and badges built from
+what YouTube sends. YouTube sends no genre, so none is shown; the year, counts and length were
+already in the subtitles, and the plays and the update date are this device's own. The filter
+left the header's top right because a title at display size runs there.
+**Binds:** a new fact about an album or playlist is a `badge` in that row, not another line of
+text. An artist or mood header that takes this shape is a question first.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
