@@ -346,6 +346,14 @@ fn item_menu_with(
             Rc::new(move |cx| nav::block_artist(cx, id.clone(), name.clone())),
         ));
     }
+    // An album's artist, where a card or a page names one with a page of its own.
+    menu = menu.separator();
+    let artist = item.artist_runs.iter().find_map(|r| r.id.clone());
+    if let Some(id) = artist.filter(|_| item.kind == "album") {
+        let go = Rc::new(move |cx: &mut App| nav::go(Page::Artist(id.clone()), cx));
+        menu = menu.item(entry(t("player.go_to_artist"), "UserListIcon", go));
+    }
+    menu = super::share::copy_entry(menu, share.clone());
     let menu = page(menu);
     if has_strip {
         return menu;

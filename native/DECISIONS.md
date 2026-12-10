@@ -942,12 +942,15 @@ Improves on the web's `TrackMenu.svelte` and `ItemMenu.svelte` (D39).
 **Decision:** a song's menu opens on a row of icon buttons: like, dislike (each lit in the primary
 colour when given), save to playlist (the picker) and share. Under it: "Add to" the playlist last
 added to, in one click, then "Add to playlist" as a submenu of every playlist the song can go in,
-ending in New playlist; then play next, add to queue, radio; then go to artist and album; then
-block artist; then remove. An album's or playlist's menu names it ("Play "Name"", "Shuffle
+ending in New playlist; then play next, add to queue, radio; then go to artist (a submenu naming
+each when several are credited with a page), go to album, copy link; then block artist and remove
+together. An album's or playlist's menu names it ("Play "Name"", "Shuffle
 "Name"", clipped to 32 characters) and, signed in, carries its library button and Share in the
-strip; with only Share to offer there is no strip and Share is the last row. The lit row is a
-solid pill (the foreground at 12% over the popover), not the page's faint hover wash; rows are
-30px, the popover rounds at `radius_lg`, groups part on a hairline.
+strip; with only Share to offer there is no strip and Share is the last row. An album's menu goes
+to its artist, and every menu with a link copies it in one click. The lit row is a solid pill (the
+foreground at 16% over the popover), not the page's faint hover wash. A calmer rhythm: 28px rows,
+16px icons 10px from the label, groups parted by a hairline with 3px either side, strip buttons
+32px with hairlines between them, the popover rounded at `radius_lg`, fading in over 120 ms.
 **Why:** the actions people reach for most were rows among a dozen, and saving to the usual
 playlist took a dialog every time. No frosted background: GPUI cannot blur what lies behind an
 element, and a baked blur of the page would redraw with it (#341's lesson).

@@ -152,10 +152,10 @@ impl RenderOnce for MenuItemElement {
     }
 }
 
-/// LIMUSIC: the lit row is a solid pill, the foreground at an eighth over the popover, so it reads in
+/// LIMUSIC: the lit row is a solid pill, the foreground at 16% over the popover, so it reads in
 /// every theme; the kit's `accent` is the page's faint hover wash.
 pub(crate) fn highlight(cx: &App) -> gpui::Hsla {
-    cx.theme().popover.blend(cx.theme().popover_foreground.opacity(0.12))
+    cx.theme().popover.blend(cx.theme().popover_foreground.opacity(0.16))
 }
 
 #[cfg(test)]

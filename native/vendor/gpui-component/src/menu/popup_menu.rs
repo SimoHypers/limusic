@@ -10,7 +10,7 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
-    prelude::FluentBuilder, px, rems,
+    prelude::FluentBuilder, px, rems, AnimationExt as _,
 };
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::TestSupportExt as _;
@@ -1333,7 +1333,7 @@ impl PopupMenu {
             Icon::empty()
         };
 
-        Some(icon.xsmall())
+        Some(icon.size(px(16.))) // LIMUSIC: the web's 16px menu icons
     }
 
     /// Calculate the anchor corner and left offset for child submenu
@@ -1392,7 +1392,7 @@ impl PopupMenu {
 
         let (item_height, radius) = match self.size {
             Size::Small => (rems(1.25), options.radius.half()),
-            _ => (rems(1.875), options.radius), // LIMUSIC: 30px rows
+            _ => (rems(1.75), options.radius), // LIMUSIC: 28px rows
         };
 
         let this = MenuItemElement::new(ix)
@@ -1437,7 +1437,7 @@ impl PopupMenu {
             PopupMenuItem::Separator => this
                 .h_auto()
                 .p_0()
-                .my_1()
+                .my(px(3.))
                 .mx_1()
                 .border_b(px(1.))
                 .border_color(cx.theme().border)
@@ -1446,7 +1446,7 @@ impl PopupMenu {
                 h_flex()
                     .cursor_default()
                     .items_center()
-                    .gap_x_1()
+                    .gap_x(px(10.)) // LIMUSIC
                     .children(Self::render_icon(has_left_icon, false, None, window, cx))
                     .child(div().flex_1().child(label.clone())),
             ),
@@ -1467,7 +1467,7 @@ impl PopupMenu {
                         .flex_1()
                         .min_h(item_height)
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(px(10.)) // LIMUSIC
                         .children(Self::render_icon(
                             has_left_icon,
                             is_left_check,
@@ -1497,7 +1497,7 @@ impl PopupMenu {
                 })
                 .disabled(*disabled)
                 .h(item_height)
-                .gap_x_1()
+                .gap_x(px(10.)) // LIMUSIC
                 .children(Self::render_icon(
                     has_left_icon,
                     is_left_check,
@@ -1539,18 +1539,22 @@ impl PopupMenu {
                     theme.primary,
                 );
                 let strip_ix = self.strip_ix;
+                let rule = theme.border;
                 this.disabled(true).p_0().h_auto().child(
                     h_flex()
                         .w_full()
-                        .gap_1()
-                        .children(buttons.iter().enumerate().map(|(b, button)| {
+                        .gap_0p5()
+                        .children(buttons.iter().enumerate().flat_map(|(b, button)| {
                             let label = button.label.clone();
-                            div()
+                            let hairline = (b > 0).then(|| {
+                                div().w(px(1.)).h(px(14.)).flex_none().bg(rule).into_any_element()
+                            });
+                            let button = div()
                                 .id(("strip", b))
                                 .role(Role::Button)
                                 .aria_label(label.clone())
                                 .flex_1()
-                                .h(rems(2.25))
+                                .h(rems(2.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1577,9 +1581,11 @@ impl PopupMenu {
                                     button
                                         .icon
                                         .clone()
-                                        .size(px(18.))
+                                        .size(px(17.))
                                         .text_color(if button.active { on } else { fg }),
                                 )
+                                .into_any_element();
+                            hairline.into_iter().chain([button])
                         })),
                 )
             }
@@ -1602,7 +1608,7 @@ impl PopupMenu {
                         .min_h(item_height)
                         .size_full()
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(px(10.)) // LIMUSIC
                         .children(Self::render_icon(
                             has_left_icon,
                             false,
@@ -1619,7 +1625,7 @@ impl PopupMenu {
                                 .child(label.clone())
                                 .child(
                                     Icon::new(IconName::ChevronRight)
-                                        .xsmall()
+                                        .size(px(14.))
                                         .text_color(cx.theme().muted_foreground),
                                 ),
                         ),
@@ -1730,8 +1736,8 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
+                    .p(px(5.)) // LIMUSIC
+                    .gap_y(px(1.))
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .map(|this| match self.max_width {
@@ -1770,6 +1776,13 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
+            // LIMUSIC: a quick fade as it opens; nothing moves, GPUI steps a few pixels of travel.
+            .with_animation(
+                "popup-menu-in",
+                gpui::Animation::new(std::time::Duration::from_millis(120))
+                    .with_easing(gpui::ease_out_quint()),
+                |this, t| this.opacity(t),
+            )
     }
 }
 

@@ -105,14 +105,7 @@ pub fn track_menu(
                 }),
         );
     }
-    menu = menu.separator();
-    if let Some(id) = song.artist_id.clone() {
-        menu = menu.item(item(
-            &t("player.go_to_artist"),
-            "UserListIcon",
-            Rc::new(move |cx| nav::go(Page::Artist(id.clone()), cx)),
-        ));
-    }
+    menu = artist_rows(menu.separator(), song, window, cx);
     if let Some(id) = song.album_id.clone().filter(|_| !local) {
         menu = menu.item(item(
             &t("player.go_to_album"),
@@ -120,12 +113,17 @@ pub fn track_menu(
             Rc::new(move |cx| nav::go(Page::Album(id.clone()), cx)),
         ));
     }
+    if !local {
+        menu = super::share::copy_entry(menu, super::share::ShareItem::from(song));
+    }
+    // Block and remove close the menu together, away from the rest.
+    menu = menu.separator();
     // Not gated on `artist_id` (`TrackMenu.svelte`): a row whose byline links nothing is exactly
     // the case this exists for, and the name is a key in its own right.
     if !local && !song.artists.trim().is_empty() {
         let first = song.artist_runs.first().map(|r| (r.id.clone(), r.text.clone()));
         let (id, name) = first.unwrap_or_else(|| (song.artist_id.clone(), song.artists.clone()));
-        menu = menu.separator().item(
+        menu = menu.item(
             PopupMenuItem::new(t("player.block_artist"))
                 .icon(Icon::new(Hi("UserBlock01Icon")))
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -134,7 +132,7 @@ pub fn track_menu(
         );
     }
     if let From::Queue(ix) = from {
-        menu = menu.separator().item(item(
+        menu = menu.item(item(
             &t("player.remove_from_queue"),
             "Delete02Icon",
             Rc::new(move |cx| {
@@ -143,13 +141,49 @@ pub fn track_menu(
         ));
     }
     if let From::Playlist(remove) | From::Picked(_, Some(remove)) = from {
-        menu = menu.separator().item(item(
-            &t("player.remove_from_playlist"),
-            "PlayListRemoveIcon",
-            remove,
-        ));
+        menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove));
     }
     menu
+}
+
+/// Go to artist: a row for one artist, a submenu naming each when the song credits several with
+/// a page (a feature, a duet), where the web's menu only reached the first.
+fn artist_rows(
+    menu: PopupMenu,
+    song: &SongItem,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let linked: Vec<(String, String)> = song
+        .artist_runs
+        .iter()
+        .filter_map(|r| r.id.clone().map(|id| (id, r.text.clone())))
+        .collect();
+    let go = |id: String| {
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| nav::go(Page::Artist(id.clone()), cx)
+    };
+    if linked.len() > 1 {
+        let icon = Some(Icon::new(Hi("UserListIcon")));
+        return menu.submenu_with_icon(
+            icon,
+            t("player.go_to_artist"),
+            window,
+            cx,
+            move |sub, _, _| {
+                linked.iter().fold(sub.max_w(px(320.)), |sub, (id, name)| {
+                    sub.item(PopupMenuItem::new(clip(name)).on_click(go(id.clone())))
+                })
+            },
+        );
+    }
+    match song.artist_id.clone().or_else(|| linked.into_iter().next().map(|(id, _)| id)) {
+        Some(id) => menu.item(
+            PopupMenuItem::new(t("player.go_to_artist"))
+                .icon(Icon::new(Hi("UserListIcon")))
+                .on_click(go(id)),
+        ),
+        None => menu,
+    }
 }
 
 /// The menu's quick actions: like and dislike (lit when given), save to playlist (the picker, for
