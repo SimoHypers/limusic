@@ -6,13 +6,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, img, point, prelude::*, px, size, AnyElement, App, Bounds, ClickEvent, Div,
-    ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels, RenderImage, ScrollHandle,
-    SharedString, Stateful, Window,
+    div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
+    ClickEvent, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels, RenderImage, Rgba,
+    ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -37,6 +36,9 @@ pub const CARD_W: f32 = 160.;
 const PORTRAIT_H: f32 = CARD_W * 4. / 3.;
 /// A playlist's card: a rem wider than a plain card, for the stack showing behind it.
 pub const STACK_W: f32 = CARD_W + 16.;
+/// Home's Top picks card: its square cover, and the panel under it.
+pub const PICK_W: f32 = 192.;
+pub const PICK_TEXT: f32 = 72.;
 
 /// A song card as the queue takes it (`asSong`): the links, the album and the upload flag ride
 /// along, or the player bar's artist and the menu's "Go to album" have nothing to open.
@@ -321,46 +323,33 @@ pub fn item_menu_then(
 /// A card: the cover (round for an artist) with a play button over it on hover, the title and the
 /// subtitle under it. A click opens it; a right-click or the ⋯ opens its menu.
 ///
-/// The page draws it at rest and never redraws it for the pointer: the hover (MediaCard.svelte,
-/// with the zoom #341 took out of it there) is drawn over it by the hover layer (`hover.rs`): the
-/// wash fades in over 150 ms, the picture zooms to 105% inside its frame as the frame's shadow
-/// fades in over 300 ms, the play button and the ⋯ fade in. Nothing moves as an element: GPUI
-/// draws elements on whole pixels, so a few pixels of travel is a few visible jumps (D25). Where
-/// the buttons are drawn, the page's card keeps two bare, unseen hit areas: no kit button and no
-/// hover style, since either makes GPUI redraw the whole page when the pointer crosses it (D24).
+/// The page draws it at rest and never redraws it for the pointer: the hover is drawn over it by
+/// the hover layer (`hover.rs`): the picture dims a little and the play button (bottom left) and
+/// the ⋯ (bottom right) fade in over it. Nothing zooms, lifts or moves (the home redesign, D57).
+/// Where the buttons are drawn, the page's card keeps two bare, unseen hit areas: no kit button
+/// and no hover style, since either makes GPUI redraw the whole page when the pointer crosses it
+/// (D24).
 pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let id: ElementId = id.into();
     let (copy, key) = (item.clone(), id.clone());
-    let draw: Draw = Rc::new(move |look, window, cx| {
-        let song = SongItem { thumbnail: copy.thumbnail.clone(), ..Default::default() };
-        let art = motion::resolve(&cover_src(&song, 400), window, cx).flatten();
-        face(&copy, &key, look, false, art, cx).into_any_element()
-    });
+    let draw: Draw =
+        Rc::new(move |look, _, cx| face(&copy, &key, look, false, cx).into_any_element());
     let menu = item.clone();
-    hover::report(face(item, &id, Look::REST, true, None, cx), id, draw)
+    hover::report(face(item, &id, Look::REST, true, cx), id, draw)
         .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
         .into_any_element()
 }
 
 /// A card drawn at `look`. `live` is the page's card: it takes the clicks and holds the real
 /// buttons, see-through. Otherwise it is the hover layer's copy: opaque, so it covers the card under
-/// it exactly, and inert, its buttons only drawn; `art` is its decoded cover, which it zooms.
-pub fn face(
-    item: &BrowseItem,
-    id: &ElementId,
-    look: Look,
-    live: bool,
-    art: Option<Arc<RenderImage>>,
-    cx: &App,
-) -> Stateful<Div> {
-    let still = motion::still(cx);
+/// it exactly, and inert, its buttons only drawn.
+pub fn face(item: &BrowseItem, id: &ElementId, look: Look, live: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    let (wash, bg, fg) = (theme.accent, theme.background, theme.foreground);
+    let (bg, fg) = (theme.background, theme.foreground);
     let primary = theme.primary;
     let round = item.kind == "artist";
     let side = CARD_W - 16.;
     let radius = if round { px(side / 2.) } else { theme::radius_lg() };
-    let zoom = if still { 1. } else { 1. + 0.05 * look.zoom };
     let art = if item.id == ON_REPEAT_ID {
         div()
             .size(px(side))
@@ -371,25 +360,20 @@ pub fn face(
             .justify_center()
             .child(icon("ListRestartIcon").size(px(40.)).text_color(primary))
             .into_any_element()
-    } else if let Some(art) = art.filter(|_| zoom > 1.) {
-        zoomed_cover(art, side, radius, zoom)
     } else {
         let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
         cover(&song, side, radius, 400, cx)
     };
     let play = (!round).then(|| play_spot(item, id, live, look, cx));
-    let more = more_spot(id, live, look.t, 12., 12., bg.opacity(0.9), fg);
     let text = caption(item, round, true, cx);
     let cover_box = div()
         .relative()
         .size(px(side))
         .flex_none()
-        // The lift's shadow, faded rather than grown (the web's reasoning holds: one blur, kept).
-        .when(look.zoom > 0., |d| {
-            d.child(div().absolute().inset_0().rounded(radius).shadow_xl().opacity(look.zoom))
-        })
         .child(div().absolute().inset_0().child(art))
-        .children(play);
+        .when(!live, |d| d.child(dim(radius, look.t)))
+        .children(play)
+        .child(more_spot(id, live, look.t, 8., side - 40., bg.opacity(0.9), fg));
     let open = item.clone();
     div()
         .id(id.clone())
@@ -401,14 +385,16 @@ pub fn face(
         .flex_col()
         .gap_2()
         .rounded(theme::radius_xl())
-        // Over Home's header canvas the layer paints the base (D24).
-        .when(!live, |d| {
-            d.bg(if hover::under() { wash.opacity(look.t) } else { bg.blend(wash.opacity(look.t)) })
-        })
+        // Opaque over the card it covers; over Home's header canvas the layer paints the base (D24).
+        .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(cover_box)
         .child(text)
-        .child(more)
+}
+
+/// The shade a lit card's picture takes, `t` of the way in.
+fn dim(radius: Pixels, t: f32) -> Div {
+    div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.25 * t))
 }
 
 /// An artist's card in a shelf (`PortraitCard.svelte`): the photograph in a tall frame with the
@@ -490,6 +476,7 @@ fn portrait_face(
                 .bg(theme.muted)
                 .child(art)
                 .children(scrim)
+                .when(!live, |d| d.child(dim(radius, look.t)))
                 .child(name)
                 .child(more_spot(
                     id,
@@ -524,7 +511,7 @@ fn stack_face(
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
-    let (bg, wash, primary, fg) = (theme.background, theme.accent, theme.primary, theme.foreground);
+    let (bg, primary, fg) = (theme.background, theme.primary, theme.foreground);
     let muted = theme.muted_foreground;
     let side = STACK_W;
     let radius = theme::radius_xl();
@@ -566,9 +553,7 @@ fn stack_face(
         .flex_col()
         .gap_2()
         .rounded(theme::radius_xl())
-        .when(!live, |d| {
-            d.bg(if hover::under() { wash.opacity(look.t) } else { bg.blend(wash.opacity(look.t)) })
-        })
+        .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
         .child(
             div()
@@ -579,10 +564,158 @@ fn stack_face(
                 .child(sheet(0.08, 7., muted.opacity(0.15)))
                 .child(sheet(0.04, 3., muted.opacity(0.25)))
                 .child(div().absolute().inset_0().child(art))
+                .when(!live, |d| d.child(dim(radius, look.t)))
                 .child(play_spot(item, id, live, look, cx))
-                .child(more_spot(id, live, look.t, 8., 24., bg.opacity(0.9), fg)),
+                .child(more_spot(id, live, look.t, 8., side - 40., bg.opacity(0.9), fg)),
         )
         .child(caption(item, false, false, cx))
+}
+
+/// Home's Top picks card (D57): the cover over a panel in its own colour, holding the shelf it came
+/// from, the title and the subtitle. The panel is the colour of the cover's foot, darkened until
+/// white reads on it, and the cover fades into it. `tint` is that colour (`tint_of`).
+pub fn pick(
+    item: &BrowseItem,
+    label: &str,
+    tint: Hsla,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> AnyElement {
+    let id: ElementId = id.into();
+    let label = SharedString::from(label.to_owned());
+    let (copy, key, l) = (item.clone(), id.clone(), label.clone());
+    let draw: Draw = Rc::new(move |look, _, cx| {
+        pick_face(&copy, &l, tint, &key, look, false, cx).into_any_element()
+    });
+    let menu = item.clone();
+    hover::report(pick_face(item, &label, tint, &id, Look::REST, true, cx), id, draw)
+        .context_menu(move |m, _, cx| item_menu(m, &menu, cx))
+        .into_any_element()
+}
+
+fn pick_face(
+    item: &BrowseItem,
+    label: &SharedString,
+    tint: Hsla,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg) = (theme.background, theme.foreground);
+    let radius = theme::radius_xl();
+    let side = PICK_W;
+    let white = gpui::white();
+    let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+    let foot =
+        linear_gradient(180., linear_color_stop(tint.opacity(0.), 0.), linear_color_stop(tint, 1.));
+    // The cover's shade thins out where it runs into the panel, or a line shows between them.
+    let shade = gpui::black().opacity(0.25 * look.t);
+    let dim = linear_gradient(
+        180.,
+        linear_color_stop(shade, 0.6),
+        linear_color_stop(shade.opacity(0.), 1.),
+    );
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(side))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(radius)
+        // Opaque, so the hover layer's copy covers the card under it.
+        .bg(tint)
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(
+            div()
+                .relative()
+                .size(px(side))
+                .flex_none()
+                .child(div().absolute().inset_0().child(cover(&song, side, radius, 400, cx)))
+                .child(div().absolute().left_0().right_0().bottom_0().h(px(side * 0.35)).bg(foot))
+                .when(!live, |d| {
+                    d.child(
+                        div().absolute().inset_0().rounded_tl(radius).rounded_tr(radius).bg(dim),
+                    )
+                })
+                .child(play_spot(item, id, live, look, cx))
+                .child(more_spot(id, live, look.t, 8., side - 40., bg.opacity(0.9), fg)),
+        )
+        .child(
+            div()
+                .h(px(PICK_TEXT))
+                .min_w_0()
+                .px_3()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .text_color(white.opacity(0.7))
+                        .child(label.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .text_color(white)
+                        .child(item.title.clone()),
+                )
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_xs().truncate().text_color(white.opacity(0.65)).child(sub))
+                }),
+        )
+}
+
+thread_local! {
+    /// Top picks' panel colours by cover, worked out once: a cover's colour never changes.
+    static TINTS: RefCell<HashMap<String, Hsla>> = RefCell::default();
+}
+
+/// The colour of the panel under `item`'s cover in Top picks; the muted ink, darkened as a cover's
+/// would be, until the cover has loaded or when it has none.
+fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> Hsla {
+    let none = shade(cx.theme().muted_foreground);
+    let Some(url) = item.thumbnail.clone() else { return none };
+    if let Some(c) = TINTS.with_borrow(|t| t.get(&url).copied()) {
+        return c;
+    }
+    let song = SongItem { thumbnail: Some(url.clone()), ..Default::default() };
+    let Some(Some(art)) = motion::resolve(&cover_src(&song, 400), window, cx) else { return none };
+    let c = tint(&art).unwrap_or(none);
+    TINTS.with_borrow_mut(|t| t.insert(url, c));
+    c
+}
+
+/// The mean colour of a decoded cover's bottom quarter (GPUI keeps it BGRA), shaded.
+fn tint(art: &RenderImage) -> Option<Hsla> {
+    let size = art.size(0);
+    let (w, h) = (size.width.0.max(0) as usize, size.height.0.max(0) as usize);
+    let bytes = art.as_bytes(0)?;
+    let mut sum = [0u64; 3];
+    for p in bytes.get(w * (h * 3 / 4) * 4..w * h * 4)?.chunks_exact(4) {
+        for (s, b) in sum.iter_mut().zip([p[2], p[1], p[0]]) {
+            *s += b as u64;
+        }
+    }
+    let n = (w * (h - h * 3 / 4)).max(1) as f32 * 255.;
+    let [r, g, b] = sum.map(|s| s as f32 / n);
+    Some(shade(Rgba { r, g, b, a: 1. }.into()))
+}
+
+/// `c`, dark and calm enough for white text over it: its hue kept, its lightness and saturation
+/// capped.
+fn shade(c: Hsla) -> Hsla {
+    Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
 /// A card's title and subtitle under its picture. `mark` puts YouTube's explicit mark in front of
@@ -648,8 +781,9 @@ fn more_spot(
     .into_any_element()
 }
 
-/// A card's play button over its picture's bottom-right corner: the page's card keeps a bare hit
-/// area, the layer's copy the button, the loader while the playlist is starting.
+/// A card's play button over its picture's bottom-left corner, the ⋯ taking the other one: the
+/// page's card keeps a bare hit area, the layer's copy the button, the loader while the playlist
+/// is starting.
 fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App) -> AnyElement {
     if live {
         let (it, card) = (item.clone(), id.clone());
@@ -657,8 +791,8 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
             .id(SharedString::from(format!("{id}-play")))
             .absolute()
             .bottom_2()
-            .right_2()
-            .size_9()
+            .left_2()
+            .size_8()
             .rounded_full()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
@@ -675,8 +809,8 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
         div()
             .absolute()
             .bottom_2()
-            .right_2()
-            .size_9()
+            .left_2()
+            .size_8()
             .rounded_full()
             .bg(primary)
             .shadow_lg()
@@ -743,55 +877,42 @@ pub fn see_more(id: Option<String>, params: Option<String>, title: &str) -> Opti
     }))
 }
 
-/// A section title (`SectionHeading.svelte`) after its icon, in the primary at 70%; what sits at
-/// its right end is the caller's. With `more` the title is a second way to its See all.
+/// A section title (`SectionHeading.svelte`), after its icon in the primary at 70% when it has one;
+/// what sits at its right end is the caller's. With `more` the title and a chevron after it are
+/// the way to its See all (D57). Its own hover: a heading is crossed once, not swept (D24).
 pub fn heading(title: String, mark: Option<&'static str>, more: Option<&More>, cx: &App) -> Div {
-    let primary = cx.theme().primary;
+    let (primary, muted, fg) =
+        (cx.theme().primary, cx.theme().muted_foreground, cx.theme().foreground);
+    let group = SharedString::from(format!("heading-{title}"));
     let name = div()
-        .id(SharedString::from(format!("heading-{title}")))
+        .id(group.clone())
+        .group(group.clone())
         .min_w_0()
-        .truncate()
+        .flex()
+        .items_center()
+        .gap_1()
         .font_family(theme::heading())
-        .text_xl()
-        .font_weight(FontWeight::BOLD)
-        .child(title)
+        .text_lg()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().min_w_0().truncate().child(title))
         .when_some(more.cloned(), |d, more| {
-            d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, w, cx| more(w, cx))
+            d.cursor_pointer()
+                .child(
+                    icon("ArrowRight01Icon")
+                        .size(px(18.))
+                        .flex_none()
+                        .text_color(muted)
+                        .group_hover(group, move |s| s.text_color(fg)),
+                )
+                .on_click(move |_, w, cx| more(w, cx))
         });
     div()
-        .mb_4()
+        .mb_3()
         .flex()
         .items_center()
         .gap_2p5()
         .children(mark.map(|m| icon(m).size_5().flex_none().text_color(primary.opacity(0.7))))
         .child(name)
-}
-
-/// A heading's "See all" with its arrow, muted until the pointer is on it. Its own hover: a heading
-/// is crossed once, not swept (D24).
-pub fn see_all(key: &str, more: More, cx: &App) -> impl IntoElement {
-    let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
-    let group = SharedString::from(format!("see-all-{key}"));
-    div()
-        .id(group.clone())
-        .group(group.clone())
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_0p5()
-        .cursor_pointer()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(muted)
-        .hover(move |s| s.text_color(fg))
-        .child(t("common.see_all"))
-        .child(
-            icon("ArrowRight01Icon")
-                .size_3p5()
-                .text_color(muted)
-                .group_hover(group, move |s| s.text_color(fg)),
-        )
-        .on_click(move |_, w, cx| more(w, cx))
 }
 
 /// What a shelf is drawn as: the kind three quarters of its items share (`mode` in Shelf.svelte),
@@ -813,24 +934,26 @@ fn mode(items: &[BrowseItem]) -> Option<&'static str> {
 /// the rest), so a redraw of the page, which every scroll step is, costs a screenful of cards
 /// however long the shelf.
 /// What it holds picks the card: an artist's a poster with its name on the photo, a playlist's the
-/// cover with a stack behind it, everything else a square cover with a caption (`Shelf.svelte`).
-/// Its heading carries the icon of what it holds (or `mark`), a shelf of songs a Play all, and a
-/// row that runs past its width the arrows that page it (where YouTube Music puts them: always
-/// there, so nothing in the page appears on hover, D24), each only on the side it can page to.
-/// The row fades out at an end it can scroll past.
+/// cover with a stack behind it, everything else a square cover with a caption (`Shelf.svelte`);
+/// with `labels`, Home's Top picks, a tall card each under its label (`pick`).
+/// Its heading carries a shelf of songs' Play all, and a row that runs past its width the arrows
+/// that page it with a line between them saying where the row is (always there, so nothing in the
+/// page appears on hover, D24), each only on the side it can page to.
+/// The row runs to the page's right edge, where the card it cuts says the row goes on; the heading
+/// and the first card keep the page's margin (D57). The caller gives it no side padding.
 #[allow(clippy::too_many_arguments)]
 pub fn shelf(
     key: &str,
     title: &str,
-    mark: Option<&'static str>,
     items: &[BrowseItem],
+    labels: Option<&[String]>,
     now: Option<&str>,
     more: Option<More>,
     scroll: &ScrollHandle,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> Div {
-    let mode = mode(items);
+    let mode = if labels.is_some() { None } else { mode(items) };
     glide(key, scroll, window, cx);
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
@@ -849,18 +972,7 @@ pub fn shelf(
         Some("song") => items.iter().filter(|i| i.kind == "song").map(as_song).collect(),
         _ => Vec::new(),
     };
-    let mut head = heading(
-        title.to_owned(),
-        mark.or(match mode {
-            Some("song") => Some("MusicNote01Icon"),
-            Some("album") => Some("CdIcon"),
-            Some("artist") => Some("UserMultiple02Icon"),
-            Some("playlist") => Some("PlayListIcon"),
-            _ => None,
-        }),
-        more.as_ref(),
-        cx,
-    );
+    let mut head = heading(title.to_owned(), None, more.as_ref(), cx).px_6();
     if !songs.is_empty() {
         let (all, name) = (songs.clone(), title.to_owned());
         let primary = cx.theme().primary;
@@ -870,7 +982,7 @@ pub fn shelf(
             .foreground(primary)
             .hover(primary.opacity(0.2))
             .active(primary.opacity(0.2));
-        head = head.child(div().flex_1().min_w_6()).child(
+        head = head.child(
             button(SharedString::from(format!("{key}-all")))
                 .custom(pill)
                 .bg(primary.opacity(0.1))
@@ -894,7 +1006,11 @@ pub fn shelf(
         );
     }
     // A shelf's card slot: a playlist's card is a rem wider for the stack showing behind it.
-    let card_slot = if mode == Some("playlist") { STACK_SLOT } else { CARD_SLOT };
+    let card_slot = match (labels, mode) {
+        (Some(_), _) => PICK_SLOT,
+        (_, Some("playlist")) => STACK_SLOT,
+        _ => CARD_SLOT,
+    };
     // A mostly-songs shelf still has the items that are not songs, and they are what was searched
     // for as often as not ("Top results" is an artist and three of their songs): they lead the
     // shelf as plain cards, and the columns follow them.
@@ -906,22 +1022,24 @@ pub fn shelf(
     let lead = others.len() as f32 * CARD_SLOT;
     let cols = songs.len().div_ceil(4);
     // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
-    let content = if songs.is_empty() {
-        items.len() as f32 * card_slot
-    } else {
-        lead + cols as f32 * SONG_COL
-    };
+    let content = 2. * PAD
+        + if songs.is_empty() {
+            items.len() as f32 * card_slot
+        } else {
+            lead + cols as f32 * SONG_COL
+        };
     let laid = f32::from(scroll.bounds().size.width);
     let (left, end) = if laid > 0. {
         (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
     } else {
-        (0., (content - (view - PAGE_SIDES)).max(0.))
+        (0., (content - (view - SIDEBAR)).max(0.))
     };
     let (can_left, can_right) = (left > 4., left < end - 4.);
     // A shelf that fits its width has nothing to page through: no arrows at all (the web hides
     // them, `Shelf.svelte`), and no dimmed pair that only looks broken.
     if end > 0. {
-        let (fg, line) = (cx.theme().foreground, cx.theme().border);
+        let theme = cx.theme();
+        let (fg, line, muted) = (theme.foreground, theme.border, theme.muted_foreground);
         let page = window.current_view();
         let arrow = |dir: f32| {
             let (scroll, key) = (scroll.clone(), key.to_owned());
@@ -940,29 +1058,50 @@ pub fn shelf(
             })
             .border_1()
             .border_color(line)
+            .into_any_element()
         };
-        // The side it cannot page to is hidden, as the web hides it (`invisible`), rather than
-        // drawn dead: a shelf at either end shows one arrow.
-        head = head.when(songs.is_empty(), |d| d.child(div().flex_1().min_w_6())).child(
+        // The side it cannot page to is hidden, as the web hides it (`invisible`): its room stays,
+        // so the line between them never shifts.
+        let gap = || div().size(px(32.)).flex_none().into_any_element();
+        // The thumb is as long as the share of the row on screen, and runs its track as the row
+        // runs its length.
+        let shown = if laid > 0. { laid } else { view - SIDEBAR };
+        let thumb = (TRACK * shown / (shown + end)).max(6.);
+        let at = (TRACK - thumb) * (left / end).clamp(0., 1.);
+        let place = div()
+            .relative()
+            .w(px(TRACK))
+            .h(px(3.))
+            .flex_none()
+            .rounded_full()
+            .bg(muted.opacity(0.25))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(at))
+                    .w(px(thumb))
+                    .h_full()
+                    .rounded_full()
+                    .bg(muted),
+            );
+        head = head.child(div().flex_1().min_w_6()).child(
             div()
                 .flex_none()
                 .flex()
+                .items_center()
                 .gap_2()
-                .children(can_left.then(|| arrow(-1.)))
-                .children(can_right.then(|| arrow(1.))),
+                .child(if can_left { arrow(-1.) } else { gap() })
+                .child(place)
+                .child(if can_right { arrow(1.) } else { gap() }),
         );
-    }
-    if let Some(more) = more {
-        // After the arrows, as the web's: a spacer only if neither Play all nor they left one.
-        let spaced = !songs.is_empty() || end > 0.;
-        head =
-            head.when(!spaced, |d| d.child(div().flex_1().min_w_6())).child(see_all(key, more, cx));
     }
     let row = if !songs.is_empty() {
         let cols: Vec<&[SongItem]> = songs.chunks(4).collect();
-        let shown = on_screen(scroll, cols.len(), SONG_COL, view, lead);
-        let shown_lead = on_screen(scroll, others.len(), CARD_SLOT, view, 0.);
-        row.child(div().flex_none().w(px(shown_lead.start as f32 * CARD_SLOT)))
+        let shown = on_screen(scroll, cols.len(), SONG_COL, view, PAD + lead);
+        let shown_lead = on_screen(scroll, others.len(), CARD_SLOT, view, PAD);
+        row.child(div().flex_none().w(px(PAD)))
+            .child(div().flex_none().w(px(shown_lead.start as f32 * CARD_SLOT)))
             .children(others[shown_lead.clone()].iter().zip(shown_lead.clone()).map(|(item, i)| {
                 div().w(px(CARD_SLOT)).flex_none().child(card(
                     item,
@@ -994,57 +1133,47 @@ pub fn shelf(
                 )
             }))
             .child(div().flex_none().w(px((cols.len() - shown.end) as f32 * SONG_COL)))
+            .child(div().flex_none().w(px(PAD)))
     } else {
-        let shown = on_screen(scroll, items.len(), card_slot, view, 0.);
-        // The flex gap sits after a spacer too, so each is a gap short of its cards' room.
-        let spacer = |n: usize| div().flex_none().w(px(n as f32 * card_slot - GAP));
+        let shown = on_screen(scroll, items.len(), card_slot, view, PAD);
+        // Top picks' panels, in their covers' colours, read in the render that draws them (D51).
+        let tints: Vec<Hsla> = match labels {
+            Some(_) => items[shown.clone()].iter().map(|i| tint_of(i, window, cx)).collect(),
+            None => Vec::new(),
+        };
+        // The flex gap sits after a spacer too, so each is a gap short of its room.
+        let spacer = |w: f32| div().flex_none().w(px(w - GAP));
         row.gap(px(GAP))
-            .when(shown.start > 0, |d| d.child(spacer(shown.start)))
+            .child(spacer(PAD))
+            .when(shown.start > 0, |d| d.child(spacer(shown.start as f32 * card_slot)))
             .children(items[shown.clone()].iter().zip(shown.clone()).map(|(item, i)| {
                 let id = SharedString::from(format!("{key}-{i}"));
                 // A shelf keeps its form even where one item does not fit it: a stray song in an
                 // artist shelf gets the plain card, not a poster it is not.
-                match (mode, item.kind) {
-                    (Some("artist"), "artist") => portrait(item, id, cx),
-                    (Some("playlist"), "playlist") => stack(item, id, cx),
+                match (labels, mode, item.kind) {
+                    (Some(labels), _, _) => {
+                        let label = labels.get(i).map_or("", String::as_str);
+                        pick(item, label, tints[i - shown.start], id, cx)
+                    }
+                    (_, Some("artist"), "artist") => portrait(item, id, cx),
+                    (_, Some("playlist"), "playlist") => stack(item, id, cx),
                     _ => card(item, id, cx),
                 }
             }))
-            .when(shown.end < items.len(), |d| d.child(spacer(items.len() - shown.end)))
+            .when(shown.end < items.len(), |d| {
+                d.child(spacer((items.len() - shown.end) as f32 * card_slot))
+            })
+            .child(spacer(PAD))
     };
-    // Fades, not only an edge: a card cut by it reads as "the row goes on". Painted in what is
-    // under them, and over a lit copy too (`hover::paint_fade`).
-    let bg = cx.theme().background;
-    let zone = |b: Bounds<Pixels>, to_left: bool| {
-        let x = if to_left { b.left() } else { b.right() - px(FADE) };
-        Bounds::new(point(x, b.top()), size(px(FADE), b.size.height))
-    };
-    let fades: Vec<bool> =
-        [(can_left, true), (can_right, false)].into_iter().filter(|f| f.0).map(|f| f.1).collect();
-    let marks = fades.clone();
-    let row = div().relative().child(row).child(
-        canvas(
-            move |b, _, _| {
-                hover::FADES.with_borrow_mut(|f| f.extend(marks.iter().map(|&l| (zone(b, l), l))))
-            },
-            move |b, _, window, _| {
-                for &l in &fades {
-                    hover::paint_fade(window, zone(b, l), l, bg);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    );
     div().flex().flex_col().child(head).child(row)
 }
 
-/// A fade's width (`w-16`).
-const FADE: f32 = 64.;
-/// The sidebar and the page's padding, which a shelf's row leaves out of the window's width.
-const PAGE_SIDES: f32 = 240. + 48.;
+/// The page's side margin, which a shelf's heading and its first card keep.
+const PAD: f32 = 24.;
+/// The line between a shelf's arrows.
+const TRACK: f32 = 24.;
+/// The sidebar, which a shelf's row leaves out of the window's width.
+const SIDEBAR: f32 = 240.;
 /// How long an arrow's page of a shelf takes (the web's `scrollBy({ behavior: 'smooth' })`).
 const GLIDE: Duration = Duration::from_millis(450);
 
@@ -1080,6 +1209,8 @@ const GAP: f32 = 8.;
 const CARD_SLOT: f32 = CARD_W + GAP;
 /// A playlist's card and its gap: its stack is a rem of the card's own width.
 const STACK_SLOT: f32 = STACK_W + GAP;
+/// A Top picks card and its gap.
+const PICK_SLOT: f32 = PICK_W + GAP;
 /// `.card-grid`'s gap, both ways: twice a shelf's.
 const GRID_GAP: f32 = 16.;
 /// A shelf's column of four song rows.
@@ -1152,6 +1283,21 @@ mod tests {
         assert_eq!(on_screen(&scroll, 3, CARD_SLOT, 2560., 0.), 3..3);
         // A shelf of songs leads with a card, and its columns are counted from after it.
         assert_eq!(on_screen(&scroll, 9, SONG_COL, 2560., CARD_SLOT), 1..9);
+    }
+
+    #[test]
+    fn a_pick_panel_takes_the_cover_foot_dark_enough_for_white() {
+        // White above, red in the bottom quarter: the panel is the red, darkened.
+        let art = super::super::room::render(8, 8, |i| {
+            if i >= 48 {
+                [230., 20., 20., 255.]
+            } else {
+                [255., 255., 255., 255.]
+            }
+        });
+        let c = tint(&art).unwrap();
+        assert!(c.h < 0.02 || c.h > 0.98, "{c:?}");
+        assert!(c.l <= 0.28 && c.s > 0.5 && c.a == 1., "{c:?}");
     }
 
     #[test]

@@ -554,15 +554,8 @@ impl Shell {
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
-        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), window, cx));
+        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), cx));
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
-        // A search typed into Home's header runs on the search page.
-        let to_search = search.clone();
-        let home_search =
-            cx.subscribe_in(&home, window, move |_, _, ev: &home::Search, window, cx| {
-                to_search.update(cx, |s, cx| s.run(ev.0.clone(), window, cx));
-                nav::go(Page::Search, cx);
-            });
         let library =
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
@@ -644,7 +637,6 @@ impl Shell {
             this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
-        subs.push(home_search);
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
@@ -726,9 +718,8 @@ impl Shell {
             l.clear();
             cx.notify();
         });
-        // Home draws its header canvas again when it shows; a page says where its fades are.
+        // Home draws its header canvas again when it shows.
         hover::BACKDROP.take();
-        hover::FADES.take();
         hover::uncover();
         let page = self.nav.read(cx).page.clone();
         match &page {

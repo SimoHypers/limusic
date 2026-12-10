@@ -1326,9 +1326,7 @@ impl SearchPage {
             ("videos", t("common.videos"))
         };
         let more = self.see_all(cat, cx);
-        let head = cards::heading(title, Some(mark), Some(&more), cx)
-            .child(div().flex_1().min_w_6())
-            .child(cards::see_all(key, more, cx));
+        let head = cards::heading(title, Some(mark), Some(&more), cx);
         div()
             .min_w_0()
             .child(head)
@@ -1596,17 +1594,22 @@ impl SearchPage {
                 let title = t(CATS.iter().find(|(c, _)| *c == cat).map_or("", |(_, k)| k));
                 let more = self.see_all(cat, cx);
                 let items = self.shelf_items(cat).to_vec();
-                pad(div().pb_10().child(cards::shelf(
-                    &format!("search-{i}"),
-                    &title,
-                    None,
-                    &items,
-                    self.now.as_deref(),
-                    Some(more),
-                    &scroll,
-                    window,
-                    cx,
-                )))
+                // No `pad`: a shelf runs to the page's edge and keeps its own margin (D57).
+                div()
+                    .w_full()
+                    .pb_10()
+                    .child(cards::shelf(
+                        &format!("search-{i}"),
+                        &title,
+                        &items,
+                        None,
+                        self.now.as_deref(),
+                        Some(more),
+                        &scroll,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
             }
             Row::Videos => {
                 let videos = self.video_list().to_vec();

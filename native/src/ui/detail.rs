@@ -1514,15 +1514,15 @@ impl DetailPage {
                 let border = cx.theme().border;
                 let more =
                     cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
+                // No side padding: a shelf runs to the page's edge and keeps its own margin (D57).
                 div()
-                    .px_6()
                     .pt_8()
                     .when(first, |d| d.mt_2().border_t_1().border_color(border))
                     .child(cards::shelf(
                         &format!("detail-{i}"),
                         &s.title,
-                        None,
                         items,
+                        None,
                         self.now.as_deref(),
                         more,
                         &scroll,
@@ -1812,8 +1812,6 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 
 impl Render for DetailPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The shelves drawn below say where their fades are.
-        super::hover::FADES.take();
         div().size_full().child(
             list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
                 .size_full(),
