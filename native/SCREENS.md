@@ -56,7 +56,7 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
-| `PortraitCard`, `StackCard` (a shelf picks its card from `mode`) | `cards::portrait` / `cards::stack`, same arguments; anything in the shelf that is not that kind keeps `cards::card` |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws `cards::wide` (16:9). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). With `labels` it is Home's Top picks (`cards::pick`) |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
@@ -343,6 +343,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   before its columns, and a playlist shelf's cards are a rem wider for the stack behind them, so
   what the row shows comes from `cards::on_screen`'s `at` offset, never one slot width for the
   whole row (shelves, 2026-12-05).
+- **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
+  `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
+  feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**

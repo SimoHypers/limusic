@@ -949,13 +949,20 @@ leads. Every shelf (`cards::shelf`: Home, Search, the detail pages) runs to the 
 with no end fades, its heading and first card keeping the 24px margin. Its heading is smaller and
 has no icon, and its title with a chevron after it is its See all (the separate See all link is
 gone, from Search's song lists too). Its arrows keep their room when one is hidden, with a line
-between them that shows where the row is. A card's hover dims its picture and fades in play at the
-bottom left and the ⋯ at the bottom right; nothing zooms or lifts, and the card takes no wash.
+between them that shows where the row is, and 16px between its cards. A card is plain: the cover
+at the card's full width, under a hairline in the ink at a tenth (so it takes the cover's own
+colour), the caption below, no padding. A playlist is a card like any other (no sheet stack), a
+shelf of songs draws song cards (no columns of rows), and a shelf of music videos draws 16:9 cards.
+A card's hover dims its picture and fades in play at the bottom left and the ⋯ at the bottom right;
+nothing zooms or lifts, and the card takes no wash. After Top picks, Heavy rotation: the albums
+this device played three times or more in 30 days, with their counts, from the Stats query.
 **Why:** the maintainer found Home the weakest page, crowded and cheap-looking, and took another player's
 home as the model: one row of a different shape gives the page a lead, uniform shelves around it
 read calm, and a card cut by the window's edge says the row goes on better than a fade. The search
-box was a third way to search, after the sidebar and Ctrl+K. YouTube sends each account a
-different home, which is what kept breaking Edit home; Top picks needs no particular shelf.
+box was a third way to search, after the sidebar and Ctrl+K. The maintainer rejected the song
+shelves' columns of rows and the playlist stack outright after the first pass. YouTube sends each
+account a different home, which is what kept breaking Edit home; Top picks needs no particular
+shelf, and Heavy rotation needs no YouTube at all.
 **Binds:** nothing on Home depends on a given YouTube shelf being in the feed. A shelf's caller
 gives it no side padding. Edit home (D34) comes after this pass, on the same rule.
 

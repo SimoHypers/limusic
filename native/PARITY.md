@@ -101,7 +101,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Greeting hero, search box, pinned mood chips (4027473f)
 - [x] Shelves with arrows, load more, back to top (74305e92)
 - [x] Home design pass (D57): Top picks, shelves to the edge, chips that scroll away,
-      Refresh in the header, no search box, the quieter card hover (9a68db7a)
+      Refresh in the header, no search box, the quieter card hover (9a68db7a); plain cards,
+      song shelves as cards, wide video cards (cdabcee5)
+- [x] Heavy rotation: this device's most played albums of 30 days, new in the native app (cdabcee5)
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
 - [ ] Jump back in
