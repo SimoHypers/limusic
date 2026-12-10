@@ -43,6 +43,9 @@ pub const PICK_TEXT: f32 = 72.;
 /// A ranked shelf's number (D60): the room it takes before each cover, and its type size.
 const RANK_W: f32 = 88.;
 const RANK_PX: f32 = 72.;
+/// A lead card (D60): as tall as a card with its caption, its square cover beside a panel.
+const LEAD_H: f32 = 208.;
+const LEAD_W: f32 = 440.;
 
 /// A song card as the queue takes it (`asSong`): the links, the album and the upload flag ride
 /// along, or the player bar's artist and the menu's "Go to album" have nothing to open.
@@ -706,6 +709,125 @@ fn pick_face(
         .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
 
+/// A shelf's lead (D60): its first item as a wide card, the cover beside a panel in its own colour
+/// (Top picks' `tint_of`), the release kind over the title when YouTube names one.
+fn lead(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+    surface(item, id, cx, move |item, id, look, live, on, cx| {
+        lead_face(item, tint, id, look, live, on, cx)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lead_face(
+    item: &BrowseItem,
+    tint: Hsla,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg) = (theme.background, theme.foreground);
+    let radius = theme::radius_xl();
+    let (side, white) = (LEAD_H, gpui::white());
+    let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+    // The cover runs into the panel as Top picks' runs into its foot, its shade thinning on the
+    // way, or a line shows between them.
+    let into =
+        linear_gradient(90., linear_color_stop(tint.opacity(0.), 0.), linear_color_stop(tint, 1.));
+    let shade = gpui::black().opacity(0.25 * look.t);
+    let dim = linear_gradient(
+        90.,
+        linear_color_stop(shade, 0.6),
+        linear_color_stop(shade.opacity(0.), 1.),
+    );
+    let (kind, sub) = release(item);
+    let label = kind.map(|k| {
+        // A chip sized to its word, not stretched across the column.
+        div().flex().child(
+            div()
+                .px_2()
+                .py_0p5()
+                .rounded_full()
+                .bg(white.opacity(0.16))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white)
+                .child(k.to_uppercase()),
+        )
+    });
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w(px(LEAD_W))
+        .h(px(side))
+        .flex_none()
+        .flex()
+        .rounded(radius)
+        // Opaque, so the hover layer's copy covers the card under it.
+        .bg(tint)
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(
+            div()
+                .relative()
+                .size(px(side))
+                .flex_none()
+                .child(div().absolute().inset_0().child(cover(&song, side, radius, 400, cx)))
+                .child(div().absolute().top_0().bottom_0().right_0().w(px(side * 0.35)).bg(into))
+                .when(!live, |d| {
+                    d.child(
+                        div().absolute().inset_0().rounded_tl(radius).rounded_bl(radius).bg(dim),
+                    )
+                })
+                .when(on, |d| d.child(now_badge(cx)))
+                .child(play_spot(item, id, live, look, cx)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl_2()
+                .pr_5()
+                .pb_5()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .gap_1()
+                .children(label)
+                .child(
+                    div()
+                        .mt_1()
+                        .font_family(theme::heading())
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .line_clamp(2)
+                        .text_color(white)
+                        .child(item.title.clone()),
+                )
+                .when_some(sub, |d, sub| {
+                    d.child(div().text_sm().truncate().text_color(white.opacity(0.7)).child(sub))
+                }),
+        )
+        .child(more_spot(id, live, look.t, 8., 8., bg.opacity(0.9), fg))
+        .child(if on { ring(radius, theme.primary) } else { hairline(radius, white) })
+}
+
+/// A release's kind and the rest of its subtitle: "Single • Foo" is ("Single", "Foo"). YouTube
+/// leads a release's subtitle with its kind and links its artists after it, so the first part is
+/// the kind only when the item links an artist and that part is none of them.
+fn release(item: &BrowseItem) -> (Option<String>, Option<String>) {
+    let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let named = |part: &str| item.artist_runs.iter().any(|r| r.text == part);
+    match sub.as_deref().and_then(|s| s.split_once(" • ")) {
+        Some((kind, rest)) if !item.artist_runs.is_empty() && !named(kind) => {
+            (Some(kind.to_owned()), Some(rest.to_owned()))
+        }
+        _ => (None, sub),
+    }
+}
+
 thread_local! {
     /// Top picks' panel colours by cover, worked out once: a cover's colour never changes.
     static TINTS: RefCell<HashMap<String, Hsla>> = RefCell::default();
@@ -1015,6 +1137,8 @@ pub enum Shape<'a> {
     Picks(&'a [String]),
     /// A chart: each card after its place as big type (`ranked`).
     Ranked,
+    /// New things: the first a wide card in its colour (`lead`), the rest as `Cards`.
+    Lead,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1105,8 +1229,11 @@ pub fn seeded_shelf(
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
+    // A lead card comes first, and the windowed run of the rest starts after it.
+    let base = usize::from(matches!(shape, Shape::Lead) && !items.is_empty());
+    let at = if base == 1 { PAD + LEAD_W + GAP } else { PAD };
     // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
-    let content = 2. * PAD + items.len() as f32 * slot;
+    let content = at + PAD + (items.len() - base) as f32 * slot;
     let laid = f32::from(scroll.bounds().size.width);
     let (left, end) = if laid > 0. {
         (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
@@ -1175,7 +1302,12 @@ pub fn seeded_shelf(
                 .child(if can_right { arrow(1.) } else { gap() }),
         );
     }
-    let shown = on_screen(scroll, items.len(), slot, view, PAD);
+    let shown = on_screen(scroll, items.len() - base, slot, view, at);
+    let shown = shown.start + base..shown.end + base;
+    let first = (base == 1).then(|| {
+        let tint = tint_of(&items[0], window, cx);
+        lead(&items[0], tint, SharedString::from(format!("{key}-0")).into(), cx)
+    });
     // Top picks' panels, in their covers' colours, read in the render that draws them (D51).
     let tints: Vec<Hsla> = match shape {
         Shape::Picks(_) => items[shown.clone()].iter().map(|i| tint_of(i, window, cx)).collect(),
@@ -1195,7 +1327,8 @@ pub fn seeded_shelf(
         .track_scroll(scroll)
         .pb_2()
         .child(spacer(PAD))
-        .when(shown.start > 0, |d| d.child(spacer(shown.start as f32 * slot)))
+        .children(first)
+        .when(shown.start > base, |d| d.child(spacer((shown.start - base) as f32 * slot)))
         .children(items[shown.clone()].iter().zip(shown.clone()).map(|(item, i)| {
             let id = SharedString::from(format!("{key}-{i}"));
             // A shelf keeps its form even where one item does not fit it: a stray song in an
@@ -1320,9 +1453,27 @@ mod tests {
         scroll.set_offset(gpui::point(px(-1000.), px(0.)));
         assert_eq!(on_screen(&scroll, 40, slot, 2560., 0.), 4..22);
         assert_eq!(on_screen(&scroll, 3, slot, 2560., 0.), 3..3);
-        // The row's margin comes before its first card.
+        // The row's margin, or its lead card, comes before its first card.
         assert_eq!(on_screen(&scroll, 40, slot, 2560., 24.), 4..22);
         assert_eq!(on_screen(&scroll, 40, slot, 2560., 600.), 1..18);
+    }
+
+    #[test]
+    fn a_lead_names_the_release_kind_only_before_a_linked_artist() {
+        let run = |text: &str| innertube::models::metadata::ArtistRun {
+            text: text.into(),
+            id: Some("UC".into()),
+        };
+        let mut single = item("album");
+        single.subtitle = Some("Single • Foo".into());
+        single.artist_runs = vec![run("Foo")];
+        assert_eq!(release(&single), (Some("Single".into()), Some("Foo".into())));
+        // The artist first, or nobody linked: no kind to name.
+        single.subtitle = Some("Foo • 2024".into());
+        assert_eq!(release(&single), (None, Some("Foo • 2024".into())));
+        single.artist_runs.clear();
+        single.subtitle = Some("Album • Bar".into());
+        assert_eq!(release(&single), (None, Some("Album • Bar".into())));
     }
 
     #[test]

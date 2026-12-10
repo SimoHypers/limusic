@@ -743,6 +743,7 @@ fn save_feed(st: &AppState, home: &HomeFeed) {
 fn shape_of(kind: Option<&str>) -> cards::Shape<'static> {
     match kind {
         Some("trending") => cards::Shape::Ranked,
+        Some("new_releases" | "fresh_finds") => cards::Shape::Lead,
         _ => cards::Shape::Cards,
     }
 }
