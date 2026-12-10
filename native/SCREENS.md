@@ -81,6 +81,8 @@ the pinned crate.
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
+| Starting a queue from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, with the name it passes as `source_name` (D64) |
+| A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 
 ## 4. Rules that bite every screen
 

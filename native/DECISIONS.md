@@ -937,6 +937,24 @@ header, and its clip was the whole page.
 way (`history.rs` clips its list instead, and needs none). A copy is cut only by this band: a
 floating control over the page occludes the surface, it does not clip the copy.
 
+### D64. The queue header goes past the Tauri app's, and the UI remembers its source's cover (2026-12-10, from the maintainer)
+Refines D39.
+**Decision:** the queue header shows the source's picture beside
+"Playing from", the time left with the clock time it runs out ("until 5:00 PM", only while
+playing and not on repeat), and one row of icon buttons: shuffle, repeat and autoplay, lit in the
+primary colour when on, then Save queue to playlist (without autoplay's rows) and Clear queue
+(the hand-added songs only, off when there are none). The Autoplay switch is gone. The playing row
+sits on a `muted` card at 60%. The engine keeps only the source's name, so the picture comes from
+the page: whatever starts a queue from a page calls `queue::remember_art(name, picture)`, which
+keeps the last eight names in the `native_queue_art` setting; a queue with no picture remembered
+shows its first song's art (an album's cover, a radio's seed).
+**Why:** the maintainer asked for the queue's buttons and the source's cover. Shuffle and repeat
+repeat the player bar's on purpose: here they act on the list being read. Carrying the picture
+through the engine would change `play_tracks`, the saved queue and the phone link for something
+only this header draws.
+**Binds:** a new way to start a queue from something with a picture calls `remember_art` with the
+name it passes as `source_name`. Every repeat button takes `bar::repeat_step`.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
