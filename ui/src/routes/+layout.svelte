@@ -14,6 +14,7 @@
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
 	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { listen } from '@tauri-apps/api/event';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -58,7 +59,9 @@
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { diagnostics, isLocalId } from '$lib/api';
+	import { autoBackupStatus, diagnostics, isLocalId } from '$lib/api';
+	import { syncBackupWebPrefs } from '$lib/automatic-backup';
+	import { watchWebPrefs } from '$lib/webprefs';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
@@ -233,7 +236,48 @@
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		initImport();
+		let syncing = false;
+		let changed = false;
+		let mounted = true;
+		const syncPrefs = async () => {
+			changed = true;
+			if (syncing) return;
+			syncing = true;
+			while (mounted && changed) {
+				changed = false;
+				try {
+					await syncBackupWebPrefs();
+				} catch (error) {
+					console.error('Could not cache web preferences for automatic backup', error);
+				}
+			}
+			syncing = false;
+		};
+		const stopWatchingPrefs = watchWebPrefs(syncPrefs);
+		window.addEventListener('storage', syncPrefs);
+		let reportedBackupFailure = false;
+		const showBackupFailure = (error: string) => {
+			reportedBackupFailure = true;
+			toast.error(t('settings.data.auto_backup_failed', { error }));
+		};
+		const backupListener = listen<string>('auto-backup-failed', ({ payload: error }) => {
+			showBackupFailure(error);
+		}).catch((error) => {
+			console.error('Automatic backup listener failed', error);
+		});
+		void backupListener.then(async () => {
+			// A persisted schedule can fail before the webview has mounted.
+			const status = await autoBackupStatus();
+			if (mounted && !reportedBackupFailure && status.schedule.enabled && status.error) {
+				showBackupFailure(status.error);
+			}
+		}).catch((error) => console.error('Could not read automatic backup status', error));
+		void syncPrefs();
 		return () => {
+			mounted = false;
+			stopWatchingPrefs();
+			window.removeEventListener('storage', syncPrefs);
+			void backupListener.then((unlisten) => unlisten?.());
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();

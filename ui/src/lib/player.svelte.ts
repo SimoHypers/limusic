@@ -1,6 +1,7 @@
 // Shared reactive app state (playback + auth), set up ONCE by the root layout. Components import
 // `playback`/`auth` and read them reactively; the Rust side drives them via Tauri events.
 // context/11 UI contract — this module only calls commands / subscribes to events.
+import { setWebPref } from './webprefs';
 import { browser } from '$app/environment';
 import * as api from './api';
 import type {
@@ -797,7 +798,7 @@ if (browser) {
 function savePersonal() {
 	if (!browser) return;
 	try {
-		localStorage.setItem(PERSONAL_KEY, JSON.stringify(personal));
+		setWebPref(PERSONAL_KEY, JSON.stringify(personal));
 	} catch {
 		// Quota or a locked store: personalization is best-effort, never fatal.
 	}
@@ -1704,7 +1705,7 @@ export function openChannelPicker(required = false) {
 
 export function toggleSidebar() {
 	ui.sidebarCollapsed = !ui.sidebarCollapsed;
-	localStorage.setItem('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+	setWebPref('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
 }
 
 export type Toast = { msg: string; kind: 'info' | 'success' | 'error'; action?: ToastAction };

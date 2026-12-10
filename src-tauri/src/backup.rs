@@ -14,6 +14,8 @@
 //! `Restored::web` back on restore.
 
 use std::collections::BTreeMap;
+use std::io::{BufWriter, Write};
+use std::path::Path;
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,7 @@ use crate::db::{now_secs, Db};
 
 pub const FORMAT: &str = "limusic-backup";
 pub const VERSION: u32 = 1;
+pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
 /// UI ticks exactly these.
@@ -294,33 +297,64 @@ pub struct Restored {
 /// The sections `kinds` names, read out of the live database.
 pub fn export(db: &Db, kinds: &[String], web: BTreeMap<String, String>) -> Result<Backup, String> {
     let want = |k: &str| kinds.iter().any(|x| x == k);
-    let all = db.all_settings();
-    let mut b = Backup {
-        format: FORMAT.into(),
-        version: VERSION,
-        app_version: env!("CARGO_PKG_VERSION").into(),
-        exported_at: now_secs(),
-        ..Default::default()
-    };
-    if want("settings") {
-        b.settings = Some(SettingsPart { values: settings_of(&all, is_preference), web });
+    db.in_transaction(|conn| {
+        let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+        let all = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        let mut b = Backup {
+            format: FORMAT.into(),
+            version: VERSION,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            exported_at: now_secs(),
+            ..Default::default()
+        };
+        if want("settings") {
+            b.settings = Some(SettingsPart { values: settings_of(&all, is_preference), web });
+        }
+        if want("playlists") {
+            b.playlists = Some(playlists(conn)?);
+        }
+        if want("history") {
+            b.history = Some(history(conn)?);
+        }
+        if want("connections") {
+            b.connections = Some(settings_of(&all, |k| CONNECTION_KEYS.contains(&k)));
+        }
+        if want("credentials") {
+            b.credentials = Some(CredentialsPart {
+                values: settings_of(&all, |k| CREDENTIAL_KEYS.contains(&k)),
+                accounts: accounts(conn)?,
+            });
+        }
+        Ok(b)
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Publish a complete file in one operation. An interruption before publication can leave a
+/// partial file, but cannot truncate an existing backup or expose partial JSON at the final path.
+pub fn write_file(path: &Path, backup: &Backup, replace: bool) -> Result<(), String> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut temp = tempfile::Builder::new()
+        .prefix(".limusic-backup-")
+        .suffix(".partial")
+        .tempfile_in(parent)
+        .map_err(|e| e.to_string())?;
+    {
+        let mut writer = BufWriter::new(temp.as_file_mut());
+        serde_json::to_writer_pretty(&mut writer, backup).map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
     }
-    if want("playlists") {
-        b.playlists = Some(db.with_conn(playlists).map_err(|e| e.to_string())?);
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    if replace {
+        temp.persist(path).map_err(|e| e.error.to_string())?;
+    } else {
+        temp.persist_noclobber(path).map_err(|e| e.error.to_string())?;
     }
-    if want("history") {
-        b.history = Some(db.with_conn(history).map_err(|e| e.to_string())?);
-    }
-    if want("connections") {
-        b.connections = Some(settings_of(&all, |k| CONNECTION_KEYS.contains(&k)));
-    }
-    if want("credentials") {
-        b.credentials = Some(CredentialsPart {
-            values: settings_of(&all, |k| CREDENTIAL_KEYS.contains(&k)),
-            accounts: db.with_conn(accounts).map_err(|e| e.to_string())?,
-        });
-    }
-    Ok(b)
+    #[cfg(unix)]
+    std::fs::File::open(parent).and_then(|dir| dir.sync_all()).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Every section, for the dialog's counts when it opens the export picker.
@@ -379,6 +413,8 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
             write_settings(conn, &only(&s.values, is_preference))?;
+            // Until the webview applies the restore, its previous snapshot is obsolete.
+            conn.execute("DELETE FROM settings WHERE key = ?1", [AUTO_WEB_PREFS_KEY])?;
         }
         if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
             for key in CONNECTION_KEYS {
@@ -493,8 +529,7 @@ fn playlists(conn: &Connection) -> rusqlite::Result<PlaylistsPart> {
                 updated_at: r.get(4)?,
             })
         })?
-        .flatten()
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare(
         "SELECT id, playlist_id, video_id, song_json, added_at, pos \
          FROM local_playlist_tracks ORDER BY id",
@@ -510,8 +545,7 @@ fn playlists(conn: &Connection) -> rusqlite::Result<PlaylistsPart> {
                 pos: r.get(5)?,
             })
         })?
-        .flatten()
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     Ok(PlaylistsPart { playlists: list, tracks })
 }
 
@@ -528,14 +562,12 @@ fn history(conn: &Connection) -> rusqlite::Result<HistoryPart> {
                 origin: r.get(4)?,
             })
         })?
-        .flatten()
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     let mut stmt =
         conn.prepare("SELECT video_id, song_json FROM listen_songs ORDER BY video_id")?;
     let songs = stmt
         .query_map([], |r| Ok(SongRow { video_id: r.get(0)?, song_json: r.get(1)? }))?
-        .flatten()
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     Ok(HistoryPart { listens, songs })
 }
 
@@ -555,12 +587,34 @@ fn accounts(conn: &Connection) -> rusqlite::Result<Vec<AccountRow>> {
             added_at: r.get(6)?,
         })
     })?;
-    Ok(rows.flatten().collect())
+    rows.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_publication_preserves_previous_files_and_leaves_valid_json() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("backup.json");
+        let interrupted = folder.path().join(".limusic-backup-interrupted.partial");
+        std::fs::write(&interrupted, br#"{"format":"limusic-backup","#).unwrap();
+
+        let mut backup = Backup { format: FORMAT.into(), version: VERSION, ..Backup::default() };
+        write_file(&path, &backup, false).unwrap();
+
+        backup.exported_at = 17;
+        assert!(write_file(&path, &backup, false).is_err());
+        let original = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(parse(&original).unwrap().exported_at, 0);
+
+        write_file(&path, &backup, true).unwrap();
+        let replacement = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(parse(&replacement).unwrap().exported_at, 17);
+        assert!(parse(&std::fs::read_to_string(interrupted).unwrap()).is_err());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    }
 
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setWebPref } from '$lib/webprefs';
 	// Tempo, pitch and reverb, from the player bar. Two parts, in the order people use them: pick a
 	// ready-made sound, or adjust one yourself. Every change applies on release, nothing waits for
 	// Done, and the reverb's engineering controls stay folded away until asked for.
@@ -229,7 +230,7 @@
 	function persistPresets(next: EffectPreset[]) {
 		if (!storageReady) return false;
 		try {
-			localStorage.setItem(EFFECT_PRESETS_KEY, JSON.stringify(next));
+			setWebPref(EFFECT_PRESETS_KEY, JSON.stringify(next));
 			presets = next;
 			presetError = '';
 			return true;
