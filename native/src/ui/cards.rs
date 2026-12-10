@@ -211,16 +211,18 @@ fn library_row(menu: PopupMenu, item: &BrowseItem, cx: &App) -> PopupMenu {
 /// Save a card to the account's library or take it out (`addToLibrary`, `removeFromLibrary`):
 /// the library's lists change at once and go back if YouTube says no.
 fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
-    let was = library.update(cx, |l, cx| {
+    // What changed, to undo: the card added, or the library's own row taken out and where it was
+    // (a home card can carry another subtitle).
+    let (added, removed) = library.update(cx, |l, cx| {
         let list = l.list_mut(card.kind);
         let at = list.iter().position(|i| i.id == card.id);
-        match (save, at) {
-            (true, None) => list.push(card.clone()),
-            (false, Some(at)) => drop(list.remove(at)),
-            _ => {}
+        let added = save && at.is_none();
+        if added {
+            list.push(card.clone());
         }
+        let removed = at.filter(|_| !save).map(|at| (at, list.remove(at)));
         cx.notify();
-        at
+        (added, removed)
     });
     let st = nav::state(cx);
     let (kind, id) = (card.kind, card.id.clone());
@@ -241,10 +243,14 @@ fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &m
             Err(e) => {
                 library.update(cx, |l, cx| {
                     let list = l.list_mut(card.kind);
-                    match (save, was) {
-                        (true, None) => list.retain(|i| i.id != card.id),
-                        (false, Some(at)) => list.insert(at.min(list.len()), card),
-                        _ => {}
+                    if added {
+                        list.retain(|i| i.id != card.id);
+                    }
+                    // Not over a save made since, which already put it back.
+                    if let Some((at, row)) =
+                        removed.filter(|_| !list.iter().any(|i| i.id == card.id))
+                    {
+                        list.insert(at.min(list.len()), row);
                     }
                     cx.notify();
                 });
