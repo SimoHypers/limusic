@@ -2143,10 +2143,11 @@ impl DetailPage {
 }
 
 /// A header's title in the heading face, bold, at `size` (an artist's is the web's `text-5xl`),
-/// cut after two lines. Display sizes set solid; GPUI has no letter spacing or text shadow, so no
+/// cut after two lines. The line is 1.2 of the size: the cut clips to the lines, and a tighter
+/// one shaved the tails off g, y and p. GPUI has no letter spacing or text shadow, so no
 /// `tracking-tight` or `drop-shadow`.
 fn title(text: String, size: f32) -> Div {
-    let line = if size >= 48. { size } else { (size * 1.12).round() };
+    let line = (size * 1.2).round();
     div()
         .font_family(theme::heading())
         .font_weight(FontWeight::BOLD)
