@@ -120,6 +120,13 @@ winreg = "0.10"
 [target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
 rustypipe-botguard = "0.1.2"
 
+# rquickjs-sys 0.9 (via rustypipe, in innertube) ships no pregenerated bindings for
+# aarch64-pc-windows-msvc — the build fails reading a missing bindings file. Generate them
+# with bindgen on that target only; the windows-11-arm runner image ships LLVM/libclang for
+# it. (Newer rquickjs-sys releases ship the file, but rustypipe 0.11.4 pins rquickjs 0.9.)
+[target.'cfg(all(windows, target_arch = "aarch64"))'.dependencies]
+rquickjs-sys = { version = "0.9.0", features = ["bindgen"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # The music video's GL surface under the webview (nativevideo.rs). Same version tauri pulls in.
 gtk = "0.18"
