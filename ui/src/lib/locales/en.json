@@ -768,6 +768,8 @@
 			"play_on_start_hint": "Start playing your last queue when Limusic opens.",
 			"autostart": "Launch on startup",
 			"autostart_hint": "Automatically start Limusic when your system boots.",
+			"audio_output": "Audio output",
+			"audio_output_default": "System default",
 			"close_to_tray": "Close to system tray",
 			"close_to_tray_hint": "Keep Limusic running in the background when closing the window.",
 			"track_notifications": "Song notifications",

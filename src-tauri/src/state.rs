@@ -14,7 +14,7 @@ use innertube::{
 };
 use karaoke::cache::PinSlot;
 use listen_protocol::{Playback, PlaybackKind, RemoteAction, Track};
-use player::Player;
+use player::{AudioDevice, Player};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
@@ -62,6 +62,14 @@ struct Listen {
 /// delay has to outlast that, plus up to a second each way for the watcher's polling.
 const AUTO_PAUSE_DELAY: Duration = Duration::from_secs(1);
 const AUTO_RESUME_DELAY: Duration = Duration::from_secs(10);
+
+/// mpv's name for "whatever the OS is using": the system default every platform has. Sent to the
+/// window as the first option's value and applied when the saved device is gone.
+const AUDIO_DEVICE_DEFAULT: &str = "auto";
+
+/// How long an audio output switch waits after the outputs move, so libmpv finishes enumerating and
+/// re-opening before `audio-device` makes it rebuild the chain. See `schedule_audio_switch`.
+const AUDIO_SWITCH_DELAY: Duration = Duration::from_millis(400);
 
 pub struct AppState {
     pub it: InnerTube,
@@ -164,6 +172,15 @@ pub struct AppState {
     /// ponytail: cleared wholesale at 8 entries rather than LRU-evicted. The player view only ever
     /// looks at one track at a time, so a real LRU would be book-keeping for nothing.
     video_urls: std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>,
+    /// The outputs mpv last reported ([`PlayerEvent::AudioDevicesChanged`]). Kept here so the
+    /// picker reads one cached list instead of asking mpv on its core lock every time it opens.
+    audio_devices: std::sync::Mutex<Vec<AudioDevice>>,
+    /// The output the player is on, by mpv's own name: `""` for the system default. Beside the
+    /// setting so a device list that flaps does not rewrite a device that did not move.
+    audio_device_applied: std::sync::Mutex<String>,
+    /// A switch is scheduled: the outputs moved and the player owes one trip to the output the
+    /// settings ask for. Collapses a burst of device events into that one switch.
+    audio_switch_pending: AtomicBool,
     /// Fingerprint of the item list the UI was last sent (see `queue_fingerprint`). When it is
     /// unchanged, `emit_queue` sends the small `queue-index` event instead of megabytes of JSON:
     /// a Tauri event inlines its payload into a JavaScript source string, so a 5,000-track queue
@@ -811,6 +828,9 @@ impl AppState {
             comments: std::sync::Mutex::new(innertube::CommentsSession::default()),
             pending_seek: std::sync::Mutex::new(None),
             video_urls: std::sync::Mutex::new(std::collections::HashMap::new()),
+            audio_devices: std::sync::Mutex::default(),
+            audio_device_applied: std::sync::Mutex::default(),
+            audio_switch_pending: AtomicBool::new(false),
             latest_position: AtomicU64::new(0),
             last_pos_persist: AtomicU64::new(0),
             last_media_push: AtomicU64::new(0),
@@ -2327,6 +2347,162 @@ impl AppState {
         }
         self.lt_broadcast_queue().await;
         true
+    }
+
+    /// The output the settings ask for, whether or not the OS offers it right now. A saved device
+    /// that is unplugged stays saved; the player just isn't on it until it comes back.
+    fn preferred_audio_device(&self) -> Option<String> {
+        let saved = self.db.get_setting("audio_device").unwrap_or_default();
+        (!saved.is_empty()).then_some(saved)
+    }
+
+    fn cached_audio_devices(&self) -> Vec<AudioDevice> {
+        self.audio_devices.lock().map(|d| d.clone()).unwrap_or_default()
+    }
+
+    /// The output the player should be on: the saved device when mpv is offering it, the system
+    /// default when it is not. Same value `set_audio_device` takes, `auto` for the default.
+    fn wanted_audio_device(&self) -> String {
+        self.preferred_audio_device()
+            .filter(|name| self.cached_audio_devices().iter().any(|d| &d.name == name))
+            .unwrap_or_else(|| AUDIO_DEVICE_DEFAULT.to_owned())
+    }
+
+    /// Whether the player is on an output other than the one the settings ask for. True for a saved
+    /// device that just came back, and for one that just went and left the player on it.
+    fn audio_switch_needed(&self) -> bool {
+        let wanted = self.wanted_audio_device();
+        self.audio_device_applied.lock().map(|applied| *applied != wanted).unwrap_or(false)
+    }
+
+    /// Point the player at the output the settings ask for. `None` (mpv's `auto`) is the system
+    /// default, which is where a missing device lands. Says whether the player moved, so a list
+    /// that arrives unchanged costs nothing.
+    fn apply_audio_device(&self) -> bool {
+        let wanted = self.wanted_audio_device();
+        let Ok(mut applied) = self.audio_device_applied.lock() else {
+            return false;
+        };
+        if *applied == wanted {
+            return false;
+        }
+        let device = (wanted != AUDIO_DEVICE_DEFAULT).then_some(wanted.as_str());
+        match self.player.set_audio_device(device) {
+            Ok(()) => {
+                // In the log, so a bug report says which output the app thinks it is on: the
+                // saved device coming back, or the fallback that replaced a missing one.
+                tracing::info!(
+                    device = %wanted,
+                    output = if device.is_some() { "saved" } else { "system default" },
+                    "audio output set"
+                );
+                *applied = wanted;
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "mpv refused the audio device");
+                false
+            }
+        }
+    }
+
+    /// What the picker draws: the outputs, the one the player is on, and the saved choice.
+    pub fn audio_device_state(&self) -> serde_json::Value {
+        let applied = self
+            .audio_device_applied
+            .lock()
+            .map(|a| a.clone())
+            .unwrap_or_else(|_| AUDIO_DEVICE_DEFAULT.to_owned());
+        serde_json::json!({
+            "devices": self.cached_audio_devices(),
+            "active": applied,
+            "preferred": self
+                .preferred_audio_device()
+                .unwrap_or_else(|| AUDIO_DEVICE_DEFAULT.to_owned()),
+            // What "system default" resolves to right now, so the row can name it. Read here, in a
+            // command handler or a device event, never per frame.
+            "default": crate::audiodefault::default_output().unwrap_or_default(),
+        })
+    }
+
+    /// Startup: fill the list and put the player on the saved output before the first track, so
+    /// the first song does not start on the default and then jump.
+    pub fn init_audio_device(&self) {
+        let devices = self.player.audio_devices();
+        if let Ok(mut cache) = self.audio_devices.lock() {
+            *cache = devices;
+        }
+        self.apply_audio_device();
+    }
+
+    /// The settings were just written: switch the player now and tell the window where it landed,
+    /// since a device that is gone makes the switch fall back to the system default.
+    pub fn reselect_audio_device(&self) {
+        self.apply_audio_device();
+        let _ = self.app.emit("audio-devices-changed", self.audio_device_state());
+    }
+
+    /// The saved output went away under the file: leave it for the system default, so pressing play
+    /// comes out of the speakers that are still there. False when the player was already on the
+    /// default, which is when nothing could be done and the toast that follows is the only answer.
+    pub fn fall_back_audio_device(self: &std::sync::Arc<Self>) -> bool {
+        let Ok(applied) = self.audio_device_applied.lock() else {
+            return false;
+        };
+        if *applied == AUDIO_DEVICE_DEFAULT {
+            return false;
+        }
+        drop(applied);
+        self.schedule_audio_switch();
+        true
+    }
+
+    /// Switch the player over, but off the event pump and a moment later. `audio-device` is not a
+    /// passive property: libmpv answers it by tearing its audio output down and rebuilding the
+    /// filter chain on the spot (`reload_audio_output` → `reinit_audio_filters`). Doing that from
+    /// inside the pump's handling of `audio-device-list` — the enumeration that named the device —
+    /// runs it against libmpv's own audio-out thread: a paired Bluetooth headset switched back on
+    /// crashed the app there, a SIGSEGV in `mp_client_broadcast_event` (`append_event`) off a
+    /// `set_property` in `on_audio_devices_changed`. The delay lets the outputs settle first, and
+    /// every event in the meantime joins the one switch already scheduled rather than queueing its
+    /// own. The switch tells the window where it landed, since a saved device that is gone falls
+    /// back to the system default.
+    fn schedule_audio_switch(self: &std::sync::Arc<Self>) {
+        if self.audio_switch_pending.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state = std::sync::Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(AUDIO_SWITCH_DELAY).await;
+            state.audio_switch_pending.store(false, Ordering::SeqCst);
+            if state.apply_audio_device() {
+                let _ = state.app.emit("audio-devices-changed", state.audio_device_state());
+            }
+        });
+    }
+
+    /// mpv's output list moved: a device was plugged in, unplugged, or the OS re-enumerated them
+    /// on waking. Put the player back on the saved device when it reappears and off it when it
+    /// goes, then tell the window — but only when the list or the output actually changed, so a
+    /// flapping device does not become a render loop.
+    pub async fn on_audio_devices_changed(self: &std::sync::Arc<Self>, devices: Vec<AudioDevice>) {
+        let listed = match self.audio_devices.lock() {
+            Ok(mut cache) => {
+                let moved = *cache != devices;
+                *cache = devices;
+                moved
+            }
+            Err(_) => false,
+        };
+        // The list is what the picker draws, so it goes out with the event; the player moves off
+        // this thread, in `schedule_audio_switch`, and says so when it lands.
+        let switching = self.audio_switch_needed();
+        if listed || switching {
+            let _ = self.app.emit("audio-devices-changed", self.audio_device_state());
+        }
+        if switching {
+            self.schedule_audio_switch();
+        }
     }
 
     /// Advance the queue after a track ended (EOF) or died (load error). Don't assume mpv

@@ -481,7 +481,8 @@
 		</div>
 		<!-- One cluster, so they sit tighter to each other than to the volume slider. -->
 		<div class="flex items-center gap-0.5">
-			{#if link.status !== 'off'}<DevicePicker />{/if}
+			<!-- Always: a lone desktop still has phones to link. -->
+			<DevicePicker />
 			<!-- Speed, pitch and reverb are this desktop's player's; hidden while it controls a linked device. -->
 			{#if !link.remote}
 			<Button

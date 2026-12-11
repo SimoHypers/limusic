@@ -2,6 +2,7 @@
 // touches YouTube; everything here is a Tauri command or event payload.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { AudioDeviceState } from './audio-devices';
 import { t } from './i18n.svelte';
 import type { SearchState } from './personal';
 
@@ -577,6 +578,12 @@ export const getPlayback = () => invoke<PlaybackSnapshot>('get_playback');
 
 // --- settings (context/11) -----------------------------------------------------------------
 export const getSettings = () => invoke<Record<string, string>>('get_settings');
+/** The outputs the OS offers, the one the player is on, and the saved choice: the picker's "Audio
+ *  output" column draws this. */
+export const getAudioDevices = () => invoke<AudioDeviceState>('get_audio_devices');
+/** A device was plugged in or removed, or the OS re-enumerated them: the list and the output. */
+export const onAudioDevicesChanged = (cb: (s: AudioDeviceState) => void): Promise<UnlistenFn> =>
+	listen<AudioDeviceState>('audio-devices-changed', (e) => cb(e.payload));
 export const setSetting = (key: string, value: string) =>
 	invoke<void>('set_setting', { key, value });
 /** Streamable client keys for the "disabled clients" setting. */
