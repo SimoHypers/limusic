@@ -79,6 +79,7 @@
 	import LiveBadge from './LiveBadge.svelte';
 	import { keyOf, typing } from '$lib/shortcuts';
 	import ArtistLine from './ArtistLine.svelte';
+	import Marquee from './Marquee.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import QueueList from './QueueList.svelte';
@@ -665,21 +666,31 @@
 								<ArtistLine
 									runs={playback.now?.artistRuns}
 									text={playback.now?.artists ?? ''}
+									marquee
+									autoScroll={false}
 									class="text-foreground/75"
 								/>
 								{#if album}
 									<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
 									<!-- There is no page per song, so the album is where "more about this" goes. -->
 									{#if albumId}
+										<!-- The button wraps the whole marquee rather than the text inside it, as the
+										     player bar's title does: mid-scroll the visible half of the line is the
+										     inert trailing copy. The underline goes on the spans, not the button:
+											     text-decoration doesn't reach the trailing copy. -->
 										<button
 											type="button"
 											onclick={() => goto(`/album/${encodeURIComponent(albumId)}`)}
-											class="min-w-0 cursor-pointer truncate text-muted-foreground transition-colors hover:text-foreground hover:underline"
+											class="min-w-0 cursor-pointer text-left"
 										>
-											{album}
+											<Marquee
+												autoScroll={false}
+												text={album}
+												class="text-muted-foreground transition-colors hover:text-foreground hover:[&_span]:underline"
+											/>
 										</button>
 									{:else}
-										<span class="min-w-0 truncate text-muted-foreground">{album}</span>
+										<Marquee text={album} autoScroll={false} class="min-w-0 text-muted-foreground" />
 									{/if}
 									{#if year}
 										<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
