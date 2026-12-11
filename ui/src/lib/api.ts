@@ -623,6 +623,9 @@ export interface ReleaseNote {
 	/** `YYYY-MM-DD` */
 	date: string;
 	body: string;
+	/** An RC or beta tag. Its notes only exist on the prerelease, so the changelog keeps them for
+	 *  a build running one and hides them from a stable build. */
+	prerelease: boolean;
 }
 /** Changelog for Settings > About, from the GitHub releases API (cached in Rust per run). */
 export const releaseNotes = () => invoke<ReleaseNote[]>('release_notes');
