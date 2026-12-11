@@ -629,6 +629,7 @@ mod tests {
             is_video: false,
             explicit: false,
             is_upload: false,
+            avatar: None,
         };
         let ids = |l: &Library| l.playlists.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
         let mut l = Library::default();
@@ -738,6 +739,7 @@ mod tests {
             is_video: false,
             is_upload: false,
             explicit: false,
+            avatar: None,
         }
     }
 

@@ -1213,6 +1213,67 @@ nothing. The like is a mark, not a button: the track menu likes and unlikes.
 **Binds:** other lists (Search, Library, History, the queue) keep the plain row until the
 maintainer asks for the same there. A new mark about a song goes after the title, in `primary`.
 
+### D68. Home's rows fill the page; aura cards; the artists' lineup and editorial cards (2026-12-11, from the maintainer)
+Refines D57, D61, D62, D63.
+**Decision:** every Home row reaches the page's right edge. A row whose cards stop short of it
+grows them, all alike, until the last ends on the margin (up to 1.6 times; ranked shelves, the
+song grid, posters and video cards keep their size), and then has nothing to page. The rows Home
+fills itself ask for enough first: Top picks deals one item at a time from each shelf of albums or
+playlists, round after round, up to three from a shelf and ten in all, each shelf keeping four;
+Heavy rotation takes the albums played three times or more these 30 days, then those played twice,
+up to twelve (`stats::top_albums`, past the Stats page's six). The lead card and the tile are one
+"aura" card: the cover blurred into a small picture of its own colours, deepened so white reads
+anywhere on it and stretched over the whole card, lit from the top, with the sharp cover floating
+on it inset at the left, zooming inside its frame on hover. Two rows are new, after Jump back in
+and Heavy rotation, and never on a mood's feed. Your artists this week (the month's when the week
+has fewer than three): up to eight posters ranked from the left, each the artist's photograph
+printed in two tones of the colour of the song of theirs heard most, the rank in big type, the
+name and "42 plays · 2 hr 10 min" at the foot; #1 is a headliner on their banner, two posters
+wide, taking what the others leave past 250 px; a poster that would come out under 150 px is left
+out. Under the pointer the photograph's own colours come up through the print. The heading opens
+Stats. Latest from your artists: an editorial card for the newest release of each of the month's
+eight artists (newest first, from two up), the artist's banner filling a wide card, the release's
+cover on its bottom right corner as its play button, "New release · 2025" or "Latest release ·
+2023", the title and the artist at its bottom left. Both read the artists' pages kept in
+`native-artists.json` (`ui/artists.rs`): a page is read again after three days, at most twelve a
+visit, one after another, and the first failure ends the run.
+**Why:** the maintainer found rows of six cards that stopped two thirds across the page empty, and
+would not drop the rows to fix it. The tile's flat panel of the cover's mean colour, with the cover
+fading into it, read as a grey box with a smear down its edge, and cost the cover its right
+third. A lineup of the week's artists was held back by D61 because Stats kept their photographs
+only while its window lived, and a request per artist on every visit was not acceptable; the kept
+pages cost about twelve requests on the first visit and a few every three days after. The print
+sets the row apart from every cover on the page and ties each artist to their own music; the
+editorial card was the maintainer's reference.
+**Binds:** a Home row is drawn to the page's width, never stopping short when it has cards to
+grow (`cards::FILL`, set by Home around its rows). Home sends YouTube nothing for its own rows
+except the artists' pages, and those only through `artists::refresh`. A wide card in a cover's
+colours is an aura card, not a panel beside the cover.
+
+### D69. Cards hover slower; the aura is baked to the card; the lineup is photographs (2026-12-11, from the maintainer)
+Refines D25, D68.
+**Decision:** a card's hover (everything drawn through `cards::surface`) lights in 320 ms and its
+picture drifts closer over 700 ms, both on CSS's `ease` (`motion::CARD_HOVER`, `CARD_ZOOM`,
+`card_curve`, reported with `hover::report_card`); rows, buttons and folders keep the web's 150 ms.
+The aura card's light is baked at the card's own shape (a 64 px cover blurred by about a tenth of
+its side, laid across the card as `object-fit: cover` lays it, 160 px wide), half again as
+saturated, dimmed by brightness to a luma of at most 0.4 and deeper toward the words; no sheen
+from the top, and under the pointer the light drifts closer with the cover. The lineup's posters
+show the artist's own photograph at rest: no two-tone print. The editorial card's cover shows a
+bare white play mark on its dimmed cover under the pointer, as Quick picks' tiles do, never an
+accent disc. A card YouTube Music marks with its maker's face (`thumbnailCornerOverlay`, a
+community playlist's owner, now `BrowseItem::avatar`) shows it as a 16 px circle before the
+byline, which names that person first, in every card shape; never on the cover's corner.
+**Why:** the maintainer found the hovers too fast on Home, the first aura weird (a 24 px square
+stretched across a card twice as wide, dimmed by HSL lightness, which turns yellows olive and
+every cover a shade of mud), and did not want the print. A row is crossed on the way down a list,
+so it keeps the quick hover; a card is looked at. The maintainer wanted the owners' faces but not
+as YouTube Music places them: on the corner the face covers the art and reads as a badge, beside
+the name it says who made the playlist.
+**Binds:** a card surface reports with `hover::report_card`; a row or control with `hover::report`.
+Darken a cover's colour by brightness (scale its RGB), never by HSL lightness. A Home picture of
+an artist is their photograph as it is: no filter at rest.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

@@ -26,6 +26,11 @@ use gpui_component::ActiveTheme as _;
 pub const HOVER: Duration = Duration::from_millis(150);
 /// A card's picture zooming inside its frame (the zoom #341 took out of the web UI).
 pub const ZOOM: Duration = Duration::from_millis(300);
+/// A card lighting under the pointer, and its play mark showing: slower than a row (D69), the web
+/// UI's 150 ms read as a flicker on a picture that size.
+pub const CARD_HOVER: Duration = Duration::from_millis(320);
+/// A card's picture drifting closer, long after its light has settled (D69).
+pub const CARD_ZOOM: Duration = Duration::from_millis(700);
 /// One cover giving way to the next.
 pub const CROSSFADE: Duration = Duration::from_millis(250);
 /// The now-playing cover settling in on a new song (`in:scale`, NowPlaying.svelte).
@@ -42,6 +47,11 @@ fn curve(x1: f32, y1: f32, x2: f32, y2: f32) -> Easing {
 /// Tailwind's default `cubic-bezier(0.4, 0, 0.2, 1)`, the hovers' curve.
 pub fn hover_curve() -> Easing {
     curve(0.4, 0., 0.2, 1.)
+}
+
+/// CSS's `ease`, the cards' curve (D69): gentler at both ends than [`hover_curve`].
+pub fn card_curve() -> Easing {
+    curve(0.25, 0.1, 0.25, 1.)
 }
 
 /// A lyric line lighting up under the pointer (`LyricsView.svelte`: 500 ms on [`line_curve`]).

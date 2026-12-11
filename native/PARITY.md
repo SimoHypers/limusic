@@ -129,11 +129,21 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Seventh pass (D65): the avatar and the search box back in Home's header, Refresh in the
       titlebar beside back and forward, Trending's two-digit ranks on one line (0ea04ea9)
 - [x] Typeahead under Home's search box, the Search page's own moved into `suggest` (84140890)
+- [x] Eighth pass (D68, 61f17a9f): every row reaches the page's right edge, its cards growing when
+      it falls short; Top picks dealt from each shelf up to ten; Heavy rotation up to twelve
+      (fdc9d96a); lead cards and tiles as aura cards in their covers' own light; Latest from your
+      artists, editorial cards of each artist's newest release on their banner, new in the native
+      app
+- [x] Ninth pass (D69): cards hover slower than rows; the aura baked to the card's shape, richer
+      and without the mud; the lineup shows the artists' own photographs; the editorial card's
+      play mark without the accent disc
+- [x] From the community: the playlist owner's face before their name in the byline, not on the
+      cover (D69)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
-- [ ] Your artists from Stats (needs artist photos kept between sessions first: one request per
-      artist on each visit is not acceptable)
+- [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
+      kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages
 

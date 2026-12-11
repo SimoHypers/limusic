@@ -110,24 +110,7 @@ pub fn shape(raw: Listening, all_time: bool, top_songs: usize) -> Stats {
     songs.sort_by(|a, b| b.secs.cmp(&a.secs).then(b.plays.cmp(&a.plays)));
 
     let mut artists = tally_artists(&songs);
-    let mut albums: HashMap<&str, TopAlbum> = HashMap::new();
-    for s in &songs {
-        // ponytail: only albums YouTube links. A local file has no album id on its row (see
-        // `local::to_song`), so a library of files has no top albums. Rebuild its `LOCALALBUM:`
-        // key from the stored track if that is ever missed.
-        if let (Some(id), Some(title)) = (s.song.album_id.as_deref(), s.song.album.as_ref()) {
-            let al = albums.entry(id).or_insert_with(|| TopAlbum {
-                id: id.to_owned(),
-                title: title.clone(),
-                artist: credits(&s.song).into_iter().next().map(|(_, n)| n).unwrap_or_default(),
-                thumbnail: s.song.thumbnail.clone(),
-                plays: 0,
-                secs: 0,
-            });
-            al.plays += s.plays;
-            al.secs += s.secs;
-        }
-    }
+    let mut albums = tally_albums(&songs);
 
     let mut hours = vec![0; 7 * 24];
     for (day, hour, secs) in raw.hours {
@@ -139,8 +122,6 @@ pub fn shape(raw: Listening, all_time: bool, top_songs: usize) -> Stats {
     let artist_count = artists.len() as i64;
     artists.sort_by(|a, b| b.secs.cmp(&a.secs).then(b.plays.cmp(&a.plays)));
     artists.truncate(TOP_ARTISTS);
-    let mut albums: Vec<TopAlbum> = albums.into_values().collect();
-    albums.sort_by(|a, b| b.secs.cmp(&a.secs).then(b.plays.cmp(&a.plays)));
     albums.truncate(TOP_ALBUMS);
 
     let stats = Stats {
@@ -179,6 +160,43 @@ pub fn top_artists(songs: Vec<(String, i64, i64, i64)>, n: usize) -> Vec<TopArti
     artists.sort_by(|a, b| b.plays.cmp(&a.plays).then(b.secs.cmp(&a.secs)));
     artists.truncate(n);
     artists
+}
+
+/// Home's Heavy rotation: the `n` albums heard longest in `songs` (the rows of
+/// [`Listening::songs`]), counted as the stats page counts them, which keeps only its top six.
+pub fn top_albums(songs: Vec<(String, i64, i64, i64)>, n: usize) -> Vec<TopAlbum> {
+    let mut songs: Vec<TopSong> =
+        parse(songs).into_iter().map(|(s, _)| s).filter(|s| is_song(&s.song)).collect();
+    songs.sort_by(|a, b| b.secs.cmp(&a.secs).then(b.plays.cmp(&a.plays)));
+    let mut albums = tally_albums(&songs);
+    albums.truncate(n);
+    albums
+}
+
+/// The albums of `songs`, most heard first, each with the picture of its song heard most (`songs`
+/// come most heard first).
+fn tally_albums(songs: &[TopSong]) -> Vec<TopAlbum> {
+    let mut albums: HashMap<&str, TopAlbum> = HashMap::new();
+    for s in songs {
+        // ponytail: only albums YouTube links. A local file has no album id on its row (see
+        // `local::to_song`), so a library of files has no top albums. Rebuild its `LOCALALBUM:`
+        // key from the stored track if that is ever missed.
+        if let (Some(id), Some(title)) = (s.song.album_id.as_deref(), s.song.album.as_ref()) {
+            let al = albums.entry(id).or_insert_with(|| TopAlbum {
+                id: id.to_owned(),
+                title: title.clone(),
+                artist: credits(&s.song).into_iter().next().map(|(_, n)| n).unwrap_or_default(),
+                thumbnail: s.song.thumbnail.clone(),
+                plays: 0,
+                secs: 0,
+            });
+            al.plays += s.plays;
+            al.secs += s.secs;
+        }
+    }
+    let mut albums: Vec<TopAlbum> = albums.into_values().collect();
+    albums.sort_by(|a, b| b.secs.cmp(&a.secs).then(b.plays.cmp(&a.plays)));
+    albums
 }
 
 /// The Recap's soundtrack for a part of the day: the first `n` rows of [`Db::hour_songs`] that
@@ -370,6 +388,25 @@ mod tests {
         ];
         let top = top_artists(renamed, 5);
         assert_eq!((top.len(), top[0].plays), (1, 5), "one channel under two names is one artist");
+    }
+
+    /// Heavy rotation takes as many albums as Home asks for, past the stats page's six.
+    #[test]
+    fn top_albums_go_past_six_most_heard_first() {
+        let on = |i: usize| {
+            let album = format!("MPRE{i}");
+            let s = SongItem {
+                video_id: format!("v{i}"),
+                artists: "X".into(),
+                album: Some(album.clone()),
+                album_id: Some(album),
+                ..Default::default()
+            };
+            (serde_json::to_string(&s).unwrap(), 2, 100 * i as i64, 0)
+        };
+        let top = top_albums((1..=9).map(on).collect(), 8);
+        assert_eq!(top.len(), 8, "capped at n, not at TOP_ALBUMS");
+        assert_eq!((top[0].id.as_str(), top[0].plays), ("MPRE9", 2), "heard longest first");
     }
 
     /// A streamer's VODs and a podcast episode are listening time, not songs or artists.
