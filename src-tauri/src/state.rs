@@ -585,6 +585,9 @@ impl QueueState {
     /// queue replacement is. Anything that reads them (`shuffle_orig.is_some()` and `dynamic` for
     /// sticky shuffle, `upcoming_queued` for the carried manual adds) has to read them before this.
     fn keep_context(&mut self, position: f64) {
+        // A new queue is a new play even of the same song (play it again from a card), so it gets
+        // fresh links again. Not cleared by a load: a reload must not refill its own budget.
+        self.starved = None;
         if self.items.is_empty() {
             return;
         }
@@ -2478,6 +2481,7 @@ impl AppState {
     /// PoToken-enforced/niche videos playable — before giving up and advancing the queue.
     /// Returns true when the track was retried (so the caller can skip the error toast).
     pub async fn on_track_failed(self: &std::sync::Arc<Self>) -> bool {
+        let seen = self.generation.load(Ordering::SeqCst);
         // The file that failed is the one the user moved off, not the track the queue points at
         // and `start_current` is still loading: nothing to evict, mark or retry, and no toast.
         if self.current_loading() {
@@ -2517,7 +2521,7 @@ impl AppState {
             if !already_retried {
                 self.queue.lock().await.retried = Some(vid.clone());
                 tracing::info!(video_id = %vid, "retrying failed track via fallback clients");
-                self.reload_current(&vid).await;
+                self.reload_current(&vid, seen).await;
                 return true;
             }
         }
@@ -2527,8 +2531,14 @@ impl AppState {
 
     /// Load the playing track again, where it is. The caller evicted its cached URL first, so the
     /// resolve asks YouTube for a fresh one. Not for a Listen Together guest, whose queue is the
-    /// host's (see the callers).
-    async fn reload_current(self: &std::sync::Arc<Self>, vid: &str) {
+    /// host's (see the callers). `seen` is the generation the caller looked at: a skip since then
+    /// owns playback, and its load and offset are not this reload's to replace.
+    async fn reload_current(self: &std::sync::Arc<Self>, vid: &str, seen: u64) {
+        let gen = seen + 1;
+        if self.generation.compare_exchange(seen, gen, Ordering::SeqCst, Ordering::SeqCst).is_err()
+        {
+            return;
+        }
         {
             let mut q = self.queue.lock().await;
             // start_current's loadfile replaces mpv's playlist
@@ -2542,7 +2552,6 @@ impl AppState {
                 *self.pending_seek.lock().unwrap() = Some((vid.to_owned(), pos));
             }
         }
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if self.start_current(gen).await {
             self.prime_lookahead(gen).await;
         }
@@ -2554,6 +2563,7 @@ impl AppState {
     /// second reload skips WEB_REMIX for this song (context/06 §2). Then stop: a link that slow on
     /// every client is the network, and asking YouTube again would only spend the user's IP.
     pub async fn on_starving(self: &std::sync::Arc<Self>, path: &str) {
+        let seen = self.generation.load(Ordering::SeqCst);
         // Only a YouTube stream has another link to try: not a local file, a karaoke instrumental
         // still being written, or an RSS podcast's own host. And only the file playing now: a
         // report that arrives after a skip is about the track before. Not once the user paused
@@ -2589,7 +2599,7 @@ impl AppState {
             self.lt.request_sync().await;
             return;
         }
-        self.reload_current(&vid).await;
+        self.reload_current(&vid, seen).await;
     }
 
     /// The audio device went away under a loaded file (a PC waking from sleep re-enumerates its
@@ -2777,6 +2787,8 @@ impl AppState {
         let gain = self.track_gain(data.loudness_db);
         let in_place = seek.is_some()
             && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+        // The reload is the same play: a pause pressed while its link resolved stays a pause.
+        let resume = !(in_place && self.player.is_paused());
         let faded = match if in_place {
             self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
         } else {
@@ -2799,8 +2811,10 @@ impl AppState {
         // Listen Together host: announce the track before `play`, whose pause-flag change is the
         // room's Play. Sent after, a skip while paused reaches guests as "play" on the old track
         // first. At the position mpv starts at, so a retry or a restored context isn't sent as 0.
-        self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, true).await;
-        let _ = self.player.play();
+        self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, resume).await;
+        if resume {
+            let _ = self.player.play();
+        }
         // Items played from cards/radio can arrive without a duration; the player response knows
         // the exact length of the cut we stream. Backfill before emitting — lyrics matching keys
         // on it (a wrong-cut LRCLIB match plays lyrics seconds off the audio).
@@ -2826,9 +2840,12 @@ impl AppState {
                 let me = self.clone();
                 tauri::async_runtime::spawn(async move { me.karaoke_check_current_stream().await });
             }
-            // Fresh play → fresh history state (context/01 §registerPlayback).
+            // Fresh play → fresh history state (context/01 §registerPlayback). A starving track's
+            // reload is the same play: no second listen, history ping or watch-time session.
             q.playback_ping = data.playback_ping.clone();
-            self.new_play(&mut q);
+            if !in_place {
+                self.new_play(&mut q);
+            }
             // A fade sends the new track's length when it starts, which can be before this, and
             // mpv reports a duration only when it changes: zeroed here, it would stay 0 all song.
             if !faded {
@@ -2869,7 +2886,7 @@ impl AppState {
         // will announce it (see `Player::is_playing`). Say so ourselves — otherwise MPRIS and
         // Discord never learn the track started. After `emit_now_playing`, so the new track is the
         // current one before anything renders it as playing.
-        self.media_set_playing(true);
+        self.media_set_playing(resume);
         self.emit_queue().await;
         self.persist_queue().await;
         // Autoplay early trigger: extend the queue while the tail still plays, so the gapless
@@ -8452,6 +8469,10 @@ mod tests {
         q.seek_to(1);
         assert_eq!(q.retried, None);
         assert_eq!(q.starved, None, "the next play of a starved track gets fresh links again");
+        // As does playing it again as a new queue (`play_song`, `play_tracks`).
+        q.starved = Some(("b".into(), MAX_STARVE_RELOADS));
+        q.keep_context(0.0);
+        assert_eq!(q.starved, None);
     }
 
     // #956: a link slower than playback gets a fresh one, and one more, then playback is left to
