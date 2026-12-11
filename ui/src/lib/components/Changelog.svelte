@@ -12,6 +12,7 @@
 	import { releaseNotes, openExternal } from '$lib/api';
 	import { t } from '$lib/i18n.svelte';
 	import { friendlyNetError } from '$lib/neterr';
+	import { visibleReleases } from '$lib/version';
 
 	let { current }: { current: string } = $props();
 
@@ -88,7 +89,8 @@
 {#await load}
 	<p class="py-2 text-sm text-muted-foreground">{t('common.loading')}</p>
 {:then releases}
-	{#each releases as r, i (r.version)}
+	{@const shown = visibleReleases(releases, current)}
+	{#each shown as r, i (r.version)}
 		<details class="border-b last:border-b-0" open={i === 0}>
 			<summary class="flex cursor-pointer items-center gap-2 py-2 text-sm marker:text-muted-foreground">
 				<span class="font-medium">{t('changelog.version', { version: r.version })}</span>

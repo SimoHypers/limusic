@@ -3557,11 +3557,19 @@ pub struct ReleaseNote {
     date: String,
     /// The release description, verbatim markdown. The About tab renders it.
     body: String,
+    /// A release candidate or beta. The changelog shows these to someone running one, and folds
+    /// them away for a stable build.
+    prerelease: bool,
 }
 
 /// What's new, read straight from the GitHub releases API so the release description is the only
 /// place the changelog is written. Cached for the process: the list only changes when a release
 /// is cut, and unauthenticated GitHub allows 60 requests an hour.
+///
+/// Every published release is returned, prereleases included, because an RC or beta build's notes
+/// only exist on its prerelease tag. Which of them to show is the UI's call (see
+/// `visibleReleases` in `version.ts`). The `beta` tag is not a release at all: it is the permanent
+/// pointer holding the channel's `latest.json`, so it is dropped here.
 #[tauri::command]
 pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
     static CACHE: std::sync::OnceLock<Vec<ReleaseNote>> = std::sync::OnceLock::new();
@@ -3577,7 +3585,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         prerelease: bool,
     }
     let releases: Vec<GhRelease> = crate::http::client()
-        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=20")
+        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=100")
         .header("User-Agent", concat!("Limusic/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15))
@@ -3591,7 +3599,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
         .map_err(|e| e.to_string())?;
     let notes: Vec<ReleaseNote> = releases
         .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
+        .filter(|r| !r.draft && r.tag_name != "beta")
         .map(|r| ReleaseNote {
             version: r.tag_name.trim_start_matches('v').to_string(),
             date: r
@@ -3599,6 +3607,7 @@ pub async fn release_notes() -> Result<Vec<ReleaseNote>, String> {
                 .and_then(|d| d.split('T').next().map(str::to_string))
                 .unwrap_or_default(),
             body: r.body.unwrap_or_default(),
+            prerelease: r.prerelease,
         })
         .collect();
     Ok(CACHE.get_or_init(|| notes).clone())
