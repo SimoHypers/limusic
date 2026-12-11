@@ -9,6 +9,7 @@
 //! little more than cached children.
 
 mod account;
+mod artists;
 mod bar;
 mod cards;
 mod columns;

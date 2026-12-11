@@ -529,7 +529,7 @@ pub(super) fn render(w: u32, h: u32, pixel: impl Fn(usize) -> [f32; 4]) -> Arc<R
 
 /// The cover's own hue (`pickAccent`): 3-bit buckets scored for saturated, mid-bright pixels, so
 /// the near-black and near-white most covers are made of do not win by area. None for a grey one.
-fn accent_hue(img: &RgbaImage) -> Option<f32> {
+pub(super) fn accent_hue(img: &RgbaImage) -> Option<f32> {
     let mut buckets: Vec<(u16, [u32; 4], f32)> = Vec::new();
     for p in img.pixels().filter(|p| p[3] >= 128) {
         let [r, g, b, _] = p.0;

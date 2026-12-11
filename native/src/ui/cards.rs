@@ -2,20 +2,22 @@
 //! song rows (`Shelf.svelte`), a grid of cards (`.card-grid`), and what a click on one does
 //! (`browse.ts`: open it, play it, queue it).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
-    ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
+    canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
+    ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
     RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use image::imageops::FilterType;
 use innertube::{BrowseItem, SongItem};
 use limusic_core::state::ON_REPEAT_ID;
 use limusic_core::writes::LIKED_MUSIC_ID;
@@ -23,12 +25,15 @@ use limusic_core::writes::LIKED_MUSIC_ID;
 use crate::model::Library;
 
 use super::hover::{self, Draw, Look};
-use super::motion;
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
+use super::{motion, room};
 use crate::i18n::{t, tf};
 use crate::theme;
+
+mod spotlight;
+pub use spotlight::{lineup, Poster};
 
 /// A card's slot (`w-40`, the web UI's medium card size).
 pub const CARD_W: f32 = 160.;
@@ -53,11 +58,14 @@ const TILE_W: f32 = 2. * CARD_W + GAP;
 const TILE_H: f32 = 112.;
 /// A banner: a playlist's cover filling a 16:9 card (D62).
 const BANNER_W: f32 = 320.;
-const BANNER_H: f32 = BANNER_W * 9. / 16.;
 /// A mix card (D63): its picture cropped to 16:9 over a panel this tall.
 const MIX_W: f32 = 288.;
-const MIX_H: f32 = MIX_W * 9. / 16.;
 const MIX_TEXT: f32 = 76.;
+/// An editorial card (`Shape::Feature`): an artist's photograph with their newest release on it.
+const FEATURE_W: f32 = 440.;
+const FEATURE_H: f32 = 260.;
+/// How much a Home row too short for the page's width may grow its cards to reach its right edge.
+const GROW: f32 = 1.6;
 /// A song tile in Quick picks' grid (D61), and how many stand in a column. The play button is the
 /// cover's own, so the cover is the button with 8px round it.
 const GRID_W: f32 = 300.;
@@ -482,20 +490,26 @@ where
         .into_any_element()
 }
 
-/// A tile (D62): a small lead card, each in its own cover's colour, the cover flush at its left and
-/// running into the panel, the title in white beside it. Wider and lower than a card; no sheets
-/// stacked behind it (D57).
-fn tile(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+/// A tile (D62, D68): a small lead card, in its own cover's light. Wider and lower than a card; no
+/// sheets stacked behind it (D57).
+fn tile(
+    item: &BrowseItem,
+    tint: Hsla,
+    lit: Option<Lit>,
+    w: f32,
+    id: ElementId,
+    cx: &App,
+) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        lead_face(item, tint, id, look, live, on, TILE_W, TILE_H, cx)
+        lead_face(item, tint, lit.clone(), id, look, live, on, w, TILE_H, cx)
     })
 }
 
 /// A banner (D62): the cover filling a 16:9 card, its own colour running down from the top where
 /// the title sits in the heading face; play and the ⋯ over the picture's foot.
-fn banner(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+fn banner(item: &BrowseItem, tint: Hsla, w: f32, id: ElementId, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        banner_face(item, tint, id, look, live, on, cx)
+        banner_face(item, tint, w, id, look, live, on, cx)
     })
 }
 
@@ -503,6 +517,7 @@ fn banner(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement 
 fn banner_face(
     item: &BrowseItem,
     tint: Hsla,
+    w: f32,
     id: &ElementId,
     look: Look,
     live: bool,
@@ -512,6 +527,7 @@ fn banner_face(
     let theme = cx.theme();
     let (bg, fg, primary) = (theme.background, theme.foreground, theme.primary);
     let (radius, white) = (theme::radius_xl(), gpui::white());
+    let h = (w * 9. / 16.).round();
     let wash = linear_gradient(
         180.,
         linear_color_stop(tint.opacity(0.95), 0.),
@@ -522,21 +538,14 @@ fn banner_face(
     div()
         .id(id.clone())
         .relative()
-        .w(px(BANNER_W))
-        .h(px(BANNER_H))
+        .w(px(w))
+        .h(px(h))
         .flex_none()
         .rounded(radius)
         // Opaque, so the hover layer's copy covers the card under it.
         .bg(tint)
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
-        .child(div().absolute().inset_0().child(photo(
-            item,
-            BANNER_W,
-            BANNER_H,
-            radius,
-            "MusicNote01Icon",
-            cx,
-        )))
+        .child(div().absolute().inset_0().child(photo(item, w, h, radius, "MusicNote01Icon", cx)))
         .child(div().absolute().inset_0().rounded(radius).bg(wash))
         .when(!live, |d| d.child(dim(radius, look.t)))
         .child(
@@ -564,7 +573,7 @@ fn banner_face(
                 }),
         )
         .child(play_spot(item, id, live, look, cx))
-        .child(more_spot(id, live, look.t, 8., BANNER_H - 40., bg.opacity(0.9), fg))
+        .child(more_spot(id, live, look.t, 8., h - 40., bg.opacity(0.9), fg))
         .child(if on { ring(radius, primary) } else { hairline(radius, white) })
 }
 
@@ -778,6 +787,10 @@ thread_local! {
     /// What is playing, as Home hands it to the cards it builds: the song's id and its album's.
     /// Unset elsewhere: a page with its own playing mark (a track row's) draws none on its cards.
     pub static NOW: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+    /// Set by Home around its rows: a row that falls short of the page's right edge grows its cards
+    /// until it reaches it (D68). Read where the row is built: a lit copy keeps the size it was
+    /// given.
+    pub static FILL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether `item` is what plays: the song, or the album it is from.
@@ -892,12 +905,13 @@ pub fn pick(
     item: &BrowseItem,
     label: &str,
     tint: Hsla,
+    side: f32,
     id: impl Into<ElementId>,
     cx: &App,
 ) -> AnyElement {
     let label = SharedString::from(label.to_owned());
     surface(item, id.into(), cx, move |item, id, look, live, on, cx| {
-        pick_face(item, &label, tint, id, look, live, on, cx)
+        pick_face(item, &label, tint, side, id, look, live, on, cx)
     })
 }
 
@@ -906,6 +920,7 @@ fn pick_face(
     item: &BrowseItem,
     label: &SharedString,
     tint: Hsla,
+    side: f32,
     id: &ElementId,
     look: Look,
     live: bool,
@@ -915,7 +930,6 @@ fn pick_face(
     let theme = cx.theme();
     let (bg, fg) = (theme.background, theme.foreground);
     let radius = theme::radius_xl();
-    let side = PICK_W;
     let white = gpui::white();
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
     let foot =
@@ -986,19 +1000,35 @@ fn pick_face(
         .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
 
-/// A lead card (D60, D63): a wide card, the cover beside a panel in its own colour (Top picks'
-/// `tint_of`), the release kind over the title, or the item's own kind when YouTube names none.
-fn lead(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+/// A lead card (D60, D63, D68): a wide card in its cover's own light, the release kind over the
+/// title, or the item's own kind when YouTube names none.
+fn lead(
+    item: &BrowseItem,
+    tint: Hsla,
+    lit: Option<Lit>,
+    w: f32,
+    id: ElementId,
+    cx: &App,
+) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        lead_face(item, tint, id, look, live, on, LEAD_W, LEAD_H, cx)
+        lead_face(item, tint, lit.clone(), id, look, live, on, w, LEAD_H, cx)
     })
 }
 
-/// A lead card `w` by `h`, the cover `h` square; a tile is one at a smaller size, its words smaller.
+/// A cover decoded and its aura (`aura`): what an aura card draws once its cover has loaded.
+type Lit = (Arc<RenderImage>, Arc<RenderImage>);
+
+/// An aura card `w` by `h` (D68); a tile is one at a smaller size, its words smaller. The card is
+/// its cover's own colours, blurred and deepened until white reads anywhere on it, lit from the
+/// top; the cover floats on it, inset by the same margin on three sides, and zooms inside its
+/// frame on hover. No panel and no seam: the cover used to run its right third into a flat panel
+/// of one colour, which read as a grey box with a smear down its edge. Until the cover has loaded,
+/// the card is its tint.
 #[allow(clippy::too_many_arguments)]
 fn lead_face(
     item: &BrowseItem,
     tint: Hsla,
+    lit: Option<Lit>,
     id: &ElementId,
     look: Look,
     live: bool,
@@ -1009,18 +1039,21 @@ fn lead_face(
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let (bg, fg) = (theme.background, theme.foreground);
-    let radius = theme::radius_xl();
-    let (side, white, big) = (h, gpui::white(), h >= LEAD_H);
+    let (radius, white, big) = (theme::radius_xl(), gpui::white(), h >= LEAD_H);
+    let inner = if big { theme::radius_lg() } else { theme::radius_md() };
+    let pad = (h * 0.08).round();
+    let side = h - 2. * pad;
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-    // The cover runs into the panel as Top picks' runs into its foot, its shade thinning on the
-    // way, or a line shows between them.
-    let into =
-        linear_gradient(90., linear_color_stop(tint.opacity(0.), 0.), linear_color_stop(tint, 1.));
-    let shade = gpui::black().opacity(0.25 * look.t);
-    let dim = linear_gradient(
-        90.,
-        linear_color_stop(shade, 0.6),
-        linear_color_stop(shade.opacity(0.), 1.),
+    let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
+    // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
+    let picture = match art {
+        Some(art) => zoomed_cover(art, side, inner, 1. + 0.06 * look.t),
+        None => cover(&song, side, inner, 400, cx),
+    };
+    let sheen = linear_gradient(
+        180.,
+        linear_color_stop(white.opacity(0.09), 0.),
+        linear_color_stop(white.opacity(0.), 0.6),
     );
     let (kind, sub) = release(item);
     // Every tile carries its kind: a playlist names none in its subtitle (D63).
@@ -1050,25 +1083,50 @@ fn lead_face(
         .id(id.clone())
         .relative()
         .w(px(w))
-        .h(px(side))
+        .h(px(h))
         .flex_none()
         .flex()
+        .items_center()
         .rounded(radius)
         // Opaque, so the hover layer's copy covers the card under it.
         .bg(tint)
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .children(aura.map(|aura| {
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, _| {
+                    room::stretch_round(window, b, b, aura.clone(), Corners::all(radius))
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        }))
+        // Lit from the top, and a little more under the pointer.
+        .child(div().absolute().top_0().left_0().size_full().rounded(radius).bg(sheen))
+        .when(!live, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .rounded(radius)
+                    .bg(white.opacity(0.05 * look.t)),
+            )
+        })
         .child(
             div()
                 .relative()
+                .ml(px(pad))
                 .size(px(side))
                 .flex_none()
-                .child(div().absolute().inset_0().child(cover(&song, side, radius, 400, cx)))
-                .child(div().absolute().top_0().bottom_0().right_0().w(px(side * 0.35)).bg(into))
-                .when(!live, |d| {
-                    d.child(
-                        div().absolute().inset_0().rounded_tl(radius).rounded_bl(radius).bg(dim),
-                    )
-                })
+                .rounded(inner)
+                .shadow_lg()
+                .child(div().absolute().inset_0().child(picture))
+                .when(!live, |d| d.child(dim(inner, look.t)))
+                .child(hairline(inner, white))
                 .when(on, |d| d.child(now_badge(cx)))
                 .child(play_spot(item, id, live, look, cx)),
         )
@@ -1076,13 +1134,13 @@ fn lead_face(
             div()
                 .flex_1()
                 .min_w_0()
-                .pl_2()
+                .pl(px(pad + 4.))
                 .flex()
                 .flex_col()
                 .gap_1()
-                // A lead's words sit at its foot; a tile's in its middle, clear of the ⋯.
-                .when(big, |d| d.pr_5().pb_5().justify_end())
-                .when(!big, |d| d.pr_10().justify_center())
+                // Clear of the ⋯: a tile's words sit level with it.
+                .when(big, |d| d.pr_6())
+                .when(!big, |d| d.pr_10())
                 .children(label)
                 .child(
                     div()
@@ -1110,15 +1168,17 @@ fn lead_face(
 /// A mix (D63): the picture's middle, 16:9, over a panel in its own colour with the mix's name in
 /// big type and the artists under it. YouTube draws a mix's name into the foot of its square art;
 /// the crop leaves that out, so the name is set once, by us, where it reads.
-fn mix(item: &BrowseItem, tint: Hsla, id: ElementId, cx: &App) -> AnyElement {
+fn mix(item: &BrowseItem, tint: Hsla, w: f32, id: ElementId, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
-        mix_face(item, tint, id, look, live, on, cx)
+        mix_face(item, tint, w, id, look, live, on, cx)
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mix_face(
     item: &BrowseItem,
     tint: Hsla,
+    w: f32,
     id: &ElementId,
     look: Look,
     live: bool,
@@ -1128,6 +1188,7 @@ fn mix_face(
     let theme = cx.theme();
     let (bg, fg) = (theme.background, theme.foreground);
     let (radius, white) = (theme::radius_xl(), gpui::white());
+    let h = (w * 9. / 16.).round();
     let foot =
         linear_gradient(180., linear_color_stop(tint.opacity(0.), 0.), linear_color_stop(tint, 1.));
     let shade = gpui::black().opacity(0.25 * look.t);
@@ -1141,7 +1202,7 @@ fn mix_face(
     div()
         .id(id.clone())
         .relative()
-        .w(px(MIX_W))
+        .w(px(w))
         .flex_none()
         .flex()
         .flex_col()
@@ -1152,18 +1213,18 @@ fn mix_face(
         .child(
             div()
                 .relative()
-                .w(px(MIX_W))
-                .h(px(MIX_H))
+                .w(px(w))
+                .h(px(h))
                 .flex_none()
                 .child(div().absolute().inset_0().child(photo(
                     item,
-                    MIX_W,
-                    MIX_H,
+                    w,
+                    h,
                     radius,
                     "MusicNote01Icon",
                     cx,
                 )))
-                .child(div().absolute().left_0().right_0().bottom_0().h(px(MIX_H * 0.4)).bg(foot))
+                .child(div().absolute().left_0().right_0().bottom_0().h(px(h * 0.4)).bg(foot))
                 .when(!live, |d| {
                     d.child(
                         div().absolute().inset_0().rounded_tl(radius).rounded_tr(radius).bg(dim),
@@ -1171,7 +1232,7 @@ fn mix_face(
                 })
                 .when(on, |d| d.child(now_badge(cx)))
                 .child(play_spot(item, id, live, look, cx))
-                .child(more_spot(id, live, look.t, 8., MIX_H - 40., bg.opacity(0.9), fg)),
+                .child(more_spot(id, live, look.t, 8., h - 40., bg.opacity(0.9), fg)),
         )
         .child(
             div()
@@ -1272,6 +1333,47 @@ fn tint(art: &RenderImage) -> Option<Hsla> {
 /// capped.
 fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
+}
+
+thread_local! {
+    /// Aura cards' lights by cover, worked out once: a cover's colours never change.
+    static AURAS: RefCell<HashMap<String, Arc<RenderImage>>> = RefCell::default();
+}
+
+/// The cover at `url` decoded, and its aura, once it has loaded (read in the render that draws it,
+/// D51).
+fn lit_of(url: Option<&str>, window: &mut Window, cx: &mut App) -> Option<Lit> {
+    let url = url?;
+    let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
+    let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
+    if let Some(aura) = AURAS.with_borrow(|a| a.get(url).cloned()) {
+        return Some((art, aura));
+    }
+    let aura = aura(&art)?;
+    AURAS.with_borrow_mut(|a| {
+        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 24px blur.
+        if a.len() >= 512 {
+            a.clear();
+        }
+        a.insert(url.to_owned(), aura.clone())
+    });
+    Some((art, aura))
+}
+
+/// A cover blurred into a small picture of its own colours (D68), stretched over a card: each part
+/// keeps its hue and its place in the light, deepened into the dark half so white reads anywhere,
+/// and a little richer, since a blur this heavy averages colour away.
+fn aura(art: &RenderImage) -> Option<Arc<RenderImage>> {
+    const N: u32 = 24;
+    let small = image::imageops::resize(&room::rgba(art)?, N, N, FilterType::Triangle);
+    let mut px = room::floats(&small);
+    room::blur(&mut px, N as usize, 2);
+    Some(room::render(N, N, |i| {
+        let [r, g, b] = [px[i * 3], px[i * 3 + 1], px[i * 3 + 2]].map(|c| c / 255.);
+        let c: Hsla = Rgba { r, g, b, a: 1. }.into();
+        let c: Rgba = Hsla { s: (c.s * 1.2).min(0.7), l: 0.07 + c.l * 0.28, a: 1., ..c }.into();
+        [c.r * 255., c.g * 255., c.b * 255., 255.]
+    }))
 }
 
 /// A card's title and subtitle under its picture. `mark` puts YouTube's explicit mark in front of
@@ -1559,6 +1661,17 @@ pub enum Shape<'a> {
     /// Songs as small tiles, `GRID_ROWS` to a column, the columns paged sideways (`song_tile`;
     /// Quick picks, D61).
     Grid,
+    /// Editorial cards: an artist's photograph with the cover of the release on its corner, each
+    /// item's photograph and line over the title by place (`spotlight::feature`, D68).
+    Feature(&'a [Story]),
+}
+
+/// What an editorial card (`Shape::Feature`) shows beside its release: the artist's photograph and
+/// the line over the title ("New release · 2025").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Story {
+    pub photo: Option<String>,
+    pub kicker: String,
 }
 
 /// One shelf: its heading, then a row of cards that scrolls sideways. The page keeps scrolling up
@@ -1656,6 +1769,7 @@ pub fn seeded_shelf(
             (Shape::Banner, _) => BANNER_W,
             (Shape::Large, _) => LARGE_W,
             (Shape::Grid, _) => GRID_W,
+            (Shape::Feature(_), _) => FEATURE_W,
             (_, Some("video")) => WIDE_W,
             _ => CARD_W,
         };
@@ -1664,6 +1778,26 @@ pub fn seeded_shelf(
         Shape::Grid => items.len().div_ceil(GRID_ROWS),
         _ => items.len(),
     };
+    // Home's rows reach the page's right edge (D68): one too short for it grows its cards, all
+    // alike, until the last ends on the margin, up to `GROW`; it has nothing left to page then.
+    let grows = FILL.get()
+        && match shape {
+            Shape::Ranked | Shape::Grid => false,
+            Shape::Cards | Shape::Counts | Shape::Stations => {
+                !matches!(mode, Some("video" | "artist"))
+            }
+            _ => true,
+        };
+    let card = slot - GAP;
+    let w = match units {
+        0 => card,
+        n if grows => {
+            let room = super::detail::page_width(window, cx) - 2. * PAD;
+            ((room + GAP) / n as f32 - GAP).clamp(card, card * GROW).floor()
+        }
+        _ => card,
+    };
+    let slot = w + GAP;
     // Where the row is and how far it runs; before it is laid out, as wide as the page would be.
     let content = PAD + PAD + units as f32 * slot;
     let laid = f32::from(scroll.bounds().size.width);
@@ -1742,6 +1876,20 @@ pub fn seeded_shelf(
         }
         _ => Vec::new(),
     };
+    // Aura cards' covers and lights, and editorial cards' photographs, read in the same render.
+    let lits: Vec<Option<Lit>> = match shape {
+        Shape::Lead | Shape::Tiles => items[shown.clone()]
+            .iter()
+            .map(|i| lit_of(i.thumbnail.as_deref(), window, cx))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let photos: Vec<spotlight::Shot> = match shape {
+        Shape::Feature(stories) => {
+            shown.clone().map(|i| spotlight::shot(&items[i], stories.get(i), window, cx)).collect()
+        }
+        _ => Vec::new(),
+    };
     let tag = match shape {
         Shape::Counts => Tag::Plays,
         Shape::Stations => Tag::Station,
@@ -1778,17 +1926,28 @@ pub fn seeded_shelf(
                 match (shape, mode, item.kind) {
                     (Shape::Picks(labels), _, _) => {
                         let label = labels.get(i).map_or("", String::as_str);
-                        pick(item, label, tints[i - shown.start], id, cx)
+                        pick(item, label, tints[i - shown.start], w, id, cx)
                     }
                     (Shape::Ranked, _, _) => ranked(item, i + 1, id.into(), cx),
-                    (Shape::Lead, _, _) => lead(item, tints[i - shown.start], id.into(), cx),
-                    (Shape::Mixes, _, _) => mix(item, tints[i - shown.start], id.into(), cx),
-                    (Shape::Tiles, _, _) => tile(item, tints[i - shown.start], id.into(), cx),
-                    (Shape::Banner, _, _) => banner(item, tints[i - shown.start], id.into(), cx),
-                    (Shape::Large, _, _) => sized(item, id.into(), LARGE_W, LARGE_W, tag, cx),
+                    (Shape::Lead, _, _) => {
+                        let lit = lits[i - shown.start].clone();
+                        lead(item, tints[i - shown.start], lit, w, id.into(), cx)
+                    }
+                    (Shape::Mixes, _, _) => mix(item, tints[i - shown.start], w, id.into(), cx),
+                    (Shape::Tiles, _, _) => {
+                        let lit = lits[i - shown.start].clone();
+                        tile(item, tints[i - shown.start], lit, w, id.into(), cx)
+                    }
+                    (Shape::Banner, _, _) => banner(item, tints[i - shown.start], w, id.into(), cx),
+                    (Shape::Feature(stories), _, _) => {
+                        let kicker = stories.get(i).map(|s| s.kicker.clone()).unwrap_or_default();
+                        let shot = photos[i - shown.start].clone();
+                        spotlight::feature(item, kicker, shot, w, id.into(), cx)
+                    }
+                    (Shape::Large, _, _) => sized(item, id.into(), w, w, tag, cx),
                     (_, Some("artist"), "artist") => portrait(item, id, cx),
                     (_, Some("video"), _) => sized(item, id.into(), WIDE_W, WIDE_H, tag, cx),
-                    _ => sized(item, id.into(), CARD_W, CARD_W, tag, cx),
+                    _ => sized(item, id.into(), w, w, tag, cx),
                 }
             })
             .collect(),

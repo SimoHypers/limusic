@@ -1420,7 +1420,7 @@ fn bars(days: &[(String, i64)], range: Range, today: NaiveDate) -> (Vec<Bar>, bo
 /// "4 hr 12 min", "35 min", "0 min": to the minute, in the window's language.
 // shortcut: counts without grouping ("1234", not "1,234"), as the rest of the native app shows
 // them; the web's Intl groups by language.
-fn listened(secs: i64) -> String {
+pub(super) fn listened(secs: i64) -> String {
     let mins = (secs as f64 / 60.).round() as i64;
     let (h, m) = (mins / 60, mins % 60);
     let hr = || tf("player.left_hours", &[("count", &h.to_string())]);

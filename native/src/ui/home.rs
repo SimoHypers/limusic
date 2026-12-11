@@ -1,11 +1,14 @@
 //! Home (`routes/+page.svelte`, `HomeHero.svelte`, redrawn in D57): the greeting on
-//! the playing cover's light, the mood chips, Top picks in tall cards, and YouTube Music's shelves,
-//! more of them loaded as the page nears its end.
+//! the playing cover's light, the mood chips, Top picks in tall cards, Home's own rows, and YouTube
+//! Music's shelves, more of them loaded as the page nears its end.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Timelike as _;
+use chrono::{Datelike as _, Timelike as _};
 use gpui::{
     div, img, list, prelude::*, px, AnyElement, Context, Div, Entity, EventEmitter, FontWeight,
     ListAlignment, ListOffset, ListState, ScrollHandle, SharedString, Window,
@@ -18,14 +21,16 @@ use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::models::browse::{HomeChip, Section};
 use innertube::BrowseItem;
 use limusic_core::state::AppState;
+use limusic_core::stats::TopArtist;
 
+use super::artists::Known;
 use super::nav::{self, fetch, Page};
 use super::sky::Sky;
 use super::suggest::{self, Host, Typeahead};
 use super::tracks::Hi;
 use super::widgets::{button, error_state, icon, thumb};
 use super::{cards, motion};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::model::Playback;
 use crate::theme;
 
@@ -65,6 +70,18 @@ pub struct HomePage {
     /// Around this hour: the songs this device plays at this time of day.
     hour: Vec<BrowseItem>,
     hour_scroll: ScrollHandle,
+    /// Your artists: the artists this device played most this week, or this month when the week
+    /// has too few, as the lineup's posters; and whether it is the month (D68).
+    lineup: Vec<cards::Poster>,
+    lineup_month: bool,
+    /// Latest from your artists: the newest release of each artist played most this month, and
+    /// each one's photograph and line (D68).
+    stories: Vec<BrowseItem>,
+    story_of: Vec<cards::Story>,
+    stories_scroll: ScrollHandle,
+    /// The artists' pages are being read (`load_artists`): a second load in the meantime asks for
+    /// none of them again.
+    asking: bool,
     continuation: Option<String>,
     status: Status,
     loading_more: bool,
@@ -87,12 +104,15 @@ pub struct HomePage {
     pub(super) up: Entity<BackToTop>,
 }
 
-/// Home's own rows after Top picks (D61): Jump back in, Heavy rotation, Around this hour.
+/// Home's own rows after Top picks (D61, D68): Jump back in, Your artists, Heavy rotation, Latest
+/// from your artists, Around this hour.
 const JUMP: usize = 3;
-const ROTATION: usize = 4;
-const HOUR: usize = 5;
+const ARTISTS: usize = 4;
+const ROTATION: usize = 5;
+const LATEST: usize = 6;
+const HOUR: usize = 7;
 /// Rows before the shelves: the header, the chips, Top picks and Home's own rows.
-const HEAD: usize = 6;
+const HEAD: usize = 8;
 /// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
 /// after the row above it it starts.
 const ARRIVE: Duration = Duration::from_millis(320);
@@ -183,6 +203,12 @@ impl HomePage {
             rotation_scroll: ScrollHandle::new(),
             hour: Vec::new(),
             hour_scroll: ScrollHandle::new(),
+            lineup: Vec::new(),
+            lineup_month: false,
+            stories: Vec::new(),
+            story_of: Vec::new(),
+            stories_scroll: ScrollHandle::new(),
+            asking: false,
             continuation: None,
             status: Status::Loading,
             loading_more: false,
@@ -231,6 +257,7 @@ impl HomePage {
         if self.selected.is_none() {
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_artists(cx);
         }
     }
 
@@ -273,6 +300,7 @@ impl HomePage {
             self.load_recents();
             self.load_rotation(cx);
             self.load_hour(cx);
+            self.load_artists(cx);
         }
         let st = self.state.clone();
         let key = feed_key(&st);
@@ -352,15 +380,22 @@ impl HomePage {
         }
     }
 
-    /// Heavy rotation, from this device's own plays (the Stats page's query, no request to
-    /// YouTube): the albums played three times or more these 30 days, shown from four up. YouTube's
-    /// shelves differ by account; this row is the one every listener's history fills (D57).
+    /// Heavy rotation, from this device's own plays (the Stats page's counts, no request to
+    /// YouTube): the albums played three times or more these 30 days, then those played twice until
+    /// the row holds `ROW` (D68), shown from four up. YouTube's shelves differ by account; this row
+    /// is the one every listener's history fills (D57).
     fn load_rotation(&mut self, cx: &mut Context<Self>) {
+        const ROW: usize = 12;
         let st = self.state.clone();
-        let since = chrono::Local::now().timestamp() - 30 * 86_400;
-        fetch(cx, async move { super::stats::query(&st, since) }, |this, stats, cx| {
-            let albums: Vec<BrowseItem> =
-                stats.top_albums.into_iter().filter(|a| a.plays >= 3).map(rotation_card).collect();
+        let now = chrono::Local::now().timestamp();
+        let job = async move {
+            limusic_core::stats::top_albums(st.db.listened_songs(now - 30 * 86_400, now), 40)
+        };
+        fetch(cx, job, |this, top, cx| {
+            let (mut albums, twice): (Vec<_>, Vec<_>) =
+                top.into_iter().filter(|a| a.plays >= 2).partition(|a| a.plays >= 3);
+            albums.extend(twice.into_iter().take(ROW.saturating_sub(albums.len())));
+            let albums: Vec<BrowseItem> = albums.into_iter().map(rotation_card).collect();
             let albums = if albums.len() >= 4 { albums } else { Vec::new() };
             if same(&albums, &this.rotation) {
                 return;
@@ -398,6 +433,101 @@ impl HomePage {
             this.list.splice(HOUR..HOUR + 1, 1);
             cx.notify();
         });
+    }
+
+    /// Your artists and Latest from your artists (D68), from this device's plays and the artists'
+    /// pages kept between sessions (`artists`): what is kept shows at once, and the pages missing
+    /// or a few days old are read behind it, one after another.
+    fn load_artists(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let now = chrono::Local::now().timestamp();
+        let job = async move {
+            let top = |days: i64| {
+                let songs = st.db.listened_songs(now - days * 86_400, now);
+                limusic_core::stats::top_artists(songs, 30)
+            };
+            (top(7), top(30), super::artists::load())
+        };
+        let st = self.state.clone();
+        fetch(cx, job, move |this, (week, month, known), cx| {
+            this.show_artists(&week, &month, &known, cx);
+            // The lineup's eight with two to spare (a page can come back unparsed), and the
+            // month's eight for their releases.
+            let mut ids: Vec<String> = channels(&week).take(10).collect();
+            ids.extend(channels(&month).take(8).filter(|id| !ids.contains(id)).collect::<Vec<_>>());
+            let stale = super::artists::stale(&known, &ids, now);
+            if stale.is_empty() || this.asking {
+                return;
+            }
+            this.asking = true;
+            let job = super::artists::refresh(st, stale, now);
+            fetch(cx, job, move |this, known, cx| {
+                this.asking = false;
+                this.show_artists(&week, &month, &known, cx)
+            });
+        });
+    }
+
+    /// Puts the lineup and the releases of the artists in `week` and `month` on the page, as far as
+    /// their pages are kept in `known`. The lineup is the week's from three artists up, else the
+    /// month's; the releases the month's, newest first, from two up.
+    fn show_artists(
+        &mut self,
+        week: &[TopArtist],
+        month: &[TopArtist],
+        known: &HashMap<String, Known>,
+        cx: &mut Context<Self>,
+    ) {
+        let (in_week, in_month) = (found(week, known), found(month, known));
+        let (list, is_month) =
+            if in_week.len() >= 3 { (&in_week, false) } else { (&in_month, true) };
+        let lineup: Vec<cards::Poster> = match list.len() {
+            3.. => list.iter().map(|&(a, k)| poster(a, k)).collect(),
+            _ => Vec::new(),
+        };
+        let this_year = chrono::Local::now().year();
+        let mut stories: Vec<(i32, BrowseItem, cards::Story)> = Vec::new();
+        for (_, k) in &in_month {
+            let Some(release) = &k.latest else { continue };
+            if stories.iter().any(|(_, i, _)| i.id == release.id) {
+                continue;
+            }
+            let year = super::artists::year(release);
+            let kicker = match year {
+                Some(y) if y >= this_year => format!("{} · {y}", t("home.new_release")),
+                Some(y) => format!("{} · {y}", t("home.latest_release")),
+                None => t("home.latest_release"),
+            };
+            let item = BrowseItem { subtitle: Some(k.name.clone()), ..release.clone() };
+            let photo = k.banner.clone().or_else(|| k.avatar.clone());
+            stories.push((year.unwrap_or(0), item, cards::Story { photo, kicker }));
+        }
+        // Newest first; the most played first within a year.
+        stories.sort_by_key(|(y, _, _)| Reverse(*y));
+        if stories.len() < 2 {
+            stories.clear();
+        }
+        let (items, story_of): (Vec<BrowseItem>, Vec<cards::Story>) =
+            stories.into_iter().map(|(_, i, s)| (i, s)).unzip();
+        let line = |p: &cards::Poster| {
+            (p.item.id.clone(), p.line.clone(), p.item.thumbnail.clone(), p.banner.clone())
+        };
+        let moved =
+            |a: &[cards::Poster], b: &[cards::Poster]| !a.iter().map(line).eq(b.iter().map(line));
+        if moved(&lineup, &self.lineup) || is_month != self.lineup_month {
+            self.lineup = lineup;
+            self.lineup_month = is_month;
+            // Its row was measured as it was.
+            self.list.splice(ARTISTS..ARTISTS + 1, 1);
+            cx.notify();
+        }
+        if !same(&items, &self.stories) || story_of != self.story_of {
+            self.stories = items;
+            self.story_of = story_of;
+            self.stories_scroll = ScrollHandle::new();
+            self.list.splice(LATEST..LATEST + 1, 1);
+            cx.notify();
+        }
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -637,9 +767,12 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The cards mark what plays (`cards::NOW`), here only: Home has no track rows to do it.
+        // The cards mark what plays (`cards::NOW`), here only: Home has no track rows to do it. Its
+        // rows reach the page's right edge (`cards::FILL`, D68).
         cards::NOW.set(self.now.clone());
+        cards::FILL.set(true);
         let el = self.row_content(ix, window, cx);
+        cards::FILL.set(false);
         cards::NOW.set(None);
         if ix < 2 || ix >= HEAD + self.sections.len() {
             return el;
@@ -725,6 +858,45 @@ impl HomePage {
                     cards::Shape::Tiles,
                     None,
                     &self.recents_scroll.clone(),
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            ARTISTS if self.lineup.is_empty() || self.selected.is_some() => {
+                div().into_any_element()
+            }
+            // The heading opens Stats, where the counts come from.
+            ARTISTS => {
+                let title = t(if self.lineup_month {
+                    "home.your_artists_month"
+                } else {
+                    "home.your_artists_week"
+                });
+                let stats: cards::More = Rc::new(|_, cx| nav::go(Page::Stats, cx));
+                div()
+                    .pb_12()
+                    .child(cards::lineup(
+                        "home-artists",
+                        title,
+                        &self.lineup,
+                        Some(stats),
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+            LATEST if self.stories.is_empty() || self.selected.is_some() => {
+                div().into_any_element()
+            }
+            LATEST => div()
+                .pb_12()
+                .child(cards::shelf(
+                    "home-latest",
+                    &t("home.latest_from_artists"),
+                    &self.stories,
+                    cards::Shape::Feature(&self.story_of),
+                    None,
+                    &self.stories_scroll.clone(),
                     window,
                     cx,
                 ))
@@ -992,6 +1164,49 @@ fn shapes(sections: &[Section]) -> Vec<cards::Shape<'static>> {
         .collect()
 }
 
+/// The first eight of `top` whose page is kept and parsed, with it.
+fn found<'a>(
+    top: &'a [TopArtist],
+    known: &'a HashMap<String, Known>,
+) -> Vec<(&'a TopArtist, &'a Known)> {
+    top.iter()
+        .filter_map(|a| {
+            let k = known.get(a.id.as_deref().filter(|id| id.starts_with("UC"))?)?;
+            (!k.name.is_empty()).then_some((a, k))
+        })
+        .take(8)
+        .collect()
+}
+
+/// The channels among `top`, most played first.
+fn channels(top: &[TopArtist]) -> impl Iterator<Item = String> + '_ {
+    top.iter().filter_map(|a| a.id.clone()).filter(|id| id.starts_with("UC"))
+}
+
+/// An artist in the lineup: their page's name and pictures, and this window's play count and time.
+fn poster(a: &TopArtist, k: &Known) -> cards::Poster {
+    let plays = tf("library.play_count", &[("count", &a.plays.to_string())]);
+    cards::Poster {
+        item: BrowseItem {
+            kind: "artist",
+            id: a.id.clone().unwrap_or_default(),
+            title: k.name.clone(),
+            subtitle: None,
+            thumbnail: k.avatar.clone(),
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: Some(a.plays.to_string()),
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+        },
+        banner: k.banner.clone(),
+        cover: a.thumbnail.clone(),
+        line: format!("{plays} · {}", super::stats::listened(a.secs)),
+    }
+}
+
 /// Whether two of Home's own rows hold the same items in the same order.
 fn same(a: &[BrowseItem], b: &[BrowseItem]) -> bool {
     a.iter().map(|i| &i.id).eq(b.iter().map(|i| &i.id))
@@ -1090,15 +1305,15 @@ fn song_card(s: innertube::SongItem) -> BrowseItem {
     }
 }
 
-/// Top picks out of a feed's first pages (D63): two from each shelf of albums or playlists, in the
-/// feed's order, up to ten, each under the title of the shelf it came from and taken out of it so
-/// nothing shows twice. What Jump back in already shows (`skip`) is passed over. Never the mixes:
-/// they lead the shelves in a row of their own. Only a shelf that keeps `FEWEST` gives, and fewer
-/// than two such shelves give nothing: a row of one or two picks is a scrap. YouTube sends each
-/// account its own home, so no particular shelf is counted on (D57). Every shelf under `FEWEST`
-/// goes (D61).
+/// Top picks out of a feed's first pages (D63, D68): dealt one at a time from each shelf of albums
+/// or playlists in the feed's order, round after round, up to ten, each under the title of the
+/// shelf it came from and taken out of it so nothing shows twice. A shelf gives up to `EACH` and
+/// keeps `FEWEST`. What Jump back in already shows (`skip`) is passed over. Never the mixes: they
+/// lead the shelves in a row of their own. Fewer than two shelves that give, and there are no Top
+/// picks: a row of one shelf's is that shelf. YouTube sends each account its own home, so no
+/// particular shelf is counted on (D57). Every shelf under `FEWEST` goes (D61).
 fn take_picks(sections: &mut Vec<Section>, skip: &[BrowseItem]) -> (Vec<BrowseItem>, Vec<String>) {
-    const EACH: usize = 2;
+    const EACH: usize = 3;
     const MOST: usize = 10;
     // The mixes lead the shelves: they were Top picks once, and the maintainer wanted them apart.
     if let Some(i) = sections.iter().position(|s| s.kind == Some("mixed_for_you")) {
@@ -1107,35 +1322,42 @@ fn take_picks(sections: &mut Vec<Section>, skip: &[BrowseItem]) -> (Vec<BrowseIt
     }
     let gives = |s: &Section| {
         s.kind != Some("mixed_for_you")
-            && s.items.len() >= EACH + FEWEST
+            && s.items.len() > FEWEST
             && matches!(cards::mode(&s.items), Some("album" | "playlist"))
     };
-    // What each shelf would give, by place, past what Jump back in shows; counted before taking.
-    let chosen: Vec<(usize, Vec<usize>)> = sections
+    // What each shelf can give, by place, past what Jump back in shows; counted before taking.
+    let offers: Vec<(usize, Vec<usize>)> = sections
         .iter()
         .enumerate()
         .filter(|(_, s)| gives(s))
         .map(|(at, s)| {
             let fresh = |(_, i): &(usize, &BrowseItem)| !skip.iter().any(|r| r.id == i.id);
-            (at, s.items.iter().enumerate().filter(fresh).map(|(i, _)| i).take(EACH).collect())
+            let room = EACH.min(s.items.len() - FEWEST);
+            (at, s.items.iter().enumerate().filter(fresh).map(|(i, _)| i).take(room).collect())
         })
         .filter(|(_, items): &(usize, Vec<usize>)| !items.is_empty())
-        .take(MOST / EACH)
         .collect();
-    let (mut picks, mut labels) = (Vec::new(), Vec::new());
-    if chosen.len() >= 2 {
-        for (at, items) in chosen {
-            let s = &mut sections[at];
-            // From the back, so the places in front stay where they were.
-            let mut took: Vec<BrowseItem> =
-                items.iter().rev().map(|&i| s.items.remove(i)).collect();
-            took.reverse();
-            labels.extend(std::iter::repeat_n(s.title.clone(), took.len()));
-            picks.extend(took);
+    // Dealt: each shelf's first, then each one's second, and so on.
+    let mut dealt: Vec<(usize, usize)> = Vec::new();
+    if offers.len() >= 2 {
+        for round in 0..EACH {
+            dealt.extend(offers.iter().filter_map(|(at, items)| Some((*at, *items.get(round)?))));
+        }
+        dealt.truncate(MOST);
+    }
+    let mut took: Vec<Option<(BrowseItem, String)>> = vec![None; dealt.len()];
+    for (at, _) in &offers {
+        let s = &mut sections[*at];
+        let mut mine: Vec<(usize, usize)> =
+            dealt.iter().enumerate().filter(|(_, d)| d.0 == *at).map(|(k, d)| (k, d.1)).collect();
+        // From the back, so the places in front stay where they were.
+        mine.sort_by_key(|&(_, i)| Reverse(i));
+        for (k, i) in mine {
+            took[k] = Some((s.items.remove(i), s.title.clone()));
         }
     }
     sections.retain(|s| s.items.len() >= FEWEST);
-    (picks, labels)
+    took.into_iter().flatten().unzip()
 }
 
 #[cfg(test)]
@@ -1170,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn top_picks_take_two_of_each_shelf_of_cards_and_the_mixes_lead_the_shelves() {
+    fn top_picks_are_dealt_from_each_shelf_of_cards_and_the_mixes_lead_the_shelves() {
         let mut again = shelf("Listen again", Some("listen_again"), &["playlist"; 8]);
         again.items[0].id = "played".into();
         let jump = vec![again.items[0].clone()];
@@ -1183,10 +1405,8 @@ mod tests {
             shelf("Albums", None, &["album"; 7]),
         ];
         let (picks, labels) = take_picks(&mut feed, &jump);
-        assert_eq!(
-            labels,
-            ["Listen again", "Listen again", "New releases", "New releases", "Albums", "Albums"]
-        );
+        let (again, new, albums) = ("Listen again", "New releases", "Albums");
+        assert_eq!(labels, [again, new, albums, again, new, albums, again, albums]);
         // What Jump back in shows stays in its shelf.
         assert!(picks.iter().all(|p| p.id != "played"));
         let left: Vec<_> = feed.iter().map(|s| (s.title.as_str(), s.items.len())).collect();
@@ -1195,9 +1415,9 @@ mod tests {
             [
                 ("Mixed for you", 5),
                 ("Quick picks", 8),
-                ("Listen again", 6),
+                ("Listen again", 5),
                 ("New releases", 4),
-                ("Albums", 5)
+                ("Albums", 4)
             ]
         );
     }
@@ -1207,10 +1427,10 @@ mod tests {
         let mut feed = vec![
             shelf("Songs", None, &["song"; 8]),
             shelf("Calm albums", None, &["album"; 8]),
-            shelf("Short", None, &["playlist"; 5]),
+            shelf("Short", None, &["playlist"; 4]),
         ];
         assert!(take_picks(&mut feed, &[]).0.is_empty());
-        assert_eq!(feed.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [8, 8, 5]);
+        assert_eq!(feed.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [8, 8, 4]);
         // A shelf whose every item Jump back in shows gives nothing, and is not counted.
         let mut played = shelf("Played", None, &["album"; 6]);
         for (n, i) in played.items.iter_mut().enumerate() {

@@ -2165,7 +2165,7 @@ const WIDE: f32 = 1000.;
 /// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
 /// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
 /// the page from 1024 px up (under that they float over it).
-fn page_width(window: &Window, cx: &App) -> f32 {
+pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
     let w = f32::from(window.viewport_size().width);
     let p = cx.global::<nav::Ui>().panels.read(cx);
     let open = p.show_queue() as u8 + p.show_lyrics() as u8;
