@@ -33,7 +33,8 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # BotGuard runs under deno_core + JSDOM, NOT in a hidden webview. Every token a real browser engine
 # mints is rejected by googlevideo; a minimal-DOM runtime is the only one that produces an accepted
 # one. Measured in `progress/active/webremix-stream-403.md`. This pulls in V8.
-rustypipe-botguard = "0.1.2"
+# The dependency itself lives in the target table at the bottom of this file: it is excluded on
+# Windows ARM64, where its pinned V8 (130) has no aarch64-pc-windows-msvc prebuilt lib to link.
 base64 = "0.22"
 gethostname = "1.1"
 regex = "1"
@@ -110,6 +111,14 @@ windows = { version = "0.61", features = [
 ] }
 # The login entry's registry values (`autostart_entry_lost`). The version auto-launch already uses.
 winreg = "0.10"
+
+# BotGuard/V8 (see the comment in [dependencies] above): excluded on Windows ARM64 only, where
+# the pinned V8 130 publishes no prebuilt lib and the build 404s. potoken/botguard.rs stubs
+# minting out on that target and the app degrades to the non-PoToken clients. Re-enable
+# everywhere once botguard moves to a deno_core whose V8 ships the ARM64 Windows prebuilt
+# (rusty_v8 >= 150 does).
+[target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
+rustypipe-botguard = "0.1.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The music video's GL surface under the webview (nativevideo.rs). Same version tauri pulls in.

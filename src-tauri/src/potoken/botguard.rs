@@ -23,13 +23,24 @@
 //! thread to drop its `Botguard`, which frees the isolate, and the next bootstrap builds another
 //! one on that same thread. Handles carry a generation so a late `Shutdown` from a replaced
 //! `Minter` cannot free the runtime that replaced it.
+//!
+//! **Windows ARM64 is the one exception.** `rustypipe-botguard` 0.1.2 pins deno_core 0.331, whose
+//! V8 130 publishes no `aarch64-pc-windows-msvc` prebuilt lib (the download 404s in CI), so the
+//! crate is not depended on there (see `src-tauri/Cargo.toml`) and [`Minter::spawn`] fails
+//! `Fatal`, latching `runtime_bad` and degrading to the non-PoToken clients for the whole
+//! session. Re-enable when botguard moves to a deno_core whose V8 ships the ARM64 Windows
+//! prebuilt (rusty_v8 >= 150 does).
 
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 use std::sync::OnceLock;
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 use std::thread;
 
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 use tokio::sync::{mpsc, oneshot};
 
 use base64::Engine;
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 use rustypipe_botguard::{Botguard, Error as BgError};
 
 /// Bytes the minter wraps around `identifier + integrity token`. Measured with identifiers 11 and
@@ -43,10 +54,12 @@ const POT_OVERHEAD: usize = 14;
 const ACCEPTED_MAX_IT: usize = 64;
 /// How many bootstraps to spend looking for the accepted class. At the measured ~1-in-3 rate this
 /// misses about once in 25 launches; a miss keeps the last runtime and mints from it anyway.
+#[allow(dead_code)] // unused on Windows ARM64, where bootstrap is stubbed out below
 const MAX_BOOTSTRAPS: usize = 8;
 /// Identifier the class check mints against: plain ASCII, so its decoded byte length is its char
 /// length and the integrity-token arithmetic is exact. visitorData is not usable for this — it
 /// carries percent escapes, and reading the class off it came out a byte adrift of the truth.
+#[allow(dead_code)] // unused on Windows ARM64, where bootstrap is stubbed out below
 const CLASS_PROBE: &str = "limusicprobe";
 
 #[derive(Debug, thiserror::Error)]
@@ -66,10 +79,12 @@ pub enum Error {
 /// the program is downloaded. Latching on it (as the webview path did, where a JS error really did
 /// mean a broken engine) left the app degraded to the non-PoToken clients until it was restarted,
 /// and this app runs for days.
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 fn classify(e: BgError) -> Error {
     Error::Transient(e.to_string())
 }
 
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 enum Cmd {
     /// Build a fresh runtime, replacing whatever is live. Replies with its generation, the session
     /// token it minted on the way, and the integrity token's lifetime.
@@ -91,6 +106,7 @@ enum Cmd {
 
 /// The one V8 thread (see the module docs). Started on first use and kept for the life of the
 /// process, holding at most one `Botguard` at a time.
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 fn host() -> &'static mpsc::UnboundedSender<Cmd> {
     static HOST: OnceLock<mpsc::UnboundedSender<Cmd>> = OnceLock::new();
     HOST.get_or_init(|| {
@@ -152,11 +168,23 @@ pub struct Minter {
     generation: u64,
 }
 
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 impl Drop for Minter {
     fn drop(&mut self) {
         let _ = host().send(Cmd::Shutdown { generation: self.generation });
     }
 }
+
+/// Windows ARM64 stub (see the module docs): no V8 thread exists to shut down.
+#[cfg(all(windows, target_arch = "aarch64"))]
+impl Drop for Minter {
+    fn drop(&mut self) {}
+}
+
+/// Why minting is unavailable on Windows ARM64, shared by the stubs below.
+#[cfg(all(windows, target_arch = "aarch64"))]
+const UNAVAILABLE: &str = "botguard (V8) is not available on Windows ARM64: rustypipe-botguard's \
+    pinned V8 ships no aarch64-pc-windows-msvc prebuilt";
 
 /// What a successful bootstrap yields. The session token comes out of the bootstrap because the
 /// class check needs a real mint anyway, so it costs nothing to keep it.
@@ -169,6 +197,7 @@ pub struct Bootstrap {
 impl Minter {
     /// Stand up a BotGuard runtime bound to `session_ident` (visitorData), re-rolling the whole
     /// bootstrap while it lands in the rejected integrity-token class (see [`bootstrap`]).
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
     pub async fn spawn(user_agent: String, session_ident: String) -> Result<Bootstrap, Error> {
         let (reply, rx) = oneshot::channel();
         host()
@@ -180,13 +209,29 @@ impl Minter {
         Ok(Bootstrap { minter: Minter { generation }, session_token, lifetime_secs })
     }
 
+    /// Windows ARM64 stub (see the module docs): there is no runtime to mint from. `Fatal`, not
+    /// `Transient`, so the caller latches `runtime_bad` once instead of retrying every track.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    pub async fn spawn(user_agent: String, session_ident: String) -> Result<Bootstrap, Error> {
+        let _ = (user_agent, session_ident);
+        Err(Error::Fatal(UNAVAILABLE.into()))
+    }
+
     /// Mint one PoToken for `ident` (a videoId, for the `&pot=` URL parameter).
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
     pub async fn mint(&self, ident: &str) -> Result<String, Error> {
         let (reply, rx) = oneshot::channel();
         host()
             .send(Cmd::Mint { generation: self.generation, ident: ident.to_owned(), reply })
             .map_err(|_| Error::Transient("botguard thread gone".into()))?;
         rx.await.map_err(|_| Error::Transient("botguard thread gone".into()))?
+    }
+
+    /// Windows ARM64 stub (see the module docs). Unreachable in practice — `spawn` never
+    /// succeeds here — but minting must still fail cleanly rather than panic.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    pub async fn mint(&self, _ident: &str) -> Result<String, Error> {
+        Err(Error::Transient(UNAVAILABLE.into()))
     }
 }
 
@@ -197,6 +242,7 @@ impl Minter {
 /// `OnceLock`, so a snapshot would freeze whichever class it was written with for the rest of the
 /// process and make this loop unable to re-roll.
 // ponytail: one bootstrap per token lifetime (~12h) is cheap enough to not want the snapshot back.
+#[cfg(not(all(windows, target_arch = "aarch64")))]
 async fn bootstrap(
     user_agent: &str,
     session_ident: &str,
@@ -288,6 +334,7 @@ mod tests {
     /// classifies as `Fatal` again, `PoTokenGenerator` latches `runtime_bad` and the app stops
     /// sending PoTokens until it is restarted.
     #[test]
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
     fn js_errors_are_transient() {
         assert!(matches!(classify(BgError::Js("boom".into())), Error::Transient(_)));
         assert!(matches!(classify(BgError::InvalidPoToken("nope".into())), Error::Transient(_)));
