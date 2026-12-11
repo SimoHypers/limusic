@@ -16,6 +16,7 @@ import {
 	buildSingers,
 	cleanName,
 	draftKey,
+	listDrafts,
 	estimateMs,
 	eventWallMs,
 	fieldText,
@@ -43,6 +44,7 @@ import {
 	splitLine,
 	startVoice,
 	stampTap,
+	timeAtFraction,
 	toggleBg,
 	twoVoices,
 	unpackDraft,
@@ -302,6 +304,13 @@ ok(same(loopStep(range, 9000, 1, 150), { wake: 250 }), 'right after a seek the o
 	ok(seeks === 3, `one seek per pass, got ${seeks}`);
 }
 
+ok(timeAtFraction(range, 0, 10_000) === 1000, 'fraction 0 is range start');
+ok(timeAtFraction(range, 0.5, 10_000) === 3000, 'fraction 0.5 is midpoint');
+ok(timeAtFraction(range, 1, 10_000) === 5000, 'fraction 1 is range end');
+ok(timeAtFraction(range, -0.5, 10_000) === 1000 && timeAtFraction(range, 1.5, 10_000) === 5000, 'out-of-bounds fractions clamp to the range');
+ok(timeAtFraction(range, 1, 4200) === 4200, 'seeks clamp to known song duration');
+ok(timeAtFraction(range, 1, 0) === 5000, 'unknown duration does not clamp to zero');
+
 // --- Voices: background vocals sung over the lead ---------------------------------------------
 {
 	const bg = (text: string, start?: number, end?: number): EdWord => ({ ...w(text, start, end), bg: true });
@@ -505,5 +514,61 @@ ok(same(namesFromArtists(['v1', 'v3'], ['A', 'B']), { v1: 'A' }), 'by number: no
 ok(same(namesFromArtists(['v1', 'v2'], ['A']), {}), 'one artist cannot name two singers');
 ok(same(namesFromArtists(['v1', 'v2'], ['A', 'x'.repeat(101)]), { v1: 'A' }), 'a name the service would refuse is left out');
 ok(draftKey('abc') === 'lyrics_draft:abc', 'one key per song');
+
+const packed = packDraft({
+	v: 1,
+	videoId: 'song1',
+	lines: [
+		{ id: 1, words: [w('one', 100, 300)] },
+		{ id: 2, words: [w('two', undefined, undefined)] },
+		{ id: 3, words: [], time: 500, gap: true }
+	],
+	nextId: 4,
+	baseRevision: 12,
+	improving: true,
+	title: 'Song One',
+	artists: 'Artist A',
+	thumbnail: 'https://example.com/a.jpg',
+	savedAt: 2000
+});
+const unpacked = unpackDraft(packed, 'song1');
+ok(
+	unpacked?.title === 'Song One' &&
+		unpacked.artists === 'Artist A' &&
+		unpacked.thumbnail === 'https://example.com/a.jpg' &&
+		unpacked.savedAt === 2000,
+	'draft metadata survives pack/unpack'
+);
+
+const legacyJson = JSON.stringify({
+	v: 1,
+	videoId: 'legacy1',
+	lines: [{ id: 1, words: [w('hi', undefined, undefined)] }],
+	nextId: 2,
+	baseRevision: null,
+	improving: false
+});
+ok(unpackDraft(legacyJson, 'legacy1')?.title === undefined, 'legacy drafts without metadata remain valid');
+
+const listed = listDrafts([
+	['other_key', packed],
+	[draftKey(''), packed],
+	[draftKey('corrupt'), '{bad json'],
+	[draftKey('legacy1'), legacyJson],
+	[draftKey('song1'), packed]
+]);
+ok(
+	listed.length === 2 &&
+		listed[0].videoId === 'song1' &&
+		listed[0].totalLines === 2 &&
+		listed[0].timedLines === 1 &&
+		listed[0].improving === true &&
+		listed[0].sizeBytes > 0 &&
+		listed[1].videoId === 'legacy1' &&
+		listed[1].totalLines === 1 &&
+		listed[1].timedLines === 0 &&
+		listed[1].sizeBytes > 0,
+	'listDrafts ignores invalid keys, counts lyric lines only, measures bytes, and sorts newest first'
+);
 
 console.log('ok');

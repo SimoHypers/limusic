@@ -105,7 +105,10 @@ controls were each about 30% of the queue's dropped frames, and together about 9
 (`thumb(url, 96)`: a 40px blur discards everything finer). The image and the gradient that fades
 it out sit together in one clipped wrapper that carries the `.art-wash` class; promoted separately,
 the two layers land a pixel apart while scrolling and a line of raw wash flickers at the fade's
-edge (`HomeHero.svelte`). `.art-wash` puts that wrapper on its own layer on WebKit only, because
+edge (`HomeHero.svelte`). Inside it, the image is clipped a few rem above the wrapper's bottom,
+where the fade is already opaque: clipped at the same edge as the fade, a zoom like 90% puts that
+edge on a fractional pixel, both half-cover the last row, and a steady line of artwork shows
+through. `.art-wash` puts that wrapper on its own layer on WebKit only, because
 the same promotion made the lyrics panel drop every frame on Chromium (#341, `layout.css`). A
 full-screen blur is baked into a small canvas once per track and upscaled (`artroom.svelte.ts`,
 the backdrop of theater mode and the player view).
@@ -234,8 +237,9 @@ Home and Library p95 40 ms against 21-34 ms, opening the player 14% of frames ov
 4-6%, while hovering a shelf costs 31% of a core against 42%. A transition tuned in dev is untested
 for NVIDIA AppImage users until it has run in the bundled stack. `WEBKIT_FORCE_DMABUF_RENDERER=1`
 turns acceleration back on in a patched build and means nothing to an unpatched one; `run()` sets it
-under NVIDIA on Wayland, which is also where the AppImage now runs on a Wayland session. On an X11
-session it still paints in software.
+under NVIDIA on Wayland, which is also where the AppImage now runs on a Wayland session, and on X11
+since #936: painted in software, a music video flickers wherever the page repaints over it. That
+costs the 25 points of a core on a steady animation noted in `UI-PERF-COMPLAINTS.md`.
 
 ## Engine-specific CSS
 

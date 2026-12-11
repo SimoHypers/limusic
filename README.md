@@ -182,17 +182,23 @@ play counts as).
   it's live. The card shows the track, artist, album art, and a progress bar, and
   it disappears when you pause.
 
-Building from source? Last.fm needs your own API credentials, and they are not in
-the repo. Get a key at [last.fm/api/account/create](https://www.last.fm/api/account/create)
-and put it in `src-tauri/lastfm.keys`:
+Last.fm needs your own API credentials, and they are not in the repo. Get a key at
+[last.fm/api/account/create](https://www.last.fm/api/account/create). Limusic looks for the
+pair in three places and takes the first that has both:
 
-```
-LIMUSIC_LASTFM_API_KEY=your_key
-LIMUSIC_LASTFM_API_SECRET=your_secret
-```
+1. `LIMUSIC_LASTFM_API_KEY` and `LIMUSIC_LASTFM_API_SECRET` in the environment.
+2. A `lastfm.keys` file in the app's config directory, holding the same two names, one per
+   line. That is `~/.config/com.limusic.desktop/lastfm.keys` on Linux,
+   `~/Library/Application Support/com.limusic.desktop/lastfm.keys` on macOS, and
+   `%APPDATA%\com.limusic.desktop\lastfm.keys` on Windows.
+3. `src-tauri/lastfm.keys` at build time, which is how official release builds carry them.
 
-Without that file everything else still builds and runs; the Last.fm button just
-reports that it isn't configured.
+Building from source? Either write the file in `src-tauri/` before building, and the values
+are compiled in, or skip the rebuild by putting the same file in the config directory
+afterwards. Without any of them everything else still builds and runs, and the Last.fm
+button says where it looked for the file. The values are read at startup, so a file added while
+the app is open is picked up on the next launch. Distribution packages should ship the
+generic binary and let each user supply the file or the variables.
 
 ---
 
@@ -202,8 +208,8 @@ Open the panel with the microphone button in the player bar, next to the queue
 button. It takes the same side of the window as the queue, so opening one closes
 the other.
 
-Nine sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/), [Boidu](https://boidu.dev),
-Unison, LyricsPlus, [LRCLIB](https://lrclib.net), YouTube Music's own lyrics,
+Nine sources are asked in order: [Limusic Lyrics](https://limusic.app/lyrics/), Unison,
+LyricsPlus, [Lrc.Red](https://lrc.red), [LRCLIB](https://lrclib.net), YouTube Music's own lyrics,
 then Netease, QQ Music and Kugou. Synced lyrics from any of them beat plain
 text from one higher up, and plain text is the fallback when nobody has a
 synced version. Matching is keyed on the track's exact length, because popular

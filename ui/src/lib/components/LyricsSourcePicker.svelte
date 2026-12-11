@@ -665,6 +665,15 @@
 				<HugeiconsIcon icon={LinkSquare02Icon} class="h-3.5 w-3.5" />
 				{t('lyrics.unison_rate')}
 			</button>
+		{:else if lyrics?.provider === 'lrcred'}
+			<!-- Lrc.Red's terms ask for a link back wherever its lyrics show. -->
+			<button
+				class="flex w-full cursor-pointer items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+				onclick={() => api.openExternal('https://lrc.red')}
+			>
+				<HugeiconsIcon icon={LinkSquare02Icon} class="h-3.5 w-3.5" />
+				{t('lyrics.lrcred_view')}
+			</button>
 		{/if}
 
 		{#if canEdit}

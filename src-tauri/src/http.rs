@@ -40,6 +40,11 @@ pub fn has_proxy() -> bool {
     PROXY.get().is_some()
 }
 
+/// The proxy setting itself, for an mpv built after startup (the Recap's preview player).
+pub fn proxy() -> Option<&'static str> {
+    PROXY.get().map(String::as_str)
+}
+
 /// The proxy setting in the one shape a webview takes: `http://` or `socks5://` with an explicit
 /// port. Anything else fails the window build in `tauri-runtime-wry` (`parse_proxy_url`), so it
 /// leaves the webviews on the system proxy instead. Credentials do not reach WebView2, which wry

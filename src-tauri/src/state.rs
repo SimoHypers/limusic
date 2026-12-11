@@ -76,7 +76,8 @@ pub struct AppState {
     playback_effects: Mutex<()>,
     /// Crossfade held off for this session: the lyric editor (while open) or /review (while its
     /// song plays) needs the song's last seconds, and a fade swaps to the next one before them
-    /// (#694). Read by [`Self::apply_crossfade`]; the setting itself is never written.
+    /// (#694). Read by [`Self::apply_crossfade`], and by `hear` so editing time stays out of the
+    /// stats. The setting itself is never written.
     crossfade_hold: AtomicBool,
     /// One [`Self::apply_crossfade`] at a time. Each reads its inputs (the hold, the room, the
     /// setting) inside its turn, so the last one to write is also the last one to read.
@@ -84,7 +85,7 @@ pub struct AppState {
     /// Device link: the phone as a remote, and Continue here (`crate::devicelink`).
     pub link: Arc<LinkSession>,
     /// mpv's on-disk audio cache dir (context/14) — wiped by the settings "Clear caches" action.
-    cache_dir: std::path::PathBuf,
+    pub(crate) cache_dir: std::path::PathBuf,
     /// OS media integration (MPRIS/SMTC/NowPlaying). `None` if it failed to init. context/16.
     media: Option<MediaHandle>,
     /// Discord rich presence. Fed the same track/playback changes as `media`; gated on the
@@ -181,6 +182,10 @@ pub struct AppState {
     auth: tokio::sync::Mutex<()>,
     /// Serializes concurrent source reloads and lookahead priming.
     reload_mutex: tokio::sync::Mutex<()>,
+    /// One turn per video id being resolved ([`resolve_turn`]). Several things prime the next
+    /// track at the same moment (a track start, the autoplay extension, a playlist fill, the
+    /// shuffle top-up), and each used to send its own `/player` for it, two or three per skip.
+    resolving: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The generation of the `start_current` still resolving or loading its track, 0 when none
     /// ([`LoadInFlight`]). While it equals `generation`, the queue points at a track mpv has not
     /// loaded yet and mpv's file is the one the queue left: its end, its failure and anything
@@ -326,6 +331,35 @@ fn selected_identity_from_db(db: &Db) -> Option<SelectedIdentity> {
         })
 }
 
+/// The channel choice a sign-in with `cookie` may keep: this Google account's own. The active
+/// account's when the cookie is its session (a re-login, a heal), a saved row's when it is an
+/// account signed in here before, none for a new one. The active projection alone handed account
+/// A's channel to account B on Add account, and when B's channel list came back empty that id was
+/// forced through `account_menu` and YouTube answered 400.
+fn persisted_choice(db: &Db, cookie: &str) -> (Option<SelectedIdentity>, Option<String>) {
+    let key = crate::db::account_key(cookie);
+    if key.is_some() && key == db.get_setting("active_account") {
+        let identity = selected_identity_from_db(db);
+        let id = identity
+            .as_ref()
+            .and_then(|identity| identity.data_sync_id.clone())
+            .or_else(|| db.get_setting("data_sync_id").filter(|id| !id.is_empty()));
+        return (identity, id);
+    }
+    let Some(saved) = key.and_then(|key| db.get_account(&key)) else { return (None, None) };
+    let identity = saved
+        .selected_identity_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<SelectedIdentity>(json).ok())
+        .filter(|identity| identity.name.is_some() || identity.data_sync_id.is_some());
+    let id = identity
+        .as_ref()
+        .and_then(|identity| identity.data_sync_id.clone())
+        .or(saved.data_sync_id)
+        .filter(|id| !id.is_empty());
+    (identity, id)
+}
+
 fn auth_selection_pending(db: &Db) -> bool {
     db.get_setting("account_selection_pending").as_deref() == Some("true")
 }
@@ -439,6 +473,9 @@ struct QueueState {
     /// Last videoId we re-resolved after a playback failure — guards the one-shot retry in
     /// `on_track_failed` against a retry loop when the retried stream dies too.
     retried: Option<String>,
+    /// The track `on_starving` reloaded from a fresh URL, and how many times this play. Cleared
+    /// with `retried`, so the budget is per play of a track.
+    starved: Option<(String, u8)>,
     /// The queue this one replaced, for Previous at the head of a fresh queue.
     prev_context: Option<PrevContext>,
     /// Which queue this is. Bumped only when a different one replaces it (a playlist, a song, a
@@ -513,6 +550,19 @@ impl QueueState {
         item
     }
 
+    /// `on_starving` wants another fresh link for `vid`: which one this is (from 1), or `None` once
+    /// this play has had [`MAX_STARVE_RELOADS`].
+    fn starve_reload(&mut self, vid: &str) -> Option<u8> {
+        let n = match &self.starved {
+            Some((id, n)) if id == vid => *n,
+            _ => 0,
+        };
+        (n < MAX_STARVE_RELOADS).then(|| {
+            self.starved = Some((vid.to_owned(), n + 1));
+            n + 1
+        })
+    }
+
     /// Move the play pointer within the same queue.
     fn seek_to(&mut self, index: usize) {
         self.current = index;
@@ -520,6 +570,7 @@ impl QueueState {
         // one-retry marker can go stale. Without this it is "retried once, ever": a track that
         // was retried in the morning gets no retry tonight.
         self.retried = None;
+        self.starved = None;
         // Past the head, Previous has a track of its own, and coming back to the head later (a
         // repeat-all wrap, a click on the first row) must not swap this queue for a stale one.
         if index > 0 {
@@ -534,6 +585,9 @@ impl QueueState {
     /// queue replacement is. Anything that reads them (`shuffle_orig.is_some()` and `dynamic` for
     /// sticky shuffle, `upcoming_queued` for the carried manual adds) has to read them before this.
     fn keep_context(&mut self, position: f64) {
+        // A new queue is a new play even of the same song (play it again from a card), so it gets
+        // fresh links again. Not cleared by a load: a reload must not refill its own budget.
+        self.starved = None;
         if self.items.is_empty() {
             return;
         }
@@ -568,6 +622,7 @@ impl QueueState {
         self.lookahead_loaded = None; // mpv's primed next belongs to the queue we just dropped
         self.hydrating = None; // as does any radio still being fetched for it
         self.retried = None;
+        self.starved = None;
         (video_id, prev.position)
     }
 
@@ -683,6 +738,11 @@ const VIDEO_URL_CAP: usize = 8;
 /// How far into a track Previous stops meaning "go back" and starts meaning "start this one over".
 const PREV_REWIND_SECS: f64 = 3.0;
 
+/// Fresh links `on_starving` asks for per play of a track: one in the usual client order, then one
+/// past WEB_REMIX if that is what starved again. Each costs a `/player` call from the user's IP, so
+/// a network too slow for every link stutters on instead of asking again.
+const MAX_STARVE_RELOADS: u8 = 2;
+
 type VideoUrls = std::collections::HashMap<String, (String, i64)>;
 
 fn put_url(map: &mut VideoUrls, id: &str, url: String, now: i64) {
@@ -732,6 +792,7 @@ impl AppState {
             crossfade_apply: Mutex::new(()),
             auth: tokio::sync::Mutex::default(),
             reload_mutex: tokio::sync::Mutex::default(),
+            resolving: Default::default(),
             loading: AtomicU64::new(0),
             history_pinged: AtomicBool::new(false),
             listen: std::sync::Mutex::default(),
@@ -905,11 +966,7 @@ impl AppState {
         }
         let previous_cookie = self.it.cookie();
         let previous_data_sync_id = self.it.data_sync_id();
-        let persisted_identity = selected_identity_from_db(&self.db);
-        let persisted_id = persisted_identity
-            .as_ref()
-            .and_then(|identity| identity.data_sync_id.clone())
-            .or_else(|| self.db.get_setting("data_sync_id").filter(|id| !id.is_empty()));
+        let (persisted_identity, persisted_id) = persisted_choice(&self.db, &cookie);
 
         self.it.set_cookie(Some(cookie.clone()));
         // Discovery must not inherit a stale/default identity. The persisted id is restored only
@@ -1448,7 +1505,7 @@ impl AppState {
 
     /// `is_upload` comes off the queue row, never off `/player`: the response that has to be
     /// handled here (LOGIN_REQUIRED) carries no `videoDetails` to read it from. Issue #71.
-    async fn resolve(
+    pub(crate) async fn resolve(
         &self,
         video_id: &str,
         is_upload: bool,
@@ -1465,6 +1522,10 @@ impl AppState {
                 ResolveError::LocalMissing(path.to_owned())
             });
         }
+        // Callers asking for the same id at once take turns, and every turn after the first finds
+        // the first one's URL in the cache just below instead of asking YouTube again.
+        let turn = resolve_turn(&self.resolving, video_id);
+        let _turn = turn.lock().await;
         // Latency cache first (context/11) — honor expiry, never a source of truth.
         //
         // The URL has to outlive the *track*, not just the load. googlevideo keeps serving a
@@ -2420,6 +2481,7 @@ impl AppState {
     /// PoToken-enforced/niche videos playable — before giving up and advancing the queue.
     /// Returns true when the track was retried (so the caller can skip the error toast).
     pub async fn on_track_failed(self: &std::sync::Arc<Self>) -> bool {
+        let seen = self.generation.load(Ordering::SeqCst);
         // The file that failed is the one the user moved off, not the track the queue points at
         // and `start_current` is still loading: nothing to evict, mark or retry, and no toast.
         if self.current_loading() {
@@ -2457,30 +2519,87 @@ impl AppState {
                 return true;
             }
             if !already_retried {
-                {
-                    let mut q = self.queue.lock().await;
-                    q.retried = Some(vid.clone());
-                    // start_current's loadfile replaces mpv's playlist
-                    q.lookahead_loaded = None;
-                    // Come back where the user was, not at 0. `q.duration` is mpv's own, reset to
-                    // 0 on every load, so it is also the proof that mpv really was playing *this*
-                    // file: on a gapless advance `latest_position` still holds the previous
-                    // track's until the next tick. `start_current` consumes this.
-                    let pos = self.current_position();
-                    if q.duration > 0.0 && pos > 1.0 && pos < q.duration {
-                        *self.pending_seek.lock().unwrap() = Some((vid.clone(), pos));
-                    }
-                }
+                self.queue.lock().await.retried = Some(vid.clone());
                 tracing::info!(video_id = %vid, "retrying failed track via fallback clients");
-                let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-                if self.start_current(gen).await {
-                    self.prime_lookahead(gen).await;
-                }
+                self.reload_current(&vid, seen).await;
                 return true;
             }
         }
         self.on_track_ended().await;
         false
+    }
+
+    /// Load the playing track again, where it is. The caller evicted its cached URL first, so the
+    /// resolve asks YouTube for a fresh one. Not for a Listen Together guest, whose queue is the
+    /// host's (see the callers). `seen` is the generation the caller looked at: a skip since then
+    /// owns playback, and its load and offset are not this reload's to replace.
+    async fn reload_current(self: &std::sync::Arc<Self>, vid: &str, seen: u64) {
+        let gen = seen + 1;
+        if self.generation.compare_exchange(seen, gen, Ordering::SeqCst, Ordering::SeqCst).is_err()
+        {
+            return;
+        }
+        {
+            let mut q = self.queue.lock().await;
+            // start_current's loadfile replaces mpv's playlist
+            q.lookahead_loaded = None;
+            // Come back where the user was, not at 0. `q.duration` is mpv's own, reset to 0 on
+            // every load, so it is also the proof that mpv really was playing *this* file: on a
+            // gapless advance `latest_position` still holds the previous track's until the next
+            // tick. `start_current` consumes this.
+            let pos = self.current_position();
+            if q.duration > 0.0 && pos > 1.0 && pos < q.duration {
+                *self.pending_seek.lock().unwrap() = Some((vid.to_owned(), pos));
+            }
+        }
+        if self.start_current(gen).await {
+            self.prime_lookahead(gen).await;
+        }
+    }
+
+    /// The playing stream keeps running dry mid-song: it downloads slower than it plays (#956).
+    /// Nothing fails, so `on_track_failed` never runs, and the cached URL brings the same slow link
+    /// back after a restart. Drop it and play on from a fresh one. If that one starves too, the
+    /// second reload skips WEB_REMIX for this song (context/06 §2). Then stop: a link that slow on
+    /// every client is the network, and asking YouTube again would only spend the user's IP.
+    pub async fn on_starving(self: &std::sync::Arc<Self>, path: &str) {
+        let seen = self.generation.load(Ordering::SeqCst);
+        // Only a YouTube stream has another link to try: not a local file, a karaoke instrumental
+        // still being written, or an RSS podcast's own host. And only the file playing now: a
+        // report that arrives after a skip is about the track before. Not once the user paused
+        // either, since the reload ends in `play()`.
+        if self.current_loading()
+            || !(crate::audioproxy::is_stream(path) || crate::orchestrator::is_youtube_stream(path))
+            || self.player.path().as_deref() != Some(path)
+            || self.player.is_paused()
+        {
+            return;
+        }
+        let (vid, client, reloads) = {
+            let mut q = self.queue.lock().await;
+            let Some(vid) = q.items.get(q.current).map(|i| i.video_id.clone()) else { return };
+            // A broadcast's next segment is not late because of its link.
+            if q.live {
+                return;
+            }
+            let Some(reloads) = q.starve_reload(&vid) else {
+                tracing::info!(video_id = %vid, "stream still running dry, out of fresh links for this play");
+                return;
+            };
+            (vid, q.current_client.clone(), reloads)
+        };
+        tracing::warn!(video_id = %vid, client = ?client, reloads, "stream keeps running dry, reloading from a fresh link");
+        self.db.evict_stream(&vid);
+        if reloads > 1 && client.as_deref() == Some(MAIN_CLIENT) {
+            self.orchestrator.mark_web_remix_failed(&vid).await;
+        }
+        if self.lt.is_guest().await {
+            // The re-sync reloads only a player with nothing loaded, at the room's position.
+            let _ = self.player.stop();
+            self.lt.request_sync().await;
+            return;
+        }
+        self.reload_current(&vid, seen).await;
     }
 
     /// The audio device went away under a loaded file (a PC waking from sleep re-enumerates its
@@ -2661,16 +2780,26 @@ impl AppState {
         if let Some(engine) = self.karaoke_engine() {
             engine.set_playing_stream(None);
         }
-        if let Err(e) = self.player.load(
-            &play_u,
-            &data.headers,
-            self.track_gain(data.loudness_db),
-            seek,
-            data.live,
-        ) {
-            self.emit_error(&item.video_id, &e.to_string());
-            return false;
-        }
+        // Every change of track lands here, so this is where one fades in over the track playing
+        // (#488). Not a starving track reloaded where it is (`on_starving`): faded in over itself,
+        // the song plays twice, a second apart. Matched in place: a `player::Error` held in a
+        // binding makes this future !Send.
+        let gain = self.track_gain(data.loudness_db);
+        let in_place = seek.is_some()
+            && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
+        // The reload is the same play: a pause pressed while its link resolved stays a pause.
+        let resume = !(in_place && self.player.is_paused());
+        let faded = match if in_place {
+            self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
+        } else {
+            self.player.load_fading(&play_u, &data.headers, gain, seek, data.live)
+        } {
+            Ok(faded) => faded,
+            Err(e) => {
+                self.emit_error(&item.video_id, &e.to_string());
+                return false;
+            }
+        };
         self.queue.lock().await.loaded(req);
         drop(pending);
         drop(load_guard);
@@ -2682,8 +2811,10 @@ impl AppState {
         // Listen Together host: announce the track before `play`, whose pause-flag change is the
         // room's Play. Sent after, a skip while paused reaches guests as "play" on the old track
         // first. At the position mpv starts at, so a retry or a restored context isn't sent as 0.
-        self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, true).await;
-        let _ = self.player.play();
+        self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, resume).await;
+        if resume {
+            let _ = self.player.play();
+        }
         // Items played from cards/radio can arrive without a duration; the player response knows
         // the exact length of the cut we stream. Backfill before emitting — lyrics matching keys
         // on it (a wrong-cut LRCLIB match plays lyrics seconds off the audio).
@@ -2709,10 +2840,17 @@ impl AppState {
                 let me = self.clone();
                 tauri::async_runtime::spawn(async move { me.karaoke_check_current_stream().await });
             }
-            // Fresh play → fresh history state (context/01 §registerPlayback).
+            // Fresh play → fresh history state (context/01 §registerPlayback). A starving track's
+            // reload is the same play: no second listen, history ping or watch-time session.
             q.playback_ping = data.playback_ping.clone();
-            self.new_play(&mut q);
-            q.duration = 0.0;
+            if !in_place {
+                self.new_play(&mut q);
+            }
+            // A fade sends the new track's length when it starts, which can be before this, and
+            // mpv reports a duration only when it changes: zeroed here, it would stay 0 all song.
+            if !faded {
+                q.duration = 0.0;
+            }
             // Across a restart too: the restored track is announced before anything resolves it,
             // and a broadcast restored as an ordinary track came back with a seek bar (#424).
             if q.live || data.live {
@@ -2748,7 +2886,7 @@ impl AppState {
         // will announce it (see `Player::is_playing`). Say so ourselves — otherwise MPRIS and
         // Discord never learn the track started. After `emit_now_playing`, so the new track is the
         // current one before anything renders it as playing.
-        self.media_set_playing(true);
+        self.media_set_playing(resume);
         self.emit_queue().await;
         self.persist_queue().await;
         // Autoplay early trigger: extend the queue while the tail still plays, so the gapless
@@ -3002,10 +3140,35 @@ impl AppState {
         q.items.get(q.current).cloned()
     }
 
+    /// Write a rating onto every copy of the track in the queue, the pre-shuffle order included:
+    /// `remove_row` finds a row's copy there by equality, so a copy left stale would come back when
+    /// shuffle turns off. Answers whether a live row changed.
+    pub(crate) async fn set_queue_rating(&self, video_id: &str, rating: innertube::Rating) -> bool {
+        let mut q = self.queue.lock().await;
+        let q = &mut *q;
+        let mut changed = false;
+        for item in q.items.iter_mut().filter(|i| i.video_id == video_id) {
+            changed |= item.rating != Some(rating);
+            item.rating = Some(rating);
+        }
+        for item in q.shuffle_orig.iter_mut().flatten().filter(|i| i.video_id == video_id) {
+            item.rating = Some(rating);
+        }
+        changed
+    }
+
+    /// The track the windows show: another device's while they follow it, else the queue's.
+    pub(crate) async fn shown_item(&self) -> Option<SongItem> {
+        match self.link.remote_view().filter(|_| self.showing_remote()) {
+            Some(v) => Some(track_to_song(&v.track)),
+            None => self.current_item().await,
+        }
+    }
+
     /// [`loudness_gain`] for one track, honouring the `normalize_volume` setting. Off means mpv
     /// gets no `af` at all, so the master plays exactly as mastered: no attenuation, no boost and
     /// no limiter (#298). Every load path routes through here, so the switch cannot half-apply.
-    fn track_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
+    pub(crate) fn track_gain(&self, loudness_db: Option<f64>) -> Option<f64> {
         (self.db.get_setting("normalize_volume").as_deref() != Some("false"))
             .then(|| loudness_gain(loudness_db))
             .flatten()
@@ -3696,16 +3859,7 @@ impl AppState {
             }
             // Write it back to every copy in the queue as well: that is what the queue panel
             // renders, what `persist_queue` saves, and what the next `now-playing` emits.
-            let changed = {
-                let mut q = me.queue.lock().await;
-                let mut changed = false;
-                for item in q.items.iter_mut().filter(|i| i.video_id == video_id) {
-                    changed |= item.rating != Some(rating);
-                    item.rating = Some(rating);
-                }
-                changed
-            };
-            if !changed {
+            if !me.set_queue_rating(&video_id, rating).await {
                 return;
             }
             // Not persisted on purpose: `persist_fingerprint` excludes `rating`, and this runs on
@@ -4341,11 +4495,19 @@ impl AppState {
         // watch-history ping has always done the same). One extra count per launch, for one song.
         // If it ever skews the stats, pass the `pending_seek` offset into the latch and skip the
         // record when the play didn't start near zero.
-        if let Some(item) = played {
+        // Not while a lyrics page holds the player (see `hear`).
+        if let Some(item) = played.filter(|_| !self.crossfade_hold.load(Ordering::Relaxed)) {
             if let Ok(json) = serde_json::to_string(&item) {
-                let mut l = self.listen.lock().unwrap();
-                l.row = self.db.record_listen(&item.video_id, &json, now_secs(), l.heard as i64);
-                l.saved = l.heard;
+                {
+                    let mut l = self.listen.lock().unwrap();
+                    l.row =
+                        self.db.record_listen(&item.video_id, &json, now_secs(), l.heard as i64);
+                    l.saved = l.heard;
+                }
+                // Linked devices that share history get it, and the play before it, now final.
+                if self.link.linked() {
+                    self.link.sync_play_counted();
+                }
             }
         }
 
@@ -4944,7 +5106,12 @@ impl AppState {
         let mut l = self.listen.lock().unwrap();
         if let Some(last) = l.last_pos {
             let step = pos - last;
-            if step > 0.0 && step < 2.0 && self.is_playing.load(Ordering::Relaxed) {
+            // The lyric editor and /review loop lines over and over: that is work, not listening.
+            if step > 0.0
+                && step < 2.0
+                && self.is_playing.load(Ordering::Relaxed)
+                && !self.crossfade_hold.load(Ordering::Relaxed)
+            {
                 l.heard += step;
             }
         }
@@ -5138,6 +5305,9 @@ impl AppState {
             // the retry (same track) doesn't get another.
             if q.retried.as_deref() != Some(track.id.as_str()) {
                 q.retried = None;
+            }
+            if q.starved.as_ref().is_some_and(|(id, _)| *id != track.id) {
+                q.starved = None;
             }
         }
         // A Listen Together track is the host's; `Track` carries no upload flag and a guest could
@@ -7426,7 +7596,7 @@ pub fn native_video() -> bool {
 /// ffmpeg opens a stream with an open-ended `Range: bytes=X-`, which googlevideo throttles to ~2×
 /// realtime; the proxy re-issues it as bounded ranges, which are served at full speed, so both the
 /// first play and every seek start sooner. audioproxy.rs has the numbers and the kill-switch.
-fn mpv_stream_url(data: &PlaybackData) -> String {
+pub(crate) fn mpv_stream_url(data: &PlaybackData) -> String {
     // A user proxy reaches mpv as `http-proxy` (#241), and ffmpeg would send the loopback request
     // through it, and it cannot reach our 127.0.0.1, so audio would go silent. Hand mpv the
     // googlevideo URL instead and let the user's proxy carry it: no chunked proxy, but working
@@ -7529,6 +7699,17 @@ fn persist_fingerprint(q: &QueueState) -> u64 {
     hasher.finish()
 }
 
+/// The lock `video_id`'s resolves take turns on. Entries nobody holds any more are dropped here,
+/// so the map only ever holds the ids being resolved right now.
+fn resolve_turn(
+    busy: &std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    video_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut busy = busy.lock().unwrap();
+    busy.retain(|_, turn| Arc::strong_count(turn) > 1);
+    busy.entry(video_id.to_owned()).or_default().clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -7541,8 +7722,38 @@ mod tests {
         shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
         trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
         RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
+        MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Add account must not carry the signed-in account's channel onto the new one: forced through
+    /// `account_menu` with the other account's cookie, YouTube answers 400. Its own choice, the
+    /// active one's or a saved row's, is what a sign-in keeps.
+    #[test]
+    fn a_sign_in_keeps_only_its_own_accounts_channel() {
+        use crate::db::{account_key, Db, StoredAccount};
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let (a, b, c) = ("SID=1; SAPISID=aaa", "SID=2; SAPISID=bbb", "SID=3; SAPISID=ccc");
+        db.set_setting("active_account", &account_key(a).unwrap());
+        db.set_setting("data_sync_id", "A-channel");
+        db.upsert_account(&StoredAccount {
+            id: account_key(b).unwrap(),
+            session_cookie: b.into(),
+            data_sync_id: None,
+            selected_identity_json: Some(r#"{"data_sync_id":"B-brand","name":"B"}"#.into()),
+            account_json: None,
+            visitor_data: None,
+            added_at: 1,
+        })
+        .unwrap();
+        // The active account signing in again keeps its channel.
+        assert_eq!(super::persisted_choice(&db, a).1.as_deref(), Some("A-channel"));
+        // An account saved before gets its own back.
+        assert_eq!(super::persisted_choice(&db, b).1.as_deref(), Some("B-brand"));
+        // A new one starts with nobody's.
+        let (identity, id) = super::persisted_choice(&db, c);
+        assert!(identity.is_none() && id.is_none());
+    }
 
     /// The whole point of the video-URL map is answering a reopen without a round trip, so a live
     /// entry has to hit and a stale one has to miss. Getting the second one wrong hands the proxy a
@@ -8252,10 +8463,29 @@ mod tests {
             items: vec![song("a", None), song("b", None)],
             current: 0,
             retried: Some("a".into()),
+            starved: Some(("a".into(), MAX_STARVE_RELOADS)),
             ..QueueState::default()
         };
         q.seek_to(1);
         assert_eq!(q.retried, None);
+        assert_eq!(q.starved, None, "the next play of a starved track gets fresh links again");
+        // As does playing it again as a new queue (`play_song`, `play_tracks`).
+        q.starved = Some(("b".into(), MAX_STARVE_RELOADS));
+        q.keep_context(0.0);
+        assert_eq!(q.starved, None);
+    }
+
+    // #956: a link slower than playback gets a fresh one, and one more, then playback is left to
+    // stutter rather than asking YouTube from the user's IP for every dry spell.
+    #[test]
+    fn a_starving_track_gets_two_fresh_links_per_play() {
+        let mut q = QueueState::default();
+        assert_eq!(q.starve_reload("a"), Some(1));
+        assert_eq!(q.starve_reload("a"), Some(2));
+        assert_eq!(q.starve_reload("a"), None);
+        assert_eq!(q.starve_reload("a"), None, "stays spent");
+        // Another track starving is its own budget.
+        assert_eq!(q.starve_reload("b"), Some(1));
     }
 
     // A cached URL has to outlive the track, not just the load. googlevideo keeps serving a
@@ -9098,5 +9328,23 @@ mod tests {
         let mut q = QueueState::default();
         q.keep_context(0.0);
         assert!(q.prev_context.is_none());
+    }
+
+    /// Two resolves of one id share a turn, so the second waits for the first and then reads its
+    /// cached URL. A different id never waits, and a finished id leaves the map.
+    #[test]
+    fn resolves_of_one_id_take_turns() {
+        let busy = Default::default();
+        let a = super::resolve_turn(&busy, "a");
+        let again = super::resolve_turn(&busy, "a");
+        assert!(std::sync::Arc::ptr_eq(&a, &again));
+        {
+            let _held = a.try_lock().unwrap();
+            assert!(again.try_lock().is_err(), "the second resolve of `a` must wait its turn");
+            assert!(super::resolve_turn(&busy, "b").try_lock().is_ok());
+        }
+        drop((a, again));
+        let _c = super::resolve_turn(&busy, "c");
+        assert_eq!(busy.lock().unwrap().len(), 1, "finished ids are pruned");
     }
 }

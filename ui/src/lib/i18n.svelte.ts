@@ -2,6 +2,7 @@
 // first paint has to be in the right language, and an async read paints English and flips a frame
 // later. Rust gets a copy too, because YouTube's own text is part of the language: see
 // `pushLocaleToRust`.
+import { setWebPref } from './webprefs';
 import { browser } from '$app/environment';
 import { invoke } from '@tauri-apps/api/core';
 import { translations, LOCALES, type LocaleId, type Translations } from './locales';
@@ -52,7 +53,7 @@ export function pushLocaleToRust(locale: LocaleId): Promise<void> {
 export function setLocale(locale: LocaleId): Promise<void> {
 	if (!Object.hasOwn(translations, locale)) return Promise.resolve();
 	activeLocale = locale;
-	localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+	setWebPref(LOCALE_STORAGE_KEY, locale);
 	return pushLocaleToRust(locale);
 }
 

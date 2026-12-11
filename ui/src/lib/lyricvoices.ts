@@ -1,7 +1,8 @@
 // Singers and background vocals as the lyrics view lays them out: `agent` on a line (Limusic's
-// lyrics only), `bg` on a word (Limusic's, and Apple's through Boidu, LyricsPlus and Unison), and
+// lyrics only), `bg` on a word (Limusic's, and Apple's through LyricsPlus and Unison), and
 // the singers' names Limusic gives (`turns`). Pure, so `lyricvoices.check.ts` can run it.
 import type { LyricLine, LyricWord, Singers } from './api';
+import { UNSPACED } from './lyricsedit.ts';
 
 /** A stretch of a line's words that are all lead vocals, or all background ones. */
 export interface VoiceRun {
@@ -34,6 +35,30 @@ function runsOf(words: LyricWord[] | undefined): VoiceRun[] | null {
 	const lead = words.filter((w) => !w.bg);
 	const bg = { bg: true, words: words.filter((w) => w.bg) };
 	return lead.length ? [{ bg: false, words: lead }, bg] : [bg];
+}
+
+/** A line's words as the view may draw them across lines: a run of words with no space between
+ *  any two is one group. That is exactly a word the editor split on `|` for syllables of its own
+ *  (`parseField`), so "Psilo|cybin" moves down whole instead of leaving "Psilo" at the end of the
+ *  line. A run in a script written without spaces stays split at its pieces: a Japanese line has
+ *  no spaces at all, and one box there would overflow the panel instead of wrapping. A piece
+ *  ending in a hyphen ends its box too, where plain text could break as well: a long stutter like
+ *  "Shu-|uh-|uh-" wraps after a hyphen instead of running off the edge (#954). */
+export function groups(words: LyricWord[]): LyricWord[][] {
+	const out: LyricWord[][] = [];
+	for (const word of words) {
+		const run = out[out.length - 1];
+		const prev = run?.[run.length - 1];
+		const glued =
+			prev !== undefined &&
+			!/[\s\-\u2010\u2013]$/.test(prev.text) &&
+			!/^\s/.test(word.text) &&
+			!UNSPACED.test(prev.text) &&
+			!UNSPACED.test(word.text);
+		if (glued) run.push(word);
+		else out.push([word]);
+	}
+	return out;
 }
 
 /** One entry per line, or null when the lyric has no second singer and no background word: the

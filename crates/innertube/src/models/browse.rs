@@ -222,6 +222,13 @@ pub struct PlaylistPage {
     /// what you added (which is per row, see `SongItem::set_video_id`). YouTube says so by turning
     /// the header's facepile into the "Collaborate" panel's button.
     pub collaborative: bool,
+    /// The signed-in user may add to this collaborative playlist: they were invited, not merely
+    /// saved it. YouTube says so with a "You have permission to add songs and videos" banner
+    /// (`alertWithActionsRenderer`, icon `PEOPLE`) heading the track list, which a non-member's
+    /// page lacks although its facepile still opens the Collaborate panel (#546); failing that, the
+    /// up/down votes members get on each track. Can be true on one the user owns as well (its rows
+    /// carry the votes too); `owned` is what says it is theirs.
+    pub contributor: bool,
     /// Absent on lists YouTube will not reorder at all: albums and its own radio mixes.
     pub sort_menu: Option<SortMenu>,
     /// Token for the "Suggestions" shelf YouTube Music puts under a playlist you own (#395), read
@@ -465,9 +472,8 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
     let subtitle = header
         .and_then(|h| runs_text(h.get("secondSubtitle")).or_else(|| runs_text(h.get("subtitle"))));
     let thumbnail = header.and_then(last_thumbnail);
-    // An uploaded album opens on this route, not the album one: YouTube gives a privately-owned
-    // release a `FEmusic_library_privately_owned_release_detail…` browseId, which is not an
-    // `MPRE…`, so `browse_kind_from_id` calls it a playlist. Its rows carry no per-track art (the
+    // An uploaded album can still land on this route (a card saved before #910 sent its
+    // `FEmusic_library_privately_owned_release_detail…` id here as a playlist). Its rows carry no per-track art (the
     // cover is shown once in the header), and a track played off the page reached the queue, the
     // player bar and the OS widget with nothing to draw. Fill the gap from the cover, exactly as
     // `parse_album` does. Scoped to the header's own thumbnail subtree for the same reason it is
@@ -486,11 +492,23 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
     // Present only for playlists the signed-in user owns — the sole reliable ownership signal.
     let owned = !find_all(root, "musicEditablePlaylistDetailHeaderRenderer").is_empty();
     // The facepile is on every playlist header (the owner's avatar); only a collaborative one taps
-    // through to the Collaborate panel, and it also carries an avatar per contributor. Note a
-    // collaborative playlist you own has no editable header at all, so `owned` reads false on it.
+    // through to the Collaborate panel, and it also carries an avatar per contributor. A
+    // collaborative playlist you own keeps its editable header (checked 2026-12-02), so `owned`
+    // holds on it; one you were invited to has none.
     let collaborative = find_all(root, "facepile")
         .iter()
         .any(|f| find_all(f, "tag").iter().any(|t| t.as_str() == Some("PAplaylist_collaborate")));
+    // The banner heads the track list's column; matched by its icon, since its text is localized.
+    // Members also get up/down votes on every track, which a non-member's rows lack: the fallback
+    // if the banner changes (an empty playlist has no rows to say it).
+    let banner = root
+        .pointer(
+            "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer\
+             /header/alertWithActionsRenderer/icon/iconType",
+        )
+        .and_then(|i| i.as_str())
+        == Some("PEOPLE");
+    let contributor = collaborative && (banner || !find_all(root, "votingViewModel").is_empty());
     PlaylistPage {
         title,
         subtitle,
@@ -502,6 +520,7 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         continuation: shelf_continuation(root),
         owned,
         collaborative,
+        contributor,
         sort_menu: sort_menu(root),
         suggestions: owned.then(|| suggestions_token(root)).flatten(),
     }
@@ -1237,7 +1256,11 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
 /// Classify a browseId: albums are `MPRE…`, artist/user channels are `UC…`, everything else
 /// (`VL…`, `PL…`, `RD…`) is treated as a playlist. context/08.
 fn browse_kind_from_id(id: &str) -> &'static str {
-    if id.starts_with("MPRE") || id.starts_with("VLMPRE") {
+    // An album the user uploaded has a browseId of its own, not an `MPRE…` (#910).
+    if id.starts_with("MPRE")
+        || id.starts_with("VLMPRE")
+        || id.starts_with("FEmusic_library_privately_owned_release_detail")
+    {
         "album"
     } else if id.starts_with("UC") {
         "artist"
@@ -1378,6 +1401,13 @@ pub fn parse_live_search(root: &Value) -> Vec<LiveVideo> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn uploaded_album_is_an_album() {
+        let id = "FEmusic_library_privately_owned_release_detailb_abc";
+        assert_eq!(browse_target(id), ("album", id.to_owned()));
+        assert_eq!(browse_kind_from_id("VLPLabc"), "playlist");
+    }
 
     // underscores' top songs, trimmed to six rows: two of their own, then features on Oklou's
     // "choke enough", Danny Brown's "Stardust" (twice) and Yaeji's "booboo2". Captured 2026-10-12.
@@ -1834,6 +1864,49 @@ mod tests {
                 "identifier": { "tag": "PAplaylist_collaborate" } } } } } } } });
         assert!(!parse_playlist(&page(owner_only)).collaborative);
         assert!(parse_playlist(&page(collab)).collaborative);
+    }
+
+    /// A collaborative playlist someone only saved keeps the Collaborate facepile, so only the
+    /// member's "You have permission to add" banner says songs can go in (#546).
+    #[test]
+    fn only_a_member_of_a_collaborative_playlist_is_a_contributor() {
+        let facepile = json!({ "avatarStackViewModel": { "rendererContext": { "commandContext": {
+            "onTap": { "innertubeCommand": { "showEngagementPanelEndpoint": {
+                "identifier": { "tag": "PAplaylist_collaborate" } } } } } } } });
+        let page = |banner: Option<serde_json::Value>| {
+            let mut list = json!({ "contents": [] });
+            if let Some(b) = banner {
+                list["header"] = json!({ "alertWithActionsRenderer": b });
+            }
+            json!({ "contents": { "twoColumnBrowseResultsRenderer": {
+                "tabs": [{ "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+                    { "musicResponsiveHeaderRenderer": { "facepile": facepile } }
+                ] } } } }],
+                "secondaryContents": { "sectionListRenderer": list }
+            } } })
+        };
+        let banner = json!({
+            "alertMessage": { "runs": [{ "text": "You have permission to add songs and videos" }] },
+            "icon": { "iconType": "PEOPLE" }
+        });
+        let saved = parse_playlist(&page(None));
+        assert!(saved.collaborative && !saved.contributor);
+        let member = parse_playlist(&page(Some(banner.clone())));
+        assert!(member.collaborative && member.contributor);
+        // Only where YouTube puts it: the same banner anywhere else on the page doesn't count.
+        let mut elsewhere = page(None);
+        elsewhere["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]
+            ["content"]["sectionListRenderer"]["header"] =
+            json!({ "alertWithActionsRenderer": banner });
+        assert!(!parse_playlist(&elsewhere).contributor);
+        // No banner, but the rows carry the members' votes.
+        let mut voted = page(None);
+        voted["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]
+            ["sectionListRenderer"]["contents"] = json!([{ "musicPlaylistShelfRenderer": {
+                "contents": [{ "musicResponsiveListItemRenderer": { "engagementBar": {
+                    "engagementBarViewModel": { "actions": [{ "votingViewModel": {} }] } } } }]
+            } }]);
+        assert!(parse_playlist(&voted).contributor);
     }
 
     /// An owned playlist's page carries a suggestions section ("add more to this playlist") with a

@@ -1,6 +1,7 @@
 // Shared reactive app state (playback + auth), set up ONCE by the root layout. Components import
 // `playback`/`auth` and read them reactively; the Rust side drives them via Tauri events.
 // context/11 UI contract — this module only calls commands / subscribes to events.
+import { setWebPref } from './webprefs';
 import { browser } from '$app/environment';
 import * as api from './api';
 import type {
@@ -18,7 +19,7 @@ import { applyLinkState, link } from './link.svelte';
 import { clearCached, invalidateCached, LIBRARY_SONGS_KEY } from './pagecache';
 import * as pl from './personal';
 import type { Personal } from './personal';
-import { appearance } from './theme.svelte';
+import { appearance, applyLinkedLook, pushLook } from './theme.svelte';
 import { currentLocale, pushLocaleToRust, t } from './i18n.svelte';
 import { friendlyNetError, isUnreachable } from './neterr';
 import { whenBackOnline } from './reconnect';
@@ -58,7 +59,7 @@ export const np = $state({ open: false, tab: 'queue' as 'queue' | 'lyrics' | 'co
 
 /** Which views are fully over the routed page: set once a view's fly or fade in is done, cleared
  *  when its way out starts. While either holds, the layout takes the page out of rendering. */
-export const pageCover = $state({ player: false, theater: false });
+export const pageCover = $state({ player: false, theater: false, recap: false });
 
 export const karaokeStatus = $state({
 	state: 'off' as 'off' | 'needs-model' | 'preparing' | 'ready' | 'error' | 'too-long',
@@ -800,10 +801,20 @@ if (browser) {
 function savePersonal() {
 	if (!browser) return;
 	try {
-		localStorage.setItem(PERSONAL_KEY, JSON.stringify(personal));
+		setWebPref(PERSONAL_KEY, JSON.stringify(personal));
 	} catch {
 		// Quota or a locked store: personalization is best-effort, never fatal.
 	}
+}
+
+/** Recent searches out to linked devices (src-tauri/src/devicelink/sync.rs), 500 ms after the
+ *  last change like the phone. `now` at startup, so the link has them before anyone says hello. */
+let searchPush: ReturnType<typeof setTimeout> | undefined;
+function pushSearches(now = false) {
+	clearTimeout(searchPush);
+	const send = () => api.linkSyncSearches($state.snapshot(pl.searchState(personal))).catch(() => {});
+	if (now) send();
+	else searchPush = setTimeout(send, 500);
 }
 
 /** Add to Shortcuts (evicting the tile gone longest unplayed when the grid is full). */
@@ -879,15 +890,19 @@ export function touchPick(id: string) {
 
 /** The search page's history: a query it ran, one the user took out, or all of them. */
 export function noteSearch(query: string) {
-	if (pl.noteSearch(personal, query)) savePersonal();
+	if (!pl.noteSearch(personal, query)) return;
+	savePersonal();
+	pushSearches();
 }
 export function forgetSearch(query: string) {
 	pl.forgetSearch(personal, query);
 	savePersonal();
+	pushSearches();
 }
 export function clearSearches() {
-	personal.searches = [];
+	pl.clearSearches(personal);
 	savePersonal();
+	pushSearches();
 }
 
 /**
@@ -1616,7 +1631,7 @@ export async function startRadio(
 // Transient UI state for write actions.
 export const ui = $state({
 	addSongs: null as SongItem[] | null, // add-to-playlist picker target(s), full items for optimistic appends
-	newPlaylist: null as { songs: SongItem[] } | null, // the create-playlist dialog, and what to add to it
+	newPlaylist: null as { songs: SongItem[]; title?: string } | null, // the create-playlist dialog, what to add to it, a name to start from
 	addPending: false, // one playlist batch at a time, even after the picker closes
 	share: null as BrowseItem | null, // the share modal's target
 	toast: null as Toast | null,
@@ -1625,9 +1640,12 @@ export const ui = $state({
 	settingsFocus: null as 'lyrics' | 'limusic' | 'scrobbling' | 'devices' | 'karaoke' | null, // a section to open settings on, once
 	scrobbleTrack: null as SongItem | null, // "Edit scrobble" from a track menu: the track to edit
 	ltOpen: false, // the Listen Together modal
+	ltPendingInvite: null as string | null, // pre-filled invite from a `limusic://listen/...` deep link
 	linkOpen: false, // the "open a pasted link" modal
+	backupMode: null as 'export' | 'restore' | null, // the backup dialog, in the direction it was opened
 	paletteOpen: false, // the Ctrl+K search palette
 	theaterOpen: false, // fullscreen theater view (artwork + lyrics and/or queue)
+	recapOpen: false, // the year's Recap, a full-window story over the app (Recap.svelte)
 	shortcutsOpen: false, // the Ctrl+H (⌘/ on macOS) keyboard-shortcuts list
 	channelPickerOpen: false,
 	channelPickerRequired: false, // true while a multi-channel login is not finalized yet
@@ -1690,7 +1708,7 @@ export function openChannelPicker(required = false) {
 
 export function toggleSidebar() {
 	ui.sidebarCollapsed = !ui.sidebarCollapsed;
-	localStorage.setItem('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+	setWebPref('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
 }
 
 export type Toast = { msg: string; kind: 'info' | 'success' | 'error'; action?: ToastAction };
@@ -1731,9 +1749,9 @@ export function openAddToPlaylist(song: SongItem) {
 }
 
 /** The create-playlist dialog. `songs` go into the new playlist once it exists: the picker's
- *  "New playlist" row hands over whatever it was opened for. */
-export function openNewPlaylist(songs: SongItem[] = []) {
-	ui.newPlaylist = { songs };
+ *  "New playlist" row hands over whatever it was opened for. `title` fills the name box. */
+export function openNewPlaylist(songs: SongItem[] = [], title?: string) {
+	ui.newPlaylist = { songs, title };
 }
 
 async function addToOne(
@@ -2179,6 +2197,24 @@ export function initApp(mini = false): () => void {
 		api.onPlaybackError((msg) => toast.error(msg)),
 		api.onPlaybackNotice((msg) => toast(msg)), // auto-skipped an unplayable track
 		api.onCoverError((msg) => toast.error(msg)), // playlist artwork YouTube wouldn't take
+		api.onPlaylistToggled((e) => {
+			if (e.added) {
+				noteSavedIn(e.playlistId, [e.song.video_id]);
+				if (!mini && e.playlistId !== api.LIKED_MUSIC_ID) {
+					bumpLibraryTrackCount(e.playlistId, 1);
+					notePlaylistAdd(e.playlistId, [e.song]);
+				}
+			} else {
+				noteUnsavedFrom(e.playlistId, e.song.video_id);
+				if (!mini && e.playlistId !== api.LIKED_MUSIC_ID) {
+					bumpLibraryTrackCount(e.playlistId, -1);
+					if (e.setVideoId) notePlaylistRemove(e.playlistId, e.setVideoId);
+				}
+			}
+			if (e.playlistId === api.LIKED_MUSIC_ID) {
+				invalidateCached(LIBRARY_SONGS_KEY);
+			}
+		}),
 		api.onLocalChanged(forgetLocal), // a local file turned out to be gone — drop it everywhere
 		api.onAuthChanged((a) => {
 			auth.account = a;
@@ -2237,6 +2273,18 @@ export function initApp(mini = false): () => void {
 		})
 		.catch(() => {});
 	if (mini) return teardown;
+	// Searches and the look shared with linked devices (src-tauri/src/devicelink/sync.rs). Main
+	// window only: it owns both, and the mini player would apply each twice.
+	subs.push(
+		api.onLinkSyncSearches((s) => {
+			if (!pl.mergeSearches(personal, s)) return;
+			savePersonal();
+			pushSearches();
+		}),
+		api.onLinkSyncTheme(applyLinkedLook)
+	);
+	pushSearches(true);
+	pushLook();
 	// A reload after a dead or hung web process leaves a notice in Rust (#807): this page may be
 	// that reload, and a later one of the mini player's arrives as an event. Main only, so the
 	// mini player's own reload does not take a notice it never shows.

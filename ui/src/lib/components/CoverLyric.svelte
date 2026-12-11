@@ -9,6 +9,7 @@
 	import { lyricsFor, nowLyrics, setNowLyrics } from '$lib/nowlyrics.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { glowing, letters, sweep } from '$lib/lyricmotion';
+	import { groups } from '$lib/lyricvoices';
 	import { appearance } from '$lib/theme.svelte';
 
 	// The line being sung, under the now-playing cover (the Android app's CoverLyricLine). Two lines
@@ -80,6 +81,8 @@
 	});
 	const text = $derived(line?.text.trim().replace(/^♪$/, ''));
 	const roman = $derived(appearance.coverLyricRomanized ? line?.romanized?.trim() : undefined);
+	/** Whole-line lyrics: the line lights as it is sung, so no word here is painted. */
+	const wholeLine = $derived(appearance.lyricsWholeLine);
 	// Background vocals stay in the lyrics tab: here they'd read as part of the lead line. A line
 	// that is nothing but them (an "Oh, oh" answering the lead) sweeps them, or it would show flat.
 	const lead = (all: api.LyricWord[]) => {
@@ -174,18 +177,25 @@
 						<span class="sr-only">{t('lyrics.instrumental')}</span>
 					</span>
 				{:else if key}
-					<span class="line-clamp-2 text-start [overflow-wrap:anywhere]">
+					<span class="line-clamp-2 text-start [overflow-wrap:anywhere] {wholeLine
+						? 'text-foreground'
+						: ''}">
 						{#if words.length}
 							<!-- Each word lights the way it does in the lyrics tab (`lyricmotion.ts`), a
-							     held note letter by letter, cresting and glowing. -->
-							{#each words as w, i (i)}{@const held = letters(w)}{#if held}<span
-										class="relative isolate inline-block whitespace-nowrap"
-										><span class="lyric-halo" aria-hidden="true"
-											>{#each held as l, k (k)}<span class={glowing(l, w, ms) ? 'lit' : ''}
-													>{l.text}</span
-												>{/each}</span
-										>{#each held as l, k (k)}{@render glyph(l, 'lyric-held')}{/each}</span
-									>{:else}{@render glyph(w, '')}{/if}{w.text.endsWith(' ') ? ' ' : ''}{/each}
+							     held note letter by letter, cresting and glowing. With whole-line lyrics
+							     the words stay, for the lead line's own colour, and nothing is painted. -->
+							<!-- A word split on `|` is one nowrap box (`groups`), so the clamp wraps
+							     between words, never between its halves. -->
+							{#each groups(words) as g, gi (gi)}<span class={g.length > 1 ? 'whitespace-nowrap' : undefined}
+									>{#each g as w, i (i)}{@const held = wholeLine ? null : letters(w)}{#if held}<span
+												class="relative isolate inline-block whitespace-nowrap"
+												><span class="lyric-halo" aria-hidden="true"
+													>{#each held as l, k (k)}<span class={glowing(l, w, ms) ? 'lit' : ''}
+															>{l.text}</span
+														>{/each}</span
+												>{#each held as l, k (k)}{@render glyph(l, 'lyric-held')}{/each}</span
+											>{:else}{@render glyph(w, '', !wholeLine)}{/if}{/each}</span
+								>{g[g.length - 1].text.endsWith(' ') ? ' ' : ''}{/each}
 						{:else}
 							<span class="text-foreground">{roman || text}</span>
 						{/if}
@@ -196,11 +206,11 @@
 	</button>
 </div>
 
-<!-- Theme tokens both, opaque: a translucent colour composites glyph by glyph. -->
-{#snippet glyph(w: api.LyricWord, extra: string)}<span
-		class="inline-block bg-clip-text text-transparent [-webkit-text-fill-color:transparent] {extra} {extra &&
-		ms >= w.start_ms
-			? 'sung'
-			: ''}"
-		style={sweep(w, ms)}>{w.text.trimEnd()}</span
+<!-- Theme tokens both, opaque: a translucent colour composites glyph by glyph. Unpainted (whole-line
+     lyrics), the word is plain text and takes the line's own colour. -->
+{#snippet glyph(w: api.LyricWord, extra: string, lit = true)}<span
+		class="inline-block {lit
+			? 'bg-clip-text text-transparent [-webkit-text-fill-color:transparent]'
+			: ''} {extra} {lit && extra && ms >= w.start_ms ? 'sung' : ''}"
+		style={lit ? sweep(w, ms) : undefined}>{w.text.trimEnd()}</span
 	>{/snippet}

@@ -14,6 +14,7 @@
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
 	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { listen } from '@tauri-apps/api/event';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -44,18 +45,23 @@
 	import ChannelPicker from '$lib/components/ChannelPicker.svelte';
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
+	import LinkSharePrompt from '$lib/components/LinkSharePrompt.svelte';
 	import ImportDialog from '$lib/components/ImportDialog.svelte';
+	import BackupDialog from '$lib/components/BackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
 	import { handleImportDrop, initImport } from '$lib/import.svelte';
 	import MiniPlayer from '$lib/components/MiniPlayer.svelte';
 	import NowPlaying from '$lib/components/NowPlaying.svelte';
 	import TheaterMode from '$lib/components/TheaterMode.svelte';
+	import Recap from '$lib/components/Recap.svelte';
 	import VideoSurface from '$lib/components/VideoSurface.svelte';
 	import CommandPalette from '$lib/components/CommandPalette.svelte';
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { diagnostics, isLocalId } from '$lib/api';
+	import { autoBackupStatus, diagnostics, isLocalId } from '$lib/api';
+	import { syncBackupWebPrefs } from '$lib/automatic-backup';
+	import { watchWebPrefs } from '$lib/webprefs';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
@@ -95,7 +101,7 @@
 	// display:none forgets every scroll offset inside, so the scrolled elements are parked and put
 	// back. Both views close on navigation; `snapshot.capture` reads the parked offset all the same.
 	$effect(() => {
-		const covered = pageCover.player || pageCover.theater;
+		const covered = pageCover.player || pageCover.theater || pageCover.recap;
 		untrack(() => {
 			const main = scroller;
 			if (!main || covered === (parked !== null)) return;
@@ -230,7 +236,48 @@
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		initImport();
+		let syncing = false;
+		let changed = false;
+		let mounted = true;
+		const syncPrefs = async () => {
+			changed = true;
+			if (syncing) return;
+			syncing = true;
+			while (mounted && changed) {
+				changed = false;
+				try {
+					await syncBackupWebPrefs();
+				} catch (error) {
+					console.error('Could not cache web preferences for automatic backup', error);
+				}
+			}
+			syncing = false;
+		};
+		const stopWatchingPrefs = watchWebPrefs(syncPrefs);
+		window.addEventListener('storage', syncPrefs);
+		let reportedBackupFailure = false;
+		const showBackupFailure = (error: string) => {
+			reportedBackupFailure = true;
+			toast.error(t('settings.data.auto_backup_failed', { error }));
+		};
+		const backupListener = listen<string>('auto-backup-failed', ({ payload: error }) => {
+			showBackupFailure(error);
+		}).catch((error) => {
+			console.error('Automatic backup listener failed', error);
+		});
+		void backupListener.then(async () => {
+			// A persisted schedule can fail before the webview has mounted.
+			const status = await autoBackupStatus();
+			if (mounted && !reportedBackupFailure && status.schedule.enabled && status.error) {
+				showBackupFailure(status.error);
+			}
+		}).catch((error) => console.error('Could not read automatic backup status', error));
+		void syncPrefs();
 		return () => {
+			mounted = false;
+			stopWatchingPrefs();
+			window.removeEventListener('storage', syncPrefs);
+			void backupListener.then((unlisten) => unlisten?.());
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();
@@ -360,6 +407,7 @@
 	     long as it is mounted. Nothing playing means nothing to show, and that guard is also what
 	     closes it (and leaves fullscreen) when the queue runs out. -->
 	{#if ui.theaterOpen && playback.now}<TheaterMode />{/if}
+	{#if ui.recapOpen}<Recap />{/if}
 
 	<CommandPalette />
 	<KeyboardShortcuts />
@@ -371,7 +419,9 @@
 	<ChannelPicker />
 	<ListenTogether />
 	<LinkDialog />
+	<LinkSharePrompt />
 	<ImportDialog />
+	<BackupDialog />
 	<KaraokeSetupDialog />
 
 	<!-- The notification banners below run at z-[100]. Dialogs and menus sit at z-50 and portal to

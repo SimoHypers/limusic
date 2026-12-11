@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { t } from './i18n.svelte';
+import type { SearchState } from './personal';
 
 /** How the signed-in user rated a track (innertube `Rating`). The three states are mutually
  *  exclusive: liking a disliked track clears the dislike, and vice versa. */
@@ -298,6 +299,8 @@ export interface PlaylistPage {
 	owned: boolean;
 	/** Collaboration is on: others can add to it, and each person may remove only what they added. */
 	collaborative: boolean;
+	/** A collaborative playlist the user was invited to, so may add to (not one only saved). */
+	contributor: boolean;
 	/** Absent on lists YouTube will not reorder: albums, its own radio mixes, On Repeat. */
 	sortMenu?: SortMenu;
 	/** YouTube's own suggestions shelf (`getPlaylistSuggestions`), on playlists you own under 100
@@ -595,6 +598,9 @@ export const allowFontFile = (path: string) => invoke<void>('allow_font_file', {
 export interface HotkeysConfig {
 	enabled: boolean;
 	bindings: Record<string, string>;
+	target_playlist_id?: string | null;
+	target_playlist_name?: string | null;
+	notify_playlist_toggle?: boolean;
 }
 
 export interface HotkeyRegisterResult {
@@ -604,7 +610,9 @@ export interface HotkeyRegisterResult {
 }
 
 export const getGlobalHotkeys = () => invoke<HotkeysConfig>('get_global_hotkeys');
-export const globalHotkeysOnWayland = () => invoke<boolean>('global_hotkeys_on_wayland');
+/** Null off Wayland. `program` is what a desktop key binding runs with `--hotkey <action>`. */
+export const globalHotkeysOnWayland = () =>
+	invoke<{ program: string; hyprland: boolean } | null>('global_hotkeys_on_wayland');
 export const setGlobalHotkeys = (config: HotkeysConfig) =>
 	invoke<HotkeyRegisterResult>('set_global_hotkeys', { config });
 export const resetGlobalHotkeys = () => invoke<HotkeyRegisterResult>('reset_global_hotkeys');
@@ -931,15 +939,38 @@ export interface ListeningStats {
 	topSongs: TopSong[];
 	topArtists: TopArtist[];
 	topAlbums: TopAlbum[];
+	/** The first song heard in the window and when (unix secs). The Recap opens on it. */
+	firstSong: { song: SongItem; at: number } | null;
 	/** Unix secs of the oldest play on record; null when nothing has been counted yet. */
 	firstAt: number | null;
 	/** Days in a row with a play, up to today, and the longest run ever. Whole history. */
 	streak: number;
 	bestStreak: number;
 }
-/** `since`: unix secs where the window starts, 0 for all time. It always ends now. */
-export const listeningStats = (since: number) =>
-	invoke<ListeningStats>('listening_stats', { since });
+/** `since`: unix secs where the window starts, 0 for all time. It ends at `until`, or now. `top`:
+ *  how many top songs to answer (10 by default, at most 100). */
+export const listeningStats = (since: number, until?: number, top?: number) =>
+	invoke<ListeningStats>('listening_stats', { since, until, top });
+/** The Recap's listening clock: the three songs played most in `[since, until)` at a local hour
+ *  from `from` up to `to` (round past midnight when `from` is the larger). */
+export const recapHourSongs = (since: number, until: number, from: number, to: number) =>
+	invoke<TopSong[]>('recap_hour_songs', { since, until, from, to });
+/** The Recap's song of the year, day by day: its plays per local day (`2026-10-17`) in
+ *  `[since, until)`, oldest first, days without one left out. */
+export const recapSongDays = (videoId: string, since: number, until: number) =>
+	invoke<[string, number][]>('recap_song_days', { videoId, since, until });
+/** The Recap's share card (a PNG) through a save dialog; `false` when it was cancelled. */
+export const saveRecapCard = (png: Uint8Array, name: string) =>
+	invoke<boolean>('save_recap_card', png, { headers: { 'x-file-name': encodeURIComponent(name) } });
+/** The Recap's share card onto the clipboard as an image. */
+export const copyRecapCard = (png: Uint8Array) => invoke<void>('copy_recap_card', png);
+/** The Recap's soundtrack: `videoId` from `at` seconds on a preview player of its own, which no
+ *  queue, stat, scrobble or watch history sees. */
+export const previewPlay = (videoId: string, isUpload: boolean, durationSecs: number, at: number) =>
+	invoke<void>('preview_play', { videoId, isUpload, durationSecs, at });
+export const previewStop = () => invoke<void>('preview_stop');
+/** The soundtrack's own level, 0-100. The main player's volume is left alone. */
+export const previewVolume = (volume: number) => invoke<void>('preview_volume', { volume });
 /** The `limit` most played artists of all time, on the stats page's counts. Home's Familiar Artists. */
 export const topArtists = (limit: number) => invoke<TopArtist[]>('top_artists', { limit });
 /** Forget every counted play. On Repeat empties with it. */
@@ -1300,6 +1331,16 @@ export const onAuthChanged = (cb: (a: Account) => void): Promise<UnlistenFn> =>
 	listen<Account>('auth-changed', (e) => cb(e.payload));
 export const onAccountSelectionRequired = (cb: () => void): Promise<UnlistenFn> =>
 	listen('account-selection-required', () => cb());
+export interface PlaylistToggleEvent {
+	playlistId: string;
+	song: SongItem;
+	added: boolean;
+	setVideoId?: string;
+}
+export const onPlaylistToggled = (
+	cb: (e: PlaylistToggleEvent) => void
+): Promise<UnlistenFn> =>
+	listen<PlaylistToggleEvent>('quick-playlist-toggled', (e) => cb(e.payload));
 /**
  * Local music disappeared from disk. Fired when a play attempt finds nothing there, carrying the
  * song (and album, if that emptied it) so every view holding those ids can drop them at once.
@@ -1823,6 +1864,10 @@ export interface LinkDevice {
 	name: string;
 	online: boolean;
 	playing: boolean;
+	/** History and searches shared with it; null until the user answered. */
+	share: boolean | null;
+	/** Its last hello said it shares history back; null until it said hello. */
+	theyShare: boolean | null;
 }
 export interface LinkState {
 	/** `off`: no link. `unsupported`: a server of the user's own predates linking and never
@@ -1843,6 +1888,10 @@ export interface LinkState {
 	isPlaying: boolean;
 	/** The player bar shows and controls the player's playback, not this desktop's. */
 	remote: boolean;
+	/** A device waiting on "share history and searches with it?". */
+	prompt: { id: string; name: string } | null;
+	/** Appearance's "Match my other devices". */
+	matchTheme: boolean;
 }
 
 export const linkState = () => invoke<LinkState>('link_state');
@@ -1856,8 +1905,93 @@ export const linkPlayOn = (deviceId: string) => invoke<void>('link_play_on', { d
 export const onLinkState = (cb: (s: LinkState) => void): Promise<UnlistenFn> =>
 	listen<LinkState>('link-state', (e) => cb(e.payload));
 
+// Ecosystem sync (src-tauri/src/devicelink/sync.rs): the webview owns searches and the look, so
+// it pushes them on every change and applies what a linked device sends.
+export const linkSetSharing = (deviceId: string, on: boolean) =>
+	invoke<void>('link_set_sharing', { deviceId, on });
+export const linkSetMatchTheme = (on: boolean) => invoke<void>('link_set_match_theme', { on });
+export const linkSyncSearches = (searches: SearchState) =>
+	invoke<void>('link_sync_searches', { searches });
+/** The look as linked devices share it (`sync_theme` without `kind` and `at_ms`). */
+export interface LinkLook {
+	theme: string;
+	accent: string | null;
+	hue: number | null;
+	radius_px: number | null;
+	font_body: string | null;
+	font_heading: string | null;
+}
+export const linkSyncLook = (look: LinkLook, user: boolean) =>
+	invoke<void>('link_sync_look', { look, user });
+export const onLinkSyncSearches = (cb: (s: Partial<SearchState>) => void): Promise<UnlistenFn> =>
+	listen<Partial<SearchState>>('link-sync-searches', (e) => cb(e.payload));
+export const onLinkSyncTheme = (cb: (l: Partial<LinkLook>) => void): Promise<UnlistenFn> =>
+	listen<Partial<LinkLook>>('link-sync-theme', (e) => cb(e.payload));
+
 export const getMatugenTheme = () => invoke<string | null>('get_matugen_theme');
 export const onMatugenThemeChanged = (cb: (css: string | null) => void): Promise<UnlistenFn> =>
 	listen<string | null>('matugen-theme-changed', (event) => cb(event.payload));
 export const startMatugenWatcher = () => invoke<void>('start_matugen_watcher');
 export const stopMatugenWatcher = () => invoke<void>('stop_matugen_watcher');
+
+/** How much one section of a backup file holds. */
+export interface BackupCounts {
+	settings: number;
+	web: number;
+	playlists: number;
+	playlist_tracks: number;
+	plays: number;
+	songs: number;
+	connections: number;
+	credentials: number;
+	accounts: number;
+}
+
+/** What a backup file holds, or what one would hold right now. */
+export interface BackupManifest {
+	app_version: string;
+	exported_at: number;
+	version: number;
+	/** The sections present, in the dialog's order: `settings`, `playlists`, `history`,
+	 *  `connections`, `credentials`. */
+	present: string[];
+	counts: BackupCounts;
+}
+
+/** The webview preferences to write back after a restore, `null` unless Settings was in it. */
+export interface BackupRestored {
+	web: Record<string, string> | null;
+	counts: BackupCounts;
+}
+
+/** Write the ticked sections to a file the person picks. `false` when they cancelled the dialog.
+ *  `filter` names the file type in that dialog, so it is the caller's to word in its own language. */
+export const backupExport = (kinds: string[], web: string, name: string, filter: string) =>
+	invoke<boolean>('backup_export', { kinds, web, name, filter });
+/** What the export picker offers: every section with the count it would carry right now. */
+export const backupLive = (web: string) => invoke<BackupManifest>('backup_live', { web });
+/** What a chosen file holds, without writing anything. */
+export const backupManifest = (path: string) => invoke<BackupManifest>('backup_manifest', { path });
+/** Put the ticked sections back. */
+export const backupRestore = (path: string, kinds: string[]) =>
+	invoke<BackupRestored>('backup_restore', { path, kinds });
+
+export interface AutomaticBackupSchedule {
+	enabled: boolean;
+	folder: string;
+	intervalHours: number;
+}
+
+export interface AutomaticBackupStatus {
+	schedule: AutomaticBackupSchedule;
+	lastSuccess: number | null;
+	error: string | null;
+	pausedForRestore: boolean;
+	retainedBackups: number;
+}
+
+export const autoBackupStatus = () => invoke<AutomaticBackupStatus>('auto_backup_status');
+export const setAutoBackup = (schedule: AutomaticBackupSchedule) =>
+	invoke<void>('set_auto_backup', { schedule });
+export const syncAutoBackupWebPrefs = (web: Record<string, string>, restored: boolean) =>
+	invoke<void>('sync_auto_backup_web_prefs', { web, restored });

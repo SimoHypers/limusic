@@ -2,7 +2,9 @@
 
 mod appicon;
 mod audioproxy;
+mod auto_backup;
 mod autopause;
+mod backup;
 mod blocked;
 mod cipher;
 mod commands;
@@ -38,6 +40,7 @@ mod nativevideo;
 mod notify;
 mod orchestrator;
 mod potoken;
+mod preview;
 mod romanize;
 mod session;
 mod spotify;
@@ -687,6 +690,26 @@ fn fatal(what: &str, detail: &str) -> ! {
     std::process::exit(1)
 }
 
+/// The main window's WebView2 did not start (#933: a Windows reset can leave the runtime
+/// registered with its files gone, and creating it fails with 0x80070002). Tauri only logs that
+/// and `build` still returns Ok, so without this the process lives on with no window, holds the
+/// single-instance name, and every later launch hands off to it and does nothing.
+/// `MessageBoxW` runs its own modal loop, so it is the dialog path `fatal` says is missing.
+/// English only: the translations live in the webview that just failed.
+#[cfg(windows)]
+fn webview2_failed() -> ! {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text = HSTRING::from(
+        "Limusic could not open its window because Microsoft Edge WebView2 failed to start. \
+         Its install may be damaged, which can happen after a Windows reset.\n\n\
+         To repair it: open Settings > Apps > Installed apps, find \"Microsoft Edge WebView2 \
+         Runtime\", choose Modify, then Repair. Then start Limusic again.",
+    );
+    unsafe { MessageBoxW(None, &text, &HSTRING::from("Limusic"), MB_OK | MB_ICONERROR) };
+    fatal("the main window's WebView2 did not start", "see the WebView2 error above")
+}
+
 /// Whether the OS launched us at login, through the autostart entry's `--autostart`.
 ///
 /// Not the argument alone: Tauri restarts (the update banner's relaunch, the tray's Restart) hand
@@ -697,11 +720,35 @@ fn fatal(what: &str, detail: &str) -> ! {
 static AUTOSTARTED: AtomicBool = AtomicBool::new(false);
 const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 
-/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` opens the
-/// link once the SPA has mounted (#348). Taken once by `take_launch_args`. A launch while we are
-/// already running reaches the single-instance callback instead, which emits `open-link`. Raw
-/// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
-pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` or a
+/// `limusic://…` deep link opens once the SPA has mounted (#348). Taken once by
+/// `take_launch_args`, which flips this to `None`; any link arriving after that is emitted
+/// directly as `open-link`. Raw strings either way: the UI decides what is a link, so there is
+/// one parser.
+pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Option<Vec<String>>> =
+    std::sync::Mutex::new(Some(Vec::new()));
+
+/// Hand external launch or deep-link arguments to the UI: queued in [`LAUNCH_ARGS`] until the SPA
+/// has taken its launch args, emitted as `open-link` after. Only the second case shows the window:
+/// before the SPA mounts, `show_main` would show it blank.
+fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
+    if args.is_empty() {
+        return;
+    }
+    let emit = {
+        let mut pending = LAUNCH_ARGS.lock().unwrap();
+        if let Some(buf) = pending.as_mut() {
+            buf.extend(args);
+            None
+        } else {
+            Some(args)
+        }
+    };
+    if let Some(args) = emit {
+        tray::show_main(app);
+        let _ = app.emit_to("main", "open-link", &args);
+    }
+}
 
 /// Raised by `show_main` once the SPA has mounted, whether it shows the window or stays in the
 /// tray. `play_on_start` waits for it: started off the setup timeline, the music began while the
@@ -768,8 +815,12 @@ pub fn run() {
     // Not on a restart either: the relaunch replays argv, so the linked song would start over after
     // every update. `args_os`, because `args` panics on an argument that is not UTF-8.
     if std::env::var_os(RESTARTED_ENV).is_none() {
-        *LAUNCH_ARGS.lock().unwrap() =
+        let args: Vec<String> =
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
+        if hotkeys::action_from_args(&args).is_none() {
+            *LAUNCH_ARGS.lock().unwrap() = Some(args);
+        }
     }
     std::env::set_var(RESTARTED_ENV, "1");
 
@@ -797,9 +848,9 @@ pub fn run() {
         }
         // On XWayland the proprietary driver cannot back the DMABUF renderer at all: "Failed to
         // create GBM buffer of size WxH: Invalid argument", zero frames, the window never paints.
-        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`, except where
-        // WebKit has switched acceleration off by itself (the AppImage's does on X11, see
-        // WEBKIT_FORCE_DMABUF_RENDERER below), which makes this a no-op.
+        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`. It was a
+        // no-op there at first, because the AppImage's WebKitGTK switched acceleration off by
+        // itself; WEBKIT_FORCE_DMABUF_RENDERER below turns it back on there too (#936).
         // `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` keeps the renderer, and the GPU, while
         // bypassing GBM. It costs about half the CPU of software rendering: 10% vs 18% on one
         // composited animation in `ui/perf/renderprobe.py`. A/B under `GDK_BACKEND=x11` on
@@ -859,12 +910,21 @@ pub fn run() {
         // 20 ms, the lyrics sweep 6% -> 2%, all within 2 points and 3 ms of `cargo tauri dev`
         // (docs/UI-PERF-COMPLAINTS.md, 2026-11-15).
         //
-        // Not on X11, where forcing it lands on the SHM path above: that fixes the transitions
-        // too, but every steady animation then costs 25 points of a core more than the software
-        // path it replaces (hovering a shelf 31% -> 57%). On Wayland it is the DMABUF path that
-        // Fedora and Arch users on NVIDIA already run. With Intel drawing on a hybrid laptop the
-        // patch sees Mesa and stands down by itself, so this changes nothing there.
-        if !on_x11 && nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+        // X11 gets it too (#936). Painted in software there, the music video flickers wherever the
+        // page repaints over its hole (the command palette, a hover, any overlay): the mpv surface
+        // under the webview (nativevideo.rs) and the page are no longer presented together. Why
+        // exactly is not pinned down; forced, the flicker is gone (RTX 4090, 595.112.07, Zorin
+        // X11, 1.5.0). It lands on the SHM path above, which Fedora and Arch users on X11 and
+        // NVIDIA already run. The price is every steady animation: 25 points of a core more than
+        // software painting (hovering a shelf 31% -> 57%), measured through XWayland, where 12-15
+        // of those points are Xwayland's own; on Xorg it is unmeasured. Transitions get the
+        // Wayland gain in the same move (navigation p95 40 -> 38 ms, opening the player 14% -> 6%
+        // of frames over 20 ms). On Wayland it is the DMABUF path that Fedora and Arch users on
+        // NVIDIA already run. With Intel drawing on a hybrid laptop the patch sees Mesa and stands
+        // down by itself, so this changes nothing there.
+        //
+        // ponytail: buy back the X11 points the day the driver backs GBM there.
+        if nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         }
 
@@ -920,10 +980,15 @@ pub fn run() {
     //     LIMUSIC_MULTI=1 XDG_DATA_HOME=/tmp/limusic-b ./target/debug/limusic-app
     if std::env::var_os("LIMUSIC_MULTI").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A hotkey bound in the desktop's own settings: run it, leave the window where it is.
+            if let Some(action) = hotkeys::action_from_args(&args) {
+                hotkeys::execute_action(app, action);
+                return;
+            }
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
             if args.len() > 1 {
-                let _ = app.emit_to("main", "open-link", &args[1..]);
+                dispatch_open_links(app, args[1..].to_vec());
             }
         }));
     }
@@ -1002,6 +1067,11 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
             std::fs::create_dir_all(&data_dir).ok();
             init_logging(&data_dir);
+            // Last.fm's API key and secret, read once here: the environment, then
+            // `<config dir>/lastfm.keys`, then whatever this build baked in. A distro package
+            // cannot ship a secret, so the same binary has to find one on the machine (see
+            // `lastfm::init_keys`, and `LIMUSIC_PROXY` below for the same env-first shape).
+            lastfm::init_keys(&app.path().app_config_dir().unwrap_or_else(|_| data_dir.clone()));
             // Which display GDK actually opened: a Wayland connection that fails falls back to X11
             // without a word, and a report's log tail should say which one it was.
             #[cfg(target_os = "linux")]
@@ -1012,6 +1082,7 @@ pub fn run() {
             webhealth::log_fd_limit();
             // Every platform, so `take_web_recovery` always has its state; only Linux fills it.
             app.manage(webhealth::RecoverySlot::default());
+            app.manage(preview::Preview::default());
             let cache_dir = data_dir.join("audio-cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -1076,6 +1147,12 @@ pub fn run() {
                             }
                         })
                         .build()?;
+                // On the main thread a failed window is handled synchronously and only logged,
+                // so a getter on a window the runtime never kept errors right away.
+                #[cfg(windows)]
+                if w.hwnd().is_err() {
+                    webview2_failed();
+                }
                 keep_on_screen(&w);
             }
             let cookie = db.get_setting("session_cookie").filter(|s| !s.is_empty());
@@ -1218,6 +1295,9 @@ pub fn run() {
                 lastfm,
             ));
             app.manage(app_state.clone());
+            let automatic_backup = Arc::new(auto_backup::AutoBackup::new(&db));
+            app.manage(automatic_backup.clone());
+            auto_backup::start(handle.clone(), automatic_backup, db.clone());
 
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
@@ -1594,6 +1674,13 @@ pub fn run() {
             commands::sync_playlist_index,
             commands::play_counts,
             commands::listening_stats,
+            commands::recap_hour_songs,
+            commands::recap_song_days,
+            commands::save_recap_card,
+            commands::copy_recap_card,
+            preview::preview_play,
+            preview::preview_stop,
+            preview::preview_volume,
             commands::top_artists,
             commands::clear_listening_history,
             commands::get_album,
@@ -1662,6 +1749,10 @@ pub fn run() {
             commands::link_cancel_pairing,
             commands::link_unlink,
             commands::link_forget,
+            commands::link_set_sharing,
+            commands::link_set_match_theme,
+            commands::link_sync_searches,
+            commands::link_sync_look,
             commands::link_continue_here,
             commands::link_play_on,
             commands::get_lyrics,
@@ -1697,6 +1788,13 @@ pub fn run() {
             commands::limusic_revert,
             commands::lyrics_parse,
             commands::save_synced_lyrics,
+            commands::backup_export,
+            commands::backup_live,
+            commands::backup_manifest,
+            commands::backup_restore,
+            auto_backup::auto_backup_status,
+            auto_backup::set_auto_backup,
+            auto_backup::sync_auto_backup_web_prefs,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,
@@ -1762,6 +1860,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 tray::show_main(handle);
+            }
+
+            // macOS: custom-scheme links (`limusic://...`) arrive via Apple Events rather than argv.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                dispatch_open_links(handle, urls.iter().map(ToString::to_string).collect());
             }
 
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no
@@ -1933,6 +2037,7 @@ fn spawn_event_pump(
                     state.on_lookahead_failed().await;
                 }
                 PlayerEvent::VideoFailed(audio) => state.on_video_failed(&audio).await,
+                PlayerEvent::Starving(path) => state.on_starving(&path).await,
                 PlayerEvent::Error(msg) => {
                     tracing::error!(error = %msg, "player error");
                     let _ = app.emit("playback-error", serde_json::json!({ "message": msg }));
@@ -2011,6 +2116,16 @@ mod tests {
             mac["app"]["windows"][0].clone(),
         )
         .expect("macOS window config is not a valid WindowConfig");
+    }
+
+    #[test]
+    fn deep_link_registers_limusic_scheme() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
+        assert!(schemes.contains(&serde_json::json!("limusic")));
+        // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
+        assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
 
     #[test]
