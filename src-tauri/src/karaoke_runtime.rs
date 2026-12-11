@@ -33,7 +33,9 @@ fn load_unix_runtime(
     let lib_path = verify_or_discard(pkg, dir)?;
     // The plugin is a pinned file, so `verify_or_discard` has already checked its hash.
     let plugin = dir.join(karaoke::runtime_pkg::WEBGPU_PLUGIN);
-    let plugin = (cfg!(all(target_os = "linux", target_arch = "x86_64")) && plugin.is_file())
+    let plugin =
+        (cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
+            && plugin.is_file())
         .then_some(plugin);
     karaoke::runtime::init_from_with_plugin(&lib_path, false, plugin)
         .map_err(|e| Unavailable::LoadFailed(e.to_string()))

@@ -1,7 +1,7 @@
 name: Linux release binaries
 
 # Builds and signs the Linux AppImage and builds the .deb for a release that ALREADY EXISTS,
-# attaches both, adds the `linux-x86_64` entry to latest.json, and marks the release "Latest" if
+# attaches both, adds the `linux-<arch>` entry to latest.json, and marks the release "Latest" if
 # Windows and macOS are already in it (see the end of the upload step).
 #
 # WHY THIS EXISTS: an AppImage bundles the *build host's* system libraries but cannot bundle glibc,
@@ -12,7 +12,9 @@ name: Linux release binaries
 #
 # `runs-on` is PINNED ON PURPOSE. Never change it to `ubuntu-latest` — that tracks the newest
 # Ubuntu and would silently reintroduce exactly the bug this workflow exists to fix. The
-# "Check the glibc floor" step below fails the build if someone does it anyway.
+# "Check the glibc floor" step below fails the build if someone does it anyway. The aarch64 leg
+# uses `ubuntu-24.04-arm`, the same Ubuntu 24.04 (glibc 2.39) built for ARM64 — the pin is about
+# the Ubuntu version, not the architecture.
 #
 # Older is not safe either. 1.4.1 was built in debian:bookworm (glibc 2.36) and its AppImage died
 # on Fedora the moment a color emoji was drawn: the bundled WebKit's Skia is compiled against the
@@ -68,7 +70,17 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04 # glibc 2.39 — see the header. NOT ubuntu-latest.
+    name: ${{ matrix.platform }}
+    # glibc 2.39 on both legs — see the header. NOT ubuntu-latest.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
     # A healthy run is 9-12 min. The default is six hours, which is what a hung docker/Xvfb check or
     # a wedged package download would burn while the release sits half-published and unmarked.
     # The headroom over 12 is for the upload step: GitHub's asset endpoint had a bad afternoon
@@ -421,7 +433,7 @@ jobs:
         if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: limusic-dry-run-${{ steps.rel.outputs.tag }}
+          name: limusic-dry-run-${{ steps.rel.outputs.tag }}-${{ matrix.platform }}
           path: target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 1
@@ -432,6 +444,7 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           TAG="${{ steps.rel.outputs.tag }}"
@@ -549,18 +562,18 @@ jobs:
             if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
               echo "::error::the release's latest.json is for $MANIFEST_VERSION but we built $VERSION"; exit 1
             fi
-            jq --arg sig "$(cat "$SIG")" --arg url "$URL" \
-              '.platforms["linux-x86_64"] = { signature: $sig, url: $url }' \
+            jq --arg sig "$(cat "$SIG")" --arg url "$URL" --arg platform "$PLATFORM" \
+              '.platforms[$platform] = { signature: $sig, url: $url }' \
               manifest/latest.json > latest.json
             retry 3 upload latest.json
 
             sleep $((3 + RANDOM % 5))
             retry 3 fetch_manifest check
-            if [ "$(jq -r '.platforms["linux-x86_64"].url // ""' check/latest.json)" = "$URL" ]; then
-              echo "latest.json carries linux-x86_64 (attempt $attempt): $(jq -c '.platforms | keys' check/latest.json)"
+            if [ "$(jq -r --arg platform "$PLATFORM" '.platforms[$platform].url // ""' check/latest.json)" = "$URL" ]; then
+              echo "latest.json carries $PLATFORM (attempt $attempt): $(jq -c '.platforms | keys' check/latest.json)"
               break
             fi
-            [ "$attempt" -lt 5 ] || { echo "::error::linux-x86_64 kept getting clobbered out of latest.json"; exit 1; }
+            [ "$attempt" -lt 5 ] || { echo "::error::$PLATFORM kept getting clobbered out of latest.json"; exit 1; }
             echo "the Windows job clobbered the manifest, re-merging"
           done
 
@@ -568,7 +581,7 @@ jobs:
           #
           # The updater resolves through /releases/latest/download/latest.json, so whatever is
           # Latest is what every installed client reads. This block runs identically at the end of
-          # all three release workflows, and only the leg that finds all three keys present flips
+          # all three release workflows, and only the leg that finds every platform key present flips
           # the flag. Which leg that is depends on who finishes last, and it does not matter.
           #
           # Linux used to own this flip and checked only for its own key, which promoted incomplete
@@ -598,7 +611,7 @@ jobs:
           # signature: after 1.2.0's Windows installer was swapped (#436), the stale copy failed every
           # beta install's signature check. The pointer never moves backwards here, so a re-dispatch
           # against an old tag cannot roll the beta channel back; that is done by hand (RELEASING.md §8).
-          REQUIRED_PLATFORMS='["darwin-aarch64","linux-x86_64","windows-x86_64"]'
+          REQUIRED_PLATFORMS='["darwin-aarch64","linux-aarch64","linux-x86_64","windows-aarch64","windows-x86_64"]'
           retry 3 fetch_manifest final
           HAVE="$(jq -c '.platforms | keys' final/latest.json)"
           if [ "$HAVE" != "$REQUIRED_PLATFORMS" ]; then
@@ -609,7 +622,7 @@ jobs:
             echo "$TAG is a release candidate: never Latest, beta channel only"
           else
             retry 3 gh release edit "$TAG" --latest --repo "$GITHUB_REPOSITORY"
-            echo "All three platforms present, marked $TAG as Latest: $HAVE"
+            echo "All platforms present, marked $TAG as Latest: $HAVE"
           fi
 
           # semver_gt A B: A ranks above B. x.y.z numerically, then a release above its own
