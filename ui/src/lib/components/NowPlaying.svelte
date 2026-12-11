@@ -49,6 +49,7 @@
 	import { t } from '$lib/i18n.svelte';
 	import { isMissingThumb, thumb } from '$lib/thumb';
 	import ArtistLine from './ArtistLine.svelte';
+	import Marquee from './Marquee.svelte';
 	import QueueList from './QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import TrackMenu from './TrackMenu.svelte';
@@ -619,32 +620,6 @@
 										<span class="line-clamp-2">{playback.now?.title ?? t('player.not_playing')}</span>
 									{/if}
 								</h1>
-								<!-- Artists, then the album and its year (#664, `playerAlbum`), as theater shows them. -->
-								<p class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
-									<ArtistLine
-										runs={playback.now?.artistRuns}
-										text={playback.now?.artists ?? ''}
-										class="text-muted-foreground"
-									/>
-									{#if album && appearance.playerAlbum}
-										<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
-										{#if albumId}
-											<button
-												type="button"
-												onclick={() => goto(`/album/${encodeURIComponent(albumId)}`)}
-												class="min-w-0 cursor-pointer truncate text-muted-foreground transition-colors hover:text-foreground hover:underline"
-											>
-												{album}
-											</button>
-										{:else}
-											<span class="min-w-0 truncate text-muted-foreground">{album}</span>
-										{/if}
-										{#if year}
-											<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
-											<span class="shrink-0 text-muted-foreground">{year}</span>
-										{/if}
-									{/if}
-								</p>
 							</div>
 							<!-- Like, and the same ⋮ menu as the player bar's (save to playlist, radio,
 							     go to, tempo). Right-clicking the picture or the title opens it too. -->
@@ -701,6 +676,42 @@
 								{/if}
 							</div>
 						</div>
+						<!-- Artists, then the album and its year (#664, `playerAlbum`), as theater shows them. -->
+						<p class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
+							<ArtistLine
+								runs={playback.now?.artistRuns}
+								text={playback.now?.artists ?? ''}
+								marquee
+								autoScroll={false}
+								class="text-muted-foreground"
+							/>
+							{#if album && appearance.playerAlbum}
+								<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
+								{#if albumId}
+									<!-- The button wraps the whole marquee rather than the text inside it, as the
+									     player bar's title does: mid-scroll the visible half of the line is the
+									     inert trailing copy. The underline goes on the spans, not the button:
+									     text-decoration doesn't reach the trailing copy. -->
+									<button
+										type="button"
+										onclick={() => goto(`/album/${encodeURIComponent(albumId)}`)}
+										class="min-w-0 cursor-pointer text-left"
+									>
+										<Marquee
+											autoScroll={false}
+											text={album}
+											class="text-muted-foreground transition-colors hover:text-foreground hover:[&_span]:underline"
+										/>
+									</button>
+								{:else}
+									<Marquee text={album} autoScroll={false} class="min-w-0 text-muted-foreground" />
+								{/if}
+								{#if year}
+									<span class="shrink-0 text-muted-foreground/60" aria-hidden="true">•</span>
+									<span class="shrink-0 text-muted-foreground">{year}</span>
+								{/if}
+							{/if}
+						</p>
 					</div>
 				</div>
 			</section>

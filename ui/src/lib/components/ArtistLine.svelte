@@ -7,14 +7,17 @@
 		runs,
 		text,
 		marquee = false,
+		autoScroll = true,
 		class: cls = ''
 	}: {
 		/** Per-run artist links; when empty the line renders as plain `text`. */
 		runs?: ArtistRun[];
 		/** The flattened artist line, used as fallback and as the truncation source. */
 		text: string;
-		/** Scroll the line instead of truncating it, when it doesn't fit (player bar only). */
+		/** Scroll the line instead of truncating it, when it doesn't fit. */
 		marquee?: boolean;
+		/** Run the marquee's track-change passes; off makes the line scroll on hover only. */
+		autoScroll?: boolean;
 		class?: string;
 	} = $props();
 
@@ -45,7 +48,7 @@
 
 {#if marquee}
 	<!-- Its own Marquee, so a long title scrolling above doesn't drag a short artist line with it. -->
-	<Marquee {text} class="min-w-0 {cls}">{@render line()}</Marquee>
+	<Marquee {text} {autoScroll} class="min-w-0 {cls}">{@render line()}</Marquee>
 {:else}
 	<span class="min-w-0 truncate {cls}">{@render line()}</span>
 {/if}
