@@ -2,7 +2,7 @@
 //! cargo test -p karaoke --test webgpu_parity -- --ignored --nocapture
 //! Requires a Vulkan driver (on CI the software lavapipe one).
 
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#![cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 
 mod webgpu_common;
 

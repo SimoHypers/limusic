@@ -1,0 +1,41 @@
+# Load-time imports of limusic-app.exe on Windows ARM64 (dumpbin /DEPENDENTS), checked by
+# scripts/check-windows-imports.ps1 in windows-release.yml and checks.yml. One DLL per line,
+# compared case-insensitively; '#' starts a comment.
+#
+# Same rules as .github/windows-exe-imports.txt (read that header first): every DLL here must
+# exist on every user's machine for the app to START, karaoke's run-time-loaded DLLs are
+# deliberately NOT here, and no delay-load section is allowed.
+#
+# This list is the x86_64 list minus five DLLs the ARM64 toolchain and std do not import
+# (api-ms-win-crt-environment-l1-1-0.dll, api-ms-win-crt-multibyte-l1-1-0.dll, dbghelp.dll,
+# secur32.dll, winmm.dll), taken from the first ARM64 CI build (windows-11-arm runner,
+# 2026-12-11), which imported nothing extra. If the two lists diverge further, that is a
+# deliberate change on both sides — update them together and say why.
+advapi32.dll
+api-ms-win-core-synch-l1-2-0.dll
+api-ms-win-core-winrt-l1-1-0.dll
+api-ms-win-crt-convert-l1-1-0.dll
+api-ms-win-crt-heap-l1-1-0.dll
+api-ms-win-crt-locale-l1-1-0.dll
+api-ms-win-crt-math-l1-1-0.dll
+api-ms-win-crt-runtime-l1-1-0.dll
+api-ms-win-crt-stdio-l1-1-0.dll
+api-ms-win-crt-string-l1-1-0.dll
+api-ms-win-crt-time-l1-1-0.dll
+api-ms-win-crt-utility-l1-1-0.dll
+bcrypt.dll
+bcryptprimitives.dll
+combase.dll
+comctl32.dll
+crypt32.dll
+dwmapi.dll
+gdi32.dll
+kernel32.dll
+libmpv-2.dll
+ntdll.dll
+ole32.dll
+oleaut32.dll
+shell32.dll
+shlwapi.dll
+user32.dll
+ws2_32.dll

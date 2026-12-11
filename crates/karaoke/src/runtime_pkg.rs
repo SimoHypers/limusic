@@ -123,6 +123,85 @@ pub static LINUX_X86_64: RuntimePackage = RuntimePackage {
     ],
 };
 
+/// Linux ARM64: same packages as LINUX_X86_64, the arm64 entries. The pinned WebGPU EP build
+/// (0.5.0) ships a `manylinux_2_28_aarch64` wheel alongside the x86_64 one.
+pub static LINUX_AARCH64: RuntimePackage = RuntimePackage {
+    platform: "linux-aarch64",
+    parts: &[
+        Part {
+            name: "onnxruntime",
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.24.4/microsoft.ml.onnxruntime.1.24.4.nupkg",
+            archive_size: 125194303,
+            archive_sha256: "",
+            fetch_size: 7000000,
+            kind: ArchiveKind::ZipRange,
+            hosts: NUGET_HOSTS,
+            files: &[
+                PartFile {
+                    entry: "runtimes/linux-arm64/native/libonnxruntime.so",
+                    dest: "libonnxruntime.so.1.24.4",
+                    size: 18625376,
+                    sha256: "52b2a0e75e79468404284fec38ad5ee1a7a996232274f5e1b84f3e793fb07554",
+                    optional: false,
+                },
+                PartFile {
+                    entry: "LICENSE",
+                    dest: "LICENSE",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "ThirdPartyNotices.txt",
+                    dest: "ThirdPartyNotices.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "Privacy.md",
+                    dest: "Privacy.md",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+            ],
+        },
+        Part {
+            name: "webgpu-ep",
+            url: "https://files.pythonhosted.org/packages/93/ca/71f305dc822d62ef33d7f3862ba7058a0099086112d9ab679d8252e7b77d/onnxruntime_ep_webgpu-0.5.0-py3-none-manylinux_2_28_aarch64.whl",
+            archive_size: 6107612,
+            archive_sha256: "d39e0769f8b2ff7a4b04a492ef882510474d52cf722408d393569b36558b2829",
+            fetch_size: 6107612,
+            kind: ArchiveKind::Zip,
+            hosts: PYPI_HOSTS,
+            files: &[
+                PartFile {
+                    entry: "onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so",
+                    dest: "libonnxruntime_providers_webgpu.so",
+                    size: 14057376,
+                    sha256: "603830725756371b3f6eb31e5ef46a2b0e2f333f09ce2fc24e37661ce2fe69fb",
+                    optional: false,
+                },
+                PartFile {
+                    entry: "onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/LICENSE",
+                    dest: "licenses/onnxruntime-ep-webgpu-LICENSE.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/ThirdPartyNotices.txt",
+                    dest: "licenses/onnxruntime-ep-webgpu-ThirdPartyNotices.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+            ],
+        },
+    ],
+};
+
 pub static MACOS_AARCH64: RuntimePackage = RuntimePackage {
     platform: "macos-aarch64",
     parts: &[Part {
@@ -247,11 +326,93 @@ pub static WINDOWS_X86_64: RuntimePackage = RuntimePackage {
     ],
 };
 
+/// Windows ARM64: the win-arm64 entries of the same two packages as WINDOWS_X86_64.
+pub static WINDOWS_AARCH64: RuntimePackage = RuntimePackage {
+    platform: "windows-aarch64",
+    parts: &[
+        Part {
+            name: "onnxruntime",
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg",
+            archive_size: 12458649,
+            archive_sha256: "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681",
+            fetch_size: 12458649,
+            kind: ArchiveKind::Zip,
+            hosts: NUGET_HOSTS,
+            files: &[
+                PartFile {
+                    entry: "runtimes/win-arm64/native/onnxruntime.dll",
+                    dest: "onnxruntime.dll",
+                    size: 17546784,
+                    sha256: "939fa0be435d253eadd9e394ee94ad6b6ac1878c83b64118bb4bda669eb0e28c",
+                    optional: false,
+                },
+                PartFile {
+                    entry: "LICENSE",
+                    dest: "licenses/onnxruntime-LICENSE.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "ThirdPartyNotices.txt",
+                    dest: "licenses/onnxruntime-ThirdPartyNotices.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+            ],
+        },
+        Part {
+            name: "directml",
+            url: "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg",
+            archive_size: 202292617,
+            archive_sha256: "",
+            fetch_size: 9400000,
+            kind: ArchiveKind::ZipRange,
+            hosts: NUGET_HOSTS,
+            files: &[
+                PartFile {
+                    entry: "bin/arm64-win/DirectML.dll",
+                    dest: "DirectML.dll",
+                    size: 18444832,
+                    sha256: "77b0db83ff903f2323f5caf538499d75af6038bbea23b7959f7d232d9a4ab9d4",
+                    optional: false,
+                },
+                PartFile {
+                    entry: "LICENSE.txt",
+                    dest: "licenses/DirectML-LICENSE.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "LICENSE-CODE.txt",
+                    dest: "licenses/DirectML-LICENSE-CODE.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+                PartFile {
+                    entry: "ThirdPartyNotices.txt",
+                    dest: "licenses/DirectML-ThirdPartyNotices.txt",
+                    size: 0,
+                    sha256: "",
+                    optional: true,
+                },
+            ],
+        },
+    ],
+};
+
 /// The package for this build target, None on other targets.
 pub fn current() -> Option<&'static RuntimePackage> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         Some(&LINUX_X86_64)
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        Some(&LINUX_AARCH64)
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -261,10 +422,16 @@ pub fn current() -> Option<&'static RuntimePackage> {
     {
         Some(&WINDOWS_X86_64)
     }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        Some(&WINDOWS_AARCH64)
+    }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "windows", target_arch = "x86_64")
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64")
     )))]
     {
         None
@@ -1669,7 +1836,9 @@ mod tests {
 
     #[test]
     fn test_pinned_packages_sanity() {
-        for pkg in &[&LINUX_X86_64, &MACOS_AARCH64, &WINDOWS_X86_64] {
+        for pkg in
+            &[&LINUX_X86_64, &LINUX_AARCH64, &MACOS_AARCH64, &WINDOWS_X86_64, &WINDOWS_AARCH64]
+        {
             assert!(total_archive_size(pkg) > 0);
             let main = main_lib(pkg);
             if pkg.platform.starts_with("windows") {
@@ -1732,6 +1901,19 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn aarch64_packages_sanity() {
+        assert_eq!(LINUX_AARCH64.parts.len(), 2);
+        assert_eq!(main_lib(&LINUX_AARCH64).dest, format!("libonnxruntime.so.{VERSION}"));
+        assert!(pinned_files(&LINUX_AARCH64).any(|f| f.dest == WEBGPU_PLUGIN));
+        assert_eq!(total_archive_size(&LINUX_AARCH64), 7000000 + 6107612);
+        assert_eq!(total_archive_size(&WINDOWS_AARCH64), 12458649 + 9400000);
+        let pinned: Vec<_> = pinned_files(&WINDOWS_AARCH64).collect();
+        assert_eq!(pinned.len(), 2);
+        assert_eq!(pinned[0].dest, "onnxruntime.dll");
+        assert_eq!(pinned[1].dest, "DirectML.dll");
+    }
+
     #[test]
     fn linux_package_has_the_webgpu_plugin() {
         assert_eq!(LINUX_X86_64.parts.len(), 2);

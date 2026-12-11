@@ -1,7 +1,7 @@
 name: Windows release binaries
 
 # Builds and signs the Windows installers for a release that ALREADY EXISTS, attaches them to it,
-# and adds the `windows-x86_64` entry to latest.json so Windows installs get auto-updates.
+# and adds the `windows-<arch>` entry to latest.json so Windows installs get auto-updates.
 #
 # `scripts/release.sh` on Fedora creates the GitHub release and its .rpm. Publishing it fires this
 # workflow automatically — a few minutes later the Windows assets appear on the same release. Nobody
@@ -56,14 +56,43 @@ env:
   # variant, which requires AVX2 and would crash on older CPUs. libmpv2 needs mpv >= 0.35 (client
   # API 2.x). Bump deliberately, a new mpv is a new 117 MB DLL in the installer: a 7z with
   # libmpv-2.dll at its root (a shinchiro `mpv-dev-x86_64-*.7z` works as is), uploaded with
-  # `gh release upload deps <file>`, then update both lines below.
-  MPV_DEV_URL: https://github.com/SimoHypers/limusic/releases/download/deps/libmpv-2-x86_64-20260610-git-304426c.7z
-  MPV_DEV_SHA256: af708edcdf6ed12ac7b2bb31b4cbeba0bf7d4eef345a715ef5de782c0ddd6671
+  # `gh release upload deps <file>`, then update the pin in the job matrix below.
+  #
+  # The per-arch pins (URL + SHA256) live in the matrix include: x86_64 keeps the `deps` repack
+  # above; ARM64 points straight at shinchiro's pinned 20261210 build for now — mirror it into
+  # `deps` (`gh release upload deps libmpv-2-aarch64-20261210-git-afd386480c.7z`, the file itself
+  # is the unmodified shinchiro `mpv-dev-aarch64-20261210-git-afd386480c.7z`) and swap the URL when
+  # someone with push rights next touches it, before shinchiro's rotation drops that build.
   MPV_DIR: ${{ github.workspace }}\.libmpv
 
 jobs:
   build:
-    runs-on: windows-latest
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            mpv_url: https://github.com/SimoHypers/limusic/releases/download/deps/libmpv-2-x86_64-20260610-git-304426c.7z
+            mpv_sha256: af708edcdf6ed12ac7b2bb31b4cbeba0bf7d4eef345a715ef5de782c0ddd6671
+            vs_arch: x64
+            lib_machine: x64
+            redist_dir: x64
+            rust_target: x86_64-pc-windows-msvc
+            installer_arch: x64
+            imports_list: .github/windows-exe-imports.txt
+          - os: windows-11-arm
+            platform: windows-aarch64
+            mpv_url: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-aarch64-20261210-git-afd386480c.7z
+            mpv_sha256: 2d6c2be4386b90a7f93340df0382272b16769849e1002a055a85dbc7a31786d9
+            vs_arch: arm64
+            lib_machine: ARM64
+            redist_dir: ARM64
+            rust_target: aarch64-pc-windows-msvc
+            installer_arch: arm64
+            imports_list: .github/windows-exe-imports-arm64.txt
     # A healthy run is ~13 min, and ~20 on a cold cache. The default is six hours, which is what a
     # wedged download or a stuck installer build would burn while the release sits incomplete.
     timeout-minutes: 40
@@ -188,7 +217,7 @@ jobs:
           set -euo pipefail
           FLAGS="-L native=${{ github.workspace }}\.libmpv"
           SYSROOT="$(rustc --print sysroot | tr '\\' '/')"
-          RUST_LLD="$SYSROOT/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+          RUST_LLD="$SYSROOT/lib/rustlib/${{ matrix.rust_target }}/bin/rust-lld.exe"
           if [ -f "$RUST_LLD" ]; then
             FLAGS="$FLAGS -C linker-flavor=lld-link -C linker=$RUST_LLD"
             echo "linking with rust-lld ($RUST_LLD)"
@@ -220,6 +249,11 @@ jobs:
       # just emits `cargo:rustc-link-lib=mpv` (pregenerated bindings, no headers needed).
       - name: Build the libmpv import library
         shell: pwsh
+        env:
+          MPV_DEV_URL: ${{ matrix.mpv_url }}
+          MPV_DEV_SHA256: ${{ matrix.mpv_sha256 }}
+          VS_ARCH: ${{ matrix.vs_arch }}
+          LIB_MACHINE: ${{ matrix.lib_machine }}
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "$env:MPV_DIR" | Out-Null
@@ -233,7 +267,7 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products * -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$env:VS_ARCH -host_arch=$env:VS_ARCH"
 
           Set-Location "$env:MPV_DIR"
           $names = & dumpbin /exports libmpv-2.dll |
@@ -241,7 +275,7 @@ jobs:
             ForEach-Object { $_.Matches[0].Groups[1].Value }
           if ($names.Count -lt 50) { throw "parsed only $($names.Count) exports from libmpv-2.dll — dumpbin output format changed?" }
           @("EXPORTS") + ($names | ForEach-Object { "    $_" }) | Set-Content -Path mpv.def -Encoding ascii
-          & lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64
+          & lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib "/machine:$env:LIB_MACHINE"
           if (-not (Test-Path "$env:MPV_DIR\mpv.lib")) { throw "lib.exe did not produce mpv.lib" }
 
           # Every DLL libmpv imports has to be part of Windows itself, or the app cannot start on a PC
@@ -270,6 +304,8 @@ jobs:
       # turned on. The minimum matches VC_RUNTIME_MIN in crates/karaoke/src/runtime.rs.
       - name: VC++ runtime (bundled)
         shell: pwsh
+        env:
+          REDIST_DIR: ${{ matrix.redist_dir }}
         run: |
           $ErrorActionPreference = "Stop"
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -283,11 +319,11 @@ jobs:
               $redistVersion = (Get-ChildItem -Path $msvc -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1).Name
               if (-not $redistVersion) { throw "no MSVC redist version found in $msvc" }
           }
-          $x64Folder = Join-Path $msvc "$redistVersion\x64"
-          $crt = Get-ChildItem -Directory -Path $x64Folder -Filter 'Microsoft.VC*.CRT' | Sort-Object Name -Descending | Select-Object -First 1
+          $archFolder = Join-Path $msvc "$redistVersion\$env:REDIST_DIR"
+          $crt = Get-ChildItem -Directory -Path $archFolder -Filter 'Microsoft.VC*.CRT' | Sort-Object Name -Descending | Select-Object -First 1
           if (-not $crt) {
-              $found = (Get-ChildItem -Directory -Path $x64Folder -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', '
-              throw "no CRT folder matching Microsoft.VC*.CRT found in $x64Folder (folders found: $found)"
+              $found = (Get-ChildItem -Directory -Path $archFolder -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', '
+              throw "no CRT folder matching Microsoft.VC*.CRT found in $archFolder (folders found: $found)"
           }
           $crtDir = $crt.FullName
 
@@ -357,7 +393,7 @@ jobs:
       # 1.3.0-rc.4 set): the karaoke runtime is loaded by full path only when karaoke is turned on.
       - name: Import table check
         shell: pwsh
-        run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe
+        run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe -AllowList ${{ matrix.imports_list }}
 
       - name: Dry run — built and signed, attaching nothing
         if: ${{ inputs.dry_run }}
@@ -373,7 +409,7 @@ jobs:
         if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: limusic-dry-run-${{ steps.rel.outputs.tag }}
+          name: limusic-dry-run-${{ steps.rel.outputs.tag }}-${{ matrix.platform }}
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*.sig
@@ -385,6 +421,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          INSTALLER_ARCH: ${{ matrix.installer_arch }}
         run: |
           set -euo pipefail
           TAG="${{ steps.rel.outputs.tag }}"
@@ -464,7 +502,7 @@ jobs:
           RELEASE_ID="$(retry 3 gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)"
           [ -n "$RELEASE_ID" ] || { echo "::error::no release found for $TAG"; exit 1; }
 
-          EXE="target/release/bundle/nsis/limusic_${VERSION}_x64-setup.exe"
+          EXE="target/release/bundle/nsis/limusic_${VERSION}_${INSTALLER_ARCH}-setup.exe"
           SIG="$EXE.sig"
           MSI="$(ls target/release/bundle/msi/limusic_${VERSION}_*.msi 2>/dev/null | head -1 || true)"
 
@@ -488,18 +526,18 @@ jobs:
             if [ "$MANIFEST_VERSION" != "$VERSION" ]; then
               echo "::error::the release's latest.json is for $MANIFEST_VERSION but we built $VERSION"; exit 1
             fi
-            jq --arg sig "$(cat "$SIG")" --arg url "$URL" \
-              '.platforms["windows-x86_64"] = { signature: $sig, url: $url }' \
+            jq --arg sig "$(cat "$SIG")" --arg url "$URL" --arg platform "$PLATFORM" \
+              '.platforms[$platform] = { signature: $sig, url: $url }' \
               manifest/latest.json > latest.json
             retry 3 upload latest.json
 
             sleep $((3 + RANDOM % 5))
             retry 3 fetch_manifest check
-            if [ "$(jq -r '.platforms["windows-x86_64"].url // ""' check/latest.json)" = "$URL" ]; then
-              echo "latest.json carries windows-x86_64 (attempt $attempt): $(jq -c '.platforms | keys' check/latest.json)"
+            if [ "$(jq -r --arg platform "$PLATFORM" '.platforms[$platform].url // ""' check/latest.json)" = "$URL" ]; then
+              echo "latest.json carries $PLATFORM (attempt $attempt): $(jq -c '.platforms | keys' check/latest.json)"
               break
             fi
-            [ "$attempt" -lt 5 ] || { echo "::error::windows-x86_64 kept getting clobbered out of latest.json"; exit 1; }
+            [ "$attempt" -lt 5 ] || { echo "::error::$PLATFORM kept getting clobbered out of latest.json"; exit 1; }
             echo "the Linux job clobbered the manifest, re-merging"
           done
 
@@ -507,7 +545,7 @@ jobs:
           #
           # The updater resolves through /releases/latest/download/latest.json, so whatever is
           # Latest is what every installed client reads. This block runs identically at the end of
-          # all three release workflows, and only the leg that finds all three keys present flips
+          # all three release workflows, and only the leg that finds every platform key present flips
           # the flag. Which leg that is depends on who finishes last, and it does not matter.
           #
           # Linux used to own this flip and checked only for its own key, which promoted incomplete
@@ -537,7 +575,7 @@ jobs:
           # signature: after 1.2.0's Windows installer was swapped (#436), the stale copy failed every
           # beta install's signature check. The pointer never moves backwards here, so a re-dispatch
           # against an old tag cannot roll the beta channel back; that is done by hand (RELEASING.md §8).
-          REQUIRED_PLATFORMS='["darwin-aarch64","linux-x86_64","windows-x86_64"]'
+          REQUIRED_PLATFORMS='["darwin-aarch64","linux-aarch64","linux-x86_64","windows-aarch64","windows-x86_64"]'
           retry 3 fetch_manifest final
           HAVE="$(jq -c '.platforms | keys' final/latest.json)"
           if [ "$HAVE" != "$REQUIRED_PLATFORMS" ]; then
@@ -548,7 +586,7 @@ jobs:
             echo "$TAG is a release candidate: never Latest, beta channel only"
           else
             retry 3 gh release edit "$TAG" --latest --repo "$GITHUB_REPOSITORY"
-            echo "All three platforms present, marked $TAG as Latest: $HAVE"
+            echo "All platforms present, marked $TAG as Latest: $HAVE"
           fi
 
           # semver_gt A B: A ranks above B. x.y.z numerically, then a release above its own
