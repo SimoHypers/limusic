@@ -497,6 +497,7 @@ fn albums_of(tracks: &[LocalTrack]) -> Vec<BrowseItem> {
                 is_upload: false,
                 // Nothing on disk says explicit: no tag carries it and there is no row to badge.
                 explicit: false,
+                avatar: None,
             }
         })
         .collect();
@@ -549,6 +550,7 @@ fn artists_of(tracks: &[LocalTrack]) -> Vec<BrowseItem> {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             }
         })
         .collect();

@@ -294,7 +294,7 @@ fn feature_face(
                         .text_color(if on { primary } else { white })
                         .child(item.title.clone()),
                 )
-                .children(sub_line(item, sub, white.opacity(0.75)).map(|d| d.text_sm())),
+                .children(sub_line(item, sub, white.opacity(0.75), cx).map(|d| d.text_sm())),
         )
         .child(
             div()

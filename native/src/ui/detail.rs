@@ -2482,6 +2482,7 @@ pub(super) fn header_item() -> BrowseItem {
         is_video: false,
         explicit: false,
         is_upload: false,
+        avatar: None,
     }
 }
 

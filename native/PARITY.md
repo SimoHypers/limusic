@@ -137,8 +137,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Ninth pass (D69): cards hover slower than rows; the aura baked to the card's shape, richer
       and without the mud; the lineup shows the artists' own photographs; the editorial card's
       play mark without the accent disc
-- [ ] From the community: the playlist owner's avatar, beside their name, not on the cover
-      (waiting on a signed-in home reply to find where YouTube puts it)
+- [x] From the community: the playlist owner's face before their name in the byline, not on the
+      cover (D69)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row

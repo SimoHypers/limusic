@@ -1261,11 +1261,15 @@ saturated, dimmed by brightness to a luma of at most 0.4 and deeper toward the w
 from the top, and under the pointer the light drifts closer with the cover. The lineup's posters
 show the artist's own photograph at rest: no two-tone print. The editorial card's cover shows a
 bare white play mark on its dimmed cover under the pointer, as Quick picks' tiles do, never an
-accent disc.
+accent disc. A card YouTube Music marks with its maker's face (`thumbnailCornerOverlay`, a
+community playlist's owner, now `BrowseItem::avatar`) shows it as a 16 px circle before the
+byline, which names that person first, in every card shape; never on the cover's corner.
 **Why:** the maintainer found the hovers too fast on Home, the first aura weird (a 24 px square
 stretched across a card twice as wide, dimmed by HSL lightness, which turns yellows olive and
 every cover a shade of mud), and did not want the print. A row is crossed on the way down a list,
-so it keeps the quick hover; a card is looked at.
+so it keeps the quick hover; a card is looked at. The maintainer wanted the owners' faces but not
+as YouTube Music places them: on the corner the face covers the art and reads as a badge, beside
+the name it says who made the playlist.
 **Binds:** a card surface reports with `hover::report_card`; a row or control with `hover::report`.
 Darken a cover's colour by brightness (scale its RGB), never by HSL lightness. A Home picture of
 an artist is their photograph as it is: no filter at rest.

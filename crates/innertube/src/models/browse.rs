@@ -64,6 +64,10 @@ pub struct BrowseItem {
     /// YouTube marks this card explicit ([`is_explicit`]) — a track, or an album whose tracks are.
     #[serde(default)]
     pub explicit: bool,
+    /// The round picture YouTube Music sets on the card's corner (`thumbnailCornerOverlay`): a
+    /// community playlist's owner, the first run of its subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// A titled row of cards on the home feed.
@@ -812,6 +816,7 @@ fn list_item_to_browse_item(node: &Value) -> Option<BrowseItem> {
             is_video: false,
             is_upload: false,
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     let vid = list_item_video_id(node)?;
@@ -832,6 +837,7 @@ fn list_item_to_browse_item(node: &Value) -> Option<BrowseItem> {
         is_video: is_video_row(node),
         is_upload: is_upload_row(node),
         explicit: is_explicit(node),
+        avatar: None,
     })
 }
 
@@ -871,6 +877,7 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
             is_video: nav.is_some_and(is_video_endpoint),
             is_upload: nav.is_some_and(is_upload_endpoint),
             explicit: is_explicit(card),
+            avatar: None,
         });
     }
     let bid = nav
@@ -891,6 +898,7 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
         is_video: false,
         is_upload: false,
         explicit: is_explicit(card),
+        avatar: None,
     })
 }
 
@@ -1162,6 +1170,7 @@ pub fn appears_on(songs: &[SongItem], artist_id: &str) -> Vec<BrowseItem> {
                 is_upload: false,
                 explicit: false,
                 id,
+                avatar: None,
             })
         })
         .filter(|c| seen.insert(c.id.clone()))
@@ -1226,6 +1235,7 @@ fn parse_carousel_item(node: &Value) -> Option<BrowseItem> {
         is_video: song.is_video,
         is_upload: song.is_upload,
         explicit: song.explicit,
+        avatar: None,
     })
 }
 
@@ -1233,7 +1243,10 @@ fn parse_carousel_item(node: &Value) -> Option<BrowseItem> {
 fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
     let title = runs_text(node.get("title"))?;
     let subtitle = runs_text(node.get("subtitle"));
-    let thumbnail = last_thumbnail(node);
+    // The cover, not the first picture found: a community card also carries its owner's on its
+    // corner, and the map need not keep the cover first.
+    let thumbnail =
+        node.get("thumbnailRenderer").and_then(last_thumbnail).or_else(|| last_thumbnail(node));
     let nav = node.get("navigationEndpoint");
 
     // Song → watchEndpoint.videoId.
@@ -1261,6 +1274,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
             is_video: is_video_row(node),
             is_upload: is_upload_row(node),
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     // Playlist via watchPlaylistEndpoint (some carousels expose the raw playlistId).
@@ -1282,6 +1296,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
             is_video: false,
             is_upload: false,
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     // Otherwise a browseEndpoint → playlist/album/artist by browseId prefix.
@@ -1308,6 +1323,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
         is_video: false,
         is_upload: false,
         explicit: is_explicit(node),
+        avatar: node.get("thumbnailCornerOverlay").and_then(last_thumbnail),
     })
 }
 
@@ -1473,6 +1489,7 @@ pub fn parse_live_search(root: &Value) -> Vec<LiveVideo> {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             };
             Some(LiveVideo { item, watching, official })
         })
@@ -2192,6 +2209,25 @@ mod tests {
 
         // A playlist YouTube has nothing to suggest for: no shelf, no rows, no refresh.
         assert!(parse_playlist_suggestions(&json!({})).items.is_empty());
+    }
+
+    /// A signed-in home's From the community shelf (captured 2026-12-11, two cards, scrubbed): the
+    /// owner's round picture rides in `thumbnailCornerOverlay`, after the cover in the item.
+    #[test]
+    fn a_community_playlist_card_carries_its_owners_picture() {
+        let root: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/home_community_shelf.json"))
+                .unwrap();
+        let home = parse_home(&root);
+        let items = &home.sections[0].items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].kind, "playlist");
+        assert_eq!(items[0].thumbnail.as_deref(), Some("https://i.ytimg.com/vi/cover0/hq544.jpg"));
+        assert_eq!(
+            items[0].avatar.as_deref(),
+            Some("https://yt3.ggpht.com/owner0=s96-c-k-c0x00000000-no-cc-rj-rp")
+        );
+        assert_eq!(items[1].subtitle.as_deref(), Some("Owner Two • 11k views"));
     }
 
     /// A real first batch (captured 2026-10-11 off a 49-track playlist, trimmed to two rows and

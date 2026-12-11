@@ -1026,6 +1026,7 @@ fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             }
         })
         .collect();

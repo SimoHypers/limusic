@@ -568,9 +568,7 @@ fn banner_face(
                         .text_color(if on { primary } else { white })
                         .child(item.title.clone()),
                 )
-                .when_some(sub, |d, sub| {
-                    d.child(div().text_xs().truncate().text_color(white.opacity(0.75)).child(sub))
-                }),
+                .children(sub_line(item, sub, white.opacity(0.75), cx).map(|d| d.text_xs())),
         )
         .child(play_spot(item, id, live, look, cx))
         .child(more_spot(id, live, look.t, 8., h - 40., bg.opacity(0.9), fg))
@@ -995,7 +993,7 @@ fn pick_face(
                         .text_color(white)
                         .child(item.title.clone()),
                 )
-                .children(sub_line(item, sub, white.opacity(0.65)).map(|d| d.text_xs())),
+                .children(sub_line(item, sub, white.opacity(0.65), cx).map(|d| d.text_xs())),
         )
         .child(if on { ring(radius, cx.theme().primary) } else { hairline(radius, white) })
 }
@@ -1138,7 +1136,7 @@ fn lead_face(
                         .text_color(white)
                         .child(item.title.clone()),
                 )
-                .children(sub_line(item, sub, white.opacity(0.7)).map(|d| {
+                .children(sub_line(item, sub, white.opacity(0.7), cx).map(|d| {
                     if big {
                         d.text_sm()
                     } else {
@@ -1245,7 +1243,7 @@ fn mix_face(
 
 /// A subtitle over a cover's colour, after YouTube's explicit mark when the item has one, as a
 /// card's caption shows it; the line shows for the mark alone.
-fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla) -> Option<Div> {
+fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla, cx: &App) -> Option<Div> {
     (item.explicit || sub.is_some()).then(|| {
         div()
             .flex()
@@ -1253,8 +1251,17 @@ fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla) -> Option<Div> {
             .gap_1()
             .text_color(ink)
             .when(item.explicit, |d| d.child(explicit_mark(12., ink)))
+            .children(owner(item, cx))
             .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub)))
     })
+}
+
+/// The face of who made the card (`BrowseItem::avatar`, a community playlist's owner), a small
+/// circle before the byline that names them first (D69). YouTube Music sets it on the cover's
+/// corner, where it hides the art and reads as a badge, not a person.
+fn owner(item: &BrowseItem, cx: &App) -> Option<AnyElement> {
+    let song = SongItem { thumbnail: item.avatar.clone(), ..Default::default() };
+    item.avatar.is_some().then(|| cover(&song, 16., px(8.), 64, cx))
 }
 
 /// A release's kind and the rest of its subtitle: "Single • Foo" is ("Single", "Foo"). YouTube
@@ -1412,6 +1419,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
                     .text_xs()
                     .text_color(muted)
                     .when(mark && item.explicit, |d| d.child(explicit_mark(12., muted)))
+                    .children(owner(item, cx))
                     .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub))),
             )
         })
@@ -2085,6 +2093,7 @@ mod tests {
             is_video: false,
             is_upload: false,
             explicit: false,
+            avatar: None,
         }
     }
 

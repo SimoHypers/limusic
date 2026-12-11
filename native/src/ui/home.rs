@@ -1200,6 +1200,7 @@ fn poster(a: &TopArtist, k: &Known) -> cards::Poster {
             is_video: false,
             is_upload: false,
             explicit: false,
+            avatar: None,
         },
         banner: k.banner.clone(),
         line: format!("{plays} · {}", super::stats::listened(a.secs)),
@@ -1227,6 +1228,7 @@ fn rotation_card(a: limusic_core::stats::TopAlbum) -> BrowseItem {
         is_video: false,
         is_upload: false,
         explicit: false,
+        avatar: None,
     }
 }
 
@@ -1301,6 +1303,7 @@ fn song_card(s: innertube::SongItem) -> BrowseItem {
         is_video: false,
         is_upload: s.is_upload,
         explicit: s.explicit,
+        avatar: None,
     }
 }
 
@@ -1377,6 +1380,7 @@ mod tests {
             is_video: false,
             is_upload: false,
             explicit: false,
+            avatar: None,
         };
         Section {
             title: title.into(),

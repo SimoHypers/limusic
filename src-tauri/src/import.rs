@@ -1995,6 +1995,7 @@ mod tests {
             is_video: false,
             is_upload: false,
             explicit: false,
+            avatar: None,
         };
         assert!(
             album_score(&want, &card("1984", "Album \u{2022} Van Halen \u{2022} 1984")) >= 0.75

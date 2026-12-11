@@ -47,6 +47,7 @@ pub async fn library(state: &Arc<AppState>) -> Result<Vec<BrowseItem>, String> {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             },
         );
     }
@@ -319,6 +320,7 @@ pub fn local_playlist_card(state: &Arc<AppState>, p: &crate::db::LocalPlaylist) 
         is_video: false,
         is_upload: false,
         explicit: false,
+        avatar: None,
     }
 }
 
@@ -429,6 +431,7 @@ mod tests {
             is_video: false,
             is_upload: false,
             explicit,
+            avatar: None,
         }
     }
 
