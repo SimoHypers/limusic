@@ -19,7 +19,9 @@
 		DashboardSquare02Icon,
 		PlayListAddIcon,
 		Share08Icon,
-		UserBlock01Icon
+		UserBlock01Icon,
+		ViewIcon,
+		ViewOffSlashIcon
 	} from '@hugeicons/core-free-icons';
 	import * as api from '$lib/api';
 	import type { BrowseItem } from '$lib/api';
@@ -43,8 +45,10 @@
 		startRadio,
 		toast,
 		togglePin,
+		togglePlaylistInSidebar,
 		toggleSaved
 	} from '$lib/player.svelte';
+	import { hiddenPlaylistIds } from '$lib/personal';
 
 	let {
 		item,
@@ -63,6 +67,9 @@
 	} = $props();
 
 	const pinned = $derived(personal.pins.includes(item.id));
+	// Out of the rail's list but still in the library: the menu's way back in, since a hidden row
+	// offers no ⋯ of its own.
+	const hiddenInRail = $derived(hiddenPlaylistIds(personal).has(item.id));
 	// Already on the home grid: the menu offers the way out rather than a second copy.
 	const isPick = $derived(personal.picks.some((p) => p.id === item.id));
 	// A synced row is on the account too, and dropping only the local copy would leave the card on
@@ -249,6 +256,18 @@
 			>
 				<HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} class="h-4 w-4" />
 				{pinned ? t("player.unpin") : t("player.pin_to_top")}
+			</button>
+		{/if}
+		<!-- Off the rail, never out of the library: the playlist keeps its page, its pins and its
+		     place in Library, and this row is how it comes back. Only for a playlist the rail can
+		     show at all — one from a search result that was never saved has no row to hide. -->
+		{#if item.kind === 'playlist' && (inLib || owned)}
+			<button
+				class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
+				onclick={(e) => run(e, () => togglePlaylistInSidebar(item.id))}
+			>
+				<HugeiconsIcon icon={hiddenInRail ? ViewIcon : ViewOffSlashIcon} class="h-4 w-4" />
+				{hiddenInRail ? t('player.show_in_sidebar') : t('player.hide_from_sidebar')}
 			</button>
 		{/if}
 		{#if canQueue}

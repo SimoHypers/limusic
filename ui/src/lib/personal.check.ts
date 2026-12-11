@@ -36,7 +36,11 @@ import {
 	resetHome,
 	seedPick,
 	togglePin,
+	toggleHiddenPlaylist,
 	toggleSaved,
+	toggleSidebarPart,
+	hiddenParts,
+	hiddenPlaylistIds,
 	touchPick,
 	unsynced
 } from './personal.ts';
@@ -428,6 +432,35 @@ const qs = (x: { searches: { q: string }[] }) => x.searches.map((s) => s.q).join
 	ok(qs(old) === 'a,b', 'hydrate drops junk');
 	ok(old.searches[0].at_ms > old.searches[1].at_ms, 'a pre-sync list keeps its order');
 	ok(hydrate({}).searches.length === 0, 'an older blob has none');
+}
+
+// --- what the sidebar leaves out: chrome parts by id, playlists by browseId ----------------------
+{
+	const p = empty();
+	ok(!hiddenParts(p).has('theme'), 'the rail starts with every part on');
+	ok(toggleSidebarPart(p, 'theme') === true, 'switching a part off reports it hidden');
+	ok(hiddenParts(p).has('theme'), 'and the rail sees it gone');
+	ok(toggleSidebarPart(p, 'theme') === false, 'switching it back reports it shown');
+	ok(p.hiddenParts.length === 0, 'with nothing left behind');
+
+	toggleSidebarPart(p, 'discord');
+	ok(p.hiddenParts.join() === 'discord', 'each part is its own entry');
+
+	ok(!hiddenPlaylistIds(p).has('LM'), 'the list starts with every playlist in it');
+	toggleHiddenPlaylist(p, 'LM');
+	ok(hiddenPlaylistIds(p).has('LM'), 'a hidden playlist is out of the rail');
+	ok(!ids(p.saved).length && p.hiddenPlaylists.length === 1, 'and nothing left the library');
+	toggleHiddenPlaylist(p, 'LM');
+	ok(p.hiddenPlaylists.length === 0, 'switched back, it returns');
+
+	// A blob from before either field existed, and junk in them.
+	const old = hydrate({ pins: ['LM'] });
+	ok(old.hiddenParts.length === 0 && old.hiddenPlaylists.length === 0, 'an older blob hides nothing');
+	const dirty = hydrate({ hiddenParts: ['theme', 3, null], hiddenPlaylists: 'LM' });
+	ok(dirty.hiddenParts.join() === 'theme', 'hydrate drops non-string ids');
+	ok(dirty.hiddenPlaylists.length === 0, 'and a non-array stays empty');
+	// An id this build never rendered is kept: a newer build may have written it.
+	ok(hydrate({ hiddenParts: ['from_the_future'] }).hiddenParts.length === 1, 'unknown ids are kept');
 }
 
 // --- recent searches from a linked device (the phone's SearchState.merge) ---------------------------

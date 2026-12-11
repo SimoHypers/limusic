@@ -1110,6 +1110,18 @@ export function togglePin(id: string) {
 	return result;
 }
 
+/** Switch one part of the rail (`title`, `theme`, `discord`) on or off. */
+export function toggleSidebarPart(id: string) {
+	pl.toggleSidebarPart(personal, id);
+	savePersonal();
+}
+
+/** Show or hide one playlist in the rail's list. Nothing leaves the library. */
+export function togglePlaylistInSidebar(id: string) {
+	pl.toggleHiddenPlaylist(personal, id);
+	savePersonal();
+}
+
 // Rating state that outlives one row. A song's `rating` is a snapshot from whenever its page was
 // fetched, and the same song shows up in several places at once (a list row, its ⋯ menu, the player
 // bar). One override map keyed by videoId keeps them all telling the same story; the current track

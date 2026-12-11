@@ -41,7 +41,7 @@
 	import { copyText } from '$lib/clipboard';
 	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import * as api from '$lib/api';
-	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
+	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, personal, playback, prefs, refreshLanguage, setAutoplay, toggleSidebarPart, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
@@ -1024,6 +1024,21 @@
 							</div>
 						</section>
 						<section class={GROUP}>
+							<h3 class={LABEL}>{t('settings.sections.sidebar')}</h3>
+							<div data-settings-card class={CARD}>
+								{@render row({
+									title: t('settings.sidebar.theme'),
+									desc: t('settings.sidebar.theme_hint'),
+									control: sidebarThemeSwitch
+								})}
+								{@render row({
+									title: t('settings.sidebar.discord'),
+									desc: t('settings.sidebar.discord_hint'),
+									control: sidebarDiscordSwitch
+								})}
+							</div>
+						</section>
+						<section class={GROUP}>
 							<h3 class={LABEL}>{t('settings.sections.system')}</h3>
 							<div data-settings-card class={CARD}>
 								{@render row({
@@ -1510,6 +1525,14 @@
 {/snippet}
 
 {#snippet historySwitch()}<Switch checked={historyOn} onCheckedChange={setHistory} />{/snippet}
+{#snippet sidebarThemeSwitch()}<Switch
+		checked={!personal.hiddenParts.includes('theme')}
+		onCheckedChange={() => toggleSidebarPart('theme')}
+	/>{/snippet}
+{#snippet sidebarDiscordSwitch()}<Switch
+		checked={!personal.hiddenParts.includes('discord')}
+		onCheckedChange={() => toggleSidebarPart('discord')}
+	/>{/snippet}
 {#snippet traySwitch()}<Switch checked={trayOn} onCheckedChange={setTray} />{/snippet}
 {#snippet trackNotificationsSwitch()}<Switch
 		checked={trackNotificationsOn}
