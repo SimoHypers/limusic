@@ -107,6 +107,8 @@ struct Lit {
     held: Option<Instant>,
     /// Just added: its fades still have to be seeded at rest, or they would start lit.
     fresh: bool,
+    /// A card's copy: it lights and zooms at the cards' slower pace.
+    card: bool,
 }
 
 pub struct HoverLayer {
@@ -176,6 +178,16 @@ fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>, bool)> {
 /// draws `draw`'s copy over it. The surface itself carries no hover style and no kit control:
 /// either makes GPUI redraw the whole page when the pointer crosses it.
 pub fn report(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Div> {
+    reported(el, key, draw, false)
+}
+
+/// [`report`] for a card: its copy lights and zooms at [`motion::CARD_HOVER`] and
+/// [`motion::CARD_ZOOM`], slower than a row's, which a pointer crosses on its way down a list.
+pub fn report_card(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Div> {
+    reported(el, key, draw, true)
+}
+
+fn reported(el: Stateful<Div>, key: ElementId, draw: Draw, card: bool) -> Stateful<Div> {
     let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>> = Rc::default();
     let seen = frame.clone();
     let (pin_key, fresh) = (key.clone(), draw.clone());
@@ -216,7 +228,7 @@ pub fn report(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Div> {
     )
     .on_hover(move |on, _, cx| {
         if let Some((bounds, clip)) = frame.get() {
-            show(cx, key.clone(), draw.clone(), bounds, clip, *on);
+            show(cx, key.clone(), draw.clone(), bounds, clip, *on, card);
         }
     })
 }
@@ -255,6 +267,7 @@ fn show(
     bounds: Bounds<Pixels>,
     clip: Bounds<Pixels>,
     on: bool,
+    card: bool,
 ) {
     let layer = cx.global::<Ui>().hover.clone();
     layer.update(cx, |l, cx| {
@@ -289,6 +302,7 @@ fn show(
                         since: Some(Instant::now()),
                         held: None,
                         fresh: true,
+                        card,
                     },
                 );
             }
@@ -338,23 +352,25 @@ impl Render for HoverLayer {
                 motion::key(l.key.clone(), "zoom"),
                 motion::key(l.key.clone(), "play"),
             );
+            let (fade, zoom, reveal, curve) = match l.card {
+                true => (
+                    motion::CARD_HOVER,
+                    motion::CARD_ZOOM,
+                    motion::CARD_HOVER,
+                    motion::card_curve(),
+                ),
+                false => {
+                    (motion::HOVER, motion::ZOOM, Duration::from_millis(200), motion::hover_curve())
+                }
+            };
             let sample = |on: bool, held: bool, window: &mut Window, cx: &mut App| {
-                let curve = motion::hover_curve();
                 (
-                    motion::follow(
-                        ids.0.clone(),
-                        on,
-                        motion::HOVER,
-                        curve.clone(),
-                        false,
-                        window,
-                        cx,
-                    ),
-                    motion::follow(ids.1.clone(), on, motion::ZOOM, curve, false, window, cx),
+                    motion::follow(ids.0.clone(), on, fade, curve.clone(), false, window, cx),
+                    motion::follow(ids.1.clone(), on, zoom, curve.clone(), false, window, cx),
                     motion::follow(
                         ids.2.clone(),
                         on || held,
-                        Duration::from_millis(200),
+                        reveal,
                         enter.clone(),
                         false,
                         window,

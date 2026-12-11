@@ -1,5 +1,5 @@
-//! Home's artist cards (D68): the lineup of the artists played most, as posters printed in two tones,
-//! and the editorial card, an artist's photograph with their newest release on its corner.
+//! Home's artist cards (D68): the lineup of the artists played most, as photo posters, and the
+//! editorial card, an artist's photograph with their newest release on its corner.
 
 use super::*;
 use gpui::{Bounds, ObjectFit};
@@ -8,8 +8,6 @@ use gpui::{Bounds, ObjectFit};
 /// the narrowest the last artist is left out.
 const MIN_W: f32 = 150.;
 const MAX_W: f32 = 250.;
-/// The widest a print is baked: a banner 1080 wide is cut down to this first.
-const PRINT_W: u32 = 720;
 
 /// An artist in the lineup.
 pub struct Poster {
@@ -18,15 +16,13 @@ pub struct Poster {
     pub item: BrowseItem,
     /// Their page's banner, the headliner's picture.
     pub banner: Option<String>,
-    /// The cover of their song heard most, whose colour the print takes.
-    pub cover: Option<String>,
     /// What is under the name ("42 plays · 2 hr 10 min").
     pub line: String,
 }
 
-/// Home's lineup (D68): the artists heard most, ranked from the left, each a poster printed in two
-/// tones of their own music's colour, #1 a headliner two posters wide. Under the pointer a poster's
-/// photograph comes up through the print in its own colours. The row fills the page's width and
+/// Home's lineup (D68): the artists heard most, ranked from the left, each a poster of their own
+/// photograph, #1 a headliner two posters wide. Under the pointer the photograph drifts closer. The
+/// row fills the page's width and
 /// never pages: the posters share it, the headliner takes what they leave past `MAX_W`, and one
 /// that would come out under `MIN_W` is left out.
 pub fn lineup(
@@ -64,24 +60,14 @@ pub fn lineup(
                     .map(|a| thumb(a, 480))
                     .or(p.banner.as_deref().map(|b| wide(b, 1080))),
             };
-            let (art, print) = printed(url.as_deref(), p.cover.as_deref(), window, cx);
+            let art = url.and_then(|u| {
+                motion::resolve(&Some(super::super::covers::net(u)), window, cx).flatten()
+            });
             let id = ElementId::from(SharedString::from(format!("{key}-{i}")));
             let line = SharedString::from(p.line.clone());
             let width = if i == 0 { head } else { w };
             surface(&p.item, id, cx, move |item, id, look, live, _, cx| {
-                poster_face(
-                    item,
-                    &line,
-                    i + 1,
-                    width,
-                    h,
-                    print.clone(),
-                    art.clone(),
-                    id,
-                    look,
-                    live,
-                    cx,
-                )
+                poster_face(item, &line, i + 1, width, h, art.clone(), id, look, live, cx)
             })
         })
         .collect();
@@ -99,7 +85,6 @@ fn poster_face(
     rank: usize,
     w: f32,
     h: f32,
-    print: Option<Arc<RenderImage>>,
     art: Option<Arc<RenderImage>>,
     id: &ElementId,
     look: Look,
@@ -110,17 +95,7 @@ fn poster_face(
     let (bg, fg) = (theme.background, theme.foreground);
     let (radius, white, black) = (theme::radius_2xl(), gpui::white(), gpui::black());
     let head = rank == 1;
-    let zoom = 1. + 0.04 * look.t;
-    // The photograph's own colours, coming up through the print as the hover does.
-    let true_colour = art.filter(|_| !live && look.t > 0.).map(|art| {
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .opacity(look.t)
-            .child(layer(art, radius, zoom))
-    });
+    let zoom = 1. + 0.05 * look.zoom;
     let top = linear_gradient(
         180.,
         linear_color_stop(black.opacity(0.4), 0.),
@@ -143,8 +118,7 @@ fn poster_face(
         // Opaque, so the hover layer's copy covers the poster under it.
         .bg(theme.muted)
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
-        .children(print.map(|print| layer(print, radius, zoom)))
-        .children(true_colour)
+        .children(art.map(|art| layer(art, radius, zoom)))
         .child(div().absolute().top_0().left_0().size_full().rounded(radius).bg(top))
         .child(div().absolute().top_0().left_0().size_full().rounded(radius).bg(foot))
         .child(
@@ -216,7 +190,7 @@ pub(super) fn shot(
             Some(None) => {}
         }
     }
-    match lit_of(item.thumbnail.as_deref(), window, cx) {
+    match lit_of(item.thumbnail.as_deref(), FEATURE_W / FEATURE_H, window, cx) {
         Some((_, aura)) => Shot::Aura(aura),
         None => Shot::Loading,
     }
@@ -258,7 +232,7 @@ fn feature_face(
     let h = (w * FEATURE_H / FEATURE_W).round();
     let side = (h * 0.34).round();
     let backdrop = match shot {
-        Shot::Photo(art) => Some(layer(art, radius, 1. + 0.05 * look.t)),
+        Shot::Photo(art) => Some(layer(art, radius, 1. + 0.05 * look.zoom)),
         Shot::Aura(aura) => Some(
             canvas(
                 |_, _, _| {},
@@ -331,7 +305,11 @@ fn feature_face(
                 .rounded(inner)
                 .shadow_xl()
                 .child(div().absolute().inset_0().child(cover(&song, side, inner, 400, cx)))
-                .when(!live, |d| d.child(dim(inner, look.t)))
+                .when(!live, |d| {
+                    d.child(
+                        div().absolute().inset_0().rounded(inner).bg(black.opacity(0.45 * look.t)),
+                    )
+                })
                 .child(hairline(inner, white))
                 .when(on, |d| d.child(now_badge(cx)))
                 .child(cover_play(item, id, live, look, cx)),
@@ -341,7 +319,8 @@ fn feature_face(
 }
 
 /// The editorial card's cover as its play button: the page's card keeps a bare hit area over it, the
-/// layer's copy a play disc in its middle, the loader while the release is starting.
+/// layer's copy a bare play mark on the dimmed cover as Quick picks have it (no disc, the
+/// maintainer's call), the loader while the release is starting.
 fn cover_play(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App) -> AnyElement {
     if live {
         let (it, card) = (item.clone(), id.clone());
@@ -358,26 +337,12 @@ fn cover_play(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &Ap
             })
             .into_any_element();
     }
-    let (primary, on_primary) = (cx.theme().primary, cx.theme().primary_foreground);
+    let white = gpui::white();
     motion::reveal(
-        div().absolute().inset_0().flex().items_center().justify_center().child(
-            div()
-                .size_10()
-                .rounded_full()
-                .bg(primary)
-                .shadow_lg()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(match look.busy {
-                    Some(since) => {
-                        motion::loader(since, 26., on_primary, motion::still(cx)).into_any_element()
-                    }
-                    None => {
-                        icon("PlayIcon").size(px(18.)).text_color(on_primary).into_any_element()
-                    }
-                }),
-        ),
+        div().absolute().inset_0().flex().items_center().justify_center().child(match look.busy {
+            Some(since) => motion::loader(since, 26., white, motion::still(cx)).into_any_element(),
+            None => icon("PlayIcon").size(px(24.)).text_color(white).into_any_element(),
+        }),
         look.play,
     )
     .into_any_element()
@@ -415,89 +380,6 @@ fn wide(url: &str, w: u32) -> String {
         }
         _ => url.to_owned(),
     }
-}
-
-thread_local! {
-    /// Lineup prints by picture and the hue they were printed in, worked out once.
-    static PRINTS: RefCell<HashMap<(String, u32), Arc<RenderImage>>> = RefCell::default();
-    /// Covers' own hues (`room::accent_hue`), by cover.
-    static HUES: RefCell<HashMap<String, Option<f32>>> = RefCell::default();
-}
-
-/// The picture at `url` decoded, and its print in two tones of the colour of the cover at `cover`
-/// (the theme's own hue when it has none), once both have loaded.
-fn printed(
-    url: Option<&str>,
-    cover: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
-) -> (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>) {
-    let Some(url) = url else { return (None, None) };
-    let Some(Some(art)) =
-        motion::resolve(&Some(super::super::covers::net(url.to_owned())), window, cx)
-    else {
-        return (None, None);
-    };
-    let Some(hue) = hue_of(cover, window, cx) else { return (Some(art), None) };
-    let hue = hue.unwrap_or_else(|| cx.theme().primary.h * 360.);
-    let key = (url.to_owned(), hue.round() as u32);
-    if let Some(print) = PRINTS.with_borrow(|p| p.get(&key).cloned()) {
-        return (Some(art), Some(print));
-    }
-    let print = duotone(&art, hue);
-    if let Some(print) = &print {
-        PRINTS.with_borrow_mut(|p| {
-            // shortcut: starts over past a few dozen prints; Home shows eight at a time.
-            if p.len() >= 48 {
-                p.clear();
-            }
-            p.insert(key, print.clone())
-        });
-    }
-    (Some(art), print)
-}
-
-/// The hue of the cover at `url`: `None` while it loads, `Some(None)` when it has none to give.
-fn hue_of(url: Option<&str>, window: &mut Window, cx: &mut App) -> Option<Option<f32>> {
-    let Some(url) = url else { return Some(None) };
-    if let Some(h) = HUES.with_borrow(|h| h.get(url).copied()) {
-        return Some(h);
-    }
-    let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
-    let art = motion::resolve(&cover_src(&song, 120), window, cx)?;
-    let hue = art
-        .and_then(|a| room::rgba(&a))
-        .and_then(|c| room::accent_hue(&image::imageops::resize(&c, 32, 32, FilterType::Triangle)));
-    HUES.with_borrow_mut(|h| {
-        if h.len() >= 512 {
-            h.clear();
-        }
-        h.insert(url.to_owned(), hue)
-    });
-    Some(hue)
-}
-
-/// `art` printed in two tones (D68), as a screen print or a festival poster would have it: its
-/// shadows a deep shade a little round the wheel from `hue`, its lights a bright tint of `hue`,
-/// with a little more contrast than the photograph had.
-fn duotone(art: &RenderImage, hue: f32) -> Option<Arc<RenderImage>> {
-    let mut img = room::rgba(art)?;
-    if img.width() > PRINT_W {
-        let h = (img.height() as f32 * PRINT_W as f32 / img.width() as f32).round().max(1.);
-        img = image::imageops::resize(&img, PRINT_W, h as u32, FilterType::Triangle);
-    }
-    let tone =
-        |h: f32, s: f32, l: f32| -> Rgba { gpui::hsla(h.rem_euclid(360.) / 360., s, l, 1.).into() };
-    let (dark, light) = (tone(hue - 30., 0.6, 0.09), tone(hue, 0.85, 0.7));
-    let raw = img.as_raw();
-    Some(room::render(img.width(), img.height(), |i| {
-        let p = &raw[i * 4..i * 4 + 3];
-        let y = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.;
-        let x = ((y - 0.06) / 0.88).clamp(0., 1.);
-        let t = x * x * (3. - 2. * x);
-        let mix = |a: f32, b: f32| (a + (b - a) * t) * 255.;
-        [mix(dark.r, light.r), mix(dark.g, light.g), mix(dark.b, light.b), 255.]
-    }))
 }
 
 #[cfg(test)]

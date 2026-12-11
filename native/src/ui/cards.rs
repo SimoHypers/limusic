@@ -485,7 +485,7 @@ where
     let draw: Draw =
         Rc::new(move |look, _, cx| f(&copy, &key, look, false, on, cx).into_any_element());
     let menu = item.clone();
-    hover::report(face(item, &id, Look::REST, true, on, cx), id, draw)
+    hover::report_card(face(item, &id, Look::REST, true, on, cx), id, draw)
         .context_menu(move |m, window, cx| item_menu(m, &menu, window, cx))
         .into_any_element()
 }
@@ -1018,10 +1018,10 @@ fn lead(
 /// A cover decoded and its aura (`aura`): what an aura card draws once its cover has loaded.
 type Lit = (Arc<RenderImage>, Arc<RenderImage>);
 
-/// An aura card `w` by `h` (D68); a tile is one at a smaller size, its words smaller. The card is
-/// its cover's own colours, blurred and deepened until white reads anywhere on it, lit from the
-/// top; the cover floats on it, inset by the same margin on three sides, and zooms inside its
-/// frame on hover. No panel and no seam: the cover used to run its right third into a flat panel
+/// An aura card `w` by `h` (D68, D69); a tile is one at a smaller size, its words smaller. The
+/// card is its cover's own light ([`aura`]), deeper toward the words; the cover floats on it, inset
+/// by the same margin on three sides, and under the pointer the cover and its light drift closer
+/// together. No panel and no seam: the cover used to run its right third into a flat panel
 /// of one colour, which read as a grey box with a smear down its edge. Until the cover has loaded,
 /// the card is its tint.
 #[allow(clippy::too_many_arguments)]
@@ -1047,14 +1047,9 @@ fn lead_face(
     let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
     // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
     let picture = match art {
-        Some(art) => zoomed_cover(art, side, inner, 1. + 0.06 * look.t),
+        Some(art) => zoomed_cover(art, side, inner, 1. + 0.06 * look.zoom),
         None => cover(&song, side, inner, 400, cx),
     };
-    let sheen = linear_gradient(
-        180.,
-        linear_color_stop(white.opacity(0.09), 0.),
-        linear_color_stop(white.opacity(0.), 0.6),
-    );
     let (kind, sub) = release(item);
     // Every tile carries its kind: a playlist names none in its subtitle (D63).
     let kind = kind.or_else(|| match item.kind {
@@ -1091,11 +1086,14 @@ fn lead_face(
         // Opaque, so the hover layer's copy covers the card under it.
         .bg(tint)
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        // The light drifts closer with the cover under the pointer.
         .children(aura.map(|aura| {
+            let grow = 1. + 0.06 * look.zoom;
             canvas(
                 |_, _, _| {},
                 move |b, _, window, _| {
-                    room::stretch_round(window, b, b, aura.clone(), Corners::all(radius))
+                    let at = gpui::Bounds::centered_at(b.center(), b.size.map(|d| d * grow));
+                    room::stretch_round(window, b, at, aura.clone(), Corners::all(radius))
                 },
             )
             .absolute()
@@ -1103,19 +1101,6 @@ fn lead_face(
             .left_0()
             .size_full()
         }))
-        // Lit from the top, and a little more under the pointer.
-        .child(div().absolute().top_0().left_0().size_full().rounded(radius).bg(sheen))
-        .when(!live, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .rounded(radius)
-                    .bg(white.opacity(0.05 * look.t)),
-            )
-        })
         .child(
             div()
                 .relative()
@@ -1336,44 +1321,69 @@ fn shade(c: Hsla) -> Hsla {
 }
 
 thread_local! {
-    /// Aura cards' lights by cover, worked out once: a cover's colours never change.
-    static AURAS: RefCell<HashMap<String, Arc<RenderImage>>> = RefCell::default();
+    /// Aura cards' lights by cover and card shape (`aspect` in quarters), worked out once: a
+    /// cover's colours never change.
+    static AURAS: RefCell<HashMap<(String, u32), Arc<RenderImage>>> = RefCell::default();
 }
 
-/// The cover at `url` decoded, and its aura, once it has loaded (read in the render that draws it,
-/// D51).
-fn lit_of(url: Option<&str>, window: &mut Window, cx: &mut App) -> Option<Lit> {
+/// The cover at `url` decoded, and its aura for a card `aspect` times as wide as tall, once it has
+/// loaded (read in the render that draws it, D51).
+fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
     let url = url?;
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
     let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
-    if let Some(aura) = AURAS.with_borrow(|a| a.get(url).cloned()) {
+    // Shapes a quarter apart share a light: the stretch between them does not show.
+    let key = (url.to_owned(), (aspect * 4.).round().max(1.) as u32);
+    if let Some(aura) = AURAS.with_borrow(|a| a.get(&key).cloned()) {
         return Some((art, aura));
     }
-    let aura = aura(&art)?;
+    let aura = aura(&art, key.1 as f32 / 4.)?;
     AURAS.with_borrow_mut(|a| {
-        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 24px blur.
+        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 64px blur.
         if a.len() >= 512 {
             a.clear();
         }
-        a.insert(url.to_owned(), aura.clone())
+        a.insert(key, aura.clone())
     });
     Some((art, aura))
 }
 
-/// A cover blurred into a small picture of its own colours (D68), stretched over a card: each part
-/// keeps its hue and its place in the light, deepened into the dark half so white reads anywhere,
-/// and a little richer, since a blur this heavy averages colour away.
-fn aura(art: &RenderImage) -> Option<Arc<RenderImage>> {
-    const N: u32 = 24;
-    let small = image::imageops::resize(&room::rgba(art)?, N, N, FilterType::Triangle);
+/// A cover's light for a card `aspect` times as wide as tall (D69): the cover laid across the card
+/// as `object-fit: cover` lays it, blurred until only its fields of colour are left, made richer,
+/// since a blur this heavy averages colour away, and dimmed by brightness, never by lightness:
+/// lowering a yellow's HSL lightness turns it olive, which is what made the first aura read as
+/// mud. Deeper toward the words' side, so white reads there on any cover. Baked at the card's own
+/// shape, so nothing in it is stretched one way more than the other.
+fn aura(art: &RenderImage, aspect: f32) -> Option<Arc<RenderImage>> {
+    const N: usize = 64;
+    const W: u32 = 160;
+    let rows = ((W as f32 / aspect).round() as u32).clamp(8, W);
+    let small =
+        image::imageops::resize(&room::rgba(art)?, N as u32, N as u32, FilterType::Triangle);
     let mut px = room::floats(&small);
-    room::blur(&mut px, N as usize, 2);
-    Some(room::render(N, N, |i| {
-        let [r, g, b] = [px[i * 3], px[i * 3 + 1], px[i * 3 + 2]].map(|c| c / 255.);
-        let c: Hsla = Rgba { r, g, b, a: 1. }.into();
-        let c: Rgba = Hsla { s: (c.s * 1.2).min(0.7), l: 0.07 + c.l * 0.28, a: 1., ..c }.into();
-        [c.r * 255., c.g * 255., c.b * 255., 255.]
+    // About a tenth of the cover's side: on a card 500 px wide, a 60 px blur.
+    room::blur(&mut px, N, 7);
+    let band = rows as f32 / W as f32;
+    Some(room::render(W, rows, |i| {
+        let u = ((i as u32 % W) as f32 + 0.5) / W as f32;
+        let v = ((i as u32 / W) as f32 + 0.5) / rows as f32;
+        let (x, y) = (u * N as f32 - 0.5, (0.5 + (v - 0.5) * band) * N as f32 - 0.5);
+        let c = room::sample(&px, N, x, y).map(|c| c / 255.);
+        let [r, g, b] = aura_pixel(c, u);
+        [r * 255., g * 255., b * 255., 255.]
     }))
+}
+
+/// One pixel of [`aura`]: `c` (0 to 1) half again as saturated about its own luma, brought down
+/// to a luma of at most 0.4, then shaded toward the card's right edge (`u` 1).
+fn aura_pixel(c: [f32; 3], u: f32) -> [f32; 3] {
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let y = luma(c);
+    let rich = c.map(|v| (y + (v - y) * 1.5).clamp(0., 1.));
+    let dim = 0.8f32.min(0.4 / luma(rich).max(0.01));
+    let x = ((u - 0.35) / 0.65).clamp(0., 1.);
+    let shade = 1. - 0.45 * x * x * (3. - 2. * x);
+    rich.map(|v| v * dim * shade)
 }
 
 /// A card's title and subtitle under its picture. `mark` puts YouTube's explicit mark in front of
@@ -1878,10 +1888,13 @@ pub fn seeded_shelf(
     };
     // Aura cards' covers and lights, and editorial cards' photographs, read in the same render.
     let lits: Vec<Option<Lit>> = match shape {
-        Shape::Lead | Shape::Tiles => items[shown.clone()]
-            .iter()
-            .map(|i| lit_of(i.thumbnail.as_deref(), window, cx))
-            .collect(),
+        Shape::Lead | Shape::Tiles => {
+            let aspect = w / if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
+            items[shown.clone()]
+                .iter()
+                .map(|i| lit_of(i.thumbnail.as_deref(), aspect, window, cx))
+                .collect()
+        }
         _ => Vec::new(),
     };
     let photos: Vec<spotlight::Shot> = match shape {
@@ -2044,6 +2057,19 @@ pub fn grid_row(key: &str, items: &[BrowseItem], r: usize, cols: usize, cx: &App
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_aura_dims_a_colour_without_turning_it_and_deepens_toward_the_words() {
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let yellow = aura_pixel([0.95, 0.85, 0.2], 0.);
+        // Still yellow: red and green stay together, well over blue (an olive would sink green).
+        assert!(yellow[1] / yellow[0] > 0.8 && yellow[2] < 0.5 * yellow[1], "{yellow:?}");
+        assert!(luma(yellow) <= 0.41, "{yellow:?}");
+        let (left, right) = (aura_pixel([0.3, 0.4, 0.8], 0.), aura_pixel([0.3, 0.4, 0.8], 1.));
+        assert!(luma(right) < 0.6 * luma(left), "{left:?} {right:?}");
+        // A dark cover stays dark.
+        assert!(luma(aura_pixel([0.05, 0.05, 0.06], 0.)) < 0.05);
+    }
 
     fn item(kind: &'static str) -> BrowseItem {
         BrowseItem {

@@ -1250,6 +1250,26 @@ grow (`cards::FILL`, set by Home around its rows). Home sends YouTube nothing fo
 except the artists' pages, and those only through `artists::refresh`. A wide card in a cover's
 colours is an aura card, not a panel beside the cover.
 
+### D69. Cards hover slower; the aura is baked to the card; the lineup is photographs (2026-12-11, from the maintainer)
+Refines D25, D68.
+**Decision:** a card's hover (everything drawn through `cards::surface`) lights in 320 ms and its
+picture drifts closer over 700 ms, both on CSS's `ease` (`motion::CARD_HOVER`, `CARD_ZOOM`,
+`card_curve`, reported with `hover::report_card`); rows, buttons and folders keep the web's 150 ms.
+The aura card's light is baked at the card's own shape (a 64 px cover blurred by about a tenth of
+its side, laid across the card as `object-fit: cover` lays it, 160 px wide), half again as
+saturated, dimmed by brightness to a luma of at most 0.4 and deeper toward the words; no sheen
+from the top, and under the pointer the light drifts closer with the cover. The lineup's posters
+show the artist's own photograph at rest: no two-tone print. The editorial card's cover shows a
+bare white play mark on its dimmed cover under the pointer, as Quick picks' tiles do, never an
+accent disc.
+**Why:** the maintainer found the hovers too fast on Home, the first aura weird (a 24 px square
+stretched across a card twice as wide, dimmed by HSL lightness, which turns yellows olive and
+every cover a shade of mud), and did not want the print. A row is crossed on the way down a list,
+so it keeps the quick hover; a card is looked at.
+**Binds:** a card surface reports with `hover::report_card`; a row or control with `hover::report`.
+Darken a cover's colour by brightness (scale its RGB), never by HSL lightness. A Home picture of
+an artist is their photograph as it is: no filter at rest.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

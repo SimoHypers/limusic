@@ -134,10 +134,15 @@ help right now: see "What to test" in [README.md](README.md).
       (fdc9d96a); lead cards and tiles as aura cards in their covers' own light; Latest from your
       artists, editorial cards of each artist's newest release on their banner, new in the native
       app
+- [x] Ninth pass (D69): cards hover slower than rows; the aura baked to the card's shape, richer
+      and without the mud; the lineup shows the artists' own photographs; the editorial card's
+      play mark without the accent disc
+- [ ] From the community: the playlist owner's avatar, beside their name, not on the cover
+      (waiting on a signed-in home reply to find where YouTube puts it)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
-- [x] Your artists from Stats: the week's artists as a lineup of two-tone posters, their pages
+- [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages

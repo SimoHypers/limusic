@@ -1202,7 +1202,6 @@ fn poster(a: &TopArtist, k: &Known) -> cards::Poster {
             explicit: false,
         },
         banner: k.banner.clone(),
-        cover: a.thumbnail.clone(),
         line: format!("{plays} · {}", super::stats::listened(a.secs)),
     }
 }

@@ -60,10 +60,10 @@ the pinned crate.
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
 | A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63). Built with `cards::FILL` set, a row too short for the page grows its cards to reach the right edge (D68) |
-| A wide card in its cover's colours (`Lead`, `Tiles`) | The aura card (`cards::lead_face`): `lit_of` gives the decoded cover and its `aura`, a 24 px blur of it stretched over the card; the cover floats on it inset, zoomed in its frame on hover. Never a flat panel beside the cover (D68) |
+| A wide card in its cover's colours (`Lead`, `Tiles`) | The aura card (`cards::lead_face`): `lit_of(url, aspect)` gives the decoded cover and its `aura`, baked at the card's shape, richer and dimmed by brightness, never HSL lightness; the cover floats on it inset, and both drift closer on hover. Never a flat panel beside the cover (D68, D69) |
 | A word on a card's picture (STATION, a play count) | A `cards::Tag` at the picture's bottom right, fading out as the ⋯ fades in over that corner (D63) |
 | A Home row from this device (Jump back in, Your artists, Heavy rotation, Latest from your artists, Around this hour) | A fixed row after Top picks (`JUMP`, `ARTISTS`, `ROTATION`, `LATEST`, `HOUR`), filled from SQLite or a `native_` setting, empty below its floor and on a mood's feed, re-measured with `splice` when it lands (D61). The only YouTube requests are the artists' pages, kept between sessions by `artists::refresh` (D68) |
-| An artist picture on Home (the lineup, an editorial card) | `cards::lineup` (posters printed in two tones, `spotlight::duotone`) and `Shape::Feature` with a `cards::Story` per item. A banner is sized with `spotlight::wide`, never `thumb`, which squares it (D68) |
+| An artist picture on Home (the lineup, an editorial card) | `cards::lineup` (the artist's photograph as it is, no filter at rest) and `Shape::Feature` with a `cards::Story` per item; the editorial cover plays with a bare white mark, no accent disc (D69). A banner is sized with `spotlight::wide`, never `thumb`, which squares it (D68) |
 | A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
@@ -86,11 +86,11 @@ the pinned crate.
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
-| `transition-colors` hover on a card or row | The hover layer (rule 3) |
+| `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
 | Hover on something above the page (panel, dialog, tabs) | `motion::hovered(id, \|hover, window, cx\| ..)` fading in place (D26) |
 | `in:fade`, `in:fly` (something arriving) | `motion::arrive(id, key, dur, &easing, window, cx)` driving opacity |
 | Toggle transitions | `motion::follow(id, on, dur, easing, moves, window, cx)` (0..1, reverses midway) |
-| Durations, curves | `motion::fast/normal/slow(cx)` (150/220/320), `motion::HOVER`, `CROSSFADE`, `SETTLE`, `POP`, `RISE`; `motion::enter(cx)`, `moving(cx)`, `hover_curve()`; colour fades `motion::mix` |
+| Durations, curves | `motion::fast/normal/slow(cx)` (150/220/320), `motion::HOVER`, `CARD_HOVER`, `CARD_ZOOM`, `CROSSFADE`, `SETTLE`, `POP`, `RISE`; `motion::enter(cx)`, `moving(cx)`, `hover_curve()`, `card_curve()`; colour fades `motion::mix` |
 | Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
 | Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
@@ -490,6 +490,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A card that opens on a mark in a row is a `hoverable_tooltip` holding a small view.** It stays
   open while the pointer is on it, its links take clicks, and it vanishes with its row. The
   default show delay is 500 ms; set `tooltip_show_delay` (the saved card, 2026-12-11).
+- **Darken a cover's colour by scaling its RGB, never by lowering HSL lightness**: a yellow
+  taken down in lightness turns olive, and a whole card of it reads as mud. Bake a blur at the
+  shape it is drawn at: a square stretched across a wide card smears sideways (D69).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).
