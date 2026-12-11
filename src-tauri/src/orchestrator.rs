@@ -387,9 +387,10 @@ impl Orchestrator {
                     continue;
                 }
                 let client_sts = if client.use_signature_timestamp { sts } else { None };
-                let (key, answered) =
+                let (key, answered, refused) =
                     self.player(key, client, video_id, playlist_id, client_sts, client_pot).await;
-                reached |= answered.is_ok();
+                reached |= answered.is_ok() || refused.is_some();
+                login_wanted |= refused.as_deref() == Some("LOGIN_REQUIRED");
                 match answered {
                     Ok(r) if r.playability_status.is_ok() => (key.to_owned(), r),
                     Ok(r) => {
@@ -779,7 +780,8 @@ impl Orchestrator {
             Some(vd) if client.use_web_po_tokens => self.potoken.get_session_po_token(&vd).await,
             _ => None,
         };
-        let (key, answered) = self.player(key, client, video_id, None, sts, pot.as_deref()).await;
+        let (key, answered, _) =
+            self.player(key, client, video_id, None, sts, pot.as_deref()).await;
         playback_ping(&answered.ok()?, key)
     }
 
@@ -841,7 +843,7 @@ impl Orchestrator {
     /// #292), so it could only ever hand the view a stream that dies mid-clip.
     async fn direct_video(&self, key: &str, video_id: &str, max_height: i32) -> Option<String> {
         let client = self.clients.get(key)?;
-        let (key, answered) = self.player(key, client, video_id, None, None, None).await;
+        let (key, answered, _) = self.player(key, client, video_id, None, None, None).await;
         let resp = match answered {
             Ok(r) => r,
             Err(e) => {
@@ -865,7 +867,9 @@ impl Orchestrator {
 
     /// `/player` as `key`, then as its stand-in when `key` refused (`innertube::stand_in`): VISIONOS
     /// 1.02 for a 0.1 that answered a 4xx or not OK (#960). Hands back the key that answered, so the
-    /// stream's headers, the logs and the stream source name the version that served the URL.
+    /// stream's headers, the logs and the stream source name the version that served the URL. The
+    /// third value is the refused answer's status when the stand-in was asked: YouTube did answer,
+    /// and its LOGIN_REQUIRED still counts toward "sign in" (#292).
     async fn player<'k>(
         &self,
         key: &'k str,
@@ -874,21 +878,19 @@ impl Orchestrator {
         playlist_id: Option<&str>,
         sts: Option<i32>,
         pot: Option<&str>,
-    ) -> (&'k str, Result<PlayerResponse, innertube::Error>) {
+    ) -> (&'k str, Result<PlayerResponse, innertube::Error>, Option<String>) {
         let answered = self.it.player(client, video_id, playlist_id, sts, pot).await;
         let stand_in = innertube::stand_in(key)
             .filter(|_| innertube::player_refused(&answered))
             .and_then(|k| Some((k, self.clients.get(k)?)));
-        let Some((to, stand_in)) = stand_in else { return (key, answered) };
-        let why = match &answered {
-            Ok(r) => {
-                crate::import::note_playability(r.playability_status.reason.as_deref());
-                r.playability_status.status.clone()
-            }
-            Err(e) => e.to_string(),
-        };
-        tracing::info!(video_id, client = key, why = %why, to, "refused, asking its stand-in");
-        (to, self.it.player(stand_in, video_id, playlist_id, sts, pot).await)
+        let Some((to, stand_in)) = stand_in else { return (key, answered, None) };
+        let refused = answered.as_ref().ok().map(|r| {
+            crate::import::note_playability(r.playability_status.reason.as_deref());
+            r.playability_status.status.clone()
+        });
+        let why = answered.as_ref().err().map(ToString::to_string).or_else(|| refused.clone());
+        tracing::info!(video_id, client = key, why, to, "refused, asking its stand-in");
+        (to, self.it.player(stand_in, video_id, playlist_id, sts, pot).await, refused)
     }
 
     /// `n`-transform, then `&pot=` for a PoToken client (context/05, 06). A step that fails leaves
