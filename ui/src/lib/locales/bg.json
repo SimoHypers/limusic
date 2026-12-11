@@ -1187,7 +1187,16 @@
 	},
 	"karaoke": {
 		"consent": {
-			"source": "Инсталирано от GitHub (TRvlvr/model_repo), официалният източник на модела."
+			"source": "Инсталирано от GitHub (TRvlvr/model_repo), официалният източник на модела.",
+			"runtime": "ONNX Runtime (Microsoft, лиценз MIT) също се изтегля, от официалния му релийз в GitHub."
+		},
+		"panel": {
+			"now_ready": "Вокалите махнати",
+			"now_starting": "Подготвя се тази песен",
+			"now_progress": "{pct}% готово",
+			"now_progress_eta": "{pct}% готово, остават около {min} мин.",
+			"now_progress_soon": "{pct}% готово, остава още малко",
+			"now_swap": "Вокалите изчезват в момента, в който всичко е готово – точно там, където се намираш в песента."
 		}
 	}
 }

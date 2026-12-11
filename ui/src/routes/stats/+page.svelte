@@ -55,6 +55,12 @@
 		type Bar
 	} from '$lib/stats';
 	import { currentLocale, t } from '$lib/i18n.svelte';
+	import { link } from '$lib/link.svelte';
+
+	// Plays from a linked device that shares history count here too, so the line says where.
+	const onDevice = $derived(
+		link.devices.some((d) => d.share) ? 'stats.on_linked' : 'stats.on_device'
+	);
 
 	// The app-wide icon weight (layout.css) since that rule came in. This page set it first, when the
 	// thin 1.5 default read faint next to the big numbers and the charts.
@@ -387,7 +393,7 @@
 			</div>
 			<h2 class="font-heading text-xl font-bold tracking-tight">{t('stats.empty_title')}</h2>
 			<p class="max-w-sm text-sm text-muted-foreground">{t('stats.empty')}</p>
-			<p class="max-w-sm text-xs text-muted-foreground/70">{t('stats.on_device')}</p>
+			<p class="max-w-sm text-xs text-muted-foreground/70">{t(onDevice)}</p>
 		</div>
 	{:else if stats}
 		<div class="content-in flex flex-col gap-12 px-6 pb-10 pt-12">
@@ -540,7 +546,7 @@
 			{/if}
 
 			<footer class="flex flex-wrap items-center justify-between gap-3 pt-4">
-				<p class="text-xs text-muted-foreground">{t('stats.on_device')}</p>
+				<p class="text-xs text-muted-foreground">{t(onDevice)}</p>
 				<Button
 					variant="ghost"
 					size="sm"

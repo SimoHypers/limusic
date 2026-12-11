@@ -802,3 +802,158 @@ fn clock_reads_follow_the_wall_clock_at_any_tempo() {
     }
     p.stop().unwrap();
 }
+
+/// Serves `body` over loopback HTTP, `rate` bytes a second (`None` for as fast as it goes), the way
+/// a googlevideo link that only just keeps up does (#956). The first MiB goes at full speed, as the
+/// first piece did in that log; trickled, ffmpeg's probe alone takes seconds. Honours
+/// `Range: bytes=X-`, which is how mpv seeks, and stops writing when mpv hangs up.
+fn trickle_server(body: Vec<u8>, rate: Option<usize>) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/song.wav", listener.local_addr().unwrap());
+    let body = Arc::new(body);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let (Ok(mut conn), body) = (conn, body.clone()) else { return };
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(conn.try_clone().unwrap());
+                let mut from = None;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line.trim() != "" {
+                    let lower = line.trim().to_ascii_lowercase();
+                    if let Some(r) = lower.strip_prefix("range: bytes=") {
+                        from = r.split('-').next().and_then(|n| n.parse::<usize>().ok());
+                    }
+                    line.clear();
+                }
+                let start = from.unwrap_or(0).min(body.len());
+                let (total, last) = (body.len(), body.len() - 1);
+                let head = match from {
+                    Some(_) => format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{last}/{total}\r\n"
+                    ),
+                    None => "HTTP/1.1 200 OK\r\n".to_owned(),
+                };
+                let head = format!(
+                    "{head}Content-Type: audio/wav\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    total - start
+                );
+                if conn.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let piece = rate.map_or(total, |r| r / 20);
+                let mut at = start;
+                for chunk in body[start..].chunks(piece) {
+                    if conn.write_all(chunk).is_err() {
+                        return; // mpv hung up: a seek, or another file
+                    }
+                    at += chunk.len();
+                    if rate.is_some() && at > 1 << 20 {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            });
+        }
+    });
+    url
+}
+
+fn tone_wav(name: &str, seconds: f64) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    wav(&path, seconds, |t| tone(440.0, t));
+    std::fs::read(path).unwrap()
+}
+
+/// Every event until `deadline`, without blocking the caller past it.
+fn drain(rx: &mut UnboundedReceiver<PlayerEvent>, until: Instant) -> Vec<PlayerEvent> {
+    let mut seen = Vec::new();
+    while Instant::now() < until {
+        match rx.try_recv() {
+            Ok(e) => seen.push(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    seen
+}
+
+fn starving(seen: &[PlayerEvent]) -> usize {
+    seen.iter().filter(|e| matches!(e, PlayerEvent::Starving(_))).count()
+}
+
+/// #956 against the real player: a link trickling below the bitrate keeps mpv running dry. It is
+/// reported once, naming the file, and the app's recovery (the same track from a fresh link, at
+/// the position it had reached) carries on from there without another report.
+#[test]
+fn a_stream_slower_than_playback_is_reported_once() {
+    // 48 kHz stereo s16 is 192 KB/s, so 110 KB/s runs dry every second or so.
+    let song = tone_wav("slow.wav", 60.0);
+    let slow = trickle_server(song.clone(), Some(110_000));
+    let fresh = trickle_server(song, None);
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    p.mpv().set_property("ao", "null").unwrap();
+    let mut rx = p.take_events().unwrap();
+    p.load(&slow, &HashMap::new(), None, None, false).unwrap();
+    p.play().unwrap();
+
+    let t0 = Instant::now();
+    let mut seen = Vec::new();
+    let path = loop {
+        assert!(t0.elapsed() < Duration::from_secs(25), "never reported, saw {seen:?}");
+        if let Ok(e) = rx.try_recv() {
+            if let PlayerEvent::Starving(path) = &e {
+                break path.clone();
+            }
+            seen.push(e);
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert_eq!(path, slow, "the report names the file mpv was given");
+    // Not before the grace after the load, where buffering is the connection filling.
+    assert!(t0.elapsed() >= super::starve::GRACE, "reported after {:?}", t0.elapsed());
+    // Still the same starving stream, but it has been said once already.
+    assert_eq!(starving(&drain(&mut rx, Instant::now() + Duration::from_secs(3))), 0);
+
+    let pos = p.clock().expect("a position to resume at");
+    p.load(&fresh, &HashMap::new(), None, Some(pos), false).unwrap();
+    p.play().unwrap();
+    wait_for("the fresh link plays", 5.0, || p.clock().is_some_and(|c| c > pos + 0.5));
+    let resumed = p.mpv().get_property::<f64>("time-pos").unwrap();
+    assert!((pos..pos + 3.0).contains(&resumed), "resumed at {resumed}, left at {pos}");
+    // Past the grace on a link that keeps up: nothing more to report.
+    let after = drain(&mut rx, Instant::now() + super::starve::GRACE + Duration::from_secs(3));
+    assert_eq!(starving(&after), 0, "{after:?}");
+    assert!(p.clock().is_some_and(|c| c > pos + 5.0), "fresh link stalled");
+}
+
+/// The buffering a seek causes is expected, even on a slow link: a listener scrubbing through a
+/// song must not have it reloaded under them.
+#[test]
+fn buffering_after_seeks_is_not_starving() {
+    let slow = trickle_server(tone_wav("seek.wav", 60.0), Some(110_000));
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Player::new(dir.path().to_str().unwrap()).unwrap();
+    p.mpv().set_property("ao", "null").unwrap();
+    let mut rx = p.take_events().unwrap();
+    p.load(&slow, &HashMap::new(), None, None, false).unwrap();
+    p.play().unwrap();
+    // A seek before the file is open is refused.
+    wait_for("playback", 10.0, || p.clock().is_some_and(|c| c > 0.1));
+    let (mut seen, mut dry_outs, mut dry) = (Vec::new(), 0, false);
+    // Longer than the slow link above takes to be reported, one seek inside every grace.
+    for target in [10.0, 20.0, 30.0, 15.0, 25.0, 35.0, 5.0] {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            seen.extend(drain(&mut rx, Instant::now() + Duration::from_millis(20)));
+            let now = p.mpv().get_property::<bool>("paused-for-cache").unwrap_or(false);
+            dry_outs += usize::from(now && !dry);
+            dry = now;
+        }
+        p.seek(target).unwrap();
+    }
+    // Otherwise this passes on a link that never ran dry at all.
+    assert!(dry_outs >= 2 * super::starve::COUNT, "only {dry_outs} dry-outs");
+    assert_eq!(starving(&seen), 0, "{seen:?}");
+}

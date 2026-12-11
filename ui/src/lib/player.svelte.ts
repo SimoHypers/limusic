@@ -1,6 +1,7 @@
 // Shared reactive app state (playback + auth), set up ONCE by the root layout. Components import
 // `playback`/`auth` and read them reactively; the Rust side drives them via Tauri events.
 // context/11 UI contract — this module only calls commands / subscribes to events.
+import { setWebPref } from './webprefs';
 import { browser } from '$app/environment';
 import * as api from './api';
 import type {
@@ -18,7 +19,7 @@ import { applyLinkState, link } from './link.svelte';
 import { clearCached, invalidateCached, LIBRARY_SONGS_KEY } from './pagecache';
 import * as pl from './personal';
 import type { Personal } from './personal';
-import { appearance } from './theme.svelte';
+import { appearance, applyLinkedLook, pushLook } from './theme.svelte';
 import { currentLocale, pushLocaleToRust, t } from './i18n.svelte';
 import { friendlyNetError, isUnreachable } from './neterr';
 import { whenBackOnline } from './reconnect';
@@ -797,10 +798,20 @@ if (browser) {
 function savePersonal() {
 	if (!browser) return;
 	try {
-		localStorage.setItem(PERSONAL_KEY, JSON.stringify(personal));
+		setWebPref(PERSONAL_KEY, JSON.stringify(personal));
 	} catch {
 		// Quota or a locked store: personalization is best-effort, never fatal.
 	}
+}
+
+/** Recent searches out to linked devices (src-tauri/src/devicelink/sync.rs), 500 ms after the
+ *  last change like the phone. `now` at startup, so the link has them before anyone says hello. */
+let searchPush: ReturnType<typeof setTimeout> | undefined;
+function pushSearches(now = false) {
+	clearTimeout(searchPush);
+	const send = () => api.linkSyncSearches($state.snapshot(pl.searchState(personal))).catch(() => {});
+	if (now) send();
+	else searchPush = setTimeout(send, 500);
 }
 
 /** Add to Shortcuts (evicting the tile gone longest unplayed when the grid is full). */
@@ -876,15 +887,19 @@ export function touchPick(id: string) {
 
 /** The search page's history: a query it ran, one the user took out, or all of them. */
 export function noteSearch(query: string) {
-	if (pl.noteSearch(personal, query)) savePersonal();
+	if (!pl.noteSearch(personal, query)) return;
+	savePersonal();
+	pushSearches();
 }
 export function forgetSearch(query: string) {
 	pl.forgetSearch(personal, query);
 	savePersonal();
+	pushSearches();
 }
 export function clearSearches() {
-	personal.searches = [];
+	pl.clearSearches(personal);
 	savePersonal();
+	pushSearches();
 }
 
 /**
@@ -1636,6 +1651,7 @@ export const ui = $state({
 	ltOpen: false, // the Listen Together modal
 	ltPendingInvite: null as string | null, // pre-filled invite from a `limusic://listen/...` deep link
 	linkOpen: false, // the "open a pasted link" modal
+	backupMode: null as 'export' | 'restore' | null, // the backup dialog, in the direction it was opened
 	paletteOpen: false, // the Ctrl+K search palette
 	theaterOpen: false, // fullscreen theater view (artwork + lyrics and/or queue)
 	recapOpen: false, // the year's Recap, a full-window story over the app (Recap.svelte)
@@ -1701,7 +1717,7 @@ export function openChannelPicker(required = false) {
 
 export function toggleSidebar() {
 	ui.sidebarCollapsed = !ui.sidebarCollapsed;
-	localStorage.setItem('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
+	setWebPref('sidebar_collapsed', ui.sidebarCollapsed ? '1' : '0');
 }
 
 export type Toast = { msg: string; kind: 'info' | 'success' | 'error'; action?: ToastAction };
@@ -2266,6 +2282,18 @@ export function initApp(mini = false): () => void {
 		})
 		.catch(() => {});
 	if (mini) return teardown;
+	// Searches and the look shared with linked devices (src-tauri/src/devicelink/sync.rs). Main
+	// window only: it owns both, and the mini player would apply each twice.
+	subs.push(
+		api.onLinkSyncSearches((s) => {
+			if (!pl.mergeSearches(personal, s)) return;
+			savePersonal();
+			pushSearches();
+		}),
+		api.onLinkSyncTheme(applyLinkedLook)
+	);
+	pushSearches(true);
+	pushLook();
 	// A reload after a dead or hung web process leaves a notice in Rust (#807): this page may be
 	// that reload, and a later one of the mini player's arrives as an event. Main only, so the
 	// mini player's own reload does not take a notice it never shows.

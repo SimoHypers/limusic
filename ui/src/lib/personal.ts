@@ -13,6 +13,8 @@ export const MAX_PICKS = 18;
 export const MAX_PINS = 3;
 const MAX_RECENT = 100;
 export const MAX_SEARCHES = 10;
+/** Removals kept so a linked device that still has the search learns it went. */
+const MAX_REMOVED = 50;
 
 /**
   * A Shortcuts tile — always something the user added by hand. Array order in `picks` IS display
@@ -63,8 +65,22 @@ export type Personal = {
 	dismissedSeeds: string[];
 	home: HomeLayout;
 	/** Queries run on the search page, newest first, at most MAX_SEARCHES. */
-	searches: string[];
+	searches: SearchMark[];
+	/** Searches taken out, newest first, and when the list was last cleared (unix ms): what a
+	 *  linked device merges with, so a search removed here goes there too. */
+	searchesRemoved: SearchMark[];
+	searchesClearedAt: number;
 };
+
+/** A recent search, or the removal of one, and when (unix ms). The device link's field names. */
+export type SearchMark = { q: string; at_ms: number };
+/** Recent searches as linked devices send them (src-tauri/src/devicelink/sync.rs). */
+export type SearchState = { items: SearchMark[]; removed: SearchMark[]; cleared_at_ms: number };
+
+const isMark = (m: unknown): m is SearchMark =>
+	!!m &&
+	typeof (m as SearchMark).q === 'string' &&
+	typeof (m as SearchMark).at_ms === 'number';
 
 export type CardSize = 'small' | 'medium' | 'large';
 export const CARD_SIZES: CardSize[] = ['small', 'medium', 'large'];
@@ -100,7 +116,9 @@ export function empty(): Personal {
 		recent: {},
 		dismissedSeeds: [],
 		home: defaultHome(),
-		searches: []
+		searches: [],
+		searchesRemoved: [],
+		searchesClearedAt: 0
 	};
 }
 
@@ -136,8 +154,17 @@ export function hydrate(raw: unknown): Personal {
 		base.dismissedSeeds = o.dismissedSeeds.filter((id) => typeof id === 'string');
 	}
 	if (Array.isArray(o.searches)) {
-		base.searches = o.searches.filter((q) => typeof q === 'string').slice(0, MAX_SEARCHES);
+		// Before linked devices a search was its text alone: kept in order, as if run just now.
+		const now = Date.now();
+		base.searches = (o.searches as unknown[])
+			.map((s, i) => (typeof s === 'string' ? { q: s, at_ms: now - i } : s))
+			.filter(isMark)
+			.slice(0, MAX_SEARCHES);
 	}
+	if (Array.isArray(o.searchesRemoved)) {
+		base.searchesRemoved = o.searchesRemoved.filter(isMark).slice(0, MAX_REMOVED);
+	}
+	if (typeof o.searchesClearedAt === 'number') base.searchesClearedAt = o.searchesClearedAt;
 	if (o.home && typeof o.home === 'object') {
 		const h = o.home as Partial<HomeLayout>;
 		const keys = (v: unknown) =>
@@ -470,16 +497,86 @@ export function adoptKinds(p: Personal, sections: { title: string; kind?: string
  * Put a query at the front of the search history. The same words typed with different case or
  * spacing are one search, kept as last typed. Returns false for a blank query, which writes nothing.
  */
-export function noteSearch(p: Personal, query: string): boolean {
+export function noteSearch(p: Personal, query: string, now = Date.now()): boolean {
 	const q = query.trim().replace(/\s+/g, ' ');
 	if (!q) return false;
 	const key = q.toLowerCase();
-	p.searches = [q, ...p.searches.filter((s) => s.toLowerCase() !== key)].slice(0, MAX_SEARCHES);
+	p.searches = [{ q, at_ms: stamp(p, now) }, ...p.searches.filter((s) => searchKey(s.q) !== key)].slice(
+		0,
+		MAX_SEARCHES
+	);
 	return true;
 }
 
-export function forgetSearch(p: Personal, query: string): void {
-	p.searches = p.searches.filter((s) => s !== query);
+/** One search however it was typed: the same words with other case or spacing are one. */
+export const searchKey = (q: string) => q.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * The time for a change made here: now, or just after anything already seen if a linked device's
+ * clock runs ahead of ours (a dual-boot clock off by an hour), or a newer search would lose the
+ * next merge to an older clear or removal.
+ */
+function stamp(p: Personal, now: number): number {
+	const seen = Math.max(
+		p.searchesClearedAt,
+		...p.searches.map((s) => s.at_ms),
+		...p.searchesRemoved.map((r) => r.at_ms)
+	);
+	return Math.max(now, seen + 1);
+}
+
+export function forgetSearch(p: Personal, query: string, now = Date.now()): void {
+	const key = searchKey(query);
+	const at = stamp(p, now);
+	p.searches = p.searches.filter((s) => s.q !== query);
+	p.searchesRemoved = [
+		{ q: query, at_ms: at },
+		...p.searchesRemoved.filter((r) => searchKey(r.q) !== key)
+	].slice(0, MAX_REMOVED);
+}
+
+export function clearSearches(p: Personal, now = Date.now()): void {
+	const at = stamp(p, now);
+	p.searches = [];
+	p.searchesRemoved = [];
+	p.searchesClearedAt = at;
+}
+
+export const searchState = (p: Personal): SearchState => ({
+	items: p.searches,
+	removed: p.searchesRemoved,
+	cleared_at_ms: p.searchesClearedAt
+});
+
+/**
+ * Fold a linked device's searches into ours (the phone's `SearchState.merge`): per search the
+ * latest time wins, and a search goes when a clear or a removal came after it. Writes only when
+ * something changed, so the echo back to the other device stops after one round. `theirs` is off
+ * the wire, so every field is checked.
+ */
+export function mergeSearches(p: Personal, theirs: Partial<SearchState>): boolean {
+	const marks = (v: unknown) => (Array.isArray(v) ? v.filter(isMark) : []);
+	const their = typeof theirs.cleared_at_ms === 'number' ? theirs.cleared_at_ms : 0;
+	const clearedAt = Math.max(p.searchesClearedAt, their);
+	const latest = (list: SearchMark[]) => {
+		const by = new Map<string, SearchMark>();
+		for (const m of list) {
+			const had = by.get(searchKey(m.q));
+			if (!had || m.at_ms > had.at_ms) by.set(searchKey(m.q), m);
+		}
+		return [...by.values()].filter((m) => m.at_ms > clearedAt).sort((a, b) => b.at_ms - a.at_ms);
+	};
+	const removed = latest([...p.searchesRemoved, ...marks(theirs.removed)]).slice(0, MAX_REMOVED);
+	const gone = new Map(removed.map((r) => [searchKey(r.q), r.at_ms]));
+	const items = latest([...p.searches, ...marks(theirs.items)])
+		.filter((m) => m.at_ms > (gone.get(searchKey(m.q)) ?? -Infinity))
+		.slice(0, MAX_SEARCHES);
+	const before = JSON.stringify([p.searches, p.searchesRemoved, p.searchesClearedAt]);
+	if (JSON.stringify([items, removed, clearedAt]) === before) return false;
+	p.searches = items;
+	p.searchesRemoved = removed;
+	p.searchesClearedAt = clearedAt;
+	return true;
 }
 
 // --- Recency + artist counts -------------------------------------------------------------------

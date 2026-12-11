@@ -496,7 +496,9 @@
 			"theater_clock_format_12": "12 ore",
 			"theater_clock_format_24": "24 ore",
 			"matugen": "Tavolozza dello sfondo",
-			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento."
+			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento.",
+			"match": "Allinea ai miei altri dispositivi",
+			"match_hint": "Usa il tema del telefono collegato e ne segue le modifiche. Attivalo anche lì e le modifiche fatte qui passeranno al telefono."
 		},
 		"playback": {
 			"audio_quality": "Qualità audio",
@@ -553,7 +555,10 @@
 			"videos_first": "Riproduci prima il video",
 			"videos_first_hint": "I brani di album e playlist che hanno un video musicale partono dal video. Disattiva per partire dal brano. L'interruttore Brano/Video nella schermata del player permette di passare dall'uno all'altro in ogni caso.",
 			"lyrics_prefer_words": "Preferisci i testi parola per parola",
-			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo."
+			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo.",
+			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata.",
+			"lyrics_whole_line": "Evidenzia intere righe",
+			"lyrics_whole_line_hint": "Si illumina l'intera riga mentre viene cantata, invece di una parola alla volta."
 		},
 		"data": {
 			"clear_cache_button": "Cancella cache",
@@ -570,7 +575,13 @@
 			"web": "Immagini e cache web",
 			"web_hint": "Copertine e altri file caricati dalla finestra dell'app, conservati dal motore web del sistema.",
 			"other": "Altro",
-			"other_hint": "Log, copertine dei file locali e piccoli file necessari a Limusic per riprodurre i brani."
+			"other_hint": "Log, copertine dei file locali e piccoli file necessari a Limusic per riprodurre i brani.",
+			"backup_export": "Esegui il backup dei dati",
+			"backup_export_hint": "Scrive impostazioni, playlist, cronologia di ascolto e connessioni in un unico file da conservare. Scegli tu cosa includere.",
+			"backup_export_action": "Esporta",
+			"backup_restore": "Ripristina da un backup",
+			"backup_restore_hint": "Rilegge un file di backup. Scegli tu quali parti ripristinare; sostituiranno quelle attuali.",
+			"backup_restore_action": "Importa"
 		},
 		"about": {
 			"description": "Un riproduttore musicale desktop leggero, veloce e moderno basato su Tauri e Svelte.",
@@ -612,7 +623,7 @@
 			"off": "Disattivato",
 			"rebind": "Riassegna",
 			"recording": "Tieni premuto un tasto modificatore e premi un tasto...",
-			"wayland_hint": "Potrebbe non funzionare su GNOME (Wayland).",
+			"wayland_hint": "Su Wayland funzionano solo quando Limusic è in primo piano. Per usarne una ovunque, copia il relativo comando e assegnagli un tasto nelle impostazioni del desktop.",
 			"clear": "Cancella scorciatoia",
 			"reset": "Ripristina valori predefiniti",
 			"conflict": "Questa scorciatoia è già assegnata a \"{action}\"",
@@ -641,7 +652,18 @@
 			"action_toggle_repeat": "Cambia modalità di ripetizione",
 			"action_toggle_repeat_hint": "Alterna tra: disattivata, ripeti tutto, ripeti brano.",
 			"action_show_app": "Mostra applicazione",
-			"action_show_app_hint": "Porta la finestra di Limusic in primo piano."
+			"action_show_app_hint": "Porta la finestra di Limusic in primo piano.",
+			"hyprland_hint": "Su Hyprland funzionano solo quando Limusic è in primo piano. Per usarne una ovunque, copia la relativa riga in hyprland.lua.",
+			"copy_command": "Copia comando",
+			"copied": "Copiato",
+			"section_library": "Libreria",
+			"action_toggle_playlist": "Aggiungi / rimuovi dalla playlist",
+			"action_toggle_playlist_hint": "Aggiunge il brano in riproduzione alla playlist di destinazione; premi di nuovo per rimuoverlo.",
+			"target_playlist": "Playlist di destinazione",
+			"target_playlist_hint": "Playlist usata dalla scorciatoia aggiungi / rimuovi.",
+			"target_playlist_none": "Nessuna",
+			"playlist_notify": "Mostra notifica",
+			"playlist_notify_hint": "Mostra una notifica sul desktop quando un brano viene aggiunto o rimosso."
 		},
 		"discord": {
 			"enable": "Rich Presence",
@@ -818,7 +840,14 @@
 			"more": "Altro",
 			"unlink": "Scollega",
 			"unlink_title": "Scollegare {name}?",
-			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice."
+			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice.",
+			"share": "Condividi cronologia e ricerche",
+			"share_hint": "Funziona quando è attivo su entrambi i dispositivi. Ascolti e ricerche recenti vengono poi scambiati nei due sensi finché entrambe le app sono aperte.",
+			"share_off_there": "Disattivato su {name}. Attivalo anche lì.",
+			"share_title": "Condividere con {name}?",
+			"share_message": "La cronologia di ascolto e le ricerche recenti verranno condivise tra questo computer e {name} finché entrambe le app sono aperte, così le statistiche contano entrambi. Rispondi di sì solo per i tuoi dispositivi. Potrai cambiare questa scelta più tardi in Dispositivi.",
+			"share_not_now": "Non ora",
+			"share_yes": "Condividi"
 		}
 	},
 	"dialogs": {
@@ -1004,7 +1033,10 @@
 			"copy_code": "Copia codice",
 			"copied": "Copiato",
 			"auto_admit": "Fai entrare chiunque abbia il codice",
-			"user_joined": "{user} si è unito"
+			"user_joined": "{user} si è unito",
+			"err_already_in_room": "Esci dalla stanza attuale prima di entrare in un'altra",
+			"allow_guests": "Consenti a tutti di controllare la riproduzione",
+			"copy_link": "Copia link"
 		},
 		"new_playlist": {
 			"where": "Dove salvare la playlist",
@@ -1135,7 +1167,8 @@
 			"qq": "Catalogo cinese, particolarmente ricco per Mandopop e Cantopop.",
 			"kugou": "Catalogo cinese, ideale per i brani più rari e di nicchia.",
 			"limusic": "I testi di Limusic, sempre parola per parola, sincronizzati con il video esatto.",
-			"unison": "I testi della community di Better Lyrics, per lo più parola per parola, sincronizzati con il video esatto."
+			"unison": "I testi della community di Better Lyrics, per lo più parola per parola, sincronizzati con il video esatto.",
+			"lrcred": "Testi sincronizzati brano per brano, parola per parola quando disponibili."
 		},
 		"via": "tramite {source}",
 		"synced_by": "Sincronizzato da {names}",
@@ -1171,7 +1204,8 @@
 		"improve": "Migliora questi testi",
 		"improve_hint": "Correggi una parola o un tempo sbagliato.",
 		"draft": "Continua la bozza",
-		"draft_hint": "{done} righe su {total} sincronizzate."
+		"draft_hint": "{done} righe su {total} sincronizzate.",
+		"lrcred_view": "Testi da Lrc.Red"
 	},
 	"queue": {
 		"title": "Coda"
@@ -1269,7 +1303,8 @@
 		"collab_joined": "Ti sei unito alla playlist collaborativa",
 		"collab_already_joined": "Collabori già a questa playlist.",
 		"collab_invite_invalid": "Questo link di invito non funziona più. Il proprietario potrebbe aver disattivato la collaborazione.",
-		"playlist_not_editable": "Solo il proprietario di {playlist} può aggiungere brani."
+		"playlist_not_editable": "Solo il proprietario di {playlist} può aggiungere brani.",
+		"draft_deleted": "Bozza eliminata"
 	},
 	"history": {
 		"title": "Cronologia",
@@ -1656,7 +1691,8 @@
 		"clear_title": "Cancellare la cronologia di ascolto?",
 		"clear_desc": "Vengono dimenticate tutte le riproduzioni conteggiate su questo dispositivo: le statistiche ripartono da zero e Ascolti frequenti si svuota. La cronologia di YouTube Music non viene modificata.",
 		"clear_confirm": "Cancella cronologia",
-		"cleared": "Cronologia di ascolto cancellata"
+		"cleared": "Cronologia di ascolto cancellata",
+		"on_linked": "Conteggiato in base a ciò che riproduci in Limusic, su questo computer e su ogni dispositivo collegato con cui condividi la cronologia. Resta sui tuoi dispositivi."
 	},
 	"lyrics_editor": {
 		"step_text": "Testo",
@@ -1783,7 +1819,7 @@
 		"edge_end": "Fine di {word}",
 		"edge_at_start": "{word} inizia alle {time}",
 		"edge_at_end": "{word} finisce alle {time}",
-		"drag_hint": "Trascina una maniglia per spostare l'inizio o la fine di una parola. Trascina il brano per vedere il contesto. Clicca una parola per riprodurre da lì.",
+		"drag_hint": "Trascina una maniglia per regolare una parola. Clicca sulla traccia o trascina il righello per spostarti nel brano. Trascina la traccia per scorrerla.",
 		"lines": "Righe",
 		"to_go": "{count} da fare",
 		"all_timed": "Tutte le {count} sincronizzate",
@@ -1857,7 +1893,8 @@
 		"rejected_title": "Un revisore ha respinto la tua ultima versione",
 		"rejected_reason": "Il motivo: \"{reason}\". Puoi correggerla e inviarla di nuovo.",
 		"rejected_no_reason": "Non hanno indicato un motivo. Puoi correggerla e inviarla di nuovo.",
-		"rejected_open": "Apri la mia versione"
+		"rejected_open": "Apri la mia versione",
+		"scrub_hint": "Clicca o trascina per spostarti nel brano"
 	},
 	"limusic": {
 		"none_title": "Non serve un account",
@@ -1911,7 +1948,25 @@
 		"note_taken_down": "Rimosso",
 		"note_quote": "“{reason}”",
 		"note_fixed_silent": "Un revisore lo ha corretto prima di approvarlo.",
-		"note_no_reason": "Nessun motivo indicato."
+		"note_no_reason": "Nessun motivo indicato.",
+		"drafts": {
+			"title": "Bozze dei testi",
+			"hint": "Modifiche ai testi non completate, salvate su questo dispositivo.",
+			"count": "{count} salvate su questo dispositivo",
+			"empty": "Nessuna bozza",
+			"empty_hint": "I testi che inizi nell'editor vengono salvati qui finché non li invii.",
+			"open": "Apri",
+			"opening": "Apertura…",
+			"progress": "{timed}/{total} righe sincronizzate",
+			"editing_published": "Modifica di un testo pubblicato",
+			"new": "Nuovo",
+			"delete_title": "Eliminare questa bozza?",
+			"delete_desc": "Le modifiche non completate al testo di “{title}” verranno rimosse da questo dispositivo.",
+			"delete_confirm": "Elimina bozza",
+			"page": "Pagina {page} di {total}",
+			"prev_page": "Pagina precedente",
+			"next_page": "Pagina successiva"
+		}
 	},
 	"review": {
 		"title": "Revisione dei testi",
@@ -2058,5 +2113,161 @@
 		"plays": "Riproduzioni",
 		"mine": "Le tue riproduzioni",
 		"duration": "Durata"
+	},
+	"recap": {
+		"banner_title": "Il tuo Recap {year} è arrivato",
+		"banner_body": "I brani, gli artisti e le ore che hanno segnato il tuo anno in Limusic.",
+		"open": "Apri il Recap",
+		"title": "Recap {year}",
+		"close": "Chiudi il Recap",
+		"previous": "Precedente",
+		"next": "Successivo",
+		"go_to": "Diapositiva {n}",
+		"sound_on": "Riproduci la colonna sonora",
+		"sound_off": "Disattiva la colonna sonora",
+		"volume": "Volume della colonna sonora",
+		"intro_kicker": "Limusic Recap",
+		"intro_title": "Il tuo anno, da riascoltare.",
+		"intro_partial": "Conteggiato dal primo ascolto registrato da Limusic, il {date}.",
+		"intro_sticker": "{count} brani",
+		"start": "Cominciamo",
+		"first_kicker": "Primo giorno",
+		"first_lead": "Tutto è iniziato con",
+		"time_lead": "Quest'anno hai premuto play per",
+		"time_repeat": "Abbastanza per ascoltare “{song}” {count} volte di fila.",
+		"time_hours": "Sono {hours} di musica.",
+		"active_days": "Giorni con musica",
+		"active_days_of": "su {count}",
+		"every_day": "Tutti i giorni, nessuno escluso.",
+		"longest_streak": "Serie più lunga",
+		"biggest_day": "Giorno record",
+		"biggest_day_hint": "Cos'è successo quel giorno?",
+		"guess_kicker": "Domanda al volo",
+		"guess_title": "Qual è stato il tuo brano dell'anno?",
+		"guess_right": "Centrato in pieno. Ti conosci bene.",
+		"guess_wrong": "Non proprio! Era questo.",
+		"guess_reveal": "Scoprilo",
+		"song_kicker": "Brano dell'anno",
+		"song_lead": "Quello che non riuscivi a smettere di ascoltare",
+		"song_fact": "{plays}, {time} con questo solo brano.",
+		"song_grid": "Giorno per giorno",
+		"song_days": "Ascoltato in {days}",
+		"song_streak": "{days} di fila nel momento migliore",
+		"runners_up": "Ascoltati spesso anche",
+		"artist_kicker": "Artista dell'anno",
+		"artist_lead": "Non ne avevi mai abbastanza di",
+		"artist_fact": "{time} insieme: {percent} di tutto ciò che hai ascoltato.",
+		"album_kicker": "In rotazione continua",
+		"album_lead": "Il tuo album dell'anno",
+		"share_line": {
+			"morning": "{percent} dei tuoi ascolti è avvenuto al mattino.",
+			"afternoon": "{percent} dei tuoi ascolti è avvenuto nel pomeriggio.",
+			"evening": "{percent} dei tuoi ascolti è avvenuto la sera.",
+			"night": "{percent} dei tuoi ascolti è avvenuto di notte."
+		},
+		"weekday_line": "Il tuo giorno della settimana più intenso: {day}.",
+		"peak_hour": "La tua ora di punta",
+		"part_songs": {
+			"morning": "La colonna sonora delle tue mattine",
+			"afternoon": "La colonna sonora dei tuoi pomeriggi",
+			"evening": "La colonna sonora delle tue serate",
+			"night": "La colonna sonora delle tue notti"
+		},
+		"persona_line": {
+			"morning": "Caffè in una mano, musica nell'altra.",
+			"afternoon": "La tua colonna sonora dà il meglio dopo pranzo.",
+			"evening": "Ora dorata, playlist d'oro.",
+			"night": "Il mondo tace. Tu premi play."
+		},
+		"type_kicker": "Che ascoltatore sei",
+		"types": {
+			"loyalist": {
+				"name": "Il Fedelissimo",
+				"line": "Quando trovi il tuo artista, non lo lasci. {artist}: {percent} del tuo anno.",
+				"meaning": "I Fedelissimi trovano i propri artisti e non li lasciano. Un solo artista ha occupato almeno un quarto del tuo tempo di ascolto."
+			},
+			"replayer": {
+				"name": "Il Riascoltatore",
+				"line": "Perché cercare un nuovo preferito se quello vecchio funziona ancora? “{song}”: {plays}.",
+				"meaning": "I Riascoltatori sanno cosa amano e lo riascoltano. Alcuni brani sono tornati per tutto l'anno."
+			},
+			"explorer": {
+				"name": "L'Esploratore",
+				"line": "{songs} brani diversi. Non hai mai smesso di cercare.",
+				"meaning": "Gli Esploratori sono sempre a caccia del prossimo brano. La maggior parte di ciò che hai ascoltato l'hai sentita una o due volte."
+			},
+			"curator": {
+				"name": "Il Curatore",
+				"line": "{artists} artisti e {songs} brani, in perfetto equilibrio.",
+				"meaning": "I Curatori mantengono l'equilibrio. Nessun artista o brano ha dominato il tuo anno."
+			}
+		},
+		"type_means": "Cosa significa",
+		"type_all": "I quattro tipi",
+		"outro_kicker": "Il {year} si chiude qui",
+		"outro_title": "Portalo con te",
+		"outro_body": "Condividi la tua scheda o conserva i brani più ascoltati in una playlist.",
+		"save_image": "Salva immagine",
+		"copy_image": "Copia immagine",
+		"saved": "Immagine del Recap salvata",
+		"copied": "Immagine del Recap copiata",
+		"save_playlist": "Salva i brani più ascoltati in una playlist",
+		"play_top": "Riproduci i tuoi brani più ascoltati",
+		"playlist_name": "I miei brani più ascoltati del {year}",
+		"again": "Guarda di nuovo",
+		"card_alt": "La tua scheda Recap",
+		"card_song": "Brano dell'anno",
+		"card_minutes": "minuti di ascolto",
+		"empty_title": "Ancora niente da ripercorrere",
+		"empty": "Ascolta un po' di musica in Limusic e il tuo Recap {year} si riempirà qui."
+	},
+	"recovery": {
+		"crashed": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare.",
+		"unresponsive": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare."
+	},
+	"backup": {
+		"export_title": "Esporta un backup",
+		"export_desc": "Scegli cosa includere nel file. Tutto viene letto in tempo reale da questo computer.",
+		"export_action": "Salva backup",
+		"export_done": "Backup salvato.",
+		"restore_title": "Ripristina da un backup",
+		"restore_desc": "Scegli un file di backup, poi quali parti ripristinare.",
+		"restore_action": "Ripristina e riavvia",
+		"restore_done": "Backup ripristinato.",
+		"choose_file": "Scegli un file di backup",
+		"choose_file_hint": "Un file creato da Limusic, con estensione .json.",
+		"kind_settings": "Impostazioni",
+		"kind_settings_hint": "Preferenze, tema e aspetto, le tue Scorciatoie, playlist fissate ed elementi salvati.",
+		"kind_playlists": "Playlist",
+		"kind_playlists_hint": "Le playlist conservate su questo computer, con i loro brani, così si aprono anche senza connessione.",
+		"kind_history": "Cronologia di ascolto",
+		"kind_history_hint": "Ogni riproduzione: è ciò di cui sono fatte Statistiche e Ascolti frequenti.",
+		"kind_connections": "Connessioni",
+		"kind_connections_hint": "Quali servizi sono configurati e con quale nome: Last.fm, ListenBrainz, Limusic, Discord e Ascolta insieme.",
+		"kind_credentials": "Credenziali",
+		"kind_credentials_hint": "Le chiavi e i cookie che mantengono l'accesso a YouTube Music e a ciascuno dei servizi sopra.",
+		"group_data": "I tuoi dati",
+		"group_sign_in": "Accessi",
+		"unit_settings": "preferenze",
+		"unit_settings_one": "preferenza",
+		"unit_playlists": "playlist",
+		"unit_playlists_one": "playlist",
+		"unit_history": "riproduzioni",
+		"unit_history_one": "riproduzione",
+		"unit_connections": "voci",
+		"unit_connections_one": "voce",
+		"unit_credentials": "chiavi",
+		"unit_credentials_one": "chiave",
+		"not_in_file": "Non presente in questo file",
+		"picked": "{n} di {total} selezionati",
+		"file_made": "Creato con Limusic {version} il {date}",
+		"change_file": "Cambia",
+		"warn_credentials": "Il file conterrà le chiavi dei tuoi account. Chiunque lo possieda può agire a tuo nome: conservalo dove terresti una password.",
+		"warn_credentials_restore": "Questo file contiene le chiavi di un account. Ripristinarlo fa accedere questo computer come chi ha creato il backup.",
+		"warn_replace": "Ciò che selezioni sostituisce quanto presente ora su questo computer.",
+		"restart_note": "Limusic si riavvia per applicare le modifiche.",
+		"file_filter": "Backup di Limusic",
+		"error_bad_file": "Questo file non è un backup di Limusic oppure è danneggiato.",
+		"error_too_new": "Questo backup è stato creato da una versione più recente di Limusic."
 	}
 }

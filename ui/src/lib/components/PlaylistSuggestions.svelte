@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setWebPref } from '$lib/webprefs';
 	import { onMount, untrack } from 'svelte';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 	import { fade, scale, slide } from 'svelte/transition';
@@ -99,7 +100,7 @@
 		// flashes up for the frame before the observer answers.
 		shelfInView = inline;
 		try {
-			localStorage.setItem(HIDDEN_KEY, v ? '1' : '0');
+			setWebPref(HIDDEN_KEY, v ? '1' : '0');
 		} catch {
 			// Not stored: it still holds for this visit.
 		}
