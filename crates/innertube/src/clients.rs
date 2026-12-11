@@ -103,6 +103,10 @@ pub const MAIN_CLIENT: &str = "WEB_REMIX";
 /// of the chain was refused at once and only signing in fixed it. It is a cipher + PoToken client
 /// like WEB_REMIX, so it sits behind VISIONOS, which needs neither and costs one round trip.
 /// Verified 2026-09-22: `/player` OK, deciphered URL 200 on HEAD and 206 on the last 256 bytes.
+///
+/// **VISIONOS moved from clientVersion 0.1 to 1.02 on 2026-12-11** (#960). From that day some
+/// visitor IDs got `400 Precondition check failed` on 0.1 while 1.02 answered for the same ID. Its
+/// `clients.json` entry mirrors yt-dlp's `visionos` client; update the two together.
 pub const STREAM_FALLBACK_ORDER: [&str; 2] = ["VISIONOS", "TVHTML5_SIMPLY"];
 
 /// The fallback order for one of the user's own uploads (issue #71). YouTube only streams a
