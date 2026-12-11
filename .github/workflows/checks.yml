@@ -174,12 +174,14 @@ jobs:
             mpv_sha256: af708edcdf6ed12ac7b2bb31b4cbeba0bf7d4eef345a715ef5de782c0ddd6671
             vs_arch: x64
             lib_machine: x64
+            imports_list: .github/windows-exe-imports.txt
           - os: windows-11-arm
             platform: windows-aarch64
             mpv_url: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-aarch64-20261210-git-afd386480c.7z
             mpv_sha256: 2d6c2be4386b90a7f93340df0382272b16769849e1002a055a85dbc7a31786d9
             vs_arch: arm64
             lib_machine: ARM64
+            imports_list: .github/windows-exe-imports-arm64.txt
     env:
       # Same pinned libmpv per arch as windows-release.yml; keep the matrix entries in sync.
       MPV_DIR: ${{ github.workspace }}\.libmpv
@@ -264,7 +266,7 @@ jobs:
 
       - name: Import table check
         shell: pwsh
-        run: ./scripts/check-windows-imports.ps1 -Exe target/debug/limusic-app.exe
+        run: ./scripts/check-windows-imports.ps1 -Exe target/debug/limusic-app.exe -AllowList ${{ matrix.imports_list }}
 
   # Nobody here can run a Mac, so this job is the only check of the macOS-only karaoke code (the
   # CoreML backend) and of the macOS runtime download.

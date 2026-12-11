@@ -82,6 +82,7 @@ jobs:
             redist_dir: x64
             rust_target: x86_64-pc-windows-msvc
             installer_arch: x64
+            imports_list: .github/windows-exe-imports.txt
           - os: windows-11-arm
             platform: windows-aarch64
             mpv_url: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-aarch64-20261210-git-afd386480c.7z
@@ -91,6 +92,7 @@ jobs:
             redist_dir: ARM64
             rust_target: aarch64-pc-windows-msvc
             installer_arch: arm64
+            imports_list: .github/windows-exe-imports-arm64.txt
     # A healthy run is ~13 min, and ~20 on a cold cache. The default is six hours, which is what a
     # wedged download or a stuck installer build would burn while the release sits incomplete.
     timeout-minutes: 40
@@ -391,7 +393,7 @@ jobs:
       # 1.3.0-rc.4 set): the karaoke runtime is loaded by full path only when karaoke is turned on.
       - name: Import table check
         shell: pwsh
-        run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe
+        run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-app.exe -AllowList ${{ matrix.imports_list }}
 
       - name: Dry run — built and signed, attaching nothing
         if: ${{ inputs.dry_run }}
