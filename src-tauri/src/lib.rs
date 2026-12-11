@@ -1147,6 +1147,7 @@ pub fn run() {
                             }
                         })
                         .build()?;
+                http::answer_proxy_auth(&w);
                 // On the main thread a failed window is handled synchronously and only logged,
                 // so a getter on a window the runtime never kept errors right away.
                 #[cfg(windows)]

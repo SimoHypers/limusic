@@ -108,6 +108,10 @@ windows = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# The proxy's credentials reach WebView2 through `BasicAuthenticationRequested`, which wry's
+# `--proxy-server` argument cannot carry (#901). Must track wry's own version, since the
+# controller it hands us is typed by this crate.
+webview2-com = "0.38"
 # The login entry's registry values (`autostart_entry_lost`). The version auto-launch already uses.
 winreg = "0.10"
 
