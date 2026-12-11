@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 pub trait Separator {
-    /// The primary stem for `mix`. Work starts at `first_frame` (see
+    /// The primary stem for `mix`. Work follows `focus`, the frame being played (see
     /// [`MdxModel::separate_cancellable`]), and `emit` gets each stretch as soon as it is final.
     fn separate_pcm(
         &mut self,
         mix: [&[f32]; 2],
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
         emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
@@ -24,13 +24,13 @@ impl Separator for MdxModel {
     fn separate_pcm(
         &mut self,
         mix: [&[f32]; 2],
-        first_frame: usize,
+        focus: &dyn Fn() -> usize,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(usize, usize),
         emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
     ) -> Result<[Vec<f32>; 2]> {
         let overlap = self.params().uvr_overlap();
-        self.separate_cancellable(mix, overlap, false, first_frame, cancel, progress, emit)
+        self.separate_cancellable(mix, overlap, false, focus, cancel, progress, emit)
     }
 }
 
@@ -40,6 +40,9 @@ pub trait StreamSink {
     /// The song is decoded, `frames` long. Returns the frame to prepare from first: where it is
     /// playing now.
     fn begin(&mut self, frames: usize) -> usize;
+    /// Where the song is playing, as a frame, read before each chunk: work goes there next, so a
+    /// seek back to a part not made yet is made first. Taken once, right after [`Self::begin`].
+    fn focus(&self) -> Box<dyn Fn() -> usize + Send>;
     /// Final instrumental samples from frame `at` on. Called in no particular order, each frame
     /// once.
     fn write(&mut self, at: usize, left: &[f32], right: &[f32]);
@@ -226,7 +229,11 @@ pub fn prepare_instrumental_with_limit(
     }
 
     let start_separate = std::time::Instant::now();
-    let first_frame = stream.as_mut().map_or(0, |s| s.begin(left.len()));
+    if let Some(s) = stream.as_mut() {
+        s.begin(left.len());
+    }
+    let focus: Box<dyn Fn() -> usize + Send> =
+        stream.as_ref().map_or_else(|| Box::new(|| 0usize) as _, |s| s.focus());
     let streaming = stream.is_some();
     let vocals = primary_stem == PrimaryStem::Vocals;
     let mut to_stream = |at: usize, sl: &[f32], sr: &[f32]| {
@@ -243,7 +250,7 @@ pub fn prepare_instrumental_with_limit(
     let emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])> =
         if streaming { Some(&mut to_stream) } else { None };
     let [mut sep_l, mut sep_r] =
-        separator.separate_pcm([&left, &right], first_frame, cancel, progress, emit)?;
+        separator.separate_pcm([&left, &right], &*focus, cancel, progress, emit)?;
     if primary_stem == PrimaryStem::Vocals {
         for (m, v) in left.iter().zip(sep_l.iter_mut()) {
             *v = *m - *v;
@@ -317,7 +324,7 @@ mod tests {
         fn separate_pcm(
             &mut self,
             mix: [&[f32]; 2],
-            _first_frame: usize,
+            _focus: &dyn Fn() -> usize,
             _cancel: &AtomicBool,
             progress: &mut dyn FnMut(usize, usize),
             emit: Option<&mut dyn FnMut(usize, &[f32], &[f32])>,
