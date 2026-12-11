@@ -505,7 +505,9 @@
 			"theater_clock_format": "Formatul ceasului",
 			"theater_clock_format_auto": "Automat",
 			"theater_clock_format_12": "12 ore",
-			"theater_clock_format_24": "24 de ore"
+			"theater_clock_format_24": "24 de ore",
+			"match": "Sincronizează tema cu celelalte dispozitive",
+			"match_hint": "Preia tema telefonului conectat și sincronizează modificările acesteia. Activează opțiunea și pe telefon pentru ca modificările făcute aici să fie aplicate și acolo."
 		},
 		"playback": {
 			"audio_quality": "Calitate audio",
@@ -568,11 +570,27 @@
 			"lyrics_whole_line_hint": "Întregul rând strălucește în timp ce e cântat, în loc de fiecare cuvânt."
 		},
 		"data": {
-			"clear_cache_button": "Golește memoria cache acum",
+			"clear_cache_button": "Golește memoria cache",
 			"backup_export": "Salvează-ți datele",
 			"backup_export_hint": "Scrie-ți setările, playlist-urile, istoricul de ascultare și conexiunile într-un singur fișier pe care-l păstrezi. Tu alegi ce ajunge în el.",
 			"backup_export_action": "Exportă",
-			"backup_restore": "Restaurează din copia de rezervă"
+			"backup_restore": "Restaurează din copia de rezervă",
+			"backup_restore_hint": "Încarcă un fișier de rezervă. Poți alege ce elemente dorești să restaurezi, iar acestea le vor înlocui pe cele existente.",
+			"backup_restore_action": "Importă",
+			"used": "Spațiu utilizat",
+			"used_hint": "Tot ceea ce Limusic stochează pe acest computer.",
+			"library": "Bibliotecă și setări",
+			"library_hint": "Setările, istoricul de ascultare, versurile salvate și biblioteca muzicală locală.",
+			"audio": "Cache audio",
+			"audio_hint": "Datele audio stocate în timpul redării melodiilor și linkurile salvate pentru a le porni mai rapid. Golirea cache-ului poate rezolva și problemele în care melodiile nu se mai încarcă.",
+			"karaoke": "Versiuni karaoke",
+			"models": "Modele karaoke",
+			"models_hint": "Modelele de eliminare a vocii pe care le-ai descărcat și motorul care le utilizează.",
+			"manage": "Gestionează",
+			"web": "Imagini și cache web",
+			"web_hint": "Coperta albumelor și alte fișiere încărcate de aplicație, stocate de motorul web al sistemului.",
+			"other": "Altele",
+			"other_hint": "Jurnale, coperți ale fișierelor locale și fișiere mici necesare pentru redarea melodiilor în Limusic."
 		},
 		"about": {
 			"description": "Un player muzical pentru desktop elegant, rapid și ușor, dezvoltat cu Tauri și Svelte.",
@@ -601,7 +619,10 @@
 			"kofi_button": "Deschide Ko-fi",
 			"rollback_available": "Se revine la versiunea {version}, ultima versiune stabilă cunoscută.",
 			"beta": "Versiuni Beta",
-			"beta_hint": "Primește versiuni noi cu câteva zile mai devreme decât ceilalți utilizatori. Acestea sunt mai puțin testate. Dezactivarea opțiunii păstrează versiunea curentă până la lansarea unei versiuni stabile mai noi."
+			"beta_hint": "Primește versiuni noi cu câteva zile mai devreme decât ceilalți utilizatori. Acestea sunt mai puțin testate. Dezactivarea opțiunii păstrează versiunea curentă până la lansarea unei versiuni stabile mai noi.",
+			"discord": "Alătură-te comunității Discord",
+			"discord_hint": "Primește ajutor, împărtășește idei și află primul despre versiunile noi și versiunile beta.",
+			"discord_button": "Deschide Discord"
 		},
 		"hotkeys": {
 			"title": "Scurtături globale de tastatură",
@@ -787,7 +808,9 @@
 			"lb_token_placeholder": "Token de utilizator ListenBrainz",
 			"lb_problem_email": "Verifică adresa de e-mail MetaBrainz pentru ca ListenBrainz să accepte ascultările tale.",
 			"lb_problem_rejected": "ListenBrainz nu mai acceptă acest token. Reconectează-te cu unul nou.",
-			"lb_verify_email": "Verifică e-mailul"
+			"lb_verify_email": "Verifică e-mailul",
+			"lb_custom_instance": "Instanță ListenBrainz personalizată",
+			"lb_url_label": "Adresa API a instanței"
 		},
 		"search": {
 			"placeholder": "Caută în setări",
@@ -826,7 +849,14 @@
 			"more": "Mai multe",
 			"unlink": "Deconectează",
 			"unlink_title": "Deconectezi {name}?",
-			"unlink_desc": "Nu va mai putea controla acest computer. Îl poți conecta din nou folosind un cod nou."
+			"unlink_desc": "Nu va mai putea controla acest computer. Îl poți conecta din nou folosind un cod nou.",
+			"share": "Partajează istoricul și căutările",
+			"share_hint": "Funcționează dacă opțiunea este activată pe ambele dispozitive. Melodiile ascultate și căutările recente vor fi sincronizate cât timp ambele aplicații sunt deschise.",
+			"share_off_there": "Este dezactivată pe {name}. Activeaz-o și acolo.",
+			"share_title": "Partajezi cu {name}?",
+			"share_message": "Istoricul de ascultare și căutările recente vor fi partajate între acest computer și {name} cât timp ambele aplicații sunt deschise, astfel încât statisticile să le includă pe ambele. Acceptă doar pentru propriile dispozitive. Poți modifica această opțiune ulterior din secțiunea Dispozitive.",
+			"share_not_now": "Nu acum",
+			"share_yes": "Partajează"
 		}
 	},
 	"dialogs": {
@@ -846,14 +876,24 @@
 			"artwork_note": "Imaginea este aplicată imediat local și se încarcă pe YouTube Music în fundal. Se recomandă o imagine JPEG sau PNG pătrată.",
 			"pick_artwork": "Alege imaginea de copertă pentru playlist",
 			"image_filter": "Imagini",
-			"local_artwork_note": "Imaginea rămâne doar pe acest calculator. Se recomandă un format pătrat JPEG sau PNG."
+			"local_artwork_note": "Imaginea rămâne doar pe acest calculator. Se recomandă un format pătrat JPEG sau PNG.",
+			"public_unlisted": "Doar persoanele care au linkul pot vedea acest playlist.",
+			"collaborate": "Colaborare",
+			"collaborate_on": "Persoanele care au linkul de invitație pot adăuga melodii în acest playlist.",
+			"collaborate_off": "Permite altor persoane să adauge melodii folosind un link de invitație.",
+			"collaborate_private_note": "Alte persoane pot adăuga melodii folosind un link de invitație. Activarea acestei opțiuni face playlistul nelistat.",
+			"get_invite_link": "Obține linkul de invitație",
+			"invite_link": "Link de invitație"
 		},
 		"share": {
 			"title": "Distribuie",
 			"copy_link": "Copiază linkul",
 			"public_link_on": "Oricine are linkul îl poate deschide.",
 			"public_link_off": "Activează pentru ca linkul să funcționeze pentru toată lumea.",
-			"private_note": "Acest playlist este privat. Oricine primește linkul va întâmpina o eroare."
+			"private_note": "Acest playlist este privat. Oricine primește linkul va întâmpina o eroare.",
+			"start_at": "Începe de la",
+			"start_invalid": "Introdu un timp în formatul 1:23.",
+			"start_too_long": "Acest timp depășește durata melodiei ({length}). Linkul nu va include un moment de început."
 		},
 		"shortcuts": {
 			"title": "Scurtături de tastatură",
@@ -875,13 +915,76 @@
 			"reset_zoom": "Resetează nivelul de zoom",
 			"show_this_list": "Afișează această listă",
 			"refresh_page": "Reîmprospătează pagina",
-			"quit_app": "Închide Limusic"
+			"quit_app": "Închide Limusic",
+			"like_song": "Apreciază sau elimină aprecierea melodiei"
 		},
 		"tempo_pitch": {
-			"title": "Comenzi pentru tempo și tonalitate",
+			"title": "Tempo, tonalitate și reverberație",
 			"desc": "Se aplică la tot ce asculți, până când revii la valorile inițiale sau repornești aplicația.",
-			"tempo": "Tempo (Viteză)",
-			"pitch": "Tonalitate (Gamă)"
+			"tempo": "Tempo",
+			"pitch": "Tonalitate",
+			"presets": "Presetări",
+			"builtin": {
+				"original": "Original",
+				"slowed": "Încetinit + reverberație",
+				"nightcore": "Nightcore",
+				"practice": "Exersare",
+				"hall": "Sală de concerte"
+			},
+			"builtin_hints": {
+				"original": "Melodia în forma în care a fost lansată",
+				"slowed": "Mai lentă și mai profundă, cu efectul unei încăperi mari",
+				"nightcore": "Mai rapidă și cu tonalitate mai înaltă, cu puțină reverberație",
+				"practice": "Mai lentă, păstrând aceeași tonalitate",
+				"hall": "Ca și cum ar fi interpretată live"
+			},
+			"preset_save": "Salvează ca presetare",
+			"preset_save_hint": "Salvează efectele actuale pentru a le folosi ulterior",
+			"preset_save_none": "Modifică mai întâi una dintre setările de mai jos",
+			"preset_name": "Numele presetării",
+			"preset_replace": "Înlocuiește",
+			"preset_delete": "Șterge {name}",
+			"preset_duplicate": "Există deja o presetare cu acest nume. Salvarea o va înlocui.",
+			"preset_save_error": "Nu s-au putut salva presetările. Încearcă din nou. Presetările salvate au rămas neschimbate.",
+			"preset_load_error": "Nu s-au putut citi presetările salvate. Salvarea este dezactivată pentru a le proteja.",
+			"preset_room_hint": "Într-o cameră de ascultare, presetările aplică doar modificări de tonalitate și reverberație. Tempo-ul salvat este păstrat pentru ascultarea individuală.",
+			"adjust": "Ajustează",
+			"normal": "Normal",
+			"pitch_short": "Tonalitate {n}",
+			"slower": "Mai lent",
+			"faster": "Mai rapid",
+			"lower": "Mai jos",
+			"higher": "Mai sus",
+			"song_length": "Această melodie durează {time}",
+			"tempo_room_locked": "Într-o cameră de ascultare, tempo-ul rămâne normal pentru ca toată lumea să audă același moment al melodiei.",
+			"reverb": "Reverberație",
+			"reverb_hint": "Simulează redarea muzicii într-o încăpere.",
+			"reverb_room": "Încăpere",
+			"reverb_types": {
+				"small_room": "Cameră mică",
+				"medium_room": "Cameră medie",
+				"large_room": "Cameră mare",
+				"medium_hall": "Sală medie",
+				"large_hall": "Sală mare",
+				"plate": "tip placă"
+			},
+			"reverb_amount": "Intensitate",
+			"reverb_fine_tune": "Setări suplimentare pentru reverberație",
+			"reverb_controls": {
+				"dry": "Nivelul melodiei",
+				"decay": "Durată",
+				"preDelay": "Întârziere inițială",
+				"damping": "Luminozitate",
+				"reflections": "Reflexii timpurii"
+			},
+			"reverb_control_hints": {
+				"dry": "Controlează volumul melodiei propriu-zise, fără efectul de reverberație.",
+				"decay": "Controlează cât timp persistă reverberația după fiecare sunet.",
+				"preDelay": "O scurtă pauză înainte de începerea reverberației. O valoare mai mare creează impresia unei încăperi mai spațioase.",
+				"damping": "O valoare mai mică face reverberația mai întunecată. Sunetul original al melodiei nu este afectat.",
+				"reflections": "Controlează cât de puternic se aud primele ecouri reflectate de pereți."
+			},
+			"reset_all": "Resetează tot"
 		},
 		"link": {
 			"title": "Deschide link",
@@ -937,7 +1040,12 @@
 			"dismiss": "Respinge",
 			"alone_hint": "Deocamdată ești singur. Trimite codul de mai sus pentru a invita prieteni.",
 			"copy_code": "Copiază codul",
-			"copied": "Copiat"
+			"copied": "Copiat",
+			"err_already_in_room": "Părăsește camera actuală înainte de a intra în alta",
+			"auto_admit": "Permite accesul oricui are codul",
+			"allow_guests": "Permite tuturor să controleze redarea",
+			"user_joined": "{user} s-a alăturat",
+			"copy_link": "Copiază linkul"
 		},
 		"new_playlist": {
 			"where": "Unde dorești să fie salvat",
@@ -947,6 +1055,15 @@
 			"device_desc": "Nu necesită cont, rămâne doar pe acest calculator",
 			"device_only": "Rămâne pe acest calculator, nu este necesar un cont. Conectează-te pentru a crea playlisturi pe YouTube Music.",
 			"local_files": "Piesele de pe calculatorul tău pot fi adăugate doar într-un playlist salvat pe acest dispozitiv."
+		},
+		"collab_invite": {
+			"desc": "Ai fost invitat să colaborezi la acest playlist. Dacă te alături, vei putea adăuga melodii, iar playlistul va fi salvat în biblioteca ta.",
+			"fallback_title": "Playlist colaborativ",
+			"loading": "Se încarcă detaliile playlistului…",
+			"sign_in_required": "Conectează-te la contul tău YouTube Music pentru a participa la acest playlist ca și colaborator.",
+			"view_only": "Doar vizualizare",
+			"join": "Alătură-te și colaborează",
+			"joining": "Se alătură…"
 		}
 	},
 	"integrations": {
@@ -1007,7 +1124,9 @@
 		"show_artwork": "Afișează coperta",
 		"show_video": "Afișează videoclipul",
 		"zoom": "Scalare interfață",
-		"close_comments": "Închide comentariile"
+		"close_comments": "Închide comentariile",
+		"collaborate_playlist": "Colaborează la playlist",
+		"share_start_time": "Timp de început"
 	},
 	"lyrics": {
 		"title": "Versuri",
@@ -1055,12 +1174,47 @@
 			"youtube": "Versurile oficiale oferite de YouTube Music, acolo unde sunt licențiate.",
 			"netease": "Catalog chinezesc extins. Oferă traduceri în chineză sub numeroase piese.",
 			"qq": "Catalog chinezesc, axat în principal pe Mandopop și Cantopop.",
-			"kugou": "Catalog chinezesc util pentru piese mai rare."
+			"kugou": "Catalog chinezesc util pentru piese mai rare.",
+			"limusic": "Versurile proprii Limusic, sincronizate pentru fiecare cuvânt cu videoclipul exact.",
+			"unison": "Versurile comunității Better Lyrics, sincronizate în mare parte cu fiecare cuvânt și cu videoclipul exact.",
+			"lrcred": "Versuri sincronizate pentru fiecare piesa, cu precizie la nivel de cuvânt acolo unde este disponibilă."
 		},
 		"text_size": "Dimensiunea textului",
 		"text_size_hint": "Mărește sau micșorează textul versurilor",
 		"text_size_larger": "Text mai mare",
-		"text_size_smaller": "Text mai mic"
+		"text_size_smaller": "Text mai mic",
+		"via": "prin {source}",
+		"synced_by": "Sincronizat de {names}",
+		"unison_rate": "Evaluează aceste versuri pe Unison",
+		"lrcred_view": "Versuri de pe Lrc.Red",
+		"rate": "Sunt bune aceste versuri?",
+		"rate_hint": "Feedback privat, fără autentificare.",
+		"vote_up": "Versuri bune",
+		"vote_down": "Versuri slabe",
+		"report": "Raportează o problemă",
+		"report_title": "Ce este în neregulă cu ele?",
+		"report_timing": "Sincronizare incorectă",
+		"report_text": "Cuvinte greșite",
+		"report_wrong_song": "Melodie greșită",
+		"report_abuse": "Spam sau abuz",
+		"report_note": "Adaugă o notă (opțional)",
+		"report_send": "Trimite raportul",
+		"reported": "Raport trimis. Un moderator îl va verifica.",
+		"feedback_own": "Acestea sunt propriile tale versuri.",
+		"feedback_gone": "Aceste versuri nu mai sunt disponibile pe Limusic.",
+		"feedback_rate_limited": "Ai trimis prea multe solicitări. Încearcă din nou mai târziu.",
+		"feedback_banned": "Acest cont nu poate vota sau raporta.",
+		"feedback_failed": "Serviciul Limusic Lyrics nu a putut fi contactat, așa că modificarea nu a fost salvată.",
+		"save_lrc": "Salvează ca fișier LRC",
+		"save_lrc_hint": "Salvează versurile într-un fișier LRC, cu sincronizare pentru fiecare cuvânt, pentru a le folosi în alte playere și editoare",
+		"save_lrc_done": "Versuri salvate",
+		"save_lrc_failed": "Fișierul nu a putut fi salvat.",
+		"sync": "Sincronizează aceste versuri",
+		"sync_hint": "Atinge ecranul în ritm o singură dată. Versurile vor fi sincronizate cu fiecare cuvânt.",
+		"improve": "Îmbunătățește aceste versuri",
+		"improve_hint": "Corectează un cuvânt sau o sincronizare incorectă.",
+		"draft": "Continuă ciorna",
+		"draft_hint": "{done} din {total} versuri sincronizate."
 	},
 	"queue": {
 		"title": "Listă de redare"
@@ -1411,7 +1565,8 @@
 		"clear_title": "Ștergi istoricul de ascultare?",
 		"clear_desc": "Această acțiune va șterge toate redările înregistrate pe acest dispozitiv. Statisticile vor fi resetate, iar secțiunea „Pe repeat” va fi golită. Istoricul tău din YouTube Music nu va fi afectat.",
 		"clear_confirm": "Șterge istoricul",
-		"cleared": "Istoricul de ascultare a fost șters"
+		"cleared": "Istoricul de ascultare a fost șters",
+		"on_linked": "Statisticile sunt calculate pe baza muzicii ascultate în Limusic, pe acest computer și pe orice dispozitiv conectat cu care îți partajezi istoricul. Datele rămân pe dispozitivele tale."
 	},
 	"columns": {
 		"label": "Coloane",
@@ -1644,5 +1799,60 @@
 		"card_minutes": "minute de ascultare",
 		"empty_title": "Încă nu ai amintiri de rememorat",
 		"empty": "Ascultă muzică în Limusic, iar recapitularea ta pentru {year} va apărea aici."
+	},
+	"lyrics_editor": {
+		"step_text": "Text",
+		"step_timing": "Sincronizare",
+		"step_send": "Trimite",
+		"progress": "{done} din {total} versuri",
+		"no_song": "Redă mai întâi o melodie",
+		"no_song_hint": "Apoi deschide editorul din secțiunea de versuri. Fișierele locale și transmisiunile live nu pot fi trimise.",
+		"start_title": "Adaugă versuri sincronizate cu fiecare cuvânt pentru această melodie",
+		"start_lead": "Începe cu textul, apoi redă melodia și apasă o tastă pe măsură ce este cântat fiecare cuvânt. Toți cei care o vor reda după tine vor beneficia de rezultat.",
+		"how_text": "Alege textul",
+		"how_text_hint": "Găsit, lipit sau dintr-un fișier",
+		"how_tap": "Atinge fiecare cuvânt",
+		"how_tap_hint": "Câte un vers pe rând, în buclă",
+		"how_send": "Trimite",
+		"how_send_hint": "Nu este nevoie de cont",
+		"start_current": "Versurile de la {source}",
+		"start_current_words": "{count} versuri sunt deja sincronizate cu fiecare cuvânt. Corectează-le pe cele care nu sunt sincronizate corect.",
+		"start_current_synced": "{count} versuri sunt deja sincronizate rând cu rând. Trebuie doar să atingi fiecare cuvânt.",
+		"start_current_plain": "{count} versuri în format text. Atinge locul în care începe fiecare rând, apoi fiecare cuvânt.",
+		"start_use": "Începe cu acestea",
+		"start_sources": "Alte surse",
+		"start_sources_hint": "Ce versuri oferă fiecare sursă pentru această melodie. Alege varianta care se potrivește cel mai bine cu ceea ce se cântă.",
+		"start_lines": "{count} versuri",
+		"start_none": "Nicio sursă nu are versuri pentru această melodie",
+		"start_none_hint": "Lipește textul sau deschide un fișier.",
+		"start_paste": "Lipește textul",
+		"start_paste_hint": "Câte un vers pe rând. Textul LRC sau TTML lipit își păstrează sincronizarea.",
+		"start_paste_placeholder": "Lipește versurile aici",
+		"start_paste_go": "Începe cu acest text",
+		"start_file": "Deschide un fișier",
+		"start_file_hint": "TTML, LRC sau LRC îmbunătățit.",
+		"start_file_go": "Alege un fișier",
+		"start_failed": "Nu s-au putut citi versurile din acel fișier.",
+		"start_mark": "Melodia nu are versuri",
+		"start_mark_hint": "Marcheaz-o ca instrumentală, iar playerul va afișa acest lucru în locul versurilor altei melodii. Nu primești puncte pentru această acțiune.",
+		"start_mark_go": "Marchează ca instrumentală",
+		"too_large": "Fișierul este prea mare pentru a fi folosit ca fișier de versuri.",
+		"preview": "Previzualizare",
+		"edit": "Înapoi la editare",
+		"preview_note": "Așa vor vedea versurile ascultătorii, la viteza reală a melodiei. Rândurile pe care nu le-ai sincronizat încă nu vor fi afișate.",
+		"more": "Mai multe",
+		"discard": "Renunță la ciornă",
+		"discard_title": "Renunți la această ciornă?",
+		"discard_body": "Tot ce ai sincronizat pentru această melodie pe acest dispozitiv va fi șters. Această acțiune nu poate fi anulată.",
+		"restored_title": "Ai reluat de unde ai rămas",
+		"restored_body": "{done} din {total} versuri sunt sincronizate. Ciorna ta este păstrată pe acest dispozitiv.",
+		"restored_ok": "Am înțeles",
+		"start_over": "Reîncepe",
+		"save_failed_title": "Ciorna nu este salvată",
+		"save_failed": "Acest dispozitiv a refuzat să o salveze. Tot ce sincronizezi de acum se va pierde dacă părăsești pagina.",
+		"blocked_room_title": "Sincronizarea este întreruptă într-o cameră \"Ascultăm împreună\"",
+		"blocked_room": "Editorul redă melodia în buclă și îi reduce viteza, lucru pe care o cameră nu îl poate suporta. Părăsește camera pentru a continua. Ciorna este salvată.",
+		"blocked_remote_title": "Bara playerului controlează un alt dispozitiv",
+		"blocked_remote": "Revino la acest computer pentru a continua. Ciorna este salvată."
 	}
 }

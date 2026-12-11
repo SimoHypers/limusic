@@ -173,7 +173,9 @@
 		"devices_title": "Şu cihazda çal",
 		"devices_hint": "Müziğin çalacağı cihazı seçin.",
 		"devices_this_computer_hint": "Burada çalar",
-		"devices_playing_here": "Bu cihazda çalıyor"
+		"devices_playing_here": "Bu cihazda çalıyor",
+		"dynamic_shuffle": "Dinamik karıştırma",
+		"suggested": "Dinamik karıştırma tarafondan önerildi"
 	},
 	"home": {
 		"good_morning": "Günaydın",
@@ -222,7 +224,7 @@
 			"mixed_for_you": "Senin için hazırlandı",
 			"music_videos": "Senin için müzik videoları",
 			"daily_discover": "Günlük keşif",
-			"trending": "Sizin için trend şarkılar",
+			"trending": "Senin için popüler şarkılar",
 			"featured_playlists": "Sizin için öne çıkan çalma listeleri",
 			"listen_together": "Birlikte dinle"
 		},
@@ -489,7 +491,9 @@
 			"theater_clock_side": "Saat konumu",
 			"theater_clock_left": "Sol üst",
 			"theater_clock_right": "Sağ üst",
-			"cover_lyric": "Kapağın altındaki şarkı sözü satırı"
+			"cover_lyric": "Kapağın altındaki şarkı sözü satırı",
+			"player_album": "Başlık altında albüm ve yıl",
+			"match": "Diğer cihazlarım ile eşleştir"
 		},
 		"playback": {
 			"audio_quality": "Ses kalitesi",
@@ -546,7 +550,9 @@
 			"auto_pause_other_audio": "Diğer uygulamalar medya oynatırken duraklat",
 			"lyrics_prefer_words": "Sözcük sözcük şarkı sözlerini tercih et",
 			"lyrics_prefer_words_hint": "Herhangi bir kaynaktan alınan sözcük sözcük şarkı sözleri, yukarısındaki kaynaktan alınan satır satır şarkı sözlerinden daha iyidir. Bir şarkı ilk kez çalındığında, şarkı sözlerinin görünmesi birkaç saniye daha uzun sürebilir.",
-			"auto_pause_other_audio_hint": "Tarayıcı sekmesi ya da video oynatıcı gibi başka bir uygulamada medya çalarken duraklatır, bitince devam ettirir. Bildirim sesleri ve oyunlar dikkate alınmaz."
+			"auto_pause_other_audio_hint": "Tarayıcı sekmesi ya da video oynatıcı gibi başka bir uygulamada medya çalarken duraklatır, bitince devam ettirir. Bildirim sesleri ve oyunlar dikkate alınmaz.",
+			"lyrics_whole_line": "Tüm satırları vurgula",
+			"lyrics_whole_line_hint": "Sırayla her kelime yerine, tüm satır çalınırken parlar."
 		},
 		"data": {
 			"clear_cache_button": "Önbelleği temizle",
@@ -563,7 +569,11 @@
 			"web": "Görüntüler ve web önbelleği",
 			"web_hint": "Uygulama penceresi tarafından yüklenen görseller ve diğer dosyalar, sisteminizin web motoru tarafından saklanır.",
 			"other": "Diğer",
-			"other_hint": "Günlükler, yerel dosyalarınızdaki görseller ve Limusic'in şarkıları oynatması için gereken küçük dosyalar."
+			"other_hint": "Günlükler, yerel dosyalarınızdaki görseller ve Limusic'in şarkıları oynatması için gereken küçük dosyalar.",
+			"backup_export": "Verini yedekle",
+			"backup_export_action": "Dışa aktar",
+			"backup_restore": "Yedekten geri yükle",
+			"backup_restore_action": "İçe aktar"
 		},
 		"about": {
 			"description": "Tauri ve Svelte ile geliştirilmiş şık, hızlı ve hafif masaüstü müzik çalar.",
@@ -688,7 +698,15 @@
 			"action_toggle_repeat": "Tekrarı aç/kapat",
 			"action_toggle_repeat_hint": "Tekrar modunu değiştirir: kapalı, tümü, tek.",
 			"action_show_app": "Uygulamayı göster",
-			"action_show_app_hint": "Limusic penceresini ön plana getirir."
+			"action_show_app_hint": "Limusic penceresini ön plana getirir.",
+			"copy_command": "Komutu kopyala",
+			"copied": "Kopyalandı",
+			"section_library": "Kütüphane",
+			"action_toggle_playlist": "Çalma listesinden kaldır / ekle",
+			"target_playlist": "Hedef çalma listesi",
+			"target_playlist_hint": "Ekle / kaldır kısayolu tarafından kullanılan çalma listesi.",
+			"target_playlist_none": "Hiçbiri",
+			"playlist_notify": "Bildirim göster"
 		},
 		"scrobbling": {
 			"stat_artists": "Sanatçılar",
@@ -747,7 +765,7 @@
 			"import_skipped": "Burada karşılığı bulunmayan, iptal edilen: {count}.",
 			"import_unknown": "Bu dosya, Pano Scrobbler veya Web Scrobbler'dan dışa aktarılmış bir dosya değil.",
 			"edit_hint": "Bu parça her çalındığında kullanılır. YouTube Music’in ayarını kullanmak için bir alanı boş bırakın.",
-			"preview_back": "Şimdi çalana geri dön",
+			"preview_back": "Şimdi çalıyora geri dön",
 			"applied_edit": "Düzenlemeniz",
 			"applied_split": "Başlık ayrımı",
 			"since": "{date} tarihinden beri skroplanıyor",
@@ -804,7 +822,13 @@
 			"intro": "Telefonunuzdaki Limusic'le eşleştirin: Cihazlar birbirini kontrol edebilir ve müzik seçtiğiniz cihazda çalar.",
 			"linked": "Eşleştirildi",
 			"unlink_desc": "Artık bu bilgisayarı kontrol edemeyecek. Yeni bir kodla yeniden eşleştirebilirsiniz.",
-			"unreachable": "Sunucuya ulaşılamıyor.İnternet bağlantınızı kontrol edin ve tekrar deneyin; VPN veya güvenlik duvarı engelliyor olabilir."
+			"unreachable": "Sunucuya ulaşılamadı.İnternet bağlantınızı kontrol edin,VPN ya da firewall engelliyor olabilir.",
+			"share": "Geçmişi ve aramaları paylaş",
+			"share_hint": "İki cihazda da açıkken açılır. Oynatmalarınız ve son aratmalarınız iki uygulama da açıkken birbirine gider.",
+			"share_off_there": "{name} cihazında kapalı. Orada da açın.",
+			"share_title": "{name} ile paylaşılsın mı?",
+			"share_not_now": "Şimdi değil",
+			"share_yes": "Paylaş"
 		},
 		"search": {
 			"placeholder": "Ayarlarda ara",
@@ -831,7 +855,11 @@
 			"artwork_note": "Kapak görseli anında uygulanır ve arka planda YouTube Music’e yüklenir. Kare JPEG veya PNG en iyi sonucu verir.",
 			"pick_artwork": "Çalma listesi görselini seç",
 			"image_filter": "Resimler",
-			"local_artwork_note": "Kapak resmi bu bilgisayarda kalır. En iyi sonuç için kare JPEG veya PNG kullanın."
+			"local_artwork_note": "Kapak resmi bu bilgisayarda kalır. En iyi sonuç için kare JPEG veya PNG kullanın.",
+			"public_unlisted": "Sadece bağlantısı olan kişiler bu çalma listesini görebilir.",
+			"collaborate_on": "Davet linkine sahip insanlar bu çalma listesine şarkı ekleyebilirler.",
+			"get_invite_link": "Davet linki al",
+			"invite_link": "Davet linki"
 		},
 		"share": {
 			"title": "Paylaş",
@@ -989,7 +1017,9 @@
 			"alone_hint": "Şimdilik başka biri yok. Odayı doldurmak için yukarıdaki kodu paylaşın.",
 			"copy_code": "Kodu kopyala",
 			"copied": "Kopyalandı",
-			"user_joined": "{user} katıldı"
+			"user_joined": "{user} katıldı",
+			"err_already_in_room": "Başka bir odaya katılmadan önce şimdikinden ayrılın",
+			"copy_link": "Bağlantıyı kopyala"
 		},
 		"new_playlist": {
 			"where": "Saklanacağı yer",
@@ -999,6 +1029,10 @@
 			"device_desc": "Hiçbir hesaba gerek yok, bu bilgisayarda kalır",
 			"device_only": "Bu bilgisayarda kalır, hesap gerekmez. Bunun yerine YouTube Music'te çalma listesi oluşturmak için oturum açın.",
 			"local_files": "Bilgisayarınızdaki şarkılar yalnızca bu cihazdaki bir playliste dahil edilebilir."
+		},
+		"collab_invite": {
+			"loading": "Çalma listesi detayları yükleniyor…",
+			"joining": "Katılıyor…"
 		}
 	},
 	"integrations": {
@@ -1146,7 +1180,8 @@
 		"save_lrc": "LRC dosyası olarak kaydet",
 		"save_lrc_hint": "Şarkı sözlerinizi diğer oynatıcılar ve düzenleyicilerde kullanmak için bir LRC dosyası olarak kaydedin",
 		"save_lrc_done": "Şarkı sözleri kaydedildi",
-		"save_lrc_failed": "Dosya kaydedilemedi."
+		"save_lrc_failed": "Dosya kaydedilemedi.",
+		"lrcred_view": "Lrc.Red'den şarkı sözleri bulunfu"
 	},
 	"queue": {
 		"title": "Sıra"
@@ -1289,7 +1324,7 @@
 		"confirm": "Çalma listelerine ekle",
 		"confirm_one": "Çalma listesine ekle",
 		"dupes_title": "Yinelenen kayıtlar bulundu",
-		"dupes_there": "Zaten orada",
+		"dupes_there": "Zaten var",
 		"skip_hint": "Sadece eksik olanları ekleyin",
 		"skip_none": "Eklenecek yeni bir şey yok",
 		"dupes_add": "Yine de ekle",
@@ -1297,7 +1332,7 @@
 		"anyway_hint_local": "İkinci kopyalar yalnızca YouTube çalma listelerine eklenir",
 		"adds": "+{count}",
 		"dupes_of": "{total} tanenin {count} tanesi zaten var",
-		"dupes_skip": "Tekrarlayanları atla"
+		"dupes_skip": "Yinelenenleri atla"
 	},
 	"import": {
 		"button": "İçe aktar",
@@ -1543,7 +1578,7 @@
 		},
 		"panel": {
 			"title": "Karaoke",
-			"hint": "Vokalleri kaldırır, böylece şarkıya eşlik edebilirsiniz.",
+			"hint": "Vokalleri kaldırır ki şarkıya eşlik edebilirsiniz.",
 			"now_ready": "Vokaller kaldırıldı",
 			"now_starting": "Şarkı hazırlanıyor",
 			"now_progress": "{pct}% tamamlandı",
@@ -1900,7 +1935,9 @@
 		"stale_keep_mark": "Yine de işaretle",
 		"err_unchanged_mark": "Bu şarkı zaten enstrümantal olarak işaretlenmiş.",
 		"err_rate_limited_mark": "Daha sonra tekrar deneyin.",
-		"err_unavailable_mark": "Birazdan tekrar deneyin."
+		"err_unavailable_mark": "Birazdan tekrar deneyin.",
+		"start_mark": "Şarkının sözleri yok",
+		"start_mark_go": "enstrümantal olarak işaretle"
 	},
 	"limusic": {
 		"account": "Hesabınız",
@@ -1954,7 +1991,16 @@
 		"link_shares": "Hesap bağlama işlemi sadece kullanıcı adınızı ve avatarınızı okur. Asla e-posta adresinizi, şifrenizi veya mesajlarınızı okumaz.",
 		"link_with": "{provider} ile bağla",
 		"notes_hint": "Denetimcilerin şarkı sözleriniz hakkında ne karar verdikleri. İsimleri gösterilmiyor.",
-		"note_fixed": "Düzeltildi ve onaylandı"
+		"note_fixed": "Düzeltildi ve onaylandı",
+		"drafts": {
+			"opening": "Açılıyor…",
+			"editing_published": "Yayınlanmış düzenleniyor",
+			"new": "Yeni",
+			"delete_title": "Bu taslak silinsin mi?",
+			"delete_confirm": "Taslağı sil",
+			"prev_page": "Önceki sayfa",
+			"next_page": "Sonraki sayfa"
+		}
 	},
 	"team": {
 		"err_gone": "Bu hesap artık mevcut değil.",
@@ -2013,6 +2059,39 @@
 		"time_repeat": "“{song}” şarkısını arka arkaya {count} kez çalacak kadar uzun.",
 		"guess_kicker": "Küçük bir soru",
 		"guess_title": "Sizin için yılın şarkısı hangisiydi?",
-		"guess_right": "Tam isabet. Kendini çok iyi tanıyorsun."
+		"guess_right": "Tam isabet. Kendini çok iyi tanıyorsun.",
+		"banner_title": "{year} Özetiniz burada",
+		"open": "Özeti Aç",
+		"save_image": "Fotoğrafı kaydet",
+		"copy_image": "Fotoğrafı kopyala",
+		"saved": "Özzet fotoğrafı kaydedildi",
+		"copied": "Özet fotoğrafı kopyalandı",
+		"again": "Tekrar izle",
+		"card_alt": "Özet kartınız",
+		"card_song": "Yılın şarkısı",
+		"type_means": "Anlamı"
+	},
+	"recovery": {
+		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
+	},
+	"backup": {
+		"warn_replace": "Seçtikleriniz şu anki bilgisayardakileri değiştirir.",
+		"restart_note": "Limusic uygulamak için tekrar başlatılıyor.",
+		"file_filter": "Limusic yedeği",
+		"error_bad_file": "Bu dosya bir Limusic yedeği değil, veya zarar görmüş.",
+		"error_too_new": "Bu yedek yeni bir Limusic sürümü tarafından oluşturulmuş.",
+		"file_made": "{date} tarihinde Limusic {version} sürümü ile yapıldı",
+		"change_file": "Değiştir",
+		"warn_credentials": "Dosya hesabınuz için anahtarları içerecek. Bu dosyaya sahip olan herkes siz olarak davranabilir, o yüzden şifrenizi saklarcasına güvenli bir yerde saklayın.",
+		"warn_credentials_restore": "Bu dosya bir hesaba ait anahtarları içeriyor. Bunu geri yüklemek bu bilgisayarı yedeği yapan kişi olarak imzalayacak.",
+		"restore_done": "Yedek geri yüklendi.",
+		"choose_file": "Bir yedek dosyası seçin",
+		"choose_file_hint": "Limusic tarafından yapılmış, .json ile biten bir dosya.",
+		"kind_settings": "Ayarlar",
+		"kind_settings_hint": "Tercihler, tema ve görünüm, Kısayollarınız, sabitli çalma listeleriniz ve kaydedilen öğeleriniz.",
+		"kind_playlists": "Çalma listeleri",
+		"kind_playlists_hint": "Çalma listteleri şarkıları ile bu bilgisayarda saklanır ki bağlantı olmadan açılırlar.",
+		"kind_history": "Dinleme geçmişi",
+		"kind_connections": "Bağlantılar"
 	}
 }

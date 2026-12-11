@@ -463,7 +463,8 @@
 		"clear_title": "Limpar o histórico de audição?",
 		"clear_desc": "Isto esquece todas as reproduções contabilizadas neste dispositivo, por isso as estatísticas recomeçam e o «Em repetição» fica vazio. O teu histórico do YouTube Music não é afetado.",
 		"clear_confirm": "Limpar histórico",
-		"cleared": "Histórico de audição limpo"
+		"cleared": "Histórico de audição limpo",
+		"on_linked": "Contabilizado a partir do que reproduzes no Limusic, neste computador e em qualquer dispositivo ligado com que partilhes o histórico. Fica nos teus dispositivos."
 	},
 	"artist": {
 		"subscribe": "Subscrever",
@@ -609,7 +610,14 @@
 			"unlink": "Desligar",
 			"unlink_title": "Desligar {name}?",
 			"unlink_desc": "Deixa de poder controlar este computador. Podes voltar a ligá-lo com um novo código.",
-			"unreachable": "Não foi possível contactar o servidor. Verifica a tua ligação, a VPN ou a firewall e tenta novamente."
+			"unreachable": "Não foi possível contactar o servidor. Verifica a tua ligação, a VPN ou a firewall e tenta novamente.",
+			"share": "Partilhar histórico e pesquisas",
+			"share_hint": "Funciona quando está ativo nos dois dispositivos. As tuas reproduções e pesquisas recentes passam a ir nos dois sentidos enquanto ambas as aplicações estiverem abertas.",
+			"share_off_there": "Desativado em {name}. Ativa-o também lá.",
+			"share_title": "Partilhar com {name}?",
+			"share_message": "O teu histórico de audição e as tuas pesquisas recentes serão partilhados entre este computador e {name} enquanto ambas as aplicações estiverem abertas, para que as estatísticas contabilizem os dois. Só deves aceitar para os teus próprios dispositivos. Podes alterar isto mais tarde em Dispositivos.",
+			"share_not_now": "Agora não",
+			"share_yes": "Partilhar"
 		},
 		"sections": {
 			"language": "Idioma",
@@ -761,7 +769,9 @@
 			"cover_lyric": "Linha da letra por baixo da capa",
 			"cover_lyric_hint": "Mostra a linha que está a ser cantada entre a capa e o título da música, nas músicas com letra sincronizada. Clicar nela abre a letra. Apenas na nova disposição.",
 			"player_album": "Álbum e ano por baixo do título",
-			"player_album_hint": "Mostra o álbum e o ano de lançamento da música depois dos artistas. Clicar no álbum abre-o. Apenas na nova disposição."
+			"player_album_hint": "Mostra o álbum e o ano de lançamento da música depois dos artistas. Clicar no álbum abre-o. Apenas na nova disposição.",
+			"match": "Igualar os meus outros dispositivos",
+			"match_hint": "Usa o tema do teu telemóvel ligado e segue as suas alterações. Ativa-o também lá para que as alterações feitas aqui passem para o telemóvel."
 		},
 		"playback": {
 			"audio_quality": "Qualidade do áudio",
@@ -819,7 +829,9 @@
 			"lyrics_prefer_words_hint": "As letras palavra a palavra de qualquer fonte prevalecem sobre as letras linha a linha de uma fonte acima. Da primeira vez que uma música é reproduzida, a letra pode demorar mais alguns segundos a aparecer.",
 			"auto_pause_other_audio": "Pausar quando outras aplicações reproduzem multimédia",
 			"auto_pause_other_audio_hint": "Pausa enquanto outra aplicação, como um separador do navegador ou um leitor de vídeo, reproduz multimédia, e retoma quando para. Sons de notificação e jogos não contam.",
-			"crossfade_lyrics_paused": "Fica em pausa enquanto editas ou revês letras, para que o fim de uma música não seja cortado."
+			"crossfade_lyrics_paused": "Fica em pausa enquanto editas ou revês letras, para que o fim de uma música não seja cortado.",
+			"lyrics_whole_line": "Destacar linhas inteiras",
+			"lyrics_whole_line_hint": "A linha inteira acende-se à medida que é cantada, em vez de cada palavra por sua vez."
 		},
 		"hotkeys": {
 			"title": "Atalhos globais",
