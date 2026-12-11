@@ -13,7 +13,7 @@
 	import LogoMark from './LogoMark.svelte';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
-	import { thumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb } from '$lib/thumb';
 	import { SuggestedIcon } from '$lib/shuffleIcons';
 	import { lt } from '$lib/lt.svelte';
 	import { goto } from '$app/navigation';
@@ -112,6 +112,17 @@
 	// the row, which is a button with its own label, so the mark's title alone is never read.
 	const suggestedMark = $derived(!!song.suggested && queueIndex !== undefined);
 	const suggestedId = `${selectionDescriptionId}-suggested`;
+
+	// This row's cover, with the video's own frame behind it: a list can paint dozens of these at
+	// once, and the art host is what fails on the networks in #729 (proxy, VPN, a CDN hiccup).
+	// Two rungs, then the logo: the art the row came with, the frame, nothing.
+	let coverStep = $state(0);
+	$effect(() => {
+		song.thumbnail; // re-arm on the song under this row, which a queue reuses
+		coverStep = 0;
+	});
+	const rungs = $derived(coverRungs(song.thumbnail, song.video_id, 96));
+	const cover = $derived(rungs[coverStep]);
 
 	// In a session as guest, clicking a song adds it to the shared queue instead of playing it —
 	// reflect that in the hover icon + label so the row doesn't lie.
@@ -331,8 +342,15 @@
 				</span>
 			{/if}
 			{#if !hideThumb}
-				{#if song.thumbnail}
-					<img src={thumb(song.thumbnail, 96)} alt="" class="h-10 w-10 shrink-0 rounded-md object-cover" loading="lazy" />
+				{#if cover}
+					<img
+						src={cover}
+						alt=""
+						onerror={() => coverStep++}
+						onload={(e) => isMissingThumb(e) && coverStep++}
+						class="h-10 w-10 shrink-0 rounded-md object-cover"
+						loading="lazy"
+					/>
 				{:else}
 					<!-- An untagged file has no artwork of its own. The logo keeps the row aligned with
 					     its neighbours. -->

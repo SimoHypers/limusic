@@ -47,7 +47,7 @@
 	import { typing } from '$lib/shortcuts';
 	import { appearance } from '$lib/theme.svelte';
 	import { t } from '$lib/i18n.svelte';
-	import { isMissingThumb, thumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb, thumb } from '$lib/thumb';
 	import ArtistLine from './ArtistLine.svelte';
 	import QueueList from './QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
@@ -135,7 +135,14 @@
 		attempt = 0;
 		bgFailed = false;
 	});
-	const srcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
+	const srcs = $derived(
+		[
+			...[720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)),
+			// Last resort: the video's own picture, best size first. A music track's is its square art
+			// letterboxed in a 16:9 frame, so the square box's `object-cover` crops it back (#729).
+			...coverRungs(playback.now?.thumbnail, playback.now?.videoId, 720).slice(1)
+		].filter((url): url is string => !!url)
+	);
 	const src = $derived(srcs[attempt]);
 	const imgFailed = () => attempt++;
 

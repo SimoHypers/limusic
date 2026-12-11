@@ -32,6 +32,7 @@
 	import LogoMark from './LogoMark.svelte';
 	import { fade } from 'svelte/transition';
 	import * as api from '$lib/api';
+	import type { SongItem } from '$lib/api';
 	import {
 		playback,
 		commitVolume,
@@ -43,7 +44,7 @@
 		toggleNowPlayingRating,
 		wheelVolume
 	} from '$lib/player.svelte';
-	import { thumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb } from '$lib/thumb';
 	import LyricsView from './LyricsView.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import Marquee from './Marquee.svelte';
@@ -57,6 +58,20 @@
 	let tab = $state<'queue' | 'lyrics'>('queue');
 
 	const now = $derived(playback.now);
+	// The cover, with the video's own picture behind it if the art host fails (#729). One step for
+	// both layouts: only one of them is ever painted, and both show the same track.
+	let coverStep = $state(0);
+	$effect(() => {
+		now?.thumbnail; // re-arm on the track under the widget
+		coverStep = 0;
+	});
+	const rungs = $derived(coverRungs(now?.thumbnail, now?.videoId, 480));
+	const cover = $derived(rungs[coverStep]);
+	// The up-next rows are a list of their own, so each keeps its own rung: the art host is what
+	// fails in #729, and one row's miss must not push the rest of the list off its covers.
+	let rowCover = $state<Record<string, number>>({});
+	const rowThumb = (item: SongItem) =>
+		coverRungs(item.thumbnail, item.video_id, 64)[rowCover[item.video_id] ?? 0];
 	const shuffleOn = $derived(playback.queue.shuffle ?? false);
 	const dynamicOn = $derived(shuffleOn && !!playback.queue.dynamic);
 	const shuffleLabel = $derived(t(dynamicOn ? 'player.dynamic_shuffle' : 'player.shuffle'));
@@ -141,10 +156,12 @@
 		     left and dissolves into the card like the full widget's, and the text beside it sits on the
 		     card itself, in theme colours. -->
 		{#key now?.videoId}
-			{#if now?.thumbnail}
+			{#if cover}
 				<!-- 480, same as the full layout: switching is a cache hit, not a second download. -->
 				<img
-					src={thumb(now.thumbnail, 480)}
+					src={cover}
+					onerror={() => coverStep++}
+					onload={(e) => isMissingThumb(e) && coverStep++}
 					alt=""
 					in:fade={{ duration: 300 }}
 					class="pointer-events-none absolute inset-y-0 left-0 h-full w-[88px] object-cover"
@@ -235,9 +252,11 @@
 		<!-- Cover art under the left half, masked so it dissolves into the card instead of ending on a
 		     seam. Keyed so a track change cross-fades. -->
 		{#key now?.videoId}
-			{#if now?.thumbnail}
+			{#if cover}
 				<img
-					src={thumb(now.thumbnail, 480)}
+					src={cover}
+					onerror={() => coverStep++}
+					onload={(e) => isMissingThumb(e) && coverStep++}
 					alt=""
 					in:fade={{ duration: 300 }}
 					class="pointer-events-none absolute inset-y-0 left-0 h-full w-[56%] object-cover"
@@ -427,12 +446,17 @@
 						onclick={() => api.playIndex(index)}
 						title={item.title}
 					>
-						{#if item.thumbnail}
+						{#if rowThumb(item)}
 							<img
-								src={thumb(item.thumbnail, 64)}
+								src={rowThumb(item)}
 								alt=""
 								style="max-width:none"
 								class="h-6 w-6 shrink-0 rounded object-cover"
+								onerror={() =>
+									(rowCover[item.video_id] = (rowCover[item.video_id] ?? 0) + 1)}
+								onload={(e) =>
+									isMissingThumb(e) &&
+									(rowCover[item.video_id] = (rowCover[item.video_id] ?? 0) + 1)}
 							/>
 						{:else}
 							<div
