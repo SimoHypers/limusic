@@ -26,7 +26,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use http_body_util::{combinators::BoxBody, BodyExt, Empty, StreamBody};
@@ -177,6 +177,15 @@ pub fn register(url: &str, headers: &HashMap<String, String>) -> Option<String> 
         r.order.push_back(id.clone());
     }
     Some(format!("http://127.0.0.1:{port}/{token}/a/{id}"))
+}
+
+/// Whether mpv is reading `url` through this proxy: a YouTube stream [`register`] handed out, not
+/// karaoke's growing WAV or anything else.
+pub fn is_stream(url: &str) -> bool {
+    let Some((port, token)) = ENDPOINT.get() else { return false };
+    url.strip_prefix(&format!("http://127.0.0.1:{port}"))
+        .and_then(|path| id_from(path, token))
+        .is_some()
 }
 
 /// `/<token>/<kind>/<id>` to `(kind, id)`, once the token matches this launch's.
@@ -459,6 +468,10 @@ fn chunk_end(pos: u64, end: u64) -> u64 {
 /// Walk `pos` to `end` inclusive in bounded upstream ranges, forwarding each response's bytes into
 /// the channel. Ends when the window is done or the receiver is gone (a seek dropped the
 /// connection), which is also what cancels the in-flight upstream request.
+///
+/// One log line per piece: how fast it came and how it ended. A link that downloads slower than it
+/// plays (#956) shows up here as pieces under the bitrate (itag 774 is ~32 KiB/s, 251 ~18) long
+/// before anything fails.
 async fn pump_chunks(
     reg: Arc<Registration>,
     start: u64,
@@ -468,41 +481,86 @@ async fn pump_chunks(
     let mut pos = start;
     while pos <= end {
         let last = chunk_end(pos, end);
-        let resp = match no_stall(upstream_request(&reg, pos, last).send()).await {
-            Ok(Ok(r)) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
-            Ok(Ok(r)) => {
-                let _ = tx
-                    .send(Err(io::Error::other(format!(
-                        "audio proxy: upstream status {}",
-                        r.status()
-                    ))))
-                    .await;
-                return;
-            }
-            Ok(Err(e)) => {
-                let _ = tx.send(Err(io::Error::other(e))).await;
-                return;
-            }
-            Err(e) => {
-                let _ = tx.send(Err(e)).await;
-                return;
-            }
-        };
+        let began = Instant::now();
+        let (mut bytes, mut ttfb_ms) = (0u64, None);
+        let ended = pump_piece(&reg, pos, last, &tx, &mut bytes, &mut ttfb_ms).await;
+        let secs = began.elapsed().as_secs_f64();
+        tracing::debug!(
+            at = pos,
+            bytes,
+            of = last - pos + 1,
+            ms = (secs * 1000.0) as u64,
+            ttfb_ms,
+            kib_s = (bytes as f64 / 1024.0 / secs.max(0.001)) as u64,
+            ended = ?ended,
+            "audio proxy: piece"
+        );
+        if ended != Ended::Done {
+            return;
+        }
         pos = last + 1;
-        let mut body = resp.bytes_stream();
-        loop {
-            let item = match no_stall(body.next()).await {
-                Ok(Some(item)) => item.map_err(io::Error::other),
-                Ok(None) => break,
-                Err(e) => Err(e),
-            };
-            let failed = item.is_err();
-            if tx.send(item).await.is_err() {
-                return; // client gone, stop pulling and drop the connection upstream
+    }
+}
+
+/// How one upstream piece ended, for its log line.
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    Done,
+    /// [`STALL`] passed with no progress, waiting for the answer or for the next bytes.
+    Stalled,
+    Upstream(String),
+    /// mpv hung up: a seek, a track change, or the app closing.
+    ClientGone,
+}
+
+/// Fetch `pos..=last` and forward it, counting what arrived. An error is passed on to mpv, which
+/// reconnects or fails the track.
+async fn pump_piece(
+    reg: &Registration,
+    pos: u64,
+    last: u64,
+    tx: &mpsc::Sender<Result<Bytes, io::Error>>,
+    bytes: &mut u64,
+    ttfb_ms: &mut Option<u64>,
+) -> Ended {
+    let began = Instant::now();
+    let resp = match no_stall(upstream_request(reg, pos, last).send()).await {
+        Ok(Ok(r)) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
+        Ok(Ok(r)) => {
+            let e = format!("audio proxy: upstream status {}", r.status());
+            let _ = tx.send(Err(io::Error::other(e.clone()))).await;
+            return Ended::Upstream(e);
+        }
+        Ok(Err(e)) => {
+            let ended = Ended::Upstream(e.to_string());
+            let _ = tx.send(Err(io::Error::other(e))).await;
+            return ended;
+        }
+        Err(e) => {
+            let _ = tx.send(Err(e)).await;
+            return Ended::Stalled;
+        }
+    };
+    *ttfb_ms = Some(began.elapsed().as_millis() as u64);
+    let mut body = resp.bytes_stream();
+    loop {
+        let (item, ended) = match no_stall(body.next()).await {
+            Ok(Some(Ok(b))) => {
+                *bytes += b.len() as u64;
+                (Ok(b), None)
             }
-            if failed {
-                return;
+            Ok(Some(Err(e))) => {
+                let ended = Ended::Upstream(e.to_string());
+                (Err(io::Error::other(e)), Some(ended))
             }
+            Ok(None) => return Ended::Done,
+            Err(e) => (Err(e), Some(Ended::Stalled)),
+        };
+        if tx.send(item).await.is_err() {
+            return Ended::ClientGone; // stop pulling and drop the connection upstream
+        }
+        if let Some(ended) = ended {
+            return ended;
         }
     }
 }
@@ -618,6 +676,54 @@ mod tests {
         }
         assert_eq!(pos, end + 1);
         assert_eq!(seen, end + 1);
+    }
+
+    /// A loopback upstream answering every request with `head`, then `body`.
+    fn upstream(head: &'static str, body: Vec<u8>) -> Registration {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://{}/videoplayback", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let _ = conn.read(&mut [0u8; 4096]); // the request, whole on loopback
+                let len = body.len();
+                let _ = conn.write_all(
+                    format!("{head}Content-Length: {len}\r\nConnection: close\r\n\r\n").as_bytes(),
+                );
+                let _ = conn.write_all(&body);
+            }
+        });
+        Registration { url, headers: HashMap::new(), meta: Mutex::new(None) }
+    }
+
+    /// Each piece's log line says how it ended (#956), so these are the cases a report has to tell
+    /// apart. A stall takes [`STALL`] to show and is not waited out here.
+    #[tokio::test]
+    async fn a_piece_says_how_it_ended() {
+        let ok = upstream(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\n",
+            vec![7; 10],
+        );
+        let (tx, mut rx) = mpsc::channel(16);
+        let (mut bytes, mut ttfb_ms) = (0, None);
+        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut bytes, &mut ttfb_ms).await, Ended::Done);
+        assert_eq!(bytes, 10);
+        assert!(ttfb_ms.is_some());
+        let mut got = 0;
+        while let Ok(item) = rx.try_recv() {
+            got += item.unwrap().len();
+        }
+        assert_eq!(got, 10, "every byte reached mpv");
+
+        // mpv hung up, a seek or a skip: stop pulling.
+        drop(rx);
+        assert_eq!(pump_piece(&ok, 0, 9, &tx, &mut 0, &mut None).await, Ended::ClientGone);
+
+        let refused = upstream("HTTP/1.1 403 Forbidden\r\n", Vec::new());
+        let (tx, mut rx) = mpsc::channel(16);
+        let ended = pump_piece(&refused, 0, 9, &tx, &mut 0, &mut None).await;
+        assert!(matches!(&ended, Ended::Upstream(e) if e.contains("403")), "{ended:?}");
+        assert!(rx.recv().await.unwrap().is_err(), "mpv hears it, to reconnect or fail the track");
     }
 
     #[test]
