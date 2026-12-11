@@ -38,7 +38,8 @@ pub fn lineup(
     let mut w = 0.;
     while n > 0 {
         w = (room - n as f32 * GAP) / (n + 1) as f32;
-        if w >= MIN_W || n <= 3 {
+        // Down to two: a poster any narrower than `MIN_W` cannot hold a name.
+        if w >= MIN_W || n <= 2 {
             break;
         }
         n -= 1;
@@ -50,19 +51,16 @@ pub fn lineup(
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            // The headliner's frame is wide, as a banner is; a poster's is tall, as a face is.
-            let url = match i {
-                0 => p.banner.as_deref().map(|b| wide(b, 1080)).or(p.item.thumbnail.clone()),
-                _ => p
-                    .item
-                    .thumbnail
-                    .as_deref()
-                    .map(|a| thumb(a, 480))
-                    .or(p.banner.as_deref().map(|b| wide(b, 1080))),
+            // The headliner's frame is wide, as a banner is; a poster's is tall, as a face is. The
+            // other picture stands in once the first has failed, not while it loads.
+            let banner = p.banner.as_deref().map(|b| wide(b, 1080));
+            let face = p.item.thumbnail.as_deref().map(|a| thumb(a, 480));
+            let (first, then) = if i == 0 { (banner, face) } else { (face, banner) };
+            let art = match first.map(|u| picture(u, window, cx)) {
+                Some(Some(Some(art))) => Some(art),
+                Some(None) => None,
+                _ => then.and_then(|u| picture(u, window, cx).flatten()),
             };
-            let art = url.and_then(|u| {
-                motion::resolve(&Some(super::super::covers::net(u)), window, cx).flatten()
-            });
             let id = ElementId::from(SharedString::from(format!("{key}-{i}")));
             let line = SharedString::from(p.line.clone());
             let width = if i == 0 { head } else { w };
@@ -164,6 +162,11 @@ fn poster_face(
         )
         .child(more_spot(id, live, look.t, 8., 8., bg.opacity(0.9), fg))
         .child(hairline(radius, white))
+}
+
+/// The picture at `url`: `None` while it loads, `Some(None)` once it has failed (D51).
+fn picture(url: String, window: &mut Window, cx: &mut App) -> Option<Option<Arc<RenderImage>>> {
+    motion::resolve(&Some(super::super::covers::net(url)), window, cx)
 }
 
 /// What an editorial card has behind its words: the artist's photograph, or, without one, the
