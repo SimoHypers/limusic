@@ -134,10 +134,10 @@ help right now: see "What to test" in [README.md](README.md).
       (fdc9d96a); lead cards and tiles as aura cards in their covers' own light; Latest from your
       artists, editorial cards of each artist's newest release on their banner, new in the native
       app
-- [x] Ninth pass (D69): cards hover slower than rows; the aura baked to the card's shape, richer
+- [x] Ninth pass (D69, 7ca60932, bac36486): cards hover slower than rows; the aura baked to the card's shape, richer
       and without the mud; the lineup shows the artists' own photographs; the editorial card's
       play mark without the accent disc
-- [x] From the community: the playlist owner's face before their name in the byline, not on the
+- [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
 - [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
 - [ ] Edit Home (after the design pass, D34)
