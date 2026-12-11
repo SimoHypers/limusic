@@ -296,7 +296,7 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
 /// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
 /// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
 /// the webview can't overwrite them either.
-const UI_SETTINGS: [&str; 35] = [
+pub(crate) const UI_SETTINGS: [&str; 35] = [
     "volume",
     "proxy",
     "quality",
@@ -598,11 +598,31 @@ pub async fn get_global_hotkeys(
     Ok(hotkeys.get_config())
 }
 
+/// What a desktop key binding runs for `--hotkey`, on Wayland only.
+#[derive(serde::Serialize)]
+pub struct HotkeyCommand {
+    /// The program to run: the AppImage file itself (its inner binary moves on every launch), else
+    /// this executable. `limusic-app` alone is on PATH only for the deb and rpm.
+    program: String,
+    /// Hyprland has no keyboard settings page, so Settings shows the config line to add.
+    hyprland: bool,
+}
+
 /// A Wayland session, where the X11 grab the hotkeys use only fires if the compositor passes keys
 /// on to XWayland (KDE Plasma does, GNOME does not). The GDK backend doesn't matter, the session does.
 #[tauri::command]
-pub fn global_hotkeys_on_wayland() -> bool {
-    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+pub fn global_hotkeys_on_wayland() -> Option<HotkeyCommand> {
+    if !cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return None;
+    }
+    let program = std::env::var("APPIMAGE")
+        .ok()
+        .or_else(|| std::env::current_exe().ok().map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "limusic-app".into());
+    // Pasted into a shell command line, so a path with a space needs its quotes.
+    let program = if program.contains(' ') { format!("'{program}'") } else { program };
+    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+    Some(HotkeyCommand { program, hyprland })
 }
 
 #[tauri::command]
@@ -2929,6 +2949,38 @@ pub async fn link_forget(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// "Share history and searches" with a linked device: the prompt's answer or its switch.
+#[tauri::command]
+pub async fn link_set_sharing(state: St<'_>, device_id: String, on: bool) -> Result<(), String> {
+    state.link.sync_set_sharing(&device_id, on);
+    Ok(())
+}
+
+/// Appearance's "Match my other devices".
+#[tauri::command]
+pub async fn link_set_match_theme(state: St<'_>, on: bool) -> Result<(), String> {
+    state.link.sync_set_match_theme(on);
+    Ok(())
+}
+
+/// Recent searches as the UI holds them (`{items, removed, cleared_at_ms}`), on every change.
+#[tauri::command]
+pub async fn link_sync_searches(state: St<'_>, searches: serde_json::Value) -> Result<(), String> {
+    state.link.sync_searches_changed(searches);
+    Ok(())
+}
+
+/// The look as the UI shows it; `user` when the user changed it here.
+#[tauri::command]
+pub async fn link_sync_look(
+    state: St<'_>,
+    look: serde_json::Value,
+    user: bool,
+) -> Result<(), String> {
+    state.link.sync_look_changed(look, user);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn link_continue_here(state: St<'_>) -> Result<(), String> {
     state.inner().clone().link_continue_here().await;
@@ -3383,6 +3435,80 @@ pub async fn save_synced_lyrics(
     let path = file.into_path().map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+// --- Backup and restore (backup.rs) ----------------------------------------------------------
+
+/// Write the sections the person ticked to the file they pick. `web` is the webview's own
+/// preferences, which only the SPA can read, and `filter` its name for the dialog, which is the
+/// SPA's to translate.
+#[tauri::command]
+pub async fn backup_export(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: St<'_>,
+    kinds: Vec<String>,
+    web: String,
+    name: String,
+    filter: String,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let web: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&web).map_err(|_| "unreadable".to_owned())?;
+    // On the window, like `save_synced_lyrics`: on Windows a dialog with no owner opens behind.
+    let dialog =
+        app.dialog().file().set_parent(&window).add_filter(&filter, &["json"]).set_file_name(&name);
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let backup = crate::backup::export(&db, &kinds, web)?;
+        crate::backup::write_file(&path, &backup, true)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(true)
+}
+
+/// What the export picker offers: every section with the count it would carry right now.
+#[tauri::command]
+pub async fn backup_live(state: St<'_>, web: String) -> Result<crate::backup::Manifest, String> {
+    let web: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&web).map_err(|_| "unreadable".to_owned())?;
+    crate::backup::manifest(&state.db, web)
+}
+
+/// What a chosen file holds, and nothing else: no write happens until `backup_restore`.
+#[tauri::command]
+pub async fn backup_manifest(path: String) -> Result<crate::backup::Manifest, String> {
+    let text = std::fs::read_to_string(&path).map_err(|_| "unreadable".to_owned())?;
+    crate::backup::read_manifest(&text)
+}
+
+/// Put the ticked sections back, and answer the webview preferences to write when Settings was one
+/// of them. Most of what a restore lands is read once, at startup: the cookie and identity, the
+/// scrobbler's key, the Discord card, the scrobble rules, the Shortcuts, autostart, the Listen
+/// Together options and the proxy. The dialog starts Limusic again afterwards, so all of them read
+/// the restored rows instead of this session trying to re-read each one in place.
+#[tauri::command]
+pub async fn backup_restore(
+    state: St<'_>,
+    automatic: State<'_, Arc<crate::auto_backup::AutoBackup>>,
+    path: String,
+    kinds: Vec<String>,
+) -> Result<crate::backup::Restored, String> {
+    let db = state.db.clone();
+    let automatic = automatic.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = std::fs::read_to_string(&path).map_err(|_| "unreadable".to_owned())?;
+        let backup = crate::backup::parse(&text)?;
+        automatic.restore(&db, &backup, &kinds)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The Recap's share card: a PNG the page drew, sent as the raw request body. Only a PNG: this

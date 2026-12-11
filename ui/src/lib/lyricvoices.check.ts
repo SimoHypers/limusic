@@ -44,6 +44,8 @@ ok(boxes(['Psilo', 'cybin ']) === 'Psilo+cybin', 'the two halves of a `|`-split 
 ok(boxes(['side', 'kick', ' ring ', 'up ']) === 'side+kick ring up', 'a space between words still breaks');
 ok(boxes(['one ', 'two ']) === 'one two', 'a trailing space ends the box');
 ok(boxes(['one', ' two ']) === 'one two', 'a leading space ends it too, however a provider files the word');
+ok(boxes(['Shu-', 'uh-', 'uh ']) === 'Shu- uh- uh', 'a hyphen ends the box, so a long stutter can wrap (#954)');
+ok(boxes(['re-', 'en', 'ter ']) === 're- en+ter', 'pieces with no hyphen between them still travel together');
 ok(boxes(['今日', 'は', '晴れ ']) === '今日 は 晴れ', 'a script written without spaces may break at its pieces');
 
 console.log('ok');

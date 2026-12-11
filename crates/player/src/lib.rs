@@ -19,6 +19,8 @@ pub use video::{GlDisplay, Thumbnail, VideoRenderer};
 mod decode;
 pub use decode::decode_to_wav;
 
+mod starve;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]
@@ -92,6 +94,11 @@ pub enum PlayerEvent {
     /// worth trying. The open is a network round trip, so a skip or a crossfade can land first,
     /// and the file named is then no longer the one playing.
     VideoFailed(String),
+    /// The file named (exactly as mpv was handed it) keeps running dry mid-song: it downloads
+    /// slower than it plays (#956). Sent once per stretch of playback, never for the buffering a
+    /// load or a seek causes (`starve.rs`). Whether another copy of the stream is worth asking for
+    /// is the app's call.
+    Starving(String),
     Error(String),
 }
 
@@ -480,9 +487,10 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
+    ev.observe_property("paused-for-cache", Format::Flag, 5)?;
     // The outputs the OS offers. Event-driven, not polled: a plug, an unplug or a wake that
     // re-enumerates CoreAudio/WASAPI/PipeWire moves the list, and mpv says so.
-    ev.observe_property("audio-device-list", Format::Node, 5)?;
+    ev.observe_property("audio-device-list", Format::Node, 6)?;
     std::thread::Builder::new()
         .name(format!("mpv-events-{deck}"))
         .spawn(move || event_loop(ev, deck, decks))
@@ -938,6 +946,11 @@ impl Player {
     /// lookahead" apart from "stalled — load the next track explicitly".
     pub fn is_idle(&self) -> bool {
         self.mpv().get_property::<bool>("idle-active").unwrap_or(true)
+    }
+
+    /// The file the deck being heard is playing, exactly as it was handed to mpv.
+    pub fn path(&self) -> Option<String> {
+        self.mpv().get_property::<String>("path").ok()
     }
 
     /// Whether two decks are overlapping right now, automatic or manual.
@@ -1489,6 +1502,9 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
     // The file playing is a broadcast (#424). mpv's `duration` for one is the DVR window, which
     // grows a segment at a time, so it is neither a length for the app nor an end to fade at.
     let mut on_air = false;
+    // The file playing, for a `Starving` report to name.
+    let mut path = String::new();
+    let mut starve = starve::Starve::default();
     // Playback state is derived from two properties, never polled: mpv answers `mpv_get_property`
     // synchronously on its core lock, so asking it from the app's async event pump can stall that
     // pump exactly when mpv is busiest (a gapless transition opening the next stream) — and a
@@ -1540,6 +1556,7 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         name: "path", change: PropertyData::Str(p), ..
                     } => {
                         on_air = decks.live_url.lock().unwrap().as_deref() == Some(p);
+                        p.clone_into(&mut path);
                         None
                     }
                     // The outputs on offer changed. Both decks observe it and see the same list,
@@ -1549,6 +1566,18 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         change: PropertyData::Node(node),
                         ..
                     } => live().then(|| PlayerEvent::AudioDevicesChanged(audio_devices(&node))),
+                    // A load, a seek, or a gapless start: the buffering that follows is expected.
+                    Event::PlaybackRestart => {
+                        starve.restart(std::time::Instant::now());
+                        None
+                    }
+                    Event::PropertyChange {
+                        name: "paused-for-cache",
+                        change: PropertyData::Flag(true),
+                        ..
+                    } if starve.dry(std::time::Instant::now()) && !on_air => {
+                        Some(PlayerEvent::Starving(path.clone()))
+                    }
                     Event::PropertyChange {
                         name: "pause", change: PropertyData::Flag(p), ..
                     } => {
@@ -1804,8 +1833,6 @@ struct Transition {
     advance: bool,
     /// Linux only: where the incoming track starts, for the switch back from the null output.
     rewind: f64,
-    /// Whether the incoming deck starts playing. False when the user paused while it was opening.
-    play: bool,
 }
 
 /// Called on every position tick of the active deck. Everything has to line up: crossfading is on,
@@ -1823,7 +1850,7 @@ fn maybe_crossfade(decks: &Arc<Decks>, deck: usize, pos: f64, duration: f64) {
     let Some(fade) = fade_due(decks.crossfade_secs(), pos / speed, duration / speed) else {
         return;
     };
-    start_crossfade(decks, deck, Transition { fade, advance: true, rewind: 0.0, play: true });
+    start_crossfade(decks, deck, Transition { fade, advance: true, rewind: 0.0 });
 }
 
 /// Start the armed overlap, once the deck really holds the file it was armed for. The `path` read
@@ -1851,7 +1878,6 @@ fn start_manual_fade(decks: &Arc<Decks>, deck: usize, armed: u64) {
                 fade: armed as f64 / 1000.0,
                 advance: false,
                 rewind: f64::from_bits(decks.manual_fade_rewind.load(Ordering::Relaxed)),
-                play: !decks.manual_fade_paused.swap(false, Ordering::AcqRel),
             },
         );
     });
@@ -1887,8 +1913,11 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         if let Err(e) = set_deck_loop_file(&incoming, decks.loop_file.load(Ordering::Relaxed)) {
             tracing::warn!(error = %e, "incoming deck refused its loop setting");
         }
-        // A pause can have reached the outgoing deck after `start_manual_fade` built `t`.
-        let play = t.play && !out.get_property::<bool>("pause").unwrap_or(false);
+        // A manual change leaves the incoming deck paused when the user paused while it was
+        // opening. Read here, under the lock `play` and `pause` update it under: read earlier, a
+        // play pressed in between was lost and the picked track stayed silent.
+        let paused = !t.advance && decks.manual_fade_paused.swap(false, Ordering::AcqRel);
+        let play = !paused && !out.get_property::<bool>("pause").unwrap_or(false);
         decks.active.store(1 - from, Ordering::SeqCst);
         // Last, and a release store: whoever sees `fading` set has already seen the swap. The loop
         // write above runs an mpv call, and publishing the fade before it left a window where

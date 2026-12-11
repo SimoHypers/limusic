@@ -291,7 +291,10 @@ jobs:
           for f in "$APPDIR"/usr/lib/*.so* "$APPDIR"/usr/lib64/*.so* \
                    "$APPDIR"/usr/lib/gstreamer-1.0/*.so "$APPDIR"/usr/bin/*; do
             [ -e "$f" ] || continue
-            objdump -p "$f" 2>/dev/null | awk '/NEEDED/{print $2}'
+            # A file objdump can't read has no DT_NEEDED to check: name it and go on. Without the
+            # `||`, pipefail ended the step with exit 1 and no message at all (1.5.0).
+            objdump -p "$f" 2>/dev/null | awk '/NEEDED/{print $2}' \
+              || echo "::warning::objdump could not read $f" >&2
           done | sort -u > /tmp/needed.txt
           # `find`, not `ls dirA dirB`: ls exits nonzero if either path is missing, and an Ubuntu
           # AppDir has no usr/lib64 — under pipefail that fails the step for no reason.

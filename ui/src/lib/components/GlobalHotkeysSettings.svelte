@@ -4,6 +4,7 @@
 	import {
 		KeyboardIcon,
 		Cancel01Icon,
+		Copy01Icon,
 		PlayCircleIcon,
 		VolumeHighIcon,
 		ComputerIcon
@@ -12,7 +13,9 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import * as Select from '$lib/components/ui/select';
 	import * as api from '$lib/api';
-	import { library, loadLibrary, savedIn } from '$lib/player.svelte';
+	import { library, loadLibrary, savedIn, toast } from '$lib/player.svelte';
+	import { copyText } from '$lib/clipboard';
+	import { desktopBinding } from '$lib/desktop-hotkey';
 	import { t } from '$lib/i18n.svelte';
 	import {
 		hotkeys,
@@ -105,7 +108,11 @@
 					</div>
 					{#if hotkeys.wayland}
 						<div class="text-xs text-muted-foreground leading-relaxed">
-							{t('settings.hotkeys.wayland_hint')}
+							{t(
+								hotkeys.wayland.hyprland
+									? 'settings.hotkeys.hyprland_hint'
+									: 'settings.hotkeys.wayland_hint'
+							)}
 						</div>
 					{/if}
 				</div>
@@ -255,11 +262,6 @@
 			<div class="min-w-0 flex-1">
 				<div class="text-sm font-medium leading-snug">{t(action.titleKey)}</div>
 				<div class="mt-0.5 text-xs text-muted-foreground leading-relaxed">{t(action.hintKey)}</div>
-				{#if hotkeys.wayland}
-					<code class="mt-1 block select-all font-mono text-xs text-muted-foreground"
-						>limusic-app --hotkey {action.id}</code
-					>
-				{/if}
 			</div>
 
 			<div class="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
@@ -305,6 +307,25 @@
 						>
 							{t('settings.hotkeys.rebind')}
 						</Button>
+
+						{#if hotkeys.wayland}
+							{@const desktop = hotkeys.wayland}
+							<button
+								type="button"
+								class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+								title={t('settings.hotkeys.copy_command')}
+								aria-label={t('settings.hotkeys.copy_command')}
+								onclick={() =>
+									copyText(
+										desktopBinding(desktop.program, desktop.hyprland, action.id, combo)
+									).then(
+										() => toast.success(t('settings.hotkeys.copied')),
+										(e) => toast.error(String(e))
+									)}
+							>
+								<HugeiconsIcon icon={Copy01Icon} class="h-3.5 w-3.5" />
+							</button>
+						{/if}
 
 						{#if combo}
 							<button

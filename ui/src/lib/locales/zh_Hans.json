@@ -885,7 +885,6 @@
 		"translation": "翻译",
 		"translation_hint": "显示某些来源在每行下方添加的翻译",
 		"about": {
-			"boidu": "Better Lyrics 数据库。逐词显示，适合有人查过的歌曲。",
 			"lyricsplus": "Apple Music 歌词，逐词显示，并带有 Apple 自己的罗马化。",
 			"lrclib": "开放同步歌词库。覆盖范围最广。",
 			"youtube": "YouTube Music 自己的歌词，在其获得授权时可用。",
