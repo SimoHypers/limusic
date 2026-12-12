@@ -1274,7 +1274,22 @@ the name it says who made the playlist.
 Darken a cover's colour by brightness (scale its RGB), never by HSL lightness. A Home picture of
 an artist is their photograph as it is: no filter at rest.
 
-### D70. The artist page: a photograph hero, Play, the heart and the ⋯; top songs beside the latest release (2026-12-12, from the maintainer)
+### D70. Every screen gets subtle motion wherever it earns a place (2026-12-12, from the maintainer)
+Builds on D14.
+**Decision:** motion is part of the polish bar, not an extra. Whoever builds or changes a screen
+looks for the moments that should move (something arriving or leaving, a state flipping, a value
+or picture changing, a press) and animates them with the `motion` helpers at their existing
+durations and curves. Always subtle: one quiet effect per moment, no bounce, no loop for
+attention, nothing the user waits on. Screens built before this rule get motion passes of their
+own.
+**Why:** the maintainer judges the app by feel first and wants it very polished. Animation is a
+large part of that, and overdoing it hurts as much as leaving it out.
+**Binds:** SCREENS.md section 4, rule 15, and its line under "Done means". The performance rules
+still win: an effect stays inside D23, D25, D26, D27, D29 and the frame probe's budget. When they
+rule an effect out, reshape it (a fade instead of travel, a view the shell draws) before dropping
+it, and write its cost down as a lesson.
+
+### D71. The artist page: a photograph hero, Play, the heart and the ⋯; top songs beside the latest release (2026-12-12, from the maintainer)
 Refines D39 and D66's last line.
 **Decision:** the artist header does not take the album's shape. The banner runs across a hero a
 little over half the window tall (340 to 600 px, `hero_height`), cropped as `object-fit: cover`

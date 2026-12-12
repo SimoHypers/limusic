@@ -185,7 +185,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Past the Tauri app (D66): album and playlist headers with a big cover, a title sized to
       fit, the maker's picture and name, the facts as badges, a compact layout for narrow
       windows, the filter and sort under the header (978c7f31, c84198b9)
-- [x] Past the Tauri app (D70): the artist page's photograph hero with the name sized to fit,
+- [x] Past the Tauri app (D71): the artist page's photograph hero with the name sized to fit,
       the facts as badges (total views and your plays new), round Play, heart (subscribe) and ⋯;
       top songs ranked beside the latest release and the artist's radio; an About block at the end;
       artist cards with their photograph clear at rest and the name on a shadow (45309b72, 5f21d47d)

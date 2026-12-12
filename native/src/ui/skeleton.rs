@@ -94,7 +94,7 @@ pub fn detail(thumbs: bool, rows: usize) -> Div {
         .child(div().px_4().children((0..rows).map(|_| row(thumbs))))
 }
 
-/// The artist page (D70): the hero `hero` tall with the name, two badges and the three buttons at
+/// The artist page (D71): the hero `hero` tall with the name, two badges and the three buttons at
 /// its foot, then the top songs.
 pub fn artist(hero: f32) -> Div {
     let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(LINE_R));

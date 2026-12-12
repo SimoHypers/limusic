@@ -1760,7 +1760,7 @@ impl DetailPage {
         div().flex().items_center().child(picker).child(flip)
     }
 
-    /// `routes/artist`, redrawn (D70): the artist's photograph across a tall hero, clear at the
+    /// `routes/artist`, redrawn (D71): the artist's photograph across a tall hero, clear at the
     /// top and fading into the page only toward its foot; the name in display type sized to fit;
     /// the facts as badges; then Play, the heart (subscribe) and the ⋯. The web's Shuffle sits in
     /// the ⋯ and its Radio beside the top songs; the description closes the page (`Row::About`).
@@ -1969,7 +1969,7 @@ impl DetailPage {
         )
     }
 
-    /// The artist's top songs (D70): ranked rows beside their newest release, a lead card, and
+    /// The artist's top songs (D71): ranked rows beside their newest release, a lead card, and
     /// their radio under it; the songs above both on a narrow page. YouTube gives an artist five
     /// songs at most, which ran as five full-width rows with their plays far off at the end.
     fn top_songs(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2395,7 +2395,7 @@ fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
         .unwrap_or(28.)
 }
 
-/// An artist's name (D70): display sizes up to 96 px on a wide page, the largest whose one line
+/// An artist's name (D71): display sizes up to 96 px on a wide page, the largest whose one line
 /// fits `room`, else the sizes of an album's title.
 fn name_size(at_64: f32, room: f32, width: f32) -> f32 {
     let max = if width >= WIDE { 96. } else { 0. };
@@ -2425,7 +2425,7 @@ fn cover_at(
     gpui::Bounds::new(origin, gpui::size(px(dw), px(dh)))
 }
 
-/// The artist's radio (D70): a quiet row under their latest release, their picture wearing the
+/// The artist's radio (D71): a quiet row under their latest release, their picture wearing the
 /// radio's mark, its name and what it plays. It lights through the hover layer, as a song row does.
 fn radio_row(
     name: String,
