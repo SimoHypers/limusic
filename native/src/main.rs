@@ -19,6 +19,15 @@ use std::sync::Arc;
 
 use limusic_core::{boot, cipher, host};
 
+/// The version, plus the commit CI built it from, so a tester's report or log names its build.
+pub fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match option_env!("GITHUB_SHA") {
+        Some(sha) => format!("{version}+{}", &sha[..sha.len().min(8)]),
+        None => version.into(),
+    }
+}
+
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
@@ -31,16 +40,16 @@ fn main() {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     // First: a running copy of either app owns the profile, and gets this launch instead.
     // `LIMUSIC_MULTI=1` lifts the guard, as in the Tauri app (pair it with another XDG_DATA_HOME).
-    #[cfg(target_os = "linux")]
     let _instance = match std::env::var_os("LIMUSIC_MULTI") {
         Some(_) => None,
         None => match single_instance::claim(tx.clone()) {
-            Ok(conn) => conn,
+            Ok(held) => Some(held),
             Err(single_instance::Taken) => return,
         },
     };
 
     init_logging(&data_dir);
+    tracing::info!("limusic-native {}", version());
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());
@@ -148,6 +157,165 @@ mod single_instance {
             Err(e) => {
                 eprintln!("single-instance guard unavailable: {e}");
                 Ok(None)
+            }
+        }
+    }
+}
+
+/// The Tauri app's guard on Windows (tauri-plugin-single-instance): a named mutex, and a hidden
+/// window, found by its class and title, that takes the other app's launches as `WM_COPYDATA`.
+#[cfg(windows)]
+mod single_instance {
+    use std::sync::OnceLock;
+
+    use tokio::sync::mpsc::UnboundedSender;
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
+        RegisterClassExW, SendMessageW, MSG, WM_COPYDATA, WNDCLASSEXW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+
+    use crate::front::Msg;
+
+    const ID: &str = "com.limusic.desktop";
+    /// The plugin's tag on its `WM_COPYDATA`.
+    const TAG: usize = 1542;
+
+    static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
+
+    /// Another copy holds the mutex: it was told to show itself, and this one should exit.
+    pub struct Taken;
+
+    fn wide(s: String) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    pub fn claim(tx: UnboundedSender<Msg>) -> Result<(), Taken> {
+        let class = wide(format!("{ID}-sic"));
+        let title = wide(format!("{ID}-siw"));
+        let mutex = wide(format!("{ID}-sim"));
+        // Never closed: Windows releases it when the process exits.
+        let held = unsafe { CreateMutexW(std::ptr::null(), 1, mutex.as_ptr()) };
+        let err = unsafe { GetLastError() };
+        // Access denied: a copy running as administrator holds it.
+        if err == ERROR_ALREADY_EXISTS || (held.is_null() && err == ERROR_ACCESS_DENIED) {
+            eprintln!("Limusic is already running; showing it instead.");
+            let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+            if !hwnd.is_null() {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let args: Vec<String> = std::env::args().collect();
+                let data = format!("{}|{}\0", cwd.to_string_lossy(), args.join("|"));
+                let cds = COPYDATASTRUCT {
+                    dwData: TAG,
+                    cbData: data.len() as u32,
+                    lpData: data.as_ptr() as _,
+                };
+                unsafe { SendMessageW(hwnd, WM_COPYDATA, 0, &cds as *const _ as LPARAM) };
+            }
+            return Err(Taken);
+        }
+        if held.is_null() {
+            eprintln!("single-instance guard unavailable: error {err}");
+            return Ok(());
+        }
+        let _ = TX.set(tx);
+        // Its own thread and message loop, so a handoff never waits on GPUI's. A top-level window,
+        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those.
+        std::thread::spawn(move || unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let mut wc: WNDCLASSEXW = std::mem::zeroed();
+            wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+            wc.lpfnWndProc = Some(proc);
+            wc.hInstance = instance;
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassExW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                eprintln!("single-instance window failed: error {}", GetLastError());
+                return;
+            }
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        });
+        Ok(())
+    }
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_COPYDATA && (*(lp as *const COPYDATASTRUCT)).dwData == TAG {
+            if let Some(tx) = TX.get() {
+                let _ = tx.send(Msg::Raise);
+            }
+            return 1;
+        }
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+}
+
+/// The Tauri app's guard on macOS (tauri-plugin-single-instance): a unix socket in /tmp. A launch
+/// writes its folder and arguments to it, and the copy listening there shows itself.
+#[cfg(target_os = "macos")]
+mod single_instance {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    use tokio::sync::mpsc::UnboundedSender;
+
+    use crate::front::Msg;
+
+    const SOCKET: &str = "/tmp/com_limusic_desktop_si.sock";
+
+    /// Another copy listens on the socket: it was told to show itself, and this one should exit.
+    pub struct Taken;
+
+    pub fn claim(tx: UnboundedSender<Msg>) -> Result<(), Taken> {
+        match UnixStream::connect(SOCKET) {
+            Ok(mut stream) => {
+                eprintln!("Limusic is already running; showing it instead.");
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let args: Vec<String> = std::env::args().collect();
+                let _ = write!(stream, "{}\0\0{}", cwd.to_string_lossy(), args.join("\0"));
+                Err(Taken)
+            }
+            // Nobody listens: a socket left by a copy that quit or crashed, so take it over.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                let _ = std::fs::remove_file(SOCKET);
+                match UnixListener::bind(SOCKET) {
+                    Ok(listener) => {
+                        std::thread::spawn(move || {
+                            for mut stream in listener.incoming().flatten() {
+                                let _ = stream.read_to_end(&mut Vec::new());
+                                let _ = tx.send(Msg::Raise);
+                            }
+                        });
+                    }
+                    Err(e) => eprintln!("single-instance guard unavailable: {e}"),
+                }
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("single-instance guard unavailable: {e}");
+                Ok(())
             }
         }
     }

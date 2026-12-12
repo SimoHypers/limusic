@@ -4734,6 +4734,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ttf-parser",
+ "windows-sys 0.61.2",
  "zbus 5.18.0",
 ]
 
