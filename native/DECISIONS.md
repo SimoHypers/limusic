@@ -1320,10 +1320,19 @@ maintainer asks for a button.
 ### D72. The player bar is a floating card, its buttons grouped by what they do (2026-12-13, from the maintainer)
 Refines D39 and D64.
 **Decision:** the bar keeps the web's three columns and the seek row under the transport, with
-the times at the row's ends, inside a card that floats over the window's foot: 76 px tall, 12 px
-of the window's background at its sides and below it (4 above), rounded at `radius_2xl`, a
-border and a soft two-layer shadow, on the card colour. No cover colours behind it. The cover is
-52 px. The buttons are grouped and each kind speaks one way:
+the times at the row's ends, inside a card that floats over the page: 76 px tall, 12 px above the
+window's foot, rounded at `radius_2xl`, a border and a soft two-layer shadow, on the solid card
+colour, holding the pointer (`occlude`). The page runs on under it and shows round it: the card
+takes no row of the window. It is centred in the room the page has between the open side panels
+and follows them as they slide (`bar::card_box`): 78% of that room, at most 1120 px and at least
+640 px with 16 px of page each side; where the room is narrower it spans the window 12 px in,
+over the sidebar's foot, and the panels stop above it. Every scrolling page, the sidebar's
+playlists and the now-playing view leave `BAR_H` (the card, its margin and 8 px of air) under
+their last row, and what floats at the page's foot itself (the selection bar, Home's way up) sits
+`foot(cx)` higher while the card is up. No cover colours behind it. The cover is 52 px. By the
+card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
+speaker still takes the wheel and shows the level) and save under 1000; the transport takes a
+quarter again each side's share. The buttons are grouped and each kind speaks one way:
 - Transport: prev and next as foreground icons, a 38 px primary play whose play and pause glyphs
   cross over.
 - Modes that stay on (shuffle, repeat, the sound effects): `bar::mode`, muted (effects in the
@@ -1337,18 +1346,21 @@ border and a soft two-layer shadow, on the card colour. No cover colours behind 
   playlists and names it ("Saved in X", "Saved in 3 playlists") on hover; the ⋮.
 - Every control with an app-wide key shows it in its tooltip as the kit's key chip
   (`bar::hint`): Space, Ctrl+D/F/S/R/L/M/E, ⌘ on macOS.
-The title and artist fade in with each new song. Under 1024 px the volume keeps only its
-speaker, which still takes the wheel and shows the level.
+The title and artist fade in with each new song.
 **Why:** the maintainer found the old bar flat and every button the same basic ghost circle. Two
 takes were rejected first: a top-edge seek line with a time bubble and the times beside the
 transport, then the classic bar on the cover blurred across it; the maintainer dropped the cover
-colours and asked to try the floating card. Grouping says what a control is before it is read:
-a mode you switch, a place you open, the sound. A tick on save answers "is this already in a
+colours and asked to try the floating card, then for the page to show round it ("it just feels
+like a normal div") and for it to be narrower than the window, though not as small as a compact
+pill. Grouping says what a control is before it is read: a mode you switch, a place you open,
+the sound. A tick on save answers "is this already in a
 playlist?" without opening the picker, and the key chips teach the shortcuts where they are used.
 **Binds:** a bar control that stays on is a `bar::mode`; a view it opens is a `bar::view_chip` in
-the well; a control with an app-wide key goes through `bar::hint` with that key. The bar's height
-is `BAR_H` (`CARD_H` and its margins). The seek row stays under the transport. Theater's dock and
-the mini player keep their own rows.
+the well; a control with an app-wide key goes through `bar::hint` with that key. The card's room
+is `BAR_H` (`CARD_H` and its margins): a new scrolling page or view leaves it under its last row
+(`.pb(px(super::BAR_H))` on its `list`), and something floating at the page's foot adds
+`foot(cx)`. The seek row stays under the transport. Theater's dock and the mini player keep their
+own rows.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 

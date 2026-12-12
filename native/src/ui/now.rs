@@ -212,7 +212,9 @@ pub(super) fn view(
         let (x, y, gap) = classic_spacing(window);
         let pb = cx.global::<super::nav::Ui>().playback.read(cx);
         let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
-        root.justify_center().px(px(x)).py(px(y)).child(
+        // The player bar's card floats over the view's foot: the room runs under it, the picture
+        // and the words stop above it (D72).
+        root.justify_center().px(px(x)).pt(px(y)).pb(px(y + BAR_H)).child(
             div()
                 .relative()
                 .flex()
@@ -222,7 +224,7 @@ pub(super) fn view(
                 .children(kids),
         )
     } else {
-        root.children(kids)
+        root.pb(px(BAR_H)).children(kids)
     }
 }
 

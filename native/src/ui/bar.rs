@@ -1,7 +1,7 @@
-//! The player bar (`PlayerBar.svelte`, refined past it, D72): a card floating over the window's
-//! foot with what is playing, the transport over the seek row, the sound and the views (lyrics,
-//! queue, the player). Clicking anywhere on it that is not a control opens or closes the player
-//! view.
+//! The player bar (`PlayerBar.svelte`, refined past it, D72): a card floating over the page at
+//! the window's foot with what is playing, the transport over the seek row, the sound and the
+//! views (lyrics, queue, the player). Clicking anywhere on it that is not a control opens or
+//! closes the player view.
 
 use std::sync::Arc;
 
@@ -46,15 +46,22 @@ pub struct PlayerBar {
     artist: Scroll,
 }
 
-/// Below the web's `lg`, the heart and save to playlist leave the bar for its ⋮ menu, and the
-/// volume keeps only its speaker (the wheel and the level still work over it), so the title keeps
-/// some room.
-const WIDE: f32 = 1024.;
-/// The card: its height, and the window's background left round it (above, at the sides, below).
-/// `BAR_H` is the three together.
+/// The card: its height, the air left above it in [`super::BAR_H`], and its margin from the
+/// window's foot (and from its sides when it spans the window).
 pub(super) const CARD_H: f32 = 76.;
-pub(super) const CARD_TOP: f32 = 4.;
+pub(super) const CARD_TOP: f32 = 8.;
 pub(super) const CARD_SIDE: f32 = 12.;
+/// Its width at most, its share of the room it floats in, the least it takes before spanning the
+/// window instead, and the page it leaves showing each side of it at the least.
+const CARD_MAX: f32 = 1120.;
+const CARD_SHARE: f32 = 0.78;
+const CARD_MIN: f32 = 640.;
+const CARD_AIR: f32 = 16.;
+/// What the card holds by its width: the heart, then the volume's slider, then save to playlist
+/// (each to the ⋮ menu or the speaker alone below it), so the title keeps room to read.
+const HEART_W: f32 = 860.;
+const SLIDER_W: f32 = 900.;
+const SAVE_W: f32 = 1000.;
 /// The cover's side: the card's height less 12 px above and below.
 const COVER: f32 = CARD_H - 24.;
 /// The play button and the views' chips.
@@ -62,6 +69,22 @@ const PLAY: f32 = 38.;
 const CHIP: f32 = 30.;
 /// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
 const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
+
+/// Where the card floats in a window `w` wide (D72): its left edge and width, centred in the room
+/// the page has between the open side panels (`lyrics`, `queue`: how far each is in, 0 to 1;
+/// `big`: the lyrics enlarged over the page), taking its share of that room within its bounds.
+/// When the room cannot hold its least with air each side, it spans the window instead, over the
+/// sidebar's foot and the panels' (`true`), and the panels stop above it. Whole pixels: a card at
+/// a half pixel blurs its text (#75).
+pub(super) fn card_box(w: f32, lyrics: f32, queue: f32, big: bool) -> (f32, f32, bool) {
+    let left = super::now::SIDEBAR_W + if big { 0. } else { super::PANEL_W * lyrics };
+    let room = w - left - super::PANEL_W * queue;
+    if room - 2. * CARD_AIR < CARD_MIN {
+        return (CARD_SIDE, (w - 2. * CARD_SIDE).round(), true);
+    }
+    let width = (room * CARD_SHARE).clamp(CARD_MIN, CARD_MAX).min(room - 2. * CARD_AIR).round();
+    ((left + (room - width) / 2.).round(), width, false)
+}
 
 /// Volume moved by one notch of the wheel over it (`wheelVolume`).
 const WHEEL_STEP: i64 = 5;
@@ -399,7 +422,16 @@ impl Render for PlayerBar {
                 .cloned()
                 .unwrap_or_else(|| s.clone())
         });
-        let wide = window.viewport_size().width >= px(WIDE);
+        // The card's width as the shell lays it out once the panels have settled.
+        let on = |b: bool| if b { 1. } else { 0. };
+        let (_, card_w, _) = card_box(
+            f32::from(window.viewport_size().width),
+            on(p.show_lyrics()),
+            on(p.show_queue()),
+            p.big,
+        );
+        let (heart_room, slider_room, save_room) =
+            (card_w >= HEART_W, card_w >= SLIDER_W, card_w >= SAVE_W);
 
         // The old cover stays until the new one has loaded, then fades over it.
         let r = theme::radius_lg();
@@ -547,7 +579,7 @@ impl Render for PlayerBar {
                     }),
             )
             // The heart (`toggleLike`, not for a file on this machine), save to playlist and the
-            // ⋮ menu, one cluster. Under the web's `lg` width the first two drop and the menu
+            // ⋮ menu, one cluster. On a narrower card the first two drop in turn and the menu
             // carries them. Save says when the song is already in one of your playlists, the way
             // the heart says it is liked: a tick in the primary colour, naming where on hover.
             .when_some(song, |d, song| {
@@ -577,31 +609,31 @@ impl Render for PlayerBar {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .when(wide, |d| {
-                            d.when(!local, |d| {
-                                d.child(hint(
+                        .when(heart_room && !local, |d| {
+                            d.child(hint(
+                                "like",
+                                t("common.like"),
+                                Some("secondary-l"),
+                                bare(
                                     "like",
-                                    t("common.like"),
-                                    Some("secondary-l"),
-                                    bare(
-                                        "like",
-                                        heart,
-                                        16.,
-                                        if liked { primary } else { muted },
-                                        cx,
-                                        move |_, _, cx| super::rating::toggle_like(&song, cx),
-                                    )
-                                    .icon(if pop == 1. {
-                                        Icon::new(Hi(heart))
-                                    } else {
-                                        // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
-                                        Icon::default()
-                                            .path(format!("soft/icons/{heart}.svg"))
-                                            .transform(Transformation::scale(size(pop, pop)))
-                                    }),
-                                ))
-                            })
-                            .child(hint(
+                                    heart,
+                                    16.,
+                                    if liked { primary } else { muted },
+                                    cx,
+                                    move |_, _, cx| super::rating::toggle_like(&song, cx),
+                                )
+                                .icon(if pop == 1. {
+                                    Icon::new(Hi(heart))
+                                } else {
+                                    // Edges soft enough to move by fractions of a pixel (front.rs `soften`).
+                                    Icon::default()
+                                        .path(format!("soft/icons/{heart}.svg"))
+                                        .transform(Transformation::scale(size(pop, pop)))
+                                }),
+                            ))
+                        })
+                        .when(save_room, |d| {
+                            d.child(hint(
                                 "save",
                                 save_label,
                                 None,
@@ -804,7 +836,7 @@ impl Render for PlayerBar {
                 Some(MUTE_KEYS),
                 bare("mute", speaker, 18., fg, cx, move |_, _, _| toggle_mute(&st)),
             ))
-            .when(wide, |d| {
+            .when(slider_room, |d| {
                 d.child(div().w(px(100.)).flex().child(range(
                     "volume",
                     &self.volume,
@@ -877,52 +909,71 @@ impl Render for PlayerBar {
             .gap_1()
             .child(transport)
             .child(seek_row);
-        // `flex-[1.5]`: the transport takes half again what each side does.
-        center.style().flex_grow = Some(1.5);
+        // The transport takes a quarter again what each side does: in a card narrower than the
+        // window the title needs the room more than the seek row (the web's `flex-[1.5]`).
+        center.style().flex_grow = Some(1.25);
         center.style().flex_shrink = Some(1.);
         center.style().flex_basis = Some(px(0.).into());
 
-        // The card, lifted off the window's foot: rounded, bordered and shadowed, with the window's
-        // background round it.
-        div().size_full().pt(px(CARD_TOP)).px(px(CARD_SIDE)).pb(px(CARD_SIDE)).child(
-            div()
-                .id("player-bar")
-                .size_full()
-                .flex()
-                .items_center()
-                .gap_4()
-                .px_3()
-                .rounded(theme::radius_2xl())
-                .border_1()
-                .border_color(border)
-                .bg(card)
-                .shadow(vec![
-                    gpui::BoxShadow {
-                        color: gpui::black().opacity(0.12),
-                        offset: gpui::point(px(0.), px(1.)),
-                        blur_radius: px(3.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                    gpui::BoxShadow {
-                        color: gpui::black().opacity(0.22),
-                        offset: gpui::point(px(0.), px(8.)),
-                        blur_radius: px(24.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    },
-                ])
-                .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
-                .child(track)
-                .child(center)
-                .child(right),
-        )
+        // The card, floating over the page: rounded, bordered and shadowed, solid so the page
+        // under it never shows through (D47), and holding the pointer, so nothing under it lights.
+        div()
+            .id("player-bar")
+            .occlude()
+            .size_full()
+            .flex()
+            .items_center()
+            .gap_4()
+            .px_3()
+            .rounded(theme::radius_2xl())
+            .border_1()
+            .border_color(border)
+            .bg(Hsla { a: 1., ..card })
+            .shadow(vec![
+                gpui::BoxShadow {
+                    color: gpui::black().opacity(0.16),
+                    offset: gpui::point(px(0.), px(2.)),
+                    blur_radius: px(4.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::black().opacity(0.4),
+                    offset: gpui::point(px(0.), px(12.)),
+                    blur_radius: px(32.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+            ])
+            .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
+            .child(track)
+            .child(center)
+            .child(right)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use gpui::px;
+
+    #[test]
+    fn the_card_floats_between_the_panels_and_spans_a_narrow_window() {
+        use super::card_box;
+        // A wide window: capped, centred over the page right of the sidebar.
+        let (x, w, wide) = card_box(1920., 0., 0., false);
+        assert_eq!((w, wide), (1120., false));
+        assert_eq!(x + w / 2., 240. + (1920. - 240.) / 2.);
+        // The queue open: it moves left, still centred in what the page shows.
+        let (x2, w2, _) = card_box(1920., 0., 1., false);
+        // (Within the half pixel the rounding takes.)
+        assert!((x2 + w2 / 2. - (240. + (1920. - 240. - 320.) / 2.)).abs() <= 0.5);
+        // A middling window: its share, whole pixels.
+        let (_, w3, wide3) = card_box(1366., 0., 0., false);
+        assert_eq!((w3, wide3), (878., false));
+        // No room for the least with air each side: the whole window, 12 px in.
+        assert_eq!(card_box(900., 0., 0., false), (12., 876., true));
+        assert!(card_box(1366., 1., 1., false).2, "both panels leave too little");
+    }
 
     #[test]
     fn every_notch_counts_both_ways() {

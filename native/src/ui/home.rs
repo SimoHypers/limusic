@@ -1021,8 +1021,10 @@ impl Render for HomePage {
         }
 
         // The header's light is under the page, drawn by the shell (`sky`).
+        // Room under the last row for the player bar's card, which floats over the page (D72).
         list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
             .size_full()
+            .pb(px(super::BAR_H))
     }
 }
 
@@ -1047,7 +1049,8 @@ impl Render for BackToTop {
             cx,
         );
         let (list, page) = (self.list.clone(), self.page.clone());
-        div().absolute().right_6().bottom_6().when(shown > 0., |d| {
+        // Above the player bar's card when it is up (D72).
+        div().absolute().right_6().bottom(px(24. + super::foot(cx))).when(shown > 0., |d| {
             d.occlude().opacity(shown).child(
                 button("home-up")
                     .primary()

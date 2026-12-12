@@ -84,9 +84,20 @@ pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
 
-/// The player bar's height: its floating card and the window's background above and below it
-/// (D72).
+/// The room the player bar's card takes at the window's foot: the card, its margin below it and
+/// a little air above it. It floats over the page, so every scrolling page and view leaves this
+/// much under its last row (D72).
 const BAR_H: f32 = bar::CARD_H + bar::CARD_TOP + bar::CARD_SIDE;
+
+/// [`BAR_H`] while the card is up (something is loaded), else nothing: for what floats at the
+/// page's foot itself (the selection bar, Home's way up), which sits above the card.
+pub(super) fn foot(cx: &App) -> f32 {
+    if cx.global::<Ui>().playback.read(cx).now.is_some() {
+        BAR_H
+    } else {
+        0.
+    }
+}
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 
@@ -1343,6 +1354,8 @@ impl Sidebar {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // On a narrow window the player bar's card spans the sidebar's foot (D72).
+                    .pb(px(BAR_H))
                     .flex()
                     .flex_col()
                     .when(lib.loading && lib.playlists.is_empty(), |d| {
@@ -1581,8 +1594,13 @@ impl Render for Shell {
         });
 
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
-        // leaves at once, as the web's does.
+        // leaves at once, as the web's does. Its card floats centred in the room the side panels
+        // leave, following them as they slide; where that room is too narrow it spans the
+        // window, and the panels stop above it (D72).
         let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
+        let (card_x, card_w, card_wide) =
+            bar::card_box(f32::from(window.viewport_size().width), l, q, big);
+        let panels_foot = if playing && card_wide { BAR_H } else { 0. };
         let titlebar = self.titlebar(window, cx);
 
         let main = div()
@@ -1669,7 +1687,7 @@ impl Render for Shell {
                     div()
                         .absolute()
                         .top_0()
-                        .bottom_0()
+                        .bottom(px(panels_foot))
                         .right_0()
                         .when(big && l > 0., |d| d.left_0())
                         .flex()
@@ -1692,16 +1710,24 @@ impl Render for Shell {
                     )
                     .child(main),
             )
+            // Over everything the window draws, the hover layer and the panels included.
             .when(playing, |d| {
-                d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
-                    AnyView::from(self.bar.clone()).cached(
-                        StyleRefinement::default().size_full().relative().top(px(if still {
-                            0.
-                        } else {
-                            64. * (1. - bar_in)
-                        })),
-                    ),
-                ))
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(card_x))
+                        .bottom(px(bar::CARD_SIDE))
+                        .w(px(card_w))
+                        .h(px(bar::CARD_H))
+                        .opacity(bar_in)
+                        .child(AnyView::from(self.bar.clone()).cached(
+                            StyleRefinement::default().size_full().relative().top(px(if still {
+                                0.
+                            } else {
+                                64. * (1. - bar_in)
+                            })),
+                        )),
+                )
             })
             .child(motion::smooth_wheel())
             .child(crate::probe::end())

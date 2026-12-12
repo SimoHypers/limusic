@@ -165,6 +165,10 @@ the pinned crate.
     5, 6 and 7 and the frame probe still win: an effect they rule out is reshaped (a fade instead
     of travel, its own small view the shell draws) before it is dropped, and its cost goes in the
     lessons. The PR lists what was animated and what was left still on purpose.
+16. **The player bar's card floats over the page** (D72). A scrolling page or view leaves
+    `super::BAR_H` under its last row (`.pb(px(super::BAR_H))` on its `list`; a `uniform_list`
+    takes an empty last row instead), and anything floating at the page's foot sits
+    `super::foot(cx)` higher, which is 0 while nothing plays.
 
 ## 5. Recipe: porting a page
 
@@ -320,6 +324,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
 - **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
   "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
+- **A `list` does take bottom padding, as room after its last row.** It renders rows through
+  its whole box and adds `padding.bottom` to the scroll height, so `.pb(..)` leaves no empty band
+  while scrolling, unlike `uniform_list` below (pages under the floating bar, D72).
 - **No bottom padding on a `uniform_list`.** It draws rows only down to its padded bounds, so
   `pb_*` leaves an empty band at the bottom while scrolling. Room at the end is one extra empty row
   (queue pill, 2026-12-04).
