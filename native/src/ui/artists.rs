@@ -115,7 +115,7 @@ pub async fn refresh(st: Arc<AppState>, ids: Vec<String>, now: i64) -> HashMap<S
 
 /// An artist's newest album or single: the latest year any of their pages' release cards names,
 /// the first such card on a tie (YouTube lists each shelf newest first).
-fn newest(page: &ArtistPage) -> Option<BrowseItem> {
+pub(super) fn newest(page: &ArtistPage) -> Option<BrowseItem> {
     page.sections
         .iter()
         .flat_map(|c| &c.items)
@@ -173,6 +173,7 @@ mod tests {
             description: None,
             subscribers: None,
             monthly_listeners: None,
+            views: None,
             channel_id: String::new(),
             subscribed: false,
             radio_playlist_id: None,

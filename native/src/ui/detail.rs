@@ -43,12 +43,15 @@ enum Data {
 #[derive(Clone, Copy)]
 enum Row {
     Header,
-    /// A section title over the songs (the artist's top songs), or the column header over an
-    /// album's or playlist's (`TrackColumns`). Either way the songs start one row below.
+    /// An artist's top songs beside their latest release and their radio, one row.
     Songs,
+    /// The column header over an album's or playlist's songs (`TrackColumns`), which start one
+    /// row below.
     Columns,
     Track(usize),
     Shelf(usize),
+    /// An artist's description, after their shelves.
+    About,
     Footer,
 }
 
@@ -79,6 +82,8 @@ pub struct DetailPage {
     saved: Option<bool>,
     /// The artist's subscription as this page last set it, over what the page reported.
     subscribed: Option<bool>,
+    /// This device's plays of the artist, counted as the stats page counts them; none at zero.
+    artist_plays: Option<i64>,
     /// The filter box over an album's or playlist's songs (`TrackFilter`), made on the header's
     /// first draw: `new` has no window to make an input with.
     filter: Option<(Entity<InputState>, Subscription)>,
@@ -166,6 +171,7 @@ impl DetailPage {
             backdrop: None,
             saved: None,
             subscribed: None,
+            artist_plays: None,
             filter: None,
             query: String::new(),
             walk: false,
@@ -216,8 +222,9 @@ impl DetailPage {
         let ask = saved.map(|(k, desc)| (sort::fetch_sort(k), server_desc(k, desc)));
         self.fetched = ask;
         // The header's "Played N times", and Most played if that is the sort.
-        if !matches!(page, Page::Artist(_)) {
-            self.load_plays(cx);
+        match &page {
+            Page::Artist(id) => self.load_artist_plays(id.clone(), cx),
+            _ => self.load_plays(cx),
         }
         fetch(
             cx,
@@ -288,22 +295,24 @@ impl DetailPage {
 
     fn build_rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::Header];
+        if let Some(Data::Artist(a)) = &self.data {
+            rows.push(Row::Songs);
+            rows.extend((0..a.sections.len()).map(Row::Shelf));
+            if a.description.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+                rows.push(Row::About);
+            }
+            rows.push(Row::Footer);
+            return rows;
+        }
         let shelves = match &self.data {
             Some(Data::Album(a)) => a.sections.len(),
-            Some(Data::Artist(a)) => {
-                if !a.top_songs.is_empty() {
-                    rows.push(Row::Songs);
-                }
-                a.sections.len()
-            }
             _ => 0,
         };
         let all = self.songs();
         let order = self.order().into_iter();
         let at = rows.len();
         rows.extend(order.filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
-        let listed = matches!(self.data, Some(Data::Album(_) | Data::Playlist(_)));
-        if listed && rows.len() > at {
+        if rows.len() > at {
             rows.insert(at, Row::Columns);
         }
         rows.extend((0..shelves).map(Row::Shelf));
@@ -905,6 +914,24 @@ impl DetailPage {
         );
     }
 
+    /// This device's plays of the artist (`id`, their channel), for the header's "Played N times".
+    fn load_artist_plays(&mut self, id: String, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let job = async move {
+            let songs = st.db.listened_songs(0, chrono::Local::now().timestamp());
+            let artists = limusic_core::stats::top_artists(songs, usize::MAX);
+            artists.into_iter().find(|a| a.id.as_deref() == Some(id.as_str())).map(|a| a.plays)
+        };
+        fetch(cx, job, |this, plays, cx| {
+            this.artist_plays = plays.filter(|&n| n > 0);
+            // The header was measured without the badge.
+            if this.artist_plays.is_some() && !this.rows.is_empty() {
+                this.list.splice(0..1, 1);
+            }
+            cx.notify();
+        });
+    }
+
     /// Pick a sort or a direction (`applySort`). YouTube owns the order of a list it offers a menu
     /// for, so the rows come back from it, the choice stored first on your own playlist so every
     /// other client follows it; the rest is ordered here, over the whole list.
@@ -1125,11 +1152,11 @@ impl DetailPage {
         .detach();
     }
 
-    /// The artist's Shuffle: their songs playlist when the page names one, shuffled, else the top
+    /// The artist's Play and Shuffle: their songs playlist when the page names one, else the top
     /// songs shown.
-    fn shuffle_artist(&self, cx: &mut App) {
+    fn play_artist(&self, shuffle: bool, cx: &mut App) {
         let Some(Data::Artist(a)) = &self.data else { return };
-        let Some(pid) = a.top_songs_id.clone() else { return self.start(None, true, cx) };
+        let Some(pid) = a.top_songs_id.clone() else { return self.start(None, shuffle, cx) };
         let (fallback, name) = (a.top_songs.clone(), a.name.clone().unwrap_or_default());
         super::queue::remember_art(&name, self.art(), cx);
         nav::open_player(cx);
@@ -1140,7 +1167,7 @@ impl DetailPage {
                         Ok(p) if !p.items.is_empty() => (p.items, Some(pid), p.continuation),
                         _ => (fallback, None, None),
                     };
-                st.play_tracks(items, None, source, Some(name), true, more, None).await
+                st.play_tracks(items, None, source, Some(name), shuffle, more, None).await
             })
         });
     }
@@ -1310,7 +1337,7 @@ impl DetailPage {
         let size = title_size(title_width(&name, window), title_room(width, side), width);
         let head = div().min_w_0().child(title(name, size)).children(artist.map(|d| d.mt_3()));
         let tools = filter.map(|f| div().flex().child(f));
-        let description = self.description(description, true, cx);
+        let description = self.description(description, true, 2, cx);
         let r_wash = wash.map(|art| {
             canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
                 .absolute()
@@ -1569,7 +1596,7 @@ impl DetailPage {
         let name = p.title.clone().unwrap_or_default();
         let size = title_size(title_width(&name, window), title_room(width, side), width);
         let head = div().min_w_0().child(title(name, size)).children(owner.map(|d| d.mt_3()));
-        let description = self.description(description, long, cx);
+        let description = self.description(description, long, 2, cx);
         // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
         // first song) gives way to a song's art.
         let own =
@@ -1742,132 +1769,178 @@ impl DetailPage {
         div().flex().items_center().child(picker).child(flip)
     }
 
-    /// `routes/artist`: the artist's picture across the hero under a fade, the name, the audience,
-    /// the description, then Shuffle, Radio and the ⋮.
+    /// `routes/artist`, redrawn (D70): the artist's photograph across a tall hero, clear at the
+    /// top and fading into the page only toward its foot; the name in display type sized to fit;
+    /// the facts as badges; then Play, the heart (subscribe) and the ⋯. The web's Shuffle sits in
+    /// the ⋯ and its Radio beside the top songs; the description closes the page (`Row::About`).
     fn artist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let width = page_width(window, cx);
+        let tall = hero_height(window);
         let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
         let Page::Artist(id) = &self.page else { return div().into_any_element() };
         let theme = cx.theme();
-        let (muted, fg, bg) = (theme.muted_foreground, theme.foreground, theme.background);
+        let (muted, bg, border) = (theme.muted_foreground, theme.background, theme.border);
+        let (primary, on_primary, clear) =
+            (theme.primary, theme.primary_foreground, theme.transparent);
         // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
-        let picture = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
+        let src = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
             true => Some(super::covers::net(t)),
             false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
         });
-        let picture = picture.map(|src| backdrop_img(src));
-        let audience = [a.subscribers.clone(), a.monthly_listeners.clone()];
-        let audience = audience.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>();
-        let none = a.top_songs.is_empty();
-        let channel = a.channel_id.clone();
+        let has_picture = src.is_some();
+        let art = motion::resolve(&src, window, cx).flatten();
+        // Fades in as it lands; one already loaded shows at once.
+        let key = SharedString::from(format!("artist-hero-{}", cx.entity_id()));
+        let shown =
+            motion::arrive(key, art.is_some(), motion::slow(cx), &motion::enter(cx), window, cx);
+        let picture = art.map(|art| {
+            div().absolute().top_0().left_0().size_full().opacity(shown).child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| {
+                        let at = cover_at(b, art.size(0));
+                        let mask = Some(gpui::ContentMask { bounds: b });
+                        window.with_content_mask(mask, |w| room::stretch(w, at, at, art.clone()))
+                    },
+                )
+                .size_full(),
+            )
+        });
+        // Clear at the top; the page's colour rises from the foot, deep under the words.
+        let foot = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(relative(0.75))
+            .children(fade(true, [bg, bg.opacity(0.78), bg.opacity(0.)]));
         let name = a.name.clone().unwrap_or_default();
+        let size = name_size(title_width(&name, window), width - 48., width);
+        let fact = |text: &Option<String>| text.clone().filter(|s| !s.trim().is_empty());
+        let mut badges = Vec::new();
+        badges.extend(fact(&a.subscribers).map(|s| badge("UserGroupIcon", s, cx)));
+        badges.extend(fact(&a.monthly_listeners).map(|s| badge("Chart02Icon", s, cx)));
+        badges.extend(fact(&a.views).map(|s| badge("ViewIcon", s, cx)));
+        badges.extend(self.artist_plays.map(|n| badge("HeadphonesIcon", played(n), cx)));
+        let none = a.top_songs.is_empty() && a.top_songs_id.is_none();
         let subscribed = self.subscribed.unwrap_or(a.subscribed);
         let account = self.state.it.is_logged_in();
         let share = ShareItem {
             kind: "artist",
             id: id.clone(),
             title: name.clone(),
-            subtitle: a.subscribers.clone().filter(|s| !s.is_empty()),
+            subtitle: fact(&a.subscribers),
             thumbnail: a.avatar.clone().or_else(|| a.thumbnail.clone()),
         };
-        let this = cx.entity().downgrade();
-        let controls = div()
-            .mt_5()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                solid("shuffle", "ShuffleIcon", t("common.shuffle"), fg, bg, 20., cx)
-                    .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.shuffle_artist(cx))),
+        let play = button("artist-play")
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(clear)
+                    .foreground(on_primary)
+                    .hover(bg.blend(primary.opacity(0.9)))
+                    .active(primary),
             )
-            .child(outline("radio", "Radio02Icon", t("common.radio")).on_click(cx.listener(
-                |this, _, _, cx| {
-                    let Page::Artist(id) = this.page.clone() else { return };
-                    let name = match &this.data {
-                        Some(Data::Artist(a)) => a.name.clone(),
-                        _ => None,
-                    };
-                    nav::start_radio(cx, "artist", id, name);
-                },
-            )))
-            .child(more_button("artist-more", muted, cx, {
-                let (block_id, block_name) = (id.clone(), name.clone());
-                move |m, _, _| {
-                    let m = super::share::share_entry(m, share.clone());
-                    // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's
-                    // browseId is the strongest key the list takes.
-                    let m = if block_name.trim().is_empty() {
-                        m
-                    } else {
-                        let (id, name) = (Some(block_id.clone()), block_name.clone());
-                        m.item(
-                            PopupMenuItem::new(t("player.block_artist"))
-                                .icon(Icon::new(Hi("UserBlock01Icon")))
-                                .on_click(move |_: &ClickEvent, _, cx: &mut App| {
-                                    nav::block_artist(cx, id.clone(), name.clone())
-                                }),
-                        )
-                    };
-                    if !account {
-                        return m;
-                    }
-                    let (channel, name, page) = (channel.clone(), name.clone(), this.clone());
-                    m.separator().item(
-                        PopupMenuItem::new(t(if subscribed {
-                            "artist.unsubscribe"
-                        } else {
-                            "artist.subscribe"
-                        }))
-                        .icon(Icon::new(Hi(if subscribed { "Tick02Icon" } else { "Add01Icon" })))
-                        .on_click(
-                            move |_: &ClickEvent, _, cx: &mut App| {
-                                let (channel, name) = (channel.clone(), name.clone());
-                                let _ = page.update(cx, |this, cx| {
-                                    this.set_subscribed(channel, name, !subscribed, cx)
-                                });
-                            },
-                        ),
+            .bg(primary)
+            .icon(Icon::new(Hi("PlayIcon")))
+            .with_size(px(24. / 0.75))
+            .size(px(56.))
+            .rounded_full()
+            .tooltip(t("player.play"))
+            .disabled(none)
+            .on_click(cx.listener(|this, _, _, cx| this.play_artist(false, cx)));
+        // The heart is the subscription: YouTube Music has no other way to keep an artist.
+        let heart = account.then(|| {
+            let (channel, who) = (a.channel_id.clone(), name.clone());
+            button("artist-subscribe")
+                .custom(ghost(if subscribed { primary } else { muted }, cx))
+                .border_1()
+                .border_color(border)
+                .icon(Icon::new(Hi(if subscribed { "FavouriteIconFill" } else { "FavouriteIcon" })))
+                .with_size(px(20. / 0.75))
+                .size(px(40.))
+                .rounded_full()
+                .tooltip(t(if subscribed { "artist.unsubscribe" } else { "artist.subscribe" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_subscribed(channel.clone(), who.clone(), !subscribed, cx)
+                }))
+        });
+        let this = cx.entity().downgrade();
+        let more = more_button("artist-more", muted, cx, {
+            let (block_id, block_name) = (id.clone(), name.clone());
+            move |m, _, _| {
+                let (shuffle, radio) = (this.clone(), this.clone());
+                let m = m
+                    .item(
+                        PopupMenuItem::new(t("common.shuffle"))
+                            .icon(Icon::new(Hi("ShuffleIcon")))
+                            .disabled(none)
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                let _ = shuffle.update(cx, |this, cx| this.play_artist(true, cx));
+                            }),
                     )
+                    .item(
+                        PopupMenuItem::new(t("player.start_radio"))
+                            .icon(Icon::new(Hi("Radio02Icon")))
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                let _ = radio.update(cx, |this, cx| this.start_artist_radio(cx));
+                            }),
+                    )
+                    .separator();
+                let m = super::share::share_entry(m, share.clone());
+                // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's browseId
+                // is the strongest key the list takes.
+                if block_name.trim().is_empty() {
+                    return m;
                 }
-            }));
-        let description = a.description.clone().filter(|d| !d.is_empty());
-        let min_h = window.viewport_size().height * 0.45;
+                let (id, name) = (Some(block_id.clone()), block_name.clone());
+                m.item(
+                    PopupMenuItem::new(t("player.block_artist"))
+                        .icon(Icon::new(Hi("UserBlock01Icon")))
+                        .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                            nav::block_artist(cx, id.clone(), name.clone())
+                        }),
+                )
+            }
+        });
+        let controls = div().flex().items_center().gap_3().child(play).children(heart).child(more);
         div()
             .w_full()
             .relative()
             .overflow_hidden()
-            .min_h(min_h)
+            .when(has_picture, |d| d.min_h(px(tall)))
             .flex()
             .flex_col()
             .justify_end()
             .children(picture)
-            .children(fade(true, [bg, bg.opacity(0.6), bg.opacity(0.1)]))
+            .when(has_picture, |d| d.child(foot))
             .child(
                 div()
                     .relative()
-                    .max_w(px(768.))
-                    .p_8()
-                    .child(title(a.name.clone().unwrap_or_default(), 48.))
-                    .when(!audience.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .mt_2()
-                                .text_sm()
-                                .text_color(muted)
-                                .children(audience.into_iter().map(|l| div().child(l))),
-                        )
-                    })
-                    .children(self.description(description, true, cx).map(|d| d.mt_3()))
-                    .child(controls),
+                    .px_6()
+                    .pt_16()
+                    .pb_8()
+                    .child(title(name, size))
+                    .when(!badges.is_empty(), |d| d.child(badge_row(badges).mt_4()))
+                    .child(controls.mt_6()),
             )
             .into_any_element()
     }
 
-    /// A description clamped to two lines, with More / Less under it when `toggle`.
+    fn start_artist_radio(&self, cx: &mut App) {
+        let Page::Artist(id) = self.page.clone() else { return };
+        let name = match &self.data {
+            Some(Data::Artist(a)) => a.name.clone(),
+            _ => None,
+        };
+        nav::start_radio(cx, "artist", id, name);
+    }
+
+    /// A description clamped to `lines`, with More / Less under it when `toggle`.
     fn description(
         &self,
         text: Option<String>,
         toggle: bool,
+        lines: usize,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let text = text?;
@@ -1880,7 +1953,7 @@ impl DetailPage {
                     div()
                         .text_sm()
                         .text_color(fg.opacity(0.8))
-                        .when(!open, |d| d.line_clamp(2).text_ellipsis())
+                        .when(!open, |d| d.line_clamp(lines).text_ellipsis())
                         .child(text),
                 )
                 .when(toggle, |d| {
@@ -1905,34 +1978,39 @@ impl DetailPage {
         )
     }
 
-    /// The artist's Top songs heading (Shelf's shape): the title and See all open the songs
-    /// playlist when the page names one.
-    fn top_songs_heading(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The artist's top songs (D70): ranked rows beside their newest release, a lead card, and
+    /// their radio under it; the songs above both on a narrow page. YouTube gives an artist five
+    /// songs at most, which ran as five full-width rows with their plays far off at the end.
+    fn top_songs(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let width = page_width(window, cx) - 48.;
         let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
         let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
+        let beside = width >= 860.;
+        let spot_w = if beside { (width * 0.36).clamp(340., 440.) } else { width.min(440.) };
+        let heading = |id: &'static str, text: String| {
+            div()
+                .id(id)
+                .min_w_0()
+                .truncate()
+                .font_family(theme::heading())
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .child(text)
+        };
         let open = |id: String| {
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 nav::go(Page::Playlist(id.clone()), cx)
             }
         };
-        div()
-            .w_full()
-            .px_6()
-            .pt_6()
+        // The title and See all open the songs playlist when the page names one (Shelf's shape).
+        let title = div()
             .mb_3()
             .flex()
             .items_baseline()
             .justify_between()
             .gap_3()
             .child(
-                div()
-                    .id("top-songs")
-                    .min_w_0()
-                    .truncate()
-                    .font_family(theme::heading())
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child(t("artist.top_songs"))
+                heading("top-songs", t("artist.top_songs"))
                     .when_some(a.top_songs_id.clone(), |d, id| {
                         d.cursor_pointer().hover(|s| s.underline()).on_click(open(id))
                     }),
@@ -1960,7 +2038,92 @@ impl DetailPage {
                         )
                         .on_click(open(id)),
                 )
-            })
+            });
+        let rows = a.top_songs.iter().enumerate().map(|(i, song)| {
+            let this = cx.entity().downgrade();
+            let opts = RowOpts {
+                index: Some(i),
+                active: self.now.as_deref() == Some(song.video_id.as_str()),
+                plays: true,
+                album: true,
+                ..Default::default()
+            };
+            tracks::track_row(
+                SharedString::from(format!("track-{i}")),
+                song,
+                opts,
+                tracks::From::List,
+                cx,
+                move |_, cx| {
+                    let _ = this.update(cx, |this, cx| this.play(Some(i), false, cx));
+                },
+            )
+        });
+        let songs = (!a.top_songs.is_empty())
+            .then(|| div().flex_1().min_w_0().child(title).children(rows.collect::<Vec<_>>()));
+        let latest = super::artists::newest(a);
+        let name = a.name.clone().unwrap_or_default();
+        let face = SongItem {
+            thumbnail: a.thumbnail.as_deref().map(tracks::square),
+            ..Default::default()
+        };
+        let this = cx.entity().downgrade();
+        let radio = radio_row(tf("artist.radio_of", &[("name", &name)]), face, cx, move |cx| {
+            let _ = this.update(cx, |this, cx| this.start_artist_radio(cx));
+        });
+        let head = if latest.is_some() { t("home.latest_release") } else { t("common.radio") };
+        let card = latest.map(|item| cards::lead_card(&item, spot_w, "artist-latest", window, cx));
+        let has_card = card.is_some();
+        let spot = div()
+            .w(px(spot_w))
+            .flex_none()
+            .child(heading("artist-spot", head).mb_3())
+            .children(card)
+            .child(div().when(has_card, |d| d.mt_4()).child(radio));
+        div()
+            .w_full()
+            .px_6()
+            .pt_8()
+            .flex()
+            .map(|d| if beside { d.items_start().gap_8() } else { d.flex_col().gap_8() })
+            .children(songs)
+            .child(spot)
+            .into_any_element()
+    }
+
+    /// The artist's description, closing the page: their picture beside it, four lines and More.
+    fn about(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
+        let face = SongItem {
+            thumbnail: a.thumbnail.as_deref().map(tracks::square),
+            ..Default::default()
+        };
+        let picture = face.thumbnail.is_some().then(|| cover(&face, 96., px(48.), 192, cx));
+        div()
+            .w_full()
+            .px_6()
+            .pt_10()
+            .child(
+                div()
+                    .mb_4()
+                    .font_family(theme::heading())
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(t("artist.about")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_6()
+                    .children(picture.map(|p| div().flex_none().child(p)))
+                    .child(div().flex_1().min_w_0().children(self.description(
+                        a.description.clone(),
+                        true,
+                        4,
+                        cx,
+                    ))),
+            )
             .into_any_element()
     }
 
@@ -1968,7 +2131,8 @@ impl DetailPage {
         let muted = cx.theme().muted_foreground;
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
             Row::Header => self.header(window, cx),
-            Row::Songs => self.top_songs_heading(cx),
+            Row::Songs => self.top_songs(window, cx),
+            Row::About => self.about(cx),
             Row::Columns => {
                 let album = matches!(self.data, Some(Data::Album(_)));
                 // The web's lists: the album's `p-6 pt-2`, the playlist's `p-4`.
@@ -1979,10 +2143,7 @@ impl DetailPage {
             }
             Row::Track(i) => {
                 let Some(song) = self.songs().get(i) else { return div().into_any_element() };
-                let (album, artist) = (
-                    matches!(self.data, Some(Data::Album(_))),
-                    matches!(self.data, Some(Data::Artist(_))),
-                );
+                let album = matches!(self.data, Some(Data::Album(_)));
                 let this = cx.entity().downgrade();
                 let remove = match (&self.data, &self.page, song.set_video_id.clone()) {
                     (Some(Data::Playlist(p)), Page::Playlist(id), Some(row))
@@ -2011,25 +2172,24 @@ impl DetailPage {
                 };
                 let selecting = self.selecting;
                 // Its place on screen, the sort and the filter applied: the number it wears. The
-                // songs start under the artist's heading or the column header.
+                // songs start under the column header.
                 let n = ix.saturating_sub(2);
-                let cells = (!artist).then(|| tracks::Cells {
+                let cells = Some(tracks::Cells {
                     set: self.cols,
                     mine: self.plays.as_ref().and_then(|p| p.get(&song.video_id).copied()),
                     dates: self.dates,
                 });
                 div()
-                    .map(|d| if album || artist { d.px_6() } else { d.px_4() })
+                    .map(|d| if album { d.px_6() } else { d.px_4() })
                     // A YouTube sort is in the air: these are the old order (`opacity-50`).
                     .when(self.resorting, |d| d.opacity(0.5))
                     .child(tracks::track_row(
                         SharedString::from(format!("track-{i}")),
                         song,
                         RowOpts {
-                            index: (!artist).then_some(n),
+                            index: Some(n),
                             hide_thumb: album,
                             active: self.now.as_deref() == Some(song.video_id.as_str()),
-                            plays: artist,
                             wide: window.viewport_size().width >= px(1024.),
                             select: selecting.then_some(ticked),
                             columns: cells,
@@ -2099,12 +2259,11 @@ impl DetailPage {
                         },
                     )))
                     .into_any_element(),
-                (None, None) => super::skeleton::detail(
-                    matches!(self.page, Page::Artist(_)),
-                    !matches!(self.page, Page::Album(_)),
-                    8,
-                )
-                .into_any_element(),
+                (None, None) if matches!(self.page, Page::Artist(_)) => {
+                    super::skeleton::artist(hero_height(window)).into_any_element()
+                }
+                (None, None) => super::skeleton::detail(!matches!(self.page, Page::Album(_)), 8)
+                    .into_any_element(),
                 _ if self.more_failed => div()
                     .p_3()
                     .flex()
@@ -2216,6 +2375,123 @@ fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
         .find(|s| fits(s, 1.))
         .or_else(|| [40., 34.].into_iter().find(|s| fits(s, 1.75)))
         .unwrap_or(28.)
+}
+
+/// An artist's name (D70): display sizes up to 96 px on a wide page, the largest whose one line
+/// fits `room`, else the sizes of an album's title.
+fn name_size(at_64: f32, room: f32, width: f32) -> f32 {
+    let max = if width >= WIDE { 96. } else { 0. };
+    [96., 88., 80., 72.]
+        .into_iter()
+        .filter(|s| *s <= max)
+        .find(|s| at_64 * s / 64. <= room)
+        .unwrap_or_else(|| title_size(at_64, room, width))
+}
+
+/// The artist hero's height: a little over half the window, within reason.
+fn hero_height(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) * 0.56).clamp(340., 600.)
+}
+
+/// Where a picture of `img`'s size lies to cover `b` (`object-fit: cover`), its spare height cut
+/// mostly from the foot: a photograph's faces sit high.
+fn cover_at(
+    b: gpui::Bounds<gpui::Pixels>,
+    img: gpui::Size<gpui::DevicePixels>,
+) -> gpui::Bounds<gpui::Pixels> {
+    let (w, h) = (img.width.0.max(1) as f32, img.height.0.max(1) as f32);
+    let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+    let k = (bw / w).max(bh / h);
+    let (dw, dh) = (w * k, h * k);
+    let origin = b.origin + gpui::point(px((bw - dw) / 2.), px((bh - dh) * 0.3));
+    gpui::Bounds::new(origin, gpui::size(px(dw), px(dh)))
+}
+
+/// The artist's radio (D70): a quiet row under their latest release, their picture wearing the
+/// radio's mark, its name and what it plays. It lights through the hover layer, as a song row does.
+fn radio_row(
+    name: String,
+    face: SongItem,
+    cx: &App,
+    on: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let key: gpui::ElementId = "artist-radio".into();
+    let (name, face) = (SharedString::from(name), Rc::new(face));
+    let draw: hover::Draw = {
+        let (key, name, face) = (key.clone(), name.clone(), face.clone());
+        Rc::new(move |look, _, cx| radio_face(&key, &name, &face, look.t, cx).into_any_element())
+    };
+    let row =
+        radio_face(&key, &name, &face, 0., cx).cursor_pointer().on_click(move |_, _, cx| on(cx));
+    hover::report(row, key, draw).into_any_element()
+}
+
+fn radio_face(
+    id: &gpui::ElementId,
+    name: &SharedString,
+    face: &SongItem,
+    lit: f32,
+    cx: &App,
+) -> gpui::Stateful<Div> {
+    let theme = cx.theme();
+    let (muted, fg, primary, on_primary) =
+        (theme.muted_foreground, theme.foreground, theme.primary, theme.primary_foreground);
+    // Opaque, so the lit copy covers the row under it.
+    let card = theme.background.blend(theme::extra(cx).card);
+    div()
+        .id(id.clone())
+        .w_full()
+        .h(px(56.))
+        .p_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(theme::radius_lg())
+        .border_1()
+        .border_color(theme.border)
+        .bg(card.blend(theme.accent.opacity(lit)))
+        .child(
+            div()
+                .relative()
+                .size(px(40.))
+                .flex_none()
+                .child(cover(face, 40., px(20.), 96, cx))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .size(px(18.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(card)
+                        .bg(primary)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon("Radio02Icon").size(px(10.)).text_color(on_primary)),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(name.clone()),
+                )
+                .child(div().text_xs().text_color(muted).truncate().child(t("artist.radio_hint"))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .size_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("PlayIcon").size(px(16.)).text_color(muted.blend(fg.opacity(lit)))),
+        )
 }
 
 /// The header for the page's width (D66). Wide: the cover beside the title, maker, badges and
@@ -2631,6 +2907,31 @@ mod tests {
         assert_eq!(title_size(1000., 500., 1200.), 40.);
         assert_eq!(title_size(1500., 500., 1200.), 34.);
         assert_eq!(title_size(3000., 500., 1200.), 28.);
+    }
+
+    #[test]
+    fn an_artist_name_runs_to_display_sizes_only_on_a_wide_page() {
+        // "J. Cole" at 64 is about 230 px: 96 fits a wide page's 1100.
+        assert_eq!(name_size(230., 1100., 1200.), 96.);
+        // 800 px at 64 is 1200 at 96, too wide for 1100: 88 fits.
+        assert_eq!(name_size(800., 1100., 1200.), 88.);
+        // Past 72, an album title's sizes; a compact page never goes past them.
+        assert_eq!(name_size(1200., 1100., 1200.), 56.);
+        assert_eq!(name_size(230., 700., 800.), 44.);
+    }
+
+    #[test]
+    fn a_hero_picture_covers_its_box_and_keeps_its_top() {
+        let b = gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(500.)));
+        // 2:1 into 2:1: exactly the box.
+        assert_eq!(cover_at(b, gpui::size(gpui::DevicePixels(2000), gpui::DevicePixels(1000))), b);
+        // 4:3 is too tall: full width, 250 px spare, 30% of it cut from the top.
+        let at = cover_at(b, gpui::size(gpui::DevicePixels(400), gpui::DevicePixels(300)));
+        assert_eq!((at.size.width, at.size.height), (px(1000.), px(750.)));
+        assert_eq!((at.origin.x, at.origin.y), (px(0.), px(-75.)));
+        // 4:1 is too wide: full height, centred.
+        let at = cover_at(b, gpui::size(gpui::DevicePixels(2000), gpui::DevicePixels(500)));
+        assert_eq!((at.origin.x, at.size.height), (px(-500.), px(500.)));
     }
 
     #[test]

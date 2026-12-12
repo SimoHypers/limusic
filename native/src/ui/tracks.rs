@@ -240,7 +240,7 @@ fn face(id: &str, cx: &mut App) -> Option<String> {
 
 /// An artist page's picture is a wide banner: ask Google's CDN for a square crop of it, which
 /// `thumb` then sizes.
-fn square(url: &str) -> String {
+pub(super) fn square(url: &str) -> String {
     match url.split_once('=') {
         Some((base, _)) if url.contains("googleusercontent.com") => {
             format!("{base}=w48-h48-p-l90-rj")
@@ -356,6 +356,9 @@ pub struct RowOpts {
     /// Under a column header (album and playlist pages): the row lays out as the header does
     /// (`columns`), one cell per column, and decides the plays and the length by them.
     pub columns: Option<Cells>,
+    /// An artist's own page: a song by them alone names its album under the title, where their
+    /// name would only repeat the page's.
+    pub album: bool,
 }
 
 /// What a row under a column header shows beyond the song itself.
@@ -458,7 +461,11 @@ pub(super) fn row_face(
             })
     });
     let duration = song.duration.clone().unwrap_or_default();
-    let second = match (song.artists.trim(), duration.as_str()) {
+    let by = match song.album.as_deref().map(str::trim) {
+        Some(album) if opts.album && song.artist_runs.len() <= 1 && !album.is_empty() => album,
+        _ => song.artists.trim(),
+    };
+    let second = match (by, duration.as_str()) {
         ("", d) if opts.compact => d.to_owned(),
         (a, "") => a.to_owned(),
         (a, _) if !opts.compact => a.to_owned(),

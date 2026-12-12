@@ -49,7 +49,7 @@ pub const PICK_TEXT: f32 = 72.;
 const RANK_W: f32 = 88.;
 const RANK_PX: f32 = 72.;
 /// A lead card (D60): as tall as a card with its caption, its square cover beside a panel.
-const LEAD_H: f32 = 208.;
+pub const LEAD_H: f32 = 208.;
 const LEAD_W: f32 = 440.;
 /// A calm shelf's card (Listen again, D60): a bigger cover, fewer to a screen.
 const LARGE_W: f32 = 200.;
@@ -1013,6 +1013,20 @@ fn lead(
     })
 }
 
+/// One lead card on its own (an artist's latest release), its tint and light read in the render
+/// that draws it, as a shelf reads them (D51).
+pub fn lead_card(
+    item: &BrowseItem,
+    w: f32,
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let tint = tint_of(item, window, cx);
+    let lit = lit_of(item.thumbnail.as_deref(), w / LEAD_H, window, cx);
+    lead(item, tint, lit, w, id.into(), cx)
+}
+
 /// A cover decoded and its aura (`aura`): what an aura card draws once its cover has loaded.
 type Lit = (Arc<RenderImage>, Arc<RenderImage>);
 
@@ -1266,12 +1280,17 @@ fn owner(item: &BrowseItem, cx: &App) -> Option<AnyElement> {
 
 /// A release's kind and the rest of its subtitle: "Single • Foo" is ("Single", "Foo"). YouTube
 /// leads a release's subtitle with its kind and links its artists after it, so the first part is
-/// the kind only when the item links an artist and that part is none of them.
+/// the kind only when the item links an artist and that part is none of them. An artist's own
+/// shelves link nobody and follow the kind with the year alone ("Single • 2026").
 fn release(item: &BrowseItem) -> (Option<String>, Option<String>) {
     let sub = item.subtitle.clone().filter(|s| !s.is_empty());
     let named = |part: &str| item.artist_runs.iter().any(|r| r.text == part);
+    let year = |part: &str| part.len() == 4 && part.bytes().all(|b| b.is_ascii_digit());
     match sub.as_deref().and_then(|s| s.split_once(" • ")) {
-        Some((kind, rest)) if !item.artist_runs.is_empty() && !named(kind) => {
+        Some((kind, rest))
+            if (!item.artist_runs.is_empty() && !named(kind))
+                || (item.artist_runs.is_empty() && year(rest)) =>
+        {
             (Some(kind.to_owned()), Some(rest.to_owned()))
         }
         _ => (None, sub),
@@ -2128,6 +2147,9 @@ mod tests {
         single.artist_runs.clear();
         single.subtitle = Some("Album • Bar".into());
         assert_eq!(release(&single), (None, Some("Album • Bar".into())));
+        // An artist's own shelf: the kind, then the year.
+        single.subtitle = Some("Single • 2026".into());
+        assert_eq!(release(&single), (Some("Single".into()), Some("2026".into())));
     }
 
     #[test]
