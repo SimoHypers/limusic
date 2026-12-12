@@ -573,7 +573,19 @@
 			"backup_export": "Verini yedekle",
 			"backup_export_action": "Dışa aktar",
 			"backup_restore": "Yedekten geri yükle",
-			"backup_restore_action": "İçe aktar"
+			"backup_restore_action": "İçe aktar",
+			"auto_backup_hours": "Saat",
+			"auto_backup_days": "Gün",
+			"auto_backup_weeks": "Hafta",
+			"auto_backup_folder": "Klasörü değiştir",
+			"auto_backup_retention": "Limusic, bu klasörde {count} adet en yeni otomatik yedeği saklıyor.",
+			"auto_backup_last": "Son başarılı yedekleme: {date}",
+			"auto_backup_pending": "İlk yedekleme bekleniyor.",
+			"auto_backup_paused": "Geri yüklenen ayarlar uygulandığında otomatik yedeklemeler duraklatılır.",
+			"auto_backup_failed": "Otomatik yedekleme işlemi başarısız oldu. Limusic yeniden deneyecek: {error}",
+			"auto_backup_load_failed": "Otomatik yedekleme ayarları yüklenemedi.",
+			"auto_backup_save_failed": "Otomatik yedekleme ayarları kaydedilemedi: {error}",
+			"auto_backup_invalid_interval": "1 ile {max} arasında bir tam sayı seçin."
 		},
 		"about": {
 			"description": "Tauri ve Svelte ile geliştirilmiş şık, hızlı ve hafif masaüstü müzik çalar.",
@@ -669,7 +681,7 @@
 			"off": "Kapalı",
 			"rebind": "Yeniden ata",
 			"recording": "Bir değiştirici tuşu basılı tut ve bir tuşa bas...",
-			"wayland_hint": "GNOME (Wayland) üzerinde çalışmayabilir.",
+			"wayland_hint": "Wayland'da bunlar yalnızca Limusic'in ön planda olduğu sırada çalışır. Bunlardan birini herhangi bir yerde kullanmak için ilgili komutu kopyalayın ve masaüstünüzün ayarlarından ona bir tuş atayın.",
 			"clear": "Kısayolu temizle",
 			"reset": "Varsayılanlara geri dön",
 			"conflict": "Bu kısayol zaten \"{action}\" eylemine atanmış",
@@ -694,7 +706,7 @@
 			"action_seek_backward": "Geri sar",
 			"action_seek_backward_hint": "Şarkıda 10 saniye geri atlar.",
 			"action_toggle_shuffle": "Karıştırmayı aç/kapat",
-			"action_toggle_shuffle_hint": "Kuyruk için karıştırmayı açar veya kapatır.",
+			"action_toggle_shuffle_hint": "Kuyruğu; karıştırma, dinamik karıştırma ve kapalı seçenekleri arasında değiştirir.",
 			"action_toggle_repeat": "Tekrarı aç/kapat",
 			"action_toggle_repeat_hint": "Tekrar modunu değiştirir: kapalı, tümü, tek.",
 			"action_show_app": "Uygulamayı göster",
@@ -834,7 +846,7 @@
 			"placeholder": "Ayarlarda ara",
 			"hint": "Enter tuşuna basıldığında ilk sonuç açılır, Esc tuşuna basıldığında arama silinir.",
 			"empty": "“{query}” ile eşleşen ayar bulunamadı",
-			"empty_hint": "Daha kısa bir kelimeyi ya da bir ayar tanımından kelimeyi deneyin.",
+			"empty_hint": "Daha kısa bir kelimeyi ya da bir ayar tanımından kelimeyi aramayı deneyin.",
 			"shown_when": "“{setting}” açık olduğunda görüntülenir"
 		}
 	},
@@ -857,9 +869,12 @@
 			"image_filter": "Resimler",
 			"local_artwork_note": "Kapak resmi bu bilgisayarda kalır. En iyi sonuç için kare JPEG veya PNG kullanın.",
 			"public_unlisted": "Sadece bağlantısı olan kişiler bu çalma listesini görebilir.",
-			"collaborate_on": "Davet linkine sahip insanlar bu çalma listesine şarkı ekleyebilirler.",
+			"collaborate_on": "Davet linkine sahip kişiler bu çalma listesine şarkı ekleyebilirler.",
 			"get_invite_link": "Davet linki al",
-			"invite_link": "Davet linki"
+			"invite_link": "Davet linki",
+			"collaborate": "Birlikte düzenle",
+			"collaborate_off": "Başkalarının davet bağlantısı aracılığıyla şarkı eklemesine izin ver.",
+			"collaborate_private_note": "Diğer kullanıcılar davet bağlantısı aracılığıyla şarkı ekleyebilir. Bu özelliği etkinleştirdiğinizde çalma listesi gizli hale gelir."
 		},
 		"share": {
 			"title": "Paylaş",
@@ -1032,7 +1047,11 @@
 		},
 		"collab_invite": {
 			"loading": "Çalma listesi detayları yükleniyor…",
-			"joining": "Katılıyor…"
+			"joining": "Katılıyor…",
+			"desc": "Bu çalma listesine ortak olmak üzere davet edildiniz. Katıldığınızda şarkı ekleyebilir ve bunları kitaplığınıza kaydedebilirsiniz.",
+			"fallback_title": "Ortak çalma listesi",
+			"sign_in_required": "Bu çalma listesine ortak olarak katılmak için YouTube Music hesabınıza giriş yapın.",
+			"join": "Katılın ve katkıda bulunun"
 		}
 	},
 	"integrations": {
@@ -1094,7 +1113,8 @@
 		"show_video": "Video göster",
 		"zoom": "Arayüz ölçeği",
 		"close_comments": "Yorumları kapat",
-		"share_start_time": "Başlangıç zamanı"
+		"share_start_time": "Başlangıç zamanı",
+		"collaborate_playlist": "Çalma listesine katkıda bulunun"
 	},
 	"lyrics": {
 		"title": "Şarkı sözleri",
@@ -1172,7 +1192,7 @@
 		"draft": "Taslağınıza devam edin",
 		"draft_hint": "{done}/{total} satır zamanlandı.",
 		"feedback_gone": "Bu şarkı sözleri artık Limusic'te bulunmuyor.",
-		"feedback_rate_limited": "Bu bir seferde çok fazla. Daha sonra tekrar deneyin.",
+		"feedback_rate_limited": "Bu kadar istek bir seferde çok fazla. Daha sonra tekrar deneyin.",
 		"feedback_banned": "Bu hesap oy veremez veya rapor gönderemez.",
 		"feedback_failed": "Limusic Lyrics'e ulaşılamadı, bu nedenle kaydedilemedi.",
 		"sync_hint": "Bir kez tıklayın. Herkes sözcük sözcük dinlesin.",
@@ -1181,7 +1201,7 @@
 		"save_lrc_hint": "Şarkı sözlerinizi diğer oynatıcılar ve düzenleyicilerde kullanmak için bir LRC dosyası olarak kaydedin",
 		"save_lrc_done": "Şarkı sözleri kaydedildi",
 		"save_lrc_failed": "Dosya kaydedilemedi.",
-		"lrcred_view": "Lrc.Red'den şarkı sözleri bulunfu"
+		"lrcred_view": "Lrc.Red'den şarkı sözleri"
 	},
 	"queue": {
 		"title": "Sıra"
@@ -1273,7 +1293,13 @@
 		"comment_write_failed": "Gönderilemedi. Metnin hâlâ duruyor.",
 		"comment_write_unconfirmed": "Yorumunuzun yayınlanıp yayınlanmadığından emin olamadık. Tekrar göndermeden önce lütfen kontrol edin.",
 		"comment_posted": "Yayınlandı. Yorumlar yeniden yüklendiğinde görünecektir.",
-		"playlist_not_editable": "Sadece {playlist} listesinin sahibi bu listeye şarkı ekleyebilir."
+		"playlist_not_editable": "Sadece {playlist} listesinin sahibi bu listeye şarkı ekleyebilir.",
+		"draft_deleted": "Taslak silindi",
+		"collab_already_joined": "Bu çalma listesinde zaten bir katılımcısın.",
+		"collab_invite_invalid": "Bu davet bağlantısı artık çalışmıyor. Sayfanın sahibi, birlikte düzenlemeyi devre dışı bırakmış olabilir.",
+		"collab_disabled": "Birlikte düzenleme devre dışı bırakıldı",
+		"collab_left_unlisted": "Birlikte düzenle özelliği etkinleştirilmedi ve çalma listesi artık özel yerine gizli olarak ayarlandı.",
+		"collab_joined": "Ortak çalma listesine katıldınız"
 	},
 	"history": {
 		"title": "Geçmiş",
@@ -1431,14 +1457,15 @@
 		"toast_review": "Spotify içe aktarma işleminiz hazır. İşlemi tamamlamak için kenar çubuğundan menüyü açın.",
 		"toast_done": "Spotify çalma listeleriniz kitaplığınıza eklendi.",
 		"resolving": "Youtube Music'te aranıyor…",
-		"update_tooltip": "Spotify çalma listesine yeni eklenenleri içe aktarın ve çalma listesinden çıkarılanları silin",
+		"update_tooltip": "Spotify çalma listesine yeni eklenenleri içe aktarın, çalma listesinden çıkarılanları silin ve sıralama düzenini takip edin",
 		"update_done": "Spotify'dan güncellendi: {added} eklendi, {removed} kaldırıldı",
 		"update_none": "Spotify ile zaten güncel durumdasınız",
 		"nudge_desc": "Birkaç tıklamayla çalma listelerinizi ve Beğenilen Şarkılarınızı aktarın.",
 		"nudge_title": "Spotify'dan mı geliyorsunuz?",
 		"paste_link_hint": "YouTube'da sadece video olarak mı var? Bağlantısını yapıştırın.",
 		"keep_updated_desc": "Limusic, başlatıldığında ve birkaç saatte bir Spotify çalma listesini kontrol eder; buna göre şarkıları ekler, çıkarır ve sırasını değiştirir.",
-		"auto_update_done": "{name} Spotify'dan güncellendi: {added} eklendi, {removed} kaldırıldı"
+		"auto_update_done": "{name} Spotify'dan güncellendi: {added} eklendi, {removed} kaldırıldı",
+		"keep_updated": "Spotify ile güncel tut"
 	},
 	"comments": {
 		"title": "Yorumlar",
@@ -1563,7 +1590,7 @@
 			"source": "Modelin resmi kaynağı olan Github'dan (TRvlvr/model_repo) indirildi.",
 			"runtime": "ONNX Runtime (Microsoft, MIT Lisansı) da resmi GitHub sürümünden indirilir.",
 			"runtime_windows": "ONNX Runtime ve DirectML (her ikisi de Microsoft'a ait) de Microsoft'un resmi NuGet paketlerinden indirilir.",
-			"runtime_linux": "ONNX Runtime (resmi Github sürümü) ve ONNX Runtime WebGPU eklentisi (files.pythonhosted.org sitesinden) de indirilir.",
+			"runtime_linux": "ONNX Runtime (resmi Github sürümü) ve ONNX Runtime WebGPU eklentiside (files.pythonhosted.org) indirilir.",
 			"credit": "Ultimate Vocal Remover'dan UVR-MDX-NET-Inst_HQ_3, UVR-MDX-NET-Inst_Main ve UVR_MDXNET_3_9662; Anjok07 ve aufr33 tarafından MIT Lisansıyla geliştirildi.",
 			"credit_link": "Ultimate Vocal Remover",
 			"redownload": "Bir şarkıyı hazırlamak için Limusic, şarkının ses dosyasını yeniden indirir.",
@@ -1578,7 +1605,7 @@
 		},
 		"panel": {
 			"title": "Karaoke",
-			"hint": "Vokalleri kaldırır ki şarkıya eşlik edebilirsiniz.",
+			"hint": "Vokalleri kaldırır, böylece şarkıya eşlik edebilirsiniz.",
 			"now_ready": "Vokaller kaldırıldı",
 			"now_starting": "Şarkı hazırlanıyor",
 			"now_progress": "{pct}% tamamlandı",
@@ -1682,7 +1709,7 @@
 		"kind_reported": "Bildirildi",
 		"kind_reported_n": "{count} bildirildi",
 		"anonymous": "Anonim",
-		"sent_ago": "{when} zamanında gönderildi",
+		"sent_ago": "{when} gönderildi",
 		"note": "Gönderici notu:",
 		"proposed": "Önerilen",
 		"current": "Mevcut",
@@ -1698,8 +1725,8 @@
 		"change_added": "eklendi",
 		"change_removed": "kaldırıldı",
 		"change_words": "sözcükler yeniden zamanlandı",
-		"change_later": "{secs}s daha geç başlar",
-		"change_earlier": "{secs}s daha erken başlar",
+		"change_later": "{secs}s geç başlar",
+		"change_earlier": "{secs}s erken başlar",
 		"reported_hint": "Bu şarkı sözü şuan yayında ve {count} kere raporlanmış.",
 		"keep_live": "Yayında bırak",
 		"take_down": "Kaldır",
@@ -1739,7 +1766,17 @@
 		"preset_words": "Bazı sözcükler yanlış",
 		"note_for": "{handle} için not",
 		"note_for_anonymous": "Yazar için not",
-		"reviewing": "{name} denetliyor"
+		"reviewing": "{name} denetliyor",
+		"waiting": "{count} bekliyor, en eskiden başlayarak",
+		"empty_title": "Hepsi tamamlandı",
+		"empty": "Denetlenmeyi bekleyen hiçbir şey yok.",
+		"not_allowed_title": "Bu sayfa denetimciler içindir",
+		"not_allowed": "Sadece denetimciler bunu açabilir.",
+		"instrumental": "Bu gönderim, şarkıyı enstrümantal olarak işaretler. Onaylandığında, şarkı sözleri “Enstrümantal” ifadesiyle değiştirilir.",
+		"sum_renamed": "şarkıcıların isimleri değiştirildi",
+		"change_renamed": "yeniden adlandırıldı",
+		"preset_missing": "Satırlar eksik",
+		"preset_wrong_song": "Bunlar başka bir şarkının sözleri"
 	},
 	"lyrics_editor": {
 		"step_text": "Metin",
@@ -1862,9 +1899,9 @@
 		"gap": "Enstrümantal ara bölüm",
 		"gap_hint": "Dinleyiciler, bir sonraki satıra kadar bir nota simgesi görürler.",
 		"say_gap": "Ara burada başlıyor.",
-		"say_gap_sub": "Hareket ettirmek için yeniden tıklayın",
+		"say_gap_sub": "Hareket ettirmek için yeniden tıklayın.",
 		"say_gap_todo": "Şarkı bittiğinde ve müzik devreye girdiğinde tıklayın.",
-		"strip_gap": "Parça, bir sonraki satıra kadar olan bölümü gösterir.",
+		"strip_gap": "Parça, bir sonraki satıra kadar olan arayı gösterir.",
 		"strip_gap_no_start": "Ara başladığında bir kez tıklayın.",
 		"delete_line": "Bu satırı sil",
 		"edge_start": "{word} başlangıcı",
@@ -1919,7 +1956,7 @@
 		"err_signed_out": "Taslağınız kaydedildi. İsimsiz olarak göndermek için tekrar gönderin ya da önce ayarlardan hesabınızı bağlayın.",
 		"err_banned_title": "Bu hesap şarkı sözleri gönderemez",
 		"send_mark_lyrics": "Şarkı sözleri",
-		"send_mark_lyrics_value": "Yok. Oynatıcıda “Enstrümantal” olarak görünüyor.",
+		"send_mark_lyrics_value": "Yok. Oynatıcıda Enstrümantal olarak görünüyor.",
 		"send_mark_then_review": "Yayınlanmadan önce bir denetimci tarafından kontrol edilir.",
 		"send_mark_then_live": "Hemen yayınlanır.",
 		"sent_pending": "Şarkı sözleriniz bir denetimci tarafından onaylandıktan sonra yayınlanır. Limusic Lyrics’e katkıda bulunduğunuz için teşekkür ederiz.",
@@ -1978,7 +2015,7 @@
 		"notes_toast_one": "Bir denetçi şarkı sözleriniz hakkında size bir not bıraktı",
 		"notes_toast": "Şarkı sözleriniz hakkında denetçilerden gelen {count} yeni not",
 		"notes_view": "Görüntüle",
-		"notes_unread": "Denetçilerden gelen yeni notlar",
+		"notes_unread": "Denetimcilerden gelen yeni notlar",
 		"notes_title": "Denetçilerden",
 		"note_approved": "Onaylandı",
 		"note_rejected": "Reddedildi",
@@ -1999,7 +2036,14 @@
 			"delete_title": "Bu taslak silinsin mi?",
 			"delete_confirm": "Taslağı sil",
 			"prev_page": "Önceki sayfa",
-			"next_page": "Sonraki sayfa"
+			"next_page": "Sonraki sayfa",
+			"open": "Aç",
+			"progress": "{timed}/{total} satır zamanlandı",
+			"count": "Bu cihazda {count} taslak kayıtlı",
+			"empty": "Şarkı sözü taslağınız yok",
+			"empty_hint": "Düzenleyicide yazmaya başladığınız şarkı sözleri, siz onları gönderene kadar burada kaydedilir.",
+			"delete_desc": "“{title}” şarkısı için henüz tamamlanmamış şarkı sözü düzenlemeleriniz bu cihazdan silinecektir.",
+			"page": "Sayfa {page}/{total}"
 		}
 	},
 	"team": {
@@ -2050,7 +2094,7 @@
 		"previous": "Önceki",
 		"next": "Sonraki",
 		"intro_kicker": "Limusic Yılın Özeti",
-		"intro_title": "Senin yılına geriye dönük bir bakış.",
+		"intro_title": "Bu yıla geriye dönük bir bakış.",
 		"intro_partial": "{date} tarihinde Limusic’i ilk kez dinlediğiniz andan itibaren sayıldı.",
 		"intro_sticker": "{count} şarkı",
 		"start": "Hadi başlayalım",
@@ -2069,20 +2113,26 @@
 		"again": "Tekrar izle",
 		"card_alt": "Özet kartınız",
 		"card_song": "Yılın şarkısı",
-		"type_means": "Anlamı"
+		"type_means": "Anlamı",
+		"banner_body": "Limusic’te bu yıl senin için önemli olan şarkılar, sanatçılar ve saatler.",
+		"go_to": "Slayt {n}",
+		"sound_on": "Ses parçasını oynat",
+		"sound_off": "Ses parçasını kapat",
+		"volume": "Ses seviyesi",
+		"time_lead": "Bu yıl şu süre boyunca müzik dinledin"
 	},
 	"recovery": {
 		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
 	},
 	"backup": {
 		"warn_replace": "Seçtikleriniz şu anki bilgisayardakileri değiştirir.",
-		"restart_note": "Limusic uygulamak için tekrar başlatılıyor.",
+		"restart_note": "Limusic değişiklikleri uygulamak için tekrar başlatılıyor.",
 		"file_filter": "Limusic yedeği",
 		"error_bad_file": "Bu dosya bir Limusic yedeği değil, veya zarar görmüş.",
 		"error_too_new": "Bu yedek yeni bir Limusic sürümü tarafından oluşturulmuş.",
 		"file_made": "{date} tarihinde Limusic {version} sürümü ile yapıldı",
 		"change_file": "Değiştir",
-		"warn_credentials": "Dosya hesabınuz için anahtarları içerecek. Bu dosyaya sahip olan herkes siz olarak davranabilir, o yüzden şifrenizi saklarcasına güvenli bir yerde saklayın.",
+		"warn_credentials": "Dosya hesabınız için anahtarları içerecek. Bu dosyaya sahip olan herkes siz olarak davranabilir, o yüzden şifrenizi saklarcasına güvenli bir yerde saklayın.",
 		"warn_credentials_restore": "Bu dosya bir hesaba ait anahtarları içeriyor. Bunu geri yüklemek bu bilgisayarı yedeği yapan kişi olarak imzalayacak.",
 		"restore_done": "Yedek geri yüklendi.",
 		"choose_file": "Bir yedek dosyası seçin",
@@ -2090,8 +2140,33 @@
 		"kind_settings": "Ayarlar",
 		"kind_settings_hint": "Tercihler, tema ve görünüm, Kısayollarınız, sabitli çalma listeleriniz ve kaydedilen öğeleriniz.",
 		"kind_playlists": "Çalma listeleri",
-		"kind_playlists_hint": "Çalma listteleri şarkıları ile bu bilgisayarda saklanır ki bağlantı olmadan açılırlar.",
+		"kind_playlists_hint": "Bu bilgisayarda saklanan çalma listeleri ve içindeki şarkılar; bunlar internet bağlantısı olmadan da açılabilir.",
 		"kind_history": "Dinleme geçmişi",
-		"kind_connections": "Bağlantılar"
+		"kind_connections": "Bağlantılar",
+		"export_title": "Yedeği dışa aktar",
+		"export_desc": "Dosyaya nelerin ekleneceğini seçin. Buradaki her şey bu bilgisayardan anlık olarak okunur.",
+		"export_action": "Yedeği kaydet",
+		"export_done": "Yedek kaydedildi.",
+		"restore_title": "Yedekten geri yükle",
+		"restore_desc": "Bir yedek dosyası seçin ve dosyanın hangi kısımlarını geri yüklemek istediğinizi belirleyin.",
+		"restore_action": "Geri yükle ve yeniden başlat",
+		"kind_history_hint": "Tüm oynatmalar, İstatistikler ve Sürekli Çalınanlar bu veriyle oluşturulur.",
+		"kind_connections_hint": "Kurulan hizmetler ve altında yer alan isimler: Last.fm, ListenBrainz, Limusic, Discord ve Birlikte Dinle.",
+		"kind_credentials": "Kimlik bilgileri",
+		"kind_credentials_hint": "YouTube Music ve yukarıda belirtilen her bir hizmette oturumunuzun açık kalmasını sağlayan anahtarlar ve çerezler.",
+		"group_data": "Verileriniz",
+		"group_sign_in": "Oturumlar",
+		"unit_settings": "tercih",
+		"unit_settings_one": "tercih",
+		"unit_playlists": "çalma listesi",
+		"unit_playlists_one": "çalma listesi",
+		"unit_history": "oynatma",
+		"unit_history_one": "oynatma",
+		"unit_connections": "öğe",
+		"unit_connections_one": "öğe",
+		"unit_credentials": "anahtar",
+		"unit_credentials_one": "anahtar",
+		"not_in_file": "Bu dosyada yok",
+		"picked": "{n}/{total} seçildi"
 	}
 }
