@@ -84,8 +84,9 @@ pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
 
-/// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
-const BAR_H: f32 = 81.;
+/// The player bar's height: the 56 px cover with 12 px above and below; the seek line runs along
+/// its top edge (D72).
+const BAR_H: f32 = 80.;
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 
