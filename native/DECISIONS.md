@@ -1323,22 +1323,25 @@ Refines D39 and D64.
 the times at the row's ends, inside a card that floats over the page: 68 px tall, 12 px above the
 window's foot, rounded at `radius_2xl`, a border and a soft two-layer shadow, on the solid card
 colour, holding the pointer (`occlude`). The page runs on under it and shows round it: the card
-takes no row of the window. It is centred in the room the page has between the open side panels
-and follows them as they slide (`bar::card_box`): 78% of that room, at most 1120 px and at least
-640 px with 16 px of page each side; where the room is narrower it spans the window 12 px in,
-over the sidebar's foot, and the panels stop above it. Every scrolling page, the sidebar's
-playlists and the now-playing view leave `BAR_H` (the card, its margin and 8 px of air) under
-their last row, and what floats at the page's foot itself (the selection bar, Home's way up) sits
-`foot(cx)` higher while the card is up. No cover colours behind it, but its border takes the
-cover's colour, as Home's cards wear theirs: the cover's mean hue, its colour held to HSL
-saturation 0.2 and its lightness 45% of the way from the card's toward 0.55, fading across a change
-of song (the theme's line until the cover loads). At the cover's own strength a bright red or pink
-cover made a neon line, and a hue mixed from the card's purple went by pink on its way to red. The cover is 44 px. By the
+takes no row of the window. It is centred in the window, so the play button sits at its middle
+(`bar::card_box`): as wide as it can be up to 1120 px while 16 px clear of the sidebar on both
+sides, and where that leaves under 640 px it spans the window 12 px in, over the sidebar's foot.
+The side panels and the player view's column run to the window's foot under it; where the card is
+over one, its content stops `BAR_H` above the foot (`bar::under_card`) while its background goes
+on under the card. Centring in the room between the panels was the first version: the maintainer
+read it as off-centre, and the panels stopping above it left a strip of page showing under them.
+Every scrolling page, the sidebar's playlists and the now-playing stage leave `BAR_H` (the card,
+its margin and 8 px of air) under their last row, and what floats at the page's foot itself (the
+selection bar, Home's way up) sits `foot(cx)` higher while the card is up. No cover colours
+behind it, and none on its edge: the border is the accent at 30% over the card. The cover's own
+colour was tried there first and dropped: a bright red or pink cover made a neon line however far
+it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
+little under the pointer. By the
 card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
 speaker still takes the wheel and shows the level) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
-- Transport: prev and next as foreground icons, a 32 px primary play whose play and pause glyphs
-  cross over. The transport and the seek track span the cover's height (6 px over the play button
+- Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
+  glyphs cross over (at 18 px the pause bars fell on half pixels and blurred). The transport and the seek track span the cover's height (6 px over the play button
   matching the seek row's air under its track), so the play button never rides up to the card's
   top edge.
 - Modes that stay on (shuffle, repeat): `bar::mode`, muted while off, the primary colour and a

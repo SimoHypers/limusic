@@ -1346,27 +1346,20 @@ fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> Hsla {
     c
 }
 
-/// The mean colour of a decoded cover's bottom quarter, shaded.
+/// The mean colour of a decoded cover's bottom quarter (GPUI keeps it BGRA), shaded.
 fn tint(art: &RenderImage) -> Option<Hsla> {
-    Some(shade(mean(art, 3. / 4.)?))
-}
-
-/// The mean colour of a decoded cover from `from` (a share of its height) down to its foot (GPUI
-/// keeps it BGRA): Top picks' panels take the bottom quarter, the player bar's edge all of it.
-pub(super) fn mean(art: &RenderImage, from: f32) -> Option<Hsla> {
     let size = art.size(0);
     let (w, h) = (size.width.0.max(0) as usize, size.height.0.max(0) as usize);
-    let top = (h as f32 * from) as usize;
     let bytes = art.as_bytes(0)?;
     let mut sum = [0u64; 3];
-    for p in bytes.get(w * top * 4..w * h * 4)?.chunks_exact(4) {
+    for p in bytes.get(w * (h * 3 / 4) * 4..w * h * 4)?.chunks_exact(4) {
         for (s, b) in sum.iter_mut().zip([p[2], p[1], p[0]]) {
             *s += b as u64;
         }
     }
-    let n = (w * (h - top)).max(1) as f32 * 255.;
+    let n = (w * (h - h * 3 / 4)).max(1) as f32 * 255.;
     let [r, g, b] = sum.map(|s| s as f32 / n);
-    Some(Rgba { r, g, b, a: 1. }.into())
+    Some(shade(Rgba { r, g, b, a: 1. }.into()))
 }
 
 /// `c`, dark and calm enough for white text over it: its hue kept, its lightness and saturation

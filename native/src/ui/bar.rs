@@ -47,10 +47,6 @@ pub struct PlayerBar {
     /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
     /// second, and a fill that waited for it moved in visible hops.
     coast: Option<Task<()>>,
-    /// The cover's own colour, by song, for the card's edge; and the edge as last drawn, with the
-    /// colour it is fading from and to.
-    tone: Option<(String, Hsla)>,
-    edge: (Hsla, Hsla, Hsla),
 }
 
 /// The card: its height, the air left above it in [`super::BAR_H`], and its margin from the
@@ -58,10 +54,9 @@ pub struct PlayerBar {
 pub(super) const CARD_H: f32 = 68.;
 pub(super) const CARD_TOP: f32 = 8.;
 pub(super) const CARD_SIDE: f32 = 12.;
-/// Its width at most, its share of the room it floats in, the least it takes before spanning the
-/// window instead, and the page it leaves showing each side of it at the least.
+/// Its width at most, the least it takes before spanning the window instead, and the page it
+/// leaves showing between it and the sidebar at the least.
 const CARD_MAX: f32 = 1120.;
-const CARD_SHARE: f32 = 0.78;
 const CARD_MIN: f32 = 640.;
 const CARD_AIR: f32 = 16.;
 /// What the card holds by its width: the heart, then the volume's slider, then save to playlist
@@ -78,28 +73,36 @@ const NEAR: f32 = 28.;
 /// How long the fill runs on past mpv's last position before it waits for the next: a stall
 /// (buffering) holds it rather than running it ahead of the sound.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(750);
-/// The card's edge: how far its lightness goes from the card's toward the cover's, and the most
-/// colour it takes. A loud cover (a bright red, a pink) drawn at its own strength turned the edge
-/// into a neon line; held this quiet, every cover reads as a hint of itself.
-const EDGE_MIX: f32 = 0.45;
-const EDGE_SAT: f32 = 0.2;
+/// The card's edge: the accent at this strength over the card. The cover's own colour was tried
+/// and dropped: a bright red or pink cover made a neon line however far it was toned down.
+const EDGE: f32 = 0.3;
 /// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
 const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
 
-/// Where the card floats in a window `w` wide (D72): its left edge and width, centred in the room
-/// the page has between the open side panels (`lyrics`, `queue`: how far each is in, 0 to 1;
-/// `big`: the lyrics enlarged over the page), taking its share of that room within its bounds.
-/// When the room cannot hold its least with air each side, it spans the window instead, over the
-/// sidebar's foot and the panels' (`true`), and the panels stop above it. Whole pixels: a card at
-/// a half pixel blurs its text (#75).
-pub(super) fn card_box(w: f32, lyrics: f32, queue: f32, big: bool) -> (f32, f32, bool) {
-    let left = super::now::SIDEBAR_W + if big { 0. } else { super::PANEL_W * lyrics };
-    let room = w - left - super::PANEL_W * queue;
-    if room - 2. * CARD_AIR < CARD_MIN {
+/// Where the card floats in a window `w` wide (D72): its left edge and width, centred in the
+/// window, so the play button sits at its middle, and as wide as it can be within its cap while
+/// clear of the sidebar on both sides. The side panels run under it. When it cannot take its least
+/// that way, it spans the window instead, over the sidebar's foot (`true`). Whole pixels: a card
+/// at a half pixel blurs its text (#75).
+pub(super) fn card_box(w: f32) -> (f32, f32, bool) {
+    let room = w - 2. * (super::now::SIDEBAR_W + CARD_AIR);
+    if room < CARD_MIN {
         return (CARD_SIDE, (w - 2. * CARD_SIDE).round(), true);
     }
-    let width = (room * CARD_SHARE).clamp(CARD_MIN, CARD_MAX).min(room - 2. * CARD_AIR).round();
-    ((left + (room - width) / 2.).round(), width, false)
+    let width = room.min(CARD_MAX).round();
+    (((w - width) / 2.).round(), width, false)
+}
+
+/// The room a panel or column from `x0` to `x1` leaves at its foot so nothing in it ends under
+/// the card: [`super::BAR_H`] where the card is over it, else none. Its background still runs to
+/// the window's foot, under the card.
+pub(super) fn under_card(x0: f32, x1: f32, window: &Window) -> f32 {
+    let (x, w, _) = card_box(f32::from(window.viewport_size().width));
+    if x < x1 && x + w > x0 {
+        super::BAR_H
+    } else {
+        0.
+    }
 }
 
 /// Volume moved by one notch of the wheel over it (`wheelVolume`).
@@ -262,8 +265,6 @@ impl PlayerBar {
             title: Scroll::default(),
             artist: Scroll::default(),
             coast: None,
-            tone: None,
-            edge: Default::default(),
         }
     }
 
@@ -301,25 +302,6 @@ impl PlayerBar {
         let quarters =
             f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
         std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.1))
-    }
-
-    /// The colour of `song`'s cover at one lightness, so every cover's edge weighs the same; `None` until the cover has loaded, or when it has none.
-    fn tone(
-        &mut self,
-        song: &SongItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Hsla> {
-        if let Some((id, c)) = &self.tone {
-            if *id == song.video_id {
-                return Some(*c);
-            }
-        }
-        let art = motion::resolve(&cover_src(song, 120), window, cx)??;
-        let c = super::cards::mean(&art, 0.)?;
-        let c = Hsla { l: 0.55, a: 1., ..c };
-        self.tone = Some((song.video_id.clone(), c));
-        Some(c)
     }
 
     /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
@@ -461,8 +443,7 @@ impl Render for PlayerBar {
             motion::prefetch(&cover_src(&next, 120), window, cx);
         }
         let theme = cx.theme();
-        let (fg, muted, border, danger) =
-            (theme.foreground, theme.muted_foreground, theme.border, theme.danger);
+        let (fg, muted, danger) = (theme.foreground, theme.muted_foreground, theme.danger);
         let (primary, on_primary, wash) =
             (theme.primary, theme.primary_foreground, theme.muted.opacity(0.6));
         let card = Hsla { a: 1., ..theme::extra(cx).card };
@@ -502,35 +483,10 @@ impl Render for PlayerBar {
                 .cloned()
                 .unwrap_or_else(|| s.clone())
         });
-        // The card's width as the shell lays it out once the panels have settled.
-        let on = |b: bool| if b { 1. } else { 0. };
-        let (_, card_w, _) = card_box(
-            f32::from(window.viewport_size().width),
-            on(p.show_lyrics()),
-            on(p.show_queue()),
-            p.big,
-        );
+        // The card's width as the shell lays it out.
+        let (_, card_w, _) = card_box(f32::from(window.viewport_size().width));
         let (heart_room, slider_room, save_room) =
             (card_w >= HEART_W, card_w >= SLIDER_W, card_w >= SAVE_W);
-
-        // The card's edge takes the cover's colour, as Home's cards wear theirs, faded across a
-        // change of song; the theme's line until the cover has loaded.
-        let tone = song.clone().and_then(|s| self.tone(&s, window, cx));
-        // The cover's own hue, never one passed through on the way from the card's: a red reached
-        // from a purple card went by pink.
-        let to = tone.map_or(border, |c| Hsla {
-            s: c.s.min(EDGE_SAT),
-            l: card.l + (c.l - card.l) * EDGE_MIX,
-            ..c
-        });
-        if to != self.edge.2 {
-            self.edge = (self.edge.0, self.edge.0, to);
-        }
-        let key = (to.h.to_bits(), to.s.to_bits(), to.l.to_bits(), to.a.to_bits());
-        let edge_t =
-            motion::arrive("bar-edge", key, motion::CROSSFADE, &motion::hover_curve(), window, cx);
-        self.edge.0 = motion::mix(self.edge.1, self.edge.2, edge_t);
-        let edge = self.edge.0;
 
         // The old cover stays until the new one has loaded, then fades over it.
         let r = theme::radius_lg();
@@ -552,11 +508,39 @@ impl Render for PlayerBar {
             .into_any_element(),
             None => placeholder(px(COVER), r, cx).into_any_element(),
         };
-        // A hairline holds the cover's edge on a card of the same colour.
-        let art =
-            div().relative().flex_none().size(px(COVER)).child(art).child(
-                div().absolute().inset_0().rounded(r).border_1().border_color(fg.opacity(0.1)),
-            );
+        // A hairline holds the cover's edge on a card of the same colour. Like the title, the
+        // cover opens the song's album, dimming a little under the pointer.
+        let album = song
+            .as_ref()
+            .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
+            .and_then(|s| s.album_id.clone());
+        let cover_hover = motion::Hover::new(&ElementId::from("bar-cover-link"), window, cx);
+        let dim = if album.is_some() { cover_hover.t } else { 0. };
+        let art = div()
+            .id("bar-cover-link")
+            .relative()
+            .flex_none()
+            .size(px(COVER))
+            .child(art)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(r)
+                    .border_1()
+                    .border_color(fg.opacity(0.1))
+                    .when(dim > 0., |d| d.bg(gpui::black().opacity(0.2 * dim))),
+            )
+            .when_some(album.clone(), |d, id| {
+                cover_hover
+                    .track(d)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        nav::go(Page::Album(id.clone()), cx)
+                    })
+            });
         // A like pops the heart: up to 140% and back over 300 ms, scaled on the GPU, so it grows by
         // fractions of a pixel where a resized icon would step (D25).
         let pops = cx.global::<super::rating::Ratings>().pops;
@@ -583,10 +567,6 @@ impl Render for PlayerBar {
             cx,
         );
 
-        let album = song
-            .as_ref()
-            .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
-            .and_then(|s| s.album_id.clone());
         let saved = song
             .as_ref()
             .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
@@ -788,7 +768,7 @@ impl Render for PlayerBar {
                 .items_center()
                 .justify_center()
                 .opacity(o)
-                .child(icon(name).size(px(18.)).text_color(on_primary))
+                .child(icon(name).size(px(20.)).text_color(on_primary))
         };
         let transport = div()
             .flex()
@@ -836,7 +816,7 @@ impl Render for PlayerBar {
                     .child(
                         div()
                             .relative()
-                            .size(px(18.))
+                            .size(px(20.))
                             .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
                             .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
                     ),
@@ -1031,7 +1011,7 @@ impl Render for PlayerBar {
             .px_3()
             .rounded(theme::radius_2xl())
             .border_1()
-            .border_color(edge)
+            .border_color(primary.opacity(EDGE))
             .bg(card)
             .shadow(vec![
                 gpui::BoxShadow {
@@ -1061,22 +1041,15 @@ mod tests {
     use gpui::px;
 
     #[test]
-    fn the_card_floats_between_the_panels_and_spans_a_narrow_window() {
+    fn the_card_centres_on_the_window_clear_of_the_sidebar_or_spans_it() {
         use super::card_box;
-        // A wide window: capped, centred over the page right of the sidebar.
-        let (x, w, wide) = card_box(1920., 0., 0., false);
-        assert_eq!((w, wide), (1120., false));
-        assert_eq!(x + w / 2., 240. + (1920. - 240.) / 2.);
-        // The queue open: it moves left, still centred in what the page shows.
-        let (x2, w2, _) = card_box(1920., 0., 1., false);
-        // (Within the half pixel the rounding takes.)
-        assert!((x2 + w2 / 2. - (240. + (1920. - 240. - 320.) / 2.)).abs() <= 0.5);
-        // A middling window: its share, whole pixels.
-        let (_, w3, wide3) = card_box(1366., 0., 0., false);
-        assert_eq!((w3, wide3), (878., false));
-        // No room for the least with air each side: the whole window, 12 px in.
-        assert_eq!(card_box(900., 0., 0., false), (12., 876., true));
-        assert!(card_box(1366., 1., 1., false).2, "both panels leave too little");
+        // A wide window: capped, its middle the window's.
+        let (x, w, wide) = card_box(1920.);
+        assert_eq!((x, w, wide), (400., 1120., false));
+        // A middling window: as wide as it can be, 16 px clear of the sidebar.
+        assert_eq!(card_box(1366.), (256., 854., false));
+        // No room for the least that way: the whole window, 12 px in.
+        assert_eq!(card_box(1100.), (12., 1076., true));
     }
 
     #[test]

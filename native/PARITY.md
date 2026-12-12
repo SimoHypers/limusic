@@ -241,8 +241,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Dislike, in the mini player and not the bar (6d076d35, D54)
 - [x] Tempo, pitch and reverb: the dialog, its button, and its entry in the player's ⋮ menus
       (87b5b90b)
-- [x] Refined past the Tauri bar: a card floating over the page, centred between the side panels
-      and sized to the room, its edge in the cover's colour; buttons grouped (modes with a dot,
+- [x] Refined past the Tauri bar: a card floating over the page, centred in the window with the
+      side panels running under it, its edge in the accent; the cover opens the album; buttons grouped (modes with a dot,
       views in a well, the sound) and the tempo dialog in the ⋮ menu; the saved mark by the title;
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
 - [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)

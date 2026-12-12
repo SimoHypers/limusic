@@ -1551,6 +1551,15 @@ impl Render for Shell {
         let scrim = if narrow { q.max(l) } else { 0. };
         let slide = |t: f32| if still { 0. } else { 32. * (1. - t) };
 
+        // Each panel runs to the window's foot, under the bar's card; where the card is over it,
+        // its content stops above the card (D72).
+        let w = f32::from(window.viewport_size().width);
+        let queue_w = if show_queue { PANEL_W } else { 0. };
+        let lyrics_x0 = if big { now::SIDEBAR_W } else { w - queue_w - PANEL_W };
+        let lyrics_foot =
+            if playing { bar::under_card(lyrics_x0, w - queue_w, window) } else { 0. };
+        let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window) } else { 0. };
+
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
             let toggle = icon_button(
@@ -1576,7 +1585,8 @@ impl Render for Shell {
             )
             .relative()
             .left(px(slide(l)))
-            .opacity(l);
+            .opacity(l)
+            .pb(px(lyrics_foot));
             // Enlarged, it covers the page up to the queue panel.
             if big {
                 panel.flex_1().min_w_0()
@@ -1591,16 +1601,14 @@ impl Render for Shell {
                 .relative()
                 .left(px(slide(q)))
                 .opacity(q)
+                .pb(px(queue_foot))
         });
 
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
-        // leaves at once, as the web's does. Its card floats centred in the room the side panels
-        // leave, following them as they slide; where that room is too narrow it spans the
-        // window, and the panels stop above it (D72).
+        // leaves at once, as the web's does. Its card floats centred in the window, over the
+        // side panels, which run under it to the window's foot (D72).
         let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
-        let (card_x, card_w, card_wide) =
-            bar::card_box(f32::from(window.viewport_size().width), l, q, big);
-        let panels_foot = if playing && card_wide { BAR_H } else { 0. };
+        let (card_x, card_w, _) = bar::card_box(f32::from(window.viewport_size().width));
         let titlebar = self.titlebar(window, cx);
 
         let main = div()
@@ -1687,7 +1695,7 @@ impl Render for Shell {
                     div()
                         .absolute()
                         .top_0()
-                        .bottom(px(panels_foot))
+                        .bottom_0()
                         .right_0()
                         .when(big && l > 0., |d| d.left_0())
                         .flex()
