@@ -323,6 +323,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A surface's resting face and its hover copy draw a picture the same way.** An `img` at rest
   and a canvas `paint_image` in the copy cropped a non-square cover differently, a visible jump on
   every hover; both now paint through one canvas at zoom 1 and 1.06 (`search::tile`, 2026-12-04).
+- **`percentage()` panics outside 0..=1 in a debug build** (a `debug_assert`): a turn backwards
+  (a chevron folding to the left) is `Transformation::rotate(radians(-x))` (sidebar, D73).
 - **A row with `on_drag` loses a click that moves more than 2 px.** GPUI starts the drag at
   `DRAG_THRESHOLD` (2 px) and drops the pending click; every track row is draggable since D73,
   so a sloppy click on one starts a drag instead of playing. Raise it only by owning the gesture.
