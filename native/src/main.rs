@@ -225,6 +225,7 @@ mod single_instance {
             return Ok(());
         }
         let _ = TX.set(tx);
+        let (ready, created) = std::sync::mpsc::channel();
         // Its own thread and message loop, so a handoff never waits on GPUI's. A top-level window,
         // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those.
         std::thread::spawn(move || unsafe {
@@ -249,6 +250,7 @@ mod single_instance {
                 instance,
                 std::ptr::null(),
             );
+            let _ = ready.send(());
             if hwnd.is_null() {
                 eprintln!("single-instance window failed: error {}", GetLastError());
                 return;
@@ -258,6 +260,9 @@ mod single_instance {
                 DispatchMessageW(&msg);
             }
         });
+        // The Tauri app, launched before the window exists, finds the mutex but no window and
+        // starts anyway: the profile is not opened until the window is there.
+        let _ = created.recv();
         Ok(())
     }
 
@@ -289,34 +294,46 @@ mod single_instance {
     pub struct Taken;
 
     pub fn claim(tx: UnboundedSender<Msg>) -> Result<(), Taken> {
-        match UnixStream::connect(SOCKET) {
-            Ok(mut stream) => {
-                eprintln!("Limusic is already running; showing it instead.");
-                let cwd = std::env::current_dir().unwrap_or_default();
-                let args: Vec<String> = std::env::args().collect();
-                let _ = write!(stream, "{}\0\0{}", cwd.to_string_lossy(), args.join("\0"));
-                Err(Taken)
-            }
-            // Nobody listens: a socket left by a copy that quit or crashed, so take it over.
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-                let _ = std::fs::remove_file(SOCKET);
-                match UnixListener::bind(SOCKET) {
-                    Ok(listener) => {
-                        std::thread::spawn(move || {
-                            for mut stream in listener.incoming().flatten() {
-                                let _ = stream.read_to_end(&mut Vec::new());
-                                let _ = tx.send(Msg::Raise);
-                            }
-                        });
+        if let Ok(stream) = UnixStream::connect(SOCKET) {
+            return Err(hand_off(stream));
+        }
+        let listener = match UnixListener::bind(SOCKET) {
+            Ok(listener) => listener,
+            // The path is there: a copy that bound it a moment ago answers on it; a socket left by
+            // a copy that quit or crashed does not, so take that one over.
+            Err(e) if e.kind() == ErrorKind::AddrInUse => match UnixStream::connect(SOCKET) {
+                Ok(stream) => return Err(hand_off(stream)),
+                Err(_) => {
+                    let _ = std::fs::remove_file(SOCKET);
+                    match UnixListener::bind(SOCKET) {
+                        Ok(listener) => listener,
+                        Err(e) => {
+                            eprintln!("single-instance guard unavailable: {e}");
+                            return Ok(());
+                        }
                     }
-                    Err(e) => eprintln!("single-instance guard unavailable: {e}"),
                 }
-                Ok(())
-            }
+            },
             Err(e) => {
                 eprintln!("single-instance guard unavailable: {e}");
-                Ok(())
+                return Ok(());
             }
-        }
+        };
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read_to_end(&mut Vec::new());
+                let _ = tx.send(Msg::Raise);
+            }
+        });
+        Ok(())
+    }
+
+    /// Tells the copy listening on `stream` to show itself, as the Tauri plugin does.
+    fn hand_off(mut stream: UnixStream) -> Taken {
+        eprintln!("Limusic is already running; showing it instead.");
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let args: Vec<String> = std::env::args().collect();
+        let _ = write!(stream, "{}\0\0{}", cwd.to_string_lossy(), args.join("\0"));
+        Taken
     }
 }
