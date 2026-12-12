@@ -19,6 +19,8 @@ pub use video::{GlDisplay, Thumbnail, VideoRenderer};
 mod decode;
 pub use decode::decode_to_wav;
 
+mod starve;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]
@@ -75,6 +77,11 @@ pub enum PlayerEvent {
     /// worth trying. The open is a network round trip, so a skip or a crossfade can land first,
     /// and the file named is then no longer the one playing.
     VideoFailed(String),
+    /// The file named (exactly as mpv was handed it) keeps running dry mid-song: it downloads
+    /// slower than it plays (#956). Sent once per stretch of playback, never for the buffering a
+    /// load or a seek causes (`starve.rs`). Whether another copy of the stream is worth asking for
+    /// is the app's call.
+    Starving(String),
     Error(String),
 }
 
@@ -426,6 +433,7 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
+    ev.observe_property("paused-for-cache", Format::Flag, 5)?;
     std::thread::Builder::new()
         .name(format!("mpv-events-{deck}"))
         .spawn(move || event_loop(ev, deck, decks))
@@ -881,6 +889,11 @@ impl Player {
     /// lookahead" apart from "stalled — load the next track explicitly".
     pub fn is_idle(&self) -> bool {
         self.mpv().get_property::<bool>("idle-active").unwrap_or(true)
+    }
+
+    /// The file the deck being heard is playing, exactly as it was handed to mpv.
+    pub fn path(&self) -> Option<String> {
+        self.mpv().get_property::<String>("path").ok()
     }
 
     /// Whether two decks are overlapping right now, automatic or manual.
@@ -1411,6 +1424,9 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
     // The file playing is a broadcast (#424). mpv's `duration` for one is the DVR window, which
     // grows a segment at a time, so it is neither a length for the app nor an end to fade at.
     let mut on_air = false;
+    // The file playing, for a `Starving` report to name.
+    let mut path = String::new();
+    let mut starve = starve::Starve::default();
     // Playback state is derived from two properties, never polled: mpv answers `mpv_get_property`
     // synchronously on its core lock, so asking it from the app's async event pump can stall that
     // pump exactly when mpv is busiest (a gapless transition opening the next stream) — and a
@@ -1462,7 +1478,20 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         name: "path", change: PropertyData::Str(p), ..
                     } => {
                         on_air = decks.live_url.lock().unwrap().as_deref() == Some(p);
+                        p.clone_into(&mut path);
                         None
+                    }
+                    // A load, a seek, or a gapless start: the buffering that follows is expected.
+                    Event::PlaybackRestart => {
+                        starve.restart(std::time::Instant::now());
+                        None
+                    }
+                    Event::PropertyChange {
+                        name: "paused-for-cache",
+                        change: PropertyData::Flag(true),
+                        ..
+                    } if starve.dry(std::time::Instant::now()) && !on_air => {
+                        Some(PlayerEvent::Starving(path.clone()))
                     }
                     Event::PropertyChange {
                         name: "pause", change: PropertyData::Flag(p), ..
