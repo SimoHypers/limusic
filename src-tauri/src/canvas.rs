@@ -9,8 +9,8 @@
 //!
 //! What Spotify rotates (the TOTP secret, the client version, the persisted-query hashes) is read
 //! from the web player's bundle (`spotify::web_player`) the first time a canvas is wanted, and read
-//! again when Spotify starts refusing what was read. The bundle is about 5 MB, so a re-read waits
-//! [`REREAD_AFTER`] after the last one, whatever failed.
+//! again when Spotify refuses what was read. The bundle in use stays in use until a new one has
+//! parsed, and the bundle is about 5 MB, so fetches are spaced out ([`refetch_wait`]).
 //!
 //! Which Spotify track the song is: `searchSuggestions` for its title and artists, scored by the
 //! matcher the Spotify import uses ([`crate::import::score`]). Only a confident match counts: no
@@ -43,6 +43,13 @@ pub const COOKIE_KEY: &str = "spotify_sp_dc";
 const CANVAS_HASH: &str = "575138ab27cd5c1b3e54da54d0a7cc8d85485402de26340c2145f0f6bb5e7a9f";
 const SEARCH_HASH: &str = "384b40abf8539c17d0627bc004f87b92b98bead65ff7173f68895633c66b1c06";
 
+/// After a bundle fetch that failed on the network: when to try again. Meanwhile that failure is
+/// the answer, so being offline isn't reported as Spotify having changed.
+const RETRY_FAILED: Duration = Duration::from_secs(60);
+/// After Spotify refused the bundle in use: when it may be fetched again.
+const REFRESH_AFTER: Duration = Duration::from_secs(5 * 60);
+/// After a fetch that couldn't help (a page we can't read, or the same bundle back): when to try
+/// again. Spotify's format changed, and a newer bundle won't be out for a while.
 const REREAD_AFTER: Duration = Duration::from_secs(30 * 60);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -59,9 +66,28 @@ struct WebPlayer {
     search_hash: String,
 }
 
-static WEB: Mutex<Option<Arc<WebPlayer>>> = Mutex::new(None);
-/// When the bundle was last fetched, read or not: what spaces the re-reads out.
-static WEB_READ_AT: Mutex<Option<Instant>> = Mutex::new(None);
+struct WebState {
+    current: Option<Arc<WebPlayer>>,
+    /// The last fetch: when, and why it failed if it did.
+    fetched: Option<(Instant, Option<String>)>,
+    /// The last fetch brought back the bundle already in use.
+    unchanged: bool,
+}
+
+/// The bundle in use. An async lock, held across a fetch, so lookups that arrive together (two
+/// windows, a fast skip at launch) share one 5 MB download instead of each starting their own.
+static WEB: tokio::sync::Mutex<WebState> =
+    tokio::sync::Mutex::const_new(WebState { current: None, fetched: None, unchanged: false });
+
+/// How long after the last fetch another may start.
+fn refetch_wait(failed: Option<&str>, unchanged: bool) -> Duration {
+    match failed {
+        Some("spotify_changed") => REREAD_AFTER,
+        Some(_) => RETRY_FAILED,
+        None if unchanged => REREAD_AFTER,
+        None => REFRESH_AFTER,
+    }
+}
 
 fn read_web_player(shell: &str, js: &str) -> Option<WebPlayer> {
     let config = regex::Regex::new(r#"<script id="appServerConfig" type="text/plain">([^<]+)<"#)
@@ -148,21 +174,40 @@ fn hex_char(chars: &mut std::str::Chars<'_>, n: usize) -> Option<char> {
     u32::from_str_radix(&h, 16).ok().and_then(char::from_u32)
 }
 
-async fn web_player() -> Result<Arc<WebPlayer>, String> {
-    if let Some(w) = WEB.lock().unwrap().clone() {
-        return Ok(w);
-    }
-    {
-        let mut at = WEB_READ_AT.lock().unwrap();
-        if at.is_some_and(|t| t.elapsed() < REREAD_AFTER) {
-            return Err("spotify_changed".into());
+/// The bundle to use. `refused` is one Spotify just turned down: it is fetched again (once, however
+/// many lookups saw the refusal) and stays in use until a new one has parsed. Between fetches, a
+/// lookup that needs a fetch gets the last one's failure.
+async fn web_player(refused: Option<&Arc<WebPlayer>>) -> Result<Arc<WebPlayer>, String> {
+    let mut st = WEB.lock().await;
+    if let Some(cur) = &st.current {
+        if !refused.is_some_and(|r| Arc::ptr_eq(r, cur)) {
+            return Ok(cur.clone());
         }
-        *at = Some(Instant::now());
     }
-    let (shell, js) = crate::spotify::web_player().await.ok_or("spotify_changed")?;
-    let w = Arc::new(read_web_player(&shell, &js).ok_or("spotify_changed")?);
+    if let Some((at, failed)) = &st.fetched {
+        if at.elapsed() < refetch_wait(failed.as_deref(), st.unchanged) {
+            return Err(failed.clone().unwrap_or_else(|| "spotify_changed".into()));
+        }
+    }
+    let read = crate::spotify::web_player().await.and_then(|(shell, js)| {
+        read_web_player(&shell, &js).ok_or_else(|| "spotify_changed".to_owned())
+    });
+    let w = match read {
+        Ok(w) => w,
+        Err(e) => {
+            st.fetched = Some((Instant::now(), Some(e.clone())));
+            return Err(e);
+        }
+    };
+    st.fetched = Some((Instant::now(), None));
+    st.unchanged = st.current.as_deref() == Some(&w);
+    if st.unchanged {
+        // Spotify still serves the bundle it refused: nothing to retry with.
+        return Err("spotify_changed".into());
+    }
+    let w = Arc::new(w);
     tracing::info!(totp_ver = w.totp_ver, version = %w.version, "canvas: read the web player");
-    *WEB.lock().unwrap() = Some(w.clone());
+    st.current = Some(w.clone());
     Ok(w)
 }
 
@@ -194,24 +239,37 @@ struct Session {
     until: u64,
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// The signed-in session. An async lock held across the token request, like [`WEB`]: lookups that
+/// arrive together share one.
+static SESSION: tokio::sync::Mutex<Option<Session>> = tokio::sync::Mutex::const_new(None);
 
-/// A cookie as pasted: maybe the whole `sp_dc=…;`, maybe quoted. `None` for anything that can't be
-/// one (and that would otherwise go into a request header).
+/// A cookie as pasted: the bare value, maybe quoted, or `sp_dc=…`, or a whole `Cookie` header
+/// with `sp_dc` among the others. `None` for anything that can't be one (and that would otherwise
+/// go into a request header).
 fn clean_cookie(raw: &str) -> Option<String> {
-    let v = raw.trim().trim_start_matches("sp_dc=").trim_end_matches(';').trim_matches('"').trim();
+    let raw = raw.trim();
+    let raw = raw.strip_prefix("Cookie:").unwrap_or(raw);
+    let v = if raw.contains('=') {
+        raw.split(';').map(str::trim).find_map(|part| part.strip_prefix("sp_dc="))?
+    } else {
+        raw
+    };
+    let v = v.trim().trim_matches('"').trim();
     let ok = !v.is_empty()
         && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '%' | '.'));
     ok.then(|| v.to_owned())
 }
 
-async fn session(cookie: &str) -> Result<Session, String> {
-    if let Some(s) = SESSION.lock().unwrap().clone() {
-        if s.cookie == cookie && now_ms() < s.until {
-            return Ok(s);
+/// A session for `cookie`, on the bundle in use (a new bundle means a new token). `refused` as in
+/// [`web_player`].
+async fn session(cookie: &str, refused: Option<Arc<WebPlayer>>) -> Result<Session, String> {
+    let web = web_player(refused.as_ref()).await?;
+    let mut cached = SESSION.lock().await;
+    if let Some(s) = cached.as_ref() {
+        if s.cookie == cookie && now_ms() < s.until && Arc::ptr_eq(&s.web, &web) {
+            return Ok(s.clone());
         }
     }
-    let web = web_player().await?;
     let code = totp(&web.totp_key, now_ms() / 1000);
     let ver = web.totp_ver.to_string();
     let resp = http::client()
@@ -254,7 +312,7 @@ async fn session(cookie: &str) -> Result<Session, String> {
     let client_id = v.get("clientId").and_then(Value::as_str).unwrap_or_default();
     let client = client_token(&web.version, client_id).await;
     let s = Session { cookie: cookie.to_owned(), web, access: access.to_owned(), client, until };
-    *SESSION.lock().unwrap() = Some(s.clone());
+    *cached = Some(s.clone());
     Ok(s)
 }
 
@@ -305,7 +363,7 @@ async fn pathfinder(s: &Session, op: &str, hash: &str, variables: Value) -> Resu
     if status == reqwest::StatusCode::UNAUTHORIZED {
         // Signed out from elsewhere before the token's own end. A fresh session will say whether
         // the cookie still works.
-        *SESSION.lock().unwrap() = None;
+        *SESSION.lock().await = None;
         return Err("expired".into());
     }
     if !status.is_success() {
@@ -355,8 +413,12 @@ fn best_match(results: &Value, song: &SongItem) -> Option<String> {
         .and_then(|(_, t)| t.id)
 }
 
-async fn lookup(cookie: &str, song: &SongItem) -> Result<Option<String>, String> {
-    let s = session(cookie).await?;
+async fn lookup(
+    cookie: &str,
+    song: &SongItem,
+    refused: Option<Arc<WebPlayer>>,
+) -> Result<Option<String>, String> {
+    let s = session(cookie, refused).await?;
     let query = format!("{} {}", strip_dressing(&song.title).0, song.artists);
     let results = pathfinder(
         &s,
@@ -383,20 +445,17 @@ async fn lookup(cookie: &str, song: &SongItem) -> Result<Option<String>, String>
     Ok(v.pointer("/data/trackUnion/canvas/url").and_then(Value::as_str).map(str::to_owned))
 }
 
-/// Run `f`, and once more when Spotify refused what was read from its bundle or the session ended.
+/// Run `f`, and once more when Spotify refused what was read from its bundle (with that bundle
+/// marked refused, so it is fetched again) or the session ended. `f` is given the refused bundle.
 async fn with_retry<T, F, Fut>(f: F) -> Result<T, String>
 where
-    F: Fn() -> Fut,
+    F: Fn(Option<Arc<WebPlayer>>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    match f().await {
-        Err(e) if e == "spotify_changed" || e == "expired" => {
-            if e == "spotify_changed" {
-                *WEB.lock().unwrap() = None;
-                *SESSION.lock().unwrap() = None;
-            }
-            f().await
-        }
+    let before = WEB.lock().await.current.clone();
+    match f(None).await {
+        Err(e) if e == "spotify_changed" => f(before).await,
+        Err(e) if e == "expired" => f(None).await,
         r => r,
     }
 }
@@ -479,19 +538,26 @@ async fn download(url: &str, dir: &Path, name: &str) -> Result<(), String> {
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| e.to_string())?;
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    // Written aside and renamed, so a half-written file is never taken for the video.
+    // Written aside and renamed, so a half-written file is never taken for the video, and removed
+    // again if either step fails.
     let part = dir.join(format!("{name}.part"));
-    std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())?;
+    let written =
+        std::fs::write(&part, &bytes).and_then(|()| std::fs::rename(&part, dir.join(name)));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.to_string());
+    }
     prune(dir, VIDEO_BUDGET);
     Ok(())
 }
 
-/// Delete the least recently played videos until the folder fits `budget`.
+/// Delete the least recently played videos until the folder fits `budget`. A download in progress
+/// (`*.part`) is left alone, except by a clear (`budget` 0), which also takes a stray one.
 fn prune(dir: &Path, budget: u64) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
         .flatten()
+        .filter(|e| budget == 0 || e.path().extension().map_or(true, |x| x != "part"))
         .filter_map(|e| {
             let m = e.metadata().ok()?;
             m.is_file().then(|| (m.modified().unwrap_or(UNIX_EPOCH), m.len(), e.path()))
@@ -510,11 +576,12 @@ fn prune(dir: &Path, budget: u64) {
 }
 
 /// "Clear caches": the answers and the videos.
-pub fn clear(app: &AppHandle, db: &Db) {
-    db.clear_canvas_cache();
+pub fn clear(app: &AppHandle, db: &Db) -> Result<(), String> {
+    db.clear_canvas_cache().map_err(|e| e.to_string())?;
     if let Some(dir) = video_dir(app) {
         prune(dir, 0);
     }
+    Ok(())
 }
 
 /// The canvas for `song`, when the user connected Spotify and the song has one: a file path or a
@@ -527,7 +594,7 @@ pub async fn find(app: &AppHandle, db: &Db, song: &SongItem) -> Result<Option<St
     let url = match db.get_canvas(&song.video_id, now, MISS_TTL) {
         Some(hit) => hit,
         None => {
-            let url = with_retry(|| lookup(&cookie, song)).await?;
+            let url = with_retry(|refused| lookup(&cookie, song, refused)).await?;
             db.put_canvas(&song.video_id, url.as_deref(), now);
             url
         }
@@ -539,18 +606,20 @@ pub fn connected(db: &Db) -> bool {
     db.get_setting(COOKIE_KEY).is_some_and(|c| !c.is_empty())
 }
 
-/// Check the cookie signs in, and keep it.
+/// Check the cookie signs in, and keep it. Fails, keeping nothing, when it can't be saved.
 pub async fn connect(db: &Db, raw: &str) -> Result<(), String> {
     let cookie = clean_cookie(raw).ok_or("bad_cookie")?;
-    *SESSION.lock().unwrap() = None;
-    with_retry(|| session(&cookie)).await?;
-    db.set_setting(COOKIE_KEY, &cookie);
-    Ok(())
+    *SESSION.lock().await = None;
+    with_retry(|refused| session(&cookie, refused)).await?;
+    db.try_set_setting(COOKIE_KEY, &cookie).map_err(|e| e.to_string())
 }
 
-pub fn disconnect(db: &Db) {
-    db.delete_setting(COOKIE_KEY);
-    *SESSION.lock().unwrap() = None;
+/// Forget the cookie. Only reports done once its row is gone: a failed delete would otherwise
+/// come back connected on the next launch.
+pub async fn disconnect(db: &Db) -> Result<(), String> {
+    db.try_delete_setting(COOKIE_KEY).map_err(|e| e.to_string())?;
+    *SESSION.lock().await = None;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -576,6 +645,31 @@ mod tests {
         // The escape is undone before decoding: `\\U` is one backslash.
         let js = r#"{secret:'a\\b',version:3}"#;
         assert_eq!(newest_secret(js).unwrap().1, decode_secret(&[97, 92, 98]));
+    }
+
+    #[test]
+    fn spaces_bundle_fetches_by_what_went_wrong() {
+        // Offline: soon, so the canvas comes back with the network.
+        assert_eq!(refetch_wait(Some("error sending request"), false), RETRY_FAILED);
+        // Spotify refused the bundle in use: a fresh one may fix it.
+        assert_eq!(refetch_wait(None, false), REFRESH_AFTER);
+        // A page we can't read, or the same bundle back: not soon.
+        assert_eq!(refetch_wait(Some("spotify_changed"), false), REREAD_AFTER);
+        assert_eq!(refetch_wait(None, true), REREAD_AFTER);
+    }
+
+    #[test]
+    fn prune_leaves_a_download_in_progress() {
+        let dir = std::env::temp_dir().join(format!("limusic-canvas-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::File::create(dir.join("a.mp4")).unwrap().set_len(10).unwrap();
+        std::fs::File::create(dir.join("b.mp4.part")).unwrap().set_len(10).unwrap();
+        prune(&dir, 1);
+        assert!(!dir.join("a.mp4").exists());
+        assert!(dir.join("b.mp4.part").exists());
+        prune(&dir, 0);
+        assert!(!dir.join("b.mp4.part").exists());
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
@@ -614,6 +708,10 @@ mod tests {
     fn cleans_a_pasted_cookie() {
         assert_eq!(clean_cookie(" sp_dc=AQB-x_y1; ").as_deref(), Some("AQB-x_y1"));
         assert_eq!(clean_cookie("\"AQB\"").as_deref(), Some("AQB"));
+        // A whole Cookie header, sp_dc among the others.
+        assert_eq!(clean_cookie("sp_t=abc; sp_dc=AQB_x; sp_key=1").as_deref(), Some("AQB_x"));
+        assert_eq!(clean_cookie("Cookie: sp_t=abc; sp_dc=AQB").as_deref(), Some("AQB"));
+        assert_eq!(clean_cookie("sp_t=abc; other=1"), None);
         assert_eq!(clean_cookie("AQB\r\nX-Evil: 1"), None);
         assert_eq!(clean_cookie("  "), None);
     }
@@ -657,13 +755,15 @@ mod tests {
         assert_eq!(best_match(&r, &s), None);
     }
 
-    /// The whole path against Spotify. Without `SP_DC` it only shows the token and search work
-    /// (Spotify gives a logged-out token no canvas).
-    /// `SP_DC=… cargo test -p limusic canvas::tests::live -- --ignored --nocapture`
+    /// Against Spotify. With `SP_DC` set, the whole path for a track known to have a canvas: its
+    /// metadata off the embed page stands in for the YouTube song, and the test needs the canvas
+    /// URL back. Without it, only that the bundle reads and its TOTP is accepted (a logged-out
+    /// token gets no canvas, so there is nothing further to check).
+    /// `SP_DC=… cargo test -p limusic-app --lib canvas::tests::live -- --ignored --nocapture`
     #[tokio::test]
     #[ignore]
     async fn live() {
-        let web = web_player().await.expect("web player");
+        let web = web_player(None).await.expect("web player");
         println!("version {} totp v{}", web.version, web.totp_ver);
         let Ok(cookie) = std::env::var("SP_DC") else {
             let code = totp(&web.totp_key, now_ms() / 1000);
@@ -682,14 +782,24 @@ mod tests {
                 .await
                 .unwrap();
             let v: Value = resp.json().await.unwrap();
-            println!("anonymous token: {}", v.get("accessToken").is_some());
             assert!(v.get("accessToken").is_some(), "TOTP refused: {v}");
+            println!("token only: no SP_DC, so no canvas to ask for");
             return;
         };
         let cookie = clean_cookie(&cookie).expect("cookie");
-        let s = song("Fortnight (feat. Post Malone)", "Taylor Swift, Post Malone", "3:49");
-        let url = with_retry(|| lookup(&cookie, &s)).await;
-        println!("{url:?}");
-        assert!(url.is_ok());
+        // A track with a canvas (checked 2026-12-12).
+        let t = crate::spotify::read_track("5mjYQaktjmjcMKcUIcqz4s").await.expect("track");
+        let secs = t.duration_ms.unwrap_or(0) / 1000;
+        let s = SongItem {
+            video_id: "live".into(),
+            title: t.title.clone(),
+            artists: t.artists.join(", "),
+            duration: Some(format!("{}:{:02}", secs / 60, secs % 60)),
+            ..Default::default()
+        };
+        let url = with_retry(|refused| lookup(&cookie, &s, refused)).await;
+        println!("{} - {}: {url:?}", t.title, s.artists);
+        let url = url.expect("lookup").expect("a canvas for a track that has one");
+        assert!(url.starts_with("https://canvaz.scdn.co/"), "{url}");
     }
 }

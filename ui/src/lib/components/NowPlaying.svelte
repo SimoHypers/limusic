@@ -155,11 +155,14 @@
 	loadCanvasLink();
 	const still = new MediaQuery('prefers-reduced-motion: reduce');
 	let canvasUrl = $state<string | null>(null);
-	/** Its first frame is in: what it opens on, so it never opens onto black. */
-	let canvasReady = $state(false);
+	/** The src whose first frame is in: the canvas opens on that, so never onto black. Tied to the
+	 *  src rather than the song, because songs can share one video (an album's): the next song's
+	 *  identical `<video src>` loads nothing new and fires no `loadeddata`, and a flag reset per
+	 *  song would keep it closed. */
+	let readySrc = $state<string | null>(null);
+	const canvasReady = $derived(!!canvasUrl && readySrc === canvasUrl);
 	$effect(() => {
 		const id = playback.now?.videoId;
-		canvasReady = false;
 		if (!id || !canvasLink.connected || still.current) return void (canvasUrl = null);
 		const hit = canvasKnown(id);
 		if (hit !== undefined) return void (canvasUrl = hit);
@@ -170,9 +173,21 @@
 			.catch(() => {});
 		return () => (live = false);
 	});
+	/** The song whose failed canvas was asked for again: once, so a src that keeps failing can't
+	 *  loop. */
+	let canvasRetried: string | null = null;
+	/** The src didn't play: most likely "Clear caches" took the file. Rust's answer replaces it
+	 *  (the CDN URL while the file downloads again), so the canvas comes back on this play. */
 	function canvasFailed() {
-		if (playback.now) forgetCanvas(playback.now.videoId);
+		const id = playback.now?.videoId;
 		canvasUrl = null;
+		if (!id) return;
+		forgetCanvas(id);
+		if (canvasRetried === id) return;
+		canvasRetried = id;
+		canvasFor(id)
+			.then((src) => playback.now?.videoId === id && (canvasUrl = src))
+			.catch(() => {});
 	}
 	/** The canvas is open: the column slides down to make room and the tabs move onto its fade. */
 	const canvasOpen = $derived(!!canvasUrl && canvasReady && !big && !appearance.canvasHidden);
@@ -466,7 +481,7 @@
 						tabindex="-1"
 						aria-hidden="true"
 						{@attach followPlayback}
-						onloadeddata={() => (canvasReady = true)}
+						onloadeddata={() => (readySrc = canvasUrl)}
 						onerror={canvasFailed}
 						class="canvas-fade pointer-events-none block aspect-[9/16] max-h-[55vh] w-full object-cover transition-opacity duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none {canvasOpen
 							? 'opacity-100'

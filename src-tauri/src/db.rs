@@ -528,8 +528,13 @@ impl Db {
     }
 
     pub fn delete_setting(&self, key: &str) {
+        let _ = self.try_delete_setting(key);
+    }
+
+    pub fn try_delete_setting(&self, key: &str) -> rusqlite::Result<()> {
         let conn = self.0.lock().unwrap();
-        let _ = conn.execute("DELETE FROM settings WHERE key = ?1", [key]);
+        conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     /// Persist the canonical selected identity and its two legacy projections atomically. Older
@@ -1020,9 +1025,10 @@ impl Db {
         );
     }
 
-    pub fn clear_canvas_cache(&self) {
+    pub fn clear_canvas_cache(&self) -> rusqlite::Result<()> {
         let conn = self.0.lock().unwrap();
-        let _ = conn.execute("DELETE FROM canvas_cache", []);
+        conn.execute("DELETE FROM canvas_cache", [])?;
+        Ok(())
     }
 
     // --- listening history (the stats page, #396, and the On Repeat playlist) -----------------

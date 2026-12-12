@@ -5149,17 +5149,20 @@ impl AppState {
 
     /// Clear both cache tiers (settings "Clear caches"): the SQLite URL cache + mpv's on-disk
     /// audio bytes. Best-effort on the files — the current track may re-buffer. context/14.
-    pub fn clear_caches(&self) {
+    /// Fails when the Spotify Canvas answers couldn't be cleared: those would otherwise outlive a
+    /// clear the UI reported done.
+    pub fn clear_caches(&self) -> Result<(), String> {
         self.db.clear_stream_cache();
         // The stored PoToken is a cache too, and "clear caches" is where someone goes when
         // playback has started behaving oddly. Dropping it costs one BotGuard bootstrap.
         self.db.delete_setting("potoken_session");
-        crate::canvas::clear(&self.app, &self.db);
+        let canvas = crate::canvas::clear(&self.app, &self.db);
         if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
             for e in entries.flatten() {
                 let _ = std::fs::remove_file(e.path());
             }
         }
+        canvas
     }
 
     // --- Listen Together (context/19) --------------------------------------------------------
