@@ -618,7 +618,10 @@
 		"subscribe_to": "Subscribe to {name}",
 		"unsubscribe_from": "Unsubscribe from {name}",
 		"top_songs": "Top songs",
-		"appears_on": "Appears on"
+		"appears_on": "Appears on",
+		"about": "About",
+		"radio_of": "{name} Radio",
+		"radio_hint": "Their songs and artists like them, nonstop"
 	},
 	"library": {
 		"title": "Library",

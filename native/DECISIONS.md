@@ -1289,6 +1289,34 @@ still win: an effect stays inside D23, D25, D26, D27, D29 and the frame probe's 
 rule an effect out, reshape it (a fade instead of travel, a view the shell draws) before dropping
 it, and write its cost down as a lesson.
 
+### D71. The artist page: a photograph hero, Play, the heart and the ⋯; top songs beside the latest release (2026-12-12, from the maintainer)
+Refines D39 and D66's last line.
+**Decision:** the artist header does not take the album's shape. The banner runs across a hero a
+little over half the window tall (340 to 600 px, `hero_height`), cropped as `object-fit: cover`
+with its spare height cut mostly from the foot (`cover_at`: faces sit high), clear at the top and
+fading into the page over its lower three quarters only. It fades in once it lands. At its foot:
+the name in the heading face at 96, 88, 80 or 72 px when one line fits a wide page, else the
+album title's sizes (`name_size`); YouTube's facts as D66's badges (subscribers, monthly
+audience, the channel's total views from the About shelf) and "Played N times" (this device's
+plays of the artist, counted as Stats counts them); then a 56 px primary Play (the artist's
+songs playlist in order), the heart and the ⋯ as 40 px bordered circles. The heart is the
+channel subscription, shown signed in only. The ⋯ holds Shuffle, Start radio, Share and Block.
+The top songs are one row: ranked rows, the album under each title where the song is theirs
+alone, beside a column of the newest release as a lead card (`cards::lead_card`, picked as Home
+picks it, `artists::newest`) and the artist's radio as a quiet row under it; under 860 px of
+page the column follows the songs. The description leaves the hero for an About block at the end
+of the page, with the artist's picture and four lines before More. An artist's card in a shelf
+(`cards::portrait`) keeps its photograph clear at rest: the web's scrim comes in with the hover,
+and the name and audience hold on a soft shadow under the words.
+**Why:** the maintainer asked for a header in the spirit of a desktop player's artist page: the
+photograph and the name first, three round buttons, radio kept but apart from them, and the top
+songs made to use their room (five rows across the page left the plays far off). The facts are
+what YouTube's reply holds that we had dropped (the views) or already had. The cards' scrim
+dimmed every face at rest, and its port ran to solid black at the top where the web's runs clear;
+the maintainer asked for the photographs clear and a shadow on the words instead.
+**Binds:** a new artist fact is a badge in that row; a new artist action goes in the ⋯ unless the
+maintainer asks for a button.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

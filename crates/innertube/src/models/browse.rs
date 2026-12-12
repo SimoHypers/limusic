@@ -310,6 +310,10 @@ pub struct ArtistPage {
     /// publishes no listener figure for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monthly_listeners: Option<String>,
+    /// The channel's total views, e.g. "5,725,360,113 views": the subheading of the page's closing
+    /// About shelf (`musicDescriptionShelfRenderer`), localized by the context's hl.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub views: Option<String>,
     /// Subscribe target — the channelId (falls back to the browseId, which is the same `UC…`).
     pub channel_id: String,
     pub subscribed: bool,
@@ -1056,7 +1060,7 @@ pub fn parse_artist(root: &Value, browse_id: &str) -> ArtistPage {
         .or_else(|| find_all(root, "musicVisualHeaderRenderer").into_iter().next());
 
     let name = header.and_then(|h| runs_text(h.get("title")));
-    let description = header.and_then(|h| runs_text(h.get("description")));
+    let mut description = header.and_then(|h| runs_text(h.get("description")));
     // Target the header's own thumbnail subtree (avoids the subscribe-button avatar etc).
     let thumbnail = header
         .and_then(|h| h.get("thumbnail"))
@@ -1084,6 +1088,7 @@ pub fn parse_artist(root: &Value, browse_id: &str) -> ArtistPage {
     let mut top_songs = Vec::new();
     let mut top_songs_id = None;
     let mut sections = Vec::new();
+    let mut views = None;
     if let Some(contents) = find_all(root, "sectionListRenderer")
         .into_iter()
         .find_map(|s| s.get("contents").and_then(Value::as_array))
@@ -1108,6 +1113,9 @@ pub fn parse_artist(root: &Value, browse_id: &str) -> ArtistPage {
                 if let Some(sec) = parse_artist_carousel(carousel) {
                     sections.push(sec);
                 }
+            } else if let Some(about) = node.get("musicDescriptionShelfRenderer") {
+                views = text_or_runs(about.get("subheader"));
+                description = description.or_else(|| runs_text(about.get("description")));
             }
         }
     }
@@ -1121,6 +1129,7 @@ pub fn parse_artist(root: &Value, browse_id: &str) -> ArtistPage {
         description,
         subscribers,
         monthly_listeners,
+        views,
         channel_id,
         subscribed,
         radio_playlist_id,
@@ -2727,6 +2736,11 @@ mod tests {
                                 "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREiceman" } }
                             } }
                         ]
+                    } },
+                    { "musicDescriptionShelfRenderer": {
+                        "header": { "runs": [{ "text": "About" }] },
+                        "subheader": { "runs": [{ "text": "5,725,360,113 views" }] },
+                        "description": { "runs": [{ "text": "Aubrey Drake Graham is a Canadian rapper." }] }
                     } }
                 ] }
             } } }] } }
@@ -2738,6 +2752,7 @@ mod tests {
         assert!(a.subscribed);
         assert_eq!(a.subscribers.as_deref(), Some("32.7M subscribers"));
         assert_eq!(a.monthly_listeners.as_deref(), Some("137M monthly audience"));
+        assert_eq!(a.views.as_deref(), Some("5,725,360,113 views"), "the About shelf's subheading");
         assert_eq!(a.top_songs.len(), 1);
         assert_eq!(a.top_songs[0].video_id, "song1");
         assert_eq!(a.top_songs_id.as_deref(), Some("VLOLAK5uy_drake"));

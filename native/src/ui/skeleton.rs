@@ -62,19 +62,13 @@ pub fn shelves(n: usize) -> Div {
     }))
 }
 
-/// An album, playlist or artist page: the header (cover, kicker, title, line, two pills, as
+/// An album or playlist page: the header (cover, kicker, title, line, two pills, as
 /// `DetailPage::header` lays them out) over `rows` song rows. An album's rows have no covers.
-pub fn detail(round: bool, thumbs: bool, rows: usize) -> Div {
+pub fn detail(thumbs: bool, rows: usize) -> Div {
     let side = 112.;
     let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(LINE_R));
     let pill = |w: f32| Skeleton::new().h(px(40.)).w(px(w)).rounded_full();
-    let art = Skeleton::new().size(px(side)).flex_none().map(|s| {
-        if round {
-            s.rounded_full()
-        } else {
-            s.rounded(theme::radius_xl())
-        }
-    });
+    let art = Skeleton::new().size(px(side)).flex_none().rounded(theme::radius_xl());
     div()
         .child(
             div()
@@ -98,6 +92,39 @@ pub fn detail(round: bool, thumbs: bool, rows: usize) -> Div {
                 .child(div().flex().gap_3().child(pill(104.)).child(pill(112.))),
         )
         .child(div().px_4().children((0..rows).map(|_| row(thumbs))))
+}
+
+/// The artist page (D71): the hero `hero` tall with the name, two badges and the three buttons at
+/// its foot, then the top songs.
+pub fn artist(hero: f32) -> Div {
+    let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(LINE_R));
+    let disc = |side: f32| Skeleton::new().size(px(side)).rounded_full();
+    div()
+        .child(
+            div()
+                .h(px(hero))
+                .px_6()
+                .pb_8()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .gap_4()
+                .child(line(64., 320.))
+                .child(div().flex().gap_1p5().child(line(26., 150.)).child(line(26., 190.)))
+                .child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(disc(56.))
+                        .child(disc(40.))
+                        .child(disc(40.)),
+                ),
+        )
+        .child(
+            div().px_6().pt_8().child(line(24., 140.).mb_3()).children((0..5).map(|_| row(true))),
+        )
 }
 
 /// The stats page under its title: the total, the line under it, `cols` tiles, the chart.

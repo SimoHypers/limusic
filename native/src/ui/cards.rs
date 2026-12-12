@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
-    ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
+    BoxShadow, ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton,
+    Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
@@ -49,7 +49,7 @@ pub const PICK_TEXT: f32 = 72.;
 const RANK_W: f32 = 88.;
 const RANK_PX: f32 = 72.;
 /// A lead card (D60): as tall as a card with its caption, its square cover beside a panel.
-const LEAD_H: f32 = 208.;
+pub const LEAD_H: f32 = 208.;
 const LEAD_W: f32 = 440.;
 /// A calm shelf's card (Listen again, D60): a bigger cover, fewer to a screen.
 const LARGE_W: f32 = 200.;
@@ -828,18 +828,29 @@ fn portrait_face(
     let radius = theme::radius_2xl();
     let (w, h) = (CARD_W, PORTRAIT_H);
     let art = photo(item, w, h, radius, "UserCircleIcon", cx);
-    // Two stops, weighted to the bottom: enough to hold the name without graying out the face.
+    // The photograph stays clear at rest; the web's scrim (black/85 via black/20 to clear) comes
+    // in with the hover, and the name holds on a soft shadow of its own meanwhile.
+    let t = look.t;
     let scrim = super::detail::fade(
         true,
-        [gpui::black().opacity(0.85), gpui::black().opacity(0.2), gpui::black()],
+        [
+            gpui::black().opacity(0.85 * t),
+            gpui::black().opacity(0.2 * t),
+            gpui::black().opacity(0.),
+        ],
     );
-    let name = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .p_3()
+    // GPUI has no text shadow; a box's shadow fills under the box too, so a soft one on the
+    // block the words take is one.
+    let words = div()
         .min_w_0()
+        .rounded(theme::radius_md())
+        .shadow(vec![BoxShadow {
+            color: gpui::black().opacity(0.55),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(14.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .child(
             div()
                 .font_family(theme::heading())
@@ -855,10 +866,21 @@ fn portrait_face(
                     .mt_0p5()
                     .text_xs()
                     .truncate()
-                    .text_color(gpui::white().opacity(0.65))
+                    .text_color(gpui::white().opacity(0.8))
                     .child(sub),
             )
         });
+    // `items_start`: the shadow takes the words' width, not the card's.
+    let name = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .p_3()
+        .flex()
+        .flex_col()
+        .items_start()
+        .child(words);
     let open = item.clone();
     div()
         .id(id.clone())
@@ -880,8 +902,8 @@ fn portrait_face(
                 .overflow_hidden()
                 .bg(theme.muted)
                 .child(art)
-                .children(scrim)
-                .when(!live, |d| d.child(dim(radius, look.t)))
+                .when(t > 0., |d| d.children(scrim))
+                .when(!live, |d| d.child(dim(radius, t)))
                 .child(hairline(radius, gpui::white()))
                 .child(name)
                 .child(more_spot(
@@ -1011,6 +1033,20 @@ fn lead(
     surface(item, id, cx, move |item, id, look, live, on, cx| {
         lead_face(item, tint, lit.clone(), id, look, live, on, w, LEAD_H, cx)
     })
+}
+
+/// One lead card on its own (an artist's latest release), its tint and light read in the render
+/// that draws it, as a shelf reads them (D51).
+pub fn lead_card(
+    item: &BrowseItem,
+    w: f32,
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let tint = tint_of(item, window, cx);
+    let lit = lit_of(item.thumbnail.as_deref(), w / LEAD_H, window, cx);
+    lead(item, tint, lit, w, id.into(), cx)
 }
 
 /// A cover decoded and its aura (`aura`): what an aura card draws once its cover has loaded.
@@ -1266,12 +1302,17 @@ fn owner(item: &BrowseItem, cx: &App) -> Option<AnyElement> {
 
 /// A release's kind and the rest of its subtitle: "Single • Foo" is ("Single", "Foo"). YouTube
 /// leads a release's subtitle with its kind and links its artists after it, so the first part is
-/// the kind only when the item links an artist and that part is none of them.
+/// the kind only when the item links an artist and that part is none of them. An artist's own
+/// shelves link nobody and follow the kind with the year alone ("Single • 2026").
 fn release(item: &BrowseItem) -> (Option<String>, Option<String>) {
     let sub = item.subtitle.clone().filter(|s| !s.is_empty());
     let named = |part: &str| item.artist_runs.iter().any(|r| r.text == part);
+    let year = |part: &str| part.len() == 4 && part.bytes().all(|b| b.is_ascii_digit());
     match sub.as_deref().and_then(|s| s.split_once(" • ")) {
-        Some((kind, rest)) if !item.artist_runs.is_empty() && !named(kind) => {
+        Some((kind, rest))
+            if (!item.artist_runs.is_empty() && !named(kind))
+                || (item.artist_runs.is_empty() && year(rest)) =>
+        {
             (Some(kind.to_owned()), Some(rest.to_owned()))
         }
         _ => (None, sub),
@@ -2128,6 +2169,9 @@ mod tests {
         single.artist_runs.clear();
         single.subtitle = Some("Album • Bar".into());
         assert_eq!(release(&single), (None, Some("Album • Bar".into())));
+        // An artist's own shelf: the kind, then the year.
+        single.subtitle = Some("Single • 2026".into());
+        assert_eq!(release(&single), (Some("Single".into()), Some("2026".into())));
     }
 
     #[test]

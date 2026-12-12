@@ -56,7 +56,7 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
-| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`, the photograph clear at rest, the web's scrim coming in with the hover, the name on a soft shadow (D71); a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
 | A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63). Built with `cards::FILL` set, a row too short for the page grows its cards to reach the right edge (D68) |
@@ -73,7 +73,9 @@ the pinned crate.
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
 | The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
 | An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero` for `page_width`: the cover at `art_side` in `art_frame` (a shadow all round and a foreground hairline over its edge), the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
-| `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
+| An artist's header (`routes/artist`) | `DetailPage::artist_header`: the banner over `hero_height`, cropped by `cover_at` under a content mask, the name at `name_size`, D66's `badge`s, round Play, heart, ⋯ (D71) |
+| One aura card outside a shelf (an artist's latest release) | `cards::lead_card(item, w, id, window, cx)`, `cards::LEAD_H` tall; the newest release is `artists::newest(page)` (D71) |
+| `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33); `album` on an artist's own page names the album under the title (D71) |
 | `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
 | `SavedInPlaylists` (the saved mark) | `rating::saved_in(song, cx)` from the index `Ratings` loads; a write to a playlist calls `rating::reindex` (D67) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
@@ -114,7 +116,10 @@ the pinned crate.
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
    the page's face only, never in that function: the copy fills the face's bounds, which leave the
-   margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
+   margin out, so it would land offset by the margin (Stats, 2026-12-09). Its border is an
+   absolute `inset_0().border_1()` overlay drawn last, never on its root: the bounds the layer reads
+   sit inside a root border, and the copy landed a pixel in on every side, jumping as it came and
+   went (an artist's radio row, D71). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
@@ -362,6 +367,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   glowed twice as strong as the web's `text-shadow`. Bake it with resvg (`feFlood` +
   `feComposite in` over the blurred alpha) via `svg_renderer().render_single_frame(svg, sf /
   SMOOTH_SVG_SCALE_FACTOR)`, draw it with `paint_image`, cache the `Arc` for good.
+- **A soft text shadow without a bake: a `BoxShadow` on the block the words take.** GPUI's shadow
+  fills under its box as well as round it, so a 14 px blur on a transparent text block, sized to
+  its words (`items_start` on the parent), is a dark halo under them; a glyph-shaped glow still
+  needs the bake above (artist cards, D71).
 - **`.opacity()` multiplies each primitive's alpha; it is not a group.** Each layer that fades on
   its own (a halo per letter) is its own `div().opacity(t)` holding its canvas.
 - **Following a row in a scroller: never move the rows.** `ScrollHandle::bounds_for_item` excludes
