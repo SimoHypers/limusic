@@ -188,7 +188,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Past the Tauri app (D70): the artist page's photograph hero with the name sized to fit,
       the facts as badges (total views and your plays new), round Play, heart (subscribe) and ⋯;
       top songs ranked beside the latest release and the artist's radio; an About block at the end
-      (COMMIT)
+      (45309b72)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
