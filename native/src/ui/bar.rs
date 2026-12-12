@@ -550,6 +550,8 @@ impl Render for PlayerBar {
         };
 
         let st = self.state.clone();
+        // The level while the slider is held: the slider's own value, so it moves with the thumb.
+        let level = self.volume.read(cx).value().start().round() as i64;
         let volume_group = div()
             .id("volume")
             .group("vol")
@@ -573,9 +575,10 @@ impl Render for PlayerBar {
                     .items_center()
                     .whitespace_nowrap()
                     .text_xs()
-                    .text_color(theme.transparent)
+                    // Shown while held: the group's hover can drop mid-drag.
+                    .text_color(if self.volume_held { muted } else { theme.transparent })
                     .group_hover("vol", move |s| s.text_color(muted))
-                    .child(format!("{volume}\u{a0}%")),
+                    .child(format!("{level}\u{a0}%")),
             )
             .child(icon_button(
                 "mute",
