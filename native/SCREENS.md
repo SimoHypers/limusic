@@ -102,6 +102,8 @@ the pinned crate.
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
+| The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
+| Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
@@ -139,7 +141,8 @@ the pinned crate.
 8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
    `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
    `theme::apply`'s config, never per screen (D11).
-9. **A sideways row sizes from the window** (`window.viewport_size()`), not its last bounds (D32).
+9. **A sideways row sizes from the window** (`window.viewport_size()`, less `sidebar::width(window)`),
+   not its last bounds (D32, D73).
 10. **An absolutely placed canvas that is not its parent's first child sets `top_0().left_0()`**,
     or it lands below the content (D32).
 11. **Every web layout of the same thing is a question**: the new and classic player layouts,
@@ -320,6 +323,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A surface's resting face and its hover copy draw a picture the same way.** An `img` at rest
   and a canvas `paint_image` in the copy cropped a non-square cover differently, a visible jump on
   every hover; both now paint through one canvas at zoom 1 and 1.06 (`search::tile`, 2026-12-04).
+- **A row with `on_drag` loses a click that moves more than 2 px.** GPUI starts the drag at
+  `DRAG_THRESHOLD` (2 px) and drops the pending click; every track row is draggable since D73,
+  so a sloppy click on one starts a drag instead of playing. Raise it only by owning the gesture.
 - **Drag and drop: one `on_drag_move::<T>` on the list's wrapper, not one per row.** GPUI calls
   every `on_drag_move` listener for the dragged type in the capture phase, hovered or not, with that
   element's bounds; compute the slot from the pointer and the scroll offset. `on_drop` fires on the

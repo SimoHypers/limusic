@@ -1380,6 +1380,41 @@ is `BAR_H` (`CARD_H` and its margins): a new scrolling page or view leaves it un
 `foot(cx)`. The seek row stays under the transport. Theater's dock and the mini player keep their
 own rows.
 
+### D73. The sidebar: the nav, then the library in sections that fold, and a rail of icons (2026-12-13, from the maintainer)
+Refines D10.
+**Decision:** the web's labelled nav stays (Home, Search, Library, Stats, Settings, lit by the bar
+at its edge), under the name and three buttons: Discord, light or dark, fold. Under a rule comes
+"Your library": Find (Ctrl+Shift+F) and New Playlist as icons, the find field while it is open
+(Enter opens the first match, Escape closes it), and kind chips (Playlists, Albums, Artists; one
+at a time, a second click clears it; signed in only). The library is a `list` of sections that
+fold, each remembered (`native_sidebar_shut`):
+- Pinned: up to six, in the order pinned (`native_sidebar_pins`), from Pin to top and Unpin in a
+  row's menu. A pin the library no longer has goes once its list has loaded without it.
+- Recently played: five from Jump back in's list (`home::recents`), none pinned, no count.
+- Playlists: library order, recently played or A to Z from the heading's sort
+  (`native_sidebar_sort`); On Repeat and Liked Music lead the two sorts of ours.
+- Albums and Artists: shut until opened; opening one (or its chip) asks YouTube once a run.
+
+A row is a 40 px cover, the name and the count (a playlist's owner dropped, as `rowSubtitle`), and
+a ⋯ that fades in. The cover plays on hover, or pauses and resumes the playlist the queue plays
+from, which has its name in the primary and a still speaker (#646). The page open is lit with the
+hover wash. A song row dragged onto a playlist adds it as Save to playlist does, and onto Liked
+Music likes it; a row that takes it lights while a song is over it and flashes when it lands. The
+sidebar folds to a 64 px rail (its button, Ctrl+B, remembered in `native_sidebar_folded`, and
+always under 1024 px, the web's `lg`): the nav as icons, New Playlist, then the pins and the
+playlists as covers, names in tooltips, the playing one ringed. Folding fades the content in;
+a part opening fades its rows in.
+**Why:** the maintainer asked for a complete redesign of the sidebar, as friendly as it can be,
+with another desktop player's sidebar as a reference to take ideas from and not to copy, and picked this
+direction over an icon rail beside a library panel and over the old list with additions. A long
+library needs structure (pins, recents, kinds), a way to find a name and an order of the user's
+choosing; a narrow window needs its room back. The maintainer took every extra offered: find,
+the rail, the sort, and dropping songs on a playlist.
+**Binds:** the sidebar's width is `sidebar::width(window)` (`width_in(w)` from a window width),
+never a constant: every page sizes itself from the window less that, and a change of width calls
+`window.refresh()` so cached pages measure again. A track row is a drag source of
+`sidebar::Dragged`; anything else that takes songs by drop takes that type.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
