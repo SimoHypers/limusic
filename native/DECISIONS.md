@@ -1317,33 +1317,28 @@ the maintainer asked for the photographs clear and a shadow on the words instead
 **Binds:** a new artist fact is a badge in that row; a new artist action goes in the ⋯ unless the
 maintainer asks for a button.
 
-### D72. The player bar goes past the Tauri app's: the cover's light, the seek line on the top edge (2026-12-12, from the maintainer)
+### D72. The player bar keeps its layout, refined, on the playing cover blurred across it (2026-12-12, from the maintainer)
 Refines D39 and D64.
-**Decision:** the bar is redrawn rather than ported. It is 80 px: a 56 px cover with a soft
-shadow, lit from the left by its own colours (the cover blurred into fields, spread over the first
-55% of the bar and fading into the card on a smoothstep, dimmed by brightness in a dark theme and
-lifted toward white in a light one, crossfading with the cover). The seek row leaves the middle:
-the seek line runs the whole width of the window along the bar's top edge, 3 px with the played
-part in the primary colour; under the pointer it thickens to 5, shades up to the pointer, shows a
-thumb and a bubble with the time a press would land on, and its 12 px grip takes the press and
-the drag. The times sit either side of the transport in fixed slots, the left one reading the held
-time while the line is dragged; a broadcast shows its LIVE pill there and only a hairline on top.
-Play is a 40 px primary circle whose play and pause glyphs cross over. Every control that stays on
-(shuffle, repeat, the effects, lyrics and queue) says so one way: the primary colour and a dot
-under the icon, both fading in (`bar::lit`); at rest they are muted, so the transport carries the
-weight. The cover opens or closes the player view, with a chevron fading in over it under the
-pointer; the title and artist fade in with each new song. Under 1024 px the volume keeps only its
-speaker, which still takes the wheel and shows the level; the speaker has a low step.
-**Why:** the maintainer found the bar flat and sparse after Home, the album, playlist and artist
-pages were redrawn, and asked for something better rather than the web's copy. The bar is on
-screen the whole time, so it takes the cover's colour the way the aura cards and Home's light do,
-calmly and only behind the cover. A line along the whole edge is a target many times the old
-448 px row, reads at a glance from anywhere, is where YouTube Music's own bar keeps it, and frees
-the middle for the transport. The web said "on" three ways (a lit colour, a filled button,
-nothing); the dot reads without colour too.
+**Decision:** the bar keeps the web's three columns and the seek row under the transport, with
+the times at the row's ends, and is refined in place. It is 88 px: a 64 px cover with a soft
+shadow and a hairline, the title at 15 px semibold over the artist at 13, the heart, save and ⋮
+after them. The transport spaces out (prev and next at 22 px, shuffle and repeat at 18, the 36 px
+primary play whose play and pause glyphs cross over); the seek row reaches 600 px. Behind it all,
+the whole cover, blurred to its fields of colour and squeezed to the bar's height, covers the
+bar: dimmed by brightness in a dark theme, lifted toward white in a light one, with a little of
+the card over it, crossfading with the cover. Tracks over it are the foreground at 20%, not
+`muted`. Every control that stays on (shuffle, repeat, the effects, lyrics and queue) says so one
+way: the primary colour and a dot under the icon, fading in (`bar::lit`). The title and artist
+fade in with each new song. Under 1024 px the volume keeps only its speaker, which still takes
+the wheel and shows the level; the speaker has a low step.
+**Why:** the maintainer found the old bar flat and sparse after Home, the album, playlist and
+artist pages were redrawn. A first redesign (the seek line along the bar's top edge with a time
+bubble, the times beside the transport, a 56 px cover, a 40 px play, muted controls on the right,
+the cover's colours behind the cover only) was rejected as a whole: the maintainer kept the
+layout people know and asked for the cover's colours across the whole bar.
 **Binds:** a control added to the bar that stays on is a `bar::lit`. The bar's height is
-`BAR_H`; anything drawn over the page from the bar (the time bubble) is a solid fill (D47).
-Theater's dock and the mini player keep their own seek rows.
+`BAR_H`. The seek row stays under the transport. Theater's dock and the mini player keep their
+own seek rows.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
