@@ -190,6 +190,13 @@ impl Db {
                 lyrics     TEXT,
                 fetched_at INTEGER NOT NULL
             );
+            -- Spotify Canvas (canvas.rs): the song's canvas video URL, NULL for "none", so a song is
+            -- matched against Spotify once. The video itself is cached on disk beside it.
+            CREATE TABLE IF NOT EXISTS canvas_cache (
+                video_id   TEXT PRIMARY KEY,
+                url        TEXT,
+                fetched_at INTEGER NOT NULL
+            );
             -- Listening history (#396): one row per play, kept for good. Like `local_playlists`
             -- this is the user's own data, not a cache. `secs` is how long the song was actually
             -- heard (pauses and seeks don't count), and it keeps growing while the song plays on
@@ -521,8 +528,13 @@ impl Db {
     }
 
     pub fn delete_setting(&self, key: &str) {
+        let _ = self.try_delete_setting(key);
+    }
+
+    pub fn try_delete_setting(&self, key: &str) -> rusqlite::Result<()> {
         let conn = self.0.lock().unwrap();
-        let _ = conn.execute("DELETE FROM settings WHERE key = ?1", [key]);
+        conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     /// Persist the canonical selected identity and its two legacy projections atomically. Older
@@ -988,6 +1000,35 @@ impl Db {
              ON CONFLICT(video_id) DO UPDATE SET lyrics = excluded.lyrics, fetched_at = excluded.fetched_at",
             rusqlite::params![video_id, lyrics, now],
         );
+    }
+
+    /// The cached canvas answer: `Some(Some(url))`, `Some(None)` for a song known to have none
+    /// (until `miss_ttl` seconds old: it may get one), or `None` when it hasn't been asked.
+    pub fn get_canvas(&self, video_id: &str, now: i64, miss_ttl: i64) -> Option<Option<String>> {
+        let conn = self.0.lock().unwrap();
+        let (url, fetched_at): (Option<String>, i64) = conn
+            .query_row(
+                "SELECT url, fetched_at FROM canvas_cache WHERE video_id = ?1",
+                [video_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()?;
+        (url.is_some() || now - fetched_at <= miss_ttl).then_some(url)
+    }
+
+    pub fn put_canvas(&self, video_id: &str, url: Option<&str>, now: i64) {
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO canvas_cache(video_id, url, fetched_at) VALUES(?1, ?2, ?3)
+             ON CONFLICT(video_id) DO UPDATE SET url = excluded.url, fetched_at = excluded.fetched_at",
+            rusqlite::params![video_id, url, now],
+        );
+    }
+
+    pub fn clear_canvas_cache(&self) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap();
+        conn.execute("DELETE FROM canvas_cache", [])?;
+        Ok(())
     }
 
     // --- listening history (the stats page, #396, and the On Repeat playlist) -----------------

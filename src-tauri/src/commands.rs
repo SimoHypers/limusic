@@ -769,8 +769,7 @@ pub async fn app_icon_path(app: tauri::AppHandle) -> Result<Option<String>, Stri
 /// Wipe both cache tiers (URL cache + mpv on-disk audio cache). context/14.
 #[tauri::command]
 pub async fn clear_caches(state: St<'_>) -> Result<(), String> {
-    state.clear_caches();
-    Ok(())
+    state.clear_caches()
 }
 
 /// Bytes on disk by what they are, for Settings > Data & storage (#705).
@@ -2739,6 +2738,39 @@ pub async fn unblock_artist(state: St<'_>, key: String) -> Result<Vec<BlockedArt
     let list = crate::blocked::unblock(&state.db, &key);
     state.it.set_blocked(crate::blocked::block_list(&state.db));
     Ok(list)
+}
+
+// --- Spotify Canvas (canvas.rs) ------------------------------------------------------------------
+//
+// The `sp_dc` cookie goes in through `spotify_canvas_connect` and never comes back out: the UI
+// only learns whether one is stored.
+
+/// The canvas video for the song the windows show (a cached file's path, or its URL while that
+/// downloads), `None` when Spotify isn't connected or the song has none. `not_showing` when
+/// `video_id` is no longer the song showing: not an answer about that song, so the page mustn't
+/// remember it as "no canvas".
+#[tauri::command]
+pub async fn spotify_canvas(state: St<'_>, video_id: String) -> Result<Option<String>, String> {
+    let Some(song) = state.shown_item().await.filter(|s| s.video_id == video_id) else {
+        return Err("not_showing".into());
+    };
+    crate::canvas::find(&state.app, &state.db, &song).await
+}
+
+#[tauri::command]
+pub async fn spotify_canvas_status(state: St<'_>) -> Result<bool, String> {
+    Ok(crate::canvas::connected(&state.db))
+}
+
+/// Keep the cookie once it is shown to sign in. `bad_cookie` when it doesn't.
+#[tauri::command]
+pub async fn spotify_canvas_connect(state: St<'_>, cookie: String) -> Result<(), String> {
+    crate::canvas::connect(&state.db, &cookie).await
+}
+
+#[tauri::command]
+pub async fn spotify_canvas_disconnect(state: St<'_>) -> Result<(), String> {
+    crate::canvas::disconnect(&state.db).await
 }
 
 // --- Spotify import (spotify.rs, import.rs, #375) ----------------------------------------------

@@ -154,6 +154,9 @@ export const appearance = $state({
 	 * side panels, which then sit over the now-playing view like they sit over a page (#62).
 	 */
 	tabbedPlayer: true,
+	/** The Spotify Canvas at the head of the player view's column is folded away (its arrow). Kept
+	 *  across songs and launches: whoever hides it once doesn't want it back with the next song. */
+	canvasHidden: false,
 	/** Starting playback opens the now-playing view. Off, it plays and leaves you where you are (#64). */
 	openPlayerOnPlay: true,
 	/** A click on empty player-bar space toggles the now-playing view, and one around the artwork
@@ -659,6 +662,7 @@ export function initTheme(): void {
 			'coverLyricRomanized',
 			'playerAlbum',
 			'tabbedPlayer',
+			'canvasHidden',
 			'openPlayerOnPlay',
 			'emptyClickTogglesPlayer',
 			'artworkAccent',

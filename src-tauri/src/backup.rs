@@ -84,7 +84,7 @@ const CONNECTION_KEYS: [&str; 7] = [
 /// `account_selection_pending` goes with them because it belongs to the identity: the app clears
 /// it together with the others (`Db::clear_auth_identity`), and a stale one would hold back the
 /// restored account's channel.
-const CREDENTIAL_KEYS: [&str; 11] = [
+const CREDENTIAL_KEYS: [&str; 12] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -93,6 +93,7 @@ const CREDENTIAL_KEYS: [&str; 11] = [
     "active_account",
     "lastfm_session_key",
     "listenbrainz_token",
+    crate::canvas::COOKIE_KEY,
     "limusic_token",
     "device_link",
     "account_selection_pending",
