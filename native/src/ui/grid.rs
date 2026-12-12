@@ -134,7 +134,7 @@ impl GridPage {
 
 impl Render for GridPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.;
+        let width = f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.;
         let cols = cards::columns(width);
         if cols != self.cols {
             self.cols = cols;

@@ -270,6 +270,16 @@
 		"stats": "Stats",
 		"no_channels": "YouTube did not return any selectable channels."
 	},
+	"sidebar": {
+		"your_library": "Your library",
+		"pinned": "Pinned",
+		"recent": "Recently played",
+		"find": "Find in your library",
+		"find_placeholder": "Find in your library…",
+		"sort_library": "Library order",
+		"sort_recent": "Recently played",
+		"sort_az": "A to Z"
+	},
 	"player": {
 		"link_playing_on": "Playing on {name}",
 		"link_paused_on": "Paused on {name}",
@@ -1302,6 +1312,7 @@
 			"search_anywhere": "Search from anywhere",
 			"refresh_page": "Refresh page",
 			"toggle_now_playing": "Show or hide the now-playing view",
+			"toggle_sidebar": "Fold or open the sidebar",
 			"volume_up": "Volume up",
 			"volume_down": "Volume down",
 			"zoom_in": "Zoom in",

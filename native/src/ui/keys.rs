@@ -32,6 +32,8 @@ const MOD: &str = if MAC { "⌘" } else { "Ctrl+" };
 const HELP_KEY: &str = if MAC { "/" } else { "h" };
 /// macOS keeps ⌘M for "minimize", so mute asks for ⇧ on top there.
 const MUTE_COMBO: &str = if MAC { "⌘⇧M" } else { "Ctrl+M" };
+/// Shift after the modifier, as each platform writes it.
+const SHIFT: &str = if MAC { "⇧" } else { "Shift+" };
 
 fn help_combo() -> String {
     format!("{MOD}{}", HELP_KEY.to_uppercase())
@@ -53,6 +55,10 @@ enum Shortcut {
     Palette,
     Quit,
     List,
+    /// Fold the sidebar to its rail or open it (D73).
+    Sidebar,
+    /// The sidebar's field that finds a name in the library (D73).
+    FindLibrary,
 }
 
 /// What `k` means. `typing`: a text field has focus. `owned`: a focused control binds the key.
@@ -91,6 +97,8 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         "m" if !MAC || m.shift => Mute,
         "q" => Quit,
         "k" => Palette,
+        "b" => Sidebar,
+        "f" if m.shift => FindLibrary,
         "e" if playing => PlayerView,
         "f" => Next,
         "d" => Prev,
@@ -122,7 +130,12 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
         if super::mini::is(window, cx)
             && matches!(
                 s,
-                Shortcut::Refresh | Shortcut::PlayerView | Shortcut::List | Shortcut::Palette
+                Shortcut::Refresh
+                    | Shortcut::PlayerView
+                    | Shortcut::List
+                    | Shortcut::Palette
+                    | Shortcut::Sidebar
+                    | Shortcut::FindLibrary
             )
         {
             return;
@@ -165,6 +178,8 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         Refresh => shell.refresh(window, cx),
         List => toggle_list(window, cx),
         Palette => super::palette::toggle(window, cx),
+        Sidebar => shell.sidebar.update(cx, |s, cx| s.toggle_rail(window, cx)),
+        FindLibrary => shell.sidebar.update(cx, |s, cx| s.open_find(window, cx)),
         Quit => cx.quit(),
     }
 }
@@ -264,6 +279,8 @@ fn general_rows() -> Vec<(String, String)> {
         (t("dialogs.shortcuts.refresh_page"), "F5".into()),
         (t("dialogs.shortcuts.search_anywhere"), format!("{MOD}K")),
         (t("dialogs.shortcuts.toggle_now_playing"), format!("{MOD}E")),
+        (t("dialogs.shortcuts.toggle_sidebar"), format!("{MOD}B")),
+        (t("sidebar.find"), format!("{MOD}{SHIFT}F")),
         (t("dialogs.shortcuts.quit_app"), format!("{MOD}Q")),
         (t("dialogs.shortcuts.show_this_list"), help_combo()),
     ]
@@ -404,6 +421,9 @@ mod tests {
         assert_eq!(shortcut(&key(&format!("{M}-alt-m")), false, false, true), None);
         assert_eq!(shortcut(&key("f5"), true, false, false), Some(Refresh));
         assert_eq!(shortcut(&key(&format!("{M}-k")), true, false, false), Some(Palette));
+        assert_eq!(shortcut(&key(&format!("{M}-b")), false, false, false), Some(Sidebar));
+        assert_eq!(shortcut(&key(&format!("{M}-shift-f")), true, false, true), Some(FindLibrary));
+        assert_eq!(shortcut(&key(&format!("{M}-f")), false, false, true), Some(Next));
     }
 
     #[test]

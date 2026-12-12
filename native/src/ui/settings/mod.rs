@@ -13,6 +13,7 @@ mod rows;
 mod scrobbling;
 mod search;
 
+pub(super) use about::DISCORD_URL;
 pub(super) use scrobbling::on_event as scrobbling_event;
 
 use std::rc::Rc;

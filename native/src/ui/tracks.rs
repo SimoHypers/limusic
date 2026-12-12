@@ -406,8 +406,14 @@ pub fn track_row(
         row_face(&key, &copy, opts, look, false, base, cx).into_any_element()
     });
     let menu_song = song.clone();
+    // Dropped on a playlist in the sidebar, it goes in (D73).
+    let dragged = super::sidebar::Dragged { songs: vec![song.clone()] };
     let row = row_face(&id, song, opts, Look::REST, true, None, cx)
-        .on_click(move |ev, _, cx| on_play(ev, cx));
+        .on_click(move |ev, _, cx| on_play(ev, cx))
+        .on_drag(dragged, |d, _, _, cx| {
+            let title = d.songs.first().map(|s| s.title.clone()).unwrap_or_default();
+            cx.new(|_| super::queue::Ghost(title.into()))
+        });
     hover::report(row, id, draw)
         .context_menu(move |menu, window, cx| {
             track_menu(menu, &menu_song, from.clone(), window, cx)

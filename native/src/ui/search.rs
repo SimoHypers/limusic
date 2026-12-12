@@ -764,7 +764,7 @@ impl SearchPage {
 
     /// The width the results get: the sidebar and the page's padding come off.
     fn content_w(window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.
+        f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.
     }
 
     /// The recent searches (`RECENT_KEY`): each a chip that searches it again, with an X that

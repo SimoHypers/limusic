@@ -12,7 +12,8 @@ use super::Settings;
 use crate::i18n::t;
 use crate::theme;
 
-const DISCORD_URL: &str = "https://discord.gg/jWWydPV3FF";
+/// The sidebar's Discord button opens it too.
+pub(in crate::ui) const DISCORD_URL: &str = "https://discord.gg/jWWydPV3FF";
 const KOFI_URL: &str = "https://ko-fi.com/simohypers";
 
 // shortcut: no Copy or Save diagnostics rows yet: the report (`src-tauri/src/diagnostics.rs`) and

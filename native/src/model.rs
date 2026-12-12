@@ -141,6 +141,8 @@ pub struct Queue {
     pub repeat: String,
     /// The playlist, album or radio the queue was started from ("Playing from").
     pub source_name: Option<String>,
+    /// Its id: the sidebar marks the playlist the queue plays from (#646).
+    pub source_id: Option<String>,
     /// The panel's Autoplay switch, as the engine last said.
     pub autoplay: bool,
     /// The title "Back to" names while the queue a song click replaced can still come back.
@@ -182,6 +184,9 @@ impl Queue {
         self.dynamic = v["dynamic"].as_bool().unwrap_or(self.dynamic);
         if let Some(r) = v["repeat"].as_str() {
             self.repeat = r.to_owned();
+        }
+        if v.get("sourceId").is_some() {
+            self.source_id = v["sourceId"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         }
         if v.get("sourceName").is_some() {
             self.source_name =

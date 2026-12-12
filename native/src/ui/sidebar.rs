@@ -1,0 +1,1527 @@
+//! The sidebar (`Sidebar.svelte`, built past it, D73): the app's name, the nav, and the library in
+//! sections that fold (Pinned, Recently played, Playlists, Albums, Artists), with kind chips, a
+//! field that finds a name, a sort for the playlists, and song rows dropped on a playlist to add
+//! them. It folds to a rail of icons and covers (its button, Ctrl+B, and always under the web's
+//! `lg`). Its own cached view: drawn inline it was rebuilt on every frame of a lyric sweep, a hover,
+//! a bar tick.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    div, list, percentage, prelude::*, px, Anchor, AnyElement, App, ClickEvent, Context, ElementId,
+    Entity, FontWeight, ListAlignment, ListState, MouseButton, SharedString, Subscription,
+    Transformation, WeakEntity, Window,
+};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::{BrowseItem, Rating, SongItem};
+use limusic_core::local::is_local_song;
+use limusic_core::state::{is_local_playlist, ON_REPEAT_ID};
+use limusic_core::writes::LIKED_MUSIC_ID;
+
+use super::nav::{self, Nav, Page};
+use super::tracks::Hi;
+use super::widgets::{button, chip, cover, ghost, icon};
+use super::{bar, cards, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels};
+use crate::i18n::{t, tf};
+use crate::model::{Library, Queue};
+
+/// The sidebar's width, open.
+pub(super) const WIDE: f32 = 240.;
+/// Its width folded to icons.
+const RAIL: f32 = 64.;
+/// Under this window width it is always the rail, as under the web's `lg`.
+const NARROW: f32 = 1024.;
+
+thread_local! {
+    /// The user folded it (`native_sidebar_folded`). Every page that sizes itself from the window
+    /// less the sidebar reads it, so it lives here and not in the view.
+    static FOLDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The rail shows in a window `w` wide.
+fn railed(w: f32) -> bool {
+    FOLDED.get() || w < NARROW
+}
+
+/// The sidebar's width in a window `w` wide.
+pub(super) fn width_in(w: f32) -> f32 {
+    if railed(w) {
+        RAIL
+    } else {
+        WIDE
+    }
+}
+
+/// What the sidebar takes of `window`'s width: what a page leaves out.
+pub(super) fn width(window: &Window) -> f32 {
+    width_in(f32::from(window.viewport_size().width))
+}
+
+/// Native's own keys (D5): the Tauri app keeps its pins and its fold in the webview's storage.
+const FOLDED_KEY: &str = "native_sidebar_folded";
+const PINS_KEY: &str = "native_sidebar_pins";
+const SORT_KEY: &str = "native_sidebar_sort";
+const SHUT_KEY: &str = "native_sidebar_shut";
+/// More than the web's three: they have a section of their own here.
+const MAX_PINS: usize = 6;
+/// Recently played shows this many; the rest are a sort away.
+const RECENT_ROWS: usize = 5;
+/// A play that has not started by now has failed (its toast said so): its cover stops loading.
+const START_LIMIT: Duration = Duration::from_secs(8);
+const ROW_H: f32 = 52.;
+
+/// A part of the library, each under a heading that folds it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Part {
+    Pinned,
+    Recent,
+    Playlists,
+    Albums,
+    Artists,
+}
+
+impl Part {
+    const ALL: [Part; 5] =
+        [Part::Pinned, Part::Recent, Part::Playlists, Part::Albums, Part::Artists];
+
+    fn key(self) -> &'static str {
+        match self {
+            Part::Pinned => "pinned",
+            Part::Recent => "recent",
+            Part::Playlists => "playlists",
+            Part::Albums => "albums",
+            Part::Artists => "artists",
+        }
+    }
+
+    fn label(self) -> String {
+        t(match self {
+            Part::Pinned => "sidebar.pinned",
+            Part::Recent => "sidebar.recent",
+            Part::Playlists => "library.playlists_tab",
+            Part::Albums => "library.albums_tab",
+            Part::Artists => "library.artists_tab",
+        })
+    }
+
+    /// The kind of card it lists, for the parts that are one kind.
+    fn kind(self) -> Option<&'static str> {
+        match self {
+            Part::Playlists => Some("playlist"),
+            Part::Albums => Some("album"),
+            Part::Artists => Some("artist"),
+            _ => None,
+        }
+    }
+}
+
+/// The playlists' order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sort {
+    /// As YouTube lists them, this machine's after On Repeat.
+    Library,
+    /// What plays last started from first (Jump back in's list), the rest after in library order.
+    Recent,
+    Az,
+}
+
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::Library, Sort::Recent, Sort::Az];
+
+    fn key(self) -> &'static str {
+        match self {
+            Sort::Library => "library",
+            Sort::Recent => "recent",
+            Sort::Az => "az",
+        }
+    }
+
+    fn label(self) -> String {
+        t(match self {
+            Sort::Library => "sidebar.sort_library",
+            Sort::Recent => "sidebar.sort_recent",
+            Sort::Az => "sidebar.sort_az",
+        })
+    }
+}
+
+/// `all` in `sort`, On Repeat and Liked Music leading in the two sorts of our own, as a library
+/// keeps its own lists on top. `recent`: Jump back in's list, newest first.
+fn order(all: &[BrowseItem], sort: Sort, recent: &[BrowseItem]) -> Vec<BrowseItem> {
+    let mut out = all.to_vec();
+    let rest = |i: &BrowseItem| i.id != ON_REPEAT_ID && i.id != LIKED_MUSIC_ID;
+    match sort {
+        Sort::Library => {}
+        Sort::Recent => {
+            let rank = |i: &BrowseItem| recent.iter().position(|r| r.id == i.id);
+            out.sort_by_key(|i| (rest(i), rank(i).unwrap_or(usize::MAX)));
+        }
+        Sort::Az => out.sort_by_cached_key(|i| (rest(i), i.title.to_lowercase())),
+    }
+    out
+}
+
+/// A row's second line. A playlist keeps its count and drops its owner (`rowSubtitle`): YouTube
+/// says "Owner • 20 tracks" and the sidebar is too narrow for both. Anything with no number in it
+/// stays whole.
+fn byline(item: &BrowseItem) -> Option<String> {
+    let s = item.subtitle.as_deref().filter(|s| !s.is_empty())?;
+    if item.kind != "playlist" {
+        return Some(s.to_owned());
+    }
+    let mut count = s.split('•').map(str::trim).filter(|p| p.chars().any(|c| c.is_ascii_digit()));
+    Some(count.next_back().unwrap_or(s).to_owned())
+}
+
+/// Songs dragged from a track row, to drop on a playlist here.
+#[derive(Clone)]
+pub(super) struct Dragged {
+    pub songs: Vec<SongItem>,
+}
+
+impl Dragged {
+    /// A file on this machine goes only into a playlist on this machine, and has nothing to like.
+    fn local(&self) -> bool {
+        self.songs.iter().any(|s| is_local_song(&s.video_id))
+    }
+}
+
+#[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // a few hundred rows; a Box each would buy nothing
+enum Row {
+    Head(Part, Option<usize>),
+    Item(Part, BrowseItem),
+    /// A row still loading.
+    Ghost,
+    Note(String),
+    /// The rail's line between its pins and the rest.
+    Rule,
+}
+
+impl Row {
+    /// What the row is, to find where a new list starts to differ from the old one.
+    fn key(&self) -> u64 {
+        match self {
+            Row::Head(p, n) => motion::hash(("head", p.key(), n)),
+            Row::Item(p, i) => motion::hash((p.key(), &i.id, &i.title, &i.subtitle, &i.thumbnail)),
+            Row::Ghost => motion::hash("ghost"),
+            Row::Note(s) => motion::hash(("note", s)),
+            Row::Rule => motion::hash("rule"),
+        }
+    }
+}
+
+pub struct Sidebar {
+    models: Models,
+    nav: Entity<Nav>,
+    panels: Entity<Panels>,
+    shell: WeakEntity<super::Shell>,
+    /// A song is loaded, and it plays.
+    now: (bool, bool),
+    /// The id and the name of what the queue plays from, unless autoplay has moved past its end.
+    from: Option<(Option<String>, Option<String>)>,
+    rail: bool,
+    sort: Sort,
+    /// The parts folded shut.
+    shut: HashSet<Part>,
+    /// The chip on: one kind of card only.
+    kind: Option<&'static str>,
+    find: Option<Entity<InputState>>,
+    finding: bool,
+    query: String,
+    pins: Vec<BrowseItem>,
+    recents: Vec<BrowseItem>,
+    /// The playlists a song can be dropped on (`picker::targets`).
+    targets: HashSet<String>,
+    /// The albums and artists were asked for once this run: a failure is not asked again in a loop.
+    extras_asked: bool,
+    /// The card whose play is being fetched, and since when.
+    starting: Option<(String, Instant)>,
+    /// The row a drop just landed on, and when: it flashes.
+    flash: Option<(String, Instant)>,
+    /// When each part last unfolded, so its rows fade in.
+    opened: [Option<Instant>; 5],
+    /// When the field opened.
+    find_at: Option<Instant>,
+    rows: Vec<Row>,
+    keys: Vec<u64>,
+    list: ListState,
+    _subs: Vec<Subscription>,
+}
+
+impl Sidebar {
+    pub(super) fn new(
+        models: Models,
+        shell: WeakEntity<super::Shell>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let ui = cx.global::<nav::Ui>();
+        let (nav, panels) = (ui.nav.clone(), ui.panels.clone());
+        let st = ui.state.clone();
+        let subs = vec![
+            cx.observe(&nav, |_, _, cx| cx.notify()),
+            cx.observe(&panels, |_, _, cx| cx.notify()),
+            cx.observe(&models.library, |this, _, cx| {
+                this.want_extras(cx);
+                this.layout(cx);
+                cx.notify();
+            }),
+            // Only whether something is loaded and plays: not on every position tick, which redrew
+            // the whole sidebar four times a second.
+            cx.observe(&models.playback, |this, pb, cx| {
+                let p = pb.read(cx);
+                let now = (p.now.is_some(), p.playing);
+                if now != this.now {
+                    this.now = now;
+                    cx.notify();
+                }
+            }),
+            // A new source: a play started, so Recently played and its sort move too.
+            cx.observe(&models.queue, |this, q, cx| {
+                let from = playing_from(q.read(cx));
+                if from != this.from {
+                    this.from = from;
+                    this.starting = None;
+                    this.recents = home::recents(&nav::state(cx));
+                    this.layout(cx);
+                    cx.notify();
+                }
+            }),
+        ];
+        let db = &st.db;
+        let folded = db.get_setting(FOLDED_KEY).as_deref() == Some("1");
+        FOLDED.set(folded);
+        let sort = db
+            .get_setting(SORT_KEY)
+            .and_then(|s| Sort::ALL.into_iter().find(|k| k.key() == s))
+            .unwrap_or(Sort::Library);
+        // Albums and artists start shut: opening one asks YouTube for them.
+        let shut = match db.get_setting(SHUT_KEY) {
+            Some(s) => {
+                let keys: Vec<String> = serde_json::from_str(&s).unwrap_or_default();
+                Part::ALL.into_iter().filter(|p| keys.iter().any(|k| k == p.key())).collect()
+            }
+            None => [Part::Albums, Part::Artists].into(),
+        };
+        let pins = db.get_setting(PINS_KEY).and_then(|s| serde_json::from_str(&s).ok());
+        let p = models.playback.read(cx);
+        let now = (p.now.is_some(), p.playing);
+        let from = playing_from(models.queue.read(cx));
+        let mut this = Sidebar {
+            models,
+            nav,
+            panels,
+            shell,
+            now,
+            from,
+            rail: folded,
+            sort,
+            shut,
+            kind: None,
+            find: None,
+            finding: false,
+            query: String::new(),
+            pins: pins.unwrap_or_default(),
+            recents: home::recents(&st),
+            targets: HashSet::new(),
+            extras_asked: false,
+            starting: None,
+            flash: None,
+            opened: [None; 5],
+            find_at: None,
+            rows: Vec::new(),
+            keys: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            _subs: subs,
+        };
+        this.layout(cx);
+        this
+    }
+
+    fn save(&self, key: &str, value: &str, cx: &App) {
+        nav::state(cx).db.set_setting(key, value);
+    }
+
+    /// Ask for the saved albums and artists once the playlists are in, when a part that lists
+    /// them is open. Once a run: the Library page retries a failure.
+    fn want_extras(&mut self, cx: &mut Context<Self>) {
+        let lib = self.models.library.read(cx);
+        let wanted = self.kind.is_some_and(|k| k != "playlist")
+            || !self.shut.contains(&Part::Albums)
+            || !self.shut.contains(&Part::Artists);
+        if self.extras_asked
+            || !wanted
+            || !lib.loaded
+            || lib.extras_loaded
+            || lib.extras_loading
+            || !nav::state(cx).it.is_logged_in()
+        {
+            return;
+        }
+        self.extras_asked = true;
+        let st = nav::state(cx);
+        self.models.library.update(cx, |l, cx| l.load_extras(&st, cx));
+    }
+
+    /// The pins as the library has them now: a renamed playlist shows its new name, and one taken
+    /// out of the library goes once its list has loaded without it (`orderLibrary`).
+    fn pinned(&self, lib: &Library) -> Vec<BrowseItem> {
+        self.pins
+            .iter()
+            .filter_map(|p| {
+                let (list, loaded) = match p.kind {
+                    "album" => (&lib.albums, lib.extras_loaded),
+                    "artist" => (&lib.artists, lib.extras_loaded),
+                    _ => (&lib.playlists, lib.loaded),
+                };
+                match list.iter().find(|i| i.id == p.id) {
+                    Some(live) => Some(live.clone()),
+                    None if loaded => None,
+                    None => Some(p.clone()),
+                }
+            })
+            .collect()
+    }
+
+    /// The rows from the library, the pins, the chip, the field and the folds. A list that starts
+    /// the same keeps its rows and its scroll; only where it differs is measured again.
+    fn layout(&mut self, cx: &mut Context<Self>) {
+        self.targets = picker::targets(&[], cx).into_iter().map(|p| p.id).collect();
+        let rows = self.build(cx);
+        let keys: Vec<u64> = rows.iter().map(Row::key).collect();
+        let same = self.keys.iter().zip(&keys).take_while(|(a, b)| a == b).count();
+        if same < self.keys.len() || same < keys.len() {
+            self.list.splice(same..self.keys.len(), keys.len() - same);
+        }
+        (self.rows, self.keys) = (rows, keys);
+    }
+
+    fn build(&self, cx: &App) -> Vec<Row> {
+        let lib = self.models.library.read(cx);
+        let query = self.query.trim().to_lowercase();
+        let finding = !query.is_empty();
+        let keep = |i: &BrowseItem| {
+            self.kind.is_none_or(|k| i.kind == k)
+                && (!finding || i.title.to_lowercase().contains(&query))
+        };
+        let pins = self.pinned(lib);
+        let pinned: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();
+        let fresh = |i: &BrowseItem| !pinned.contains(i.id.as_str()) && keep(i);
+        let signed_in = nav::state(cx).it.is_logged_in();
+
+        let mut parts: Vec<(Part, Vec<BrowseItem>)> =
+            vec![(Part::Pinned, pins.iter().filter(|i| keep(i)).cloned().collect())];
+        if self.kind.is_none() && !finding && !self.rail {
+            let recent = self.recents.iter().filter(|i| fresh(i)).take(RECENT_ROWS).cloned();
+            parts.push((Part::Recent, recent.collect()));
+        }
+        for part in [Part::Playlists, Part::Albums, Part::Artists] {
+            let kind = part.kind();
+            // The rail lists the playlists, or the kind the chip picked.
+            let shown = match self.kind {
+                Some(k) => kind == Some(k),
+                None => !self.rail || part == Part::Playlists,
+            };
+            if !shown {
+                continue;
+            }
+            let all = match part {
+                Part::Playlists => order(&lib.playlists, self.sort, &self.recents),
+                Part::Albums => lib.albums.clone(),
+                _ => lib.artists.clone(),
+            };
+            parts.push((part, all.into_iter().filter(|i| fresh(i)).collect()));
+        }
+
+        let mut rows = Vec::new();
+        let mut any = false;
+        for (part, items) in parts {
+            let extras = matches!(part, Part::Albums | Part::Artists);
+            let pending = match part {
+                Part::Playlists => lib.loading && lib.playlists.is_empty(),
+                _ if extras => lib.extras_loading && !lib.extras_loaded,
+                _ => false,
+            };
+            // Before they are asked for, the albums and artists show a heading to open them by.
+            let unasked = extras && signed_in && !lib.extras_loaded && !finding;
+            if items.is_empty() && !pending && !unasked {
+                continue;
+            }
+            any |= !items.is_empty();
+            if self.rail {
+                if !rows.is_empty() {
+                    rows.push(Row::Rule);
+                }
+            } else {
+                let known = !extras || lib.extras_loaded;
+                // Recently played is a few by design: no count.
+                rows.push(Row::Head(part, (known && part != Part::Recent).then_some(items.len())));
+                if !finding && self.shut.contains(&part) {
+                    continue;
+                }
+            }
+            if items.is_empty() && pending {
+                rows.extend((0..if extras { 2 } else { 6 }).map(|_| Row::Ghost));
+            }
+            rows.extend(items.into_iter().map(|i| Row::Item(part, i)));
+        }
+        if finding && !any {
+            rows.push(Row::Note(t("common.no_matches")));
+        } else if rows.is_empty() && lib.loaded && !self.rail {
+            rows.push(Row::Note(t("library.no_playlists_hint")));
+        }
+        rows
+    }
+
+    /// The queue plays from `item`: its id, or for an album (whose queue carries the album's
+    /// playlist id) its name.
+    fn is_from(&self, item: &BrowseItem) -> bool {
+        let Some((id, name)) = &self.from else { return false };
+        let bare = |s: &str| s.strip_prefix("VL").unwrap_or(s).to_owned();
+        id.as_deref().is_some_and(|id| bare(id) == bare(&item.id))
+            || name.as_deref() == Some(item.title.as_str())
+    }
+
+    /// Fold to the rail or open again (Ctrl+B). Under the web's `lg` it is always the rail.
+    pub(super) fn toggle_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if f32::from(window.viewport_size().width) < NARROW {
+            return;
+        }
+        let folded = !FOLDED.get();
+        FOLDED.set(folded);
+        self.save(FOLDED_KEY, if folded { "1" } else { "0" }, cx);
+        // Every page sizes itself from the window less the sidebar, cached ones too.
+        window.refresh();
+        cx.notify();
+    }
+
+    /// The field that finds a name (Ctrl+Shift+F), opening the sidebar if it is folded.
+    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if f32::from(window.viewport_size().width) < NARROW {
+            return;
+        }
+        if FOLDED.get() {
+            self.toggle_rail(window, cx);
+        }
+        let input = match &self.find {
+            Some(input) => input.clone(),
+            None => {
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(t("sidebar.find_placeholder"))
+                });
+                let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| {
+                    if let InputEvent::Change = ev {
+                        this.query = input.read(cx).value().to_string();
+                        this.layout(cx);
+                        cx.notify();
+                    }
+                });
+                self._subs.push(sub);
+                self.find = Some(input.clone());
+                input
+            }
+        };
+        if !self.finding {
+            self.find_at = Some(Instant::now());
+        }
+        self.finding = true;
+        input.update(cx, |i, cx| i.focus(window, cx));
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.find {
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        self.finding = false;
+        self.query.clear();
+        self.layout(cx);
+        cx.notify();
+    }
+
+    /// Enter in the field: open the first thing it found.
+    fn open_first(&mut self, cx: &mut Context<Self>) {
+        if let Some(item) = self.rows.iter().find_map(|r| match r {
+            Row::Item(_, i) => Some(i.clone()),
+            _ => None,
+        }) {
+            cards::open_item(&item, cx);
+        }
+    }
+
+    fn set_kind(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        self.kind = (self.kind != Some(kind)).then_some(kind);
+        self.want_extras(cx);
+        self.layout(cx);
+        self.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    }
+
+    fn set_sort(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.sort = sort;
+        self.save(SORT_KEY, sort.key(), cx);
+        self.layout(cx);
+        cx.notify();
+    }
+
+    fn toggle_part(&mut self, part: Part, cx: &mut Context<Self>) {
+        if !self.query.trim().is_empty() {
+            return;
+        }
+        if !self.shut.remove(&part) {
+            self.shut.insert(part);
+        } else {
+            self.opened[part as usize] = Some(Instant::now());
+        }
+        let keys: Vec<&str> =
+            Part::ALL.iter().filter(|p| self.shut.contains(p)).map(|p| p.key()).collect();
+        self.save(SHUT_KEY, &serde_json::Value::from(keys).to_string(), cx);
+        self.want_extras(cx);
+        self.layout(cx);
+        cx.notify();
+    }
+
+    fn toggle_pin(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        if let Some(at) = self.pins.iter().position(|p| p.id == item.id) {
+            self.pins.remove(at);
+        } else if self.pins.len() >= MAX_PINS {
+            toast::error(cx, tf("toasts.pins_full", &[("max", &MAX_PINS.to_string())]));
+            return;
+        } else {
+            self.pins.push(BrowseItem { play_count: None, ..item.clone() });
+        }
+        match serde_json::to_string(&self.pins) {
+            Ok(json) => self.save(PINS_KEY, &json, cx),
+            Err(e) => tracing::warn!("sidebar: could not keep the pins: {e}"),
+        }
+        self.layout(cx);
+        cx.notify();
+    }
+
+    /// The cover's play button: the queue's own source pauses or resumes, anything else plays.
+    fn play(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        if self.is_from(item) {
+            nav::run(cx, |st| Box::pin(async move { st.resume_or_toggle().await }));
+            return;
+        }
+        if self.starting.is_some() {
+            return;
+        }
+        self.starting = Some((item.id.clone(), Instant::now()));
+        cards::play_item(item, false, None, cx);
+        cx.notify();
+    }
+
+    /// A song row can land on `item`.
+    fn takes(&self, item: &BrowseItem, d: &Dragged) -> bool {
+        takes(&item.id, self.targets.contains(&item.id), d)
+    }
+
+    /// Songs dropped on `item`: Liked Music likes them, a playlist takes them as Save to playlist
+    /// would, with its toast.
+    fn drop_on(&mut self, item: &BrowseItem, d: &Dragged, cx: &mut Context<Self>) {
+        if !self.takes(item, d) {
+            return;
+        }
+        if item.id == LIKED_MUSIC_ID {
+            for song in &d.songs {
+                if rating::rating_of(song, cx) == Rating::Like {
+                    toast::info(cx, tf("toasts.already_in", &[("playlist", &item.title)]));
+                } else {
+                    rating::rate(song, Rating::Like, |_| {}, cx);
+                }
+            }
+        } else {
+            picker::add(d.songs.clone(), vec![item.clone()], picker::Mode::Skip, false, cx);
+        }
+        self.flash = Some((item.id.clone(), Instant::now()));
+        cx.notify();
+    }
+
+    /// A row's menu: the card's, and Pin to top for what is in the library.
+    fn menu(
+        this: WeakEntity<Self>,
+        m: PopupMenu,
+        item: &BrowseItem,
+        pinnable: bool,
+        pinned: bool,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let it = item.clone();
+        cards::item_menu_and(
+            m,
+            item,
+            move |m| {
+                if !pinnable {
+                    return m;
+                }
+                let (label, name) = match pinned {
+                    true => (t("player.unpin"), "PinOffIcon"),
+                    false => (t("player.pin_to_top"), "PinIcon"),
+                };
+                m.separator().item(PopupMenuItem::new(label).icon(Icon::new(Hi(name))).on_click(
+                    move |_: &ClickEvent, _, cx: &mut App| {
+                        let _ = this.update(cx, |s, cx| s.toggle_pin(&it, cx));
+                    },
+                ))
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// A nav entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its left
+    /// edge while that page is open. The tint and colour fade in 150 ms (`transition-colors`), the
+    /// bar grows in from 40% over 200 ms (its `transition:scale`), a hover washes in. On the rail
+    /// the name is the tooltip.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_item(
+        &self,
+        id: &'static str,
+        icon_name: &str,
+        label: String,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let el: ElementId = id.into();
+        let lit = motion::follow(
+            motion::key(id, "lit"),
+            active,
+            motion::HOVER,
+            motion::hover_curve(),
+            false,
+            window,
+            cx,
+        );
+        let grow = motion::follow(
+            motion::key(id, "bar"),
+            active,
+            Duration::from_millis(200),
+            motion::enter(cx),
+            false,
+            window,
+            cx,
+        );
+        let hover = motion::Hover::new(&el, window, cx);
+        let theme = cx.theme();
+        let (primary, fg, wash) =
+            (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
+        let h = hover.t * (1. - lit);
+        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
+        let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
+        let rail = self.rail;
+        let item = div()
+            .id(el)
+            .relative()
+            .h(px(40.))
+            .px_3()
+            .flex()
+            .items_center()
+            .when(rail, |d| d.justify_center())
+            .gap_3()
+            .rounded(crate::theme::radius_lg())
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .text_color(color)
+            .bg(primary.opacity(0.1 * lit))
+            .when(h > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(crate::theme::radius_lg())
+                        .bg(wash)
+                        .opacity(h),
+                )
+            })
+            .when(grow > 0., |d| {
+                d.child(
+                    div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
+                        div()
+                            .h(px(20. * scale))
+                            .w(px(4. * scale))
+                            .rounded_tr_full()
+                            .rounded_br_full()
+                            .bg(primary)
+                            .opacity(grow),
+                    ),
+                )
+            })
+            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
+            .child(icon(icon_name).size(px(20.)).flex_none().text_color(color));
+        let item = if rail {
+            item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        } else {
+            item.child(label)
+        };
+        hover.track(item)
+    }
+
+    fn go(page: Page) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
+        move |_, _, cx| nav::go(page.clone(), cx)
+    }
+
+    /// A 28 px ghost button with its name, and its keys where it has some, in the tooltip.
+    #[allow(clippy::too_many_arguments)]
+    fn tool(
+        id: &'static str,
+        name: &'static str,
+        label: String,
+        keys: Option<&'static str>,
+        color: gpui::Hsla,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let b = button(id)
+            .custom(ghost(color, cx))
+            .icon(Icon::new(Hi(name)))
+            .with_size(px(16. / 0.75))
+            .size(px(28.))
+            .rounded_full()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                on_click(this, window, cx)
+            }));
+        bar::hint(id, label, keys, b)
+    }
+
+    /// The name and the window's buttons: Discord, light or dark, fold. Folded, only the way back
+    /// out; under `lg`, where it cannot open, the app's mark.
+    fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let fold_keys = Some("secondary-b");
+        if self.rail {
+            let narrow = f32::from(window.viewport_size().width) < NARROW;
+            let top = if narrow {
+                icon("LogoMark").size(px(24.)).text_color(cx.theme().primary).into_any_element()
+            } else {
+                Self::tool(
+                    "sb-unfold",
+                    "SidebarLeftIcon",
+                    t("a11y.expand_sidebar"),
+                    fold_keys,
+                    muted,
+                    cx,
+                    |this, window, cx| this.toggle_rail(window, cx),
+                )
+                .into_any_element()
+            };
+            return div()
+                .h(px(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(top)
+                .into_any_element();
+        }
+        let dark = cx.theme().is_dark();
+        div()
+            .h(px(36.))
+            .pl_2()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(crate::theme::heading())
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .child("Limusic"),
+            )
+            .child(Self::tool(
+                "sb-discord",
+                "DiscordIcon",
+                t("nav.discord"),
+                None,
+                muted,
+                cx,
+                |_, _, cx| cx.open_url(super::settings::DISCORD_URL),
+            ))
+            .child(Self::tool(
+                "sb-theme",
+                if dark { "Moon02Icon" } else { "Sun01Icon" },
+                t("a11y.toggle_theme"),
+                None,
+                muted,
+                cx,
+                move |_, _, cx| {
+                    let st = nav::state(cx);
+                    st.db.set_setting(crate::theme::MODE_KEY, if dark { "light" } else { "dark" });
+                    crate::theme::apply_saved(&st.db, cx);
+                },
+            ))
+            .child(Self::tool(
+                "sb-fold",
+                "SidebarLeftIcon",
+                t("a11y.collapse_sidebar"),
+                fold_keys,
+                muted,
+                cx,
+                |this, window, cx| this.toggle_rail(window, cx),
+            ))
+            .into_any_element()
+    }
+
+    /// Over the library's rows: its name, find and New Playlist, the field, the kind chips. On the
+    /// rail, New Playlist alone.
+    fn library_head(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border, fg, primary, field) = (
+            theme.muted_foreground,
+            theme.sidebar_border,
+            theme.sidebar_foreground,
+            theme.primary,
+            theme.input,
+        );
+        let new = |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            playlists::open_new(Vec::new(), false, window, cx)
+        };
+        let head = div().mt_3().pt_3().border_t_1().border_color(border).flex().flex_col();
+        if self.rail {
+            return head
+                .items_center()
+                .pb_1()
+                .child(Self::tool(
+                    "sb-new",
+                    "Add01Icon",
+                    t("nav.new_playlist"),
+                    None,
+                    muted,
+                    cx,
+                    new,
+                ))
+                .into_any_element();
+        }
+        let find_keys = Some("secondary-shift-f");
+        let title = div()
+            .flex()
+            .items_center()
+            .pl_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .child(t("sidebar.your_library")),
+            )
+            .child(Self::tool(
+                "sb-find",
+                "Search01Icon",
+                t("sidebar.find"),
+                find_keys,
+                if self.finding { primary } else { muted },
+                cx,
+                |this, window, cx| {
+                    if this.finding {
+                        this.close_find(window, cx)
+                    } else {
+                        this.open_find(window, cx)
+                    }
+                },
+            ))
+            .child(Self::tool("sb-new", "Add01Icon", t("nav.new_playlist"), None, muted, cx, new));
+        let field = self.find.clone().filter(|_| self.finding).map(|input| {
+            let shown = since(self.find_at, motion::fast(cx), window, cx);
+            div()
+                .mt_2()
+                .opacity(shown)
+                .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.close_find(window, cx);
+                    cx.stop_propagation();
+                }))
+                .capture_action(cx.listener(|this, _: &Enter, _, cx| {
+                    this.open_first(cx);
+                    cx.stop_propagation();
+                }))
+                .child(
+                    Input::new(&input)
+                        .rounded_full()
+                        // Not `h`: the kit's Input takes that as a multi-line box's height.
+                        .min_h(px(32.))
+                        .border_color(field)
+                        .bg(field.opacity(0.3))
+                        .text_sm()
+                        .cleanable(true)
+                        .prefix(icon("Search01Icon").size_4().mr_1().text_color(muted)),
+                )
+        });
+        // Signed out there are no albums or artists to pick between.
+        let chips = nav::state(cx).it.is_logged_in().then(|| {
+            div().id("sb-chips").mt_2().flex().gap_1p5().overflow_x_scroll().children(
+                [("playlist", Part::Playlists), ("album", Part::Albums), ("artist", Part::Artists)]
+                    .into_iter()
+                    .map(|(kind, part)| {
+                        chip(("sb-chip", part as usize), part.label(), self.kind == Some(kind), cx)
+                            .h(px(28.))
+                            .px(px(12.))
+                            .text_xs()
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+                    }),
+            )
+        });
+        head.child(title).children(field).children(chips).into_any_element()
+    }
+
+    fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
+        let el = match row {
+            Row::Head(part, n) if !self.rail => self.head(part, n, window, cx),
+            Row::Item(part, item) => self.item(part, &item, window, cx),
+            Row::Ghost if self.rail => div()
+                .py_1()
+                .flex()
+                .justify_center()
+                .child(
+                    gpui_component::skeleton::Skeleton::new()
+                        .size_10()
+                        .rounded(crate::theme::radius_md()),
+                )
+                .into_any_element(),
+            Row::Ghost => skeleton::row(true).into_any_element(),
+            Row::Note(s) => div()
+                .px_3()
+                .py_2()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(s)
+                .into_any_element(),
+            Row::Rule => div()
+                .py_1p5()
+                .px_2()
+                .child(div().h(px(1.)).bg(cx.theme().sidebar_border))
+                .into_any_element(),
+            Row::Head(..) => div().into_any_element(),
+        };
+        div().w_full().child(el).into_any_element()
+    }
+
+    /// A part's heading: a chevron that turns as it folds, the name, how many; the playlists' has
+    /// the sort.
+    fn head(
+        &mut self,
+        part: Part,
+        count: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let el: ElementId = ("sb-head", part as usize).into();
+        let hover = motion::Hover::new(&el, window, cx);
+        let shut = self.shut.contains(&part) && self.query.trim().is_empty();
+        let turn = motion::follow(
+            motion::key(el.clone(), "turn"),
+            shut,
+            motion::HOVER,
+            motion::hover_curve(),
+            true,
+            window,
+            cx,
+        );
+        let theme = cx.theme();
+        let (muted, fg) = (theme.muted_foreground, theme.sidebar_foreground);
+        let c = motion::mix(muted, fg, hover.t);
+        let sort = (part == Part::Playlists).then(|| self.sort_button(cx));
+        let row = div()
+            .id(el)
+            .h(px(32.))
+            .mt_1()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded(crate::theme::radius_md())
+            .cursor_pointer()
+            .child(
+                icon("ArrowDown01Icon")
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(c)
+                    .with_transformation(Transformation::rotate(percentage(-0.25 * turn))),
+            )
+            .child(
+                div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(c).child(part.label()),
+            )
+            .when_some(count, |d, n| {
+                d.child(div().text_xs().text_color(muted.opacity(0.7)).child(n.to_string()))
+            })
+            .child(div().flex_1())
+            .children(sort)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_part(part, cx)));
+        hover.track(row).into_any_element()
+    }
+
+    /// The playlists' sort: lit while it is not the library's own order.
+    fn sort_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let colour =
+            if self.sort == Sort::Library { theme.muted_foreground } else { theme.primary };
+        let (now, me) = (self.sort, cx.entity().downgrade());
+        button("sb-sort")
+            .custom(ghost(colour, cx))
+            .icon(Icon::new(Hi("Sorting01Icon")))
+            .with_size(px(14. / 0.75))
+            .size(px(24.))
+            .rounded_full()
+            .tooltip(t("sort.label"))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut m, _, _| {
+                for k in Sort::ALL {
+                    let me = me.clone();
+                    m = m.item(PopupMenuItem::new(k.label()).checked(k == now).on_click(
+                        move |_: &ClickEvent, _, cx: &mut App| {
+                            let _ = me.update(cx, |this, cx| this.set_sort(k, cx));
+                        },
+                    ));
+                }
+                m
+            })
+    }
+
+    /// A card in the library: its cover (play on hover), name, byline; lit while it is the page
+    /// open, its name in the primary while the queue plays from it (#646), a speaker while that
+    /// plays, the ⋯ on hover. On the rail, the cover alone with the name in a tooltip.
+    fn item(
+        &mut self,
+        part: Part,
+        item: &BrowseItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let el: ElementId = ("sb-row", motion::hash((part.key(), &item.id))).into();
+        let hover = motion::Hover::new(&el, window, cx);
+        let player = self.panels.read(cx).player && self.now.0;
+        let here = !player
+            && matches!(&self.nav.read(cx).page,
+                Page::Playlist(id) | Page::Album(id) | Page::Artist(id) if *id == item.id);
+        let from = self.is_from(item);
+        let lit = motion::follow(
+            motion::key(el.clone(), "from"),
+            from,
+            motion::HOVER,
+            motion::hover_curve(),
+            false,
+            window,
+            cx,
+        );
+        // Rows of a part just opened fade in; a row a drop landed on flashes.
+        let shown = since(self.opened[part as usize], motion::normal(cx), window, cx);
+        let flash = match &self.flash {
+            Some((id, at)) if *id == item.id => {
+                1. - since(Some(*at), motion::slow(cx) * 2, window, cx)
+            }
+            _ => 0.,
+        };
+        if self.starting.as_ref().is_some_and(|(_, at)| at.elapsed() > START_LIMIT) {
+            self.starting = None;
+        }
+        let starting = self.starting.as_ref().filter(|(id, _)| *id == item.id).map(|(_, at)| *at);
+        let theme = cx.theme();
+        let (fg, muted, primary) =
+            (theme.sidebar_foreground, theme.muted_foreground, theme.primary);
+        let wash = theme.sidebar_accent.opacity(0.5);
+        let radius = crate::theme::radius_md();
+        let round = item.kind == "artist";
+        let art = if item.id == ON_REPEAT_ID {
+            div()
+                .size_10()
+                .flex_none()
+                .rounded(radius)
+                .bg(primary.opacity(0.1))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("ListRestartIcon").size(px(20.)).text_color(primary))
+                .into_any_element()
+        } else {
+            let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+            cover(&song, 40., if round { px(20.) } else { radius }, 96, cx)
+        };
+        let pins = self.pins.iter().any(|p| p.id == item.id);
+        let pinnable = pins || self.models.library.read(cx).has(item) || part != Part::Recent;
+        let (open, menu_item, me) = (item.clone(), item.clone(), cx.entity().downgrade());
+        let bg = wash.opacity(if here { 1. } else { hover.t });
+
+        let row = if self.rail {
+            div()
+                .id(el)
+                .h(px(48.))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .size(px(46.))
+                        .rounded(crate::theme::radius_lg())
+                        .bg(bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(art)
+                        .when(lit > 0., |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset(px(1.))
+                                    .rounded(crate::theme::radius_lg())
+                                    .border_2()
+                                    .border_color(primary.opacity(lit)),
+                            )
+                        }),
+                )
+                .tooltip({
+                    let title = SharedString::from(item.title.clone());
+                    move |window, cx| Tooltip::new(title.clone()).build(window, cx)
+                })
+        } else {
+            let can_play = item.kind != "artist";
+            let veil = if starting.is_some() { 1. } else { hover.t };
+            let playing = from && self.now.1;
+            let play = (can_play && veil > 0.).then(|| {
+                let it = item.clone();
+                let mark = match starting {
+                    Some(at) => {
+                        motion::loader(at, 20., gpui::white(), motion::still(cx)).into_any_element()
+                    }
+                    None => icon(if playing { "PauseIcon" } else { "PlayIcon" })
+                        .size(px(20.))
+                        .text_color(gpui::white().opacity(veil))
+                        .into_any_element(),
+                };
+                // A wash over artwork, not a theme surface: the same dark veil as a card's.
+                div()
+                    .id(motion::key(el.clone(), "play"))
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .bg(gpui::black().opacity(0.5 * veil))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(mark)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.play(&it, cx);
+                    }))
+            });
+            let sub = byline(item).map(|sub| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .when(is_local_playlist(&item.id), |d| {
+                        d.child(icon("ComputerIcon").size(px(12.)).flex_none().text_color(muted))
+                    })
+                    .child(div().truncate().child(sub))
+            });
+            let more = {
+                let (me, it) = (me.clone(), menu_item.clone());
+                button(motion::key(el.clone(), "more"))
+                    .custom(ghost(muted, cx))
+                    .icon(Icon::new(Hi("MoreHorizontalIcon")))
+                    .with_size(px(16. / 0.75))
+                    .size(px(28.))
+                    .rounded_full()
+                    .tooltip(t("a11y.more_options"))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
+                        Self::menu(me.clone(), m, &it, pinnable, pins, window, cx)
+                    })
+            };
+            // The speaker gives way to the ⋯ as the pointer comes (`group-hover/row:invisible`). The
+            // ⋯ is always there, faded: its menu lives in its element and would close with it.
+            let end = div()
+                .relative()
+                .size(px(28.))
+                .flex_none()
+                .when(playing, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(1. - hover.t)
+                            .child(icon("VolumeHighIcon").size(px(16.)).text_color(primary)),
+                    )
+                })
+                .child(div().absolute().inset_0().opacity(hover.t).child(more));
+            div()
+                .id(el)
+                .relative()
+                .h(px(ROW_H))
+                .pl_2()
+                .pr_1()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .rounded(crate::theme::radius_lg())
+                .cursor_pointer()
+                .bg(bg)
+                .child(div().relative().size_10().flex_none().child(art).children(play))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(motion::mix(fg, primary, lit))
+                                .child(item.title.clone()),
+                        )
+                        .children(sub),
+                )
+                .child(end)
+        };
+        let row = row
+            .opacity(shown)
+            .when(flash > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(crate::theme::radius_lg())
+                        .bg(primary.opacity(0.25 * flash)),
+                )
+            })
+            .on_click(move |_, _, cx| cards::open_item(&open, cx));
+        // Only what a song can go in takes the drop, and lights while one is over it.
+        let listed = self.targets.contains(&item.id);
+        let row = if item.id == LIKED_MUSIC_ID || listed {
+            let (target, id) = (item.clone(), item.id.clone());
+            let lit_drop = primary.opacity(0.18);
+            row.drag_over::<Dragged>(
+                move |s, d, _, _| {
+                    if takes(&id, listed, d) {
+                        s.bg(lit_drop)
+                    } else {
+                        s
+                    }
+                },
+            )
+            .on_drop(cx.listener(move |this, d: &Dragged, _, cx| this.drop_on(&target, d, cx)))
+        } else {
+            row
+        };
+        hover
+            .track(row)
+            .context_menu(move |m, window, cx| {
+                Self::menu(me.clone(), m, &menu_item, pinnable, pins, window, cx)
+            })
+            .into_any_element()
+    }
+}
+
+/// Songs `d` can go in the playlist `id`, `listed` among those a song can be added to: Liked Music
+/// likes them, which a file on this machine cannot be; a file goes only in a playlist on this machine.
+fn takes(id: &str, listed: bool, d: &Dragged) -> bool {
+    if id == LIKED_MUSIC_ID {
+        return !d.local();
+    }
+    listed && (!d.local() || is_local_playlist(id))
+}
+
+/// Eased 0..1 over `dur` since `at`, asking for frames until it is done; 1 with no `at`. A fade that
+/// starts on an event, for rows whose element state may not exist yet when it happens.
+fn since(at: Option<Instant>, dur: Duration, window: &mut Window, cx: &App) -> f32 {
+    let Some(at) = at else { return 1. };
+    let p = at.elapsed().as_secs_f32() / dur.as_secs_f32().max(1e-3);
+    if p >= 1. {
+        return 1.;
+    }
+    window.request_animation_frame();
+    motion::enter(cx).sample(p)
+}
+
+/// What the queue plays from, unless autoplay has moved on past its end (`playingFrom`).
+fn playing_from(q: &Queue) -> Option<(Option<String>, Option<String>)> {
+    let now = q.items.get(q.current)?;
+    if now.autoplay || (q.source_id.is_none() && q.source_name.is_none()) {
+        return None;
+    }
+    Some((q.source_id.clone(), q.source_name.clone()))
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rail = railed(f32::from(window.viewport_size().width));
+        if rail != self.rail {
+            self.rail = rail;
+            self.layout(cx);
+        }
+        let theme = cx.theme();
+        let (bg, border) = (theme.sidebar, theme.sidebar_border);
+        let player = self.panels.read(cx).player && self.now.0;
+        let page = self.nav.read(cx).page.clone();
+        let on = |p: Page| !player && page == p;
+        // Folding swaps the whole layout: it fades in rather than cutting.
+        let shown =
+            motion::arrive("sb-mode", rail, motion::normal(cx), &motion::enter(cx), window, cx);
+        let nav_items = div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.nav_item(
+                "nav-home",
+                "Home01Icon",
+                t("nav.home"),
+                on(Page::Home),
+                window,
+                cx,
+                Self::go(Page::Home),
+            ))
+            .child(self.nav_item(
+                "nav-search",
+                "Search01Icon",
+                t("nav.search"),
+                on(Page::Search),
+                window,
+                cx,
+                Self::go(Page::Search),
+            ))
+            .child(self.nav_item(
+                "nav-library",
+                "LibraryIcon",
+                t("nav.library"),
+                on(Page::Library),
+                window,
+                cx,
+                Self::go(Page::Library),
+            ))
+            .child(self.nav_item(
+                "nav-stats",
+                "Chart02Icon",
+                t("nav.stats"),
+                on(Page::Stats),
+                window,
+                cx,
+                Self::go(Page::Stats),
+            ))
+            .child(self.nav_item(
+                "nav-settings",
+                "Settings01Icon",
+                t("nav.settings"),
+                false,
+                window,
+                cx,
+                |this, window, cx| {
+                    let _ = this.shell.update(cx, |s, cx| s.open_settings(window, cx));
+                },
+            ));
+        let rows =
+            list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
+                .size_full()
+                // On a narrow window the player bar's card spans the sidebar's foot (D72).
+                .pb(px(super::BAR_H));
+        div().size_full().bg(bg).border_r_1().border_color(border).child(
+            div()
+                .size_full()
+                .p_3()
+                .flex()
+                .flex_col()
+                .opacity(motion::lerp(0.25, 1., shown))
+                .child(self.header(window, cx))
+                .child(nav_items)
+                .child(self.library_head(window, cx))
+                .child(div().mt_1().flex_1().min_h_0().child(rows)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(kind: &'static str, id: &str, title: &str, subtitle: Option<&str>) -> BrowseItem {
+        BrowseItem {
+            kind,
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.map(Into::into),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+            avatar: None,
+        }
+    }
+
+    fn item(id: &str, title: &str) -> BrowseItem {
+        card("playlist", id, title, None)
+    }
+
+    #[test]
+    fn the_sorts_keep_the_libraries_own_lists_on_top() {
+        let all = [
+            item("b", "beta"),
+            item(ON_REPEAT_ID, "On Repeat"),
+            item("a", "Alpha"),
+            item(LIKED_MUSIC_ID, "Liked Music"),
+            item("c", "gamma"),
+        ];
+        let ids = |v: Vec<BrowseItem>| v.into_iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(order(&all, Sort::Library, &[])),
+            ["b", ON_REPEAT_ID, "a", LIKED_MUSIC_ID, "c"]
+        );
+        assert_eq!(ids(order(&all, Sort::Az, &[])), [LIKED_MUSIC_ID, ON_REPEAT_ID, "a", "b", "c"]);
+        // Played ones first, newest first; the rest keep the library's order.
+        let recent = [item("c", ""), item("x", ""), item("a", "")];
+        assert_eq!(
+            ids(order(&all, Sort::Recent, &recent)),
+            [ON_REPEAT_ID, LIKED_MUSIC_ID, "c", "a", "b"]
+        );
+    }
+
+    #[test]
+    fn a_playlist_keeps_its_count_and_drops_its_owner() {
+        let with = |kind, s: &str| card(kind, "x", "x", Some(s));
+        assert_eq!(
+            byline(&with("playlist", "Simo Hypers • 22 tracks")).as_deref(),
+            Some("22 tracks")
+        );
+        assert_eq!(byline(&with("playlist", "Auto playlist")).as_deref(), Some("Auto playlist"));
+        assert_eq!(
+            byline(&with("album", "Album • Night Tapes • 2021")).as_deref(),
+            Some("Album • Night Tapes • 2021")
+        );
+        assert_eq!(byline(&with("playlist", "")), None);
+    }
+
+    #[test]
+    fn the_rail_shows_folded_or_under_lg() {
+        assert!(!railed(1280.) && railed(1000.));
+        assert_eq!(width_in(1280.), WIDE);
+        FOLDED.set(true);
+        assert_eq!(width_in(1920.), RAIL);
+        FOLDED.set(false);
+    }
+}
