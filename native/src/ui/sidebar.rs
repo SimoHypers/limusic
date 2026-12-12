@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, list, percentage, prelude::*, px, Anchor, AnyElement, App, ClickEvent, Context, ElementId,
+    div, list, prelude::*, px, radians, Anchor, AnyElement, App, ClickEvent, Context, ElementId,
     Entity, FontWeight, ListAlignment, ListState, MouseButton, SharedString, Subscription,
     Transformation, WeakEntity, Window,
 };
@@ -1050,7 +1050,10 @@ impl Sidebar {
                     .size(px(14.))
                     .flex_none()
                     .text_color(c)
-                    .with_transformation(Transformation::rotate(percentage(-0.25 * turn))),
+                    // A quarter turn back as it shuts. Radians: `percentage` refuses a negative turn.
+                    .with_transformation(Transformation::rotate(radians(
+                        -std::f32::consts::FRAC_PI_2 * turn,
+                    ))),
             )
             .child(
                 div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(c).child(part.label()),
