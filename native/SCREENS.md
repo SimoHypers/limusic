@@ -528,6 +528,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   quad to the next whole pixel at that share's opacity, then the whole pixels over it at full
   (`widgets::range`). A clock that moves it redraws its view by quarter pixels, and at least ten times
   a second (slower, the part pixel steps), at most 30, only while it moves (`bar::coast`, D72).
+- **A kit `Button` given `.child(..)` is padded as a labelled button** (10 px a side at the default
+  size), even when `.size(px(..))` makes it a square: a 32 px button left its child 12 px, and the
+  20 px pause glyph inside drew squashed. Add `.p_0()` (the instance style wins) and `flex_none()`
+  on the child; an icon-only button (`.icon(..)`) is not padded (player bar's play, D72).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).

@@ -807,6 +807,9 @@ impl Render for PlayerBar {
                 button("toggle")
                     .primary()
                     .size(px(PLAY))
+                    // The kit pads a button with children as a labelled one (10 px a side), which
+                    // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
+                    .p_0()
                     .rounded_full()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |ev, window, cx| {
@@ -816,6 +819,7 @@ impl Render for PlayerBar {
                     .child(
                         div()
                             .relative()
+                            .flex_none()
                             .size(px(20.))
                             .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
                             .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
