@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight, Hsla,
-    Keystroke, MouseButton, Pixels, ScrollEvent, Transformation, Window,
+    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, ElementId, Entity,
+    FontWeight, Hsla, Keystroke, MouseButton, Pixels, ScrollEvent, Task, Transformation, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -24,7 +24,7 @@ use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
 use super::{engine, motion, BoxFuture, Models, Panels};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
 
@@ -44,11 +44,18 @@ pub struct PlayerBar {
     /// The title and artist lines' scrolls, each keeping its own box width and place in a pass.
     title: Scroll,
     artist: Scroll,
+    /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
+    /// second, and a fill that waited for it moved in visible hops.
+    coast: Option<Task<()>>,
+    /// The cover's own colour, by song, for the card's edge; and the edge as last drawn, with the
+    /// colour it is fading from and to.
+    tone: Option<(String, Hsla)>,
+    edge: (Hsla, Hsla, Hsla),
 }
 
 /// The card: its height, the air left above it in [`super::BAR_H`], and its margin from the
 /// window's foot (and from its sides when it spans the window).
-pub(super) const CARD_H: f32 = 76.;
+pub(super) const CARD_H: f32 = 68.;
 pub(super) const CARD_TOP: f32 = 8.;
 pub(super) const CARD_SIDE: f32 = 12.;
 /// Its width at most, its share of the room it floats in, the least it takes before spanning the
@@ -64,9 +71,15 @@ const SLIDER_W: f32 = 900.;
 const SAVE_W: f32 = 1000.;
 /// The cover's side: the card's height less 12 px above and below.
 const COVER: f32 = CARD_H - 24.;
-/// The play button and the views' chips.
-const PLAY: f32 = 38.;
-const CHIP: f32 = 30.;
+/// The play button, the views' chips and the buttons by the title.
+const PLAY: f32 = 36.;
+const CHIP: f32 = 28.;
+const NEAR: f32 = 28.;
+/// How long the fill runs on past mpv's last position before it waits for the next: a stall
+/// (buffering) holds it rather than running it ahead of the sound.
+const HOLD: std::time::Duration = std::time::Duration::from_millis(750);
+/// How far the card's edge goes from the card's own colour toward its cover's.
+const EDGE_MIX: f32 = 0.45;
 /// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
 const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
 
@@ -124,6 +137,15 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
     });
 }
 
+/// Where the song is, in song seconds: mpv's last position, run on at the tempo for at most
+/// [`HOLD`] while it plays.
+fn coasted(pb: &Playback) -> f64 {
+    if !pb.playing {
+        return pb.position;
+    }
+    pb.position + pb.position_at.elapsed().min(HOLD).as_secs_f64() * pb.speed
+}
+
 /// The repeat button for the mode `repeat` names: its icon, the mode a click moves to (off, all,
 /// one, off), and what it says on hover. The bar, theater and the queue draw the same one.
 pub(super) fn repeat_step(repeat: &str) -> (&'static str, RepeatMode, String) {
@@ -172,16 +194,9 @@ impl PlayerBar {
         let volume = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(vol));
 
         cx.observe_in(&playback, window, |this, pb, window, cx| {
-            let pb = pb.read(cx);
-            let frac = if pb.duration > 0. {
-                (pb.position / pb.duration).clamp(0., 1.) as f32
-            } else {
-                0.
-            };
-            let vol = pb.volume as f32;
-            if !this.seeking {
-                this.seek.update(cx, |s, cx| s.set_value(frac, window, cx));
-            }
+            this.steer(window, cx);
+            this.coast(window, cx);
+            let vol = pb.read(cx).volume as f32;
             if !this.volume_held {
                 this.volume.update(cx, |s, cx| {
                     if s.value().start() != vol {
@@ -198,6 +213,7 @@ impl PlayerBar {
             SliderEvent::Change(_) => this.seeking = true,
             SliderEvent::Release(v) => {
                 this.seeking = false;
+                cx.notify();
                 let to = v.start() as f64 * this.playback.read(cx).duration;
                 // Where it was let go, until mpv's next tick confirms it.
                 this.playback.update(cx, |p, _| {
@@ -217,9 +233,11 @@ impl PlayerBar {
             SliderEvent::Change(v) => {
                 this.volume_held = true;
                 let _ = this.state.player.set_volume(v.start() as i64);
+                cx.notify();
             }
             SliderEvent::Release(v) => {
                 this.volume_held = false;
+                cx.notify();
                 let v = v.start() as i64;
                 // The level let go at, until the `volume` event confirms it.
                 this.playback.update(cx, |p, _| p.volume = v);
@@ -240,7 +258,65 @@ impl PlayerBar {
             wheel: px(0.),
             title: Scroll::default(),
             artist: Scroll::default(),
+            coast: None,
+            tone: None,
+            edge: Default::default(),
         }
+    }
+
+    /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
+    /// paused bar asks for no frames.
+    fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pb = self.playback.read(cx);
+        if !(pb.playing && pb.duration > 0. && !pb.live) {
+            self.coast = None;
+        } else if self.coast.is_none() {
+            self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
+                let Ok(wait) = this.update_in(cx, |this, window, cx| this.coast(window, cx)) else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+            }));
+        }
+    }
+
+    /// Puts the seek where the song is now (not while its thumb is held), and says how soon the
+    /// fill moves by a quarter of a pixel: about the slowest that still reads as gliding (the
+    /// range paints part pixels), and never more than 30 times a second.
+    fn coast(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::time::Duration {
+        let pb = self.playback.read(cx);
+        let (secs, dur, speed) = (coasted(pb), pb.duration, pb.speed.max(0.01));
+        if !self.seeking {
+            let frac = if dur > 0. { (secs / dur).clamp(0., 1.) as f32 } else { 0. };
+            self.seek.update(cx, |s, cx| {
+                if s.value().start() != frac {
+                    s.set_value(frac, window, cx)
+                }
+            });
+        }
+        let quarters =
+            f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
+        std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.25))
+    }
+
+    /// The colour of `song`'s cover, made vivid at a set lightness so every cover's edge weighs
+    /// the same; `None` until the cover has loaded, or when it has none.
+    fn tone(
+        &mut self,
+        song: &SongItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Hsla> {
+        if let Some((id, c)) = &self.tone {
+            if *id == song.video_id {
+                return Some(*c);
+            }
+        }
+        let art = motion::resolve(&cover_src(song, 120), window, cx)??;
+        let c = super::cards::mean(&art, 0.)?;
+        let c = Hsla { s: (c.s * 1.5).min(0.9), l: 0.55, a: 1., ..c };
+        self.tone = Some((song.video_id.clone(), c));
+        Some(c)
     }
 
     /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
@@ -386,7 +462,7 @@ impl Render for PlayerBar {
             (theme.foreground, theme.muted_foreground, theme.border, theme.danger);
         let (primary, on_primary, wash) =
             (theme.primary, theme.primary_foreground, theme.muted.opacity(0.6));
-        let card = theme::extra(cx).card;
+        let card = Hsla { a: 1., ..theme::extra(cx).card };
         let pb = self.playback.read(cx);
         let q = self.queue.read(cx);
         let p = self.panels.read(cx);
@@ -394,11 +470,12 @@ impl Render for PlayerBar {
         // `appearance.emptyClickTogglesPlayer`: a click on the bar's empty space opens or closes
         // the player view.
         let empty_click = p.empty_click;
-        let (playing, volume, speed) = (pb.playing, pb.volume, pb.speed.max(0.01));
-        // Lit like shuffle while any effect is on.
-        let effects_on = super::effects::effects_on(pb);
+        let (playing, speed) = (pb.playing, pb.speed.max(0.01));
+        // While the volume is dragged its slider leads: the saved level follows on release.
+        let volume =
+            if self.volume_held { self.volume.read(cx).value().start() as i64 } else { pb.volume };
         // Shown at the chosen tempo; mpv still seeks in track seconds.
-        let (position, duration) = (pb.position / speed, pb.duration / speed);
+        let (position, duration) = (coasted(pb) / speed, pb.duration / speed);
         let (live, can_seek) = (pb.live, pb.duration > 0. && !pb.live);
         let now = pb.now.clone();
         let error = pb.error.clone();
@@ -432,6 +509,19 @@ impl Render for PlayerBar {
         );
         let (heart_room, slider_room, save_room) =
             (card_w >= HEART_W, card_w >= SLIDER_W, card_w >= SAVE_W);
+
+        // The card's edge takes the cover's colour, as Home's cards wear theirs, faded across a
+        // change of song; the theme's line until the cover has loaded.
+        let tone = song.clone().and_then(|s| self.tone(&s, window, cx));
+        let to = tone.map_or(border, |c| motion::mix(card, c, EDGE_MIX));
+        if to != self.edge.2 {
+            self.edge = (self.edge.0, self.edge.0, to);
+        }
+        let key = (to.h.to_bits(), to.s.to_bits(), to.l.to_bits(), to.a.to_bits());
+        let edge_t =
+            motion::arrive("bar-edge", key, motion::CROSSFADE, &motion::hover_curve(), window, cx);
+        self.edge.0 = motion::mix(self.edge.1, self.edge.2, edge_t);
+        let edge = self.edge.0;
 
         // The old cover stays until the new one has loaded, then fades over it.
         let r = theme::radius_lg();
@@ -488,6 +578,10 @@ impl Render for PlayerBar {
             .as_ref()
             .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
             .and_then(|s| s.album_id.clone());
+        let saved = song
+            .as_ref()
+            .filter(|s| !limusic_core::local::is_local_song(&s.video_id))
+            .map_or_else(Vec::new, |s| super::rating::saved_in(s, cx));
         let menu_song = song.clone();
         // A title too wide for its box scrolls itself (`Marquee.svelte`); the same for the artist
         // line below, each with its own box.
@@ -496,8 +590,9 @@ impl Render for PlayerBar {
         let (fit_title, copy_title) = (title.clone(), title.clone());
         // The title links to the song's album: there is no song page. The link is the whole strip,
         // both copies of the scroll: mid-pass the half on screen is the trailing copy, so a link
-        // around the text alone stops answering. The underline goes on the strip, which the text
-        // inherits, so it follows the glyphs wherever the pass has them.
+        // around the text alone stops answering. Under the pointer it fades to the primary colour,
+        // which the text inherits wherever the pass has it.
+        let title_hover = motion::Hover::new(&ElementId::from("bar-title"), window, cx);
         let title_line = self
             .title
             .line(
@@ -512,8 +607,10 @@ impl Render for PlayerBar {
             )
             .id("bar-title")
             .when_some(album, |d, id| {
-                d.cursor_pointer()
-                    .hover(|s| s.underline())
+                title_hover
+                    .track(d)
+                    .text_color(motion::mix(fg, primary, title_hover.t))
+                    .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -548,6 +645,16 @@ impl Render for PlayerBar {
                                     .text_color(fg)
                                     .child(title_line),
                             )
+                            // In your playlists already: the tick a table row carries after its
+                            // title, naming them on hover (D67).
+                            .when(!saved.is_empty(), |d| {
+                                d.child(tracks::saved_mark(
+                                    &ElementId::from("bar"),
+                                    saved.clone(),
+                                    true,
+                                    primary,
+                                ))
+                            })
                             .when(autoplayed, |d| {
                                 d.child(icon("InfinityIcon").size(px(14.)).text_color(muted))
                             })
@@ -567,9 +674,13 @@ impl Render for PlayerBar {
                                     FontWeight::NORMAL,
                                     window,
                                     cx,
-                                    || artist_line("bar-artist", s, cx).into_any_element(),
+                                    || {
+                                        artist_line("bar-artist", s, Some(muted), cx)
+                                            .into_any_element()
+                                    },
                                     |live| {
-                                        artist_copy("bar-artist", s, live, cx).into_any_element()
+                                        artist_copy("bar-artist", s, live, Some(muted), cx)
+                                            .into_any_element()
                                     },
                                 )
                                 .text_xs()
@@ -579,25 +690,18 @@ impl Render for PlayerBar {
                     }),
             )
             // The heart (`toggleLike`, not for a file on this machine), save to playlist and the
-            // ⋮ menu, one cluster. On a narrower card the first two drop in turn and the menu
-            // carries them. Save says when the song is already in one of your playlists, the way
-            // the heart says it is liked: a tick in the primary colour, naming where on hover.
+            // ⋮ menu, one tight cluster. On a narrower card the first two drop in turn and the menu
+            // carries them.
             .when_some(song, |d, song| {
                 let local = limusic_core::local::is_local_song(&song.video_id);
                 let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
-                let saved = if local { Vec::new() } else { super::rating::saved_in(&song, cx) };
-                let save_label = match saved.as_slice() {
-                    [] => t("player.save_to_playlist"),
-                    [one] => tf("library.saved_in_one", &[("playlist", &one.title)]),
-                    many => tf("library.saved_in_many", &[("count", &many.len().to_string())]),
-                };
                 let (save, menu) = (song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
                 let more = button("more")
                     .custom(ghost(muted, cx))
                     .icon(Icon::new(Hi("MoreVerticalIcon")))
                     .with_size(px(16. / 0.75))
-                    .size(px(32.))
+                    .size(px(NEAR))
                     .rounded_full()
                     .tooltip(t("a11y.track_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
@@ -622,6 +726,7 @@ impl Render for PlayerBar {
                                     cx,
                                     move |_, _, cx| super::rating::toggle_like(&song, cx),
                                 )
+                                .size(px(NEAR))
                                 .icon(if pop == 1. {
                                     Icon::new(Hi(heart))
                                 } else {
@@ -635,20 +740,12 @@ impl Render for PlayerBar {
                         .when(save_room, |d| {
                             d.child(hint(
                                 "save",
-                                save_label,
+                                t("player.save_to_playlist"),
                                 None,
-                                bare(
-                                    "save",
-                                    if saved.is_empty() {
-                                        "Add01Icon"
-                                    } else {
-                                        "CheckmarkCircle02Icon"
-                                    },
-                                    16.,
-                                    if saved.is_empty() { muted } else { primary },
-                                    cx,
-                                    move |_, window, cx| super::picker::open(&save, window, cx),
-                                ),
+                                bare("save", "Add01Icon", 16., muted, cx, move |_, window, cx| {
+                                    super::picker::open(&save, window, cx)
+                                })
+                                .size(px(NEAR)),
                             ))
                         })
                         .child(more),
@@ -794,8 +891,8 @@ impl Render for PlayerBar {
                 .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
         };
 
-        // The sound: the speaker (its icon follows the level; a click mutes), the level, and the
-        // tempo, pitch and reverb beside them, lit while any of them is on.
+        // The sound: the speaker (its icon follows the level; a click mutes) and the level. Tempo,
+        // pitch and reverb are in the ⋮ menu.
         let st = self.state.clone();
         let speaker = match volume {
             0 => "VolumeMute02Icon",
@@ -826,7 +923,8 @@ impl Render for PlayerBar {
                     .items_center()
                     .whitespace_nowrap()
                     .text_xs()
-                    .text_color(cx.theme().transparent)
+                    // Held as well as hovered: GPUI drops group hover while a drag is on.
+                    .text_color(if self.volume_held { muted } else { cx.theme().transparent })
                     .group_hover("vol", move |s| s.text_color(muted))
                     .child(format!("{volume}\u{a0}%")),
             )
@@ -845,27 +943,13 @@ impl Render for PlayerBar {
                     cx,
                 )))
             });
-        let sound =
-            div().flex().flex_none().items_center().gap_1().child(volume_group).child(mode(
-                "effects",
-                "PreferenceVerticalIcon",
-                18.,
-                t("dialogs.tempo_pitch.title"),
-                None,
-                effects_on,
-                fg,
-                window,
-                cx,
-                |_, window, cx| super::effects::open(window, cx),
-            ));
         // The views, one group: what each opens is a place, not a switch, so they sit together in
         // a well and the open ones fill (in the tabbed player, lyrics and queue are its tabs).
         let views = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_0p5()
-            .p(px(3.))
+            .p(px(2.))
             .rounded_full()
             .bg(wash)
             .child(view_chip(
@@ -898,15 +982,21 @@ impl Render for PlayerBar {
                 cx,
                 self.panels(|p| p.set_player(!p.player)),
             ));
-        let right =
-            div().flex_1().flex().items_center().justify_end().gap_3().child(sound).child(views);
+        let right = div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_3()
+            .child(volume_group)
+            .child(views);
 
         let mut center = div()
             .min_w_0()
             .flex()
             .flex_col()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .child(transport)
             .child(seek_row);
         // The transport takes a quarter again what each side does: in a card narrower than the
@@ -927,8 +1017,8 @@ impl Render for PlayerBar {
             .px_3()
             .rounded(theme::radius_2xl())
             .border_1()
-            .border_color(border)
-            .bg(Hsla { a: 1., ..card })
+            .border_color(edge)
+            .bg(card)
             .shadow(vec![
                 gpui::BoxShadow {
                     color: gpui::black().opacity(0.16),
@@ -973,6 +1063,25 @@ mod tests {
         // No room for the least with air each side: the whole window, 12 px in.
         assert_eq!(card_box(900., 0., 0., false), (12., 876., true));
         assert!(card_box(1366., 1., 1., false).2, "both panels leave too little");
+    }
+
+    #[test]
+    fn the_fill_runs_on_between_ticks_and_holds_through_a_stall() {
+        use std::time::{Duration, Instant};
+        let ago = |ms| Instant::now() - Duration::from_millis(ms);
+        let pb = |playing, at| crate::model::Playback {
+            playing,
+            position: 10.,
+            position_at: at,
+            speed: 1.25,
+            ..Default::default()
+        };
+        // 200 ms after a tick at 1.25x: a quarter second of song further on.
+        assert!((super::coasted(&pb(true, ago(200))) - 10.25).abs() < 0.02);
+        // Two seconds without a tick: held where 750 ms would have taken it.
+        assert_eq!(super::coasted(&pb(true, ago(2000))), 10. + 0.75 * 1.25);
+        // Paused: where mpv left it.
+        assert_eq!(super::coasted(&pb(false, ago(2000))), 10.);
     }
 
     #[test]

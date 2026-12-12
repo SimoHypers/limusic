@@ -512,7 +512,7 @@ impl NowPlaying {
             .gap_2()
             .text_base()
             .text_color(muted)
-            .child(artist_line("np-artist", song, cx))
+            .child(artist_line("np-artist", song, None, cx))
             .when_some(album, |d, album| {
                 d.child(dot())
                     .child(div().id("np-album").min_w_0().truncate().child(album).when_some(

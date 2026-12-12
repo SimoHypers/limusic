@@ -95,19 +95,26 @@ pub(super) fn clock(secs: f64) -> String {
 
 /// The artist line (`ArtistLine.svelte`): each artist with a channel links to its page (lit and
 /// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
-/// line too long for its box is cut at the end.
-pub(super) fn artist_line(id: &'static str, song: &SongItem, cx: &App) -> Div {
+/// line too long for its box is cut at the end. `fade`: the line's colour, from which a link
+/// fades to the foreground under the pointer, not underlined (the player bar, D72).
+pub(super) fn artist_line(id: &'static str, song: &SongItem, fade: Option<Hsla>, cx: &App) -> Div {
     div()
         .min_w_0()
         .flex()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(artist_copy(id, song, true, cx))
+        .child(artist_copy(id, song, true, fade, cx))
 }
 
 /// One copy of the artist line. `live` false is the inert copy the scroll carries behind the
 /// first (`Marquee.svelte`'s trailing span): its links stay out of the tab order, as there.
-pub(super) fn artist_copy(id: &'static str, song: &SongItem, live: bool, cx: &App) -> Div {
+pub(super) fn artist_copy(
+    id: &'static str,
+    song: &SongItem,
+    live: bool,
+    fade: Option<Hsla>,
+    cx: &App,
+) -> Div {
     let line = div().min_w_0().flex().whitespace_nowrap();
     let runs = &song.artist_runs;
     if !live {
@@ -120,16 +127,20 @@ pub(super) fn artist_copy(id: &'static str, song: &SongItem, live: bool, cx: &Ap
     line.children(runs.iter().enumerate().map(|(i, r)| {
         let d = div().id((id, i)).child(r.text.clone());
         let d = if i + 1 == runs.len() { d.min_w_0().truncate() } else { d.flex_none() };
-        match r.id.clone() {
-            Some(artist) => d
-                .cursor_pointer()
-                .hover(move |s| s.text_color(fg).underline())
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
-                }),
-            None => d,
+        let Some(artist) = r.id.clone() else { return d.into_any_element() };
+        let d = d
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
+            });
+        match fade {
+            Some(rest) => super::motion::hovered((id, i), move |h, _, _| {
+                h.track(d).text_color(super::motion::mix(rest, fg, h.t)).into_any_element()
+            })
+            .into_any_element(),
+            None => d.hover(move |s| s.text_color(fg).underline()).into_any_element(),
         }
     }))
 }
@@ -625,14 +636,37 @@ pub(super) fn range_in(
                                 .rounded_full()
                                 .bg(rest)
                                 .child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .h_full()
-                                        .w(relative(pct))
-                                        .rounded_full()
-                                        .bg(fill),
+                                    // GPUI snaps a quad to whole pixels, so a fill in whole steps
+                                    // hops a pixel at a time. It is painted to the pixel it ends
+                                    // in at the share it covers of it, then to the pixel before in
+                                    // full over that, and glides (D72).
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |b, _, window, _| {
+                                            let sf = window.scale_factor();
+                                            let end = f32::from(b.size.width) * pct * sf;
+                                            let r = Corners::all(b.size.height / 2.);
+                                            let pill = |w: f32, c: Hsla| {
+                                                let at = gpui::size(px(w / sf), b.size.height);
+                                                gpui::fill(Bounds::new(b.origin, at), c)
+                                                    .corner_radii(r)
+                                            };
+                                            let part = end - end.floor();
+                                            if part > 0. {
+                                                window.paint_quad(pill(
+                                                    end.ceil(),
+                                                    fill.opacity(part),
+                                                ));
+                                            }
+                                            if end >= 1. {
+                                                window.paint_quad(pill(end.floor(), fill));
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
                                 )
                                 .when(!disabled, |d| {
                                     d.child(

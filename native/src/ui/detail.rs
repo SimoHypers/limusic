@@ -2569,7 +2569,7 @@ fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) 
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().foreground)
         .when(face.thumbnail.is_some(), |d| d.child(cover(&face, 28., px(14.), 120, cx)))
-        .child(artist_line(id, runs, cx))
+        .child(artist_line(id, runs, None, cx))
 }
 
 /// One fact about the page in a pill (the year, the length, your plays): its icon and a few
