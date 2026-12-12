@@ -44,6 +44,7 @@ listen-protocol = { workspace = true }
 futures-util = { workspace = true }
 rand = { workspace = true }
 tauri-plugin-dialog = "2.7.2"
+tempfile = "3.27"
 tauri-plugin-window-state = "2.4.1"
 tauri-plugin-clipboard-manager = "2.3.2"
 # Track-change notifications (notify.rs): D-Bus on Linux, WinRT toasts, NSUserNotification.

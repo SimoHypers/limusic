@@ -713,18 +713,86 @@ pub(crate) fn parse_episode_item(node: &Value) -> Option<SongItem> {
     })
 }
 
-/// " • 1 hr 4 min" → "1:04:00", " • 55 min" → "55:00": the colon form every other row uses.
-/// ponytail: numbers only, so it survives a localized unit word; a lone number is read as minutes,
-/// which makes an exact "2 hr" episode "2:00". The player's own duration corrects it on play.
+/// " • 1 hr 4 min" → "1:04:00", " • 4 min 37 sec" → "4:37", " • 55 min" → "55:00": the colon
+/// form every other row uses. Issue #955.
+///
+/// Two numbers are either hours and minutes or, under an hour, minutes and seconds (live
+/// 2026-12-10: "4 min 37 sec", "18 min"). The units are localized, so the word after the first
+/// number decides: an hour word makes it h:mm, anything else m:ss.
+/// shortcut: an hour word missing from [`HOUR_WORDS`] shows "1 hr 4 min" as "1:04"; the player's
+/// own duration corrects it on play. Add the word when a locale reports it.
 fn episode_duration(text: &str) -> Option<String> {
-    let n: Vec<u32> =
-        text.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok()).collect();
-    match n[..] {
-        [m] => Some(format!("{m}:00")),
-        [h, m] => Some(format!("{h}:{m:02}:00")),
+    // (number, the unit word that follows it), e.g. [(4, "min"), (37, "sec")]. Japanese writes no
+    // spaces ("1時間4分"), so a unit is whatever sits between one number and the next.
+    let mut parts = Vec::new();
+    let mut rest = text.trim_start_matches(|c: char| !c.is_ascii_digit());
+    while !rest.is_empty() {
+        let (num, after) =
+            rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
+        let (unit, next) =
+            after.split_at(after.find(|c: char| c.is_ascii_digit()).unwrap_or(after.len()));
+        parts.push((num.parse::<u32>().ok()?, unit.trim().trim_end_matches('.').to_lowercase()));
+        rest = next;
+    }
+    let hour = |u: &str| HOUR_WORDS.contains(&u);
+    match &parts[..] {
+        [(h, u)] if hour(u) => Some(format!("{h}:00:00")),
+        [(m, _)] => Some(format!("{m}:00")),
+        [(h, u), (m, _)] if hour(u) => Some(format!("{h}:{m:02}:00")),
+        [(m, _), (s, _)] => Some(format!("{m}:{s:02}")),
+        [(h, _), (m, _), (s, _)] => Some(format!("{h}:{m:02}:{s:02}")),
         _ => None,
     }
 }
+
+/// The hour unit in the languages the UI ships, lowercased with any trailing dot dropped, in the
+/// short form YouTube writes durations in ("hr", "Std.", "時間").
+const HOUR_WORDS: &[&str] = &[
+    "h",
+    "hr",
+    "hrs",
+    "hour",
+    "hours",
+    "std",
+    "ч",
+    "час",
+    "часа",
+    "часов",
+    "год",
+    "س",
+    "ساعة",
+    "ساعات",
+    "שע׳",
+    "שעה",
+    "שעות",
+    "時間",
+    "時",
+    "小时",
+    "小時",
+    "시간",
+    "t",
+    "tim",
+    "tunti",
+    "tund",
+    "ó",
+    "óra",
+    "godz",
+    "sa",
+    "saat",
+    "ore",
+    "ora",
+    "orë",
+    "oras",
+    "jam",
+    "giờ",
+    "ชม",
+    "ชั่วโมง",
+    "മ",
+    "മണിക്കൂർ",
+    "மணி",
+    "ம.நே",
+    "පැය",
+];
 
 /// The play count from an album row's third flex column ("53M plays" → "53M"). Playlist and
 /// library rows put the album name in that column instead, so the two have to be told apart.
@@ -1278,6 +1346,27 @@ pub(crate) fn find_first_str(root: &Value, key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // #955: under an hour the two numbers are minutes and seconds, and were read as h:mm.
+    #[test]
+    fn episode_duration_tells_minutes_from_hours() {
+        for (text, want) in [
+            (" • 4 min 37 sec", "4:37"),
+            (" • 18 min", "18:00"),
+            (" • 1 hr 4 min", "1:04:00"),
+            (" • 2 hr", "2:00:00"),
+            (" • 1 hr 4 min 9 sec", "1:04:09"),
+            (" • 1 Std. 4 Min.", "1:04:00"),
+            (" • 4 Min. 37 Sek.", "4:37"),
+            (" • 1時間4分", "1:04:00"),
+            (" • 4分37秒", "4:37"),
+            (" • 1 h 4 min", "1:04:00"),
+            (" • 4 min 37 s", "4:37"),
+        ] {
+            assert_eq!(episode_duration(text).as_deref(), Some(want), "{text}");
+        }
+        assert_eq!(episode_duration(" • "), None);
+    }
 
     // The whole "hide music videos" feature is this predicate, and the way it fails is silent: a
     // wrong JSON path reads `None` everywhere, the filter quietly becomes a no-op, and the setting
