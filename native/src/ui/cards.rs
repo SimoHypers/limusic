@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
-    ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Pixels,
-    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
+    BoxShadow, ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton,
+    Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
@@ -828,18 +828,29 @@ fn portrait_face(
     let radius = theme::radius_2xl();
     let (w, h) = (CARD_W, PORTRAIT_H);
     let art = photo(item, w, h, radius, "UserCircleIcon", cx);
-    // Two stops, weighted to the bottom: enough to hold the name without graying out the face.
+    // The photograph stays clear at rest; the web's scrim (black/85 via black/20 to clear) comes
+    // in with the hover, and the name holds on a soft shadow of its own meanwhile.
+    let t = look.t;
     let scrim = super::detail::fade(
         true,
-        [gpui::black().opacity(0.85), gpui::black().opacity(0.2), gpui::black()],
+        [
+            gpui::black().opacity(0.85 * t),
+            gpui::black().opacity(0.2 * t),
+            gpui::black().opacity(0.),
+        ],
     );
-    let name = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .p_3()
+    // GPUI has no text shadow; a box's shadow fills under the box too, so a soft one on the
+    // block the words take is one.
+    let words = div()
         .min_w_0()
+        .rounded(theme::radius_md())
+        .shadow(vec![BoxShadow {
+            color: gpui::black().opacity(0.55),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(14.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .child(
             div()
                 .font_family(theme::heading())
@@ -855,10 +866,21 @@ fn portrait_face(
                     .mt_0p5()
                     .text_xs()
                     .truncate()
-                    .text_color(gpui::white().opacity(0.65))
+                    .text_color(gpui::white().opacity(0.8))
                     .child(sub),
             )
         });
+    // `items_start`: the shadow takes the words' width, not the card's.
+    let name = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .p_3()
+        .flex()
+        .flex_col()
+        .items_start()
+        .child(words);
     let open = item.clone();
     div()
         .id(id.clone())
@@ -880,8 +902,8 @@ fn portrait_face(
                 .overflow_hidden()
                 .bg(theme.muted)
                 .child(art)
-                .children(scrim)
-                .when(!live, |d| d.child(dim(radius, look.t)))
+                .when(t > 0., |d| d.children(scrim))
+                .when(!live, |d| d.child(dim(radius, t)))
                 .child(hairline(radius, gpui::white()))
                 .child(name)
                 .child(more_spot(

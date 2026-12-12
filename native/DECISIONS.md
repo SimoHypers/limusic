@@ -1290,11 +1290,15 @@ The top songs are one row: ranked rows, the album under each title where the son
 alone, beside a column of the newest release as a lead card (`cards::lead_card`, picked as Home
 picks it, `artists::newest`) and the artist's radio as a quiet row under it; under 860 px of
 page the column follows the songs. The description leaves the hero for an About block at the end
-of the page, with the artist's picture and four lines before More.
+of the page, with the artist's picture and four lines before More. An artist's card in a shelf
+(`cards::portrait`) keeps its photograph clear at rest: the web's scrim comes in with the hover,
+and the name and audience hold on a soft shadow under the words.
 **Why:** the maintainer asked for a header in the spirit of a desktop player's artist page: the
 photograph and the name first, three round buttons, radio kept but apart from them, and the top
 songs made to use their room (five rows across the page left the plays far off). The facts are
-what YouTube's reply holds that we had dropped (the views) or already had.
+what YouTube's reply holds that we had dropped (the views) or already had. The cards' scrim
+dimmed every face at rest, and its port ran to solid black at the top where the web's runs clear;
+the maintainer asked for the photographs clear and a shadow on the words instead.
 **Binds:** a new artist fact is a badge in that row; a new artist action goes in the ⋯ unless the
 maintainer asks for a button.
 

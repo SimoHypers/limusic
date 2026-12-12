@@ -2455,19 +2455,22 @@ fn radio_face(
     let (muted, fg, primary, on_primary) =
         (theme.muted_foreground, theme.foreground, theme.primary, theme.primary_foreground);
     // Opaque, so the lit copy covers the row under it.
-    let card = theme.background.blend(theme::extra(cx).card);
+    let card = theme.background.blend(theme::extra(cx).card).blend(theme.accent.opacity(lit));
+    let radius = theme::radius_lg();
+    // The border is an overlay, not the row's own: a border insets the bounds the hover layer
+    // reads, and the lit copy landed a pixel off the row, jumping as it came and went.
+    let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(theme.border);
     div()
         .id(id.clone())
+        .relative()
         .w_full()
         .h(px(56.))
-        .p_2()
+        .p(px(9.))
         .flex()
         .items_center()
         .gap_3()
-        .rounded(theme::radius_lg())
-        .border_1()
-        .border_color(theme.border)
-        .bg(card.blend(theme.accent.opacity(lit)))
+        .rounded(radius)
+        .bg(card)
         .child(
             div()
                 .relative()
@@ -2510,6 +2513,7 @@ fn radio_face(
                 .justify_center()
                 .child(icon("PlayIcon").size(px(16.)).text_color(muted.blend(fg.opacity(lit)))),
         )
+        .child(edge)
 }
 
 /// The header for the page's width (D66). Wide: the cover beside the title, maker, badges and

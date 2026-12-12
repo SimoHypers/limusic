@@ -56,7 +56,7 @@ the pinned crate.
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
-| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`, the photograph clear at rest, the web's scrim coming in with the hover, the name on a soft shadow (D70); a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
 | A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63). Built with `cards::FILL` set, a row too short for the page grows its cards to reach the right edge (D68) |
@@ -116,7 +116,10 @@ the pinned crate.
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
    the page's face only, never in that function: the copy fills the face's bounds, which leave the
-   margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
+   margin out, so it would land offset by the margin (Stats, 2026-12-09). Its border is an
+   absolute `inset_0().border_1()` overlay drawn last, never on its root: the bounds the layer reads
+   sit inside a root border, and the copy landed a pixel in on every side, jumping as it came and
+   went (an artist's radio row, D70). A ⋯ on it is
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
@@ -355,6 +358,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   glowed twice as strong as the web's `text-shadow`. Bake it with resvg (`feFlood` +
   `feComposite in` over the blurred alpha) via `svg_renderer().render_single_frame(svg, sf /
   SMOOTH_SVG_SCALE_FACTOR)`, draw it with `paint_image`, cache the `Arc` for good.
+- **A soft text shadow without a bake: a `BoxShadow` on the block the words take.** GPUI's shadow
+  fills under its box as well as round it, so a 14 px blur on a transparent text block, sized to
+  its words (`items_start` on the parent), is a dark halo under them; a glyph-shaped glow still
+  needs the bake above (artist cards, D70).
 - **`.opacity()` multiplies each primitive's alpha; it is not a group.** Each layer that fades on
   its own (a halo per letter) is its own `div().opacity(t)` holding its canvas.
 - **Following a row in a scroller: never move the rows.** `ScrollHandle::bounds_for_item` excludes
