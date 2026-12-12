@@ -187,8 +187,8 @@ help right now: see "What to test" in [README.md](README.md).
       windows, the filter and sort under the header (978c7f31, c84198b9)
 - [x] Past the Tauri app (D70): the artist page's photograph hero with the name sized to fit,
       the facts as badges (total views and your plays new), round Play, heart (subscribe) and ⋯;
-      top songs ranked beside the latest release and the artist's radio; an About block at the end
-      (45309b72)
+      top songs ranked beside the latest release and the artist's radio; an About block at the end;
+      artist cards with their photograph clear at rest and the name on a shadow (45309b72, 5f21d47d)
 - [x] Plays column (96c13f38)
 - [x] Play, shuffle, radio
 - [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
