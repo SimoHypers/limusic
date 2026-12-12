@@ -151,6 +151,14 @@ the pinned crate.
     `?` on the network half throws the local half away with it (`pages::library`'s playlists and
     the SQLite playlists in the same call), and a failed refresh never replaces what is on screen:
     the last good lists and their own `error` field stay, with a retry (`Library::load_extras`).
+15. **Every screen you build or change gets subtle motion wherever it earns a place** (D70).
+    Look at each moment: something arriving or leaving, a state flipping, a number or picture
+    changing, a press. Where one would feel better moving, animate it with the `motion` helpers at
+    their existing durations and curves (section 3), never a new timing. Subtle always: one quiet
+    effect per moment, nothing that bounces, loops for attention or makes the user wait. Rules 2,
+    5, 6 and 7 and the frame probe still win: an effect they rule out is reshaped (a fade instead
+    of travel, its own small view the shell draws) before it is dropped, and its cost goes in the
+    lessons. The PR lists what was animated and what was left still on purpose.
 
 ## 5. Recipe: porting a page
 
@@ -175,6 +183,7 @@ the pinned crate.
 - No hardcoded colour, string, `Button::new`, `img(path)`, `img(url)`, `Tab::icon()`, `invisible()`
   on a control, or uncoloured `icon(..)`.
 - Hover surfaces and scroll probed, numbers in the PR.
+- Motion looked at moment by moment (rule 15): what was added, and what was left still and why.
 - Section 7 is done: anything you learned is written down before you stop.
 
 ## 7. Write down what you learned (in the same PR)
