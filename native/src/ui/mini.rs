@@ -1106,10 +1106,22 @@ impl Render for MiniPlayer {
                 cx,
             );
             let vst = st.clone();
+            // The level while it is dragged: the slider's own value, so it moves with the thumb.
+            let level = self.volume.read(cx).value().start().round() as i64;
             let volume_group = div()
                 .id("mini-volume-group")
                 .flex()
                 .items_center()
+                .when(self.volume_held, |d| {
+                    d.child(
+                        div()
+                            .mr_1()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .text_color(art_tint.lit)
+                            .child(format!("{level}\u{a0}%")),
+                    )
+                })
                 .on_hover(cx.listener(|this, on: &bool, _, cx| {
                     if this.volume_hover != *on {
                         this.volume_hover = *on;
