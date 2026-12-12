@@ -72,14 +72,17 @@ const SAVE_W: f32 = 1000.;
 /// The cover's side: the card's height less 12 px above and below.
 const COVER: f32 = CARD_H - 24.;
 /// The play button, the views' chips and the buttons by the title.
-const PLAY: f32 = 36.;
+const PLAY: f32 = 32.;
 const CHIP: f32 = 28.;
 const NEAR: f32 = 28.;
 /// How long the fill runs on past mpv's last position before it waits for the next: a stall
 /// (buffering) holds it rather than running it ahead of the sound.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(750);
-/// How far the card's edge goes from the card's own colour toward its cover's.
+/// The card's edge: how far its lightness goes from the card's toward the cover's, and the most
+/// colour it takes. A loud cover (a bright red, a pink) drawn at its own strength turned the edge
+/// into a neon line; held this quiet, every cover reads as a hint of itself.
 const EDGE_MIX: f32 = 0.45;
+const EDGE_SAT: f32 = 0.2;
 /// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
 const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
 
@@ -281,8 +284,9 @@ impl PlayerBar {
     }
 
     /// Puts the seek where the song is now (not while its thumb is held), and says how soon the
-    /// fill moves by a quarter of a pixel: about the slowest that still reads as gliding (the
-    /// range paints part pixels), and never more than 30 times a second.
+    /// fill moves by a quarter of a pixel (the range paints part pixels), and at least ten times a
+    /// second: on a long song in the narrow bar a quarter pixel took 0.2 s, and the part pixel
+    /// visibly stepped. Never more than 30 times a second.
     fn coast(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::time::Duration {
         let pb = self.playback.read(cx);
         let (secs, dur, speed) = (coasted(pb), pb.duration, pb.speed.max(0.01));
@@ -296,11 +300,10 @@ impl PlayerBar {
         }
         let quarters =
             f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
-        std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.25))
+        std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.1))
     }
 
-    /// The colour of `song`'s cover, made vivid at a set lightness so every cover's edge weighs
-    /// the same; `None` until the cover has loaded, or when it has none.
+    /// The colour of `song`'s cover at one lightness, so every cover's edge weighs the same; `None` until the cover has loaded, or when it has none.
     fn tone(
         &mut self,
         song: &SongItem,
@@ -314,7 +317,7 @@ impl PlayerBar {
         }
         let art = motion::resolve(&cover_src(song, 120), window, cx)??;
         let c = super::cards::mean(&art, 0.)?;
-        let c = Hsla { s: (c.s * 1.5).min(0.9), l: 0.55, a: 1., ..c };
+        let c = Hsla { l: 0.55, a: 1., ..c };
         self.tone = Some((song.video_id.clone(), c));
         Some(c)
     }
@@ -513,7 +516,13 @@ impl Render for PlayerBar {
         // The card's edge takes the cover's colour, as Home's cards wear theirs, faded across a
         // change of song; the theme's line until the cover has loaded.
         let tone = song.clone().and_then(|s| self.tone(&s, window, cx));
-        let to = tone.map_or(border, |c| motion::mix(card, c, EDGE_MIX));
+        // The cover's own hue, never one passed through on the way from the card's: a red reached
+        // from a purple card went by pink.
+        let to = tone.map_or(border, |c| Hsla {
+            s: c.s.min(EDGE_SAT),
+            l: card.l + (c.l - card.l) * EDGE_MIX,
+            ..c
+        });
         if to != self.edge.2 {
             self.edge = (self.edge.0, self.edge.0, to);
         }
@@ -779,7 +788,7 @@ impl Render for PlayerBar {
                 .items_center()
                 .justify_center()
                 .opacity(o)
-                .child(icon(name).size(px(20.)).text_color(on_primary))
+                .child(icon(name).size(px(18.)).text_color(on_primary))
         };
         let transport = div()
             .flex()
@@ -827,7 +836,7 @@ impl Render for PlayerBar {
                     .child(
                         div()
                             .relative()
-                            .size(px(20.))
+                            .size(px(18.))
                             .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
                             .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
                     ),
@@ -949,6 +958,7 @@ impl Render for PlayerBar {
             .flex()
             .flex_none()
             .items_center()
+            .gap_0p5()
             .p(px(2.))
             .rounded_full()
             .bg(wash)
@@ -997,6 +1007,10 @@ impl Render for PlayerBar {
             .flex_col()
             .items_center()
             .gap_0p5()
+            // The seek row's 6 px of air under its track, matched over the play button: the
+            // transport and the track then span the cover's height, rather than the play button
+            // riding up against the card's top edge.
+            .pt(px(6.))
             .child(transport)
             .child(seek_row);
         // The transport takes a quarter again what each side does: in a card narrower than the

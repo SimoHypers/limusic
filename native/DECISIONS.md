@@ -1330,14 +1330,17 @@ over the sidebar's foot, and the panels stop above it. Every scrolling page, the
 playlists and the now-playing view leave `BAR_H` (the card, its margin and 8 px of air) under
 their last row, and what floats at the page's foot itself (the selection bar, Home's way up) sits
 `foot(cx)` higher while the card is up. No cover colours behind it, but its border takes the
-cover's colour, as Home's cards wear theirs: the cover's mean made vivid at one lightness, 45% of
-the way from the card's colour, fading across a change of song (the theme's line until the cover
-loads). The cover is 44 px. By the
+cover's colour, as Home's cards wear theirs: the cover's mean hue, its colour held to HSL
+saturation 0.2 and its lightness 45% of the way from the card's toward 0.55, fading across a change
+of song (the theme's line until the cover loads). At the cover's own strength a bright red or pink
+cover made a neon line, and a hue mixed from the card's purple went by pink on its way to red. The cover is 44 px. By the
 card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
 speaker still takes the wheel and shows the level) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
-- Transport: prev and next as foreground icons, a 36 px primary play whose play and pause glyphs
-  cross over.
+- Transport: prev and next as foreground icons, a 32 px primary play whose play and pause glyphs
+  cross over. The transport and the seek track span the cover's height (6 px over the play button
+  matching the seek row's air under its track), so the play button never rides up to the card's
+  top edge.
 - Modes that stay on (shuffle, repeat): `bar::mode`, muted while off, the primary colour and a
   dot under the icon while on, fading in.
 - The sound: the speaker (its icon follows the level in three steps; a click mutes) and the
@@ -1345,7 +1348,7 @@ quarter again each side's share. The buttons are grouped and each kind speaks on
   are in the ⋮ menu, ticked while one is on.
 - The views (lyrics, queue, the player view): 28 px `bar::view_chip`s close together in one
   rounded well; an open one fills with a primary wash and takes the colour (in the tabbed player,
-  lyrics and queue are its tabs).
+  lyrics and queue are its tabs). Two open chips keep 2 px between them, or their washes touch.
 - The song: the heart, save and the ⋮, 28 px each, close together. A song already in one of your
   playlists carries the table rows' saved mark right of its title (D67), naming them on hover;
   save keeps its plus.
@@ -1354,8 +1357,8 @@ quarter again each side's share. The buttons are grouped and each kind speaks on
 The title and artist fade in with each new song. Under the pointer the title fades to the primary
 colour and an artist from muted to the foreground; nothing is underlined. The seek fill glides:
 `bar::coasted` runs mpv's position on between its ticks (about four a second), holding after
-750 ms without one; the bar sets the seek every quarter pixel of travel, at most 30 times a
-second and only while playing; and `widgets::range` paints the pixel the fill ends in at the
+750 ms without one; the bar sets the seek every quarter pixel of travel and at least ten times
+a second (a slow fill's part pixel stepped visibly at 4 to 5), at most 30, only while playing; and `widgets::range` paints the pixel the fill ends in at the
 share it covers (quads snap to whole pixels).
 **Why:** the maintainer found the old bar flat and every button the same basic ghost circle. Two
 takes were rejected first: a top-edge seek line with a time bubble and the times beside the
