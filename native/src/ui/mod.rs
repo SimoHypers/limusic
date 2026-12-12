@@ -84,8 +84,20 @@ pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
 
-/// The player bar's height: `py-3` around the transport (36) over the seek row (16), and its border.
-const BAR_H: f32 = 81.;
+/// The room the player bar's card takes at the window's foot: the card, its margin below it and
+/// a little air above it. It floats over the page, so every scrolling page and view leaves this
+/// much under its last row (D72).
+const BAR_H: f32 = bar::CARD_H + bar::CARD_TOP + bar::CARD_SIDE;
+
+/// [`BAR_H`] while the card is up (something is loaded), else nothing: for what floats at the
+/// page's foot itself (the selection bar, Home's way up), which sits above the card.
+pub(super) fn foot(cx: &App) -> f32 {
+    if cx.global::<Ui>().playback.read(cx).now.is_some() {
+        BAR_H
+    } else {
+        0.
+    }
+}
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 
@@ -1342,6 +1354,8 @@ impl Sidebar {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // On a narrow window the player bar's card spans the sidebar's foot (D72).
+                    .pb(px(BAR_H))
                     .flex()
                     .flex_col()
                     .when(lib.loading && lib.playlists.is_empty(), |d| {
@@ -1537,6 +1551,15 @@ impl Render for Shell {
         let scrim = if narrow { q.max(l) } else { 0. };
         let slide = |t: f32| if still { 0. } else { 32. * (1. - t) };
 
+        // Each panel runs to the window's foot, under the bar's card; where the card is over it,
+        // its content stops above the card (D72).
+        let w = f32::from(window.viewport_size().width);
+        let queue_w = if show_queue { PANEL_W } else { 0. };
+        let lyrics_x0 = if big { now::SIDEBAR_W } else { w - queue_w - PANEL_W };
+        let lyrics_foot =
+            if playing { bar::under_card(lyrics_x0, w - queue_w, window) } else { 0. };
+        let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window) } else { 0. };
+
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
             let toggle = icon_button(
@@ -1562,7 +1585,8 @@ impl Render for Shell {
             )
             .relative()
             .left(px(slide(l)))
-            .opacity(l);
+            .opacity(l)
+            .pb(px(lyrics_foot));
             // Enlarged, it covers the page up to the queue panel.
             if big {
                 panel.flex_1().min_w_0()
@@ -1577,11 +1601,14 @@ impl Render for Shell {
                 .relative()
                 .left(px(slide(q)))
                 .opacity(q)
+                .pb(px(queue_foot))
         });
 
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
-        // leaves at once, as the web's does.
+        // leaves at once, as the web's does. Its card floats centred in the window, over the
+        // side panels, which run under it to the window's foot (D72).
         let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
+        let (card_x, card_w, _) = bar::card_box(f32::from(window.viewport_size().width));
         let titlebar = self.titlebar(window, cx);
 
         let main = div()
@@ -1691,16 +1718,24 @@ impl Render for Shell {
                     )
                     .child(main),
             )
+            // Over everything the window draws, the hover layer and the panels included.
             .when(playing, |d| {
-                d.child(div().w_full().h(px(BAR_H)).flex_none().opacity(bar_in).child(
-                    AnyView::from(self.bar.clone()).cached(
-                        StyleRefinement::default().size_full().relative().top(px(if still {
-                            0.
-                        } else {
-                            64. * (1. - bar_in)
-                        })),
-                    ),
-                ))
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(card_x))
+                        .bottom(px(bar::CARD_SIDE))
+                        .w(px(card_w))
+                        .h(px(bar::CARD_H))
+                        .opacity(bar_in)
+                        .child(AnyView::from(self.bar.clone()).cached(
+                            StyleRefinement::default().size_full().relative().top(px(if still {
+                                0.
+                            } else {
+                                64. * (1. - bar_in)
+                            })),
+                        )),
+                )
             })
             .child(motion::smooth_wheel())
             .child(crate::probe::end())

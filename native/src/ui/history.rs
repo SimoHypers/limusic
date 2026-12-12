@@ -448,6 +448,9 @@ impl Render for HistoryPage {
                     .absolute()
                     .top(-h)
                     .bottom_0()
+                    // Room under the last row for the player bar's card, which floats over the
+                    // page (D72).
+                    .pb(px(super::BAR_H))
                     .left_0()
                     .right_0(),
                 ),

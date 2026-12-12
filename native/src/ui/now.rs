@@ -168,7 +168,22 @@ pub(super) fn view(
     let tall = || StyleRefinement::default().h_full().min_w_0();
     let mut kids: Vec<AnyElement> = Vec::new();
     if art {
-        kids.push(AnyView::from(now.clone()).cached(tall().flex_1()).into_any_element());
+        let stage = AnyView::from(now.clone());
+        kids.push(if classic {
+            stage.cached(tall().flex_1()).into_any_element()
+        } else {
+            // The stage stops above the bar's card; the column beside it runs to the window's
+            // foot, under the card (D72).
+            div()
+                .h_full()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .pb(px(BAR_H))
+                .child(stage.cached(StyleRefinement::default().flex_1().min_h_0().w_full()))
+                .into_any_element()
+        });
     }
     if tabbed {
         let style = if art { tall().w(px(column_w(window))).flex_none() } else { tall().flex_1() };
@@ -212,7 +227,9 @@ pub(super) fn view(
         let (x, y, gap) = classic_spacing(window);
         let pb = cx.global::<super::nav::Ui>().playback.read(cx);
         let wide = video::videos(cx).read(cx).on_stage(pb.now.as_ref());
-        root.justify_center().px(px(x)).py(px(y)).child(
+        // The player bar's card floats over the view's foot: the room runs under it, the picture
+        // and the words stop above it (D72).
+        root.justify_center().px(px(x)).pt(px(y)).pb(px(y + BAR_H)).child(
             div()
                 .relative()
                 .flex()
@@ -510,7 +527,7 @@ impl NowPlaying {
             .gap_2()
             .text_base()
             .text_color(muted)
-            .child(artist_line("np-artist", song, cx))
+            .child(artist_line("np-artist", song, None, cx))
             .when_some(album, |d, album| {
                 d.child(dot())
                     .child(div().id("np-album").min_w_0().truncate().child(album).when_some(
@@ -770,11 +787,16 @@ impl NpColumn {
 }
 
 impl Render for NpColumn {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, fg, muted) = (theme.background, theme.foreground, theme.muted_foreground);
         let p = self.panels.read(cx);
         let (tab, big, classic) = (p.tab, p.big, p.classic);
+        // Beside the stage it runs to the window's foot; where the bar's card is over it, what it
+        // holds stops above the card (D72). Classic keeps it in its padded row.
+        let right = f32::from(window.viewport_size().width) - inset(p, window);
+        let left = if parts(p, window).0 { right - column_w(window) } else { SIDEBAR_W };
+        let foot = if classic { 0. } else { super::bar::under_card(left, right, window) };
         let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
         let panels = self.panels.clone();
         let enlarge = (tab == Tab::Lyrics).then(|| {
@@ -845,6 +867,7 @@ impl Render for NpColumn {
             .when(!classic && !big, |d| {
                 d.border_l_1().border_color(fg.opacity(0.1)).bg(bg.opacity(0.55))
             })
+            .pb(px(foot))
             .child(head)
             .child(body.cached(fill()))
     }

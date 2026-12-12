@@ -287,6 +287,7 @@ icons!(
     VideoOffIcon,
     ViewIcon,
     VolumeHighIcon,
+    VolumeLowIcon,
     VolumeMute02Icon,
     Vynil02Icon,
     Vynil03Icon,

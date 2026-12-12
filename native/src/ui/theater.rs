@@ -567,7 +567,7 @@ impl Render for Stage {
                 .text_color(muted)
                 .when(columns, |d| d.text_base())
                 .when(!columns, |d| d.justify_center().text_lg())
-                .child(artist_line("theater-artist", s, cx).text_color(fg.opacity(0.75)))
+                .child(artist_line("theater-artist", s, None, cx).text_color(fg.opacity(0.75)))
                 .when_some(album, |d, album| {
                     d.child(dot())
                         .child(

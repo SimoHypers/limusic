@@ -1317,6 +1317,69 @@ the maintainer asked for the photographs clear and a shadow on the words instead
 **Binds:** a new artist fact is a badge in that row; a new artist action goes in the ⋯ unless the
 maintainer asks for a button.
 
+### D72. The player bar is a floating card, its buttons grouped by what they do (2026-12-13, from the maintainer)
+Refines D39 and D64.
+**Decision:** the bar keeps the web's three columns and the seek row under the transport, with
+the times at the row's ends, inside a card that floats over the page: 68 px tall, 12 px above the
+window's foot, rounded at `radius_2xl`, a border and a soft two-layer shadow, on the solid card
+colour, holding the pointer (`occlude`). The page runs on under it and shows round it: the card
+takes no row of the window. It is centred in the window, so the play button sits at its middle
+(`bar::card_box`): as wide as it can be up to 1120 px while 16 px clear of the sidebar on both
+sides, and where that leaves under 640 px it spans the window 12 px in, over the sidebar's foot.
+The side panels and the player view's column run to the window's foot under it; where the card is
+over one, its content stops `BAR_H` above the foot (`bar::under_card`) while its background goes
+on under the card. Centring in the room between the panels was the first version: the maintainer
+read it as off-centre, and the panels stopping above it left a strip of page showing under them.
+Every scrolling page, the sidebar's playlists and the now-playing stage leave `BAR_H` (the card,
+its margin and 8 px of air) under their last row, and what floats at the page's foot itself (the
+selection bar, Home's way up) sits `foot(cx)` higher while the card is up. No cover colours
+behind it, and none on its edge: the border is the accent at 30% over the card. The cover's own
+colour was tried there first and dropped: a bright red or pink cover made a neon line however far
+it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
+little under the pointer. By the
+card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
+speaker still takes the wheel and shows the level) and save under 1000; the transport takes a
+quarter again each side's share. The buttons are grouped and each kind speaks one way:
+- Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
+  glyphs cross over (at 18 px the pause bars fell on half pixels and blurred). The transport and the seek track span the cover's height (6 px over the play button
+  matching the seek row's air under its track), so the play button never rides up to the card's
+  top edge.
+- Modes that stay on (shuffle, repeat): `bar::mode`, muted while off, the primary colour and a
+  dot under the icon while on, fading in.
+- The sound: the speaker (its icon follows the level in three steps; a click mutes) and the
+  level, read out beside it while hovered or dragged. Tempo, pitch and reverb have no button: they
+  are in the ⋮ menu, ticked while one is on.
+- The views (lyrics, queue, the player view): 28 px `bar::view_chip`s close together in one
+  rounded well; an open one fills with a primary wash and takes the colour (in the tabbed player,
+  lyrics and queue are its tabs). Two open chips keep 2 px between them, or their washes touch.
+- The song: the heart, save and the ⋮, 28 px each, close together. A song already in one of your
+  playlists carries the table rows' saved mark right of its title (D67), naming them on hover;
+  save keeps its plus.
+- Every control with an app-wide key shows it in its tooltip as the kit's key chip
+  (`bar::hint`): Space, Ctrl+D/F/S/R/L/M/E, ⌘ on macOS.
+The title and artist fade in with each new song. Under the pointer the title fades to the primary
+colour and an artist from muted to the foreground; nothing is underlined. The seek fill glides:
+`bar::coasted` runs mpv's position on between its ticks (about four a second), holding after
+750 ms without one; the bar sets the seek every quarter pixel of travel and at least ten times
+a second (a slow fill's part pixel stepped visibly at 4 to 5), at most 30, only while playing; and `widgets::range` paints the pixel the fill ends in at the
+share it covers (quads snap to whole pixels).
+**Why:** the maintainer found the old bar flat and every button the same basic ghost circle. Two
+takes were rejected first: a top-edge seek line with a time bubble and the times beside the
+transport, then the classic bar on the cover blurred across it; the maintainer dropped the cover
+colours and asked to try the floating card, then for the page to show round it ("it just feels
+like a normal div") and for it to be narrower than the window, though not as small as a compact
+pill. Grouping says what a control is before it is read: a mode you switch, a place you open,
+the sound. The key chips teach the shortcuts where they are used. On the third take the
+maintainer asked for a lower card, the effects out of the bar, the saved mark by the title with
+save kept as it is, tighter clusters, a fill that moves smoothly rather than hopping, a better
+hover than an underline, and the cover's colour on the card's edge.
+**Binds:** a bar control that stays on is a `bar::mode`; a view it opens is a `bar::view_chip` in
+the well; a control with an app-wide key goes through `bar::hint` with that key. The card's room
+is `BAR_H` (`CARD_H` and its margins): a new scrolling page or view leaves it under its last row
+(`.pb(px(super::BAR_H))` on its `list`), and something floating at the page's foot adds
+`foot(cx)`. The seek row stays under the transport. Theater's dock and the mini player keep their
+own rows.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

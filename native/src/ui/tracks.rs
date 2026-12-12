@@ -99,11 +99,14 @@ pub fn track_menu(
             }),
         ));
     }
-    // The player's own menus (`linksOnly`) reach the effects too.
+    // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
+    // bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {
+        let on = super::effects::effects_on(cx.global::<nav::Ui>().playback.read(cx));
         menu = menu.item(
             PopupMenuItem::new(t("dialogs.tempo_pitch.title"))
                 .icon(Icon::new(Hi("PreferenceVerticalIcon")))
+                .checked(on)
                 .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     super::effects::open(window, cx)
                 }),
@@ -729,7 +732,12 @@ fn artist_links(id: &ElementId, song: &SongItem, live: bool, fg: Hsla) -> Div {
 
 /// The saved mark after a table row's title (`SavedInPlaylists.svelte`): your playlists holding
 /// the song. Pointing at it opens a card naming them, each a link; the copy draws the mark alone.
-fn saved_mark(id: &ElementId, lists: Vec<BrowseItem>, live: bool, primary: Hsla) -> AnyElement {
+pub(super) fn saved_mark(
+    id: &ElementId,
+    lists: Vec<BrowseItem>,
+    live: bool,
+    primary: Hsla,
+) -> AnyElement {
     let mark = icon("CheckmarkCircle03Icon").size(px(14.)).text_color(primary);
     if !live {
         return div().flex_none().child(mark).into_any_element();

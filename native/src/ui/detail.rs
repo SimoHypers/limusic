@@ -2569,7 +2569,7 @@ fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) 
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().foreground)
         .when(face.thumbnail.is_some(), |d| d.child(cover(&face, 28., px(14.), 120, cx)))
-        .child(artist_line(id, runs, cx))
+        .child(artist_line(id, runs, None, cx))
 }
 
 /// One fact about the page in a pill (the year, the length, your plays): its icon and a few
@@ -2861,11 +2861,14 @@ impl Render for DetailPage {
             .size_full()
             .relative()
             .child(
+                // Room under the last row for the player bar's card, which floats over the page
+                // (D72).
                 list(
                     self.list.clone(),
                     cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
                 )
-                .size_full(),
+                .size_full()
+                .pb(px(super::BAR_H)),
             )
             .children(pinned)
     }

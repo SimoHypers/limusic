@@ -101,6 +101,7 @@ the pinned crate.
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
+| A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
@@ -164,6 +165,12 @@ the pinned crate.
     5, 6 and 7 and the frame probe still win: an effect they rule out is reshaped (a fade instead
     of travel, its own small view the shell draws) before it is dropped, and its cost goes in the
     lessons. The PR lists what was animated and what was left still on purpose.
+16. **The player bar's card floats over the page** (D72). A scrolling page or view leaves
+    `super::BAR_H` under its last row (`.pb(px(super::BAR_H))` on its `list`; a `uniform_list`
+    takes an empty last row instead), and anything floating at the page's foot sits
+    `super::foot(cx)` higher, which is 0 while nothing plays. A panel or column at the window's
+    side runs to its foot, under the card, and pads its content by `bar::under_card(x0, x1, ..)`,
+    which is `BAR_H` only where the card is over it.
 
 ## 5. Recipe: porting a page
 
@@ -319,6 +326,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
 - **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
   "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
+- **A `list` does take bottom padding, as room after its last row.** It renders rows through
+  its whole box and adds `padding.bottom` to the scroll height, so `.pb(..)` leaves no empty band
+  while scrolling, unlike `uniform_list` below (pages under the floating bar, D72).
 - **No bottom padding on a `uniform_list`.** It draws rows only down to its padded bounds, so
   `pb_*` leaves an empty band at the bottom while scrolling. Room at the end is one extra empty row
   (queue pill, 2026-12-04).
@@ -512,6 +522,16 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Darken a cover's colour by scaling its RGB, never by lowering HSL lightness**: a yellow
   taken down in lightness turns olive, and a whole card of it reads as mud. Bake a blur at the
   shape it is drawn at: a square stretched across a wide card smears sideways (D69).
+- **Something that must move by less than a pixel a frame (a seek fill) paints the pixel it ends
+  in at the share it covers.** GPUI snaps a quad to whole pixels, so a fill sized by layout hops a
+  pixel at a time (a 4-minute song on a 300 px bar: once every 0.8 s). In a canvas, paint the
+  quad to the next whole pixel at that share's opacity, then the whole pixels over it at full
+  (`widgets::range`). A clock that moves it redraws its view by quarter pixels, and at least ten times
+  a second (slower, the part pixel steps), at most 30, only while it moves (`bar::coast`, D72).
+- **A kit `Button` given `.child(..)` is padded as a labelled button** (10 px a side at the default
+  size), even when `.size(px(..))` makes it a square: a 32 px button left its child 12 px, and the
+  20 px pause glyph inside drew squashed. Add `.p_0()` (the instance style wins) and `flex_none()`
+  on the child; an icon-only button (`.icon(..)`) is not padded (player bar's play, D72).
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).
