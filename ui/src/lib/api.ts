@@ -1197,6 +1197,16 @@ export type ImportResolved =
 	| { kind: 'artist'; id: string }
 	| { kind: 'playlist' };
 
+// Spotify Canvas (canvas.rs). The cookie goes in and never comes back: only whether one is kept.
+/** The looping video for the song showing, or null (not connected, none, or no longer showing). */
+export const spotifyCanvas = (videoId: string) =>
+	invoke<string | null>('spotify_canvas', { videoId });
+export const spotifyCanvasStatus = () => invoke<boolean>('spotify_canvas_status');
+/** Rejects with `bad_cookie` when the cookie doesn't sign in. */
+export const spotifyCanvasConnect = (cookie: string) =>
+	invoke<void>('spotify_canvas_connect', { cookie });
+export const spotifyCanvasDisconnect = () => invoke<void>('spotify_canvas_disconnect');
+
 export const importReadLink = (link: string) => invoke<ImportPreview>('import_read', { link });
 export const importReadPath = (path: string) => invoke<ImportPreview>('import_read', { path });
 /** A dropped file: the bytes go over as the raw request body (a webview drop has no path). */

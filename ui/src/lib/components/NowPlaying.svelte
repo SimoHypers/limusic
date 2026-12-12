@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fade, fly, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -8,6 +9,7 @@
 		FavouriteIcon,
 		Comment01Icon,
 		Maximize01Icon,
+		ArrowUp01Icon,
 		Minimize01Icon,
 		FullScreenIcon,
 		Mic01Icon,
@@ -44,8 +46,15 @@
 		view as windowView
 	} from '$lib/video.svelte';
 	import { artRoom } from '$lib/artroom.svelte';
+	import {
+		canvasFor,
+		canvasKnown,
+		canvasLink,
+		forgetCanvas,
+		loadCanvasLink
+	} from '$lib/canvas.svelte';
 	import { typing } from '$lib/shortcuts';
-	import { appearance } from '$lib/theme.svelte';
+	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { isMissingThumb, thumb } from '$lib/thumb';
 	import ArtistLine from './ArtistLine.svelte';
@@ -138,6 +147,40 @@
 	const srcs = $derived([720, 400, 120].map((px) => thumb(playback.now?.thumbnail, px)));
 	const src = $derived(srcs[attempt]);
 	const imgFailed = () => attempt++;
+
+	// Spotify Canvas (canvas.rs): the song's looping video at the head of the queue/lyrics column,
+	// once Spotify is connected in Appearance settings and the song has one. Muted and decorative.
+	// Not for whoever asked for less motion. Cached in Rust (the answer and the video on disk) and in
+	// the page (`canvasKnown`), so reopening this view shows it on its first frame.
+	loadCanvasLink();
+	const still = new MediaQuery('prefers-reduced-motion: reduce');
+	let canvasUrl = $state<string | null>(null);
+	/** Its first frame is in: what it opens on, so it never opens onto black. */
+	let canvasReady = $state(false);
+	$effect(() => {
+		const id = playback.now?.videoId;
+		canvasReady = false;
+		if (!id || !canvasLink.connected || still.current) return void (canvasUrl = null);
+		const hit = canvasKnown(id);
+		if (hit !== undefined) return void (canvasUrl = hit);
+		canvasUrl = null;
+		let live = true;
+		canvasFor(id)
+			.then((src) => live && (canvasUrl = src))
+			.catch(() => {});
+		return () => (live = false);
+	});
+	function canvasFailed() {
+		if (playback.now) forgetCanvas(playback.now.videoId);
+		canvasUrl = null;
+	}
+	/** The canvas is open: the column slides down to make room and the tabs move onto its fade. */
+	const canvasOpen = $derived(!!canvasUrl && canvasReady && !big && !appearance.canvasHidden);
+	/** The video keeps time with the song: still while it is paused, and while it is folded away. */
+	function followPlayback(v: HTMLVideoElement) {
+		if (playback.paused || appearance.canvasHidden) v.pause();
+		else v.play().catch(() => {});
+	}
 
 	// New layout: the cover lights the room, a wash baked from it, a mesh off its colour, and a
 	// glow behind the picture. Shared with theater mode (`artroom.svelte.ts`). Idle in the original
@@ -398,11 +441,64 @@
 			? 'relative z-0'
 			: ''}"
 		data-np-keep
+		data-canvas-column
 	>
+		<!-- Spotify Canvas, at the head of the column: edge to edge like the tabs under it, its lower
+		     half fading out so the tabs and their content sit on it rather than under a box. It loads
+		     in a row of no height, so a song without one (most of them) moves nothing; once its first
+		     frame is in, the row grows to the video's height (a 0fr -> 1fr grid row, which animates
+		     where `height: auto` can't), the tabs slide down with it, and the video fades in. Folding
+		     it away (its arrow) runs the same in reverse. Not over enlarged lyrics, which take the
+		     whole view. -->
+		{#if canvasUrl && !big}
+			<div
+				class="grid shrink-0 transition-[grid-template-rows] duration-600 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none {canvasOpen
+					? 'grid-rows-[1fr]'
+					: 'grid-rows-[0fr]'}"
+			>
+				<div class="relative min-h-0 overflow-hidden">
+					<video
+						src={canvasUrl}
+						muted
+						loop
+						playsinline
+						disablepictureinpicture
+						tabindex="-1"
+						aria-hidden="true"
+						{@attach followPlayback}
+						onloadeddata={() => (canvasReady = true)}
+						onerror={canvasFailed}
+						class="canvas-fade pointer-events-none block aspect-[9/16] max-h-[55vh] w-full object-cover transition-opacity duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none {canvasOpen
+							? 'opacity-100'
+							: 'opacity-0'}"
+					></video>
+					<!-- The fold arrow, only while the pointer is over the column (or it has keyboard focus),
+					     on a shade that darkens the video's top edge just enough to read white on any
+					     canvas. -->
+					<div
+						class="canvas-chrome pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/45 to-transparent opacity-0 transition-opacity duration-300"
+					></div>
+					<button
+						type="button"
+						onclick={() => setAppearance({ canvasHidden: true })}
+						tabindex={canvasOpen ? 0 : -1}
+						aria-label={t('player.hide_canvas')}
+						title={t('player.hide_canvas')}
+						class="canvas-chrome absolute top-2 right-2 flex size-8 cursor-pointer items-center justify-center text-white/70 opacity-0 transition-[color,opacity] duration-300 hover:text-white focus-visible:opacity-100 active:text-white/60 {canvasOpen
+							? ''
+							: 'invisible'}"
+					>
+						<HugeiconsIcon icon={ArrowUp01Icon} class="h-5 w-5 drop-shadow" />
+					</button>
+				</div>
+			</div>
+		{/if}
 		<Tabs.Root
 			value={np.tab}
 			onValueChange={(v) => (np.tab = v as typeof np.tab)}
-			class="min-h-0 flex-1 {stage ? 'gap-0' : ''}"
+			class="min-h-0 flex-1 transition-[margin] duration-600 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none {stage
+				? 'gap-0'
+				: ''} {canvasOpen ? 'relative -mt-16' : ''}"
 		>
 			<div
 				class="flex items-center gap-2 {stage ? 'shrink-0 px-4 pt-3' : ''} {big ? 'justify-end' : ''}"
@@ -427,6 +523,20 @@
 						</Tabs.Trigger>
 					{/if}
 				</Tabs.List>
+				<!-- The folded canvas's way back, where the arrow that folded it would have been. -->
+				{#if canvasUrl && canvasReady && appearance.canvasHidden && !big}
+					<button
+						type="button"
+						onclick={() => setAppearance({ canvasHidden: false })}
+						class="flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground {stage
+							? 'size-8 rounded-full hover:bg-foreground/10'
+							: 'rounded-md p-1.5'}"
+						aria-label={t('player.show_canvas')}
+						title={t('player.show_canvas')}
+					>
+						<HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
+					</button>
+				{/if}
 				{#if np.tab === 'lyrics'}
 					<button
 						type="button"
@@ -819,3 +929,16 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	/* The canvas's lower half fades out into the column, so the tabs and the queue or lyrics under
+	   them read as one surface with it. The prefixed one is WebKitGTK's. */
+	.canvas-fade {
+		-webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent);
+		mask-image: linear-gradient(to bottom, #000 45%, transparent);
+	}
+	/* The canvas's fold arrow and its shade show while the pointer is anywhere over the column. */
+	:global([data-canvas-column]:hover) .canvas-chrome {
+		opacity: 1;
+	}
+</style>

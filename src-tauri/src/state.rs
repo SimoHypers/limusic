@@ -5055,6 +5055,7 @@ impl AppState {
         // The stored PoToken is a cache too, and "clear caches" is where someone goes when
         // playback has started behaving oddly. Dropping it costs one BotGuard bootstrap.
         self.db.delete_setting("potoken_session");
+        crate::canvas::clear(&self.app, &self.db);
         if let Ok(entries) = std::fs::read_dir(&self.cache_dir) {
             for e in entries.flatten() {
                 let _ = std::fs::remove_file(e.path());

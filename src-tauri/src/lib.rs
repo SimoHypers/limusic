@@ -6,6 +6,7 @@ mod auto_backup;
 mod autopause;
 mod backup;
 mod blocked;
+mod canvas;
 mod cipher;
 mod commands;
 mod db;
@@ -1718,6 +1719,10 @@ pub fn run() {
             commands::delete_playlist,
             commands::subscribe,
             commands::import_read,
+            commands::spotify_canvas,
+            commands::spotify_canvas_status,
+            commands::spotify_canvas_connect,
+            commands::spotify_canvas_disconnect,
             commands::import_read_file,
             commands::import_start,
             commands::import_status,

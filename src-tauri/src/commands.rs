@@ -2741,6 +2741,39 @@ pub async fn unblock_artist(state: St<'_>, key: String) -> Result<Vec<BlockedArt
     Ok(list)
 }
 
+// --- Spotify Canvas (canvas.rs) ------------------------------------------------------------------
+//
+// The `sp_dc` cookie goes in through `spotify_canvas_connect` and never comes back out: the UI
+// only learns whether one is stored.
+
+/// The canvas video for the song the windows show (a cached file's path, or its URL while that
+/// downloads), `None` when Spotify isn't connected, the song has none, or `video_id` is no longer
+/// the one showing.
+#[tauri::command]
+pub async fn spotify_canvas(state: St<'_>, video_id: String) -> Result<Option<String>, String> {
+    let Some(song) = state.shown_item().await.filter(|s| s.video_id == video_id) else {
+        return Ok(None);
+    };
+    crate::canvas::find(&state.app, &state.db, &song).await
+}
+
+#[tauri::command]
+pub async fn spotify_canvas_status(state: St<'_>) -> Result<bool, String> {
+    Ok(crate::canvas::connected(&state.db))
+}
+
+/// Keep the cookie once it is shown to sign in. `bad_cookie` when it doesn't.
+#[tauri::command]
+pub async fn spotify_canvas_connect(state: St<'_>, cookie: String) -> Result<(), String> {
+    crate::canvas::connect(&state.db, &cookie).await
+}
+
+#[tauri::command]
+pub async fn spotify_canvas_disconnect(state: St<'_>) -> Result<(), String> {
+    crate::canvas::disconnect(&state.db);
+    Ok(())
+}
+
 // --- Spotify import (spotify.rs, import.rs, #375) ----------------------------------------------
 //
 // Errors from these are short codes (`private`, `busy`, `rate_limited`, ...) that the UI words in

@@ -38,7 +38,7 @@ use crate::state::{is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX};
 // --- matching ------------------------------------------------------------------------------------
 
 /// At or above: taken without a second look.
-const MATCHED: f64 = 0.80;
+pub(crate) const MATCHED: f64 = 0.80;
 /// At or above: taken as a best guess, and listed for review.
 const CHECK: f64 = 0.55;
 /// YouTube Music's playlist cap. A longer list is split into "Name", "Name (2)", ...
@@ -88,7 +88,7 @@ pub(crate) fn norm(s: &str) -> String {
 
 /// The title without its dressing, and the dressing: bracketed parts, a Spotify-style
 /// " - 2011 Remaster" tail and a bare "feat. X" tail. Both as written, not normalized.
-fn strip_dressing(title: &str) -> (String, String) {
+pub(crate) fn strip_dressing(title: &str) -> (String, String) {
     let mut base = String::new();
     let mut dressing = String::new();
     let mut depth = 0u32;
