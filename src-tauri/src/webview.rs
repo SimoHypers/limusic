@@ -24,13 +24,16 @@
 //!   needs unhindered inline script; a policy as ordinary as `default-src 'self'` would block the
 //!   harness's own inline preamble and the page would load with none of its globals defined.
 
-use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::cipher::{JsContext, JsEngine};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -101,7 +104,7 @@ impl Bridge {
         let label2 = label.to_string();
         let ready_slot2 = ready_slot.clone();
         app.run_on_main_thread(move || {
-            let res = crate::http::proxied(WebviewWindowBuilder::new(&app2, label2, webview_url))
+            let res = proxied(WebviewWindowBuilder::new(&app2, label2, webview_url))
                 .visible(false)
                 .inner_size(1.0, 1.0)
                 .skip_taskbar(true)
@@ -263,6 +266,93 @@ impl Bridge {
     }
 }
 
+/// The proxy setting in the one shape a webview takes: `http://` or `socks5://` with an explicit
+/// port. Anything else fails the window build in `tauri-runtime-wry` (`parse_proxy_url`), so it
+/// leaves the webviews on the system proxy instead. Credentials do not reach WebView2, which wry
+/// only hands a host and port.
+///
+/// The webviews load the artwork and the sign-in page themselves, so before this the setting never
+/// reached them and the images broke behind a proxy that only Limusic knew about (#465).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn webview_proxy() -> Option<tauri::Url> {
+    static URL: OnceLock<Option<tauri::Url>> = OnceLock::new();
+    URL.get_or_init(|| {
+        let p = crate::http::proxy()?;
+        let url = webview_url(p);
+        if url.is_none() {
+            // Scheme only, as in `http::client`.
+            let scheme = p.split_once("://").map_or("(none)", |(s, _)| s);
+            tracing::warn!(scheme, "webviews need http:// or socks5:// with a port, going direct");
+        }
+        url
+    })
+    .clone()
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn webview_url(proxy: &str) -> Option<tauri::Url> {
+    tauri::Url::parse(proxy).ok().filter(|u| {
+        matches!(u.scheme(), "http" | "socks5") && u.host_str().is_some() && u.port().is_some()
+    })
+}
+
+/// Gives a webview window the user's proxy, on Windows. Every webview has to get the same one:
+/// wry turns it into a WebView2 browser argument, and WebView2 refuses to create an environment
+/// whose options differ from the one already running on the same data folder (ERROR_INVALID_STATE),
+/// so a window built without it would fail to open. Linux sets it once on the shared WebKit context
+/// instead (`tune_webview`), and macOS would need tauri's `macos-proxy` feature.
+pub fn proxied<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    b: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(windows)]
+    if let Some(url) = webview_proxy() {
+        return b.proxy_url(url);
+    }
+    b
+}
+
+/// The cipher's [`JsEngine`]: a hidden webview per context.
+pub struct WebviewJs(pub AppHandle);
+
+impl JsEngine for WebviewJs {
+    fn create<'a>(&'a self, label: &'a str) -> BoxFuture<'a, Result<Arc<dyn JsContext>, String>> {
+        Box::pin(async move {
+            let bridge = Bridge::create(&self.0, label).await.map_err(|e| e.to_string())?;
+            Ok(Arc::new(bridge) as Arc<dyn JsContext>)
+        })
+    }
+}
+
+impl JsContext for Bridge {
+    fn exists(&self) -> bool {
+        Bridge::exists(self)
+    }
+
+    fn eval(&self, js: &str) -> Result<(), String> {
+        Bridge::eval(self, js).map_err(|e| e.to_string())
+    }
+
+    fn eval_json(&self, js: String, timeout: Duration) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(
+            async move { Bridge::eval_json(self, js, timeout).await.map_err(|e| e.to_string()) },
+        )
+    }
+
+    fn call_async<'a>(
+        &'a self,
+        expr: &'a str,
+        timeout: Duration,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(
+            async move { Bridge::call_async(self, expr, timeout).await.map_err(|e| e.to_string()) },
+        )
+    }
+
+    fn destroy(&self) -> Result<(), String> {
+        Bridge::destroy(self).map_err(|e| e.to_string())
+    }
+}
+
 fn next_call_id() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
@@ -287,4 +377,22 @@ pub(crate) async fn destroy_and_wait(app: &AppHandle, label: &str) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tracing::warn!(label, "webview label still present after destroy — create may collide");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::webview_url;
+
+    #[test]
+    fn webview_url_takes_only_what_wry_can_build() {
+        assert!(webview_url("http://127.0.0.1:7890").is_some());
+        assert!(webview_url("socks5://user:pass@proxy.lan:1080").is_some());
+        // `parse_proxy_url` refuses these schemes, which would fail the window build.
+        assert!(webview_url("https://proxy.lan:8443").is_none());
+        assert!(webview_url("socks5h://proxy.lan:1080").is_none());
+        // No port reaches wry as an empty one, and the url crate drops a default :80.
+        assert!(webview_url("http://proxy.lan").is_none());
+        assert!(webview_url("http://proxy.lan:80").is_none());
+        assert!(webview_url("127.0.0.1:7890").is_none());
+    }
 }

@@ -12,10 +12,11 @@ use innertube::{
 use tauri::{Emitter, Manager, State};
 
 use crate::blocked::BlockedArtist;
-use crate::state::{
-    is_local_playlist, AppState, LOCAL_PLAYLIST_PREFIX, ON_REPEAT_ID, ON_REPEAT_LIMIT,
-    ON_REPEAT_WINDOW_SECS,
+use crate::pages::{
+    db_err, local_key, local_playlist_card, metadata_client, shed_queue_context, GONE,
 };
+use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
+use crate::writes::{self, editable_playlist, require_login, LIKED_MUSIC_ID};
 
 type St<'a> = State<'a, Arc<AppState>>;
 
@@ -221,7 +222,7 @@ pub async fn seek(state: St<'_>, position: f64) -> Result<(), String> {
 pub async fn set_volume(state: St<'_>, volume: i64) -> Result<(), String> {
     state.player.set_volume(volume).map_err(|e| e.to_string())?;
     if volume > 0 {
-        crate::hotkeys::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
+        crate::state::LAST_NONZERO_VOLUME.store(volume, std::sync::atomic::Ordering::Relaxed);
     }
     // There is one volume and there can be two windows (the mini player). Without this the one
     // that didn't move the slider keeps showing the old level and lies about what you're hearing.
@@ -458,7 +459,7 @@ pub async fn get_settings(state: St<'_>) -> Result<serde_json::Value, String> {
     // SPA's own rounding would leave transparent slivers inside DWM's curve (#504). Windows 10
     // rounds nothing, and square is its native corner anyway.
     map.insert("os_corners".into(), cfg!(target_os = "windows").to_string().into());
-    map.insert("native_video".into(), crate::state::native_video().to_string().into());
+    map.insert("native_video".into(), crate::native_video().to_string().into());
     if let Some(layout) = BUTTON_LAYOUT.get() {
         map.insert("button_layout".into(), layout.clone().into());
     }
@@ -900,9 +901,12 @@ pub async fn remove_google_account(state: St<'_>, id: String) -> Result<(), Stri
 /// opens Google's AddSession screen so a second account can be added even when the webview
 /// already holds a Google session.
 #[tauri::command]
-pub async fn login_webview(state: St<'_>, add_account: Option<bool>) -> Result<(), String> {
+pub async fn login_webview(
+    app: tauri::AppHandle,
+    state: St<'_>,
+    add_account: Option<bool>,
+) -> Result<(), String> {
     let state = state.inner().clone();
-    let app = state.app.clone();
     crate::session::open_login(app, state, add_account.unwrap_or(false));
     Ok(())
 }
@@ -962,7 +966,7 @@ pub fn take_web_recovery(
 
 #[tauri::command]
 pub async fn show_main(state: St<'_>, window: tauri::WebviewWindow) -> Result<bool, String> {
-    crate::UI_MOUNTED.notify_one();
+    crate::state::UI_MOUNTED.notify_one();
     if crate::should_start_minimized(&state.db) {
         return Ok(false);
     }
@@ -974,10 +978,6 @@ pub async fn show_main(state: St<'_>, window: tauri::WebviewWindow) -> Result<bo
 }
 
 // --- browse / library (context/08) ---------------------------------------------------------
-
-fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
-    state.clients.get(innertube::METADATA_CLIENT).ok_or_else(|| "metadata client missing".into())
-}
 
 #[tauri::command]
 pub async fn get_home(state: St<'_>, params: Option<String>) -> Result<HomePage, String> {
@@ -1354,48 +1354,7 @@ pub async fn comment_delete(state: St<'_>, comment_id: String) -> Result<(), Com
 
 #[tauri::command]
 pub async fn get_library(state: St<'_>) -> Result<Vec<BrowseItem>, String> {
-    let client = metadata_client(&state)?;
-    // Signed out there is no YouTube library to ask for (the browse would come back as a sign-in
-    // shell), but On Repeat is built from this machine's play history and is still real.
-    let mut items = if state.it.is_logged_in() {
-        state.it.library_playlists(client).await.map_err(|e| e.to_string())?
-    } else {
-        Vec::new()
-    };
-    // On Repeat leads the library once there's anything in it. Hidden while empty rather than
-    // shown as a dead tile on a fresh install.
-    let songs = on_repeat_songs(&state);
-    if !songs.is_empty() {
-        items.insert(
-            0,
-            BrowseItem {
-                kind: "playlist",
-                id: ON_REPEAT_ID.into(),
-                title: "On Repeat".into(),
-                subtitle: Some(format!("{} songs", songs.len())),
-                thumbnail: None, // the UI draws an icon cover for this one
-                duration: None,
-                album_id: None,
-                artist_runs: Vec::new(),
-                play_count: None,
-                is_video: false,
-                is_upload: false,
-                explicit: false,
-            },
-        );
-    }
-    // The playlists on this machine next, signed in or not: they belong to no account.
-    let at = usize::from(items.first().is_some_and(|i| i.id == ON_REPEAT_ID));
-    let local: Vec<BrowseItem> =
-        state.db.local_playlists().iter().map(|p| local_playlist_card(&state, p)).collect();
-    items.splice(at..at, local);
-    // A card has nowhere to put two images, so a custom cover simply is the artwork here.
-    for item in &mut items {
-        if let Some(cover) = custom_cover(&state, &item.id) {
-            item.thumbnail = Some(cover);
-        }
-    }
-    Ok(items)
+    crate::pages::library(&state).await
 }
 
 /// Empty rather than an error when signed out: the Library page merges the user's local saves into
@@ -1460,39 +1419,7 @@ pub async fn get_playlist(
     sort: Option<PlaylistSort>,
     desc: Option<bool>,
 ) -> Result<PlaylistPage, String> {
-    if id == ON_REPEAT_ID {
-        let items = on_repeat_songs(&state);
-        return Ok(PlaylistPage {
-            title: Some("On Repeat".into()),
-            subtitle: Some(format!("{} songs you've played most this month", items.len())),
-            thumbnail: None,
-            description: None,
-            privacy: None,
-            cover: None,
-            items,
-            continuation: None,
-            owned: false, // nothing to rename or delete; it rebuilds itself from what you play
-            collaborative: false,
-            contributor: false,
-            sort_menu: None, // built from local history, so YouTube has no order to give
-            suggestions: None,
-        });
-    }
-    if is_local_playlist(&id) {
-        return local_playlist_page(&state, &id);
-    }
-    let client = metadata_client(&state)?;
-    let sort = sort.map(|s| (s, desc.unwrap_or(false)));
-    let mut page = state.it.playlist(client, &id, sort).await.map_err(|e| e.to_string())?;
-    // Alongside YouTube's own thumbnail, not over it: the dialog offers to drop the custom one.
-    page.cover = custom_cover(&state, &id);
-    // YouTube's header only calls a playlist collaborative once someone has joined it, so one
-    // opened from here reads closed until then. Read only: a private playlist can't take collaborators, so the
-    // mark doesn't count there, and only the commands that change it ever write it.
-    if !page.collaborative && page.privacy.as_deref() != Some("PRIVATE") {
-        page.collaborative = state.db.get_setting(&collab_key(&id)).is_some();
-    }
-    Ok(page)
+    crate::pages::playlist(&state, id, sort, desc).await
 }
 
 /// Store a sort order on a playlist, so YouTube Music and every other client show it the same way.
@@ -1587,41 +1514,6 @@ pub fn clear_listening_history(state: St<'_>) {
     state.db.clear_listens();
 }
 
-/// The On Repeat track list: most-played first, over the trailing window. Rows whose stored JSON
-/// no longer parses (a `SongItem` shape change) are dropped rather than failing the whole page.
-fn on_repeat_songs(state: &Arc<AppState>) -> Vec<SongItem> {
-    let since = now_secs() - ON_REPEAT_WINDOW_SECS;
-    state
-        .db
-        .top_plays(since, ON_REPEAT_LIMIT)
-        .into_iter()
-        .filter_map(|(json, _plays)| serde_json::from_str(&json).ok())
-        .map(shed_queue_context)
-        .collect()
-}
-
-/// A play record is the whole `SongItem` as it sat in the queue, so it carries that slot's queue
-/// metadata: `queued`/`queued_by` when the track was "added to queue" (in a Listen Together session,
-/// stamped with who added it), `autoplay` when radio appended it, `suggested` when dynamic shuffle
-/// lined it up, `set_video_id` from whatever playlist it was played from. None of that describes the song, so On Repeat sheds it: otherwise
-/// the row wears a session member's name forever, and playing On Repeat drops it into "Next in
-/// queue" instead of the playlist. Strips on read so rows already stored this way are fixed too.
-fn shed_queue_context(s: SongItem) -> SongItem {
-    SongItem {
-        queued: false,
-        queued_end: false,
-        queued_from: None,
-        queued_by: None,
-        autoplay: false,
-        suggested: false,
-        set_video_id: None,
-        added_by: None,
-        added_by_avatars: Vec::new(),
-        added_at: None,
-        ..s
-    }
-}
-
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1664,113 +1556,7 @@ pub async fn get_playlist_suggestions(
 /// An album page. `id` is the album browseId (`MPRE…`).
 #[tauri::command]
 pub async fn get_album(state: St<'_>, id: String) -> Result<AlbumPage, String> {
-    // A local album is built from SQLite, so it opens the same page while offline (local.rs).
-    if let Some(key) = id.strip_prefix(crate::local::ALBUM_PREFIX) {
-        return Ok(crate::local::album_page(&state.db, key));
-    }
-    // A local artist rides this route too: same page shape, and none of the artist route's
-    // YouTube furniture applies to files on disk (see `local::artist_page`).
-    if let Some(name) = id.strip_prefix(crate::local::ARTIST_PREFIX) {
-        return Ok(crate::local::artist_page(&state.db, name));
-    }
-    let client = metadata_client(&state)?;
-    let mut page = state.it.album(client, &id).await.map_err(|e| e.to_string())?;
-    // No header and no tracks: YouTube took the album down, which it does when it re-releases one
-    // under a new id (#797). The old tracks still play and still link here.
-    if page.title.is_none() && page.items.is_empty() {
-        if let Some(moved) = relocate_album(&state, client, &id).await {
-            page = moved;
-        }
-    }
-    // `album()` hands back the album audio for rows YouTube linked to a music video. With music
-    // videos on, those rows play the video, as on YouTube Music, with the song a switch away (#442),
-    // unless `videos_first` is off: some videos carry intros and extra scenes the song doesn't (#464).
-    let video = crate::state::wants_video(&state.db);
-    for item in &mut page.items {
-        crate::state::prefer_version(item, video);
-    }
-    Ok(page)
-}
-
-/// Where a taken-down album went, as `settings` remembers it: old browseId → new.
-const ALBUM_MOVED_PREFIX: &str = "album_moved:";
-
-/// The release that replaced album `id`, which YouTube took down (#797). Nothing about the album is
-/// left on YouTube, so the songs heard off it name it: a search for its title and artist finds the
-/// re-release. Their plays move onto its tracks, or the stats would count every song twice and the
-/// album twice, the old half stuck on a page that opens empty. The answer is kept for a playlist
-/// row that still links the old id once its plays are gone. `None` when nothing was heard off it
-/// or no release matches: the empty page stays.
-async fn relocate_album(
-    state: &AppState,
-    client: &innertube::YouTubeClient,
-    id: &str,
-) -> Option<AlbumPage> {
-    let heard: Vec<SongItem> =
-        state.db.album_listens(id).iter().filter_map(|j| serde_json::from_str(j).ok()).collect();
-    let key = format!("{ALBUM_MOVED_PREFIX}{id}");
-    let to = match state.db.get_setting(&key) {
-        Some(to) => to,
-        None => {
-            let first = heard.first()?;
-            let q = format!("{} {}", first.album.as_deref()?, first.artists);
-            let cards = state.it.search_cards(client, q.trim(), "albums").await.ok()?;
-            replacement(id, &heard, &cards)?.id.clone()
-        }
-    };
-    let mut page = state.it.album(client, &to).await.ok().filter(|p| !p.items.is_empty())?;
-    tracing::info!(from = id, to = %to, "album taken down; opening its re-release");
-    state.db.set_setting(&key, &to);
-    state.db.move_listens(&pair_tracks(&heard, &page.items));
-    page.moved_to = Some(to);
-    Some(page)
-}
-
-/// The search card that is `heard`'s album re-released: the same title, credited to an artist those
-/// songs credit, and explicit if they were, since a clean version has the same title and tracks.
-fn replacement<'a>(
-    id: &str,
-    heard: &[SongItem],
-    cards: &'a [BrowseItem],
-) -> Option<&'a BrowseItem> {
-    use crate::import::norm;
-    let title = norm(heard.first()?.album.as_deref()?);
-    let ids: Vec<&str> = heard.iter().filter_map(|s| s.artist_id.as_deref()).collect();
-    let names: Vec<String> = heard
-        .iter()
-        .filter_map(|s| s.artists.split([',', '&']).next().map(norm))
-        .filter(|n| !n.is_empty())
-        .collect();
-    let by = |c: &BrowseItem| {
-        let line = format!(" {} ", norm(c.subtitle.as_deref().unwrap_or_default()));
-        c.artist_runs.iter().any(|r| r.id.as_deref().is_some_and(|i| ids.contains(&i)))
-            || names.iter().any(|n| line.contains(&format!(" {n} ")))
-    };
-    let same: Vec<&BrowseItem> =
-        cards.iter().filter(|c| c.id != id && norm(&c.title) == title && by(c)).collect();
-    let explicit = heard.iter().any(|s| s.explicit);
-    same.iter().find(|c| c.explicit == explicit).or(same.first()).copied()
-}
-
-/// The plays to move, as [`Db::move_listens`] takes them: each song heard off the old album onto the
-/// new album's track of the same title, each track taken once. A music video is left alone (it isn't
-/// part of a release, so it keeps its id), and so is a song the re-release dropped.
-///
-/// [`Db::move_listens`]: crate::db::Db::move_listens
-fn pair_tracks(heard: &[SongItem], tracks: &[SongItem]) -> Vec<(String, String, String)> {
-    use crate::import::norm;
-    let mut free: Vec<&SongItem> = tracks.iter().collect();
-    heard
-        .iter()
-        .filter(|s| !s.is_video)
-        .filter_map(|s| {
-            let t = free.remove(free.iter().position(|t| norm(&t.title) == norm(&s.title))?);
-            if t.video_id == s.video_id {
-                return None;
-            }
-            Some((s.video_id.clone(), t.video_id.clone(), serde_json::to_string(t).ok()?))
-        })
-        .collect()
+    crate::pages::album(&state, id).await
 }
 
 /// An artist page. `id` is the channel browseId (`UC…`).
@@ -1893,39 +1679,10 @@ pub async fn start_radio(
 
 // --- write actions (context/01 ✎, context/15) ----------------------------------------------
 
-fn require_login(state: &Arc<AppState>) -> Result<&innertube::YouTubeClient, String> {
-    if !state.it.is_logged_in() {
-        return Err("Sign in first to use this.".into());
-    }
-    metadata_client(state)
-}
-
-/// Like, dislike, or clear a track's rating. One command for all three: YouTube's states are
-/// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
+/// Like, dislike, or clear a track's rating (`writes::rate`).
 #[tauri::command]
 pub async fn rate(state: St<'_>, video_id: String, rating: Rating) -> Result<(), String> {
-    write_rating(&state, &video_id, rating).await
-}
-
-/// The rating write and what moves with it here: the Liked Music index and the queue's copies,
-/// which the toggle-playlist hotkey reads to decide between like and unlike.
-pub(crate) async fn write_rating(
-    state: &Arc<AppState>,
-    video_id: &str,
-    rating: Rating,
-) -> Result<(), String> {
-    let client = require_login(state)?;
-    // Before the write, not after: a `refresh_from_next` round trip already in flight was asked
-    // before this rating existed, so its answer is stale from here on either way (issue #93).
-    state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, video_id, rating).await.map_err(|e| e.to_string())?;
-    if rating == Rating::Like {
-        state.db.add_playlist_track(LIKED_MUSIC_ID, video_id);
-    } else {
-        state.db.remove_playlist_track(LIKED_MUSIC_ID, video_id);
-    }
-    state.set_queue_rating(video_id, rating).await;
-    Ok(())
+    writes::rate(&state, &video_id, rating).await
 }
 
 /// Add a song to the library (Library ▸ Songs), or take it out. `token` comes from the row's own
@@ -1949,48 +1706,8 @@ pub async fn set_album_saved(
     state.it.like_playlist(client, &playlist_id, saved).await.map_err(|e| e.to_string())
 }
 
-/// Login, plus the guard every playlist edit needs. Two ids never reach `edit_playlist`: On Repeat
-/// has no YouTube playlist behind it, and Liked Music is an auto-playlist YouTube edits through the
-/// rating endpoint instead. Both answer 400 there.
-pub(crate) fn editable_playlist<'a>(
-    state: &'a Arc<AppState>,
-    playlist_id: &str,
-) -> Result<&'a innertube::YouTubeClient, String> {
-    if playlist_id == ON_REPEAT_ID {
-        return Err("On Repeat builds itself from what you play.".into());
-    }
-    if playlist_id == LIKED_MUSIC_ID {
-        return Err("Liked Music follows your likes; like the song instead.".into());
-    }
-    // The commands that edit one dispatch before they get here. This is the net for any that
-    // doesn't, so a playlist on this machine can never reach YouTube as an id it has never seen.
-    if is_local_playlist(playlist_id) {
-        return Err("This playlist is on this device, so that isn't available for it.".into());
-    }
-    require_login(state)
-}
-
-/// Liked Music. It is indexed like the rest, because a search row is the one place YouTube tells
-/// us nothing: `search` responses carry no `likeStatus` at all (live-checked 2026-08-28), so
-/// membership of this list is the only way a result can draw its heart filled. Not shown in the
-/// "saved in" chip, though: the thumbs-up already says it (the UI filters it out there).
-pub(crate) const LIKED_MUSIC_ID: &str = "VLLM";
-/// When the index was last crawled, as unix seconds. `_v2`: the key changed when Liked Music joined
-/// the index, so an install with a fresh stamp re-crawled once instead of showing hearts empty for
-/// another six hours.
-pub(crate) const PLAYLIST_INDEX_STAMP: &str = "playlist_index_synced_at_v2";
-/// The library playlists the last crawl found this account can't edit (saved from someone else),
-/// as a JSON array of ids. The add-to-playlist picker leaves them out (#651).
-pub(crate) const PLAYLIST_INDEX_READONLY: &str = "playlist_index_readonly";
-/// What `add_to_playlist` rejects with when YouTube refuses the add because the playlist belongs
-/// to someone else. A code, not a sentence: the UI words it in the user's language.
-const NOT_EDITABLE: &str = "not_editable";
-/// What the collaboration commands reject with, codes like [`NOT_EDITABLE`]: YouTube wouldn't
-/// open the playlist; it wouldn't and the playlist is left unlisted (the trip back to private
-/// failed too); the invite link no longer works.
-const COLLAB_REFUSED: &str = "collab_refused";
-const COLLAB_LEFT_UNLISTED: &str = "collab_left_unlisted";
-const INVITE_INVALID: &str = "invite_invalid";
+use crate::state::{PLAYLIST_INDEX_READONLY, PLAYLIST_INDEX_STAMP};
+use crate::writes::INVITE_INVALID;
 /// How long the membership index is trusted before a re-crawl. Adds and removes made in this app
 /// patch it as they happen, so this window only ever covers edits made somewhere else.
 const PLAYLIST_INDEX_TTL_SECS: i64 = 6 * 3600;
@@ -2103,19 +1820,8 @@ pub async fn add_to_playlist(
     video_id: String,
     allow_duplicates: Option<bool>,
 ) -> Result<bool, String> {
-    let client = editable_playlist(&state, &playlist_id)?;
-    let added = state
-        .it
-        .playlist_add(client, &playlist_id, &video_id, allow_duplicates.unwrap_or(false))
+    writes::add_to_playlist(&state, &playlist_id, &video_id, allow_duplicates.unwrap_or(false))
         .await
-        .map_err(|e| match e {
-            innertube::Error::PlaylistNotEditable => NOT_EDITABLE.to_owned(),
-            e => e.to_string(),
-        })?;
-    // Also on `false`: YouTube refusing a duplicate means the playlist holds the track, which is
-    // exactly what the index should say. A stale index is how it got asked in the first place.
-    state.db.add_playlist_track(&playlist_id, &video_id);
-    Ok(added)
 }
 
 #[tauri::command]
@@ -2125,47 +1831,18 @@ pub async fn remove_from_playlist(
     video_id: String,
     set_video_id: String,
 ) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        let row = set_video_id.parse().map_err(|_| GONE.to_string())?;
-        return remove_local_rows(&state, &playlist_id, &[row]);
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_remove(client, &playlist_id, &video_id, &set_video_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    state.db.remove_playlist_track(&playlist_id, &video_id);
-    Ok(())
+    writes::remove_from_playlist(&state, &playlist_id, &video_id, &set_video_id).await
 }
 
-/// Remove several tracks from one playlist in a single request (the bulk bar's Remove).
-///
-/// All or nothing: YouTube applies the whole action list or rejects it, so the UI can revert its
-/// optimistic removal on an error without working out which rows made it.
+/// Remove several tracks from one playlist in a single request (the bulk bar's Remove). All or
+/// nothing; see `writes::remove_many_from_playlist`.
 #[tauri::command]
 pub async fn remove_many_from_playlist(
     state: St<'_>,
     playlist_id: String,
     tracks: Vec<(String, String)>,
 ) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        let rows = tracks
-            .iter()
-            .map(|(_, row)| row.parse().map_err(|_| GONE.to_string()))
-            .collect::<Result<Vec<i64>, _>>()?;
-        return remove_local_rows(&state, &playlist_id, &rows);
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_remove_many(client, &playlist_id, &tracks)
-        .await
-        .map_err(|e| e.to_string())?;
-    for (video_id, _) in &tracks {
-        state.db.remove_playlist_track(&playlist_id, video_id);
-    }
-    Ok(())
+    writes::remove_many_from_playlist(&state, &playlist_id, &tracks).await
 }
 
 /// Move a track within a playlist. `before_set_video_id` None = move to the end;
@@ -2206,23 +1883,10 @@ pub async fn create_playlist(
     title: String,
     local: Option<bool>,
 ) -> Result<String, String> {
-    if local.unwrap_or(false) {
-        let title = title.trim();
-        if title.is_empty() {
-            return Err("Give the playlist a name.".into());
-        }
-        let id = state.db.create_local_playlist(title, crate::db::now_secs()).map_err(db_err)?;
-        return Ok(format!("{LOCAL_PLAYLIST_PREFIX}{id}"));
-    }
-    let client = require_login(&state)?;
-    state.it.create_playlist(client, &title).await.map_err(|e| e.to_string())
+    writes::create_playlist(&state, &title, local.unwrap_or(false)).await
 }
 
-/// Open a playlist you own to collaborators, or close it again. Opening answers a fresh invite
-/// link; closing answers `None`.
-///
-/// `make_unlisted`: the playlist is private, which takes no collaborators, so it goes unlisted
-/// first, and back to private if collaboration still doesn't open.
+/// Open a playlist you own to collaborators, or close it again ([`writes::set_playlist_collaboration`]).
 #[tauri::command]
 pub async fn set_playlist_collaboration(
     state: St<'_>,
@@ -2230,56 +1894,19 @@ pub async fn set_playlist_collaboration(
     enabled: bool,
     make_unlisted: Option<bool>,
 ) -> Result<Option<String>, String> {
-    let client = editable_playlist(&state, &playlist_id)?;
-    if !enabled {
-        state
-            .it
-            .playlist_disable_collaboration(client, &playlist_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        state.db.delete_setting(&collab_key(&playlist_id));
-        return Ok(None);
-    }
-    let unlisted = make_unlisted.unwrap_or(false);
-    if unlisted {
-        state
-            .it
-            .playlist_edit_details(client, &playlist_id, None, None, Some("UNLISTED"))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    match state.it.playlist_enable_collaboration(client, &playlist_id, unlisted).await {
-        Ok(link) => {
-            state.db.set_setting(&collab_key(&playlist_id), "1");
-            Ok(Some(link))
-        }
-        Err(e) => {
-            if unlisted {
-                let private = Some("PRIVATE");
-                if let Err(err) =
-                    state.it.playlist_edit_details(client, &playlist_id, None, None, private).await
-                {
-                    tracing::warn!(error = %err, "playlist left unlisted after collaboration failed");
-                    return Err(COLLAB_LEFT_UNLISTED.to_owned());
-                }
-            }
-            Err(match e {
-                innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
-                e => e.to_string(),
-            })
-        }
-    }
+    writes::set_playlist_collaboration(
+        &state,
+        &playlist_id,
+        enabled,
+        make_unlisted.unwrap_or(false),
+    )
+    .await
 }
 
-/// Another invite link for a playlist already open to collaborators. Never closes it, so a reply
-/// without a link leaves everyone who joined where they are.
+/// Another invite link for a playlist already open to collaborators. Never closes it.
 #[tauri::command]
 pub async fn playlist_invite_link(state: St<'_>, playlist_id: String) -> Result<String, String> {
-    let client = editable_playlist(&state, &playlist_id)?;
-    state.it.playlist_invite_link(client, &playlist_id).await.map_err(|e| match e {
-        innertube::Error::CollaborationRefused => COLLAB_REFUSED.to_owned(),
-        e => e.to_string(),
-    })
+    writes::playlist_invite_link(&state, &playlist_id).await
 }
 
 /// Join a collaborative playlist with the `jct` token from its invite link. `false`: YouTube
@@ -2320,11 +1947,8 @@ pub async fn join_playlist_collaboration(
     Ok(true)
 }
 
-/// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility.
-///
-/// Each field is `None` when the user left it alone, and only what changed is sent: an edit of
-/// the name must not blank a description we failed to read back off the page. `privacy` is
-/// YouTube's own word: `PUBLIC`, `UNLISTED` or `PRIVATE`.
+/// Edit a playlist you own, from the "Edit playlist" dialog: name, description, visibility. Each
+/// field is `None` when the user left it alone ([`writes::edit_playlist_details`]).
 #[tauri::command]
 pub async fn edit_playlist_details(
     state: St<'_>,
@@ -2333,248 +1957,29 @@ pub async fn edit_playlist_details(
     description: Option<String>,
     privacy: Option<String>,
 ) -> Result<(), String> {
-    // Nobody else can see a playlist on this machine, so there is no visibility to set.
-    if is_local_playlist(&playlist_id) {
-        let name = name.as_deref().map(str::trim);
-        if name == Some("") {
-            return Err("Give the playlist a name.".into());
-        }
-        let key = local_key(&playlist_id)?;
-        return state
-            .db
-            .edit_local_playlist(key, name, description.as_deref(), crate::db::now_secs())
-            .map_err(db_err);
-    }
-    if privacy.as_deref().is_some_and(|p| !matches!(p, "PUBLIC" | "UNLISTED" | "PRIVATE")) {
-        return Err(format!("Unknown playlist privacy {privacy:?}."));
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_edit_details(
-            client,
-            &playlist_id,
-            name.as_deref(),
-            description.as_deref(),
-            privacy.as_deref(),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    // A private playlist takes no collaborators.
-    if privacy.as_deref() == Some("PRIVATE") {
-        state.db.delete_setting(&collab_key(&playlist_id));
-    }
-    Ok(())
+    writes::edit_playlist_details(
+        &state,
+        &playlist_id,
+        name.as_deref(),
+        description.as_deref(),
+        privacy.as_deref(),
+    )
+    .await
 }
 
-/// Custom playlist artwork, in both places it lives.
-///
-/// Setting one is local-first: the picked image is copied in beside the local-music covers and
-/// answered straight back, then pushed to YouTube Music in the background (`sync_cover`), because
-/// the upload is three round trips and nobody should watch a spinner for their own file.
-///
-/// Dropping one waits, and that is deliberate. Once a cover has been up there, YouTube's own
-/// thumbnail *is* that cover, so a local-first removal would fall back to the very image being
-/// removed and only reach the rebuilt collage a beat later: two swaps, the first of them pointless.
-/// The clear is a single small call, so it answers with the thumbnail YouTube rebuilt and the UI
-/// changes once.
+/// Custom playlist artwork, in both places it lives ([`writes::set_playlist_cover`]).
 #[tauri::command]
 pub async fn set_playlist_cover(
-    app: tauri::AppHandle,
     state: St<'_>,
     playlist_id: String,
     path: Option<String>,
-) -> Result<CoverResult, String> {
-    let key = cover_key(&playlist_id);
-    let stored = state.db.get_setting(&key);
-    let Some(src) = path else {
-        // YouTube first, so the local copy is still on screen while it answers. Its refusal is
-        // never fatal though: dropping the cover from this machine is what the user clicked, and
-        // an account that was not allowed to set one up there has nothing to clear anyway.
-        let thumbnail = match clear_cover_on_youtube(&state, &playlist_id).await {
-            Ok(t) => {
-                state.db.delete_setting(&synced_key(&playlist_id));
-                t
-            }
-            Err(e) => {
-                tracing::warn!(playlist_id, error = %e, "custom cover not cleared on YouTube Music");
-                // Only worth saying when a cover of ours actually reached the account: otherwise
-                // there was nothing up there to keep, and the warning would be a lie.
-                if state.db.get_setting(&synced_key(&playlist_id)).is_some() {
-                    let _ = state.app.emit(
-                        "cover-error",
-                        serde_json::json!({
-                            "message": "Removed here, but YouTube Music kept its copy.",
-                        }),
-                    );
-                }
-                None
-            }
-        };
-        state.db.delete_setting(&key);
-        if let Some(old) = stored {
-            let _ = std::fs::remove_file(old);
-        }
-        return Ok(CoverResult { cover: None, thumbnail });
-    };
-    store_cover(&app, &state, &playlist_id, std::path::Path::new(&src))
-}
-
-/// Copy an image in as a playlist's artwork, answer the local copy, and send it on to YouTube
-/// Music in the background. The picker's half of [`set_playlist_cover`], and how a Spotify import
-/// carries the playlist's own cover over (#375).
-pub(crate) fn store_cover(
-    app: &tauri::AppHandle,
-    state: &Arc<AppState>,
-    playlist_id: &str,
-    src: &std::path::Path,
-) -> Result<CoverResult, String> {
-    use tauri::Manager;
-    // What YouTube's uploader will take. WebP is not on the list: it answers 415 for one, and a
-    // cover that only works on this machine is worse than one the picker never offered.
-    const IMAGE_EXTS: [&str; 3] = ["jpg", "jpeg", "png"];
-
-    let key = cover_key(playlist_id);
-    let stored = state.db.get_setting(&key);
-    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if !IMAGE_EXTS.contains(&ext.as_str()) {
-        return Err("Pick a JPEG or PNG image: YouTube Music won't take anything else.".into());
-    }
-    // ponytail: a flat size cap instead of downscaling. It keeps a 40px sidebar thumb from
-    // decoding a camera raw in the webview and the upload from swallowing one; reach for the
-    // `image` crate and a real resize only if 8 MB turns out to bother anyone.
-    const MAX_BYTES: u64 = 8 * 1024 * 1024;
-    if src.metadata().map(|m| m.len()).unwrap_or(0) > MAX_BYTES {
-        return Err("That image is over 8 MB. Pick a smaller one.".into());
-    }
-    let dir = crate::local::covers_dir(app).join("playlists");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Timestamped, so replacing a cover can't be served out of the webview's cache under the name
-    // it already has. The id is filtered to filename characters rather than trusted: it arrives
-    // from the UI, and a `..` in it would write outside this directory.
-    let stem: String = playlist_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    let dest = dir.join(format!("{stem}-{}.{ext}", crate::db::now_secs()));
-    std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
-    // Only now is the cover it replaces safe to unlink. Dropping it any earlier means a picked
-    // file this command goes on to refuse (wrong format, too big, unreadable) takes the artwork
-    // already on screen down with it, and the toast talks about the new file while the old one is
-    // the thing that just disappeared.
-    if let Some(old) = stored {
-        let _ = std::fs::remove_file(old);
-    }
-    let dest = dest.to_string_lossy().to_string();
-    // The covers directory is allowed recursively at startup, but the first cover on a fresh
-    // install is written after that ran, so name this file explicitly too.
-    let _ = app.asset_protocol_scope().allow_file(&dest);
-    state.db.set_setting(&key, &dest);
-    sync_cover(state, playlist_id, dest.clone());
-    Ok(CoverResult { cover: Some(dest), thumbnail: None })
-}
-
-/// What the UI needs to draw after a cover changed: where the local copy is, and (on a removal)
-/// the thumbnail YouTube rebuilt in its place.
-#[derive(serde::Serialize)]
-pub struct CoverResult {
-    cover: Option<String>,
-    thumbnail: Option<String>,
-}
-
-/// Send the cover on to YouTube Music behind the picker's back: the local copy is already on
-/// screen, and the upload is a three-call round trip nobody should wait through.
-///
-/// A failure is a toast, not a rollback: the artwork is still right here, and it is still this
-/// playlist's cover on this machine. Signed out (or On Repeat, which YouTube has never heard of),
-/// there is nothing to sync and local is all there ever was.
-fn sync_cover(state: &Arc<AppState>, playlist_id: &str, path: String) {
-    if playlist_id == ON_REPEAT_ID || is_local_playlist(playlist_id) || !state.it.is_logged_in() {
-        return;
-    }
-    let state = Arc::clone(state);
-    let playlist_id = playlist_id.to_owned();
-    tauri::async_runtime::spawn(async move {
-        let Some(client) = state.clients.get(innertube::METADATA_CLIENT) else {
-            return;
-        };
-        // Read here, not on the command's thread: the file was just written and the caller has its
-        // answer already.
-        let result = match std::fs::read(&path) {
-            Ok(image) => state.it.playlist_set_cover(client, &playlist_id, image).await,
-            Err(e) => Err(innertube::Error::Other(e.to_string())),
-        };
-        match result {
-            // Remembered so a later removal knows whether YouTube has anything of ours to drop.
-            Ok(()) => state.db.set_setting(&synced_key(&playlist_id), "1"),
-            Err(e) => {
-                tracing::warn!(playlist_id, error = %e, "playlist cover didn't reach YouTube Music");
-                let message = match e {
-                    // The one refusal with a known cause and no fix inside this app. Say it once,
-                    // plainly, and leave the cover where it already is: on this machine.
-                    innertube::Error::CoverRefused => format!("Artwork saved on this device. {e}"),
-                    e => format!("Artwork saved here, but the upload to YouTube Music failed: {e}"),
-                };
-                let _ = state.app.emit("cover-error", serde_json::json!({ "message": message }));
-            }
-        }
-    });
-}
-
-/// Drop the custom thumbnail from the account, answering the one YouTube rebuilt from the tracks.
-/// Nothing to do (and nothing to answer with) when there is no account behind the playlist.
-async fn clear_cover_on_youtube(
-    state: &Arc<AppState>,
-    playlist_id: &str,
-) -> Result<Option<String>, String> {
-    if playlist_id == ON_REPEAT_ID || is_local_playlist(playlist_id) || !state.it.is_logged_in() {
-        return Ok(None);
-    }
-    let client = metadata_client(state)?;
-    state.it.playlist_clear_cover(client, playlist_id).await.map_err(|e| e.to_string())
-}
-
-fn cover_key(playlist_id: &str) -> String {
-    // Browse ids arrive `VL`-prefixed and playlist ids don't; one playlist, one key either way.
-    format!("playlist_cover:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
-}
-
-/// Set while a playlist was opened to collaborators from here. See `get_playlist`.
-fn collab_key(playlist_id: &str) -> String {
-    format!("playlist_collab:{}", playlist_id.strip_prefix("VL").unwrap_or(playlist_id))
-}
-
-/// Set once a cover of ours has actually landed on the account, so a removal knows whether there
-/// is anything up there to warn about failing to clear.
-fn synced_key(playlist_id: &str) -> String {
-    format!("{}:synced", cover_key(playlist_id))
-}
-
-/// The custom artwork stored for a playlist, if the file is still there. The user owns that
-/// directory and can empty it, and a dead path renders as a broken image.
-fn custom_cover(state: &Arc<AppState>, playlist_id: &str) -> Option<String> {
-    let path = state.db.get_setting(&cover_key(playlist_id))?;
-    std::path::Path::new(&path).is_file().then_some(path)
+) -> Result<writes::CoverResult, String> {
+    writes::set_playlist_cover(&state, &playlist_id, path.as_deref()).await
 }
 
 #[tauri::command]
 pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        state.db.delete_local_playlist(local_key(&playlist_id)?).map_err(db_err)?;
-        // Its artwork was a copy made for it, so it goes too.
-        if let Some(cover) = state.db.get_setting(&cover_key(&playlist_id)) {
-            let _ = std::fs::remove_file(cover);
-            state.db.delete_setting(&cover_key(&playlist_id));
-        }
-        crate::import::forget_source(&state, &playlist_id);
-        return Ok(());
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state.it.delete_playlist(client, &playlist_id).await.map_err(|e| e.to_string())?;
-    state.db.forget_playlist(&playlist_id);
-    state.db.delete_setting(&collab_key(&playlist_id));
-    crate::import::forget_source(&state, &playlist_id);
-    Ok(())
+    writes::delete_playlist(&state, &playlist_id).await
 }
 
 // --- playlists on this machine (issue #251) --------------------------------------------------
@@ -2582,90 +1987,7 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
 // edit, cover, delete), and each one answers it from SQLite before any of the YouTube path runs.
 // That is what lets every playlist surface in the UI take both kinds without branching.
 
-pub(crate) const GONE: &str = "This playlist is no longer on this device.";
-
-/// `LOCALPLAYLIST:<n>` → n. An id with the prefix and no number is still not YouTube's, so it is
-/// an error rather than a fall-through to a browse YouTube would 400.
-pub(crate) fn local_key(id: &str) -> Result<i64, String> {
-    id.strip_prefix(LOCAL_PLAYLIST_PREFIX).and_then(|n| n.parse().ok()).ok_or_else(|| GONE.into())
-}
-
-pub(crate) fn db_err(e: rusqlite::Error) -> String {
-    match e {
-        rusqlite::Error::QueryReturnedNoRows => GONE.into(),
-        e => e.to_string(),
-    }
-}
-
-/// The library card. The subtitle is English on purpose: Rust never learns the UI language, so
-/// `api.ts` rewords it on the way in, the same as On Repeat's.
-fn local_playlist_card(state: &Arc<AppState>, p: &crate::db::LocalPlaylist) -> BrowseItem {
-    let id = format!("{LOCAL_PLAYLIST_PREFIX}{}", p.id);
-    // A cover the user picked, else the first track's art, which is what YouTube shows for a
-    // playlist too short for its four-track collage.
-    let thumbnail = custom_cover(state, &id).or_else(|| {
-        let first = p.first_song.as_deref()?;
-        serde_json::from_str::<SongItem>(first).ok()?.thumbnail
-    });
-    BrowseItem {
-        kind: "playlist",
-        id,
-        title: p.title.clone(),
-        subtitle: Some(format!("{} songs", p.count)),
-        thumbnail,
-        duration: None,
-        album_id: None,
-        artist_runs: Vec::new(),
-        play_count: None,
-        is_video: false,
-        is_upload: false,
-        explicit: false,
-    }
-}
-
-fn local_playlist_page(state: &Arc<AppState>, id: &str) -> Result<PlaylistPage, String> {
-    let key = local_key(id)?;
-    let p = state.db.local_playlist(key).ok_or(GONE)?;
-    // The row id rides as the `set_video_id`, the handle every removal path already sends back.
-    // A row whose JSON no longer parses (a `SongItem` shape change) is skipped, not fatal.
-    let items: Vec<SongItem> = state
-        .db
-        .local_playlist_tracks(key)
-        .into_iter()
-        .filter_map(|(row, json, added_at)| {
-            let song: SongItem = serde_json::from_str(&json).ok()?;
-            Some(SongItem { set_video_id: Some(row.to_string()), added_at: Some(added_at), ..song })
-        })
-        .collect();
-    Ok(PlaylistPage {
-        title: Some(p.title),
-        subtitle: Some(format!("{} songs", items.len())), // the page words its own count
-        thumbnail: items.first().and_then(|s| s.thumbnail.clone()),
-        description: (!p.description.is_empty()).then_some(p.description),
-        privacy: None,
-        cover: custom_cover(state, id),
-        items,
-        continuation: None, // it is all here: nothing to page through
-        owned: true,
-        collaborative: false,
-        contributor: false,
-        sort_menu: None, // no server to keep an order, so every sort is done on the page
-        suggestions: None, // YouTube suggests only for its own playlists
-    })
-}
-
-/// What a track keeps once it is in a playlist: the song, none of the context it was added from
-/// (`shed_queue_context`), and no snapshot of account state that would go stale behind it. The
-/// rating is read live (the override map, the saved-in index), and Library ▸ Songs tokens are
-/// minted per row for one account while these playlists belong to none.
-pub(crate) fn playlist_row(s: SongItem) -> SongItem {
-    SongItem { rating: None, library: None, ..shed_queue_context(s) }
-}
-
-fn remove_local_rows(state: &Arc<AppState>, playlist_id: &str, rows: &[i64]) -> Result<(), String> {
-    let key = local_key(playlist_id)?;
-    state.db.remove_local_playlist_tracks(key, rows, crate::db::now_secs()).map_err(db_err)
-}
+pub(crate) use crate::writes::playlist_row;
 
 /// Just the playlists on this machine, as library cards. The UI re-reads these after every edit
 /// (the count and the artwork follow the tracks), and falls back on them when the account's
@@ -2685,16 +2007,7 @@ pub async fn add_to_local_playlist(
     playlist_id: String,
     items: Vec<SongItem>,
 ) -> Result<Vec<bool>, String> {
-    let key = local_key(&playlist_id)?;
-    let rows = items
-        .into_iter()
-        .map(|song| {
-            let song = playlist_row(song);
-            let json = serde_json::to_string(&song).map_err(|e| e.to_string())?;
-            Ok((song.video_id, json))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    state.db.add_local_playlist_tracks(key, &rows, crate::db::now_secs()).map_err(db_err)
+    writes::add_to_local_playlist(&state, &playlist_id, items)
 }
 
 #[tauri::command]
@@ -2868,7 +2181,7 @@ pub async fn import_resolve(
 /// tiles without waiting for anyone to click a dead one.
 #[tauri::command]
 pub async fn get_local_library(state: St<'_>) -> Result<crate::local::LocalLibrary, String> {
-    scan_local(&state).await
+    crate::local::rescan(&state).await
 }
 
 #[tauri::command]
@@ -2877,7 +2190,7 @@ pub async fn add_local_folder(
     path: String,
 ) -> Result<crate::local::LocalLibrary, String> {
     crate::local::add_folder(&state.db, path);
-    scan_local(&state).await
+    crate::local::rescan(&state).await
 }
 
 /// Stop watching a folder. Its tracks disappear from the library on the rescan that follows (they
@@ -2888,20 +2201,7 @@ pub async fn remove_local_folder(
     path: String,
 ) -> Result<crate::local::LocalLibrary, String> {
     crate::local::remove_folder(&state.db, &path);
-    scan_local(&state).await
-}
-
-/// Disk IO + tag parsing off the async runtime's worker threads.
-async fn scan_local(state: &Arc<AppState>) -> Result<crate::local::LocalLibrary, String> {
-    let app = state.app.clone();
-    let state = state.clone();
-    let covers = crate::local::covers_dir(&state.app);
-    let lib = tauri::async_runtime::spawn_blocking(move || crate::local::scan(&state.db, &covers))
-        .await
-        .map_err(|e| e.to_string())?;
-    // Artwork reaches the page over the asset protocol, which starts out allowing nothing.
-    crate::local::allow_covers(&app, &lib.songs);
-    Ok(lib)
+    crate::local::rescan(&state).await
 }
 
 // --- Device link (crate::devicelink) -------------------------------------------------------
@@ -3968,7 +3268,6 @@ pub async fn karaoke_model_status(
 pub async fn karaoke_model_download(
     state: State<'_, Arc<AppState>>,
     engine: State<'_, Arc<crate::karaoke::KaraokeEngine>>,
-    app: tauri::AppHandle,
     manager: State<'_, Arc<crate::karaoke_model::ModelManager>>,
     model: String,
 ) -> Result<(), String> {
@@ -3978,7 +3277,7 @@ pub async fn karaoke_model_download(
     let engine = engine.inner().clone();
     let state = state.inner().clone();
     tauri::async_runtime::spawn(async move {
-        if mgr.download(&app, id).await.is_ok() {
+        if mgr.download(&state.app, id).await.is_ok() {
             if engine.is_enabled() && engine.model() == id {
                 engine.wake();
                 state.karaoke_repush_wants().await;
@@ -4242,6 +3541,7 @@ mod tests {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             },
             watching,
             official,
@@ -4265,113 +3565,5 @@ mod tests {
         let picked = pick_live((1..=5).map(|n| one(&n.to_string(), n)).collect());
         let ids: Vec<_> = picked.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["5", "4", "3"]);
-    }
-
-    #[test]
-    fn on_repeat_rows_shed_the_queue_slot_they_were_played_from() {
-        let played = SongItem {
-            video_id: "abc".into(),
-            title: "Grace".into(),
-            queued: true,
-            queued_by: Some("simohypers".into()),
-            autoplay: true,
-            set_video_id: Some("SVI".into()),
-            ..Default::default()
-        };
-        let row = shed_queue_context(played.clone());
-        assert_eq!(
-            row,
-            SongItem { video_id: "abc".into(), title: "Grace".into(), ..Default::default() }
-        );
-        assert_eq!(row.title, played.title, "the song itself survives");
-    }
-
-    fn heard(id: &str, title: &str) -> SongItem {
-        SongItem {
-            video_id: id.into(),
-            title: title.into(),
-            artists: "underscores".into(),
-            artist_id: Some("UCunderscores".into()),
-            album: Some("fishmonger".into()),
-            album_id: Some("MPREb_old".into()),
-            explicit: true,
-            ..Default::default()
-        }
-    }
-
-    fn album_card(
-        id: &str,
-        title: &str,
-        by: &str,
-        by_id: Option<&str>,
-        explicit: bool,
-    ) -> BrowseItem {
-        BrowseItem {
-            kind: "album",
-            id: id.into(),
-            title: title.into(),
-            subtitle: Some(format!("Album • {by} • 2021")),
-            thumbnail: None,
-            duration: None,
-            album_id: None,
-            artist_runs: vec![innertube::models::metadata::ArtistRun {
-                text: by.into(),
-                id: by_id.map(Into::into),
-            }],
-            play_count: None,
-            is_video: false,
-            is_upload: false,
-            explicit,
-        }
-    }
-
-    /// #797: the re-release has the album's title and artist, and is as explicit as it was.
-    #[test]
-    fn a_taken_down_album_is_found_by_its_title_and_artist() {
-        let songs = [heard("a", "The fish song")];
-        let pick =
-            |cards: &[BrowseItem]| replacement("MPREb_old", &songs, cards).map(|c| c.id.clone());
-        let cards = [
-            album_card("MPREb_old", "fishmonger", "underscores", Some("UCunderscores"), true),
-            album_card(
-                "MPREb_bsides",
-                "fishmonger (b-sides and demos)",
-                "underscoresfan79",
-                None,
-                false,
-            ),
-            album_card("MPREb_clean", "Fishmonger", "underscores", Some("UCunderscores"), false),
-            album_card("MPREb_new", "fishmonger", "underscores", None, true),
-        ];
-        assert_eq!(pick(&cards).as_deref(), Some("MPREb_new"), "explicit, matched by name");
-        assert_eq!(pick(&cards[..3]).as_deref(), Some("MPREb_clean"), "clean when that's all");
-        assert_eq!(pick(&cards[..2]), None, "not itself, nor another title");
-        let tribute = [album_card("MPREb_t", "fishmonger", "Someone Else", Some("UCx"), true)];
-        assert_eq!(pick(&tribute), None, "another artist's album of the same name");
-    }
-
-    #[test]
-    fn plays_move_onto_the_track_of_the_same_title_once() {
-        let new = |id: &str, title: &str| SongItem {
-            album_id: Some("MPREb_new".into()),
-            ..heard(id, title)
-        };
-        let tracks = [new("n1", "The fish song"), new("n2", "70%"), new("same", "Bozo bozo bozo")];
-        let mv = SongItem { is_video: true, ..heard("mv", "The fish song") };
-        let moves = pair_tracks(
-            &[
-                mv,
-                heard("o1", "the FISH song"),
-                heard("o2", "70%"),
-                heard("o3", "70%"),
-                heard("same", "Bozo bozo bozo"),
-                heard("o4", "Dropped from the re-release"),
-            ],
-            &tracks,
-        );
-        let ids: Vec<_> = moves.iter().map(|(a, b, _)| (a.as_str(), b.as_str())).collect();
-        assert_eq!(ids, [("o1", "n1"), ("o2", "n2")]);
-        let json: SongItem = serde_json::from_str(&moves[0].2).unwrap();
-        assert_eq!(json, tracks[0], "the new track is what the history shows from now on");
     }
 }

@@ -44,6 +44,7 @@ const ENV_KEYS: &[&str] = &[
     "LIMUSIC_MPV_LOG",
     "LIMUSIC_PROXY",
     "LIMUSIC_DISABLED_CLIENTS",
+    "LIMUSIC_CIPHER",
     "WEBKIT_DISABLE_DMABUF_RENDERER",
     "WEBKIT_DMABUF_RENDERER_FORCE_SHM",
     "WEBKIT_USE_SKIA_FOR_COMPOSITION",
@@ -342,17 +343,15 @@ mod tests {
 
     #[test]
     fn redaction_takes_the_username_out_of_an_appimage_path() {
-        // The only test that touches HOME. Tests share a process, so the value is distinctive
-        // enough not to appear in any other test's input, and the old one is put back.
-        let saved = std::env::var("HOME").ok();
-        std::env::set_var("HOME", "/home/diag-user-7q");
+        // The real home, not a made-up one: setting HOME for this test raced the mock webview in
+        // `app_commands_answer_only_the_ui`, which creates its data dir under HOME.
+        let home = ["HOME", "USERPROFILE"]
+            .iter()
+            .find_map(|v| std::env::var(v).ok().filter(|h| h.len() > 1))
+            .expect("a home directory");
         let out =
-            redact("Env: RUST_LOG=info, APPIMAGE=/home/diag-user-7q/Downloads/limusic.AppImage\n");
-        match saved {
-            Some(home) => std::env::set_var("HOME", home),
-            None => std::env::remove_var("HOME"),
-        }
-        assert!(!out.contains("diag-user-7q"), "username survived redaction:\n{out}");
+            redact(&format!("Env: RUST_LOG=info, APPIMAGE={home}/Downloads/limusic.AppImage\n"));
+        assert!(!out.contains(&home), "username survived redaction:\n{out}");
         assert!(out.contains("Env: RUST_LOG=info, APPIMAGE=~/Downloads/limusic.AppImage"), "{out}");
     }
 

@@ -1,0 +1,140 @@
+//! Settings ▸ About: what Limusic is and which version this is, where to get help or chip in, and
+//! the bug form.
+
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, Window};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::{ActiveTheme as _, Icon};
+
+use super::super::tracks::Hi;
+use super::super::widgets;
+use super::rows::{Row, Section};
+use super::Settings;
+use crate::i18n::t;
+use crate::theme;
+
+const DISCORD_URL: &str = "https://discord.gg/jWWydPV3FF";
+const KOFI_URL: &str = "https://ko-fi.com/simohypers";
+
+// shortcut: no Copy or Save diagnostics rows yet: the report (`src-tauri/src/diagnostics.rs`) and
+// its redaction live in the Tauri app. Move them into core, then add the rows.
+impl Settings {
+    pub(super) fn about(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
+        let version = crate::version();
+        let theme = cx.theme();
+        let (primary, muted, border) = (theme.primary, theme.muted_foreground, theme.border);
+        let hero = div()
+            .rounded(theme::radius_xl())
+            .border_1()
+            .border_color(border)
+            .bg(linear_gradient(
+                135.,
+                linear_color_stop(primary.opacity(0.08), 0.),
+                linear_color_stop(primary.opacity(0.), 1.),
+            ))
+            .px_4()
+            .py_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_family(theme::heading())
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Limusic"),
+                    )
+                    .child(
+                        div()
+                            .rounded_full()
+                            .bg(primary.opacity(0.12))
+                            .px_2()
+                            .py(px(2.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(primary)
+                            .child(format!("v{version}")),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .max_w(px(560.))
+                    .text_xs()
+                    .line_height(px(19.5))
+                    .text_color(muted)
+                    .child(t("settings.about.description_native")),
+            );
+        let link = |id: &'static str, icon: &'static str, label: String, url: &'static str| {
+            widgets::button(id)
+                .secondary()
+                .rounded_full()
+                .px_3()
+                .icon(Icon::new(Hi(icon)))
+                .label(label)
+                .on_click(move |_, _, cx| cx.open_url(url))
+        };
+        let report = widgets::button("report-issue")
+            .primary()
+            .rounded_full()
+            .px_3()
+            .label(t("settings.about.report_issue_button"))
+            .on_click(move |_, _, cx| cx.open_url(&bug_form(&version)));
+        vec![
+            Section::bare(hero),
+            Section::new(
+                "settings.sections.support",
+                vec![
+                    Row::new("settings.about.discord")
+                        .hint("settings.about.discord_hint")
+                        .tall()
+                        .control(link(
+                            "about-discord",
+                            "DiscordIcon",
+                            t("settings.about.discord_button"),
+                            DISCORD_URL,
+                        )),
+                    Row::new("settings.about.kofi")
+                        .hint("settings.about.kofi_hint")
+                        .tall()
+                        .control(link(
+                            "about-kofi",
+                            "Coffee02Icon",
+                            t("settings.about.kofi_button"),
+                            KOFI_URL,
+                        )),
+                ],
+            ),
+            // shortcut: no update check, banner or beta rows: native has no updater before its beta
+            // (D36). No changelog either: it needs the release notes fetch the web has.
+            Section::new(
+                "settings.sections.report",
+                vec![Row::new("settings.about.report_issue")
+                    .hint("settings.about.report_issue_hint")
+                    .control(report)],
+            ),
+        ]
+    }
+}
+
+/// GitHub's bug form with the version and system filled in: its prefill reaches `input` and
+/// `textarea` fields only, so "Which system?" stays the user's one click.
+fn bug_form(version: &str) -> String {
+    let system = format!("{} {} (native GPUI build)", std::env::consts::OS, std::env::consts::ARCH);
+    let q = |s: &str| {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect::<String>()
+    };
+    format!(
+        "https://github.com/SimoHypers/limusic/issues/new?template=bug_report.yml&version={}&system={}",
+        q(version),
+        q(&system)
+    )
+}

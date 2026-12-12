@@ -2,7 +2,7 @@
 //!
 //! Separate from the SMTC session `media.rs` drives. SMTC feeds the media OSD, the volume flyout
 //! and the lock screen; the buttons on the taskbar hover preview come from `ITaskbarList3`
-//! (`ThumbBarAddButtons`) and nothing else. Clicks route back through [`crate::media::handle_event`]
+//! (`ThumbBarAddButtons`) and nothing else. Clicks route back through [`limusic_core::media::handle_event`]
 //! so the OS controls and this toolbar share one code path.
 //!
 //! Everything here runs on the main thread: `ITaskbarList3` is apartment-bound and the toolbar's
@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::Arc;
 
 use souvlaki::MediaControlEvent;
 use tauri::{AppHandle, Manager};
@@ -33,6 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, HICON, ICONINFO, ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, SM_CYICON,
     SM_CYSMICON, SYSTEM_METRICS_INDEX, WM_COMMAND, WM_SETICON,
 };
+
+use crate::state::AppState;
 
 const ID_PREV: u32 = 1;
 const ID_PLAY_PAUSE: u32 = 2;
@@ -185,10 +188,12 @@ unsafe extern "system" fn subclass_proc(
             _ => None,
         };
         if let Some(event) = event {
-            // `handle_event` only spawns onto the Tauri runtime, so this can't re-enter the borrow.
+            // `handle_event` only spawns onto the runtime, so this can't re-enter the borrow.
             BAR.with(|b| {
                 if let Some(bar) = b.borrow().as_ref() {
-                    crate::media::handle_event(&bar.app, event);
+                    if let Some(st) = bar.app.try_state::<Arc<AppState>>() {
+                        limusic_core::media::handle_event(&st.app, event);
+                    }
                 }
             });
             return LRESULT(0);

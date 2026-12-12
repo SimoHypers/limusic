@@ -43,5 +43,6 @@ pub use models::player::{
 };
 pub use rustypipe_fallback::{FallbackError, StreamCandidate};
 pub use transport::{
-    cookie_sapisid, generate_cpn, without_healing, Error, Healing, InnerTube, Session, Watchtime,
+    cookie_sapisid, generate_cpn, same_jar, without_healing, youtube_cookie_header, Error, Healing,
+    InnerTube, Session, Watchtime,
 };

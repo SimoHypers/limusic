@@ -1,0 +1,40 @@
+//! Limusic's engine: transport, player, database, orchestrator, queue, accounts, lyrics, local
+//! files and the integrations, with no window in it. A front-end implements [`host::Frontend`] and
+//! hands the engine an [`host::App`]; everything the engine wants from a window goes through that.
+
+pub mod audioproxy;
+pub mod autopause;
+pub mod blocked;
+pub mod boot;
+pub mod cipher;
+pub mod db;
+pub mod devicelink;
+pub mod discord;
+pub mod host;
+pub mod http;
+#[cfg(target_os = "linux")]
+pub mod inhibit;
+#[cfg(windows)]
+#[path = "inhibit_windows.rs"]
+pub mod inhibit;
+pub mod karaoke;
+pub mod karaoke_model;
+pub mod karaoke_runtime;
+pub mod lastfm;
+pub mod limusic;
+pub mod listenbrainz;
+pub mod listentogether;
+pub mod local;
+pub mod lyrics;
+pub mod media;
+pub mod orchestrator;
+pub mod pages;
+pub mod potoken;
+pub mod romanize;
+pub mod rt;
+pub mod state;
+pub mod stats;
+pub mod v8thread;
+pub mod videoproxy;
+pub mod watchtime;
+pub mod writes;

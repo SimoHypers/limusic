@@ -1,0 +1,434 @@
+# Native app: parity checklist
+
+What the GPUI app (`native/`) does next to the Tauri app. The goal is every feature of the Tauri
+app; once that is reached, the resource comparison runs again and we decide what comes next
+(D36 in [DECISIONS.md](DECISIONS.md)).
+
+**Taking an item:** say which one in the PR's conversation first, so two people don't build the
+same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
+Ticked items carry the commit that built them; a bare tick predates the list.
+
+Last full check: 2026-12-12, `feat/gpui-native` at 38e4b1e4 (the tester-readiness merge).
+
+## Overview
+
+| Area | Status | Area | Status |
+|---|---|---|---|
+| [Platforms](#platforms) | Linux only | [Music videos](#music-videos) | Done on Linux |
+| [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
+| [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
+| [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Not started |
+| [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
+| [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
+| [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
+| [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
+| [History](#history) | Done | [Listen Together](#listen-together) | Partial |
+| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
+| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
+| [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
+| [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
+| [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
+| [Lyrics](#lyrics) | Partial | | |
+
+## Platforms
+
+Everything below was built and checked on Linux. Reports from Windows and macOS are the most useful
+help right now: see "What to test" in [README.md](README.md).
+
+- [x] Linux on Wayland (Hyprland, NVIDIA)
+- [ ] Linux on X11
+- [ ] Linux on Intel or AMD graphics (music videos use VA-API there; only NVIDIA's decoder has run)
+- [ ] Windows 10 and 11: builds
+- [ ] Windows: starts, plays, sign-in window, media keys, window buttons
+- [ ] macOS on Apple Silicon: builds
+- [ ] macOS: starts, plays, sign-in window, media keys, window buttons
+- [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
+      waiting on a tester to confirm it
+- [ ] Music videos on Windows (WGL) and macOS (CGL): never run (D44)
+- [ ] A minimized window during a music video on X11, Windows and macOS (D44)
+
+## Foundation and shell
+
+### Engine, cipher, playback
+
+- [x] One engine in `crates/core`, shared with the Tauri app (fa6823f8)
+- [x] Cipher on V8, no webview (abbbdb6a)
+- [x] Play, skip, seek, queue
+- [x] OS media keys and now playing
+- [x] Toasts and loading skeletons
+- [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
+      (05506d35, D51)
+- [ ] Memory comes back down after a music video (about 200 MB stays for minutes after it ends)
+- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
+- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
+
+### Shell and navigation
+
+- [x] Own titlebar
+- [x] Sidebar: Home, Search, Library, Settings and playlists
+- [x] Back and forward
+- [x] Account menu
+- [x] Sidebar entry: Stats (91f702d7)
+- [x] Titlebar entry: Listen Together (b0a1861f)
+- [ ] Titlebar entry: Discord
+- [x] New playlist button (8aa6a7cc)
+- [x] Command palette (18ffbefd)
+- [ ] Zoom and scale
+- [ ] Drag and drop import
+- [ ] Open link dialog
+- [ ] Update banner
+- [ ] Changelog
+- [ ] Recap banner
+- [ ] Spotify nudge
+- [ ] Collaboration invite dialog
+- [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
+- [ ] Tray on Windows and macOS (closing the window quits there)
+
+### Keyboard shortcuts
+
+- [x] F (fullscreen video), Esc, Alt+Left and Alt+Right
+- [x] Space or `;`, seek, volume, mute, like, shuffle, repeat, next and previous, F5, player view,
+      quit (320d10fa)
+- [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
+- [x] Ctrl+K (18ffbefd)
+- [ ] Zoom keys (need zoom)
+- [ ] Global hotkeys and the Hotkeys settings tab
+
+## Pages
+
+### Home
+
+- [x] Greeting hero, search box, pinned mood chips (4027473f)
+- [x] Shelves with arrows, load more, back to top (74305e92)
+- [x] Home design pass (D57): Top picks, shelves to the edge, chips that scroll away,
+      Refresh in the header, no search box, the quieter card hover (4619467b); plain cards,
+      song shelves as cards, wide video cards (510dee21)
+- [x] Heavy rotation: this device's most played albums of 30 days, new in the native app (510dee21)
+- [x] Third pass (D59): the header's light takes the playing cover's colours and drifts while music
+      plays (e6954035); Home opens on its last feed and refreshes behind it (8d6ad561); a feed from
+      the network fades in over its skeleton (756a8307); the card of what plays is marked
+      (13cf6851); a shelf YouTube seeds shows its picture and strapline (d893ff8e)
+- [x] Fourth pass (D60): Home's known shelves take shapes of their own: Trending ranked with big
+      numbers (9a30b8da), New releases and Fresh finds led by a wide card in its colour with the
+      release kind (4aabf650), Heavy rotation's play counts as big type (3c269799), featured and
+      community playlists as wide tiles (650bb9a7), Listen again in bigger covers (b8818d8d)
+- [x] Fifth pass (D61): Home loads up to two more feed pages when the first lacks the account's
+      mixes, so Top picks leads with them, and drops YouTube shelves under four cards (6c5e1d36);
+      every other shelf takes a shape from what it holds, never the one above it (2292cc20)
+- [x] Quick picks as a paged grid of song tiles, four to a column (7629a716, the maintainer's call)
+- [x] Playlist shelves as banners, tiles in each cover's colour or large cards, the least drawn
+      first (D62, 941b1ec9)
+- [x] Around this hour: the songs this device plays at this time of day, new in the native app
+      (e3bd34f4)
+- [x] Jump back in: the albums and playlists plays last started from, kept in `native_recents`
+      (D5), as wide tiles after Top picks (7b6ed5ef)
+- [x] Sixth pass (D63, 95346054): the mixes lead the shelves as mix cards and Top picks samples
+      two from each shelf of albums or playlists; stations headed "Stations" with a STATION tag
+      and no Play all; every New releases item a lead card; tiles name a playlist's kind too;
+      Heavy rotation's count a tag on the cover
+- [x] Seventh pass (D65): the avatar and the search box back in Home's header, Refresh in the
+      titlebar beside back and forward, Trending's two-digit ranks on one line (0ea04ea9)
+- [x] Typeahead under Home's search box, the Search page's own moved into `suggest` (84140890)
+- [x] Eighth pass (D68, 61f17a9f): every row reaches the page's right edge, its cards growing when
+      it falls short; Top picks dealt from each shelf up to ten; Heavy rotation up to twelve
+      (fdc9d96a); lead cards and tiles as aura cards in their covers' own light; Latest from your
+      artists, editorial cards of each artist's newest release on their banner, new in the native
+      app
+- [x] Ninth pass (D69, 7ca60932, bac36486): cards hover slower than rows; the aura baked to the card's shape, richer
+      and without the mud; the lineup shows the artists' own photographs; the editorial card's
+      play mark without the accent disc
+- [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
+      cover (D69)
+- [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
+- [ ] Edit Home (after the design pass, D34)
+- [ ] Shortcuts row
+- [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
+      kept between sessions and read again after three days (D68, 61f17a9f)
+- [ ] The app's own sections: From your library, Forgotten favourites and the rest
+- [ ] See all list pages
+
+### Search
+
+- [x] Wash, pinned field, chips, top result, shelves, card tabs (afe6016d)
+- [x] Plays on rows (96c13f38)
+- [x] Typeahead, recent searches, Moods & Genres with tile hovers and the browse grid page
+      (1926f825, b80556b5, cf7257b4; merged a4e2359a)
+- [ ] Track selection
+- [x] Back and forward per search (515b5689)
+- [ ] Hide videos setting
+- [x] Right-click on suggestions (515b5689)
+- [x] Explicit mark (515b5689)
+
+### Library
+
+- [x] Tabs: All, Playlists, Albums, Artists, Songs, Uploads, Local (f72c0323, 1ae2be02)
+- [x] New playlist button (8aa6a7cc)
+- [ ] Import button (comes with Spotify import)
+- [ ] Subscriptions tab
+- [ ] Uploads: albums sub-tab
+- [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
+      album, artist and playlist card (d77aadd6)
+- [ ] Remove from library on Songs rows (the row's library token, or an unlike)
+- [ ] Filter and playlist search
+- [ ] Local folders: add, remove, rescan
+- [ ] Local playlists
+
+### History
+
+- [x] Day buckets with pinned headings, sleeves over a wash (d4c076f1, 4677365e; merged 41cf2645)
+- [x] Shuffle, Play all, filter
+- [x] Button in Home's header (the Tauri app has no sidebar entry either)
+
+### Album, playlist and artist pages
+
+- [x] Each page's own header and layout (f806d951, 2ce1f348)
+- [x] Past the Tauri app (D66): album and playlist headers with a big cover, a title sized to
+      fit, the maker's picture and name, the facts as badges, a compact layout for narrow
+      windows, the filter and sort under the header (978c7f31, c84198b9)
+- [x] Plays column (96c13f38)
+- [x] Play, shuffle, radio
+- [x] Header menus: Save to library (playlist), Save to playlist (album and list), Share,
+      Subscribe (artist)
+- [x] Song filter (cc98e0f8)
+- [x] Sort: YouTube's order where it offers a menu (stored on your own playlist), the rest ordered
+      here over the whole list, Play waiting for it (5b0aef23)
+- [x] Column chooser: the header, pinned once it scrolls up, and its picker; one choice for every
+      list, columns giving way as the list narrows (1a359b46)
+- [ ] The page menu's Play next and Add to queue in the sort on screen (they queue YouTube's order)
+- [ ] Scroll to end, beside the sort
+- [x] Past the Tauri app (D67): rows' saved-in-your-playlists mark with its card and a liked mark
+      after the title, artist and album links, bold titles, the ⋯ and length always shown, the
+      cells centred (09d95a77)
+- [ ] Rows' like and dislike buttons (the web reveals them on hover; ours shows the liked mark and
+      leaves rating to the menu)
+- [ ] Date added's full date and time on hover
+- [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
+      the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
+      (8a594e6c)
+- [ ] Multi-select: Remove on Liked Music (an unlike per song, as Songs rows lack too)
+- [ ] Now playing pill on the playlist page (build it as D47 says)
+- [x] Edit and delete playlist (8aa6a7cc)
+- [ ] Drag to reorder
+- [ ] Suggestions
+- [ ] Appears on
+- [x] Block artist (68072505)
+- [x] Share
+- [ ] Add shortcut
+- [ ] Dynamic shuffle
+- [ ] Explicit mark
+- [ ] Spotify playlist update
+
+### Stats and Recap
+
+- [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
+- [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
+- [ ] Stats: numbers grouped by the language ("1,234 plays")
+- [ ] Recap slideshow
+- [ ] Stats: the Recap banner over the page (comes with the slideshow)
+
+## Player
+
+### Player bar
+
+- [x] Transport, seek, volume (wheel too), heart, shuffle with the dynamic mark, repeat (48f11b1f,
+      eaea889f)
+- [x] Track menu, links, queue, lyrics and player buttons (48f11b1f, eaea889f)
+- [x] Autoplay ∞ and dynamic shuffle ★ by the title (cbc50704)
+- [x] Dislike, in the mini player and not the bar (6d076d35, D54)
+- [x] Tempo, pitch and reverb: the dialog, its button, and its entry in the player's ⋮ menus
+      (87b5b90b)
+- [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
+- [ ] Comments and karaoke buttons
+- [ ] Device picker
+- [ ] Skip N seconds
+
+Theater mode opens from the titlebar, as in the Tauri app.
+
+### Now playing view
+
+- [x] New and classic layouts, tabbed and untabbed (3f9b564d)
+- [x] Lit room, links, heart, menu, cover lyric line (3f9b564d)
+- [ ] Comments tab
+- [x] The Tauri app's switches: album and year line, ambient light, click on empty space
+      (41cc5535)
+- [x] Romanized cover line (2399c762)
+- [ ] Adaptive colours
+
+### Queue
+
+- [x] Playing from, rows, autoplay divider, in the panel and the player tab
+- [x] Remove (row menu), drag to reorder, Autoplay switch, Back to, Clear queue (merged 224735bf)
+- [x] Time left, queue-ends line, gliding Now playing pill, dynamic shuffle star (merged 224735bf)
+- [x] Past the Tauri app (D64): source cover, shuffle, repeat and autoplay buttons, save queue to
+      playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
+- [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
+      added songs or the entire queue with Back to as its undo (9b5c4a62)
+- [ ] Pin to top (the sidebar's playlist pin, in the Tauri app)
+- [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
+      `prevent_duplicates` also drops copies elsewhere)
+- [ ] Row arrive and leave motion
+
+### Lyrics
+
+- [x] Plain, line-synced and word-synced lyrics with the sweep, attribution
+- [x] Feathered sweep, held-note crest and halo, background vocals, duets and singer names
+      (6240a71b, da3359eb, 64e1ee34)
+- [x] Romanized and translated lines, text size, line scale and fade, staggered glide, note pulse
+      (d2118ecd; merged 21aa7d7e)
+- [x] Footer: source picker, timing offset, search by title, translation, romanized and size
+      switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
+- [ ] Footer: the picker's lyric editor row (comes with the editor), the karaoke switch (comes with
+      Karaoke)
+- [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
+      "115%" and commas for now)
+- [ ] LRC save and load
+- [ ] Rate and report
+- [ ] Lyric settings: sources list, enhanced lyrics card, cover-line switches
+- [ ] Whole-line highlighting switch (#825, from dev 2026-12-12)
+
+### Music videos
+
+- [x] Stage, classic layout, fullscreen, Song/Video switch, settings (cbb79f3a, 280aa956, 48fae1d0,
+      6a2c2f41; D44)
+- [x] Fullscreen is theater mode's cinema (D48)
+
+Windows and macOS are under [Platforms](#platforms).
+
+### Theater mode
+
+- [x] Titlebar button, fullscreen, stage with cover or video, title rise (461bb886, 28a41b8b;
+      merged 4ea3e9e7, D48)
+- [x] Lyrics and queue columns, dock, calm after 3.5 s with the hairline, Up next, clock and its
+      settings, cinema, Esc and F
+- [ ] Hidden pointer in calm (GPUI has no public way to hide it)
+- [ ] Ambient light
+- [ ] Episode speed and 15 s skips
+- [ ] The wave scrubber
+- [ ] Karaoke dot
+
+### Mini player
+
+- [x] The window, full and compact: transport, seek, volume, like and dislike, the next songs,
+      lyrics, episode skips, back to the app (6d076d35, D54)
+- [x] Wayland: a layer surface in the bottom-right corner, above the windows; GNOME and X11 get a
+      plain window (D54)
+- [ ] Checked on Windows and macOS (a `PopUp` window; the macOS window buttons pushed out of the
+      frame)
+- [ ] Compact keeps the nearest screen corner (GPUI cannot move a window; the Wayland surface does)
+- [ ] Dragged on Wayland (a layer surface cannot be); always on top on X11
+- [ ] Lyrics: word sweep, romanization, translation, text size
+- [ ] Long titles scroll (`Marquee`), and the wave scrubber
+
+### Comments
+
+- [ ] Panel: sort, replies, like, post, edit, delete, timestamps
+
+### Karaoke
+
+- [ ] Vocal removal, model download, settings
+
+## Menus and dialogs
+
+### Track and item menus
+
+- [x] Track menu (right-click and ⋯): play next, add to queue, save to playlist, like, go to artist
+      or album, radio
+- [x] Card menus
+- [x] Quick-action strip, one-click "Add to" last playlist, playlist submenu, dislike, named
+      Play and Shuffle, copy link, an artists submenu, an album's artist (better than the web,
+      D58; feeee7e7)
+- [x] Block artist (68072505)
+- [ ] Edit scrobble
+- [x] Share (track, card and page menus, one dialog)
+- [ ] Add shortcut
+- [x] Remove from playlist or queue (573fa035; the queue's was already there)
+- [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
+      web's `removable`, which also drops it from the queue)
+
+### Save to playlist
+
+- [x] Dialog, filter as you type, one click adds (28c21db2)
+- [x] Multi-select (c6d910de)
+- [x] Duplicates step (c6d910de)
+- [x] New playlist row (8aa6a7cc)
+
+### Create and edit playlist
+
+- [x] New playlist (account or device) (8aa6a7cc)
+- [x] Edit name, description, cover, privacy, collaborate (8aa6a7cc)
+- [x] Delete (8aa6a7cc)
+- [ ] Turning collaboration on or off reads the rows again (who added each, which ones you may
+  remove); they catch up on the next visit for now
+
+## Accounts and features
+
+### Accounts and sign-in
+
+- [x] Google sign-in window through the `limusic-login` helper, cookie paste (686edf88, 89c89de5,
+      e1e7eb21; D43)
+- [x] Several accounts, channel picker, cancel
+
+### Listen Together
+
+- [x] Join with a code or a pasted link, host, the waiting screen, the change-server panel
+      (b0a1861f)
+- [x] The room: invite with copy code and copy link, now playing, people with make host and
+      remove, join requests, suggestions, auto-admit and guest-control switches, re-sync, leave
+      (b0a1861f)
+- [x] Titlebar button with the in-room dot; "joined" and engine notices as toasts (b0a1861f). The
+      dot does not ping: a ping redraws the window every frame for as long as the room lasts
+- [ ] Room links from outside (`limusic://listen/...`): needs the Open link dialog and the URL
+      scheme
+
+### Spotify import
+
+- [ ] All of it
+
+### Lyrics editor and Limusic Lyrics
+
+- [ ] Editor
+- [ ] Limusic account
+- [ ] Contributing tab
+- [ ] Review and team pages
+
+### Discord and scrobbling
+
+- [x] Discord settings tab with every option and a live card preview (b9cfa090)
+- [x] Scrobbling tab: Last.fm and ListenBrainz sign-in, options, rules, edits, live preview
+      (319ac7e0)
+- [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
+- [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
+- [ ] Sidebar Discord entry
+
+## Settings and system
+
+### Settings
+
+- [x] Own view: rail with a gliding pill, search across every row, centred fading dialogs
+      (eb4c2594, D49)
+- [x] General: language, history, play on startup, stream clients
+- [x] Appearance: theme presets, mode, accent swatches and colour picker, tint, roundness,
+      interface and heading fonts, player layout, tabbed, live preview, reset (8f1a9203)
+- [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
+- [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
+- [x] Scrobbling (319ac7e0)
+- [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
+- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12)
+- [x] General: close to tray, Linux only like the tray (6a2d1585)
+- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
+      diagnostics
+- [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
+      now-playing pill, lyric styling
+- [ ] Playback: lyric sources, ambient light, Experimental badges
+- [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
+      select mode's Space, Escape and Ctrl+A come with it)
+
+### System integration
+
+- [x] OS media keys and now playing (engine)
+- [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
+- [ ] Song notifications
+- [ ] Global hotkeys
+- [ ] Phone device link, with history, recent searches and the theme shared between devices
+- [ ] Updater and packaging (after parity, D36; CI test builds stand in until then, D50)

@@ -1,0 +1,2658 @@
+//! The album, playlist and artist pages (`routes/album`, `routes/playlist`, `routes/artist`): a
+//! header with the art and the play buttons, the songs, then the shelves under them. One list, so
+//! the header scrolls away with the songs and a 5,000-song playlist only draws what is on screen.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    canvas, div, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative, Anchor,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Font, FontFeatures, FontStyle, FontWeight,
+    Hsla, ListAlignment, ListState, RenderImage, ScrollHandle, SharedString, Subscription, TextRun,
+    WeakEntity, Window,
+};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::input::{Escape, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_component::popover::Popover;
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
+use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
+use limusic_core::state::{is_local_playlist, AppState, RepeatMode, ON_REPEAT_ID};
+use limusic_core::writes::{self, LIKED_MUSIC_ID};
+
+use super::columns::{self, Col, Set};
+use super::nav::{self, fetch, Page};
+use super::playlists::Edit;
+use super::select::{self, Selection};
+use super::share::ShareItem;
+use super::sort::{self, Key};
+use super::tracks::{self, Hi, RowOpts};
+use super::widgets::*;
+use super::{cards, hover, motion, room};
+use crate::i18n::{t, tf};
+use crate::model::Playback;
+use crate::theme;
+
+enum Data {
+    Album(AlbumPage),
+    Playlist(PlaylistPage),
+    Artist(ArtistPage),
+}
+
+#[derive(Clone, Copy)]
+enum Row {
+    Header,
+    /// A section title over the songs (the artist's top songs), or the column header over an
+    /// album's or playlist's (`TrackColumns`). Either way the songs start one row below.
+    Songs,
+    Columns,
+    Track(usize),
+    Shelf(usize),
+    Footer,
+}
+
+pub struct DetailPage {
+    state: Arc<AppState>,
+    page: Page,
+    data: Option<Data>,
+    error: Option<String>,
+    rows: Vec<Row>,
+    list: ListState,
+    loading_more: bool,
+    /// The last page of a long playlist failed: the footer offers a retry and nothing asks again
+    /// by itself, or the end of the list would fetch for as long as it stayed in view.
+    more_failed: bool,
+    /// Each shelf's sideways scroll, by its place in the page's shelves.
+    shelf_scroll: Vec<ScrollHandle>,
+    now: Option<String>,
+    /// The description shown whole (More) rather than in two lines.
+    expanded: bool,
+    /// The album header's wash and what it was baked from, and the one it replaced (dropped a bake
+    /// later, once no frame can still be drawing it).
+    wash: Option<(u64, Arc<RenderImage>)>,
+    spent: Option<Arc<RenderImage>>,
+    /// A playlist's backdrop when it has no cover of its own: one of its songs' art, picked once.
+    backdrop: Option<String>,
+    /// Whether a playlist went into (or came out of) the library from its header. None reads the
+    /// library's own list, which is the answer until this page changes it.
+    saved: Option<bool>,
+    /// The artist's subscription as this page last set it, over what the page reported.
+    subscribed: Option<bool>,
+    /// The filter box over an album's or playlist's songs (`TrackFilter`), made on the header's
+    /// first draw: `new` has no window to make an input with.
+    filter: Option<(Entity<InputState>, Subscription)>,
+    /// What the songs are narrowed by, trimmed and lowercased.
+    query: String,
+    /// The filter was used: a long playlist walks its remaining pages, so a query covers it all.
+    walk: bool,
+    /// Select mode (the header's toggle): rows tick instead of playing, and the bar is up.
+    selecting: bool,
+    /// The ticked songs.
+    picked: Selection,
+    /// Select all is fetching the rest of a long playlist first.
+    select_all: bool,
+    /// The bar's Remove is in the air.
+    removing: bool,
+    /// Single-row removes in the air. A failed remove puts rows back by their place, so a bulk
+    /// remove and a single one never run at once: either would move the other's places.
+    singles: usize,
+    /// The bar's Remove was clicked once and waits for its confirming click.
+    confirm: bool,
+    /// The bar, which the shell draws over the page and its hovers.
+    pub(super) select_bar: Entity<select::SelectBar>,
+    /// A playlist's sort (`ui/src/lib/sort.ts`) and its direction.
+    sort: Key,
+    desc: bool,
+    /// The order YouTube sent the rows on screen in, when it is one we can name: picking a sort
+    /// that asks for the same order again sends nothing.
+    fetched: Option<(innertube::PlaylistSort, bool)>,
+    /// The newest sort request; an older one landing late is dropped.
+    sort_gen: u64,
+    /// A YouTube sort is in the air: the rows on screen are the old order, dimmed meanwhile.
+    resorting: bool,
+    /// This device's plays by video id, for "Most played", read when it is picked.
+    plays: Option<HashMap<String, i64>>,
+    /// A play waiting for the rest of a sorted playlist (or its play counts): the clicked song, by
+    /// its video and playlist row ids (a sort fetched meanwhile moves its place), or none for Play.
+    pending: Option<Option<(String, Option<String>)>>,
+    /// The play counts are being read.
+    plays_loading: bool,
+    /// The columns the rows show: the ones chosen that this list fills and its width fits, set
+    /// each render.
+    cols: Set,
+    /// Which column picker is open: the header's in the list, or its pinned copy.
+    cols_open: Option<&'static str>,
+    /// Date added in the app's language.
+    dates: super::stats::Dates,
+}
+
+impl DetailPage {
+    pub(super) fn new(
+        state: Arc<AppState>,
+        page: Page,
+        playback: &Entity<Playback>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(playback, |this, pb, cx| {
+            let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
+            if now != this.now {
+                this.now = now;
+                cx.notify();
+            }
+        })
+        .detach();
+        let list = ListState::new(1, ListAlignment::Top, px(800.));
+        let this = cx.entity().downgrade();
+        list.set_scroll_handler(move |ev, _, cx| {
+            if ev.visible_range.end + 20 >= ev.count {
+                let _ = this.update(cx, |this, cx| this.load_more(cx));
+            }
+        });
+        let mut me = DetailPage {
+            state,
+            page,
+            data: None,
+            error: None,
+            rows: vec![Row::Footer],
+            list,
+            loading_more: false,
+            more_failed: false,
+            shelf_scroll: Vec::new(),
+            now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
+            expanded: false,
+            wash: None,
+            spent: None,
+            backdrop: None,
+            saved: None,
+            subscribed: None,
+            filter: None,
+            query: String::new(),
+            walk: false,
+            selecting: false,
+            picked: Selection::default(),
+            select_all: false,
+            removing: false,
+            singles: 0,
+            confirm: false,
+            select_bar: {
+                let page = cx.entity();
+                cx.new(|cx| select::SelectBar::new(&page, cx))
+            },
+            sort: sort::DEFAULT,
+            desc: false,
+            fetched: None,
+            sort_gen: 0,
+            resorting: false,
+            plays: None,
+            pending: None,
+            plays_loading: false,
+            cols: Set::default(),
+            cols_open: None,
+            dates: {
+                let st = nav::state(cx);
+                super::stats::Dates::new(crate::i18n::current(
+                    st.db.get_setting("locale").as_deref(),
+                ))
+            },
+        };
+        me.load(cx);
+        me
+    }
+
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let page = self.page.clone();
+        // A sort YouTube keeps is read back off the playlist; one kept here means "ask for this".
+        let saved = match &page {
+            Page::Playlist(id) => sort::saved(&st, id),
+            _ => None,
+        };
+        (self.sort, self.desc) = saved.unwrap_or((sort::DEFAULT, false));
+        let ask = saved.map(|(k, desc)| (sort::fetch_sort(k), server_desc(k, desc)));
+        self.fetched = ask;
+        // The header's "Played N times", and Most played if that is the sort.
+        if !matches!(page, Page::Artist(_)) {
+            self.load_plays(cx);
+        }
+        fetch(
+            cx,
+            async move {
+                match page {
+                    Page::Album(id) => limusic_core::pages::album(&st, id).await.map(Data::Album),
+                    Page::Playlist(id) => {
+                        limusic_core::pages::playlist(&st, id, ask.map(|a| a.0), ask.map(|a| a.1))
+                            .await
+                            .map(Data::Playlist)
+                    }
+                    Page::Artist(id) => {
+                        let client = limusic_core::pages::metadata_client(&st)?;
+                        st.it.artist(client, &id).await.map(Data::Artist).map_err(|e| e.to_string())
+                    }
+                    _ => Err("not a detail page".into()),
+                }
+            },
+            move |this, got, cx| {
+                match got {
+                    Ok(data) => {
+                        if let Data::Playlist(p) = &data {
+                            this.backdrop = any_cover(&p.items);
+                            // Nothing kept here: the list is in the order the account has it in.
+                            if saved.is_none() {
+                                let selected = p.sort_menu.as_ref().and_then(|m| m.selected);
+                                this.sort = selected.map_or(sort::DEFAULT, Key::Server);
+                                this.fetched = selected.map(|s| (s, false));
+                            }
+                        }
+                        if let Data::Artist(a) = &data {
+                            this.subscribed = Some(a.subscribed);
+                        }
+                        this.data = Some(data)
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                this.layout();
+                // A sort kept here (Most played, a reversed own order) covers the whole list, as
+                // picking it does.
+                if this.sorting() {
+                    this.walk = true;
+                    this.load_more(cx);
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The rows for what is loaded.
+    fn layout(&mut self) {
+        self.rows = self.build_rows();
+        self.list.reset(self.rows.len());
+    }
+
+    /// The rows again after their order changed, laid in from below the row at the top of the
+    /// list: a reader keeps their place, where a reset would take them back to the header.
+    fn relayout(&mut self) {
+        let (old, top) = (self.rows.len(), self.list.logical_scroll_top().item_ix);
+        self.rows = self.build_rows();
+        let new = self.rows.len();
+        if top + 1 < old.min(new) {
+            self.list.splice(top + 1..old, new - top - 1);
+        } else {
+            self.list.reset(new);
+        }
+    }
+
+    fn build_rows(&self) -> Vec<Row> {
+        let mut rows = vec![Row::Header];
+        let shelves = match &self.data {
+            Some(Data::Album(a)) => a.sections.len(),
+            Some(Data::Artist(a)) => {
+                if !a.top_songs.is_empty() {
+                    rows.push(Row::Songs);
+                }
+                a.sections.len()
+            }
+            _ => 0,
+        };
+        let all = self.songs();
+        let order = self.order().into_iter();
+        let at = rows.len();
+        rows.extend(order.filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
+        let listed = matches!(self.data, Some(Data::Album(_) | Data::Playlist(_)));
+        if listed && rows.len() > at {
+            rows.insert(at, Row::Columns);
+        }
+        rows.extend((0..shelves).map(Row::Shelf));
+        rows.push(Row::Footer);
+        rows
+    }
+
+    /// The rows are put in order on this side (`sorting`), which is only honest once every page is
+    /// in. A YouTube sort covers the whole list (its next pages carry on in that order), which
+    /// leaves "Most played" and a reversed own order, and any sort on a list YouTube offers none
+    /// for.
+    fn sorting(&self) -> bool {
+        let Some(Data::Playlist(p)) = &self.data else { return false };
+        if p.sort_menu.is_some() && self.sort != Key::Plays {
+            self.sort == sort::DEFAULT && self.desc
+        } else {
+            self.sort != sort::DEFAULT || self.desc
+        }
+    }
+
+    /// The songs' places in the order on screen, before the filter (`sortedItems`).
+    fn order(&self) -> Vec<usize> {
+        match (&self.data, &self.page) {
+            (Some(Data::Playlist(p)), Page::Playlist(id)) if self.sorting() => {
+                let none = HashMap::new();
+                let plays = self.plays.as_ref().unwrap_or(&none);
+                sort::order(&p.items, self.sort, id == LIKED_MUSIC_ID, self.desc, plays)
+            }
+            _ => (0..self.songs().len()).collect(),
+        }
+    }
+
+    /// The next page of a long playlist, as its end comes into view.
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some(Data::Playlist(p)) = &self.data else { return };
+        let Some(token) = p.continuation.clone() else { return };
+        if self.loading_more || self.more_failed {
+            return;
+        }
+        self.loading_more = true;
+        let (st, asked) = (self.state.clone(), token.clone());
+        fetch(
+            cx,
+            async move {
+                let client = limusic_core::pages::metadata_client(&st)?;
+                st.it.playlist_continuation(client, &token).await.map_err(|e| e.to_string())
+            },
+            move |this, got, cx| {
+                this.loading_more = false;
+                let sorted = this.sorting();
+                let failed = {
+                    let Some(Data::Playlist(p)) = &mut this.data else { return };
+                    // A sort fetched the list again meanwhile: this page belongs to the old order.
+                    if p.continuation.as_ref() != Some(&asked) {
+                        if this.walk {
+                            this.load_more(cx);
+                        }
+                        return;
+                    }
+                    match got {
+                        Ok(more) => {
+                            let (from, n) = (p.items.len(), more.items.len());
+                            p.items.extend(more.items);
+                            // An empty page is the end of the list. A page handing back the token
+                            // it was fetched with made no progress: the retry asks again with it
+                            // and the failure stops anything from asking by itself.
+                            let stalled =
+                                more.continuation.is_some() && more.continuation == p.continuation;
+                            p.continuation = if n == 0 { None } else { more.continuation };
+                            // A playlist has no shelves: the new rows go in over the footer.
+                            let new: Vec<Row> = (from..from + n)
+                                .filter(|&i| !sorted && matches(&p.items[i], &this.query))
+                                .map(Row::Track)
+                                .collect();
+                            let at = this.rows.len() - 1;
+                            this.list.splice(at..at, new.len());
+                            this.rows.splice(at..at, new);
+                            stalled
+                        }
+                        Err(e) => {
+                            tracing::warn!("playlist: next page failed: {e}");
+                            true
+                        }
+                    }
+                };
+                // Sorted here, the new songs land anywhere in the list, not at its end.
+                if sorted {
+                    this.relayout();
+                }
+                if failed {
+                    this.more_failed = true;
+                    super::toast::error(cx, t("toasts.could_not_load_more"));
+                } else if this.walk {
+                    this.load_more(cx);
+                }
+                // A walk that gives up short selects what did arrive rather than nothing.
+                let done =
+                    !matches!(&this.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+                if this.select_all && (failed || done) {
+                    this.finish_select_all();
+                }
+                if failed || done {
+                    this.play_pending(failed, cx);
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn songs(&self) -> &[SongItem] {
+        match &self.data {
+            Some(Data::Album(a)) => &a.items,
+            Some(Data::Playlist(p)) => &p.items,
+            Some(Data::Artist(a)) => &a.top_songs,
+            None => &[],
+        }
+    }
+
+    fn shelves(&self) -> &[ArtistCarousel] {
+        match &self.data {
+            Some(Data::Album(a)) => &a.sections,
+            Some(Data::Artist(a)) => &a.sections,
+            _ => &[],
+        }
+    }
+
+    /// What plays the page: its songs, the radio that follows them, its name for "Playing from",
+    /// the rest of a long playlist for the engine to walk.
+    fn source(&self) -> Source {
+        match &self.data {
+            Some(Data::Album(a)) => (
+                a.items.clone(),
+                a.playlist_id.clone(),
+                a.title.clone().unwrap_or_default(),
+                a.continuation.clone(),
+            ),
+            Some(Data::Playlist(p)) => {
+                let Page::Playlist(id) = &self.page else { unreachable!() };
+                let source = (id != ON_REPEAT_ID).then(|| id.clone());
+                (
+                    p.items.clone(),
+                    source,
+                    p.title.clone().unwrap_or_default(),
+                    p.continuation.clone(),
+                )
+            }
+            Some(Data::Artist(a)) => {
+                (a.top_songs.clone(), None, a.name.clone().unwrap_or_default(), None)
+            }
+            None => Default::default(),
+        }
+    }
+
+    /// Take a row out of your playlist (the web's `removeTrack`): gone at once, put back where it
+    /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
+    fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
+        // A sort fetching the list again would bring the song back (`set_sort`).
+        if self.removing || self.resorting {
+            return super::toast::info(cx, t("common.loading"));
+        }
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
+            return;
+        };
+        let Some(at) = p.items.iter().position(|s| s.set_video_id.as_deref() == Some(&row)) else {
+            return;
+        };
+        let id = id.clone();
+        let Some(song) = self.take(at) else { return };
+        self.singles += 1;
+        cx.notify();
+        let (st, video) = (self.state.clone(), song.video_id.clone());
+        let job_id = id.clone();
+        let job = limusic_core::rt::spawn(async move {
+            writes::remove_from_playlist(&st, &job_id, &video, &row).await
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            cx.update(|cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.singles -= 1;
+                    cx.notify();
+                });
+                match got {
+                    Ok(()) => {
+                        super::rating::reindex(cx);
+                        let (st, library) =
+                            (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+                        library.update(cx, |l, cx| {
+                            if l.bump_track_count(&st, &id, -1) {
+                                cx.notify();
+                            }
+                        });
+                        super::toast::success(cx, t("toasts.removed_from_playlist"));
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |this, cx| this.put_back(at, song, cx));
+                        super::toast::error(cx, e);
+                    }
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// The playlist's song at `at` out of the list, and its row off the page.
+    fn take(&mut self, at: usize) -> Option<SongItem> {
+        let Some(Data::Playlist(p)) = &mut self.data else { return None };
+        if at >= p.items.len() {
+            return None;
+        }
+        let song = p.items.remove(at);
+        // `Track(i)` draws `items[i]`: the rows after it move up one song.
+        let shown = self.rows.iter().position(|r| matches!(r, Row::Track(i) if *i == at));
+        for r in &mut self.rows {
+            if let Row::Track(i) = r {
+                if *i > at {
+                    *i -= 1;
+                }
+            }
+        }
+        if let Some(ix) = shown {
+            self.rows.remove(ix);
+            self.list.splice(ix..ix + 1, 0);
+        }
+        self.picked.removed(at);
+        Some(song)
+    }
+
+    /// A removed row back at `at` after the write failed.
+    fn put_back(&mut self, at: usize, song: SongItem, cx: &mut Context<Self>) {
+        let sorted = self.sorting();
+        let Some(Data::Playlist(p)) = &mut self.data else { return };
+        let at = at.min(p.items.len());
+        let shown = matches(&song, &self.query);
+        p.items.insert(at, song);
+        self.picked.inserted(at);
+        // Sorted, its row's place comes from the sort, not from its neighbours in the playlist.
+        if sorted {
+            self.relayout();
+            return cx.notify();
+        }
+        for r in &mut self.rows {
+            if let Row::Track(i) = r {
+                if *i >= at {
+                    *i += 1;
+                }
+            }
+        }
+        if shown {
+            let ix = self
+                .rows
+                .iter()
+                .position(|r| matches!(r, Row::Track(i) if *i > at) || matches!(r, Row::Footer))
+                .unwrap_or(self.rows.len());
+            self.rows.insert(ix, Row::Track(at));
+            self.list.splice(ix..ix, 1);
+        }
+        cx.notify();
+    }
+
+    /// Into or out of select mode. Leaving drops what was ticked.
+    pub(super) fn set_selecting(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.selecting = on;
+        if !on {
+            self.clear_selection(cx);
+        }
+        cx.notify();
+    }
+
+    /// The songs the rows on screen draw, in order: what a Shift range and Select all cover.
+    fn shown(&self) -> Vec<usize> {
+        let track = |r: &Row| match r {
+            Row::Track(i) => Some(*i),
+            _ => None,
+        };
+        self.rows.iter().filter_map(track).collect()
+    }
+
+    fn pick(&mut self, i: usize, range: bool, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        self.picked.toggle(i, &shown, range);
+        self.confirm = false;
+        cx.notify();
+    }
+
+    /// Every row, the pages a long playlist still lacks fetched first.
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.select_all {
+            return;
+        }
+        match &self.data {
+            Some(Data::Playlist(p)) if p.continuation.is_some() && !self.more_failed => {
+                self.select_all = true;
+                self.walk = true;
+                self.load_more(cx);
+            }
+            _ => self.finish_select_all(),
+        }
+        cx.notify();
+    }
+
+    fn finish_select_all(&mut self) {
+        self.select_all = false;
+        self.confirm = false;
+        let shown = self.shown();
+        self.picked.select_all(&shown);
+    }
+
+    /// Untick everything. Also the newer instruction over a Select all still fetching.
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.select_all = false;
+        self.confirm = false;
+        cx.notify();
+    }
+
+    /// The ticked songs, in the list's order (the sort's, when there is one).
+    fn picked_songs(&self) -> Vec<SongItem> {
+        let songs = self.songs();
+        let picked = self.order().into_iter().filter(|i| self.picked.keys.contains(i));
+        picked.filter_map(|i| songs.get(i).cloned()).collect()
+    }
+
+    /// The page's name, for "Playing from".
+    fn name(&self) -> Option<String> {
+        match &self.data {
+            Some(Data::Album(a)) => a.title.clone(),
+            Some(Data::Playlist(p)) => p.title.clone(),
+            _ => None,
+        }
+    }
+
+    /// Play next or Add to queue, the ticked songs only: never the rest of the list after them.
+    pub(super) fn queue_selected(&mut self, next: bool, cx: &mut Context<Self>) {
+        if let Some(name) = self.name() {
+            super::queue::remember_art(&name, self.art(), cx);
+        }
+        nav::enqueue(cx, self.picked_songs(), next, self.name(), None);
+    }
+
+    pub(super) fn add_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::picker::open_many(self.picked_songs(), false, window, cx);
+    }
+
+    /// Only the ticked songs, on repeat (#369): repeat goes on first, or autoplay would append a
+    /// radio to the short queue before they play; the hand-queued songs go too, or `play_tracks`
+    /// carries them into the loop. Done with the rows then: the player is what matters.
+    pub(super) fn loop_selected(&mut self, cx: &mut Context<Self>) {
+        let (songs, name) = (self.picked_songs(), self.name());
+        if songs.is_empty() {
+            return;
+        }
+        nav::open_player(cx);
+        nav::run(cx, move |st| {
+            Box::pin(async move {
+                st.set_repeat(RepeatMode::All).await;
+                st.clear_queued().await;
+                st.play_tracks(songs, Some(0), None, name, false, None, None).await;
+            })
+        });
+        self.set_selecting(false, cx);
+    }
+
+    pub(super) fn confirm_remove(&mut self, cx: &mut Context<Self>) {
+        self.confirm = true;
+        cx.notify();
+    }
+
+    /// The bar's Remove (`removeSelected`): the ticked rows of your playlist go at once, in one
+    /// request, all or nothing, and come back ticked where they were if it fails.
+    pub(super) fn remove_selected(&mut self, cx: &mut Context<Self>) {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return;
+        };
+        if self.removing || self.singles > 0 || self.select_all || self.resorting {
+            return;
+        }
+        let id = id.clone();
+        let rows = p.items.iter().enumerate().filter(|(_, s)| s.set_video_id.is_some());
+        let targets: Vec<usize> =
+            rows.map(|(i, _)| i).filter(|i| self.picked.keys.contains(i)).collect();
+        self.confirm = false;
+        if targets.is_empty() {
+            return cx.notify();
+        }
+        // From the end, so each place still names its song; then back in order.
+        let mut gone: Vec<(usize, SongItem)> =
+            targets.iter().rev().filter_map(|&at| Some((at, self.take(at)?))).collect();
+        gone.reverse();
+        self.picked.clear();
+        self.removing = true;
+        cx.notify();
+        let tracks: Vec<(String, String)> = gone
+            .iter()
+            .map(|(_, s)| (s.video_id.clone(), s.set_video_id.clone().unwrap_or_default()))
+            .collect();
+        let (st, job_id) = (self.state.clone(), id.clone());
+        let job = limusic_core::rt::spawn(async move {
+            writes::remove_many_from_playlist(&st, &job_id, &tracks).await
+        });
+        cx.spawn(async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            cx.update(|cx| {
+                let n = gone.len() as i64;
+                let failed = got.is_err();
+                let _ = this.update(cx, |this, cx| {
+                    this.removing = false;
+                    if failed {
+                        for (at, song) in gone {
+                            this.put_back(at, song, cx);
+                            this.picked.keys.insert(at);
+                        }
+                    }
+                    cx.notify();
+                });
+                match got {
+                    Ok(()) => {
+                        super::rating::reindex(cx);
+                        let (st, library) =
+                            (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+                        library.update(cx, |l, cx| {
+                            if l.bump_track_count(&st, &id, -n) {
+                                cx.notify();
+                            }
+                        });
+                        super::toast::success(cx, t("toasts.removed_from_playlist"));
+                    }
+                    Err(e) => super::toast::error(cx, e),
+                }
+            })
+        })
+        .detach();
+    }
+
+    pub(super) fn selecting(&self) -> bool {
+        self.selecting
+    }
+
+    /// What the bar shows.
+    pub(super) fn bar_state(&self, cx: &App) -> select::Bar {
+        let shown = self.shown();
+        let complete = !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        let all =
+            complete && !shown.is_empty() && shown.iter().all(|k| self.picked.keys.contains(k));
+        // Until the last page is in, the rows on screen are not the number to offer: YouTube's own
+        // count stands in, unless a filter narrows it (typing one walks the list anyway).
+        let offer = match &self.data {
+            Some(Data::Playlist(p)) if !complete && self.query.is_empty() => p
+                .subtitle
+                .as_deref()
+                .and_then(crate::model::subtitle_count)
+                .map_or(shown.len(), |n| n as usize),
+            _ => shown.len(),
+        };
+        let mine = match (&self.data, &self.page) {
+            (Some(Data::Playlist(p)), Page::Playlist(id)) => super::playlists::editable(id, p, cx),
+            _ => false,
+        };
+        select::Bar {
+            count: self.picked.keys.len(),
+            hidden: self.picked.hidden(&shown),
+            all: (!all).then_some(offer),
+            walking: self.select_all,
+            busy: self.removing || self.singles > 0,
+            remove: mine.then_some(self.confirm),
+        }
+    }
+
+    /// Your playlist as the Edit dialog opens on it.
+    pub(super) fn edit_seed(&self) -> Option<Edit> {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return None;
+        };
+        Some(Edit {
+            id: id.clone(),
+            title: p.title.clone(),
+            description: p.description.clone(),
+            privacy: p.privacy.clone(),
+            collaborative: Some(p.collaborative),
+            cover: Some(p.cover.clone()),
+            thumbnail: p.thumbnail.clone(),
+        })
+    }
+
+    /// A change from the Edit dialog, shown before YouTube confirms it (or put back after it
+    /// refused). The name and the art reach the library row too, so the sidebar follows.
+    pub(super) fn apply_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
+            return;
+        };
+        // Pinned: turning collaboration off would otherwise drop the menu the dialog came from.
+        p.owned = true;
+        let row = e.title.is_some() || e.cover.is_some() || e.thumbnail.is_some();
+        p.title = e.title.or(p.title.take());
+        p.description = e.description.or(p.description.take());
+        p.privacy = e.privacy.or(p.privacy.take());
+        p.collaborative = e.collaborative.unwrap_or(p.collaborative);
+        p.cover = e.cover.unwrap_or(p.cover.take());
+        p.thumbnail = e.thumbnail.or(p.thumbnail.take());
+        if row {
+            let (id, title, art) =
+                (id.clone(), p.title.clone(), p.cover.clone().or(p.thumbnail.clone()));
+            let library = cx.global::<nav::Ui>().library.clone();
+            library.update(cx, |l, cx| {
+                if let Some(r) = l.playlists.iter_mut().find(|r| r.id == id) {
+                    r.title = title.unwrap_or(r.title.clone());
+                    r.thumbnail = art;
+                    cx.notify();
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// Play the page from the song at `start` (its place in the playlist), or from the top. A
+    /// sorted playlist plays in its sort, so it waits for every page first (`ready`): the queue is
+    /// a snapshot, and the engine walking the rest in would bring them in YouTube's order. Shuffle
+    /// is not held: the engine shuffles the real order.
+    fn play(&mut self, start: Option<usize>, shuffle: bool, cx: &mut Context<Self>) {
+        // The rows on screen are the order being replaced: a click there names the wrong list.
+        if self.resorting {
+            return;
+        }
+        if !shuffle && !self.ready() {
+            let songs = self.songs();
+            let song = start.and_then(|i| songs.get(i));
+            self.pending = Some(song.map(|s| (s.video_id.clone(), s.set_video_id.clone())));
+            self.more_failed = false; // an explicit play gives a failed page another go
+            self.walk = true;
+            self.load_more(cx);
+            return cx.notify();
+        }
+        // The newest play wins: a Play still waiting on the list must not replace it later.
+        self.pending = None;
+        self.start(start, shuffle, cx);
+    }
+
+    /// Play now, in the sort on screen, with what is loaded.
+    fn start(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
+        if let Some(item) = self.as_recent() {
+            super::home::note_recent(&nav::state(cx), &item);
+        }
+        let mut src = self.source();
+        let mut start = start;
+        if !shuffle && self.sorting() {
+            let order = self.order();
+            start = start.and_then(|i| order.iter().position(|&k| k == i));
+            src.0 = order.into_iter().filter_map(|i| src.0.get(i).cloned()).collect();
+            src.3 = None; // walked in already, and the engine would walk YouTube's order
+        }
+        super::queue::remember_art(&src.2, self.art(), cx);
+        play_source(src, start, shuffle, cx)
+    }
+
+    /// Whether a play can start in the sort on screen: nothing ordered here, or every page and
+    /// the play counts it ranks by are in.
+    fn ready(&self) -> bool {
+        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        // Most played waits for the counts it was picked with, not an older read.
+        let counts = self.plays.is_some() && !self.plays_loading;
+        !self.sorting() || (!rest && (self.sort != Key::Plays || counts))
+    }
+
+    /// The play that waited for the list, once it is in. A page that never arrived plays what
+    /// did, and says so, rather than refusing over one failed request.
+    fn play_pending(&mut self, failed: bool, cx: &mut Context<Self>) {
+        if self.pending.is_none() || (!failed && !self.ready()) {
+            return;
+        }
+        let Some(song) = self.pending.take() else { return };
+        let start = song.and_then(|(video, row)| {
+            self.songs().iter().position(|s| s.video_id == video && s.set_video_id == row)
+        });
+        if failed {
+            super::toast::error(cx, t("toasts.partial_playlist_queued"));
+        }
+        self.start(start, false, cx);
+    }
+
+    /// This device's play counts, read again each time (they change as you listen).
+    fn load_plays(&mut self, cx: &mut Context<Self>) {
+        if self.plays_loading {
+            return;
+        }
+        self.plays_loading = true;
+        let st = self.state.clone();
+        fetch(
+            cx,
+            async move { st.db.play_counts(0).into_iter().collect::<HashMap<_, _>>() },
+            |this, plays, cx| {
+                this.plays_loading = false;
+                this.plays = Some(plays);
+                if this.sorting() {
+                    this.relayout();
+                }
+                this.play_pending(false, cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Pick a sort or a direction (`applySort`). YouTube owns the order of a list it offers a menu
+    /// for, so the rows come back from it, the choice stored first on your own playlist so every
+    /// other client follows it; the rest is ordered here, over the whole list.
+    fn set_sort(&mut self, key: Key, desc: bool, cx: &mut Context<Self>) {
+        if (key, desc) == (self.sort, self.desc) {
+            return;
+        }
+        // A list fetched while a remove is in the air would bring the song back, and twice over if
+        // the remove then failed and put it back.
+        if self.removing || self.singles > 0 {
+            return super::toast::info(cx, t("common.loading"));
+        }
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return;
+        };
+        let prev = (self.sort, self.desc);
+        (self.sort, self.desc) = (key, desc);
+        let (id, menu) = (id.clone(), p.sort_menu.clone());
+        // Liked Music has no editable menu, but YouTube remembers the order it was last asked for.
+        let keeps = menu.as_ref().is_some_and(|m| m.editable || id == LIKED_MUSIC_ID);
+        let remember = {
+            let id = id.clone();
+            move |st: &AppState, (k, d): (Key, bool)| {
+                sort::remember(st, &id, k, d, keeps && sort::stored_exactly(k, d))
+            }
+        };
+        remember(&self.state, (key, desc));
+        if key == Key::Plays {
+            self.load_plays(cx);
+        }
+        // Every pick supersedes the one in the air, a pick that needs no request too.
+        self.sort_gen += 1;
+        self.resorting = false;
+        let ask = (sort::fetch_sort(key), server_desc(key, desc));
+        match menu {
+            Some(menu) if self.fetched != Some(ask) => {
+                let store = if menu.editable { sort::persisted(key, desc) } else { None };
+                let gen = self.sort_gen;
+                self.resorting = true;
+                let st = self.state.clone();
+                fetch(
+                    cx,
+                    async move {
+                        let mut kept = Ok(());
+                        if let Some(order) = store {
+                            kept = match writes::editable_playlist(&st, &id) {
+                                Ok(client) => st
+                                    .it
+                                    .playlist_set_sort(client, &id, order)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e),
+                            };
+                        }
+                        let got =
+                            limusic_core::pages::playlist(&st, id, Some(ask.0), Some(ask.1)).await;
+                        (kept, got)
+                    },
+                    move |this, (kept, got), cx| {
+                        if this.sort_gen != gen {
+                            return; // a newer pick owns the page
+                        }
+                        this.resorting = false;
+                        // The order still applies here; only its carry-over to other clients is lost.
+                        if let Err(e) = kept {
+                            super::toast::error(cx, tf("toasts.sort_not_saved", &[("error", &e)]));
+                        }
+                        match got {
+                            Ok(fresh) => {
+                                if let Some(Data::Playlist(p)) = &mut this.data {
+                                    p.items = fresh.items;
+                                    p.continuation = fresh.continuation;
+                                    p.sort_menu = fresh.sort_menu;
+                                }
+                                this.fetched = Some(ask);
+                                this.more_failed = false;
+                                // Ticks name places in the old list; a Select all walking it stops.
+                                this.picked.clear();
+                                this.select_all = false;
+                                this.relayout();
+                                if this.sorting() || this.walk {
+                                    this.walk = true;
+                                    this.load_more(cx);
+                                }
+                                this.play_pending(false, cx);
+                            }
+                            // The rows are still the old order, so the old sort is what they show.
+                            Err(e) => {
+                                (this.sort, this.desc) = prev;
+                                remember(&this.state, prev);
+                                super::toast::error(cx, tf("toasts.sort_failed", &[("error", &e)]))
+                            }
+                        }
+                        cx.notify();
+                    },
+                );
+            }
+            _ => {
+                self.relayout();
+                if self.sorting() {
+                    self.walk = true;
+                    self.load_more(cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The page's own picture, which the queue's "Playing from" shows while its songs play.
+    fn art(&self) -> Option<String> {
+        match &self.data {
+            Some(Data::Album(a)) => a.thumbnail.clone(),
+            Some(Data::Playlist(p)) => p.cover.clone().or(p.thumbnail.clone()),
+            Some(Data::Artist(a)) => a.avatar.clone().or_else(|| a.thumbnail.clone()),
+            None => None,
+        }
+    }
+
+    /// The page as Jump back in's card: an album or a playlist, as its header shows it.
+    fn as_recent(&self) -> Option<BrowseItem> {
+        let (kind, id, title, subtitle, thumbnail) = match (&self.data, &self.page) {
+            (Some(Data::Album(a)), Page::Album(id)) => {
+                ("album", id, a.title.clone(), a.artist.clone(), a.thumbnail.clone())
+            }
+            (Some(Data::Playlist(p)), Page::Playlist(id)) => {
+                let art = p.cover.clone().or(p.thumbnail.clone());
+                ("playlist", id, p.title.clone(), p.subtitle.clone(), art)
+            }
+            _ => return None,
+        };
+        Some(BrowseItem {
+            kind,
+            id: id.clone(),
+            title: title?,
+            subtitle,
+            thumbnail,
+            ..header_item()
+        })
+    }
+
+    /// Whether a playlist is in the library: what this page last did to it, else the library's own
+    /// list (the sidebar and the grids read the same one).
+    fn playlist_saved(&self, id: &str, cx: &App) -> bool {
+        match self.saved {
+            Some(saved) => saved,
+            None => cx.global::<nav::Ui>().library.read(cx).playlists.iter().any(|p| p.id == id),
+        }
+    }
+
+    /// Put the playlist in the library or take it out (`saveToLibrary` / `unsaveFromLibrary`): a
+    /// `like` on the playlist, then the library's own list moved here, so the sidebar and the
+    /// grids have it without a refetch.
+    fn set_saved(&mut self, id: String, card: BrowseItem, save: bool, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let job = {
+            let id = id.clone();
+            limusic_core::rt::spawn(async move {
+                let client = writes::require_login(&st)?;
+                st.it.like_playlist(client, &id, save).await.map_err(|e| e.to_string())
+            })
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(()) => {
+                    this.saved = Some(save);
+                    let library = cx.global::<nav::Ui>().library.clone();
+                    library.update(cx, |l, cx| {
+                        l.playlists.retain(|p| p.id != id);
+                        if save {
+                            l.playlists.push(card);
+                        }
+                        cx.notify();
+                    });
+                    let key = if save {
+                        "library.saved_to_library"
+                    } else {
+                        "toasts.removed_from_library"
+                    };
+                    super::toast::success(cx, t(key));
+                    cx.notify();
+                }
+                Err(e) => super::toast::error(cx, e),
+            });
+        })
+        .detach();
+    }
+
+    /// Subscribe to the artist or leave them (`toggleSub`): the engine's channel subscription.
+    fn set_subscribed(
+        &mut self,
+        channel: String,
+        name: String,
+        next: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let st = self.state.clone();
+        let job = limusic_core::rt::spawn(async move {
+            let client = writes::require_login(&st)?;
+            st.it.subscribe(client, &channel, next).await.map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(()) => {
+                    this.subscribed = Some(next);
+                    let key = if next { "toasts.subscribed" } else { "toasts.unsubscribed" };
+                    let msg = match next {
+                        true => tf(key, &[("name", &name)]),
+                        false => t(key),
+                    };
+                    super::toast::success(cx, msg);
+                    cx.notify();
+                }
+                Err(e) => super::toast::error(cx, e),
+            });
+        })
+        .detach();
+    }
+
+    /// The artist's Shuffle: their songs playlist when the page names one, shuffled, else the top
+    /// songs shown.
+    fn shuffle_artist(&self, cx: &mut App) {
+        let Some(Data::Artist(a)) = &self.data else { return };
+        let Some(pid) = a.top_songs_id.clone() else { return self.start(None, true, cx) };
+        let (fallback, name) = (a.top_songs.clone(), a.name.clone().unwrap_or_default());
+        super::queue::remember_art(&name, self.art(), cx);
+        nav::open_player(cx);
+        nav::run(cx, move |st| {
+            Box::pin(async move {
+                let (items, source, more) =
+                    match limusic_core::pages::playlist(&st, pid.clone(), None, None).await {
+                        Ok(p) if !p.items.is_empty() => (p.items, Some(pid), p.continuation),
+                        _ => (fallback, None, None),
+                    };
+                st.play_tracks(items, None, source, Some(name), true, more, None).await
+            })
+        });
+    }
+
+    /// The page's header: the album's blurred cover, the playlist's backdrop or the artist's hero,
+    /// each laid out as its web page draws it.
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match &self.data {
+            Some(Data::Album(_)) => self.album_header(window, cx),
+            Some(Data::Playlist(_)) => self.playlist_header(window, cx),
+            Some(Data::Artist(_)) => self.artist_header(window, cx),
+            None => div().h(px(1.)).into_any_element(),
+        }
+    }
+
+    /// The filter box at the end of the header's buttons, over a list with songs (the web's sits
+    /// in the header's top right, where the bigger title now runs).
+    fn filter_box(
+        &mut self,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.songs().is_empty() {
+            return None;
+        }
+        let input = match &self.filter {
+            Some((input, _)) => input.clone(),
+            None => {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(placeholder)));
+                let sub = cx.subscribe(&input, |this, input, ev: &InputEvent, cx| match ev {
+                    InputEvent::Change => this.set_query(input.read(cx).value().to_string(), cx),
+                    // The walk starts when the box takes focus, so it runs while the query is typed.
+                    InputEvent::Focus => {
+                        this.walk = true;
+                        this.load_more(cx);
+                    }
+                    _ => {}
+                });
+                self.filter = Some((input.clone(), sub));
+                input
+            }
+        };
+        let (this, field) = (cx.entity().downgrade(), input.clone());
+        Some(
+            div()
+                // Escape empties the box, as the web's does; `set_value` sends no `Change`. An empty
+                // box lets Escape through.
+                .capture_action(move |_: &Escape, window, cx| {
+                    if field.read(cx).value().is_empty() {
+                        return;
+                    }
+                    field.update(cx, |i, cx| i.set_value("", window, cx));
+                    let _ = this.update(cx, |this, cx| this.set_query(String::new(), cx));
+                    cx.stop_propagation();
+                })
+                .child(super::library::filter_input(&input, cx)),
+        )
+    }
+
+    fn set_query(&mut self, value: String, cx: &mut Context<Self>) {
+        let query = value.trim().to_lowercase();
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.walk = true;
+        self.layout();
+        self.load_more(cx);
+        cx.notify();
+    }
+
+    /// `routes/album`, redrawn larger: the cover's wash under a big cover, the title sized to fit,
+    /// the artist with their picture, the album's facts as badges, the description, then Play,
+    /// Shuffle, select and the ⋮, the filter at the row's end.
+    fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let wash = self.wash_art(window, cx);
+        let filter = self.filter_box("common.search_this_album", window, cx);
+        let width = page_width(window, cx);
+        let plays = self.your_plays();
+        let Some(Data::Album(a)) = &self.data else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
+        let on_primary = theme.primary_foreground;
+        let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
+        let (side, r) = (art_side(width), theme::radius_xl());
+        let art = div().flex_none().rounded(r).shadow_2xl().child(cover(&song, side, r, 544, cx));
+        let artist = a.artist.clone().map(|name| {
+            let runs = SongItem {
+                artists: name,
+                artist_runs: a.artist_runs.clone(),
+                ..Default::default()
+            };
+            byline("album-artist", &runs, a.artist_thumbnail.clone(), cx)
+        });
+        // "Album • 2021" and "12 songs • 39 minutes", each part its own badge.
+        let head = parts(a.subtitle.as_deref());
+        let year = head.last().filter(|y| is_year(y)).cloned();
+        let kind = head.first().filter(|k| !is_year(k)).cloned();
+        let mut badges =
+            vec![badge("Vynil02Icon", kind.unwrap_or_else(|| t("common.album_singular")), cx)];
+        badges.extend(year.map(|y| badge("Calendar03Icon", y, cx)));
+        let counts = parts(a.second_subtitle.as_deref());
+        badges.extend(counts.iter().enumerate().map(|(i, p)| {
+            badge(if i == 0 { "MusicNote01Icon" } else { "Clock01Icon" }, p.clone(), cx)
+        }));
+        if a.explicit {
+            badges.push(badge("ExplicitIcon", t("a11y.explicit"), cx));
+        }
+        badges.extend(plays.map(|n| badge("HeadphonesIcon", played(n), cx)));
+        let item = BrowseItem {
+            kind: "album",
+            id: match &self.page {
+                Page::Album(id) => id.clone(),
+                _ => String::new(),
+            },
+            title: a.title.clone().unwrap_or_default(),
+            thumbnail: a.thumbnail.clone(),
+            ..header_item()
+        };
+        let none = a.items.is_empty();
+        let description = a.description.clone();
+        let songs = a.items.clone();
+        let partial = a.continuation.is_some();
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(
+                // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
+                solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
+            )
+            .child(
+                outline("shuffle", "ShuffleIcon", t("common.shuffle"))
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, true, cx))),
+            )
+            .child(
+                select::toggle_button(
+                    "album-select",
+                    self.selecting,
+                    none,
+                    cx.entity().downgrade(),
+                    cx,
+                )
+                .border_1()
+                .border_color(cx.theme().border)
+                .size(px(40.)),
+            )
+            .child(more_button("album-more", muted, cx, {
+                let page_item = item.clone();
+                move |m, window, cx| {
+                    let songs = songs.clone();
+                    cards::item_menu_then(
+                        m,
+                        &page_item,
+                        move |m| save_to_playlist(m, songs, partial),
+                        window,
+                        cx,
+                    )
+                }
+            }));
+        let name = a.title.clone().unwrap_or_default();
+        let size = title_size(title_width(&name, window), title_room(width, side), width);
+        let head = div().min_w_0().child(title(name, size)).children(artist.map(|d| d.mt_3()));
+        let tools = filter.map(|f| div().flex().child(f));
+        let description = self.description(description, true, cx);
+        let r_wash = wash.map(|art| {
+            canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        });
+        div()
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .children(r_wash)
+            .child(div().relative().p_6().pt_10().child(hero(
+                width,
+                art,
+                head,
+                badge_row(badges),
+                controls,
+                description,
+                tools,
+            )))
+            .into_any_element()
+    }
+
+    /// This device's plays of the page's songs, a song in it twice counted once; none at zero.
+    fn your_plays(&self) -> Option<i64> {
+        let plays = self.plays.as_ref()?;
+        let mut seen = std::collections::HashSet::new();
+        let n: i64 = self
+            .songs()
+            .iter()
+            .filter(|s| seen.insert(s.video_id.as_str()))
+            .filter_map(|s| plays.get(&s.video_id))
+            .sum();
+        (n > 0).then_some(n)
+    }
+
+    /// The album's wash (`thumb(.., 96)` at 50%, `blur-2xl`, under `from-background
+    /// via-background/75 to-background/40` bottom to top), baked for the page's width in steps and
+    /// stretched over the header, whose height it guesses: nothing in it is sharp. Until a new cover
+    /// has loaded the last one stays.
+    fn wash_art(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let Some(Data::Album(a)) = &self.data else { return None };
+        let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
+        let bg = cx.theme().background.to_rgb();
+        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W) / 128.)
+            .round()
+            .max(4.)
+            * 128.;
+        let key =
+            motion::hash((&song.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let stale = self.wash.as_ref().is_none_or(|(k, _)| *k != key);
+        let cover = stale.then(|| motion::resolve(&cover_src(&song, 120), window, cx)).flatten();
+        if let Some(cover) = cover {
+            let art = cover.and_then(|c| room::rgba(&c)).map(|c| {
+                let wash = room::wash(&c, bg, width, 240., 0.5, |_, v| {
+                    if v > 0.5 {
+                        0.75 + 0.5 * (v - 0.5)
+                    } else {
+                        0.4 + 0.7 * v
+                    }
+                });
+                (key, wash)
+            });
+            if let Some((_, old)) = std::mem::replace(&mut self.wash, art) {
+                if let Some(older) = self.spent.replace(old) {
+                    let _ = window.drop_image(older);
+                }
+            }
+        }
+        self.wash.as_ref().map(|(_, a)| a.clone())
+    }
+
+    /// `routes/playlist`, redrawn larger: its own cover (else a song's) across the header under
+    /// two fades, a big cover, the title sized to fit, who made it, the facts as badges, the
+    /// description, then Play, Shuffle, select, the ⋮, and the filter and sort at the row's end.
+    fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let filter = self.filter_box("common.search_this_playlist", window, cx);
+        let width = page_width(window, cx);
+        let plays = self.your_plays();
+        let Some(Data::Playlist(p)) = &self.data else { return div().into_any_element() };
+        let Page::Playlist(id) = &self.page else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, primary, bg) = (theme.muted_foreground, theme.primary, theme.background);
+        let on_primary = theme.primary_foreground;
+        let local = is_local_playlist(id);
+        let (side, r) = (art_side(width), theme::radius_xl());
+        let art = if id == ON_REPEAT_ID {
+            div()
+                .relative()
+                .size(px(side))
+                .flex_none()
+                .rounded(r)
+                .shadow_2xl()
+                .bg(primary.opacity(0.1))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("ListRestartIcon").size(px(side / 2.)).text_color(primary))
+                .into_any_element()
+        } else {
+            let song = SongItem {
+                thumbnail: p.cover.clone().or(p.thumbnail.clone()),
+                ..Default::default()
+            };
+            div()
+                .relative()
+                .flex_none()
+                .rounded(r)
+                .shadow_2xl()
+                .child(cover(&song, side, r, 1200, cx))
+                .into_any_element()
+        };
+        let subtitle = if local {
+            match p.items.len() {
+                1 => Some(t("library.songs_count_one")),
+                n => Some(tf("library.songs_count", &[("count", &n.to_string())])),
+            }
+        } else if p.continuation.is_none() && !p.items.is_empty() {
+            // Every row is in, so they are the count, and it follows a removal (the web's
+            // `withSubtitleCount`). Until then YouTube's own count is the only total there is.
+            p.subtitle
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| crate::model::with_subtitle_count(s, p.items.len()))
+        } else {
+            p.subtitle.clone().filter(|s| !s.is_empty())
+        };
+        let mut badges = Vec::new();
+        if local {
+            badges.push(badge("ComputerIcon", t("library.on_this_device"), cx));
+        }
+        if p.collaborative {
+            badges.push(badge("UserGroupIcon", t("library.collab"), cx));
+        }
+        badges.extend(
+            match p.privacy.as_deref() {
+                Some("PUBLIC") => Some(("Globe02Icon", "common.public")),
+                Some("PRIVATE") => Some(("SquareLock02Icon", "common.private")),
+                Some("UNLISTED") => Some(("Link04Icon", "common.unlisted")),
+                _ => None,
+            }
+            .map(|(i, k)| badge(i, t(k), cx)),
+        );
+        // "601 views • 305 tracks • 18+ hours": the parts by place, as `with_subtitle_count`
+        // reads them, since the words are in the UI's language. The length comes last when
+        // there are two or more.
+        let counts = parts(subtitle.as_deref());
+        let n = counts.len();
+        badges.extend(counts.into_iter().enumerate().map(|(i, part)| {
+            let icon_name = match n - i {
+                1 if n > 1 => "Clock01Icon",
+                1 | 2 => "MusicNote01Icon",
+                _ => "ViewIcon",
+            };
+            badge(icon_name, part, cx)
+        }));
+        // The newest song's day, once every row is in (a page not yet fetched may hold a newer one).
+        let newest = p.items.iter().filter_map(|s| s.added_at).max();
+        let updated = newest.filter(|_| p.continuation.is_none()).and_then(|at| {
+            use chrono::TimeZone as _;
+            chrono::Local.timestamp_opt(at, 0).single().map(|d| d.date_naive())
+        });
+        badges.extend(updated.map(|d| {
+            badge("HistoryIcon", tf("common.updated_on", &[("date", &self.dates.medium(d))]), cx)
+        }));
+        badges.extend(plays.map(|n| badge("HeadphonesIcon", played(n), cx)));
+        let owner = p.owner.clone().map(|o| {
+            let runs =
+                SongItem { artists: o.text.clone(), artist_runs: vec![o], ..Default::default() };
+            byline("playlist-owner", &runs, p.owner_thumbnail.clone(), cx)
+        });
+        let item = BrowseItem {
+            kind: "playlist",
+            id: id.clone(),
+            title: p.title.clone().unwrap_or_default(),
+            thumbnail: p.thumbnail.clone(),
+            ..header_item()
+        };
+        let none = p.items.is_empty();
+        let mine = super::playlists::editable(id, p, cx).then(|| (id.clone(), item.title.clone()));
+        let page = cx.entity().downgrade();
+        let description = p.description.clone().filter(|d| !d.is_empty());
+        let long = description.as_ref().is_some_and(|d| d.chars().count() > 120);
+        let saved = self.playlist_saved(id, cx);
+        let account = self.state.it.is_logged_in();
+        let this = cx.entity().downgrade();
+        let card = BrowseItem { subtitle: subtitle.clone(), ..item.clone() };
+        let songs = p.items.clone();
+        let partial = p.continuation.is_some();
+        // Walking the rest in for a sorted play, or waiting on YouTube's sort.
+        let preparing = self.pending.is_some() || self.resorting;
+        let play_off = none || preparing;
+        let label = t(if preparing { "common.sorting" } else { "player.play" });
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(
+                solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
+                    .disabled(play_off)
+                    .when(play_off, |b| b.cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
+            )
+            .child(
+                outline("shuffle", "ShuffleIcon", t("common.shuffle"))
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, true, cx))),
+            )
+            .child(
+                select::toggle_button("playlist-select", self.selecting, none, this.clone(), cx)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .size(px(40.)),
+            )
+            .child(more_button("playlist-more", muted, cx, {
+                let page_item = item.clone();
+                let savable = account && !local && id != ON_REPEAT_ID;
+                let (pid, this) = (id.clone(), this.clone());
+                move |m, window, cx| {
+                    let songs = songs.clone();
+                    let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
+                    let m = cards::item_menu_then(
+                        m,
+                        &page_item,
+                        move |m| {
+                            let m = save_to_playlist(m, songs, partial);
+                            if !savable {
+                                return m;
+                            }
+                            m.separator().item(library_entry(saved, card, pid, this))
+                        },
+                        window,
+                        cx,
+                    );
+                    match mine.clone() {
+                        Some((id, name)) => {
+                            super::playlists::owner_items(m, page.clone(), id, name, cx)
+                        }
+                        None => m,
+                    }
+                }
+            }));
+        let tools = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(filter)
+            .child(div().ml_auto().child(self.sort_controls(none, cx)));
+        let name = p.title.clone().unwrap_or_default();
+        let size = title_size(title_width(&name, window), title_room(width, side), width);
+        let head = div().min_w_0().child(title(name, size)).children(owner.map(|d| d.mt_3()));
+        let description = self.description(description, long, cx);
+        // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
+        // first song) gives way to a song's art.
+        let own =
+            p.cover.clone().or_else(|| p.thumbnail.clone().filter(|t| !local && !is_collage(t)));
+        let backdrop = own.or_else(|| self.backdrop.clone()).map(|b| {
+            let song = SongItem { thumbnail: Some(b), ..Default::default() };
+            cover_src(&song, 1200)
+        });
+        let backdrop = backdrop.flatten().map(|src| backdrop_img(src));
+        let min_h = window.viewport_size().height * 0.38;
+        div()
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .min_h(min_h)
+            .flex()
+            .flex_col()
+            .justify_end()
+            .p_6()
+            .pt_10()
+            .children(backdrop)
+            .children(fade(true, [bg, bg.opacity(0.6), bg.opacity(0.2)]))
+            .children(fade(false, [bg, bg.opacity(0.5), bg.opacity(0.)]))
+            .child(
+                hero(width, art, head, badge_row(badges), controls, description, Some(tools))
+                    .relative(),
+            )
+            .into_any_element()
+    }
+
+    /// The columns this list can fill: the picker's options.
+    fn available_cols(&self) -> Set {
+        match &self.data {
+            Some(Data::Album(a)) => columns::available(&a.items, true, false),
+            Some(Data::Playlist(p)) => columns::available(&p.items, false, p.collaborative),
+            _ => Set::default(),
+        }
+    }
+
+    /// The header over the songs (`TrackColumns`), laid out exactly as a row is, which keeps every
+    /// label over its cells; its picker at the end, over the ⋯. `id` tells the one in the list
+    /// from its pinned copy.
+    fn columns_header(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, fg, bg, border) =
+            (theme.muted_foreground, theme.foreground, theme.background, theme.border);
+        let set = self.cols;
+        let open = self.cols_open == Some(id);
+        let page = cx.entity();
+        let weak = page.downgrade();
+        let label = |c: Col| {
+            let d = div().truncate().child(c.label());
+            match c {
+                Col::Album => tracks::share(d, 3.),
+                _ => d
+                    .flex_none()
+                    .w(px(c.width()))
+                    .when(matches!(c, Col::Plays | Col::Mine), |d| d.text_center()),
+            }
+        };
+        let picker = Popover::new(id)
+            .anchor(Anchor::TopRight)
+            .open(open)
+            .on_open_change(move |on, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.cols_open = on.then_some(id);
+                    cx.notify();
+                });
+            })
+            .trigger(
+                button(SharedString::from(format!("{id}-btn")))
+                    .custom(ghost(if open { fg } else { muted }, cx))
+                    .icon(Icon::new(Hi("ArrowDown01Icon")))
+                    .with_size(px(16. / 0.75))
+                    .size(px(28.))
+                    .rounded(theme::radius_md())
+                    .tooltip(t("columns.choose")),
+            )
+            .p_1()
+            .content(move |_, _, cx| column_picker(&page, cx));
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_2()
+            .py_1p5()
+            .border_b_1()
+            .border_color(border)
+            .bg(bg)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            // The rows carry a box in front in select mode, so the labels step right with them.
+            .when(self.selecting, |d| d.child(div().flex_none().w_4()))
+            .child(
+                tracks::share(div().flex().items_center().gap_3(), 4.)
+                    .child(div().flex_none().w_5().text_center().child("#"))
+                    // Starts over the artwork, the way the title column reads in a table.
+                    .child(div().min_w_0().truncate().child(t("columns.title"))),
+            )
+            .children(set.iter().map(label))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(tracks::END_W))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    // Centred over the length, which every row ends on just before the ⋯.
+                    .child(
+                        div()
+                            .flex_none()
+                            .min_w(px(34.))
+                            .flex()
+                            .justify_center()
+                            .child(icon("Clock01Icon").size(px(14.)).text_color(muted)),
+                    )
+                    // As wide as the rows' ⋯, so the clock sits over the length's centre.
+                    .child(div().flex_none().w_8().flex().justify_center().child(picker)),
+            )
+            .into_any_element()
+    }
+
+    /// The sort, at the far end of the header's controls, away from the play buttons (`ml-auto`):
+    /// the menu's pick, then its direction.
+    fn sort_controls(&self, none: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
+        let (key, desc) = (self.sort, self.desc);
+        let label = if key == sort::DEFAULT { t("sort.label") } else { key.label() };
+        let lit = |on: bool| if on { fg } else { muted };
+        let page = cx.entity().downgrade();
+        let picker = button("playlist-sort")
+            .custom(ghost(lit(key != sort::DEFAULT), cx))
+            .rounded_full()
+            .px_3()
+            .icon(Icon::new(Hi("Sorting01Icon")))
+            .label(label)
+            .disabled(none)
+            .when(none, |b| b.cursor_default())
+            // Right-anchored: the button sits at the header's end, so a wider menu opens leftwards.
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut m, _, _| {
+                for k in sort::SORTS {
+                    let page = page.clone();
+                    m = m.item(PopupMenuItem::new(k.label()).checked(k == key).on_click(
+                        move |_: &ClickEvent, _, cx: &mut App| {
+                            let _ = page.update(cx, |this, cx| this.set_sort(k, this.desc, cx));
+                        },
+                    ));
+                }
+                m
+            });
+        let dir = t(if desc { "sort.descending" } else { "sort.ascending" });
+        let flip = icon_button(
+            "playlist-sort-dir",
+            "ArrowUpDownIcon",
+            16.,
+            tf("sort.direction", &[("dir", &dir)]),
+            lit(desc),
+            cx,
+            {
+                let page = cx.entity().downgrade();
+                move |_, _, cx| {
+                    let _ = page.update(cx, |this, cx| this.set_sort(this.sort, !this.desc, cx));
+                }
+            },
+        )
+        .disabled(none);
+        div().flex().items_center().child(picker).child(flip)
+    }
+
+    /// `routes/artist`: the artist's picture across the hero under a fade, the name, the audience,
+    /// the description, then Shuffle, Radio and the ⋮.
+    fn artist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
+        let Page::Artist(id) = &self.page else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, fg, bg) = (theme.muted_foreground, theme.foreground, theme.background);
+        // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
+        let picture = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
+            true => Some(super::covers::net(t)),
+            false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
+        });
+        let picture = picture.map(|src| backdrop_img(src));
+        let audience = [a.subscribers.clone(), a.monthly_listeners.clone()];
+        let audience = audience.into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        let none = a.top_songs.is_empty();
+        let channel = a.channel_id.clone();
+        let name = a.name.clone().unwrap_or_default();
+        let subscribed = self.subscribed.unwrap_or(a.subscribed);
+        let account = self.state.it.is_logged_in();
+        let share = ShareItem {
+            kind: "artist",
+            id: id.clone(),
+            title: name.clone(),
+            subtitle: a.subscribers.clone().filter(|s| !s.is_empty()),
+            thumbnail: a.avatar.clone().or_else(|| a.thumbnail.clone()),
+        };
+        let this = cx.entity().downgrade();
+        let controls = div()
+            .mt_5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                solid("shuffle", "ShuffleIcon", t("common.shuffle"), fg, bg, 20., cx)
+                    .disabled(none)
+                    .on_click(cx.listener(|this, _, _, cx| this.shuffle_artist(cx))),
+            )
+            .child(outline("radio", "Radio02Icon", t("common.radio")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let Page::Artist(id) = this.page.clone() else { return };
+                    let name = match &this.data {
+                        Some(Data::Artist(a)) => a.name.clone(),
+                        _ => None,
+                    };
+                    nav::start_radio(cx, "artist", id, name);
+                },
+            )))
+            .child(more_button("artist-more", muted, cx, {
+                let (block_id, block_name) = (id.clone(), name.clone());
+                move |m, _, _| {
+                    let m = super::share::share_entry(m, share.clone());
+                    // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's
+                    // browseId is the strongest key the list takes.
+                    let m = if block_name.trim().is_empty() {
+                        m
+                    } else {
+                        let (id, name) = (Some(block_id.clone()), block_name.clone());
+                        m.item(
+                            PopupMenuItem::new(t("player.block_artist"))
+                                .icon(Icon::new(Hi("UserBlock01Icon")))
+                                .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                    nav::block_artist(cx, id.clone(), name.clone())
+                                }),
+                        )
+                    };
+                    if !account {
+                        return m;
+                    }
+                    let (channel, name, page) = (channel.clone(), name.clone(), this.clone());
+                    m.separator().item(
+                        PopupMenuItem::new(t(if subscribed {
+                            "artist.unsubscribe"
+                        } else {
+                            "artist.subscribe"
+                        }))
+                        .icon(Icon::new(Hi(if subscribed { "Tick02Icon" } else { "Add01Icon" })))
+                        .on_click(
+                            move |_: &ClickEvent, _, cx: &mut App| {
+                                let (channel, name) = (channel.clone(), name.clone());
+                                let _ = page.update(cx, |this, cx| {
+                                    this.set_subscribed(channel, name, !subscribed, cx)
+                                });
+                            },
+                        ),
+                    )
+                }
+            }));
+        let description = a.description.clone().filter(|d| !d.is_empty());
+        let min_h = window.viewport_size().height * 0.45;
+        div()
+            .w_full()
+            .relative()
+            .overflow_hidden()
+            .min_h(min_h)
+            .flex()
+            .flex_col()
+            .justify_end()
+            .children(picture)
+            .children(fade(true, [bg, bg.opacity(0.6), bg.opacity(0.1)]))
+            .child(
+                div()
+                    .relative()
+                    .max_w(px(768.))
+                    .p_8()
+                    .child(title(a.name.clone().unwrap_or_default(), 48.))
+                    .when(!audience.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt_2()
+                                .text_sm()
+                                .text_color(muted)
+                                .children(audience.into_iter().map(|l| div().child(l))),
+                        )
+                    })
+                    .children(self.description(description, true, cx).map(|d| d.mt_3()))
+                    .child(controls),
+            )
+            .into_any_element()
+    }
+
+    /// A description clamped to two lines, with More / Less under it when `toggle`.
+    fn description(
+        &self,
+        text: Option<String>,
+        toggle: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let text = text?;
+        let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
+        let open = self.expanded;
+        Some(
+            div()
+                .max_w(px(672.))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(fg.opacity(0.8))
+                        .when(!open, |d| d.line_clamp(2).text_ellipsis())
+                        .child(text),
+                )
+                .when(toggle, |d| {
+                    d.child(
+                        div()
+                            .id("description-toggle")
+                            .mt_1()
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(muted)
+                            .hover(move |s| s.text_color(fg))
+                            .child(
+                                t(if open { "common.less" } else { "common.more" }).to_uppercase(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.expanded = !this.expanded;
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )
+    }
+
+    /// The artist's Top songs heading (Shelf's shape): the title and See all open the songs
+    /// playlist when the page names one.
+    fn top_songs_heading(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(Data::Artist(a)) = &self.data else { return div().into_any_element() };
+        let (muted, fg) = (cx.theme().muted_foreground, cx.theme().foreground);
+        let open = |id: String| {
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                nav::go(Page::Playlist(id.clone()), cx)
+            }
+        };
+        div()
+            .w_full()
+            .px_6()
+            .pt_6()
+            .mb_3()
+            .flex()
+            .items_baseline()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .id("top-songs")
+                    .min_w_0()
+                    .truncate()
+                    .font_family(theme::heading())
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(t("artist.top_songs"))
+                    .when_some(a.top_songs_id.clone(), |d, id| {
+                        d.cursor_pointer().hover(|s| s.underline()).on_click(open(id))
+                    }),
+            )
+            .when_some(a.top_songs_id.clone(), |d, id| {
+                d.child(
+                    div()
+                        .id("see-all")
+                        .group("see-all")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(muted)
+                        .hover(move |s| s.text_color(fg))
+                        .child(t("common.see_all"))
+                        .child(
+                            icon("ArrowRight01Icon")
+                                .size_3p5()
+                                .text_color(muted)
+                                .group_hover("see-all", move |s| s.text_color(fg)),
+                        )
+                        .on_click(open(id)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
+            Row::Header => self.header(window, cx),
+            Row::Songs => self.top_songs_heading(cx),
+            Row::Columns => {
+                let album = matches!(self.data, Some(Data::Album(_)));
+                // The web's lists: the album's `p-6 pt-2`, the playlist's `p-4`.
+                div()
+                    .map(|d| if album { d.px_6().pt_2() } else { d.px_4().pt_4() })
+                    .child(self.columns_header("track-cols", cx))
+                    .into_any_element()
+            }
+            Row::Track(i) => {
+                let Some(song) = self.songs().get(i) else { return div().into_any_element() };
+                let (album, artist) = (
+                    matches!(self.data, Some(Data::Album(_))),
+                    matches!(self.data, Some(Data::Artist(_))),
+                );
+                let this = cx.entity().downgrade();
+                let remove = match (&self.data, &self.page, song.set_video_id.clone()) {
+                    (Some(Data::Playlist(p)), Page::Playlist(id), Some(row))
+                        if super::playlists::editable(id, p, cx) =>
+                    {
+                        let this = this.clone();
+                        Some(Rc::new(move |cx: &mut App| {
+                            let row = row.clone();
+                            let _ = this.update(cx, |this, cx| this.remove_track(row, cx));
+                        }) as Rc<dyn Fn(&mut App)>)
+                    }
+                    _ => None,
+                };
+                let ticked = self.picked.keys.contains(&i);
+                let from = match remove {
+                    // A ticked row's menu saves every ticked song (`rowAdd`), not just its own.
+                    _ if self.selecting && ticked && self.picked.keys.len() > 1 => {
+                        let page = this.clone();
+                        let many = move |cx: &App| {
+                            page.upgrade().map(|p| p.read(cx).picked_songs()).unwrap_or_default()
+                        };
+                        tracks::From::Picked(Rc::new(many), remove)
+                    }
+                    Some(remove) => tracks::From::Playlist(remove),
+                    None => tracks::From::List,
+                };
+                let selecting = self.selecting;
+                // Its place on screen, the sort and the filter applied: the number it wears. The
+                // songs start under the artist's heading or the column header.
+                let n = ix.saturating_sub(2);
+                let cells = (!artist).then(|| tracks::Cells {
+                    set: self.cols,
+                    mine: self.plays.as_ref().and_then(|p| p.get(&song.video_id).copied()),
+                    dates: self.dates,
+                });
+                div()
+                    .map(|d| if album || artist { d.px_6() } else { d.px_4() })
+                    // A YouTube sort is in the air: these are the old order (`opacity-50`).
+                    .when(self.resorting, |d| d.opacity(0.5))
+                    .child(tracks::track_row(
+                        SharedString::from(format!("track-{i}")),
+                        song,
+                        RowOpts {
+                            index: (!artist).then_some(n),
+                            hide_thumb: album,
+                            active: self.now.as_deref() == Some(song.video_id.as_str()),
+                            plays: artist,
+                            wide: window.viewport_size().width >= px(1024.),
+                            select: selecting.then_some(ticked),
+                            columns: cells,
+                            ..Default::default()
+                        },
+                        from,
+                        cx,
+                        move |ev, cx| {
+                            let Some(this) = this.upgrade() else { return };
+                            if selecting {
+                                let range = ev.modifiers().shift;
+                                this.update(cx, |this, cx| this.pick(i, range, cx));
+                            } else {
+                                this.update(cx, |this, cx| this.play(Some(i), false, cx));
+                            }
+                        },
+                    ))
+                    .into_any_element()
+            }
+            Row::Shelf(i) => {
+                let scroll = cards::shelf_scroll(&mut self.shelf_scroll, i);
+                let Some(s) = self.shelves().get(i) else { return div().into_any_element() };
+                let items: &[BrowseItem] = &s.items;
+                // An album rules its shelves off from its songs (`border-t`).
+                let first = i == 0 && matches!(self.data, Some(Data::Album(_)));
+                let border = cx.theme().border;
+                let more =
+                    cards::see_more(s.more_browse_id.clone(), s.more_params.clone(), &s.title);
+                // No side padding: a shelf runs to the page's edge and keeps its own margin (D57).
+                div()
+                    .pt_8()
+                    .when(first, |d| d.mt_2().border_t_1().border_color(border))
+                    .child(cards::shelf(
+                        &format!("detail-{i}"),
+                        &s.title,
+                        items,
+                        cards::Shape::Cards,
+                        more,
+                        &scroll,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
+            }
+            Row::Footer => match (&self.data, &self.error) {
+                (None, Some(e)) => {
+                    let this = cx.entity().downgrade();
+                    div()
+                        .px_6()
+                        .child(error_state("detail-retry", e, cx, move |_, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.error = None;
+                                this.load(cx);
+                                cx.notify();
+                            });
+                        }))
+                        .into_any_element()
+                }
+                (Some(Data::Album(_) | Data::Playlist(_)), _) if self.songs().is_empty() => div()
+                    .px_6()
+                    .pb_10()
+                    .child(div().p_4().text_sm().text_color(muted).child(t(
+                        if matches!(self.data, Some(Data::Album(_))) {
+                            "library.empty_album"
+                        } else {
+                            "library.empty_playlist"
+                        },
+                    )))
+                    .into_any_element(),
+                (None, None) => super::skeleton::detail(
+                    matches!(self.page, Page::Artist(_)),
+                    !matches!(self.page, Page::Album(_)),
+                    8,
+                )
+                .into_any_element(),
+                _ if self.more_failed => div()
+                    .p_3()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        button("more-retry")
+                            .outline()
+                            .rounded_full()
+                            .px_3()
+                            .label(t("common.try_again"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.more_failed = false;
+                                this.load_more(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+                _ if self.loading_more => div()
+                    .px_4()
+                    .children((0..3).map(|_| super::skeleton::row(true)))
+                    .into_any_element(),
+                _ if !self.query.is_empty()
+                    && !self.rows.iter().any(|r| matches!(r, Row::Track(_))) =>
+                {
+                    div()
+                        .px_6()
+                        .pb_10()
+                        .child(
+                            div().p_4().text_sm().text_color(muted).child(t("common.no_matches")),
+                        )
+                        .into_any_element()
+                }
+                _ => div().py_10().into_any_element(),
+            },
+        }
+    }
+}
+
+/// A header's title in the heading face, bold, at `size` (an artist's is the web's `text-5xl`),
+/// cut after two lines. The line is 1.2 of the size: the cut clips to the lines, and a tighter
+/// one shaved the tails off g, y and p. GPUI has no letter spacing or text shadow, so no
+/// `tracking-tight` or `drop-shadow`.
+fn title(text: String, size: f32) -> Div {
+    let line = (size * 1.2).round();
+    div()
+        .font_family(theme::heading())
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(size))
+        .line_height(px(line))
+        .line_clamp(2)
+        .text_ellipsis()
+        .child(text)
+}
+
+/// From this page width the cover sits beside everything; under it, beside the title alone.
+const WIDE: f32 = 1000.;
+
+/// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
+/// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
+/// the page from 1024 px up (under that they float over it).
+pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
+    let w = f32::from(window.viewport_size().width);
+    let p = cx.global::<nav::Ui>().panels.read(cx);
+    let open = p.show_queue() as u8 + p.show_lyrics() as u8;
+    let panels = if w < 1024. { 0. } else { super::PANEL_W * open as f32 };
+    w - super::now::SIDEBAR_W - panels
+}
+
+/// An album's or playlist's cover: wide, about a fifth of the page (220 to 248 px); compact, a
+/// fixed 152, or 120 on the narrowest pages.
+fn art_side(width: f32) -> f32 {
+    match width {
+        w if w >= WIDE => (w * 0.18).clamp(220., 248.),
+        w if w >= 560. => 152.,
+        _ => 120.,
+    }
+}
+
+/// The width the title has beside the cover: the page less its padding, the cover and the gap.
+fn title_room(width: f32, side: f32) -> f32 {
+    width - 48. - side - if width >= WIDE { 24. } else { 20. }
+}
+
+/// The title's width on one line at 64 px in the heading face, bold. Other sizes scale it.
+fn title_width(text: &str, window: &Window) -> f32 {
+    let line = text.replace('\n', " ");
+    let run = TextRun {
+        len: line.len(),
+        font: Font {
+            family: theme::heading(),
+            weight: FontWeight::BOLD,
+            style: FontStyle::Normal,
+            features: FontFeatures::default(),
+            fallbacks: None,
+        },
+        ..Default::default()
+    };
+    f32::from(window.text_system().shape_line(line.into(), px(64.), &[run], None).width())
+}
+
+/// The title's size from its width at 64 px: the largest display size whose one line fits
+/// `room`, else the largest whose two lines do (a wrap wastes some of the second), else the
+/// smallest, cut after two lines. A compact page tops out at 44.
+fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
+    let max = if width >= WIDE { 64. } else { 44. };
+    let fits = |s: &f32, lines: f32| *s <= max && at_64 * s / 64. <= room * lines;
+    [64., 56., 48., 44., 40.]
+        .into_iter()
+        .find(|s| fits(s, 1.))
+        .or_else(|| [40., 34.].into_iter().find(|s| fits(s, 1.75)))
+        .unwrap_or(28.)
+}
+
+/// The header for the page's width (D66). Wide: the cover beside the title, maker, badges and
+/// buttons, whose column ends level with the cover and never rises above its top. Compact: a
+/// smaller cover beside the title and maker, the badges and buttons under both. The description
+/// and the tools (filter, sort) close it at the page's width.
+fn hero(
+    width: f32,
+    art: impl IntoElement,
+    head: Div,
+    badges: Div,
+    controls: Div,
+    description: Option<Div>,
+    tools: Option<Div>,
+) -> Div {
+    let top = if width >= WIDE {
+        let column = div()
+            .min_w_0()
+            .flex_1()
+            .min_h(px(art_side(width)))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(head)
+            .child(badges.mt_4())
+            .child(controls.mt_5());
+        div().flex().items_start().gap_6().child(art).child(column)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().items_center().gap_5().child(art).child(head.flex_1()))
+            .child(badges.mt_5())
+            .child(controls.mt_5())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(top)
+        .children(description.map(|d| d.mt_6()))
+        .children(tools.map(|d| d.mt_6()))
+}
+
+/// Who made the page: their picture, then the name or names, each linking to its channel.
+fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) -> Div {
+    let face = SongItem { thumbnail: picture, ..Default::default() };
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .when(face.thumbnail.is_some(), |d| d.child(cover(&face, 28., px(14.), 120, cx)))
+        .child(artist_line(id, runs, cx))
+}
+
+/// One fact about the page in a pill (the year, the length, your plays): its icon and a few
+/// words, on a veil of the page's background so it reads over a playlist's picture too.
+fn badge(icon_name: &'static str, label: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let (fg, bg) = (cx.theme().foreground, cx.theme().background);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(26.))
+        .px_2p5()
+        .rounded_full()
+        .bg(bg.opacity(0.35))
+        .border_1()
+        .border_color(fg.opacity(0.14))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg.opacity(0.9))
+        .child(icon(icon_name).size(px(13.)).text_color(fg.opacity(0.7)))
+        .child(label.into())
+        .into_any_element()
+}
+
+fn badge_row(badges: Vec<AnyElement>) -> Div {
+    div().flex().flex_wrap().items_center().gap_1p5().children(badges)
+}
+
+/// A subtitle's parts ("Album • 2021" is two), trimmed, the empty ones dropped.
+fn parts(subtitle: Option<&str>) -> Vec<String> {
+    subtitle
+        .unwrap_or_default()
+        .split('\u{2022}')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_year(s: &str) -> bool {
+    s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// "Played 34 times": this device's plays of the page's songs.
+fn played(n: i64) -> String {
+    match n {
+        1 => t("common.played_once"),
+        n => tf("common.played_times", &[("count", &n.to_string())]),
+    }
+}
+
+/// A header's filled pill (`rounded-full px-* py-2.5 text-sm font-semibold hover:opacity-90`):
+/// `text` on `fill`, `pad` either side.
+fn solid(
+    id: &'static str,
+    icon_name: &'static str,
+    label: String,
+    fill: Hsla,
+    text: Hsla,
+    pad: f32,
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    let variant = ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(text)
+        .hover(theme.background.blend(fill.opacity(0.9)))
+        .active(fill);
+    button(id)
+        .custom(variant)
+        .bg(fill)
+        .icon(Icon::new(Hi(icon_name)))
+        .label(label)
+        .rounded_full()
+        .h(px(40.))
+        .px(px(pad))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// A header's bordered pill (`rounded-full border px-5 py-2.5 text-sm font-semibold`).
+fn outline(id: &'static str, icon_name: &'static str, label: String) -> Button {
+    button(id)
+        .outline()
+        .icon(Icon::new(Hi(icon_name)))
+        .label(label)
+        .rounded_full()
+        .h(px(40.))
+        .px(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// A header's ⋮ (`h-10 w-10 rounded-full border text-muted-foreground`): the page's menu, which
+/// starts from the item's own (`ItemMenu.svelte`) and adds what only the page can act on.
+fn more_button(
+    id: &'static str,
+    muted: Hsla,
+    cx: &App,
+    menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl IntoElement {
+    button(id)
+        .custom(ghost(muted, cx))
+        .border_1()
+        .border_color(cx.theme().border)
+        .icon(Icon::new(Hi("MoreVerticalIcon")))
+        .with_size(px(20. / 0.75))
+        .size(px(40.))
+        .rounded_full()
+        .tooltip(t("a11y.more_options"))
+        .dropdown_menu_with_anchor(Anchor::TopLeft, menu)
+}
+
+/// A page menu's "Save to playlist": every song the page holds, not just the rows scrolled past.
+fn save_to_playlist(menu: PopupMenu, songs: Vec<SongItem>, partial: bool) -> PopupMenu {
+    if songs.is_empty() {
+        return menu;
+    }
+    menu.item(
+        PopupMenuItem::new(t("player.save_to_playlist"))
+            .icon(Icon::new(Hi("PlayListAddIcon")))
+            .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                super::picker::open_many(songs.clone(), partial, window, cx)
+            }),
+    )
+}
+
+/// A playlist menu's library row: save it, or take it back out. The header's button on the web,
+/// kept in the menu here, where the page has its other actions.
+fn library_entry(
+    saved: bool,
+    card: BrowseItem,
+    id: String,
+    page: WeakEntity<DetailPage>,
+) -> PopupMenuItem {
+    PopupMenuItem::new(t(if saved {
+        "library.remove_from_library"
+    } else {
+        "library.save_to_library"
+    }))
+    .icon(Icon::new(Hi(if saved { "BookmarkMinus02Icon" } else { "BookmarkAdd02Icon" })))
+    .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+        let (card, id) = (card.clone(), id.clone());
+        let _ = page.update(cx, |this, cx| this.set_saved(id, card, !saved, cx));
+    })
+}
+
+/// A three-stop fade (`bg-gradient-to-t` when `up`, else `bg-gradient-to-r`) as two halves: GPUI's
+/// gradients take two stops.
+pub(super) fn fade(up: bool, [from, via, to]: [Hsla; 3]) -> [Div; 2] {
+    let half = |d: Div, a: Hsla, b: Hsla| {
+        let angle = if up { 0. } else { 90. };
+        d.absolute().bg(linear_gradient(angle, linear_color_stop(a, 0.), linear_color_stop(b, 1.)))
+    };
+    if up {
+        [
+            half(div().left_0().right_0().bottom_0().h(relative(0.5)), from, via),
+            half(div().left_0().right_0().top_0().h(relative(0.5)), via, to),
+        ]
+    } else {
+        [
+            half(div().top_0().bottom_0().left_0().w(relative(0.5)), from, via),
+            half(div().top_0().bottom_0().right_0().w(relative(0.5)), via, to),
+        ]
+    }
+}
+
+/// A picture across its box (`absolute inset-0 h-full w-full object-cover`). An `img` takes its
+/// picture's proportions for any size that isn't fixed (a percentage height counts), so it grows
+/// into a flex column here, with no minimum, where nothing but the box's height is left to it.
+fn backdrop_img(src: gpui::ImageSource) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .child(img(src).w_full().flex_1().min_h_0().object_fit(gpui::ObjectFit::Cover))
+}
+
+/// YouTube's 2x2 collage of a playlist's first songs (`COLLAGE` in routes/playlist): off yt3 with an
+/// `=s<size>` suffix, where a cover somebody chose comes as `=w..-h..` or off i.ytimg.
+fn is_collage(url: &str) -> bool {
+    (url.contains("yt3.ggpht.com/") || url.contains("yt3.googleusercontent.com/"))
+        && url.split("=s").skip(1).any(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The header's page as a card, for its ⋮ menu.
+/// The filter's match (`filterTracks`): `query`, already lowercased, in the title, the artists or
+/// the album.
+fn matches(song: &SongItem, query: &str) -> bool {
+    let has = |s: &str| s.to_lowercase().contains(query);
+    query.is_empty()
+        || has(&song.title)
+        || has(&song.artists)
+        || song.album.as_deref().is_some_and(has)
+}
+
+pub(super) fn header_item() -> BrowseItem {
+    BrowseItem {
+        kind: "album",
+        id: String::new(),
+        title: String::new(),
+        subtitle: None,
+        thumbnail: None,
+        duration: None,
+        album_id: None,
+        artist_runs: Vec::new(),
+        play_count: None,
+        is_video: false,
+        explicit: false,
+        is_upload: false,
+        avatar: None,
+    }
+}
+
+/// One of the songs' art, picked at random (`pickCover`).
+fn any_cover(items: &[SongItem]) -> Option<String> {
+    let with: Vec<&String> = items.iter().filter_map(|s| s.thumbnail.as_ref()).collect();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize);
+    (!with.is_empty()).then(|| with[nanos % with.len()].clone())
+}
+
+/// Songs, the playlist behind them, the name "Playing from" shows, the rest of the list to walk.
+pub(super) type Source = (Vec<SongItem>, Option<String>, String, Option<String>);
+
+/// Play a page's songs from `start` (none: the top, or a random one when shuffled).
+/// The direction to ask YouTube for. Its own order has none, and "Most played" ranks that order:
+/// reversing either is done here.
+fn server_desc(key: Key, desc: bool) -> bool {
+    desc && !matches!(key, Key::Plays | Key::Server(innertube::PlaylistSort::Default))
+}
+
+pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: &mut App) {
+    let (items, source, name, more) = src;
+    if items.is_empty() {
+        return;
+    }
+    nav::open_player(cx);
+    nav::run(cx, move |st| {
+        Box::pin(async move {
+            st.play_tracks(items, start, source, Some(name), shuffle, more, None).await
+        })
+    });
+}
+
+impl Render for DetailPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pinned column header says what it covers of the list.
+        hover::uncover();
+        let album = matches!(self.data, Some(Data::Album(_)));
+        // Which columns fit goes by the list's own width (`fitColumns`), so it follows the sidebar
+        // and the queue panel as well as the window. The row at the top is always laid out.
+        let top = self.list.logical_scroll_top();
+        let width = self.list.bounds_for_item(top.item_ix).map_or_else(
+            || f32::from(window.viewport_size().width) - super::now::SIDEBAR_W,
+            |b| f32::from(b.size.width),
+        ) - if album { 48. } else { 32. };
+        let chosen = columns::chosen(cx);
+        self.cols = columns::fit(self.available_cols().and(chosen), width);
+        if self.cols.has(Col::Mine) && self.plays.is_none() {
+            self.load_plays(cx);
+        }
+        // Sticky (`sticky top-0`): once the header has scrolled up past the top, a copy of it
+        // stays over the rows.
+        let at = self.rows.iter().position(|r| matches!(r, Row::Columns));
+        let pad = px(if album { 8. } else { 16. });
+        let stuck =
+            at.is_some_and(|c| top.item_ix > c || (top.item_ix == c && top.offset_in_item > pad));
+        let pinned = stuck.then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .occlude()
+                .bg(cx.theme().background)
+                .map(|d| if album { d.px_6() } else { d.px_4() })
+                .child(
+                    canvas(|b, _, _| hover::cover(b), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                )
+                .child(self.columns_header("track-cols-pinned", cx))
+        });
+        div()
+            .size_full()
+            .relative()
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
+                )
+                .size_full(),
+            )
+            .children(pinned)
+    }
+}
+
+/// The column picker's list (`TrackColumns`): what this list can fill, each with its box. It
+/// stays open while you tick, like any checklist; the choice holds on every list.
+fn column_picker(page: &Entity<DetailPage>, cx: &mut App) -> AnyElement {
+    let avail = page.read(cx).available_cols();
+    let chosen = columns::chosen(cx);
+    let (muted, accent) = (cx.theme().muted_foreground, cx.theme().accent);
+    div()
+        .min_w(px(192.))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px_2()
+                .pt_1p5()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(t("columns.label")),
+        )
+        .children(avail.iter().map(|c| {
+            let page = page.clone();
+            div()
+                .id(("track-col", c as usize))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_6()
+                .rounded(theme::radius_md())
+                .px_2()
+                .py_1p5()
+                .text_sm()
+                .cursor_pointer()
+                .hover(move |s| s.bg(accent))
+                .child(c.label())
+                .child(select::check(chosen.has(c), cx))
+                .on_click(move |_, window, cx| {
+                    columns::toggle(c, cx);
+                    page.update(cx, |_, cx| cx.notify());
+                    window.refresh();
+                })
+        }))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_takes_the_largest_size_that_fits() {
+        // 400 px wide at 64: one line at 64 on a wide page, 44 at most on a compact one.
+        assert_eq!(title_size(400., 500., 1200.), 64.);
+        assert_eq!(title_size(400., 500., 800.), 44.);
+        // Too long for one line at 40: two lines at the largest size they hold.
+        assert_eq!(title_size(1000., 500., 1200.), 40.);
+        assert_eq!(title_size(1500., 500., 1200.), 34.);
+        assert_eq!(title_size(3000., 500., 1200.), 28.);
+    }
+
+    #[test]
+    fn the_filter_finds_title_artist_or_album() {
+        let song = SongItem {
+            title: "Blue Line".into(),
+            artists: "Kay".into(),
+            album: Some("Night Drives".into()),
+            ..Default::default()
+        };
+        assert!(matches(&song, ""));
+        assert!(matches(&song, "blue"));
+        assert!(matches(&song, "kay"));
+        assert!(matches(&song, "drives"));
+        assert!(!matches(&song, "red"));
+    }
+
+    #[test]
+    fn only_youtubes_collage_counts_as_one() {
+        assert!(is_collage("https://yt3.ggpht.com/abc=s576"));
+        assert!(is_collage("https://yt3.googleusercontent.com/x/y=s1200-c-k"));
+        assert!(!is_collage("https://yt3.ggpht.com/abc=w544-h544-l90-rj"));
+        assert!(!is_collage("https://i.ytimg.com/vi/abc/hqdefault.jpg"));
+    }
+}

@@ -1,0 +1,344 @@
+//! Limusic on GPUI: the same engine as the Tauri app (`crates/core`), drawn natively instead of in
+//! a webview. It shares the Tauri app's profile (data dir, SQLite, accounts), so the two never run
+//! at once: each claims the same single-instance name and hands a second launch to the one running.
+
+// No console window behind the app in a Windows release build, as the Tauri app and limusic-login.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod front;
+mod i18n;
+mod model;
+mod probe;
+mod signin;
+mod theme;
+mod tray;
+mod ui;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use limusic_core::{boot, cipher, host};
+
+/// The version, plus the commit CI built it from, so a tester's report or log names its build.
+pub fn version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match option_env!("GITHUB_SHA") {
+        Some(sha) => format!("{version}+{}", &sha[..sha.len().min(8)]),
+        None => version.into(),
+    }
+}
+
+/// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
+pub fn data_dir() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
+}
+
+fn main() {
+    let data_dir = data_dir();
+    std::fs::create_dir_all(&data_dir).ok();
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // First: a running copy of either app owns the profile, and gets this launch instead.
+    // `LIMUSIC_MULTI=1` lifts the guard, as in the Tauri app (pair it with another XDG_DATA_HOME).
+    let _instance = match std::env::var_os("LIMUSIC_MULTI") {
+        Some(_) => None,
+        None => match single_instance::claim(tx.clone()) {
+            Ok(held) => Some(held),
+            Err(single_instance::Taken) => return,
+        },
+    };
+
+    init_logging(&data_dir);
+    tracing::info!("limusic-native {}", version());
+    // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
+    // what the build baked in. Unread, Last.fm says it isn't set up, whatever the build carries.
+    limusic_core::lastfm::init_keys(
+        &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
+    );
+    let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
+    let proxy = boot::proxy(&db);
+    i18n::init(db.get_setting("locale").as_deref());
+
+    let front = host::App::new(front::NativeFront(tx.clone()));
+    // No webview here, so V8 is the only cipher engine.
+    let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), None)
+        .unwrap_or_else(|f| fatal(f));
+    let state = engine.state.clone();
+    engine.start();
+    tray::init(state.clone(), tx);
+
+    gpui_platform::application().with_assets(front::Assets).run(move |cx| {
+        gpui_component::init(cx);
+        cx.set_http_client(Arc::new(front::Http));
+        theme::load_fonts(cx);
+        ui::open(state, rx, cx);
+        // The window is up: a restored queue may start now (Settings ▸ Resume playback on open).
+        limusic_core::state::UI_MOUNTED.notify_one();
+        cx.activate(true);
+    });
+}
+
+fn fatal(f: boot::Fatal) -> ! {
+    tracing::error!("fatal at startup: {}: {}", f.0, f.1);
+    eprintln!("{}: {}", f.0, f.1);
+    std::process::exit(1)
+}
+
+/// The log goes next to the Tauri app's, in a file of its own, so neither app's previous log is
+/// rotated away by the other.
+fn init_logging(dir: &Path) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::Layer;
+
+    let filter = || {
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            "info,limusic_native=debug,limusic_core=debug,ort=warn,flacenc=warn".into()
+        })
+    };
+    let path = dir.join("limusic-native.log");
+    let _ = std::fs::rename(&path, dir.join("limusic-native.log.1"));
+    let file = std::fs::File::create(&path).ok().map(std::sync::Mutex::new);
+    let file_layer = file.map(|f| {
+        tracing_subscriber::fmt::layer().with_ansi(false).with_writer(f).with_filter(filter())
+    });
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(filter()))
+        .with(file_layer)
+        .init();
+}
+
+/// The session-bus name `tauri-plugin-single-instance` claims for the Tauri app, served the same
+/// way: whichever app holds it gets the other's launches as `ExecuteCallback`.
+#[cfg(target_os = "linux")]
+mod single_instance {
+    use tokio::sync::mpsc::UnboundedSender;
+    use zbus::blocking::{connection, Connection};
+
+    use crate::front::Msg;
+
+    const NAME: &str = "com.limusic.desktop.SingleInstance";
+    const PATH: &str = "/com/limusic/desktop/SingleInstance";
+
+    struct Handoff(UnboundedSender<Msg>);
+
+    #[zbus::interface(name = "org.SingleInstance.DBus")]
+    impl Handoff {
+        fn execute_callback(&mut self, _argv: Vec<String>, _cwd: String) {
+            let _ = self.0.send(Msg::Raise);
+        }
+    }
+
+    /// Another copy holds the name: it was told to show itself, and this one should exit.
+    pub struct Taken;
+
+    /// The connection holding the name, to keep for the life of the process.
+    pub fn claim(tx: UnboundedSender<Msg>) -> Result<Option<Connection>, Taken> {
+        // zbus may run on tokio, depending on what else in the tree enabled it.
+        let _rt = limusic_core::rt::handle().enter();
+        let built = connection::Builder::session()
+            .and_then(|b| b.name(NAME))
+            .map(|b| b.replace_existing_names(false).allow_name_replacements(false))
+            .and_then(|b| b.serve_at(PATH, Handoff(tx)))
+            .and_then(|b| b.build());
+        match built {
+            Ok(conn) => Ok(Some(conn)),
+            Err(zbus::Error::NameTaken) => {
+                eprintln!("Limusic is already running; showing it instead.");
+                if let Ok(conn) = Connection::session() {
+                    let argv: Vec<String> = std::env::args().collect();
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    let _ = conn.call_method(
+                        Some(NAME),
+                        PATH,
+                        Some("org.SingleInstance.DBus"),
+                        "ExecuteCallback",
+                        &(argv, cwd.to_string_lossy().as_ref()),
+                    );
+                }
+                Err(Taken)
+            }
+            // No session bus (a bare TTY, a container): run unguarded, as the Tauri plugin does.
+            Err(e) => {
+                eprintln!("single-instance guard unavailable: {e}");
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// The Tauri app's guard on Windows (tauri-plugin-single-instance): a named mutex, and a hidden
+/// window, found by its class and title, that takes the other app's launches as `WM_COPYDATA`.
+#[cfg(windows)]
+mod single_instance {
+    use std::sync::OnceLock;
+
+    use tokio::sync::mpsc::UnboundedSender;
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
+        RegisterClassExW, SendMessageW, MSG, WM_COPYDATA, WNDCLASSEXW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+
+    use crate::front::Msg;
+
+    const ID: &str = "com.limusic.desktop";
+    /// The plugin's tag on its `WM_COPYDATA`.
+    const TAG: usize = 1542;
+
+    static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
+
+    /// Another copy holds the mutex: it was told to show itself, and this one should exit.
+    pub struct Taken;
+
+    fn wide(s: String) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    pub fn claim(tx: UnboundedSender<Msg>) -> Result<(), Taken> {
+        let class = wide(format!("{ID}-sic"));
+        let title = wide(format!("{ID}-siw"));
+        let mutex = wide(format!("{ID}-sim"));
+        // Never closed: Windows releases it when the process exits.
+        let held = unsafe { CreateMutexW(std::ptr::null(), 1, mutex.as_ptr()) };
+        let err = unsafe { GetLastError() };
+        // Access denied: a copy running as administrator holds it.
+        if err == ERROR_ALREADY_EXISTS || (held.is_null() && err == ERROR_ACCESS_DENIED) {
+            eprintln!("Limusic is already running; showing it instead.");
+            let hwnd = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+            if !hwnd.is_null() {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let args: Vec<String> = std::env::args().collect();
+                let data = format!("{}|{}\0", cwd.to_string_lossy(), args.join("|"));
+                let cds = COPYDATASTRUCT {
+                    dwData: TAG,
+                    cbData: data.len() as u32,
+                    lpData: data.as_ptr() as _,
+                };
+                unsafe { SendMessageW(hwnd, WM_COPYDATA, 0, &cds as *const _ as LPARAM) };
+            }
+            return Err(Taken);
+        }
+        if held.is_null() {
+            eprintln!("single-instance guard unavailable: error {err}");
+            return Ok(());
+        }
+        let _ = TX.set(tx);
+        let (ready, created) = std::sync::mpsc::channel();
+        // Its own thread and message loop, so a handoff never waits on GPUI's. A top-level window,
+        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those.
+        std::thread::spawn(move || unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let mut wc: WNDCLASSEXW = std::mem::zeroed();
+            wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+            wc.lpfnWndProc = Some(proc);
+            wc.hInstance = instance;
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassExW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            let _ = ready.send(());
+            if hwnd.is_null() {
+                eprintln!("single-instance window failed: error {}", GetLastError());
+                return;
+            }
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        });
+        // The Tauri app, launched before the window exists, finds the mutex but no window and
+        // starts anyway: the profile is not opened until the window is there.
+        let _ = created.recv();
+        Ok(())
+    }
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_COPYDATA && (*(lp as *const COPYDATASTRUCT)).dwData == TAG {
+            if let Some(tx) = TX.get() {
+                let _ = tx.send(Msg::Raise);
+            }
+            return 1;
+        }
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+}
+
+/// The Tauri app's guard on macOS (tauri-plugin-single-instance): a unix socket in /tmp. A launch
+/// writes its folder and arguments to it, and the copy listening there shows itself.
+#[cfg(target_os = "macos")]
+mod single_instance {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    use tokio::sync::mpsc::UnboundedSender;
+
+    use crate::front::Msg;
+
+    const SOCKET: &str = "/tmp/com_limusic_desktop_si.sock";
+
+    /// Another copy listens on the socket: it was told to show itself, and this one should exit.
+    pub struct Taken;
+
+    pub fn claim(tx: UnboundedSender<Msg>) -> Result<(), Taken> {
+        if let Ok(stream) = UnixStream::connect(SOCKET) {
+            return Err(hand_off(stream));
+        }
+        let listener = match UnixListener::bind(SOCKET) {
+            Ok(listener) => listener,
+            // The path is there: a copy that bound it a moment ago answers on it; a socket left by
+            // a copy that quit or crashed does not, so take that one over.
+            Err(e) if e.kind() == ErrorKind::AddrInUse => match UnixStream::connect(SOCKET) {
+                Ok(stream) => return Err(hand_off(stream)),
+                Err(_) => {
+                    let _ = std::fs::remove_file(SOCKET);
+                    match UnixListener::bind(SOCKET) {
+                        Ok(listener) => listener,
+                        Err(e) => {
+                            eprintln!("single-instance guard unavailable: {e}");
+                            return Ok(());
+                        }
+                    }
+                }
+            },
+            Err(e) => {
+                eprintln!("single-instance guard unavailable: {e}");
+                return Ok(());
+            }
+        };
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read_to_end(&mut Vec::new());
+                let _ = tx.send(Msg::Raise);
+            }
+        });
+        Ok(())
+    }
+
+    /// Tells the copy listening on `stream` to show itself, as the Tauri plugin does.
+    fn hand_off(mut stream: UnixStream) -> Taken {
+        eprintln!("Limusic is already running; showing it instead.");
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let args: Vec<String> = std::env::args().collect();
+        let _ = write!(stream, "{}\0\0{}", cwd.to_string_lossy(), args.join("\0"));
+        Taken
+    }
+}

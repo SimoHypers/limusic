@@ -20,6 +20,10 @@ Thanks for wanting to help. This is a small project, so this is short.
   where people can upvote them. Issues are for bugs only. Phone app bugs
   belong in the [Android repo](https://github.com/SimoHypers/limusic-android/issues).
 - **PRs are reviewed once a week.** Silence for a few days is normal, not a no.
+- **The GPUI port has its own rules.** Work on the native app (`native/`, branch
+  `feat/gpui-native`) needs no issue: pick an unchecked item from
+  [native/PARITY.md](native/PARITY.md) and open the PR against `feat/gpui-native`. Everything
+  else is in [native/README.md](native/README.md).
 
 ## Reporting a bug well
 

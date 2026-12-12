@@ -1,0 +1,25 @@
+[package]
+name = "limusic-login"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The native app's Google sign-in window: opens it, hands the cookie back, exits"
+publish = false
+
+# A program of its own so the native app never loads a webview (native/DECISIONS.md D43): it runs for the
+# minute a sign-in takes, and a machine without WebKitGTK loses only this window, not the app.
+# wry and tao are the versions the Tauri app already builds.
+[dependencies]
+innertube = { path = "../innertube" }
+wry = "0.55"
+tao = "0.35"
+dirs = "6"
+# The window's icon, from the app's own PNG.
+png = "0.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+
+# macOS gives a window no Copy and Paste without an Edit menu, and a password manager pastes.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.19", default-features = false }

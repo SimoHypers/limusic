@@ -21,11 +21,12 @@ use super::metadata::{
 /// One clickable card in a home carousel or library grid. Flat + `kind`-tagged so the UI can
 /// switch cheaply: `song` plays `id` (a videoId); `playlist`/`album`/`artist` navigate to the
 /// browse page for `id` (a browseId).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowseItem {
     /// `song` | `playlist` | `album` | `artist`.
-    pub kind: &'static str,
+    #[serde(deserialize_with = "static_kind")]
+    pub kind: Kind,
     /// videoId (song) or browseId (playlist/album/artist).
     pub id: String,
     pub title: String,
@@ -46,7 +47,7 @@ pub struct BrowseItem {
     /// the player bar with the same navigable artists a track row has; on an album or playlist card
     /// it is the only structured artist identity there is, which is what the blocked-artist filter
     /// matches. Empty when nothing in the line links a channel.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artist_runs: Vec<ArtistRun>,
     /// Song rows only: the play count as YouTube abbreviates it ("2.5B"), from a search row's
     /// plays column. Absent on rows that carry no such column (home cards, carousels).
@@ -63,33 +64,49 @@ pub struct BrowseItem {
     /// YouTube marks this card explicit ([`is_explicit`]) — a track, or an album whose tracks are.
     #[serde(default)]
     pub explicit: bool,
+    /// The round picture YouTube Music sets on the card's corner (`thumbnailCornerOverlay`): a
+    /// community playlist's owner, the first run of its subtitle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// A titled row of cards on the home feed.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
     pub title: String,
     /// Which of home's known sections this is, whatever language the title is in (#476). `None`
     /// for anything else, which home leaves out; a mood chip's feed shows it all.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kind: Option<&'static str>,
+    #[serde(default, deserialize_with = "static_shelf", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
     pub items: Vec<BrowseItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_browse_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more_params: Option<String>,
+    /// The small line YouTube sets over some titles ("SIMILAR TO" over an artist's name, "MORE
+    /// FROM" over an album's, the account's name over Listen again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strapline: Option<String>,
+    /// The picture beside such a title: the artist, album or account the shelf grew from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    /// That picture is round (an artist or an account), not square (an album or a playlist).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed_round: bool,
 }
 
 /// A mood/genre filter chip above the home feed (`chipCloudChipRenderer`): its label plus the
 /// `params` token to re-browse `FEmusic_home` with, which returns a home feed filtered to it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HomeChip {
     pub title: String,
     pub params: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// A home feed's page. It reads back from JSON too, so a front-end can keep the last one and draw
+/// it at launch while the next is on its way.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HomePage {
     /// Empty when YouTube sends no chip cloud (it does for the unfiltered and filtered feeds alike).
     #[serde(default)]
@@ -97,6 +114,24 @@ pub struct HomePage {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuation: Option<String>,
+}
+
+/// `&'static str` behind a name: serde's derive borrows a field it sees spelled `&str` (bare or in an
+/// `Option`) from the input, which a `'static` one never can, even with `deserialize_with`.
+type Kind = &'static str;
+
+/// A card's `kind` read back as the parser's own static name. One this build does not know (saved
+/// by a newer one) is kept as it is: leaked, a few bytes once per read of a saved page.
+fn static_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    const KINDS: [&str; 4] = ["song", "album", "playlist", "artist"];
+    let k = String::deserialize(d)?;
+    Ok(KINDS.into_iter().find(|s| *s == k).unwrap_or_else(|| Box::leak(k.into_boxed_str())))
+}
+
+/// A home shelf's `kind` read back; one this build does not know is no kind, as the parser would
+/// have made it.
+fn static_shelf<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<&'static str>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.and_then(|k| super::home_shelves::known(&k)))
 }
 
 /// The orders YouTube can put a playlist in. context/08.
@@ -235,6 +270,10 @@ pub struct PlaylistPage {
     /// with `InnerTube::playlist_suggestions`. Withheld on anyone else's playlist, where the same
     /// token pages to related playlists instead.
     pub suggestions: Option<String>,
+    /// Who made it: the header's facepile (an older header's strapline), with the channel it
+    /// links when it links one, and their picture.
+    pub owner: Option<ArtistRun>,
+    pub owner_thumbnail: Option<String>,
 }
 
 /// A page of extra tracks fetched via a continuation token.
@@ -372,7 +411,26 @@ pub fn parse_home(root: &Value) -> HomePage {
             let more_params =
                 more.and_then(|e| e.get("params")).and_then(Value::as_str).map(str::to_owned);
             let kind = super::home_shelves::kind(&title, more_browse_id.as_deref());
-            sections.push(Section { title, kind, items, more_browse_id, more_params });
+            let strapline = header.and_then(|h| runs_text(h.get("strapline")));
+            let thumb = header.and_then(|h| h.get("thumbnail"));
+            let seed = thumb.and_then(last_thumbnail);
+            // Round when YouTube crops it so, or when it is a person: an artist or a channel.
+            let seed_round = thumb.is_some_and(|t| {
+                find_first_str(t, "thumbnailCrop").as_deref() == Some("MUSIC_THUMBNAIL_CROP_CIRCLE")
+                    || find_first_str(t, "pageType").is_some_and(|p| {
+                        p == "MUSIC_PAGE_TYPE_ARTIST" || p == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+                    })
+            });
+            sections.push(Section {
+                title,
+                kind,
+                items,
+                more_browse_id,
+                more_params,
+                strapline,
+                seed,
+                seed_round,
+            });
         }
     }
     HomePage { chips, sections, continuation: continuation_token(root) }
@@ -509,6 +567,7 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         .and_then(|i| i.as_str())
         == Some("PEOPLE");
     let contributor = collaborative && (banner || !find_all(root, "votingViewModel").is_empty());
+    let (owner, owner_thumbnail) = header.map(playlist_owner).unwrap_or_default();
     PlaylistPage {
         title,
         subtitle,
@@ -523,6 +582,8 @@ pub fn parse_playlist(root: &Value) -> PlaylistPage {
         contributor,
         sort_menu: sort_menu(root),
         suggestions: owned.then(|| suggestions_token(root)).flatten(),
+        owner,
+        owner_thumbnail,
     }
 }
 
@@ -754,6 +815,7 @@ fn list_item_to_browse_item(node: &Value) -> Option<BrowseItem> {
             is_video: false,
             is_upload: false,
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     let vid = list_item_video_id(node)?;
@@ -774,6 +836,7 @@ fn list_item_to_browse_item(node: &Value) -> Option<BrowseItem> {
         is_video: is_video_row(node),
         is_upload: is_upload_row(node),
         explicit: is_explicit(node),
+        avatar: None,
     })
 }
 
@@ -813,6 +876,7 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
             is_video: nav.is_some_and(is_video_endpoint),
             is_upload: nav.is_some_and(is_upload_endpoint),
             explicit: is_explicit(card),
+            avatar: None,
         });
     }
     let bid = nav
@@ -833,6 +897,7 @@ fn card_shelf_main(card: &Value) -> Option<BrowseItem> {
         is_video: false,
         is_upload: false,
         explicit: is_explicit(card),
+        avatar: None,
     })
 }
 
@@ -1104,6 +1169,7 @@ pub fn appears_on(songs: &[SongItem], artist_id: &str) -> Vec<BrowseItem> {
                 is_upload: false,
                 explicit: false,
                 id,
+                avatar: None,
             })
         })
         .filter(|c| seen.insert(c.id.clone()))
@@ -1168,6 +1234,7 @@ fn parse_carousel_item(node: &Value) -> Option<BrowseItem> {
         is_video: song.is_video,
         is_upload: song.is_upload,
         explicit: song.explicit,
+        avatar: None,
     })
 }
 
@@ -1175,7 +1242,10 @@ fn parse_carousel_item(node: &Value) -> Option<BrowseItem> {
 fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
     let title = runs_text(node.get("title"))?;
     let subtitle = runs_text(node.get("subtitle"));
-    let thumbnail = last_thumbnail(node);
+    // The cover, not the first picture found: a community card also carries its owner's on its
+    // corner, and the map need not keep the cover first.
+    let thumbnail =
+        node.get("thumbnailRenderer").and_then(last_thumbnail).or_else(|| last_thumbnail(node));
     let nav = node.get("navigationEndpoint");
 
     // Song → watchEndpoint.videoId.
@@ -1203,6 +1273,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
             is_video: is_video_row(node),
             is_upload: is_upload_row(node),
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     // Playlist via watchPlaylistEndpoint (some carousels expose the raw playlistId).
@@ -1224,6 +1295,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
             is_video: false,
             is_upload: false,
             explicit: is_explicit(node),
+            avatar: None,
         });
     }
     // Otherwise a browseEndpoint → playlist/album/artist by browseId prefix.
@@ -1250,6 +1322,7 @@ fn parse_two_row_item(node: &Value) -> Option<BrowseItem> {
         is_video: false,
         is_upload: false,
         explicit: is_explicit(node),
+        avatar: node.get("thumbnailCornerOverlay").and_then(last_thumbnail),
     })
 }
 
@@ -1288,7 +1361,35 @@ pub(crate) fn podcast_show_id(browse_id: &str, root: &Value) -> Option<String> {
     (episodes && playlist_header(root).is_none()).then(|| format!("MPSP{id}"))
 }
 
-/// The playlist/album header node — recursion finds the detail renderer even when it's wrapped in
+/// A playlist header's maker and their picture: the facepile's name and the channel it opens, or
+/// an older header's strapline. A collaborative facepile opens the Collaborate panel instead, so
+/// its name links nowhere.
+fn playlist_owner(header: &Value) -> (Option<ArtistRun>, Option<String>) {
+    const CHANNEL: &str =
+        "/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId";
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let face = header.pointer("/facepile/avatarStackViewModel");
+    let named = text(face.and_then(|f| f.pointer("/text/content")));
+    let owner = match named.filter(|n| !n.trim().is_empty()) {
+        Some(name) => {
+            Some(ArtistRun { text: name, id: text(face.and_then(|f| f.pointer(CHANNEL))) })
+        }
+        None => header.pointer("/straplineTextOne/runs/0").and_then(|r| {
+            Some(ArtistRun {
+                text: text(r.get("text"))?,
+                id: text(r.pointer("/navigationEndpoint/browseEndpoint/browseId")),
+            })
+        }),
+    };
+    let picture = face
+        .and_then(|f| f.pointer("/avatars/0/avatarViewModel/image/sources"))
+        .and_then(Value::as_array)
+        .and_then(|s| text(s.last().and_then(|s| s.get("url"))))
+        .or_else(|| header.get("straplineThumbnail").and_then(last_thumbnail));
+    (owner, picture)
+}
+
+/// The playlist/album header node: recursion finds the detail renderer even when it's wrapped in
 /// an editable-playlist header.
 fn playlist_header(root: &Value) -> Option<&Value> {
     ["musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer"]
@@ -1391,6 +1492,7 @@ pub fn parse_live_search(root: &Value) -> Vec<LiveVideo> {
                 is_video: false,
                 is_upload: false,
                 explicit: false,
+                avatar: None,
             };
             Some(LiveVideo { item, watching, official })
         })
@@ -1425,6 +1527,18 @@ mod tests {
             [("choke enough", "Oklou"), ("Stardust", "Danny Brown"), ("booboo2", "Yaeji")]
         );
         assert!(cards.iter().all(|c| c.kind == "album" && c.id.starts_with("MPRE")));
+    }
+
+    // The same capture's rows carry YouTube's plays column, which song rows show.
+    #[test]
+    fn real_top_song_rows_keep_their_plays() {
+        let root: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/artist_top_songs_features.json"
+        ))
+        .unwrap();
+        let items = parse_playlist(&root).items;
+        let plays: Vec<_> = items.iter().take(3).map(|s| s.play_count.as_deref()).collect();
+        assert_eq!(plays, [Some("2.8M"), Some("1.6M"), Some("1.3M")]);
     }
 
     // An artist radio id can't be built client-side (no `RD…` prefix trick) — it only exists in
@@ -1638,6 +1752,66 @@ mod tests {
         // Dropping it here left Quick picks without "Go to album" (issue #253).
         assert_eq!(song.album_id.as_deref(), Some("MPREb_old"));
         assert_eq!(home.continuation.as_deref(), Some("HOME_MORE"));
+
+        // Saved and read back (a front-end's cache of the last feed), it is the same feed: kinds
+        // come back as the parser's names, and one this build does not know is no shelf kind.
+        let json = serde_json::to_value(&home).unwrap();
+        let back: HomePage = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+        assert_eq!(back.sections[0].kind, Some("mixed_for_you"));
+        assert_eq!(back.sections[2].items[0].kind, "song");
+        let mut odd = json;
+        odd["sections"][0]["kind"] = "some_new_shelf".into();
+        let back: HomePage = serde_json::from_value(odd).unwrap();
+        assert_eq!(back.sections[0].kind, None);
+    }
+
+    /// A shelf YouTube grew from one artist or album says so over its title, with that seed's
+    /// picture beside it ("SIMILAR TO" over an artist's name); the round crop marks a person.
+    #[test]
+    fn a_seeded_shelf_keeps_its_strapline_and_picture() {
+        let card = json!({ "musicTwoRowItemRenderer": {
+            "title": { "runs": [{ "text": "An album" }] },
+            "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_x" } }
+        } });
+        let shelf = |header: Value| {
+            json!({ "musicCarouselShelfRenderer": {
+            "header": { "musicCarouselShelfBasicHeaderRenderer": header },
+            "contents": [card.clone()]
+        } })
+        };
+        let root = json!({ "contents": [
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "SIMILAR TO" }] },
+                "title": { "runs": [{ "text": "Some Artist" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "small.jpg" }, { "url": "big.jpg" }] },
+                    "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+                } }
+            })),
+            shelf(json!({
+                "strapline": { "runs": [{ "text": "MORE FROM" }] },
+                "title": { "runs": [{ "text": "An album" }] },
+                "thumbnail": { "musicThumbnailRenderer": {
+                    "thumbnail": { "thumbnails": [{ "url": "cover.jpg" }] }
+                } }
+            })),
+            shelf(json!({ "title": { "runs": [{ "text": "Plain" }] } }))
+        ] });
+        let home = parse_home(&root);
+        let got: Vec<_> = home
+            .sections
+            .iter()
+            .map(|s| (s.strapline.as_deref(), s.seed.as_deref(), s.seed_round))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some("SIMILAR TO"), Some("big.jpg"), true),
+                (Some("MORE FROM"), Some("cover.jpg"), false),
+                (None, None, false)
+            ]
+        );
     }
 
     /// A song *card* (`musicTwoRowItemRenderer`, used by home shelves and the artist page's
@@ -1866,6 +2040,37 @@ mod tests {
         assert!(parse_playlist(&page(collab)).collaborative);
     }
 
+    /// The header names its maker in the facepile (the channel it opens, the avatar's largest
+    /// source); an older header keeps it in the strapline.
+    #[test]
+    fn a_playlist_header_names_its_owner() {
+        let page = |header: serde_json::Value| {
+            json!({ "contents": { "sectionListRenderer": { "contents": [
+                { "musicResponsiveHeaderRenderer": header }
+            ] } } })
+        };
+        let p = parse_playlist(&page(json!({
+            "subtitle": { "runs": [{ "text": "Playlist" }, { "text": " • " }, { "text": "Public" },
+                { "text": " • " }, { "text": "2024" }] },
+            "facepile": { "avatarStackViewModel": {
+                "text": { "content": "Some Maker" },
+                "avatars": [{ "avatarViewModel": { "image": { "sources": [
+                    { "url": "https://yt3/small" }, { "url": "https://yt3/big" }] } } }],
+                "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": {
+                    "browseEndpoint": { "browseId": "UCmaker" } } } } } } }
+        })));
+        let owner = p.owner.unwrap();
+        assert_eq!((owner.text.as_str(), owner.id.as_deref()), ("Some Maker", Some("UCmaker")));
+        assert_eq!(p.owner_thumbnail.as_deref(), Some("https://yt3/big"));
+
+        let old = parse_playlist(&page(json!({
+            "subtitle": { "runs": [{ "text": "Playlist" }] },
+            "straplineTextOne": { "runs": [{ "text": "Old Maker", "navigationEndpoint": {
+                "browseEndpoint": { "browseId": "UCold" } } }] }
+        })));
+        assert_eq!(old.owner.and_then(|o| o.id).as_deref(), Some("UCold"));
+    }
+
     /// A collaborative playlist someone only saved keeps the Collaborate facepile, so only the
     /// member's "You have permission to add" banner says songs can go in (#546).
     #[test]
@@ -2014,6 +2219,25 @@ mod tests {
 
         // A playlist YouTube has nothing to suggest for: no shelf, no rows, no refresh.
         assert!(parse_playlist_suggestions(&json!({})).items.is_empty());
+    }
+
+    /// A signed-in home's From the community shelf (captured 2026-12-11, two cards, scrubbed): the
+    /// owner's round picture rides in `thumbnailCornerOverlay`, after the cover in the item.
+    #[test]
+    fn a_community_playlist_card_carries_its_owners_picture() {
+        let root: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/home_community_shelf.json"))
+                .unwrap();
+        let home = parse_home(&root);
+        let items = &home.sections[0].items;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].kind, "playlist");
+        assert_eq!(items[0].thumbnail.as_deref(), Some("https://i.ytimg.com/vi/cover0/hq544.jpg"));
+        assert_eq!(
+            items[0].avatar.as_deref(),
+            Some("https://yt3.ggpht.com/owner0=s96-c-k-c0x00000000-no-cc-rj-rp")
+        );
+        assert_eq!(items[1].subtitle.as_deref(), Some("Owner Two • 11k views"));
     }
 
     /// A real first batch (captured 2026-10-11 off a 49-track playlist, trimmed to two rows and

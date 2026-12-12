@@ -1,0 +1,499 @@
+# Building a native (GPUI) screen
+
+The design already exists: the Tauri app. The job is to carry a Svelte screen into GPUI with the
+helpers we already have, then do better where GPUI allows it (D39). Most of the cost of a native
+screen has been rediscovering what this file says. Read it whole; it replaces reading
+[DECISIONS.md](DECISIONS.md) front to back. Open a D entry there only when a rule below needs its
+why.
+
+## 1. Read, in this order
+
+1. The Svelte source of the screen (`ui/src/routes/...`, `ui/src/lib/components/...`). It is the
+   spec: spacing, type, states, transitions. Note what to copy and what to improve (D39).
+2. The nearest finished native screen. Search (`ui/search.rs`) is the model page: a `list` of a
+   `Row` enum, a skeleton, an error state, shelves, a grid, a baked backdrop, a pinned field.
+   Detail pages (`ui/detail.rs`) for headers, Library (`ui/library.rs`) for tabs and grids.
+3. The helpers in section 4 below. Use them; do not rebuild a cover, a button or a row.
+
+## 2. Never invent an API: check the pinned source
+
+| Crate | Version | Source to grep |
+|---|---|---|
+| GPUI | `gpui-pre` 0.3.12 | `~/.cargo/registry/src/index.crates.io-*/gpui-pre-0.3.12/src` |
+| GPUI Kit | `gpui-component` 0.9.1, vendored, tabs patched (`LIMUSIC`) | `native/vendor/gpui-component/src` |
+| gpui-base | 0.9.1 (motion, transitions, unstyled slider) | `~/.cargo/registry/src/index.crates.io-*/gpui-base-0.9.1/src` |
+
+gpui-kit.com and Longbridge's skills describe gpui-kit 0.12 (`gpui_kit::*`, `open_dialog`,
+`push_notification` on newer types). Names moved. Grep every method you have not seen in
+`native/src` before writing it. For how GPUI itself works, read its source and the examples in
+the pinned crate.
+
+## 3. Svelte to native
+
+| Web | Native |
+|---|---|
+| `bg-background`, `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary`, `bg-muted` | `cx.theme().background`, `.foreground`, `.muted_foreground`, `.border`, `.primary`, `.muted`. Read in `render`, never kept in a field (D13) |
+| `bg-card` | `theme::extra(cx).card` |
+| `bg-accent/10` (row and menu hover wash) | `cx.theme().accent` (already the 10% wash) |
+| `/50`, `/80` opacity on a colour | `.opacity(0.5)` on the `Hsla` |
+| `rounded-md/lg/xl/2xl` | `theme::radius_md()` / `radius_lg()` / `radius_xl()` / `radius_2xl()` |
+| `rounded-4xl` (every web button), `rounded-full` | `.rounded_full()` |
+| `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
+| `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
+| `font-heading` | `.font_family(theme::heading())` |
+| `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped. At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
+| `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
+| `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), `.rounded_full()`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
+| A filled pill in an arbitrary colour | Transparent `ButtonCustomVariant` + `.bg(fill)`: the kit draws a custom `color` at a fifth (D32) |
+| Ghost icon button (`size="icon-sm"`) | `widgets::icon_button(id, "XIcon", icon_px, label, colour, cx, on_click)` |
+| `<Tabs>` / `variant="line"` / the segmented picker | `TabBar::segmented()` / `.underline()` / `.segmented().small()` (D37). Tab with an icon: `widgets::icon_tab`, never `Tab::icon()` (D20) |
+| Filter chip (`chipClass`) | `widgets::chip` |
+| `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
+| Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
+| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
+| Range input (seek, volume) | `widgets::range` |
+| Toast | `toast::error` / `success` / `info`; an action that can fail runs through `nav::try_run` (D16) |
+| `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
+| ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
+| `MediaCard` | `cards::card(item, id, cx)` |
+| `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`; a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
+| `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, cx)`, `cols = cards::columns(width)`, gap 16 |
+| Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
+| A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63). Built with `cards::FILL` set, a row too short for the page grows its cards to reach the right edge (D68) |
+| A wide card in its cover's colours (`Lead`, `Tiles`) | The aura card (`cards::lead_face`): `lit_of(url, aspect)` gives the decoded cover and its `aura`, baked at the card's shape, richer and dimmed by brightness, never HSL lightness; the cover floats on it inset, and both drift closer on hover. Never a flat panel beside the cover (D68, D69) |
+| A word on a card's picture (STATION, a play count) | A `cards::Tag` at the picture's bottom right, fading out as the ⋯ fades in over that corner (D63) |
+| A Home row from this device (Jump back in, Your artists, Heavy rotation, Latest from your artists, Around this hour) | A fixed row after Top picks (`JUMP`, `ARTISTS`, `ROTATION`, `LATEST`, `HOUR`), filled from SQLite or a `native_` setting, empty below its floor and on a mood's feed, re-measured with `splice` when it lands (D61). The only YouTube requests are the artists' pages, kept between sessions by `artists::refresh` (D68) |
+| An artist picture on Home (the lineup, an editorial card) | `cards::lineup` (the artist's photograph as it is, no filter at rest) and `Shape::Feature` with a `cards::Story` per item; the editorial cover plays with a bare white mark, no accent disc (D69). A banner is sized with `spotlight::wide`, never `thumb`, which squares it (D68) |
+| The face of a card's maker (a community playlist's owner, `BrowseItem::avatar`) | `cards::owner`, a 16 px circle before the byline, drawn by `sub_line` and `caption`; never on the cover (D69) |
+| A new card shape | One face function `(item, id, look, live, on, cx)` through `cards::surface`, which reports it to the hover layer and draws the lit copy from the same function (D24, D60); its slot width goes in `seeded_shelf` |
+| SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
+| A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
+| `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(s, width, right, cx)` in the box (D65) |
+| Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
+| Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
+| The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
+| An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero` for `page_width`: the cover at `art_side`, the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
+| `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33) |
+| `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
+| `SavedInPlaylists` (the saved mark) | `rating::saved_in(song, cx)` from the index `Ratings` loads; a write to a playlist calls `rating::reindex` (D67) |
+| A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
+| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
+| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
+| A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
+| Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
+| Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
+| `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
+| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte` |
+| A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
+| `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
+| `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
+| `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
+| Hover on something above the page (panel, dialog, tabs) | `motion::hovered(id, \|hover, window, cx\| ..)` fading in place (D26) |
+| `in:fade`, `in:fly` (something arriving) | `motion::arrive(id, key, dur, &easing, window, cx)` driving opacity |
+| Toggle transitions | `motion::follow(id, on, dur, easing, moves, window, cx)` (0..1, reverses midway) |
+| Durations, curves | `motion::fast/normal/slow(cx)` (150/220/320), `motion::HOVER`, `CARD_HOVER`, `CARD_ZOOM`, `CROSSFADE`, `SETTLE`, `POP`, `RISE`; `motion::enter(cx)`, `moving(cx)`, `hover_curve()`, `card_curve()`; colour fades `motion::mix` |
+| Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
+| Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
+| `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
+| Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
+| Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
+| Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
+| A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
+| A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
+
+## 4. Rules that bite every screen
+
+1. **A page is one view; nothing inside it is cached** (D42). It is a `list` of a `Row` enum built
+   in `layout()`, so it builds only the rows on screen (D26). Scroll cost is what each visible row
+   builds: cut elements per row, never add a cached sub-view. A region worth caching is a sibling
+   the shell draws.
+2. **An animation redraws every view above it** (D23). So nothing in a page animates on the
+   pointer, and anything that animates continuously is its own small view the shell draws beside
+   or above the page, never inside it (D30, D44).
+3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
+   `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
+   lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
+   the page's face only, never in that function: the copy fills the face's bounds, which leave the
+   margin out, so it would land offset by the margin (Stats, 2026-12-09). A ⋯ on it is
+   `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
+   The lit copy follows the page's newest draw of its surface a frame after the page redraws
+   it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
+4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, as
+   `(picture, where it is stretched, the clip it is drawn in)`, and
+   copied faces honour `hover::under()` (D32, D41).
+   A page whose sticky header runs over an unclipped list reports the band with `hover::cover`.
+5. **Hover motion is fade, colour or in-picture zoom only** (D25). GPUI snaps every quad to whole
+   pixels, so travel under about 8px steps visibly. Zoom a picture inside its frame with
+   `widgets::zoomed_cover`; scale an icon with a soft raster (`soft/icons/X.svg`, D28).
+6. **Something revealed on hover fades by opacity**; an interactive one is never `invisible()`,
+   which kills its listeners (D29). `motion::reveal` is for non-interactive things only. An element
+   styled by `group_hover` has an `.id()`.
+7. **A view notifies only when what it draws changed** (D27). An observer that notifies on every
+   playback tick redraws its view four times a second.
+8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
+   `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
+   `theme::apply`'s config, never per screen (D11).
+9. **A sideways row sizes from the window** (`window.viewport_size()`), not its last bounds (D32).
+10. **An absolutely placed canvas that is not its parent's first child sets `top_0().left_0()`**,
+    or it lands below the content (D32).
+11. **Every web layout of the same thing is a question**: the new and classic player layouts,
+    tabbed and untabbed, theater mode, the mini player. Say in the PR what each got.
+12. **A control floating over content is a solid `div` in an `.occlude()`** (D47): opaque
+    `Hsla { a: 1., ..theme.popover }` fill, the accent wash blended over it, never a kit Button's
+    custom `hover`/`active` (they replace the fill, and the accent is see-through).
+   Over a page with hover surfaces it is its own small view the shell draws above the hover
+   layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
+13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
+    `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
+    frees the texture and the decoded picture of what no frame drew, so a cover kept from an
+    earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
+14. **A load that mixes a network half with local data catches that error where it happens.**
+    `?` on the network half throws the local half away with it (`pages::library`'s playlists and
+    the SQLite playlists in the same call), and a failed refresh never replaces what is on screen:
+    the last good lists and their own `error` field stay, with a retry (`Library::load_extras`).
+
+## 5. Recipe: porting a page
+
+1. Read the Svelte route and its components; list the regions, their states (loading, empty,
+   error, signed out), every hover and transition, and what you will improve.
+2. Add the strings to `en.json`, the icons through `icons.mjs`, a skeleton shape if new.
+3. Page struct: `state`, data `Option`s, `loading`, `error`, `rows: Vec<Row>`, `list: ListState`,
+   a `ScrollHandle` per shelf, `_subs`. `layout()` rebuilds `rows` from the data and the column
+   count; `render` recomputes `cols` from the window and calls it on a change (Search does).
+4. `row(ix)` matches the `Row` and builds that one row, `w_full()`, with section-3 helpers.
+5. Wire the route: a `Page` variant in `ui/nav.rs`, the view in `Shell` (`ui/mod.rs`).
+6. Build: `cd native && cargo build 2>&1 | tail -20`. Look at it yourself: one cropped capture of
+   the screen and the Tauri one (D21), not the whole window.
+7. Probe every hover surface and the scroll: run with `LIMUSIC_FRAME_PROBE=1` and read the frame
+   times it logs. A page past about 4-5 ms a frame needs fewer elements per row.
+
+## 6. Done means
+
+- Compared side by side with the Tauri screen: spacing, type, hover and press states,
+  transitions, loading, empty and error states. Every visible difference named in the PR,
+  each either fixed or argued as an improvement (D14, D39).
+- No hardcoded colour, string, `Button::new`, `img(path)`, `img(url)`, `Tab::icon()`, `invisible()`
+  on a control, or uncoloured `icon(..)`.
+- Hover surfaces and scroll probed, numbers in the PR.
+- Section 7 is done: anything you learned is written down before you stop.
+
+## 7. Write down what you learned (in the same PR)
+
+The next person starts with only these files. Whatever cost you a wrong turn, they pay again
+unless it is written here. Before you open the PR, ask: did I find a cheaper way, a trap, a number, or a
+place where this file was wrong? If yes, write it in the same session, where it belongs:
+
+| What you found | Where it goes |
+|---|---|
+| This file was wrong or missing a helper | Fix section 3 or 4 directly |
+| A decision that binds every later screen (a convention, an architecture rule, a maintainer's call) | A D entry in DECISIONS.md **and** its line in section 3 or 4 |
+| A smaller finding: a cheaper way to draw something, less CPU or memory, a GPUI or kit trap in our pinned version, what an effect measured | One entry in the lessons below |
+| A web-UI (Svelte/WebKit) perf finding | `docs/UI-PERFORMANCE.md` |
+
+A lesson is one to three lines: what to do, why, the number if measured, and where it came from
+(D entry or log date). Say what to do, not the story. When a lesson turns out to bind every
+screen, move it into section 4 and delete it here. A lesson proved wrong is deleted, not kept.
+Keep this list under about 40 entries: past that, fold the related ones into rules.
+
+The PR says what was written down; "nothing new" is a valid answer only when it is true.
+
+### Lessons
+
+- **The first native build is cold: about 30 minutes and 7 GB.** `native/.cargo/config.toml`
+  builds into `../target`, the same folder as the Tauri app. Start it early.
+- **Probe frame times: skip the first 3-4 frames after the pointer rests.** They run 2-3x slower
+  while the CPU clocks up from idle; judge steady frames or a continuous sweep (D26).
+- **A probe window that judges pacing sets `inactive_frame_interval: None`.** GPUI caps unfocused
+  windows at 30 fps, which reads as dropped frames (D25).
+- **Resource numbers run with `LIMUSIC_FRAME_PROBE` unset.** Its watchdog costs about 2.4% of a
+  core at all times (D35). Any new timer loop gets the same look: idle CPU is where it shows.
+- **To attribute draw cost, use GPUI's `profiler` feature, not ablation.** Run-to-run noise
+  (about 0.5 ms p50) defeats removing parts one at a time (D42).
+- **Compare CPU cost in instructions, never in "% of a core".** The clock this box runs a light
+  load at swings 0.9-3.8 GHz with whatever else is busy: one music video read 14%, 25% and 39%
+  with the same 295 M instructions/s. Count with `perf stat -e instructions:u` (D44 correction).
+- **`window.refresh()` makes every view draw again next frame, `AnyView::cached` ones too**, and an
+  `on_next_frame` callback runs at the start of the next frame, before it draws. A callback
+  registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
+- **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
+  the process grew about 40 MB per video and never shrank (D44).
+- **`.dropdown_menu_with_anchor(..)` returns `DropdownMenuPopover<Button>`**, not `Button`: a
+  helper returning it says `impl IntoElement` (2026-12-04).
+- **Settings keys are `native_snake_case`, never `a.b`.** A `"search.recent"` literal looks like a
+  translation key to `every_key_used_is_in_en_json` and fails it (2026-12-04).
+- **Arrows, Enter and Escape in a kit `Input` are its key bindings (`MoveUp`, `MoveDown`, `Enter`,
+  `Escape` from `gpui_component::input`), dispatched as actions before any `on_key_down`.** Take
+  them first with `capture_action` on a wrapper and `cx.stop_propagation()`. `set_value` emits no
+  `InputEvent::Change`, so code that fills the field never reopens a typeahead (2026-12-04).
+- **A panel under a field in a list row:** an `absolute().top_full()` child holding
+  `deferred(anchored().child(panel))`; deferred draws are not clipped to the list. Its rows act on
+  `on_mouse_down`, ahead of the field's blur (2026-12-04, Search typeahead).
+- **A tile clips its children to a plain box, not its rounded corners.** Art at a rounded edge is
+  either an `img` with its own `rounded_tr/br`, or baked with the corner cut out
+  (`search::corners`) (2026-12-04, mood tiles).
+- **GPUI cannot turn a picture** (`paint_image` has no transform; only monochrome svgs take a
+  `Transformation`). A turning or tilting cover is baked on the CPU, and only in its hover copy,
+  baked again each frame it moves; `Look::since` says how long the pointer has stayed. Retire
+  frames a frame late with `drop_image` (`search::moving`). One 120 px record: 1 ms a frame at
+  scale 1 in the dev build (D45, 2026-12-04).
+- **A kit `Popover` trigger must be `Selectable`, so it is a `Button`; its content closure builds
+  the view's elements through a `WeakEntity::update`** (Settings selects and the colour picker,
+  2026-12-04).
+- **A `Popover` whose content must follow a value that changes while it is open builds its rows in
+  the closure itself, reading the entity through an `Entity` clone it captured** (`WeakEntity::update`
+  renders from a snapshot of the view, fine for a static menu). Clicking a row closes it by clearing
+  the view's own `open` field and notifying; nothing in the kit does that for you (2026-12-05, a
+  bar popover over a value that moves).
+- **A gradient slider (hue, tint) is gpui-base `BaseSlider`/`SliderTrack`/`SliderThumb` over a strip
+  baked once with `room::render` into a thread_local `Arc`.** GPUI gradients take two stops;
+  `SliderState::set_value` emits no event, so code moving it never loops (`appearance::strip_slider`).
+- **A debounced save is a detached `cx.spawn` checking a generation counter, never a stored `Task`**:
+  the stored one dropped with the dialog and lost the last edit (Settings fonts, Discord name).
+- **Flex children shrink by default.** A heading or pill row in a short column clipped; give fixed
+  content `flex_none()` (Appearance preview, 2026-12-04).
+- **Scroll-to-row: each row records its bounds in `on_prepaint`, then the view scrolls to it next
+  frame, and gives up when the row is not drawn** (it redrew forever otherwise; settings search).
+- **A dialog's Escape arrives as `gpui_base::actions::Cancel`, or `gpui_component::input::Escape`
+  inside a field**: `capture_action` both to close a popup before the dialog (Settings `escape`).
+- **A handler that needs the `Window` subscribes with `cx.subscribe_in(&entity, window, ..)`**; plain
+  `subscribe` gives none (Settings sliders and fields).
+- **Search marks are `StyledText::with_highlights`** over the row title, never a split into spans.
+- **A web icon built in `ui/src/lib/shuffleIcons.ts` (dynamic shuffle, suggested) is not in the
+  package, so `icons.mjs` cannot export it**: rebuild it from the same HugeIcons paths with the
+  script's attribute rules (`DynamicShuffleIcon.svg`, 2026-12-04).
+- **`Keystroke::parse` takes a `&'static str`**: a test building keys with `format!` leaks them
+  (`keys.rs` tests).
+- **A second window is not wrapped in the kit's `Root`** (D54): on Linux `Root` frames a
+  client-decorated window with a shadow and resize edges, which eat a small card. Without it the
+  window sets its own rem size (`window.set_rem_size(theme.font_size)`) and font, and has no
+  `push_notification` or `open_dialog`: toasts go to the main window. Tooltips need no `Root`.
+- **On Wayland a plain GPUI window can never be fixed-size**: 0.3.12 sends the GPU's texture limit
+  as its max size, so Hyprland and sway tile a small window across half the screen. A small
+  floating window is a layer surface (`WindowKind::LayerShell`), with a plain window as the
+  fallback where `open_window` fails (GNOME). A layer surface ignores `start_window_move` (mini
+  player, 2026-12-09).
+- **An `img` sized on both sides still takes its file's aspect ratio** when none is set, and the
+  layout's automatic minimum grows the box from it: a 4:3 cover in a 314x180 box was 235px tall,
+  its bottom corners below the window and drawn square. Give a picture whose box is not its file's
+  shape `.aspect_ratio(w / h)` of the box (mini player, 2026-12-09).
+- **Maintainer, 2026-12-04: a web hover animation is carried over, not dropped under D25.** Find where
+  it can move without the page redrawing (the hover copy, a baked picture) before naming it as
+  not copied.
+- **GPUI places an absolute child from its parent's outer edge (border included) and paints the
+  parent's border under its children.** A picture at a bordered tile's edge covers the border:
+  draw the border last as its own absolute `size_full().rounded(r).border_1()` overlay, and give
+  edge pictures the tile's outer radius (mood tiles, maintainer's recording 2026-12-04).
+- **A first load that replaces a page's only row resets the list, never splices.** `splice` keeps
+  the item at the top in view; when that was the lone skeleton row, it is now the last row and the
+  page opens at its end (History, 2026-12-04). Keep a row above it (Library's Head) or reset.
+- **A sticky heading over a `list`:** clip the list below it without moving it: a wrapper
+  `absolute().top(h).bottom_0().overflow_hidden()` holding the list at `absolute().top(-h).bottom_0()`,
+  the heading drawn over the top `h`. Hitboxes honour the content mask, so rows and hover copies stay
+  out of it; forward `on_scroll` on the heading to `ListState::scroll_by`. The list notifies its view
+  on scroll, so `render` reads `logical_scroll_top()` (`history.rs`, 2026-12-04).
+- **A page whose own sticky header paints over its list that is not clipped below it reports the
+  band with `hover::cover` (prepaint of the overlay), and calls `hover::uncover` in render.** The
+  list's content mask reaches under the header (the list is `size_full`), so a lit copy of a card
+  scrolling up under it drew over the header: the hover layer draws above the page (`hover.rs`,
+  Home and Search, 2026-12-05).
+- **A surface's resting face and its hover copy draw a picture the same way.** An `img` at rest
+  and a canvas `paint_image` in the copy cropped a non-square cover differently, a visible jump on
+  every hover; both now paint through one canvas at zoom 1 and 1.06 (`search::tile`, 2026-12-04).
+- **Drag and drop: one `on_drag_move::<T>` on the list's wrapper, not one per row.** GPUI calls
+  every `on_drag_move` listener for the dragged type in the capture phase, hovered or not, with that
+  element's bounds; compute the slot from the pointer and the scroll offset. `on_drop` fires on the
+  wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
+- **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
+  "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
+- **No bottom padding on a `uniform_list`.** It draws rows only down to its padded bounds, so
+  `pb_*` leaves an empty band at the bottom while scrolling. Room at the end is one extra empty row
+  (queue pill, 2026-12-04).
+- **`scroll_to_item` lands at the next layout**, so a render right after it still sees the old
+  offset (the queue pill stayed after its click). To act on the new position in the same frame,
+  set `base_handle.set_offset` yourself (`QueueList::to_playing`, 2026-12-04).
+- **`scroll_to_item` is non-strict: a row already anywhere on screen does not move.** Re-placing a
+  reopened panel that way kept its stale offset. `scroll_to_item_strict(ix, ScrollStrategy::Top)`
+  always lands it, at the next prepaint, so a `render` that sets it this frame scrolls this frame
+  and a cached view needs a `cx.notify()` (queue, 2026-12-05).
+- **A scroll glide in a cached view: step it from `render`.** Set the offset on the scroll handle
+  before the list lays out and call `window.request_animation_frame()`; end it when the handle's
+  offset is no longer what the last frame set (the wheel took over). `QueueList::step_glide`
+  (2026-12-04).
+- **GPUI here cannot hide the pointer on a timer.** `CursorStyle` has no `None` and
+  `hide_cursor_until_mouse_moves` is platform-private (only typing triggers it). Say so where the
+  web hides it (theater's calm, 2026-12-04).
+- **`cx.notify()` on a `Context<T>` takes no id; to notify another view by `EntityId`, call
+  `gpui::App::notify(cx, id)`** (deref coercion does the rest). `room::Room` notifies the stage
+  that draws its glow this way (D48).
+- **`cargo fmt -- <file>` follows that file's `mod` lines.** Formatting `ui/mod.rs` rewrites every
+  child module, and `queue.rs` on `feat/gpui-native` is not rustfmt-clean: `git checkout` what you
+  did not touch before committing (2026-12-04).
+- **A text effect GPUI lacks (a sweep, a letter that grows, a text shadow) is painted over one
+  `StyledText`, never built from split spans.** Lay the text out once; a canvas reads its
+  `TextLayout` (`line_layouts()`, glyph positions) and calls `paint_glyph` at the same pen
+  positions inside `with_content_mask` columns. Quantize any animated font size to 1/20 px: the
+  glyph atlas never drops a size (`lyrics/sweep.rs`, 2026-12-04).
+- **A face that has no glyph draws no outline: cut a crest, a halo or any other outline from the
+  bundled face that has the character.** Oxanium, Outfit, DM Sans and Google Sans carry no
+  Cyrillic, so a heading set to one of them left every cresting Cyrillic letter clear with nothing
+  painted over it, though the text itself drew it from a fallback: the line read "лы" alone under
+  it. `theme::outline_face` takes the letter and falls back to a face that draws it, and
+  `paint_over` paints the glyph itself when no outline is found (`lyrics/sweep.rs`, 2026-12-05).
+- **To leave a span of a `StyledText` blank, highlight it with `fade_out: Some(1.)`, never a
+  transparent colour.** `TextStyle::highlight` blends the highlight's colour over the text's, and a
+  fully transparent one blends to no change: the span drew in the text's colour under whatever
+  was painted over it (a lit copy of every cresting letter, the lyrics' third rejection).
+- **Text that moves (a letter lifting, growing) is its outline as an SVG through `paint_svg` with a
+  `TransformationMatrix`** (`unit().translate(t).scale(s)` maps a device point p to t + s p).
+  The GPU places it by fractions of a pixel; a glyph's baseline snaps to whole pixels, so a lift
+  steps. The piece's box at rest must already cover where it moves: GPUI culls it on its
+  untransformed bounds against the clip.
+- **A glow or text shadow is a picture, not a mask.** Monochrome sprites (glyphs, `paint_svg`) get
+  GPUI's text contrast and gamma boost, which roughly doubles a soft edge: a blurred-outline mask
+  glowed twice as strong as the web's `text-shadow`. Bake it with resvg (`feFlood` +
+  `feComposite in` over the blurred alpha) via `svg_renderer().render_single_frame(svg, sf /
+  SMOOTH_SVG_SCALE_FACTOR)`, draw it with `paint_image`, cache the `Arc` for good.
+- **`.opacity()` multiplies each primitive's alpha; it is not a group.** Each layer that fades on
+  its own (a halo per letter) is its own `div().opacity(t)` holding its canvas.
+- **Following a row in a scroller: never move the rows.** `ScrollHandle::bounds_for_item` excludes
+  the scroll offset. Set the offset to the target at once and glide each row's inner box back
+  from the shift. Moving rows with `top` and correcting for a guessed offset overlapped lines and
+  lagged then jumped (lyrics, 6240a71b vs da3359eb).
+- **A shelf's row runs in one pitch per unit, and a unit may be more than a card.** A `Grid` runs
+  in columns of `GRID_ROWS` songs: its units, spacers and arrows count columns, not items (D61).
+  A wider first card broke the pitch and needed its own offset; every `Lead` card is now one
+  width (D63).
+- **A list row never reads its own `ListState`** (`bounds_for_item`, `logical_scroll_top`): the
+  list holds its state mutably borrowed while it builds rows, and the app panics with "RefCell
+  already mutably borrowed" on opening the page. A row's size comes from the window (D32;
+  `detail::page_width`, D66), never from the list.
+- **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
+  `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
+  feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
+- **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
+  Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
+- **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
+  A dialog whose field is only sometimes there keeps the focus itself when it is not (a
+  `track_focus` root, focused from `cx.defer_in` in the constructor so it lands after the dialog
+  opens) and captures `gpui_base::actions::Confirm` beside `Enter` (save picker, 2026-12-05).
+  A step that drops the field it was focused in takes the focus itself, and a capture that routes
+  Enter returns without it when a button in the subtree has it: Tab-then-Enter must reach the
+  button, not whatever the row above it does (the save picker's duplicates step, 2026-12-05).
+- **A queue row flag that changes without moving the row needs its own line in
+  `queue_fingerprint`.** `emit_queue` sends `queue-index` with no rows when the fingerprint
+  matches, so a flag the panel draws and the fingerprint ignores never reaches it (queue,
+  2026-12-05).
+- **A switch's key is where the Tauri app keeps it.** One it keeps in the shared SQLite settings
+  (`ambient_light`, `music_videos`) is read here under the same name and written the same way
+  ("true"/"false"); one it keeps in the webview's localStorage (`appearance.playerAlbum`) is a
+  `native_` key of our own (D5). Both are read once into `Panels` (defaults: album and empty click
+  on, ambient light off), which every view that honours them observes (2026-12-05).
+- **A view that draws a lyrics setting reads the footer's global `lyrics::Prefs` and observes it
+  with `observe_global`** (the lyrics tab and the cover line). Read per view from the DB, they
+  disagree the moment one footer switch flips; `Prefs` is `Copy`, so `render` reads a snapshot
+  (2026-12-05).
+- **GPUI draws no scrollbar of its own.** `overflow_y_scroll` only makes the node scrollable and
+  reserves `scrollbar_width` (0 by default); a visible bar is the kit's `Scrollbar`, drawn only
+  where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
+  does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
+  its column should not reserve the gutter either (theater's lyrics, 2026-12-05).
+- **`App::write_to_clipboard` reports nothing.** A copy that must say it failed reads the
+  clipboard back and compares (`share::copy`): a value that differs means it never landed, and a
+  read that returns `None` is not a failure (some platforms never read back).
+- **A menu entry that changes what the page on screen lists fetches it again the way F5 does**
+  (`nav::block_artist`), deferred: the refresh replaces the page whose menu is still running. The
+  shell reaches a menu through `Ui.shell` (block artist, 2026-12-05).
+- **A popover trigger that fills its slot sets `trigger_style`, never flex on the trigger.** The
+  kit lays the trigger out in a container of its own and anchors the popup to that container, so a
+  `Button` stretched with `.flex_1()` inside a row leaves the container at its natural width; pass
+  `trigger_style(StyleRefinement::default().flex_1().min_w_0())` (2026-12-05).
+- **`room::stretch` draws a texel past each edge of the picture and needs a clip inside it.** Pass
+  `page.intersect(&at)`, not the page: otherwise that texel, and its atlas neighbour, shows as a
+  line under a header that has scrolled up (Stats, 2026-12-09; Search still passes the page).
+- **Crop a picture with a content mask, never by `paint_image`'s bounds.** Bounds that cut a
+  picture off round to whole texels, so a stretched, cropped picture shifts as it moves. Wrap
+  `room::stretch(window, at, at, art)` in `with_content_mask` at the crop instead (Home's light,
+  2026-12-10).
+- **`#[derive(Deserialize)]` borrows any field spelled `&str` or `Option<&str>`,** even with
+  `deserialize_with`, which then asks for `'de: 'static` and fails to compile. Spell the type
+  through an alias (`type Kind = &'static str;`) and serde leaves it alone (saved Home feed,
+  2026-12-10). The `native` crate has no `serde` of its own: read and write with `serde_json::Value`.
+- **A refreshed list replaces rows from below the one on screen.** `ListState::splice` moves the
+  scroll top to the range's start when the top item falls inside it, so a whole-list swap under a
+  reader jumps them; `splice(top + 1..old, new - top - 1)` keeps their row (saved Home feed,
+  2026-12-10).
+- **An animation that runs only while the window has focus restarts by itself.** A change of
+  activation calls `window.refresh()`, so a view that reads `window.is_window_active()` in render
+  and stops scheduling ticks when it is false needs no focus listener. A probe window never has
+  focus, so a probe that measures such an animation forces it on (Home's light, 2026-12-10).
+- **A view that ticks under the page costs the shell's redraw per tick, not its own paint.** Home's
+  light at ten ticks a second measured about 42M user instructions a second over a still page,
+  about 4M a tick, nearly all of it the shell re-rendering above it (D23). Keep such ticks rare and
+  gate them on being seen (2026-12-10).
+- **A kit `Dialog` draws no buttons from `button_props`** (an `AlertDialog` does). The dialog's view
+  draws `widgets::dialog_footer` as its last child and closes with `window.close_dialog` once its
+  job answers, through `cx.spawn_in(window, ..)` (New playlist, 2026-12-09).
+- **An alert that stays up while its action runs:** `on_ok` returns `false`, and a shared
+  `Rc<Cell<bool>>` turns its ok text to Loading; the builder runs again on every draw, so
+  `window.refresh()` shows it. `on_cancel` returning `false` refuses Escape meanwhile
+  (`playlists::confirm_delete`, 2026-12-09).
+- **`prompt_for_paths` takes no file-type filter.** A picker for one kind of file offers every file;
+  the engine refuses the wrong kind with its own message (playlist cover, 2026-12-09).
+- **An app global that an engine event writes is made with `cx.default_global`, never assumed.**
+  `update_global` on a global nobody set panics, and an event (ListenBrainz refusing listens) can
+  arrive before the view that would have made it ever opened (`scrobbling::on_event`).
+- **A grid of many small cells: `grid().grid_cols(n)` with `aspect_ratio`, and tooltips only on
+  cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
+  `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
+  frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
+- **Text beside something in a flex row wraps only with `flex_1().min_w_0()`.** Its minimum is
+  the whole line, not the web's longest word, so without `min_w_0` it runs out of its card. A
+  centred column (`items_center`) sizes children to their line: give long text `w_full()` (Listen
+  Together's host blurb, 2026-12-09).
+- **GPUI text has no letter spacing.** For a spaced-out code (`tracking-[0.3em]`), put each
+  character in its own child of a flex row with `gap` at the em fraction (Listen Together's room
+  code, 2026-12-09).
+- **Reaching the main window from outside it: `AnyWindowHandle`, never the typed
+  `WindowHandle<Root>`.** A typed handle's `update` holds the kit `Root` for the whole closure, and
+  every kit call that opens a dialog or a notification reads that `Root`: the app panics with
+  "cannot read Root while it is already being updated". `AnyWindowHandle::from(handle).update(..)`
+  hands over the window without holding it (every toast crashed for a day, 2026-12-09).
+- **No crate may turn on zbus's `tokio` feature.** Feature unification switches every zbus user,
+  GPUI's portal calls included, onto tokio, and those run on the main thread with no runtime: the
+  app panicked a second after launch. Take a D-Bus crate's async-io or blocking feature, and check
+  zbus's entry in `Cargo.lock` lists no `tokio` (the tray, D55).
+- **Controls on a view that animates every frame are a child view drawn with
+  `AnyView::cached`.** The lyrics redraw each frame of a sweep; their footer (two popovers, two
+  text fields) is its own entity, so it builds only when it notifies. State several views follow
+  (the lyric switches) is a `Global` written by one and watched with `observe_global` (lyrics
+  footer, 2026-12-10).
+- **Tiny capitals at 10.5 px, not 10.** At exactly 10 px the hinting draws Oxanium's B and C a
+  pixel shorter than the other capitals ("WORD bY WORD", "SYNcED"); 10.5 and 11 are even. The
+  10 px uppercase pills elsewhere (Settings' Experimental, theater, now playing, Listen
+  Together) still use 10 (lyrics source picker, 2026-12-10).
+- **A dialog's `title` and `footer` are built by the `open_dialog` closure, which runs only when
+  the window draws.** A footer button that follows the dialog's state (Reset all, off at the
+  original sound) stays stale after the view notifies: call `window.refresh()` when what it shows
+  changes, never on every tick (`effects.rs`, 2026-12-10).
+- **A `motion::follow` or `arrive` id is the window's, not the view's.** A fixed id in a page is
+  shared by the next page that draws it: a page opened from one in select mode faded out a bar it
+  never had. Put the entity in the id (`select::SelectBar`, 2026-12-10).
+- **A dropdown never hangs off `widgets::icon_button`.** It stops the left mouse-down, and the kit
+  popover opens on the mouse-down reaching its wrapper: the menu never opened and the click did
+  nothing. Build the trigger from `widgets::button` with the same ghost, size and tooltip, and
+  `.on_click(|_, _, cx| cx.stop_propagation())`, as the now-playing ⋮ does (queue Clear menu,
+  2026-12-10).
+- **A link inside a hover surface (an artist in a row) lights in the copy, not on the page.** The
+  copy covers the page's element, so a `.hover()` style there never shows, and would redraw the
+  page. The live element's `on_hover` records its key and notifies the hover layer; the copy's
+  face reads the key and underlines that link (`tracks::link`). Clear the key on click: the page
+  goes before the pointer leaves (2026-12-11).
+- **A card that opens on a mark in a row is a `hoverable_tooltip` holding a small view.** It stays
+  open while the pointer is on it, its links take clicks, and it vanishes with its row. The
+  default show delay is 500 ms; set `tooltip_show_delay` (the saved card, 2026-12-11).
+- **Darken a cover's colour by scaling its RGB, never by lowering HSL lightness**: a yellow
+  taken down in lightness turns olive, and a whole card of it reads as mud. Bake a blur at the
+  shape it is drawn at: a square stretched across a wide card smears sideways (D69).
+- **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
+  bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
+  mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).
