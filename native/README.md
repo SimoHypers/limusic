@@ -47,8 +47,8 @@ Keep `limusic-login` next to `limusic-native`: it is the Google sign-in window.
 - **It uses your real Limusic profile:** library, accounts, history, settings. It does not change
   the database format (it is the same as 1.5.0), and settings only it has are saved under their own
   `native_` names, so the regular app keeps working as before.
-- **Quit Limusic first.** On Linux the two apps refuse to run at the same time. On Windows and
-  macOS nothing stops them yet, and both open on one profile is untested.
+- **Quit Limusic first.** The two apps never run at the same time: start one while the other is
+  open and the open one comes to the front instead.
 - **To keep your profile out of it** on Linux, give it a separate folder:
   `XDG_DATA_HOME=$HOME/limusic-native-test LIMUSIC_MULTI=1 ./limusic-native`. You start signed
   out with an empty library.
@@ -67,8 +67,9 @@ The most useful reports right now are from Windows and macOS. Even "it doesn't o
 7. Anything that looks broken compared with the regular app. [PARITY.md](PARITY.md) says what is
    not built yet, so check there before reporting something as missing.
 
-**Where to report:** in the pull request's conversation, or on Discord. Say your system and
-version, your graphics card, what you did and what happened. Attach the log if something failed:
+**Where to report:** in the pull request's conversation, or on Discord. Say your system, the
+version from Settings, About (a test build ends in its commit, such as `+22c54427`), your graphics
+card, what you did and what happened. Attach the log if something failed:
 `limusic-native.log` in
 
 - Windows: `%APPDATA%\com.limusic.desktop\`

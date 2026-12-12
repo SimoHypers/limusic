@@ -19,7 +19,7 @@ const KOFI_URL: &str = "https://ko-fi.com/simohypers";
 // its redaction live in the Tauri app. Move them into core, then add the rows.
 impl Settings {
     pub(super) fn about(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
-        let version = env!("CARGO_PKG_VERSION");
+        let version = crate::version();
         let theme = cx.theme();
         let (primary, muted, border) = (theme.primary, theme.muted_foreground, theme.border);
         let hero = div()
@@ -80,7 +80,7 @@ impl Settings {
             .rounded_full()
             .px_3()
             .label(t("settings.about.report_issue_button"))
-            .on_click(move |_, _, cx| cx.open_url(&bug_form(version)));
+            .on_click(move |_, _, cx| cx.open_url(&bug_form(&version)));
         vec![
             Section::bare(hero),
             Section::new(

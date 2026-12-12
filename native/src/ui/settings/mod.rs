@@ -412,7 +412,7 @@ impl Settings {
             .cleanable(searching)
             .rounded(theme::radius_lg())
             .text_size(px(13.));
-        let version = env!("CARGO_PKG_VERSION");
+        let version = crate::version();
         div()
             .w(px(208.))
             .flex_none()

@@ -42,8 +42,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Windows: starts, plays, sign-in window, media keys, window buttons
 - [ ] macOS on Apple Silicon: builds
 - [ ] macOS: starts, plays, sign-in window, media keys, window buttons
-- [ ] One app at a time on Windows and macOS (the guard that stops this app and the Tauri app
-      sharing a profile at once is Linux only)
+- [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
+      waiting on a tester to confirm it
 - [ ] Music videos on Windows (WGL) and macOS (CGL): never run (D44)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
 
