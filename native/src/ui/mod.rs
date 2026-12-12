@@ -84,8 +84,9 @@ pub use search::SearchPage;
 use stats::StatsPage;
 use widgets::*;
 
-/// The player bar's height: the 64 px cover with 12 px above and below (D72).
-const BAR_H: f32 = 88.;
+/// The player bar's height: its floating card and the window's background above and below it
+/// (D72).
+const BAR_H: f32 = bar::CARD_H + bar::CARD_TOP + bar::CARD_SIDE;
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 

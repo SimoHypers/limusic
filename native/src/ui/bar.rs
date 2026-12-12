@@ -1,21 +1,21 @@
-//! The player bar (`PlayerBar.svelte`, refined past it, D72): what is playing, the transport over
-//! the seek row, volume, and the buttons for the lyrics, the queue and the now-playing view, all
-//! on the playing cover, blurred across the whole bar. Clicking anywhere on it that is not a
-//! control opens or closes that view.
+//! The player bar (`PlayerBar.svelte`, refined past it, D72): a card floating over the window's
+//! foot with what is playing, the transport over the seek row, the sound and the views (lyrics,
+//! queue, the player). Clicking anywhere on it that is not a control opens or closes the player
+//! view.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight,
-    Hsla, MouseButton, Pixels, RenderImage, Rgba, ScrollEvent, Transformation, Window,
+    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, Entity, FontWeight, Hsla,
+    Keystroke, MouseButton, Pixels, ScrollEvent, Transformation, Window,
 };
 use gpui_base::Easing;
-use gpui_component::button::ButtonVariants as _;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::kbd::Kbd;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::{SliderEvent, SliderState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
-use image::imageops::FilterType;
 use innertube::SongItem;
 use limusic_core::rt;
 use limusic_core::state::{AppState, RepeatMode};
@@ -23,8 +23,8 @@ use limusic_core::state::{AppState, RepeatMode};
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{engine, motion, room, BoxFuture, Models, Panels};
-use crate::i18n::t;
+use super::{engine, motion, BoxFuture, Models, Panels};
+use crate::i18n::{t, tf};
 use crate::model::{Playback, Queue};
 use crate::theme;
 
@@ -50,76 +50,18 @@ pub struct PlayerBar {
 /// volume keeps only its speaker (the wheel and the level still work over it), so the title keeps
 /// some room.
 const WIDE: f32 = 1024.;
-/// The cover's side. The bar is this with 12 px above and below (`BAR_H`).
-const COVER: f32 = 64.;
-
-thread_local! {
-    /// The bar's backdrop per decoded cover and theme: the song playing and the one fading out.
-    static WASHES: RefCell<Vec<(Arc<RenderImage>, u64, Arc<RenderImage>)>> = RefCell::default();
-    /// Backdrops pushed out of `WASHES`, freed from the atlas at the bar's next draw.
-    static SPENT: RefCell<Vec<Arc<RenderImage>>> = RefCell::default();
-}
-
-/// The bar's backdrop for `art` (D72), baked once per cover and theme and kept while it may still
-/// be drawn.
-fn wash_of(art: &Arc<RenderImage>, card: Rgba, dark: bool) -> Option<Arc<RenderImage>> {
-    let look = motion::hash((dark, card.r.to_bits(), card.g.to_bits(), card.b.to_bits()));
-    let hit = WASHES.with_borrow(|v| {
-        v.iter().find(|(a, k, _)| Arc::ptr_eq(a, art) && *k == look).map(|e| e.2.clone())
-    });
-    if hit.is_some() {
-        return hit;
-    }
-    let made = wash(art, card, dark)?;
-    WASHES.with_borrow_mut(|v| {
-        // Two at most: a crossfade draws the old backdrop under the new one.
-        if v.len() >= 2 {
-            let (_, _, old) = v.remove(0);
-            SPENT.with_borrow_mut(|s| s.push(old));
-        }
-        v.push((art.clone(), look, made.clone()));
-    });
-    Some(made)
-}
-
-/// The whole cover, blurred until only its fields of colour are left and laid across the whole
-/// bar (squeezed to its height: a crop of a square this wide would show one strip of it). Dark
-/// themes dim it by brightness until the words over it read (never HSL lightness, D69); light ones
-/// lift it toward white, a pastel the dark words read on. A little of the card stays over it, so a
-/// loud cover does not shout.
-fn wash(art: &RenderImage, card: Rgba, dark: bool) -> Option<Arc<RenderImage>> {
-    const N: usize = 32;
-    const W: u32 = 160;
-    const H: u32 = 8;
-    let small =
-        image::imageops::resize(&room::rgba(art)?, N as u32, N as u32, FilterType::Triangle);
-    let mut px = room::floats(&small);
-    // A sixth of the cover's side: shapes go, its colours and where they sit stay.
-    room::blur(&mut px, N, 5);
-    let back = [card.r, card.g, card.b];
-    Some(room::render(W, H, |i| {
-        let u = ((i as u32 % W) as f32 + 0.5) / W as f32;
-        let v = ((i as u32 / W) as f32 + 0.5) / H as f32;
-        let c = room::sample(&px, N, u * N as f32 - 0.5, v * N as f32 - 0.5).map(|c| c / 255.);
-        let mut out = back;
-        room::over(&mut out, wash_tone(c, dark), 0.85);
-        [out[0] * 255., out[1] * 255., out[2] * 255., 255.]
-    }))
-}
-
-/// One colour of the backdrop (0 to 1): a little richer, then dimmed to a luma of at most 0.26 in a
-/// dark theme, or lifted halfway toward white in a light one.
-fn wash_tone(c: [f32; 3], dark: bool) -> [f32; 3] {
-    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let y = luma(c);
-    let rich = c.map(|v| (y + (v - y) * 1.3).clamp(0., 1.));
-    if dark {
-        let dim = 0.9f32.min(0.26 / luma(rich).max(0.01));
-        rich.map(|v| v * dim)
-    } else {
-        rich.map(|v| v + (1. - v) * 0.5)
-    }
-}
+/// The card: its height, and the window's background left round it (above, at the sides, below).
+/// `BAR_H` is the three together.
+pub(super) const CARD_H: f32 = 76.;
+pub(super) const CARD_TOP: f32 = 4.;
+pub(super) const CARD_SIDE: f32 = 12.;
+/// The cover's side: the card's height less 12 px above and below.
+const COVER: f32 = CARD_H - 24.;
+/// The play button and the views' chips.
+const PLAY: f32 = 38.;
+const CHIP: f32 = 30.;
+/// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
+const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
 
 /// Volume moved by one notch of the wheel over it (`wheelVolume`).
 const WHEEL_STEP: i64 = 5;
@@ -297,21 +239,60 @@ impl PlayerBar {
     }
 }
 
-/// A control that stays on (shuffle, repeat, the effects, a panel): `rest` while off, the primary
-/// colour and a dot under the icon while on, both fading in (D72). One way of saying "on" across
-/// the bar, where the web mixes a lit colour, a filled button and nothing.
+/// A ghost icon button with no tooltip of its own, for [`hint`] to give it one: the kit button's
+/// tooltip takes words only.
+fn bare(
+    id: &'static str,
+    name: &'static str,
+    icon_px: f32,
+    color: Hsla,
+    cx: &gpui::App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Button {
+    button(id)
+        .custom(ghost(color, cx))
+        .icon(Icon::new(Hi(name)))
+        .with_size(px(icon_px / 0.75))
+        .size(px(32.))
+        .rounded_full()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |ev, window, cx| {
+            cx.stop_propagation();
+            on_click(ev, window, cx)
+        })
+}
+
+/// `el` with a tooltip saying what it does and, beside the words, the key that does it from
+/// anywhere (`keys` in GPUI's form, `secondary` being ⌘ on macOS and Ctrl elsewhere), drawn as the
+/// kit's key chip: the shortcuts are found where they are used (D72).
+fn hint(
+    id: &'static str,
+    label: String,
+    keys: Option<&'static str>,
+    el: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    div().id(id).flex_none().child(el).tooltip(move |window, cx| {
+        Tooltip::new(label.clone())
+            .key_binding(keys.and_then(|k| Keystroke::parse(k).ok()).map(Kbd::new))
+            .build(window, cx)
+    })
+}
+
+/// A mode that stays on (shuffle, repeat, the sound effects): `rest` while off, the primary colour
+/// and a dot under the icon while on, both fading in (D72).
 #[allow(clippy::too_many_arguments)]
-fn lit(
+fn mode(
     id: &'static str,
     name: &'static str,
     icon_px: f32,
     label: String,
+    keys: Option<&'static str>,
     on: bool,
     rest: Hsla,
     window: &mut Window,
     cx: &mut gpui::App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> gpui::Div {
+) -> gpui::Stateful<gpui::Div> {
     let t = motion::follow(
         motion::key(id, "on"),
         on,
@@ -322,10 +303,9 @@ fn lit(
         cx,
     );
     let primary = cx.theme().primary;
-    div()
+    let face = div()
         .relative()
-        .flex_none()
-        .child(icon_button(id, name, icon_px, label, motion::mix(rest, primary, t), cx, on_click))
+        .child(bare(id, name, icon_px, motion::mix(rest, primary, t), cx, on_click))
         .when(t > 0., |d| {
             d.child(
                 div()
@@ -337,15 +317,42 @@ fn lit(
                     .bg(primary)
                     .opacity(t),
             )
-        })
+        });
+    // The wrapper's id sits over the control's, so the two never meet.
+    hint(id, label, keys, face)
+}
+
+/// One chip of the views' group (lyrics, the queue, the player): open, it fills with a wash of
+/// the primary colour and its icon takes the colour, fading in; shut, a quiet icon in the group.
+#[allow(clippy::too_many_arguments)]
+fn view_chip(
+    id: &'static str,
+    name: &'static str,
+    label: String,
+    keys: Option<&'static str>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let t = motion::follow(
+        motion::key(id, "open"),
+        open,
+        motion::fast(cx),
+        motion::hover_curve(),
+        false,
+        window,
+        cx,
+    );
+    let (fg, primary) = (cx.theme().foreground, cx.theme().primary);
+    let chip = bare(id, name, 18., motion::mix(fg.opacity(0.75), primary, t), cx, on_click)
+        .size(px(CHIP))
+        .when(t > 0., |b| b.bg(primary.opacity(0.16 * t)));
+    hint(id, label, keys, chip)
 }
 
 impl Render for PlayerBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Backdrops the last crossfade let go of, out of the atlas.
-        for old in SPENT.with_borrow_mut(std::mem::take) {
-            let _ = window.drop_image(old);
-        }
         // The next song's cover, fetched while this one plays, so the change shows it at once.
         let next = self.queue.read(cx).items.get(self.queue.read(cx).current + 1).cloned();
         if let Some(next) = next {
@@ -354,10 +361,9 @@ impl Render for PlayerBar {
         let theme = cx.theme();
         let (fg, muted, border, danger) =
             (theme.foreground, theme.muted_foreground, theme.border, theme.danger);
-        let (primary, on_primary, dark) =
-            (theme.primary, theme.primary_foreground, theme.is_dark());
+        let (primary, on_primary, wash) =
+            (theme.primary, theme.primary_foreground, theme.muted.opacity(0.6));
         let card = theme::extra(cx).card;
-        let card_rgb = card.to_rgb();
         let pb = self.playback.read(cx);
         let q = self.queue.read(cx);
         let p = self.panels.read(cx);
@@ -394,39 +400,15 @@ impl Render for PlayerBar {
                 .unwrap_or_else(|| s.clone())
         });
         let wide = window.viewport_size().width >= px(WIDE);
-        // Tracks over the cover's colours: the theme's `muted` would read as a dark stripe on them.
-        let rest = fg.opacity(0.2);
 
-        let easing = motion::hover_curve();
-        // The cover, blurred across the whole bar, fading from one song's to the next with it.
-        let backdrop = now.as_ref().map(|s| {
-            motion::crossfade(
-                "bar-backdrop",
-                &s.video_id,
-                &[cover_src(s, 120)],
-                motion::CROSSFADE,
-                &easing,
-                window,
-                cx,
-                move |art, _, _| match art.and_then(|a| wash_of(&a, card_rgb, dark)) {
-                    Some(w) => {
-                        canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, w))
-                            .size_full()
-                            .into_any_element()
-                    }
-                    None => div().into_any_element(),
-                },
-            )
-            .absolute()
-            .inset_0()
-        });
         // The old cover stays until the new one has loaded, then fades over it.
         let r = theme::radius_lg();
+        let easing = motion::hover_curve();
         let art = match &now {
             Some(s) => motion::crossfade(
                 "bar-cover",
                 &s.video_id,
-                &[cover_src(s, 160)],
+                &[cover_src(s, 120)],
                 motion::CROSSFADE,
                 &easing,
                 window,
@@ -439,22 +421,11 @@ impl Render for PlayerBar {
             .into_any_element(),
             None => placeholder(px(COVER), r, cx).into_any_element(),
         };
-        // A soft shadow lifts it off the backdrop, and a hairline holds its edge on a cover of the
-        // same colour.
-        let art = div()
-            .relative()
-            .flex_none()
-            .size(px(COVER))
-            .rounded(r)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::black().opacity(0.3),
-                offset: gpui::point(px(0.), px(2.)),
-                blur_radius: px(10.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .child(art)
-            .child(div().absolute().inset_0().rounded(r).border_1().border_color(fg.opacity(0.1)));
+        // A hairline holds the cover's edge on a card of the same colour.
+        let art =
+            div().relative().flex_none().size(px(COVER)).child(art).child(
+                div().absolute().inset_0().rounded(r).border_1().border_color(fg.opacity(0.1)),
+            );
         // A like pops the heart: up to 140% and back over 300 ms, scaled on the GPU, so it grows by
         // fractions of a pixel where a resized icon would step (D25).
         let pops = cx.global::<super::rating::Ratings>().pops;
@@ -500,7 +471,7 @@ impl Render for PlayerBar {
             .line(
                 &title,
                 track_key,
-                15.,
+                14.,
                 FontWeight::SEMIBOLD,
                 window,
                 cx,
@@ -523,7 +494,7 @@ impl Render for PlayerBar {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap_3()
             .child(art)
             .child(
                 div()
@@ -540,7 +511,7 @@ impl Render for PlayerBar {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(15.))
+                                    .text_size(px(14.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(fg)
                                     .child(title_line),
@@ -553,16 +524,14 @@ impl Render for PlayerBar {
                             }),
                     )
                     .child(match &error {
-                        Some(e) => {
-                            div().text_size(px(13.)).text_color(danger).truncate().child(e.clone())
-                        }
+                        Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
                         None => match &song {
                             Some(s) => self
                                 .artist
                                 .line(
                                     &artist_text(s),
                                     track_key,
-                                    13.,
+                                    12.,
                                     FontWeight::NORMAL,
                                     window,
                                     cx,
@@ -571,7 +540,7 @@ impl Render for PlayerBar {
                                         artist_copy("bar-artist", s, live, cx).into_any_element()
                                     },
                                 )
-                                .text_size(px(13.))
+                                .text_xs()
                                 .text_color(muted),
                             None => div(),
                         },
@@ -579,10 +548,17 @@ impl Render for PlayerBar {
             )
             // The heart (`toggleLike`, not for a file on this machine), save to playlist and the
             // ⋮ menu, one cluster. Under the web's `lg` width the first two drop and the menu
-            // carries them.
+            // carries them. Save says when the song is already in one of your playlists, the way
+            // the heart says it is liked: a tick in the primary colour, naming where on hover.
             .when_some(song, |d, song| {
                 let local = limusic_core::local::is_local_song(&song.video_id);
                 let liked = super::rating::rating_of(&song, cx) == innertube::Rating::Like;
+                let saved = if local { Vec::new() } else { super::rating::saved_in(&song, cx) };
+                let save_label = match saved.as_slice() {
+                    [] => t("player.save_to_playlist"),
+                    [one] => tf("library.saved_in_one", &[("playlist", &one.title)]),
+                    many => tf("library.saved_in_many", &[("count", &many.len().to_string())]),
+                };
                 let (save, menu) = (song.clone(), song.clone());
                 let heart = if liked { "FavouriteIconFill" } else { "FavouriteIcon" };
                 let more = button("more")
@@ -601,15 +577,16 @@ impl Render for PlayerBar {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .ml_1()
                         .when(wide, |d| {
                             d.when(!local, |d| {
-                                d.child(
-                                    icon_button(
+                                d.child(hint(
+                                    "like",
+                                    t("common.like"),
+                                    Some("secondary-l"),
+                                    bare(
                                         "like",
                                         heart,
-                                        18.,
-                                        t("common.like"),
+                                        16.,
                                         if liked { primary } else { muted },
                                         cx,
                                         move |_, _, cx| super::rating::toggle_like(&song, cx),
@@ -622,16 +599,24 @@ impl Render for PlayerBar {
                                             .path(format!("soft/icons/{heart}.svg"))
                                             .transform(Transformation::scale(size(pop, pop)))
                                     }),
-                                )
+                                ))
                             })
-                            .child(icon_button(
+                            .child(hint(
                                 "save",
-                                "Add01Icon",
-                                18.,
-                                t("player.save_to_playlist"),
-                                muted,
-                                cx,
-                                move |_, window, cx| super::picker::open(&save, window, cx),
+                                save_label,
+                                None,
+                                bare(
+                                    "save",
+                                    if saved.is_empty() {
+                                        "Add01Icon"
+                                    } else {
+                                        "CheckmarkCircle02Icon"
+                                    },
+                                    16.,
+                                    if saved.is_empty() { muted } else { primary },
+                                    cx,
+                                    move |_, window, cx| super::picker::open(&save, window, cx),
+                                ),
                             ))
                         })
                         .child(more),
@@ -672,32 +657,39 @@ impl Render for PlayerBar {
             .flex_none()
             .items_center()
             .gap_2()
-            .child(lit(
+            .child(mode(
                 "shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
                 18.,
                 t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" }),
+                Some("secondary-s"),
                 shuffle,
                 muted,
                 window,
                 cx,
                 call(|st| Box::pin(async move { st.toggle_shuffle().await })),
             ))
-            .child(icon_button(
+            .child(hint(
                 "prev",
-                "PreviousIcon",
-                22.,
                 t("player.previous"),
-                fg,
-                cx,
-                call(|st| Box::pin(async move { st.prev_in_queue().await })),
+                Some("secondary-d"),
+                bare(
+                    "prev",
+                    "PreviousIcon",
+                    20.,
+                    fg,
+                    cx,
+                    call(|st| Box::pin(async move { st.prev_in_queue().await })),
+                ),
             ))
-            .child(
+            .child(hint(
+                "toggle",
+                t(if playing { "player.pause" } else { "player.play" }),
+                Some("space"),
                 button("toggle")
                     .primary()
-                    .size(px(36.))
+                    .size(px(PLAY))
                     .rounded_full()
-                    .tooltip(t(if playing { "player.pause" } else { "player.play" }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |ev, window, cx| {
                         cx.stop_propagation();
@@ -710,21 +702,26 @@ impl Render for PlayerBar {
                             .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
                             .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
                     ),
-            )
-            .child(icon_button(
-                "next",
-                "NextIcon",
-                22.,
-                t("player.next"),
-                fg,
-                cx,
-                call(|st| Box::pin(async move { st.next_in_queue().await })),
             ))
-            .child(lit(
+            .child(hint(
+                "next",
+                t("player.next"),
+                Some("secondary-f"),
+                bare(
+                    "next",
+                    "NextIcon",
+                    20.,
+                    fg,
+                    cx,
+                    call(|st| Box::pin(async move { st.next_in_queue().await })),
+                ),
+            ))
+            .child(mode(
                 "repeat",
                 repeat_icon,
                 18.,
                 repeat_label,
+                Some("secondary-r"),
                 !(repeat == "off" || repeat.is_empty()),
                 muted,
                 window,
@@ -745,7 +742,7 @@ impl Render for PlayerBar {
         let seek_row = if live {
             div()
                 .w_full()
-                .max_w(px(600.))
+                .max_w(px(520.))
                 .h(px(16.))
                 .flex()
                 .items_center()
@@ -754,17 +751,19 @@ impl Render for PlayerBar {
         } else {
             div()
                 .w_full()
-                .max_w(px(600.))
+                .max_w(px(520.))
                 .flex()
                 .items_center()
                 .gap_2()
                 .text_xs()
                 .text_color(muted)
                 .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
-                .child(range_in("seek", &self.seek, !can_seek, self.seeking, primary, rest, cx))
+                .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
                 .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
         };
 
+        // The sound: the speaker (its icon follows the level; a click mutes), the level, and the
+        // tempo, pitch and reverb beside them, lit while any of them is on.
         let st = self.state.clone();
         let speaker = match volume {
             0 => "VolumeMute02Icon",
@@ -799,88 +798,83 @@ impl Render for PlayerBar {
                     .group_hover("vol", move |s| s.text_color(muted))
                     .child(format!("{volume}\u{a0}%")),
             )
-            .child(icon_button(
+            .child(hint(
                 "mute",
-                speaker,
-                18.,
                 t(if volume == 0 { "player.unmute" } else { "player.mute" }),
-                fg,
-                cx,
-                move |_, _, _| toggle_mute(&st),
+                Some(MUTE_KEYS),
+                bare("mute", speaker, 18., fg, cx, move |_, _, _| toggle_mute(&st)),
             ))
             .when(wide, |d| {
-                d.child(div().w(px(112.)).flex().child(range_in(
+                d.child(div().w(px(100.)).flex().child(range(
                     "volume",
                     &self.volume,
                     false,
                     self.volume_held,
-                    primary,
-                    rest,
                     cx,
                 )))
             });
-        let buttons = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .child(lit(
+        let sound =
+            div().flex().flex_none().items_center().gap_1().child(volume_group).child(mode(
                 "effects",
                 "PreferenceVerticalIcon",
-                20.,
+                18.,
                 t("dialogs.tempo_pitch.title"),
+                None,
                 effects_on,
                 fg,
                 window,
                 cx,
                 |_, window, cx| super::effects::open(window, cx),
-            ))
-            .child(lit(
+            ));
+        // The views, one group: what each opens is a place, not a switch, so they sit together in
+        // a well and the open ones fill (in the tabbed player, lyrics and queue are its tabs).
+        let views = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .p(px(3.))
+            .rounded_full()
+            .bg(wash)
+            .child(view_chip(
                 "lyrics",
                 "Mic01Icon",
-                20.,
                 t("player.lyrics"),
+                None,
                 lyrics_lit,
-                fg,
                 window,
                 cx,
                 self.panels(Panels::toggle_lyrics),
             ))
-            .child(lit(
+            .child(view_chip(
                 "queue",
                 "Queue01Icon",
-                20.,
                 t("player.queue"),
+                None,
                 queue_lit,
-                fg,
                 window,
                 cx,
                 self.panels(Panels::toggle_queue),
             ))
-            .child(icon_button(
+            .child(view_chip(
                 "player",
                 if player_open { "ArrowDown01Icon" } else { "ArrowUp01Icon" },
-                20.,
                 t(if player_open { "player.minimize_player" } else { "player.open_player" }),
-                fg,
+                Some("secondary-e"),
+                player_open,
+                window,
                 cx,
                 self.panels(|p| p.set_player(!p.player)),
             ));
-        let right = div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap_4()
-            .child(volume_group)
-            .child(buttons);
+        let right =
+            div().flex_1().flex().items_center().justify_end().gap_3().child(sound).child(views);
 
         let mut center = div()
             .min_w_0()
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(6.))
+            .gap_1()
             .child(transport)
             .child(seek_row);
         // `flex-[1.5]`: the transport takes half again what each side does.
@@ -888,43 +882,47 @@ impl Render for PlayerBar {
         center.style().flex_shrink = Some(1.);
         center.style().flex_basis = Some(px(0.).into());
 
-        div()
-            .id("player-bar")
-            .size_full()
-            .relative()
-            .bg(card)
-            .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
-            .children(backdrop)
-            .child(
-                div()
-                    .size_full()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap_6()
-                    .px_5()
-                    .child(track)
-                    .child(center)
-                    .child(right),
-            )
-            // The card's top edge, drawn last: a border on the root would sit under the backdrop.
-            .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(border))
+        // The card, lifted off the window's foot: rounded, bordered and shadowed, with the window's
+        // background round it.
+        div().size_full().pt(px(CARD_TOP)).px(px(CARD_SIDE)).pb(px(CARD_SIDE)).child(
+            div()
+                .id("player-bar")
+                .size_full()
+                .flex()
+                .items_center()
+                .gap_4()
+                .px_3()
+                .rounded(theme::radius_2xl())
+                .border_1()
+                .border_color(border)
+                .bg(card)
+                .shadow(vec![
+                    gpui::BoxShadow {
+                        color: gpui::black().opacity(0.12),
+                        offset: gpui::point(px(0.), px(1.)),
+                        blur_radius: px(3.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    gpui::BoxShadow {
+                        color: gpui::black().opacity(0.22),
+                        offset: gpui::point(px(0.), px(8.)),
+                        blur_radius: px(24.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                ])
+                .when(empty_click, |d| d.on_click(self.panels(|p| p.set_player(!p.player))))
+                .child(track)
+                .child(center)
+                .child(right),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use gpui::px;
-
-    #[test]
-    fn the_backdrop_keeps_words_readable() {
-        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        // A bright yellow dims under light words, and whitens under dark ones.
-        assert!(luma(super::wash_tone([1., 0.9, 0.1], true)) <= 0.261);
-        assert!(super::wash_tone([1., 0.9, 0.1], false).iter().all(|v| *v >= 0.5));
-        // A near-black cover stays near black, not lifted.
-        assert!(luma(super::wash_tone([0.05, 0.05, 0.05], true)) < 0.06);
-    }
 
     #[test]
     fn every_notch_counts_both_ways() {

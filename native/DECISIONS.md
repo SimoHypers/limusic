@@ -1317,28 +1317,38 @@ the maintainer asked for the photographs clear and a shadow on the words instead
 **Binds:** a new artist fact is a badge in that row; a new artist action goes in the ⋯ unless the
 maintainer asks for a button.
 
-### D72. The player bar keeps its layout, refined, on the playing cover blurred across it (2026-12-12, from the maintainer)
+### D72. The player bar is a floating card, its buttons grouped by what they do (2026-12-13, from the maintainer)
 Refines D39 and D64.
 **Decision:** the bar keeps the web's three columns and the seek row under the transport, with
-the times at the row's ends, and is refined in place. It is 88 px: a 64 px cover with a soft
-shadow and a hairline, the title at 15 px semibold over the artist at 13, the heart, save and ⋮
-after them. The transport spaces out (prev and next at 22 px, shuffle and repeat at 18, the 36 px
-primary play whose play and pause glyphs cross over); the seek row reaches 600 px. Behind it all,
-the whole cover, blurred to its fields of colour and squeezed to the bar's height, covers the
-bar: dimmed by brightness in a dark theme, lifted toward white in a light one, with a little of
-the card over it, crossfading with the cover. Tracks over it are the foreground at 20%, not
-`muted`. Every control that stays on (shuffle, repeat, the effects, lyrics and queue) says so one
-way: the primary colour and a dot under the icon, fading in (`bar::lit`). The title and artist
-fade in with each new song. Under 1024 px the volume keeps only its speaker, which still takes
-the wheel and shows the level; the speaker has a low step.
-**Why:** the maintainer found the old bar flat and sparse after Home, the album, playlist and
-artist pages were redrawn. A first redesign (the seek line along the bar's top edge with a time
-bubble, the times beside the transport, a 56 px cover, a 40 px play, muted controls on the right,
-the cover's colours behind the cover only) was rejected as a whole: the maintainer kept the
-layout people know and asked for the cover's colours across the whole bar.
-**Binds:** a control added to the bar that stays on is a `bar::lit`. The bar's height is
-`BAR_H`. The seek row stays under the transport. Theater's dock and the mini player keep their
-own seek rows.
+the times at the row's ends, inside a card that floats over the window's foot: 76 px tall, 12 px
+of the window's background at its sides and below it (4 above), rounded at `radius_2xl`, a
+border and a soft two-layer shadow, on the card colour. No cover colours behind it. The cover is
+52 px. The buttons are grouped and each kind speaks one way:
+- Transport: prev and next as foreground icons, a 38 px primary play whose play and pause glyphs
+  cross over.
+- Modes that stay on (shuffle, repeat, the sound effects): `bar::mode`, muted (effects in the
+  foreground) while off, the primary colour and a dot under the icon while on, fading in.
+- The sound: the speaker (its icon follows the level in three steps; a click mutes), the level,
+  and the effects beside them.
+- The views (lyrics, queue, the player view): `bar::view_chip`s in one rounded well; an open one
+  fills with a primary wash and takes the colour (in the tabbed player, lyrics and queue are its
+  tabs).
+- The song: the heart; save shows a primary tick when the song is already in one of your
+  playlists and names it ("Saved in X", "Saved in 3 playlists") on hover; the ⋮.
+- Every control with an app-wide key shows it in its tooltip as the kit's key chip
+  (`bar::hint`): Space, Ctrl+D/F/S/R/L/M/E, ⌘ on macOS.
+The title and artist fade in with each new song. Under 1024 px the volume keeps only its
+speaker, which still takes the wheel and shows the level.
+**Why:** the maintainer found the old bar flat and every button the same basic ghost circle. Two
+takes were rejected first: a top-edge seek line with a time bubble and the times beside the
+transport, then the classic bar on the cover blurred across it; the maintainer dropped the cover
+colours and asked to try the floating card. Grouping says what a control is before it is read:
+a mode you switch, a place you open, the sound. A tick on save answers "is this already in a
+playlist?" without opening the picker, and the key chips teach the shortcuts where they are used.
+**Binds:** a bar control that stays on is a `bar::mode`; a view it opens is a `bar::view_chip` in
+the well; a control with an app-wide key goes through `bar::hint` with that key. The bar's height
+is `BAR_H` (`CARD_H` and its margins). The seek row stays under the transport. Theater's dock and
+the mini player keep their own rows.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
