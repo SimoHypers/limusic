@@ -387,9 +387,10 @@ impl Orchestrator {
                     continue;
                 }
                 let client_sts = if client.use_signature_timestamp { sts } else { None };
-                let answered =
-                    self.it.player(client, video_id, playlist_id, client_sts, client_pot).await;
-                reached |= answered.is_ok();
+                let (key, answered, refused) =
+                    self.player(key, client, video_id, playlist_id, client_sts, client_pot).await;
+                reached |= answered.is_ok() || refused.is_some();
+                login_wanted |= refused.as_deref() == Some("LOGIN_REQUIRED");
                 match answered {
                     Ok(r) if r.playability_status.is_ok() => (key.to_owned(), r),
                     Ok(r) => {
@@ -779,8 +780,9 @@ impl Orchestrator {
             Some(vd) if client.use_web_po_tokens => self.potoken.get_session_po_token(&vd).await,
             _ => None,
         };
-        let resp = self.it.player(client, video_id, None, sts, pot.as_deref()).await.ok()?;
-        playback_ping(&resp, key)
+        let (key, answered, _) =
+            self.player(key, client, video_id, None, sts, pot.as_deref()).await;
+        playback_ping(&answered.ok()?, key)
     }
 
     /// Keep a music video's WEB_REMIX reply for [`resolve_video`](Self::resolve_video).
@@ -834,13 +836,15 @@ impl Orchestrator {
         Some(url)
     }
 
-    /// The picture from a direct-URL client (VISIONOS): nothing to decipher or sign.
+    /// The picture from a direct-URL client (VISIONOS, or 1.02 standing in for it): nothing to
+    /// decipher or sign.
     ///
     /// Not ANDROID_VR: its video URLs are capped at the first mebibyte like its audio ones (issue
     /// #292), so it could only ever hand the view a stream that dies mid-clip.
     async fn direct_video(&self, key: &str, video_id: &str, max_height: i32) -> Option<String> {
         let client = self.clients.get(key)?;
-        let resp = match self.it.player(client, video_id, None, None, None).await {
+        let (key, answered, _) = self.player(key, client, video_id, None, None, None).await;
+        let resp = match answered {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!(video_id, client = key, error = %e, "video: /player failed");
@@ -859,6 +863,34 @@ impl Orchestrator {
         }
         let sd = resp.streaming_data.as_ref()?;
         find_video_format(sd, max_height).and_then(|f| f.direct_url()).map(str::to_owned)
+    }
+
+    /// `/player` as `key`, then as its stand-in when `key` refused (`innertube::stand_in`): VISIONOS
+    /// 1.02 for a 0.1 that answered a 4xx or not OK (#960). Hands back the key that answered, so the
+    /// stream's headers, the logs and the stream source name the version that served the URL. The
+    /// third value is the refused answer's status when the stand-in was asked: YouTube did answer,
+    /// and its LOGIN_REQUIRED still counts toward "sign in" (#292).
+    async fn player<'k>(
+        &self,
+        key: &'k str,
+        client: &YouTubeClient,
+        video_id: &str,
+        playlist_id: Option<&str>,
+        sts: Option<i32>,
+        pot: Option<&str>,
+    ) -> (&'k str, Result<PlayerResponse, innertube::Error>, Option<String>) {
+        let answered = self.it.player(client, video_id, playlist_id, sts, pot).await;
+        let stand_in = innertube::stand_in(key)
+            .filter(|_| innertube::player_refused(&answered))
+            .and_then(|k| Some((k, self.clients.get(k)?)));
+        let Some((to, stand_in)) = stand_in else { return (key, answered, None) };
+        let refused = answered.as_ref().ok().map(|r| {
+            note_playability(r.playability_status.reason.as_deref());
+            r.playability_status.status.clone()
+        });
+        let why = answered.as_ref().err().map(ToString::to_string).or_else(|| refused.clone());
+        tracing::info!(video_id, client = key, why, to, "refused, asking its stand-in");
+        (to, self.it.player(stand_in, video_id, playlist_id, sts, pot).await, refused)
     }
 
     /// `n`-transform, then `&pot=` for a PoToken client (context/05, 06). A step that fails leaves

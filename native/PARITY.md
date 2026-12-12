@@ -284,6 +284,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [ ] LRC save and load
 - [ ] Rate and report
 - [ ] Lyric settings: sources list, enhanced lyrics card, cover-line switches
+- [ ] Whole-line highlighting switch (#825, from dev 2026-12-12)
 
 ### Music videos
 
@@ -412,6 +413,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
+- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
       diagnostics
@@ -427,5 +430,5 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
 - [ ] Song notifications
 - [ ] Global hotkeys
-- [ ] Phone device link
+- [ ] Phone device link, with history, recent searches and the theme shared between devices
 - [ ] Updater and packaging (after parity, D36; CI test builds stand in until then, D50)

@@ -24,7 +24,9 @@
 		LinkSquare02Icon,
 		ComputerPhoneSyncIcon,
 		Search01Icon,
-		ArrowRight01Icon
+		ArrowRight01Icon,
+		Download04Icon,
+		Upload04Icon
 	} from '@hugeicons/core-free-icons';
 	import { goto } from '$app/navigation';
 	import { Button } from '$lib/components/ui/button';
@@ -37,11 +39,13 @@
 	import * as Select from '$lib/components/ui/select';
 	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
 	import { copyText } from '$lib/clipboard';
+	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import * as api from '$lib/api';
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
 	import AppearanceSettings from '$lib/components/AppearanceSettings.svelte';
+	import AutomaticBackupSettings from '$lib/components/AutomaticBackupSettings.svelte';
 	import Changelog from '$lib/components/Changelog.svelte';
 	import DiscordSettings from '$lib/components/DiscordSettings.svelte';
 	import ExperimentalBadge from '$lib/components/ExperimentalBadge.svelte';
@@ -1190,6 +1194,12 @@
 									control: preferWordsSwitch,
 									tall: true
 								})}
+								{@render row({
+									title: t('settings.playback.lyrics_whole_line'),
+									desc: t('settings.playback.lyrics_whole_line_hint'),
+									control: wholeLineSwitch,
+									tall: true
+								})}
 							</div>
 						</section>
 						<section class={GROUP} id="settings-karaoke">
@@ -1342,6 +1352,19 @@
 										tall: true
 									})}
 								{/each}
+								{@render row({
+									title: t('settings.data.backup_export'),
+									desc: t('settings.data.backup_export_hint'),
+									control: backupExportButton,
+									tall: true
+								})}
+								{@render row({
+									title: t('settings.data.backup_restore'),
+									desc: t('settings.data.backup_restore_hint'),
+									control: backupRestoreButton,
+									tall: true
+								})}
+								<AutomaticBackupSettings />
 							</div>
 						</section>
 					{:else if tab === 'about'}
@@ -1499,6 +1522,24 @@
 {#snippet playOnStartSwitch()}<Switch checked={playOnStartOn} onCheckedChange={setPlayOnStart} />{/snippet}
 {#snippet autostartSwitch()}<Switch checked={autostartOn} onCheckedChange={setAutostart} />{/snippet}
 {#snippet startMinimizedSwitch()}<Switch checked={startMinimizedOn} onCheckedChange={setStartMinimized} />{/snippet}
+{#snippet backupExportButton()}<Button
+		variant="outline"
+		size="xs"
+		class="h-7 gap-1.5 px-2.5"
+		onclick={() => (ui.backupMode = 'export')}
+	>
+		<HugeiconsIcon icon={Download04Icon} class="h-3.5 w-3.5" />
+		{t('settings.data.backup_export_action')}
+	</Button>{/snippet}
+{#snippet backupRestoreButton()}<Button
+		variant="outline"
+		size="xs"
+		class="h-7 gap-1.5 px-2.5"
+		onclick={() => (ui.backupMode = 'restore')}
+	>
+		<HugeiconsIcon icon={Upload04Icon} class="h-3.5 w-3.5" />
+		{t('settings.data.backup_restore_action')}
+	</Button>{/snippet}
 {#snippet systemTitlebarSwitch()}<Switch
 		checked={systemTitlebarOn}
 		onCheckedChange={setSystemTitlebar}
@@ -1578,6 +1619,11 @@
 	</Popover.Root>
 {/snippet}
 {#snippet preferWordsSwitch()}<Switch checked={preferWordsOn} onCheckedChange={setPreferWords} />{/snippet}
+{#snippet wholeLineSwitch()}<Switch
+		aria-label={t('settings.playback.lyrics_whole_line')}
+		checked={appearance.lyricsWholeLine}
+		onCheckedChange={(on) => setAppearance({ lyricsWholeLine: on })}
+	/>{/snippet}
 {#snippet hideVideoSwitch()}<Switch checked={hideVideosOn} onCheckedChange={setHideVideos} />{/snippet}
 {#snippet bannerSwitch()}<Switch checked={updateBannerOn} onCheckedChange={setUpdateBanner} />{/snippet}
 {#snippet betaSwitch()}<Switch checked={betaOn} onCheckedChange={setBeta} />{/snippet}

@@ -73,6 +73,19 @@ jobs:
         working-directory: native
         run: cargo fmt --check
 
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
+
       - name: cargo test (native)
         working-directory: native
         run: cargo test --release
@@ -124,6 +137,19 @@ jobs:
         run: ./native/libmpv-windows.ps1
 
       # The test binary imports libmpv-2.dll when it loads.
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
+
       - name: cargo test (native)
         shell: pwsh
         working-directory: native
@@ -173,6 +199,19 @@ jobs:
         run: |
           brew install mpv
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
 
       - name: cargo test (native)
         working-directory: native

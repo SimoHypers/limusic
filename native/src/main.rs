@@ -50,6 +50,11 @@ fn main() {
 
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
+    // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
+    // what the build baked in. Unread, Last.fm says it isn't set up, whatever the build carries.
+    limusic_core::lastfm::init_keys(
+        &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
+    );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());

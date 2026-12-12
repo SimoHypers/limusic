@@ -533,6 +533,7 @@ fn spawn_event_pump(state: Arc<AppState>, mut events: UnboundedReceiver<PlayerEv
                     state.on_lookahead_failed().await;
                 }
                 PlayerEvent::VideoFailed(audio) => state.on_video_failed(&audio).await,
+                PlayerEvent::Starving(path) => state.on_starving(&path).await,
                 PlayerEvent::Error(msg) => {
                     tracing::error!(error = %msg, "player error");
                     let _ = app.emit("playback-error", serde_json::json!({ "message": msg }));
