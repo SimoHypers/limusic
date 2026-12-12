@@ -7,10 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, linear_color_stop, linear_gradient, list, prelude::*, px, relative, Anchor,
-    AnyElement, App, ClickEvent, Context, Div, Entity, Font, FontFeatures, FontStyle, FontWeight,
-    Hsla, ListAlignment, ListState, RenderImage, ScrollHandle, SharedString, Subscription, TextRun,
-    WeakEntity, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative,
+    Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity, Font, FontFeatures,
+    FontStyle, FontWeight, Hsla, ListAlignment, ListState, Pixels, RenderImage, ScrollHandle,
+    SharedString, Subscription, TextRun, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Escape, InputEvent, InputState};
@@ -1254,7 +1254,7 @@ impl DetailPage {
         let on_primary = theme.primary_foreground;
         let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
         let (side, r) = (art_side(width), theme::radius_xl());
-        let art = div().flex_none().rounded(r).shadow_2xl().child(cover(&song, side, r, 544, cx));
+        let art = art_frame(r, cover(&song, side, r, 544, cx), cx);
         let artist = a.artist.clone().map(|name| {
             let runs = SongItem {
                 artists: name,
@@ -1430,30 +1430,21 @@ impl DetailPage {
         let local = is_local_playlist(id);
         let (side, r) = (art_side(width), theme::radius_xl());
         let art = if id == ON_REPEAT_ID {
-            div()
-                .relative()
+            let mark = div()
                 .size(px(side))
-                .flex_none()
                 .rounded(r)
-                .shadow_2xl()
                 .bg(primary.opacity(0.1))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("ListRestartIcon").size(px(side / 2.)).text_color(primary))
-                .into_any_element()
+                .child(icon("ListRestartIcon").size(px(side / 2.)).text_color(primary));
+            art_frame(r, mark, cx).into_any_element()
         } else {
             let song = SongItem {
                 thumbnail: p.cover.clone().or(p.thumbnail.clone()),
                 ..Default::default()
             };
-            div()
-                .relative()
-                .flex_none()
-                .rounded(r)
-                .shadow_2xl()
-                .child(cover(&song, side, r, 1200, cx))
-                .into_any_element()
+            art_frame(r, cover(&song, side, r, 1200, cx), cx).into_any_element()
         };
         let subtitle = if local {
             match p.items.len() {
@@ -2332,14 +2323,41 @@ pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
     w - super::now::SIDEBAR_W - panels
 }
 
-/// An album's or playlist's cover: wide, about a fifth of the page (220 to 248 px); compact, a
-/// fixed 152, or 120 on the narrowest pages.
+/// An album's or playlist's cover: wide, a quarter of the page (250 to 320 px); compact, 184
+/// beside the title, or 120 on the narrowest pages.
 fn art_side(width: f32) -> f32 {
     match width {
-        w if w >= WIDE => (w * 0.18).clamp(220., 248.),
-        w if w >= 560. => 152.,
+        w if w >= WIDE => (w * 0.25).clamp(250., 320.),
+        w if w >= 560. => 184.,
         _ => 120.,
     }
+}
+
+/// A header's cover, lifted off the page: a close shadow and a wide soft one all round, and a
+/// hairline of the foreground over the picture's edge, which reads as a lighter rim of the
+/// cover's own colour (the border has to sit over the picture: GPUI paints it under children).
+fn art_frame(r: Pixels, art: impl IntoElement, cx: &App) -> Div {
+    let shadow = |y: f32, blur: f32, a: f32| BoxShadow {
+        color: gpui::black().opacity(a),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    div()
+        .relative()
+        .flex_none()
+        .rounded(r)
+        .shadow(vec![shadow(2., 6., 0.3), shadow(14., 40., 0.45)])
+        .child(art)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(r)
+                .border_1()
+                .border_color(cx.theme().foreground.opacity(0.14)),
+        )
 }
 
 /// The width the title has beside the cover: the page less its padding, the cover and the gap.
