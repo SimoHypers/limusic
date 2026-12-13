@@ -29,9 +29,11 @@ use libmpv2_sys as sys;
 use crate::video::{set_visible, shrink, GlDisplay};
 use crate::{Decks, Player};
 
-/// How long the contexts outlive the picture going off screen. Short absences (closing the view
-/// to pick a song) keep them. The same minute as the Tauri app's (nativevideo.rs).
-const IDLE_GRACE: Duration = Duration::from_secs(60);
+/// How long the contexts outlive the picture going off screen: closing the view and opening it again
+/// at once keeps them. Short, because they are most of a video's cost (about 300 MB with the NVIDIA
+/// driver's mappings) and the budget wants it back as soon as the video is gone (D52); the Tauri
+/// app keeps its own for a minute (nativevideo.rs).
+const IDLE_GRACE: Duration = Duration::from_secs(5);
 /// The render target's ceiling: the size the engine resolves videos at.
 const MAX: (f64, f64) = (1280., 720.);
 /// The glow's picture: halved down to at most this wide, a few times a second.

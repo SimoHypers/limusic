@@ -96,3 +96,6 @@ strip = "symbols"
 # them over.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
+# probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
