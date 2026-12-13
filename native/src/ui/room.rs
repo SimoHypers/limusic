@@ -527,9 +527,21 @@ pub(super) fn render(w: u32, h: u32, pixel: impl Fn(usize) -> [f32; 4]) -> Arc<R
     Arc::new(RenderImage::new(vec![image::Frame::new(img)]))
 }
 
-/// The cover's own hue (`pickAccent`): 3-bit buckets scored for saturated, mid-bright pixels, so
-/// the near-black and near-white most covers are made of do not win by area. None for a grey one.
+/// The cover's own hue (`pickAccent`), None for a grey one.
 pub(super) fn accent_hue(img: &RgbaImage) -> Option<f32> {
+    accent_rgb(img).map(|rgb| crate::theme::rgb_hsv(rgb).0)
+}
+
+/// A decoded cover's colour for "Adapt colors to artwork" (`artworkAccent`): read at 32 px, as the
+/// web does. None for a grey cover, which leaves the theme its own.
+pub(super) fn cover_colour(art: &RenderImage) -> Option<[f32; 3]> {
+    accent_rgb(&image::imageops::resize(&rgba(art)?, 32, 32, FilterType::Triangle))
+}
+
+/// The cover's own colour, red, green and blue 0..1 (`pickAccent`): 3-bit buckets scored for
+/// saturated, mid-bright pixels, so the near-black and near-white most covers are made of do not
+/// win by area. None for a grey one.
+fn accent_rgb(img: &RgbaImage) -> Option<[f32; 3]> {
     let mut buckets: Vec<(u16, [u32; 4], f32)> = Vec::new();
     for p in img.pixels().filter(|p| p[3] >= 128) {
         let [r, g, b, _] = p.0;
@@ -554,18 +566,10 @@ pub(super) fn accent_hue(img: &RgbaImage) -> Option<f32> {
     let avg = |c: u32| (c as f32 / n as f32).round() / 255.;
     let (r, g, b) = (avg(r), avg(g), avg(b));
     let max = r.max(g).max(b);
-    let d = max - r.min(g).min(b);
-    if max == 0. || d / max < 0.15 {
+    if max == 0. || (max - r.min(g).min(b)) / max < 0.15 {
         return None;
     }
-    let h = if max == r {
-        ((g - b) / d).rem_euclid(6.)
-    } else if max == g {
-        (b - r) / d + 2.
-    } else {
-        (r - g) / d + 4.
-    };
-    Some((h * 60.).rem_euclid(360.))
+    Some([r, g, b])
 }
 
 #[cfg(test)]

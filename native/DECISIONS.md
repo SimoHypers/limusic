@@ -1426,6 +1426,23 @@ everywhere in the app. Tab still shows where focus is.
 **Binds:** never turn the halo back on for one control; a new focus mark goes through
 `focus_style`.
 
+### D75. Adapt colors to artwork: the theme takes the cover's colour in one step, never a fade (2026-12-13)
+**Decision:** "Adapt colors to artwork" (Settings, Appearance, Colors; `native_artwork_accent`,
+off by default) works as the Tauri app's: the playing cover's colour, picked as `pickAccent` does
+(`room::cover_colour`, read off the bar's 120 px cover, so it costs no request), becomes the
+accent and the hover wash, banded for light or dark (`theme::to_accent`, AMOLED always dark), and
+tints the fills `.art-tint` in layout.css names (background, card, popover, secondary, muted,
+sidebar), read out of that file. Text, borders and rings keep the preset's. A grey cover, or none,
+gives the theme its own back. The shell reads the colour in its render (`Shell::follow_art`) and
+applies the theme after the frame; a light or dark flip, or a new preset, bands it again.
+**Why:** the Tauri app's hint promises a fade between tracks, but it has changed in one step since
+#217. A fade here would cost more than a restyle: every bake keyed on a theme colour (the lit room,
+Home's light, the album, playlist and library washes, Search's mood tiles) would run again on every
+frame of it, several on the main thread. In one step each runs once per song, and the room and
+Home's light already crossfade between their bakes, so the parts that carry the cover move anyway.
+**Binds:** never animate the theme's colours. A bake keyed on a theme colour runs again on every song
+change while this is on: keep it cheap or off the main thread.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

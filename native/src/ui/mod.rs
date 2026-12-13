@@ -399,6 +399,8 @@ pub struct Panels {
     /// The view glows with the music video's colours (`ambient_light`, in the settings the Tauri
     /// app shares).
     pub ambient: bool,
+    /// The theme takes the playing cover's colour (`appearance.artworkAccent`).
+    pub artwork: bool,
 }
 
 impl Default for Panels {
@@ -418,6 +420,7 @@ impl Default for Panels {
             album: true,
             empty_click: true,
             ambient: false,
+            artwork: false,
         }
     }
 }
@@ -434,6 +437,7 @@ impl Panels {
             empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
             // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
             ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
+            artwork: db.get_setting(crate::theme::ARTWORK_KEY).as_deref() == Some("1"),
             ..Default::default()
         }
     }
@@ -561,6 +565,8 @@ pub struct Shell {
     in_room: bool,
     /// The account the pages were made for (`account::Account::epoch`).
     epoch: u32,
+    /// The song whose cover the theme's colours were last read from, while they follow it.
+    art_for: Option<(String, Option<String>)>,
     /// Held, not detached: a rebuild replaces this Shell in place and drops the old ones.
     _subs: Vec<Subscription>,
 }
@@ -729,10 +735,38 @@ impl Shell {
             showing,
             in_room,
             epoch,
+            art_for: None,
             _subs: subs,
         };
         shell.show_page(window, cx);
         shell
+    }
+
+    /// "Adapt colors to artwork" (`applyArtworkAccent`): the theme takes the playing cover's colour,
+    /// read off the bar's 120 px cover, so it costs no request and lands with the cover. Called in
+    /// render: a cover still loading redraws this view when it lands. The colours change in one
+    /// step: a fade would bake the lit room, Home's light and every page backdrop again each frame.
+    fn follow_art(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self.panels.read(cx).artwork;
+        let song = on.then(|| self.models.playback.read(cx).now.clone()).flatten();
+        let key = song.as_ref().map(|s| (s.video_id.clone(), s.thumbnail.clone()));
+        if key == self.art_for {
+            return;
+        }
+        // A cover with no colour (or none at all) gives the theme its own back (#522).
+        let rgb = match &song {
+            Some(s) => match motion::resolve(&cover_src(s, 120), window, cx) {
+                Some(art) => art.and_then(|a| room::cover_colour(&a)),
+                None => return,
+            },
+            None => None,
+        };
+        self.art_for = key;
+        if crate::theme::set_art(rgb) {
+            // Not inside this draw: the theme repaints every view.
+            let state = self.state.clone();
+            cx.defer(move |cx| crate::theme::apply_saved(&state.db, cx));
+        }
     }
 
     /// The page `nav` points at: an album, artist or playlist page is made for it (and fetched).
@@ -1126,6 +1160,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::probe::begin();
+        self.follow_art(window, cx);
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
         let muted = theme.muted_foreground;

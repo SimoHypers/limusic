@@ -134,8 +134,8 @@ fn tokens(preset: &str, dark: bool) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-/// `oklch(L C H)` or `oklch(L C H / A%)`, with `var(--hue)` as `hue`.
-fn color(value: &str, hue: f32) -> Option<Hsla> {
+/// `oklch(L C H)` or `oklch(L C H / A%)`, with `var(--hue)` as `hue` and `var(--art-h)` as `art_h`.
+fn color(value: &str, hue: f32, art_h: f32) -> Option<Hsla> {
     let inner = value.strip_prefix("oklch(")?.strip_suffix(')')?;
     let (lch, a) = match inner.split_once('/') {
         Some((lch, a)) => (lch, a.trim()),
@@ -143,6 +143,7 @@ fn color(value: &str, hue: f32) -> Option<Hsla> {
     };
     let num = |s: &str| match s {
         "var(--hue)" => Some(hue),
+        "var(--art-h)" => Some(art_h),
         _ => s.parse::<f32>().ok(),
     };
     let mut parts = lch.split_whitespace();
@@ -268,6 +269,8 @@ pub const HUE_KEY: &str = "native_hue";
 pub const RADIUS_KEY: &str = "native_radius";
 pub const SANS_KEY: &str = "native_font_sans";
 pub const HEADING_KEY: &str = "native_font_heading";
+/// "Adapt colors to artwork" (`appearance.artworkAccent`), "1" or "0"; off unless set.
+pub const ARTWORK_KEY: &str = "native_artwork_accent";
 
 impl Custom {
     pub fn load(db: &limusic_core::db::Db) -> Self {
@@ -295,11 +298,15 @@ pub fn parse_hex(hex: &str) -> Option<Hsla> {
     Some(gpui::rgb(v).into())
 }
 
+/// Perceived brightness of red, green and blue 0..1 (`brightness` in color.ts).
+fn brightness([r, g, b]: [f32; 3]) -> f32 {
+    (0.299 * r * r + 0.587 * g * g + 0.114 * b * b).sqrt()
+}
+
 /// Text on an accent fill: the web's `onAccent`, dark on a light colour.
 pub fn on_accent(c: Hsla) -> Hsla {
     let rgb = gpui::Rgba::from(c);
-    let b = (0.299 * rgb.r * rgb.r + 0.587 * rgb.g * rgb.g + 0.114 * rgb.b * rgb.b).sqrt();
-    if b > 0.6 {
+    if brightness([rgb.r, rgb.g, rgb.b]) > 0.6 {
         oklch(0.205, 0., 0.)
     } else {
         oklch(0.985, 0., 0.)
@@ -332,7 +339,7 @@ pub fn palette(preset: &str, dark: bool, custom: &Custom) -> Palette {
     let all = tokens(preset, dark);
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
-    let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
+    let c = |name: &str| get(name).and_then(|v| color(v, hue, hue)).unwrap_or_default();
     let accent = custom.accent.as_deref().and_then(parse_hex);
     let (sans, heading) = faces(&get, custom);
     Palette {
@@ -432,6 +439,69 @@ pub fn apply_saved(db: &limusic_core::db::Db, cx: &mut App) {
 
 static CUSTOM: RwLock<Option<Custom>> = RwLock::new(None);
 
+/// The playing cover's colour (red, green and blue 0..1) while "Adapt colors to artwork" is on and
+/// the cover has one: `art` in theme.svelte.ts. Never saved; the next song replaces it.
+static ART: RwLock<Option<[f32; 3]>> = RwLock::new(None);
+
+/// Follow a cover's colour, or the theme's own with None. True when it changed: the caller applies
+/// the theme again.
+pub fn set_art(rgb: Option<[f32; 3]>) -> bool {
+    let mut art = ART.write().unwrap();
+    let changed = *art != rgb;
+    *art = rgb;
+    changed
+}
+
+/// The cover's colour pulled to the brightness the mode needs (`toAccent` in artcolor.ts): one that
+/// reads on a light page is mud on a dark one (#137). Value gets there for most hues; one too dark
+/// even at full value (a deep blue) gives up as little saturation as it must.
+pub fn to_accent(rgb: [f32; 3], dark: bool) -> [f32; 3] {
+    let (h, s, _) = rgb_hsv(rgb);
+    let target = if dark { 0.65 } else { 0.39 };
+    let at = |s: f32, v: f32| brightness(hsv_rgb(h, s, v));
+    let mut s = s.clamp(0.45, 0.85);
+    if at(s, 1.) < target {
+        // s = 0 is white, always bright enough: bisect for the most colour that still reaches it.
+        let (mut lo, mut hi) = (0., s);
+        for _ in 0..12 {
+            let mid = (lo + hi) / 2.;
+            if at(mid, 1.) < target {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        s = lo;
+    }
+    // Brightness is linear in value at a fixed hue and saturation.
+    let full = at(s, 1.);
+    hsv_rgb(h, s, if full > 0. { (target / full).min(1.) } else { 1. })
+}
+
+/// `h` in degrees, `s` and `v` 0..1, to red, green and blue 0..1.
+pub fn hsv_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+    let f = |n: f32| {
+        let k = (n + h / 60.).rem_euclid(6.);
+        v - v * s * k.min(4. - k).clamp(0., 1.)
+    };
+    [f(5.), f(3.), f(1.)]
+}
+
+pub fn rgb_hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    let h = if d == 0. {
+        0.
+    } else if max == r {
+        60. * ((g - b) / d).rem_euclid(6.)
+    } else if max == g {
+        60. * ((b - r) / d + 2.)
+    } else {
+        60. * ((r - g) / d + 4.)
+    };
+    (h, if max == 0. { 0. } else { d / max }, max)
+}
+
 /// The custom layer applied now.
 pub fn custom() -> Custom {
     CUSTOM.read().unwrap().clone().unwrap_or_default()
@@ -447,16 +517,31 @@ fn family(name: &str) -> Option<SharedString> {
 pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let preset = PRESETS.iter().find(|(id, _)| *id == preset).map_or("default", |(id, _)| id);
     let custom = custom();
-    let all = tokens(preset, dark);
+    let art = *ART.read().unwrap();
+    // AMOLED stays black in light mode, so the artwork's fills and accent stay in the dark band.
+    let art_dark = dark || preset == "amoled";
+    let mut all = tokens(preset, dark);
+    if art.is_some() {
+        // The artwork's fills over whichever preset (`.art-tint` in layout.css).
+        let light = "html.art-tint:not(.dark):not(.theme-amoled)";
+        rule(if art_dark { "html.art-tint.theme-amoled" } else { light }, &mut all, CSS);
+    }
+    let art_h = art.map_or(0., |a| rgb_hsv(a).0);
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let hue = custom.hue.or_else(|| get("hue").and_then(|h| h.parse().ok())).unwrap_or(326.);
-    let c = |name: &str| get(name).and_then(|v| color(v, hue)).unwrap_or_default();
+    let c = |name: &str| get(name).and_then(|v| color(v, hue, art_h)).unwrap_or_default();
 
     RADIUS.store((rem(&get, &custom) * 16.).to_bits(), Ordering::Relaxed);
     let (sans, heading) = faces(&get, &custom);
     *HEADING.write().unwrap() = Some(heading);
-    // The custom accent replaces the primary and its hover wash (`setAccentVars`).
-    let accent = custom.accent.as_deref().and_then(parse_hex);
+    // The custom accent replaces the primary and its hover wash (`setAccentVars`); the artwork's,
+    // while it is on, replaces both.
+    let accent = art
+        .map(|a| {
+            let [r, g, b] = to_accent(a, art_dark);
+            gpui::Rgba { r, g, b, a: 1. }.into()
+        })
+        .or_else(|| custom.accent.as_deref().and_then(parse_hex));
 
     cx.set_global(Extra { card: c("card") });
 
@@ -588,16 +673,42 @@ mod tests {
             for dark in [false, true] {
                 for name in ["background", "foreground", "card", "primary", "muted", "border"] {
                     let v = get(id, dark, name).unwrap_or_else(|| panic!("{id} {name}"));
-                    assert!(color(v, 326.).is_some(), "{id} {name}: {v}");
+                    assert!(color(v, 326., 0.).is_some(), "{id} {name}: {v}");
                 }
             }
         }
         assert_eq!(face("'Montserrat Variable', sans-serif"), Some("Montserrat"));
         assert_eq!(face("ui-sans-serif, system-ui"), None);
-        let half = color("oklch(1 0 0 / 15%)", 0.).unwrap();
+        let half = color("oklch(1 0 0 / 15%)", 0., 0.).unwrap();
         assert!((half.a - 0.15).abs() < 1e-6);
         // What `apply` hands the kit, the kit reads back.
         let back = gpui_component::try_parse_color(&hex(half)).unwrap();
         assert!((back.a - 0.15).abs() < 0.01 && back.l > 0.99);
+    }
+
+    #[test]
+    fn artwork_fills_read_out_of_layout_css() {
+        for sel in ["html.art-tint.theme-amoled", "html.art-tint:not(.dark):not(.theme-amoled)"] {
+            let mut out = Vec::new();
+            rule(sel, &mut out, CSS);
+            let get = |name: &str| out.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+            for name in ["background", "card", "popover", "muted", "sidebar"] {
+                let v = get(name).unwrap_or_else(|| panic!("{sel} {name}"));
+                assert!(v.contains("var(--art-h)") && color(v, 0., 200.).is_some(), "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_artwork_accent_lands_in_its_band_and_keeps_its_hue() {
+        // A deep blue cannot reach the dark band at full value: it gives up saturation instead.
+        for rgb in [[0.05, 0.1, 0.6], [0.9, 0.85, 0.1], [0.7, 0.1, 0.2]] {
+            for (dark, target) in [(true, 0.65), (false, 0.39)] {
+                let out = to_accent(rgb, dark);
+                assert!((brightness(out) - target).abs() < 0.01, "{rgb:?} {dark}: {out:?}");
+                let (h, s, _) = rgb_hsv(out);
+                assert!((h - rgb_hsv(rgb).0).abs() < 1. && s > 0.2, "{rgb:?}: {out:?}");
+            }
+        }
     }
 }
