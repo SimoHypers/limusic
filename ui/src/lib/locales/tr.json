@@ -585,7 +585,11 @@
 			"auto_backup_failed": "Otomatik yedekleme işlemi başarısız oldu. Limusic yeniden deneyecek: {error}",
 			"auto_backup_load_failed": "Otomatik yedekleme ayarları yüklenemedi.",
 			"auto_backup_save_failed": "Otomatik yedekleme ayarları kaydedilemedi: {error}",
-			"auto_backup_invalid_interval": "1 ile {max} arasında bir tam sayı seçin."
+			"auto_backup_invalid_interval": "1 ile {max} arasında bir tam sayı seçin.",
+			"auto_backup": "Otomatik yedeklemeler",
+			"auto_backup_enable": "Otomatik yedeklemeyi etkinleştir",
+			"auto_backup_interval": "Her",
+			"auto_backup_unit": "Zaman birimi"
 		},
 		"about": {
 			"description": "Tauri ve Svelte ile geliştirilmiş şık, hızlı ve hafif masaüstü müzik çalar.",
@@ -1034,7 +1038,9 @@
 			"copied": "Kopyalandı",
 			"user_joined": "{user} katıldı",
 			"err_already_in_room": "Başka bir odaya katılmadan önce şimdikinden ayrılın",
-			"copy_link": "Bağlantıyı kopyala"
+			"copy_link": "Bağlantıyı kopyala",
+			"auto_admit": "Kodu bilen herkesi içeri al",
+			"allow_guests": "Herkesin oynatmayı kontrol etmesine izin ver"
 		},
 		"new_playlist": {
 			"where": "Saklanacağı yer",
@@ -1051,7 +1057,8 @@
 			"desc": "Bu çalma listesine ortak olmak üzere davet edildiniz. Katıldığınızda şarkı ekleyebilir ve bunları kitaplığınıza kaydedebilirsiniz.",
 			"fallback_title": "Ortak çalma listesi",
 			"sign_in_required": "Bu çalma listesine ortak olarak katılmak için YouTube Music hesabınıza giriş yapın.",
-			"join": "Katılın ve katkıda bulunun"
+			"join": "Katılın ve katkıda bulunun",
+			"view_only": "Görüntüle"
 		}
 	},
 	"integrations": {
@@ -1164,7 +1171,8 @@
 			"qq": "Çince katalog, Mandopop ve Cantopop'ta güçlü.",
 			"kugou": "Daha nadir parçalar için Çince katalog.",
 			"limusic": "Limusic'in kendi şarkı sözleri, daima sözcük sözcük, şarkıyla tam uyumlu.",
-			"unison": "Better Lyrics'in topluluk şarkı sözleri, çoğunlukla sözcük sözcük, şarkıyla tam uyumlu."
+			"unison": "Better Lyrics'in topluluk şarkı sözleri, çoğunlukla sözcük sözcük, şarkıyla tam uyumlu.",
+			"lrcred": "Parça bazında senkronize şarkı sözleri; mevcut olduğu zaman sözcük sözcük."
 		},
 		"text_size_larger": "Daha büyük metin",
 		"text_size_smaller": "Daha küçük metin",
@@ -1299,7 +1307,8 @@
 		"collab_invite_invalid": "Bu davet bağlantısı artık çalışmıyor. Sayfanın sahibi, birlikte düzenlemeyi devre dışı bırakmış olabilir.",
 		"collab_disabled": "Birlikte düzenleme devre dışı bırakıldı",
 		"collab_left_unlisted": "Birlikte düzenle özelliği etkinleştirilmedi ve çalma listesi artık özel yerine gizli olarak ayarlandı.",
-		"collab_joined": "Ortak çalma listesine katıldınız"
+		"collab_joined": "Ortak çalma listesine katıldınız",
+		"collab_refused": "YouTube Music, bu çalma listesi için bir davet bağlantısı sağlamadı."
 	},
 	"history": {
 		"title": "Geçmiş",
@@ -1776,7 +1785,13 @@
 		"sum_renamed": "şarkıcıların isimleri değiştirildi",
 		"change_renamed": "yeniden adlandırıldı",
 		"preset_missing": "Satırlar eksik",
-		"preset_wrong_song": "Bunlar başka bir şarkının sözleri"
+		"preset_wrong_song": "Bunlar başka bir şarkının sözleri",
+		"taken": "{name} bunu inceliyor. {when} açtı.",
+		"note_hint": "İsteğe bağlı. Bunu Ayarlar > Katkı bölümünde, isminiz olmadan görebilirler. Boş bırakılırsa yalnızca bir gözden geçirenin sorunu düzelttiğini öğrenirler.",
+		"note_preset_timing": "Zamanlama ayarlandı",
+		"note_preset_bg": "Arkaplan vokalleri işaretlendi",
+		"note_preset_spelling": "Yazım, resmi şarkı sözlerine uygun",
+		"note_preset_split": "Uzun satırlar bölündü"
 	},
 	"lyrics_editor": {
 		"step_text": "Metin",
@@ -1974,7 +1989,10 @@
 		"err_rate_limited_mark": "Daha sonra tekrar deneyin.",
 		"err_unavailable_mark": "Birazdan tekrar deneyin.",
 		"start_mark": "Şarkının sözleri yok",
-		"start_mark_go": "enstrümantal olarak işaretle"
+		"start_mark_go": "enstrümantal olarak işaretle",
+		"start_mark_hint": "Bu müziği enstrümantal olarak işaretleyin; böylece oynatıcı, başka bir şarkının sözleri yerine bunu gösterir. Bu, puan kazandırmaz.",
+		"send_mark_title": "Enstrümantal olarak işaretlensin mi?",
+		"err_signed_out_mark": "İsim olmadan işaretlemeyi tekrar deneyin ya da önce ayarlardan hesabınızı bağlayın."
 	},
 	"limusic": {
 		"account": "Hesabınız",
@@ -2043,7 +2061,9 @@
 			"empty": "Şarkı sözü taslağınız yok",
 			"empty_hint": "Düzenleyicide yazmaya başladığınız şarkı sözleri, siz onları gönderene kadar burada kaydedilir.",
 			"delete_desc": "“{title}” şarkısı için henüz tamamlanmamış şarkı sözü düzenlemeleriniz bu cihazdan silinecektir.",
-			"page": "Sayfa {page}/{total}"
+			"page": "Sayfa {page}/{total}",
+			"title": "Şarkı sözü taslakları",
+			"hint": "Tamamlanmamış şarkı sözü düzenlemeleri bu cihazda saklanır."
 		}
 	},
 	"team": {
@@ -2086,7 +2106,11 @@
 		"err_own": "Kendi rolünüzü değiştiremezsiniz ya da kendinizi engelleyemezsiniz.",
 		"results": "Sonuçlar",
 		"no_results": "Bu isimde kimse yok.",
-		"no_contributors": "Henüz puan sahibi hiçbir katkıda bulunan yok."
+		"no_contributors": "Henüz puan sahibi hiçbir katkıda bulunan yok.",
+		"title": "Şarkı sözleri takımı",
+		"search": "İsimle bir katkıcıyı bul",
+		"staff": "Görevli",
+		"top_hint": "Şarkı sözleri onaylanmış kişiler, önce en iyi kayıtlar. Denetimci adayı olarak uygun kişiler."
 	},
 	"recap": {
 		"title": "{year} Özeti",
@@ -2135,6 +2159,10 @@
 				"name": "Küratör",
 				"line": "{artists} sanatçı ve {songs} şarkı, harika bir denge içinde.",
 				"meaning": "Küratörler dengeyi korur. Hiçbir sanatçı ya da şarkı, yılınızı tek başına doldurmadı."
+			},
+			"explorer": {
+				"line": "{songs} farklı şarkı. Asla keşfetmekten vazgeçmedin.",
+				"meaning": "Kaşifler her zaman bir sonraki şarkıyı ararlar. Dinlediğin şarkıların çoğunu sadece bir ya da iki kez çaldın."
 			}
 		},
 		"card_minutes": "dakika dinlendi",
