@@ -1338,7 +1338,7 @@ colour was tried there first and dropped: a bright red or pink cover made a neon
 it was toned down. The cover is 44 px and, like the title, opens the song's album, dimming a
 little under the pointer. By the
 card's width, the heart leaves for the ⋮ menu under 860 px, the volume's slider under 900 (the
-speaker still takes the wheel and shows the level) and save under 1000; the transport takes a
+speaker still takes the wheel and shows the level; D80 narrows it before it goes) and save under 1000; the transport takes a
 quarter again each side's share. The buttons are grouped and each kind speaks one way:
 - Transport: prev and next as foreground icons, a 32 px primary play whose 20 px play and pause
   glyphs cross over (at 18 px the pause bars fell on half pixels and blurred). The transport and the seek track span the cover's height (6 px over the play button
@@ -1524,3 +1524,20 @@ until the maintainer settles it.
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
+
+### D80. The bar's card keeps clear of the right-hand column when it has room (2026-12-13, from the maintainer)
+Amends D72.
+**Decision:** with a column open at the window's right (the player view's tabs beside the new
+layout's stage, or the side panels that take their width from `lg` up), the card stays out of it
+while the room between the sidebar and that column holds its least (640 px): it is centred in that
+room, up to its 1120 px cap, and the column runs uncovered to the window's foot. With less room
+than that, it floats over the column as D72 has it, and the column's content stops above it. The
+classic layout's tabs (in its padded row), enlarged lyrics and the panels that float behind a scrim
+under `lg` keep the card over them. The card narrows into the room and widens back over `normal`
+as the column comes and goes (`now::beside`, `bar::card_box`). The volume's slider shrinks with the
+card's right side, from 100 px down to 48, before it leaves for the speaker alone (`bar::slider_w`):
+at 900 px it went while there was room for most of it.
+**Why:** the maintainer did not want the card over the queue, and wanted the list to reach the
+window's foot. D72's first version, centred between the panels, was turned down for leaving a strip
+of page under panels that stopped above the card; here the column itself runs to the foot, so no
+page shows under it. On a small window the overlap is accepted.

@@ -98,6 +98,20 @@ pub(super) fn inset(p: &Panels, window: &Window) -> f32 {
     PANEL_W * (p.show_queue() as u8 + p.show_lyrics() as u8) as f32
 }
 
+/// The column at the window's right that the bar's card keeps clear of while it has room
+/// (`bar::card_box`, D80): the view's tabs beside the new layout's stage, and the side panels that
+/// take their width off the page or the view from `lg` up. The classic layout's tabs sit in its
+/// padded row, enlarged lyrics cover the page, and narrower panels float behind a scrim: the card
+/// floats over those.
+pub(super) fn beside(p: &Panels, window: &Window) -> f32 {
+    let tabs = p.player && !p.classic && parts(p, window) == (true, true);
+    let column = if tabs { column_w(window) } else { 0. };
+    if window.viewport_size().width < px(1024.) {
+        return column;
+    }
+    column + PANEL_W * (p.show_queue() as u8 + (p.show_lyrics() && !p.big) as u8) as f32
+}
+
 /// What the view shows: the picture (the stage or the classic one), and the tabs. Enlarged
 /// lyrics, or a window under `md`, leave the tabs alone.
 pub(super) fn parts(p: &Panels, window: &Window) -> (bool, bool) {
@@ -834,7 +848,7 @@ impl Render for NpColumn {
         } else {
             super::sidebar::width(window)
         };
-        let foot = if classic { 0. } else { super::bar::under_card(left, right, window) };
+        let foot = if classic { 0. } else { super::bar::under_card(left, right, window, cx) };
         let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
         let panels = self.panels.clone();
         let enlarge = (tab == Tab::Lyrics).then(|| {

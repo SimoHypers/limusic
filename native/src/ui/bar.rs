@@ -59,10 +59,9 @@ pub(super) const CARD_SIDE: f32 = 12.;
 const CARD_MAX: f32 = 1120.;
 const CARD_MIN: f32 = 640.;
 const CARD_AIR: f32 = 16.;
-/// What the card holds by its width: the heart, then the volume's slider, then save to playlist
-/// (each to the ⋮ menu or the speaker alone below it), so the title keeps room to read.
+/// What the card holds by its width: the heart, then save to playlist (each to the ⋮ menu below
+/// it), so the title keeps room to read. The volume's slider takes what its side has ([`slider_w`]).
 const HEART_W: f32 = 860.;
-const SLIDER_W: f32 = 900.;
 const SAVE_W: f32 = 1000.;
 /// The cover's side: the card's height less 12 px above and below.
 const COVER: f32 = CARD_H - 24.;
@@ -79,13 +78,21 @@ const EDGE: f32 = 0.3;
 /// Mute's keys as the shortcut list gives them: macOS keeps ⌘M for "minimize".
 const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "ctrl-m" };
 
-/// Where the card floats in a window `w` wide (D72): its left edge and width, centred in the
-/// window, so the play button sits at its middle, and as wide as it can be within its cap while
-/// clear of the sidebar on both sides. The side panels run under it. When it cannot take its least
-/// that way, it spans the window instead, over the sidebar's foot (`true`). Whole pixels: a card
-/// at a half pixel blurs its text (#75).
-pub(super) fn card_box(w: f32) -> (f32, f32, bool) {
-    let room = w - 2. * (super::sidebar::width_in(w) + CARD_AIR);
+/// Where the card floats in a window `w` wide (D72, D80): its left edge and width. With a column
+/// `beside` it at the window's right (the player's tabs, the side panels) and room for its least,
+/// it stays clear of that column, centred in the room between it and the sidebar, so the column
+/// runs to the window's foot uncovered. Else it is centred in the window, so the play button sits
+/// at its middle, as wide as it can be within its cap while clear of the sidebar on both sides,
+/// over the columns. When it cannot take its least that way either, it spans the window, over the
+/// sidebar's foot (`true`). Whole pixels: a card at a half pixel blurs its text (#75).
+pub(super) fn card_box(w: f32, beside: f32) -> (f32, f32, bool) {
+    let side = super::sidebar::width_in(w) + CARD_AIR;
+    let room = w - side - beside - CARD_AIR;
+    if beside > 0. && room >= CARD_MIN {
+        let width = room.min(CARD_MAX).round();
+        return ((side + (room - width) / 2.).round(), width, false);
+    }
+    let room = w - 2. * side;
     if room < CARD_MIN {
         return (CARD_SIDE, (w - 2. * CARD_SIDE).round(), true);
     }
@@ -93,11 +100,27 @@ pub(super) fn card_box(w: f32) -> (f32, f32, bool) {
     (((w - width) / 2.).round(), width, false)
 }
 
+/// [`card_box`] for the window and the columns now open.
+pub(super) fn card_now(window: &Window, cx: &gpui::App) -> (f32, f32, bool) {
+    let beside = super::now::beside(cx.global::<nav::Ui>().panels.read(cx), window);
+    card_box(f32::from(window.viewport_size().width), beside)
+}
+
+/// The volume slider's width in a card `card_w` wide: what its third of the card (less the
+/// padding, the gaps, and the transport's extra quarter) leaves beside the speaker (32), the views'
+/// well (92) and their gaps, keeping 12 px off the seek row's time; up to 100 px, and none under
+/// 48, where the speaker alone takes the wheel and shows the level.
+fn slider_w(card_w: f32) -> Option<f32> {
+    let side = (card_w - 24. - 32.) / 3.25;
+    let w = (side - 32. - 12. - 92. - 4. - 12.).min(100.).floor();
+    (w >= 48.).then_some(w)
+}
+
 /// The room a panel or column from `x0` to `x1` leaves at its foot so nothing in it ends under
 /// the card: [`super::BAR_H`] where the card is over it, else none. Its background still runs to
 /// the window's foot, under the card.
-pub(super) fn under_card(x0: f32, x1: f32, window: &Window) -> f32 {
-    let (x, w, _) = card_box(f32::from(window.viewport_size().width));
+pub(super) fn under_card(x0: f32, x1: f32, window: &Window, cx: &gpui::App) -> f32 {
+    let (x, w, _) = card_now(window, cx);
     if x < x1 && x + w > x0 {
         super::BAR_H
     } else {
@@ -484,9 +507,9 @@ impl Render for PlayerBar {
                 .unwrap_or_else(|| s.clone())
         });
         // The card's width as the shell lays it out.
-        let (_, card_w, _) = card_box(f32::from(window.viewport_size().width));
-        let (heart_room, slider_room, save_room) =
-            (card_w >= HEART_W, card_w >= SLIDER_W, card_w >= SAVE_W);
+        let (_, card_w, _) = card_now(window, cx);
+        let (heart_room, slider, save_room) =
+            (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
 
         // The old cover stays until the new one has loaded, then fades over it.
         let r = theme::radius_lg();
@@ -927,8 +950,8 @@ impl Render for PlayerBar {
                 Some(MUTE_KEYS),
                 bare("mute", speaker, 18., fg, cx, move |_, _, _| toggle_mute(&st)),
             ))
-            .when(slider_room, |d| {
-                d.child(div().w(px(100.)).flex().child(range(
+            .when_some(slider, |d, w| {
+                d.child(div().w(px(w)).flex().child(range(
                     "volume",
                     &self.volume,
                     false,
@@ -1048,12 +1071,31 @@ mod tests {
     fn the_card_centres_on_the_window_clear_of_the_sidebar_or_spans_it() {
         use super::card_box;
         // A wide window: capped, its middle the window's.
-        let (x, w, wide) = card_box(1920.);
+        let (x, w, wide) = card_box(1920., 0.);
         assert_eq!((x, w, wide), (400., 1120., false));
         // A middling window: as wide as it can be, 16 px clear of the sidebar.
-        assert_eq!(card_box(1366.), (256., 854., false));
+        assert_eq!(card_box(1366., 0.), (256., 854., false));
         // No room for the least that way: the whole window, 12 px in.
-        assert_eq!(card_box(1100.), (12., 1076., true));
+        assert_eq!(card_box(1100., 0.), (12., 1076., true));
+    }
+
+    #[test]
+    fn the_card_keeps_clear_of_a_column_while_it_has_room() {
+        use super::card_box;
+        // The player's 416 px tabs: centred in the room left of them, capped.
+        assert_eq!(card_box(1920., 416.), (312., 1120., false));
+        assert_eq!(card_box(1366., 416.), (256., 678., false));
+        // No room for its least: over the column, as with none.
+        assert_eq!(card_box(1280., 416.), card_box(1280., 0.));
+        assert_eq!(card_box(913., 352.), card_box(913., 0.));
+    }
+
+    #[test]
+    fn the_volume_slider_shrinks_before_it_leaves() {
+        use super::slider_w;
+        assert_eq!(slider_w(1120.), Some(100.));
+        assert_eq!(slider_w(753.), Some(62.));
+        assert_eq!(slider_w(640.), None);
     }
 
     #[test]
