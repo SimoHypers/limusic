@@ -4187,6 +4187,11 @@ impl AppState {
         }
     }
 
+    /// Whether presence is live right now: switched on, and the Discord app running.
+    pub fn discord_connected(&self) -> bool {
+        self.discord.as_ref().is_some_and(|d| d.connected())
+    }
+
     /// Turn auto-pause on or off at runtime (the `auto_pause_other_audio` setting). Turning it on
     /// acts at once if other media is already playing; turning it off drops our claim on any pause
     /// we made and leaves playback as it is.

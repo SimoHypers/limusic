@@ -159,6 +159,7 @@ impl Settings {
         let enable = rows::switch("rpc-enabled", enabled, move |on, _, cx| {
             st.db.set_setting(ENABLED_KEY, if on { "true" } else { "false" });
             st.set_discord_enabled(on);
+            crate::ui::topbar::discord_switched(on, cx);
             super::redraw(&view, cx);
         });
         let row = |key: &str| Row::new(SharedString::from(format!("settings.discord.{key}")));

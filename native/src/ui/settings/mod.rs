@@ -109,10 +109,11 @@ impl Tab {
 pub(super) fn open(
     state: Arc<AppState>,
     redraw: impl Fn(&mut App) + 'static,
+    tab: Tab,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let view = cx.new(|cx| Settings::new(state, Rc::new(redraw), window, cx));
+    let view = cx.new(|cx| Settings::new(state, Rc::new(redraw), tab, window, cx));
     window.open_dialog(cx, move |dialog, window, cx| {
         let w = view.read(cx).tab.width();
         // The rail's tint and the pane end at the surface's own corners.
@@ -167,6 +168,7 @@ impl Settings {
     fn new(
         state: Arc<AppState>,
         redraw: Redraw,
+        tab: Tab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -197,7 +199,7 @@ impl Settings {
         let mut this = Settings {
             state,
             redraw,
-            tab: Tab::General,
+            tab,
             query,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),

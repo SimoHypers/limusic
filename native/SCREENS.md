@@ -69,6 +69,7 @@ the pinned crate.
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
 | `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(s, width, right, cx)` in the box (D65) |
+| `Titlebar.svelte`, `LinkDialog.svelte` | `topbar.rs`: a button in the bar is `plain`, a status with a menu `status_button` + `status_menu`, shown only while its feature is on (`topbar::Status`). The middle field is `topbar::TopSearch`, a `suggest::Host`. A pasted link opens through `palette::link_of` / `open_link` (core's `ytlink::parse`), never a dialog of its own. A badge on a kit `Button`'s child sits inside the child's box: the button clips to it (D77) |
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
 | The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
@@ -85,7 +86,7 @@ the pinned crate.
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
 | `{#each}` over many items | `list(ListState, ..)` or `uniform_list`; every row's root sets `w_full()` (D20) |
-| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte` |
+| `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
@@ -550,5 +551,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A bake keyed on a theme colour runs again on every song change** while Adapt colors to
   artwork is on (D75): the cover's colour retints the background, card and primary. Keep such a
   bake cheap or on a background thread, and never animate the theme's colours.
+- **A field in a tight bar is our own frame around `Input::appearance(false)`** with `h`,
+  `line_height` and `text_size` set, the icon and the end controls as flex siblings. The kit's
+  sized `Input` forces its own height, padding and a 1.25 rem line under the frame, and the icon
+  and text sat off one another in a 28 px pill (titlebar, D77).
+- **Something placed from where its neighbours end (a field centred on the window between two
+  sides of varying width) measures its slot with `gpui_base::ElementExt::on_prepaint` into a
+  `Cell`, and calls `window.refresh()` only when the slot moved.** Fold to a smaller form from
+  the slot, never from the window width: the sides change with what is switched on (D77).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.

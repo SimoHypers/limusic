@@ -4,6 +4,10 @@
 //! Some row is always lit, the first after every answer, as bits-ui keeps it: Enter takes the best
 //! match, never a completion of what was typed. The pointer lights the row it moves over. The rows
 //! come back ranked by YouTube and are never filtered again here.
+//!
+//! It is also the way in by link (`LinkDialog.svelte`, #63): a pasted YouTube Music or room link
+//! is one row that opens it, and a link already on the clipboard is offered before anything is
+//! typed, so a copied link opens with Ctrl+K and Enter.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -18,10 +22,13 @@ use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::models::browse::SearchSuggestions;
+use limusic_core::listentogether::invite;
+use limusic_core::ytlink::{self, LinkTarget};
 
 use super::cards;
 use super::nav::{self, fetch, Page};
 use super::search::suggest_face;
+use super::together;
 use super::widgets::icon;
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -59,18 +66,76 @@ pub(super) fn toggle(window: &mut Window, cx: &mut App) {
 /// A row Enter and the arrows can land on, in the order they are drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Pick {
+    /// The link typed, or the one on the clipboard while nothing is.
+    Link,
     Item(usize),
     Query(usize),
     All,
 }
 
-/// The rows: matching items, then completions, then "All results" once a search can run.
-fn picks(items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
+/// The rows: matching items, then completions, then "All results" once a search can run. A link
+/// is the only row: searching YouTube for a URL finds nothing.
+fn picks(link: bool, items: usize, queries: usize, searchable: bool) -> Vec<Pick> {
+    if link {
+        return vec![Pick::Link];
+    }
     (0..items)
         .map(Pick::Item)
         .chain((0..queries).map(Pick::Query))
         .chain(searchable.then_some(Pick::All))
         .collect()
+}
+
+/// Something a pasted link opens: a YouTube Music page or song, or a Listen Together room.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Link {
+    Yt(LinkTarget),
+    Room(String),
+}
+
+pub(super) fn link_of(text: &str) -> Option<Link> {
+    if invite::parse_link(text).is_some() {
+        return Some(Link::Room(text.trim().to_owned()));
+    }
+    ytlink::parse(text).map(Link::Yt)
+}
+
+/// Open what a link points at (`LinkDialog`'s `open`): a song plays with its radio behind it, from
+/// the link's start; a page opens; a room link fills in Listen Together's Join form and leaves the
+/// click on Join to the user, since joining hands the host the player.
+pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
+    let target = match link {
+        Link::Room(text) => return together::open_invite(text, window, cx),
+        Link::Yt(target) => target,
+    };
+    match target.kind {
+        "song" => {
+            super::toast::info(cx, t("toasts.starting_radio"));
+            nav::open_player(cx);
+            let (id, start) = (target.id, target.start);
+            nav::try_run(cx, move |st| async move {
+                st.start_radio("song", &id, None, start).await.map(|_| None)
+            });
+        }
+        "album" => nav::go(Page::Album(target.id), cx),
+        "artist" => nav::go(Page::Artist(target.id), cx),
+        // shortcut: a collaboration invite (`jct`) opens the playlist without the join prompt,
+        // until the Collaboration invite dialog is ported (PARITY).
+        _ => nav::go(Page::Playlist(target.id), cx),
+    }
+}
+
+/// The kind a link opens, as its row names it.
+pub(super) fn link_kind(link: &Link) -> String {
+    match link {
+        Link::Room(_) => t("dialogs.link.room"),
+        Link::Yt(target) => t(match target.kind {
+            "song" => "common.song_singular",
+            "album" => "common.album_singular",
+            "artist" => "common.artist_singular",
+            _ => "common.playlist_singular",
+        }),
+    }
 }
 
 /// The arrows wrap at both ends (`loop`).
@@ -88,6 +153,10 @@ struct Palette {
     query: String,
     loading: bool,
     found: SearchSuggestions,
+    /// What the field holds, when it is a link.
+    link: Option<Link>,
+    /// A link on the clipboard when the palette opened, offered while the field is empty.
+    copied: Option<(String, Link)>,
     /// The lit row, an index into `picks`.
     active: usize,
     /// The arrows moved `active`: the list scrolls it into view on the next draw.
@@ -111,11 +180,18 @@ impl Palette {
         cx.defer_in(window, |this: &mut Self, window, cx| {
             this.input.update(cx, |i, cx| i.focus(window, cx))
         });
+        // Read once, as it opens: the clipboard is the user's, and only a link is ever offered.
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .and_then(|text| link_of(&text).map(|l| (text.trim().to_owned(), l)));
         Palette {
             input,
             query: String::new(),
             loading: false,
             found: SearchSuggestions::default(),
+            link: None,
+            copied,
             active: 0,
             reveal: false,
             scroll: ScrollHandle::new(),
@@ -125,11 +201,21 @@ impl Palette {
     }
 
     fn searchable(&self) -> bool {
-        self.query.chars().count() >= 2
+        self.link.is_none() && self.query.chars().count() >= 2
+    }
+
+    /// The link the Link row opens, and the text it shows.
+    fn shown_link(&self) -> Option<(&str, &Link)> {
+        match (&self.link, &self.copied) {
+            (Some(l), _) => Some((self.query.as_str(), l)),
+            (None, Some((text, l))) if self.query.is_empty() => Some((text.as_str(), l)),
+            _ => None,
+        }
     }
 
     fn picks(&self) -> Vec<Pick> {
-        picks(self.found.items.len(), self.found.queries.len(), self.searchable())
+        let link = self.shown_link().is_some();
+        picks(link, self.found.items.len(), self.found.queries.len(), self.searchable())
     }
 
     /// Nothing is asked until typing pauses for 300 ms (opening is itself a keystroke). The old
@@ -139,6 +225,7 @@ impl Palette {
             return;
         }
         self.query = query.clone();
+        self.link = link_of(&query);
         self.found = SearchSuggestions::default();
         self.active = 0;
         self.loading = self.searchable();
@@ -191,6 +278,13 @@ impl Palette {
     fn take(&mut self, k: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = self.picks().get(k).copied() else { return };
         let text = match pick {
+            Pick::Link => {
+                let Some((_, link)) = self.shown_link() else { return };
+                let link = link.clone();
+                window.close_dialog(cx);
+                open_link(link, window, cx);
+                return;
+            }
             Pick::Item(i) => {
                 let item = self.found.items[i].clone();
                 window.close_dialog(cx);
@@ -285,6 +379,7 @@ impl Render for Palette {
         }
         for (k, pick) in picks.iter().enumerate() {
             let gap = match pick {
+                Pick::Link => false,
                 Pick::Query(0) | Pick::All => !rows.is_empty(),
                 _ => false,
             };
@@ -293,6 +388,37 @@ impl Render for Palette {
             }
             let on = k == self.active;
             let row = match *pick {
+                Pick::Link => {
+                    let (text, link) = self.shown_link().expect("a Link row has its link");
+                    let title = if self.link.is_some() {
+                        "dialogs.link.title"
+                    } else {
+                        "dialogs.link.open_copied"
+                    };
+                    let line = format!("{} · {}", link_kind(link), text);
+                    self.row(("palette-link", 0), k, cx)
+                        .gap_3()
+                        .py_1p5()
+                        .child(
+                            div()
+                                .size_10()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::radius_md())
+                                .bg(cx.theme().primary.opacity(0.12))
+                                .child(icon("Link04Icon").size_5().text_color(cx.theme().primary)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(t(title)))
+                                .child(div().text_xs().text_color(muted).truncate().child(line)),
+                        )
+                        .into_any_element()
+                }
                 Pick::Item(i) => {
                     let item = &self.found.items[i];
                     let menu_item = item.clone();
@@ -400,9 +526,20 @@ mod tests {
 
     #[test]
     fn items_lead_and_all_results_needs_a_query() {
-        assert_eq!(picks(2, 1, true), vec![Item(0), Item(1), Query(0), All]);
-        assert_eq!(picks(0, 0, false), vec![]);
-        assert_eq!(picks(0, 0, true), vec![All]);
+        assert_eq!(picks(false, 2, 1, true), vec![Item(0), Item(1), Query(0), All]);
+        assert_eq!(picks(false, 0, 0, false), vec![]);
+        assert_eq!(picks(false, 0, 0, true), vec![All]);
+        assert_eq!(picks(true, 2, 1, true), vec![Link]);
+    }
+
+    #[test]
+    fn a_room_link_is_told_from_a_youtube_one() {
+        assert!(matches!(
+            link_of("https://limusic.app/listen/#ABC123"),
+            Some(super::Link::Room(_))
+        ));
+        assert!(matches!(link_of("youtu.be/dQw4w9WgXcQ"), Some(super::Link::Yt(_))));
+        assert_eq!(link_of("daft punk"), None);
     }
 
     #[test]

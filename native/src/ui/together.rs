@@ -125,7 +125,30 @@ pub fn title_button(cx: &App) -> impl IntoElement {
 
 /// The dialog (`ui.ltOpen`): set up a room, wait to be let in, or the room itself.
 pub fn open(window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| Together::new(window, cx));
+    open_with(None, window, cx)
+}
+
+/// A room link from outside the dialog (the Ctrl+K palette): the dialog with its Join form filled
+/// in, as the web's `openRoom`. The click on Join stays the user's. Already in a room, the dialog
+/// shows that room, and says so when the link was for another.
+pub fn open_invite(link: String, window: &mut Window, cx: &mut App) {
+    let lt = model(cx);
+    let (in_room, waiting) = {
+        let l = lt.read(cx);
+        (l.in_room(), l.0["requesting"].as_bool() == Some(true))
+    };
+    if !in_room && !waiting {
+        return open_with(Some(link), window, cx);
+    }
+    let code = invite::parse_link(&link).map(|i| i.code.to_uppercase()).unwrap_or_default();
+    if lt.read(cx).str("roomCode").to_uppercase() != code {
+        toast::error(cx, t("dialogs.listen_together.err_already_in_room"));
+    }
+    open_with(None, window, cx)
+}
+
+fn open_with(invite: Option<String>, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| Together::new(invite, window, cx));
     window.open_dialog(cx, move |dialog, window, cx| {
         let primary = cx.theme().primary;
         super::widgets::dialog(dialog, window, cx)
@@ -171,7 +194,7 @@ struct Together {
 }
 
 impl Together {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(given: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let st = nav::state(cx);
         let lt = model(cx);
         let saved = st.db.get_setting(NAME_KEY).unwrap_or_default();
@@ -182,7 +205,9 @@ impl Together {
                 .default_value(saved.clone())
         });
         let invite = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("dialogs.listen_together.invite_placeholder"))
+            InputState::new(window, cx)
+                .placeholder(t("dialogs.listen_together.invite_placeholder"))
+                .default_value(given.unwrap_or_default())
         });
         // Empty on the default server: the address only shows once the panel is opened.
         let url = lt.read(cx).str("serverUrl").to_owned();

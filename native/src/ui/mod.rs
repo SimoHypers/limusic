@@ -46,19 +46,17 @@ mod suggest;
 mod theater;
 mod toast;
 mod together;
+mod topbar;
 mod tracks;
 mod video;
 mod widgets;
 
 use std::sync::Arc;
 
-use std::sync::LazyLock;
-
 use gpui::{
-    div, img, prelude::*, px, relative, size, AnyView, App, Bounds, Context, Entity, FocusHandle,
-    FontWeight, Global, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
-    NavigationDirection, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowOptions,
+    div, prelude::*, px, relative, size, AnyView, App, Bounds, Context, Entity, FocusHandle,
+    Global, KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, StyleRefinement,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
@@ -128,6 +126,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
     together::init(cx);
+    topbar::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -211,6 +210,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     }
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
+                    topbar::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -342,9 +342,14 @@ impl Global for Main {}
 
 /// Settings over the main window, from a view that has no way to the shell (the lyrics footer).
 pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
+    open_settings_at(settings::Tab::General, window, cx)
+}
+
+/// Settings on one of its tabs (the titlebar's Discord and Last.fm menus).
+fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
     let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
     if let Some(shell) = shell {
-        shell.update(cx, |s, cx| s.open_settings(window, cx));
+        shell.update(cx, |s, cx| s.open_settings(tab, window, cx));
     }
 }
 
@@ -533,6 +538,8 @@ pub struct Shell {
     panels: Entity<Panels>,
     home: Entity<HomePage>,
     search: Entity<SearchPage>,
+    /// The titlebar's search field and its typeahead.
+    top_search: Entity<topbar::TopSearch>,
     library: Entity<LibraryPage>,
     history: Entity<HistoryPage>,
     stats: Entity<StatsPage>,
@@ -667,6 +674,17 @@ impl Shell {
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
+        // The titlebar's field searches the same way.
+        let top_search = cx.new(|cx| topbar::TopSearch::new(window, cx));
+        let to_search = search.clone();
+        subs.push(cx.subscribe_in(
+            &top_search,
+            window,
+            move |_, _, ev: &home::Search, window, cx| {
+                to_search.update(cx, |s, cx| s.run(ev.0.clone(), window, cx));
+                nav::go(Page::Search, cx);
+            },
+        ));
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
@@ -675,6 +693,8 @@ impl Shell {
             }
         }));
         subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));
+        // Discord coming and going, Last.fm connected or not: the titlebar's status buttons.
+        subs.push(cx.observe_global::<topbar::Status>(|_, cx| cx.notify()));
         subs.push(cx.observe(&models.playback, |this, pb, cx| {
             let id = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
             if id != this.showing {
@@ -712,6 +732,7 @@ impl Shell {
             panels,
             home,
             search,
+            top_search,
             library,
             detail: None,
             history,
@@ -806,7 +827,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(&mut self, tab: settings::Tab, window: &mut Window, cx: &mut Context<Self>) {
         let (shell, win) = (cx.entity().downgrade(), window.window_handle());
         let redraw = move |cx: &mut App| {
             let shell = shell.clone();
@@ -817,7 +838,7 @@ impl Shell {
                 });
             });
         };
-        settings::open(self.state.clone(), redraw, window, cx);
+        settings::open(self.state.clone(), redraw, tab, window, cx);
     }
 
     /// Make every view again, for a new language: strings stored when a view was made (input
@@ -842,10 +863,6 @@ impl Shell {
         self.models.lyrics.update(cx, |l, cx| l.want(&state, &song, cx));
     }
 
-    /// The window's titlebar (`Titlebar.svelte`), on the kit's: the app's icon, back and forward,
-    /// the name in the middle; the window buttons are the kit's, drawn only where the app draws
-    /// its own frame, theater mode and the account at the right (`AccountMenu.svelte`). The mini
-    /// player, Listen Together, Discord and Last.fm come with those features.
     /// Where the music video shows this frame, and whether anyone can see it (`np`: how far the
     /// now-playing view is open; theater always shows it). Whether it fills the screen (theater's
     /// cinema), returned. Nothing shows it: mpv stops decoding, and the picture fades in again
@@ -951,167 +968,6 @@ impl Shell {
                     nav::forward(cx);
                 }),
             )
-    }
-
-    fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
-            Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
-            ))
-        });
-        let nav = self.nav.read(cx);
-        let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
-        let arrow = |id: &'static str,
-                     name: &'static str,
-                     size: f32,
-                     label: String,
-                     on: bool,
-                     go: fn(&mut App) -> bool| {
-            motion::hovered(id, move |h, _, cx| {
-                let fg = cx.theme().foreground;
-                let t = if on { h.t } else { 0. };
-                let el = div()
-                    .id(id)
-                    .w_9()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(cx.theme().accent.opacity(t))
-                    .when(!on, |d| d.opacity(0.25))
-                    .when(on, |d| d.cursor_pointer())
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-                    })
-                    // The kit's bar starts a window move on a press anywhere in it.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        if on {
-                            go(cx);
-                        }
-                    })
-                    .child(icon(name).size(px(size)).text_color(motion::mix(
-                        fg.opacity(0.8),
-                        fg,
-                        t,
-                    )));
-                h.track(el).into_any_element()
-            })
-        };
-        // Theater mode, off with nothing playing: there would be nothing to show.
-        let on = self.showing.is_some();
-        let theater_button = motion::hovered("title-theater", move |h, _, cx| {
-            let fg = cx.theme().foreground;
-            let t_ = if on { h.t } else { 0. };
-            let el = div()
-                .id("title-theater")
-                .w_8()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(cx.theme().accent.opacity(t_))
-                .when(!on, |d| d.opacity(0.25))
-                .when(on, |d| d.cursor_pointer())
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("player.theater_mode"))
-                        .build(window, cx)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    if on {
-                        theater::set_open(true, window, cx);
-                    }
-                })
-                .child(icon("CameraVideoIcon").size(px(16.)).text_color(motion::mix(
-                    cx.theme().muted_foreground,
-                    fg,
-                    t_,
-                )));
-            h.track(el).into_any_element()
-        });
-        let models = self.models.clone();
-        let mini_button = motion::hovered("title-mini", move |h, _, cx| {
-            let models = models.clone();
-            let el = div()
-                .id("title-mini")
-                .w_8()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(cx.theme().accent.opacity(h.t))
-                .cursor_pointer()
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("a11y.toggle_mini")).build(window, cx)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| mini::open(models.clone(), window, cx))
-                .child(icon("MinimizeScreenIcon").size(px(16.)).text_color(motion::mix(
-                    cx.theme().muted_foreground,
-                    cx.theme().foreground,
-                    h.t,
-                )));
-            h.track(el).into_any_element()
-        });
-        let wide = window.viewport_size().width >= px(800.);
-        let muted = cx.theme().muted_foreground;
-        TitleBar::new().h(px(36.)).on_close_window(|_, window, cx| close_main(window, cx)).child(
-            div()
-                .relative()
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .child(img(ImageSource::Image(ICON.clone())).size_4().ml_1().mr_1().flex_none())
-                .child(arrow(
-                    "title-back",
-                    "ArrowLeft01Icon",
-                    20.,
-                    t("common.back"),
-                    can_back,
-                    nav::back,
-                ))
-                .child(arrow(
-                    "title-forward",
-                    "ArrowRight01Icon",
-                    20.,
-                    t("common.forward"),
-                    can_forward,
-                    nav::forward,
-                ))
-                // Third in the browser's own group, never off: the page it fetches is always there.
-                .child(arrow(
-                    "title-refresh",
-                    "Refresh03Icon",
-                    16.,
-                    t("common.refresh"),
-                    true,
-                    nav::refresh,
-                ))
-                // Below about 800px the buttons would run into it (#688).
-                .when(wide, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(muted)
-                            .child("Limusic"),
-                    )
-                })
-                // After the name, so it draws over it in a narrow window.
-                .child(div().flex_1())
-                .child(together::title_button(cx))
-                .child(theater_button)
-                .child(mini_button)
-                .child(account::control(window, cx)),
-        )
     }
 
     /// A side panel over the page's right edge: the card at 95%, a border and a shadow.

@@ -1454,6 +1454,31 @@ the player bar's card, or 12 px from the window's foot when nothing plays, at 40
 **Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
 with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
 
+### D77. The titlebar: a search field in the middle, status only for what is on (2026-12-13, from the maintainer)
+The bar keeps back, forward and refresh at the left. The middle, where the web prints the app's
+name, is a real search field with Home's typeahead under it (`suggest`), Enter on the search page.
+It is centred on the window, up to 520 px, measured from where the bar's two sides end each frame
+(`topbar::place`); where centring would leave it under 320 px it centres in the free space, and
+under 220 px of space it folds to a search button that opens the palette. At its right, Ctrl and K
+as two keycaps (Cmd K on macOS) name the palette and open it; once something is typed, a clear
+button takes their place. Its own frame (28 px, the accent ring when focused) holds a bare kit
+`Input`, so the icon and the text share one centre line. The field and the
+palette both open links: a pasted YouTube Music or Listen Together room link turns the panel into
+one row that opens it, and focusing the empty field (or opening the palette) offers a link already
+on the clipboard. The web's Open link button and dialog are not carried over. Discord's mark is
+the web's filled `DiscordIcon.svelte`, not the HugeIcons outline, everywhere. At the right, Discord and Last.fm each show only while switched on (presence on, an account
+connected): Discord's dot says whether the Discord app is listening (green) or not (amber), Last.fm
+carries a tick, and each opens a card with its status, its Settings tab and a way to turn it off.
+Then Listen Together, theater and the mini player, a hairline, and the account: a filled Sign in
+pill while signed out, a round chip with the picture when signed in.
+**Why:** the maintainer asked for a redesign with link pasting, Discord and Last.fm status that
+stay out of the way for people who use neither, and sign-in up front, and picked this of three
+directions; after the first look, a field that only opened the palette was turned down for one
+that searches in place. The web's bar showed both integrations to everyone and spent a button on a dialog the
+palette can host.
+**Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
+open something by link goes through `palette::link_of`, not a dialog of its own.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
