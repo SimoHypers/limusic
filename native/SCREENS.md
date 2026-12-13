@@ -170,12 +170,14 @@ the pinned crate.
     5, 6 and 7 and the frame probe still win: an effect they rule out is reshaped (a fade instead
     of travel, its own small view the shell draws) before it is dropped, and its cost goes in the
     lessons. The PR lists what was animated and what was left still on purpose.
-16. **The player bar's card floats over the page** (D72). A scrolling page or view leaves
+16. **The player bar's card floats over the page** (D72), clear of a right-hand column when
+    there is room (D80). A scrolling page or view leaves
     `super::BAR_H` under its last row (`.pb(px(super::BAR_H))` on its `list`; a `uniform_list`
     takes an empty last row instead), and anything floating at the page's foot sits
     `super::foot(cx)` higher, which is 0 while nothing plays. A panel or column at the window's
     side runs to its foot, under the card, and pads its content by `bar::under_card(x0, x1, ..)`,
-    which is `BAR_H` only where the card is over it.
+    which is `BAR_H` only where the card is over it. A new column at the window's right goes in
+    `now::beside` so the card keeps clear of it.
 
 ## 5. Recipe: porting a page
 

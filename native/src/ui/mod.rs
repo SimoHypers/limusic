@@ -1141,8 +1141,8 @@ impl Render for Shell {
         let queue_w = if show_queue { PANEL_W } else { 0. };
         let lyrics_x0 = if big { sidebar::width(window) } else { w - queue_w - PANEL_W };
         let lyrics_foot =
-            if playing { bar::under_card(lyrics_x0, w - queue_w, window) } else { 0. };
-        let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window) } else { 0. };
+            if playing { bar::under_card(lyrics_x0, w - queue_w, window, cx) } else { 0. };
+        let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window, cx) } else { 0. };
 
         let lyrics_panel = (l > 0.).then(|| {
             let panels = self.panels.clone();
@@ -1189,10 +1189,21 @@ impl Render for Shell {
         });
 
         // The bar rises 64px into place the first time something plays (`in:fly y: 64`); it
-        // leaves at once, as the web's does. Its card floats centred in the window, over the
-        // side panels, which run under it to the window's foot (D72).
+        // leaves at once, as the web's does. Its card floats over the page, clear of a column at
+        // the window's right while there is room, else over it (D72, D80); it narrows to that
+        // room and widens back as the column comes and goes, from the last column it cleared.
+        let beside = now::beside(self.panels.read(cx), window);
+        let last = window.use_keyed_state("card-beside", cx, |_, _| beside);
+        if beside > 0. {
+            last.update(cx, |b, _| *b = beside);
+        }
+        let clear =
+            motion::follow("card-beside", beside > 0., normal, enter.clone(), false, window, cx);
         let bar_in = motion::follow("bar-in", playing, motion::RISE, enter, false, window, cx);
-        let (card_x, card_w, _) = bar::card_box(f32::from(window.viewport_size().width));
+        let (x0, w0, _) = bar::card_box(w, 0.);
+        let (x1, w1, _) = bar::card_box(w, *last.read(cx));
+        let (card_x, card_w) =
+            (motion::lerp(x0, x1, clear).round(), motion::lerp(w0, w1, clear).round());
         let titlebar = self.titlebar(window, cx);
 
         let main = div()
