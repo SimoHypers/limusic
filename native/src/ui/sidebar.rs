@@ -349,7 +349,11 @@ impl Sidebar {
     /// them is open. Once a run: the Library page retries a failure.
     fn want_extras(&mut self, cx: &mut Context<Self>) {
         let lib = self.models.library.read(cx);
-        let wanted = self.kinds.iter().any(|k| *k != "playlist")
+        // A name being found may be a saved album or artist, unless the chips leave only playlists.
+        let finding = !self.query.trim().is_empty()
+            && (self.kinds.is_empty() || self.kinds.iter().any(|k| *k != "playlist"));
+        let wanted = finding
+            || self.kinds.iter().any(|k| *k != "playlist")
             || !self.shut.contains(&Part::Albums)
             || !self.shut.contains(&Part::Artists);
         if self.extras_asked
@@ -402,7 +406,8 @@ impl Sidebar {
     fn build(&self, cx: &App) -> Vec<Row> {
         let lib = self.models.library.read(cx);
         let query = self.query.trim().to_lowercase();
-        let finding = !query.is_empty();
+        // The rail has no field: a name typed before it folded waits for the field to come back.
+        let finding = !query.is_empty() && !self.rail;
         let keep = |i: &BrowseItem| {
             (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
@@ -478,12 +483,12 @@ impl Sidebar {
     }
 
     /// The queue plays from `item`: its id, or for an album (whose queue carries the album's
-    /// playlist id) its name.
+    /// playlist id) its name. A playlist matches by id only: two may share a name.
     fn is_from(&self, item: &BrowseItem) -> bool {
         let Some((id, name)) = &self.from else { return false };
         let bare = |s: &str| s.strip_prefix("VL").unwrap_or(s).to_owned();
         id.as_deref().is_some_and(|id| bare(id) == bare(&item.id))
-            || name.as_deref() == Some(item.title.as_str())
+            || (item.kind == "album" && name.as_deref() == Some(item.title.as_str()))
     }
 
     /// Fold to the rail or open again (Ctrl+B). Under the web's `lg` it is always the rail.
@@ -516,6 +521,7 @@ impl Sidebar {
                 let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, _, cx| {
                     if let InputEvent::Change = ev {
                         this.query = input.read(cx).value().to_string();
+                        this.want_extras(cx);
                         this.layout(cx);
                         cx.notify();
                     }
@@ -585,6 +591,10 @@ impl Sidebar {
     }
 
     fn toggle_pin(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
+        // A pin its loaded list no longer has stops holding a slot.
+        let live: HashSet<String> =
+            self.pinned(self.models.library.read(cx)).into_iter().map(|p| p.id).collect();
+        self.pins.retain(|p| live.contains(&p.id));
         if let Some(at) = self.pins.iter().position(|p| p.id == item.id) {
             self.pins.remove(at);
         } else if self.pins.len() >= MAX_PINS {
