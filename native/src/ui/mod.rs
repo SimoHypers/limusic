@@ -13,6 +13,7 @@ mod artists;
 mod bar;
 mod cards;
 mod columns;
+mod comments;
 mod covers;
 mod detail;
 mod effects;
@@ -367,6 +368,9 @@ pub enum Tab {
     #[default]
     Queue,
     Lyrics,
+    /// The track's comments (comments.rs): a tab of the view only, with no bar button or side
+    /// panel (D79).
+    Comments,
 }
 
 /// The ambient light (`prefs.ambient`): the Tauri app keeps it in the SQLite settings both apps
@@ -382,6 +386,8 @@ pub(super) const AMBIENT_KEY: &str = "ambient_light";
 pub struct Panels {
     pub player: bool,
     pub tab: Tab,
+    /// The tab open before Comments, to go back to when a local file plays (it has none).
+    pub before_comments: Tab,
     /// The lyrics enlarged: over the whole view in the player, over the page as a side panel.
     pub big: bool,
     pub queue: bool,
@@ -413,6 +419,7 @@ impl Default for Panels {
         Panels {
             player: false,
             tab: Tab::Queue,
+            before_comments: Tab::Queue,
             big: false,
             queue: false,
             lyrics: false,
@@ -496,6 +503,9 @@ impl Panels {
         }
     }
     pub fn set_tab(&mut self, tab: Tab) {
+        if tab == Tab::Comments && self.tab != Tab::Comments {
+            self.before_comments = self.tab;
+        }
         self.tab = tab;
         // Nothing to enlarge on the queue tab.
         self.big &= tab == Tab::Lyrics;
@@ -619,8 +629,24 @@ impl Shell {
                 cx,
             )
         });
+        let comments_view = cx.new(|cx| {
+            comments::CommentsView::new(
+                state.clone(),
+                models.playback.clone(),
+                models.queue.clone(),
+                window,
+                cx,
+            )
+        });
         let np_column = cx.new(|cx| {
-            now::NpColumn::new(panels.clone(), queue_list.clone(), lyrics_view.clone(), cx)
+            now::NpColumn::new(
+                panels.clone(),
+                models.playback.clone(),
+                queue_list.clone(),
+                lyrics_view.clone(),
+                comments_view,
+                cx,
+            )
         });
         let (pb, stage) = (models.playback.clone(), now.entity_id());
         let room = cx.new(|cx| {
