@@ -1286,8 +1286,8 @@ fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
     list
 }
 
-/// Jump back in: what plays last started from, newest first.
-fn recents(st: &AppState) -> Vec<BrowseItem> {
+/// Jump back in: what plays last started from, newest first. The sidebar's Recently played too.
+pub(super) fn recents(st: &AppState) -> Vec<BrowseItem> {
     st.db.get_setting(RECENTS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 

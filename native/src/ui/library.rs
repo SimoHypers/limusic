@@ -1225,11 +1225,12 @@ impl BandWash {
         let first = songs.iter().take(60).find(|s| s.thumbnail.is_some())?;
         let bg = cx.theme().background.to_rgb();
         // In steps: it is stretched over the band, and its blur hides the rest.
-        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
-            / 128.)
-            .round()
-            .max(4.)
-            * 128.;
+        let width =
+            ((f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.)
+                / 128.)
+                .round()
+                .max(4.)
+                * 128.;
         let key =
             motion::hash((&first.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
         let stale = self.art.as_ref().is_none_or(|(k, _)| *k != key);
@@ -1334,7 +1335,7 @@ pub(super) fn changed<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usiz
 
 /// How many cards fit across the page in `window`: the sidebar and the page's padding come off.
 fn page_columns(window: &Window) -> usize {
-    cards::columns(f32::from(window.viewport_size().width) - super::now::SIDEBAR_W - 48.)
+    cards::columns(f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.)
 }
 
 impl Render for LibraryPage {

@@ -69,6 +69,10 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Back and forward
 - [x] Account menu
 - [x] Sidebar entry: Stats (91f702d7)
+- [x] Past the Tauri app (D73): the library in sections that fold (Pinned, Recently played,
+      Playlists, Albums, Artists), kind chips, find in the library, the playlists' sort, songs
+      dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
+- [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [ ] Titlebar entry: Discord
 - [x] New playlist button (8aa6a7cc)
@@ -271,7 +275,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
       playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
 - [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
       added songs or the entire queue with Back to as its undo (9b5c4a62)
-- [ ] Pin to top (the sidebar's playlist pin, in the Tauri app)
+- [x] Pin to top (the sidebar's playlist pin, in the Tauri app): six, any kind (653883bb)
 - [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
 - [ ] Row arrive and leave motion
@@ -406,7 +410,7 @@ Windows and macOS are under [Platforms](#platforms).
       (319ac7e0)
 - [ ] Scrobbling: import rules and edits from Pano Scrobbler and Web Scrobbler files
 - [ ] Scrobbling: counts grouped by the language ("1,234 scrobbles"), as Stats lacks too
-- [ ] Sidebar Discord entry
+- [x] Sidebar Discord entry (653883bb)
 
 ## Settings and system
 

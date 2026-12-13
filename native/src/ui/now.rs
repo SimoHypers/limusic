@@ -39,8 +39,6 @@ use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
 
-/// The sidebar's width, which the view does not cover.
-pub(super) const SIDEBAR_W: f32 = 240.;
 /// The kit's titlebar, above the view.
 const TITLE_H: f32 = 36.;
 /// The two layout switches, in this app's own settings (D5).
@@ -114,7 +112,7 @@ pub(super) fn parts(p: &Panels, window: &Window) -> (bool, bool) {
 pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
     let vp = window.viewport_size();
     let (w, h) = (f32::from(vp.width), f32::from(vp.height));
-    let view = w - SIDEBAR_W - inset(p, window);
+    let view = w - super::sidebar::width_in(w) - inset(p, window);
     let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
     if p.classic {
         let (x, _, gap) = classic_spacing(window);
@@ -134,7 +132,7 @@ pub(super) fn art_side(window: &Window, p: &Panels) -> f32 {
 pub(super) fn video_w(window: &Window, p: &Panels) -> f32 {
     let vp = window.viewport_size();
     let (w, h) = (f32::from(vp.width), f32::from(vp.height));
-    let view = w - SIDEBAR_W - inset(p, window);
+    let view = w - super::sidebar::width_in(w) - inset(p, window);
     let column = if parts(p, window) == (true, true) { column_w(window) } else { 0. };
     if p.classic {
         let (x, _, gap) = classic_spacing(window);
@@ -795,7 +793,11 @@ impl Render for NpColumn {
         // Beside the stage it runs to the window's foot; where the bar's card is over it, what it
         // holds stops above the card (D72). Classic keeps it in its padded row.
         let right = f32::from(window.viewport_size().width) - inset(p, window);
-        let left = if parts(p, window).0 { right - column_w(window) } else { SIDEBAR_W };
+        let left = if parts(p, window).0 {
+            right - column_w(window)
+        } else {
+            super::sidebar::width(window)
+        };
         let foot = if classic { 0. } else { super::bar::under_card(left, right, window) };
         let fill = || StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
         let panels = self.panels.clone();

@@ -222,8 +222,19 @@ pub fn item_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    item_menu_and(menu, item, |m| m, window, cx)
+}
+
+/// [`item_menu`] with `more` (the sidebar's Pin to top) after its own entries.
+pub fn item_menu_and(
+    menu: PopupMenu,
+    item: &BrowseItem,
+    more: impl FnOnce(PopupMenu) -> PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let library = library_button(item, cx);
-    item_menu_with(menu, item, library, |m| m, window, cx)
+    item_menu_with(menu, item, library, more, window, cx)
 }
 
 /// A card's library button (`PlaylistMenu.svelte`): save it to the account or take it back out.
@@ -1863,7 +1874,7 @@ pub fn seeded_shelf(
     let (left, end) = if laid > 0. {
         (-f32::from(scroll.offset().x), f32::from(scroll.max_offset().x))
     } else {
-        (0., (content - (view - SIDEBAR)).max(0.))
+        (0., (content - (view - super::sidebar::width_in(view))).max(0.))
     };
     let (can_left, can_right) = (left > 4., left < end - 4.);
     // A shelf that fits its width has nothing to page through: no arrows at all (the web hides
@@ -1896,7 +1907,7 @@ pub fn seeded_shelf(
         let gap = || div().size(px(32.)).flex_none().into_any_element();
         // The thumb is as long as the share of the row on screen, and runs its track as the row
         // runs its length.
-        let shown = if laid > 0. { laid } else { view - SIDEBAR };
+        let shown = if laid > 0. { laid } else { view - super::sidebar::width_in(view) };
         let thumb = (TRACK * shown / (shown + end)).max(6.);
         let at = (TRACK - thumb) * (left / end).clamp(0., 1.);
         let place = div()
@@ -2037,8 +2048,6 @@ pub fn seeded_shelf(
 const PAD: f32 = 24.;
 /// The line between a shelf's arrows.
 const TRACK: f32 = 24.;
-/// The sidebar, which a shelf's row leaves out of the window's width.
-const SIDEBAR: f32 = 240.;
 /// How long an arrow's page of a shelf takes (the web's `scrollBy({ behavior: 'smooth' })`).
 const GLIDE: Duration = Duration::from_millis(450);
 

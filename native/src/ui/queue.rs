@@ -128,8 +128,9 @@ fn move_target(from: usize, slot: usize) -> Option<usize> {
 #[derive(Clone, Copy)]
 struct Dragged(usize);
 
-/// What follows the pointer while a row is dragged: its title on a pill.
-struct Ghost(SharedString);
+/// What follows the pointer while a row is dragged: its title on a pill. Track rows dragged to a
+/// sidebar playlist show it too.
+pub(super) struct Ghost(pub(super) SharedString);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

@@ -538,7 +538,8 @@ impl StatsPage {
         let theme = cx.theme();
         let (bg, primary) = (theme.background.to_rgb(), theme.primary.to_rgb());
         // In steps: it is stretched over the page, and its blur hides the rest.
-        let width = ((f32::from(window.viewport_size().width) - super::now::SIDEBAR_W) / 128.)
+        let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window))
+            / 128.)
             .round()
             .max(4.)
             * 128.;
@@ -1033,7 +1034,7 @@ fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
         })
         .collect();
     // Six albums in whole rows, as the Tauri page's 2, 3 and 6 columns lay them: never 5 and 1.
-    let fit = cards::columns(vw - super::now::SIDEBAR_W - 48.);
+    let fit = cards::columns(vw - super::sidebar::width_in(vw) - 48.);
     let cols = [6, 3, 2].into_iter().find(|&c| c <= fit).unwrap_or(1);
     div()
         .w_full()

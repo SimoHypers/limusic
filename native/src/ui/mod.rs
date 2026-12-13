@@ -37,6 +37,7 @@ mod search;
 mod select;
 mod settings;
 mod share;
+mod sidebar;
 mod skeleton;
 mod sky;
 mod sort;
@@ -52,16 +53,14 @@ mod widgets;
 use std::sync::Arc;
 
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use gpui::{
-    div, img, prelude::*, px, relative, size, AnyView, App, Bounds, Context, ElementId, Entity,
-    FocusHandle, FontWeight, Global, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
+    div, img, prelude::*, px, relative, size, AnyView, App, Bounds, Context, Entity, FocusHandle,
+    FontWeight, Global, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent,
     NavigationDirection, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{ActiveTheme as _, Icon, Root, TitleBar};
+use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
 use limusic_core::state::AppState;
 use serde_json::Value;
@@ -549,7 +548,7 @@ pub struct Shell {
     picture: Entity<video::Picture>,
     videos: Entity<video::Videos>,
     bar: Entity<PlayerBar>,
-    sidebar: Entity<Sidebar>,
+    sidebar: Entity<sidebar::Sidebar>,
     /// Theater mode's views and its own room (theater.rs).
     theater: Entity<theater::Stage>,
     chrome: Entity<theater::Chrome>,
@@ -648,7 +647,7 @@ impl Shell {
             )
         });
         let me = cx.entity().downgrade();
-        let sidebar = cx.new(|cx| Sidebar::new(models.clone(), me, cx));
+        let sidebar = cx.new(|cx| sidebar::Sidebar::new(models.clone(), me, cx));
         let mut subs = vec![cx.observe(&panels, |this, _, cx| {
             this.want_lyrics(cx);
             cx.notify();
@@ -1124,338 +1123,6 @@ impl Shell {
     }
 }
 
-/// The sidebar (`Sidebar.svelte`): the app's name, the nav, the library's playlists. Its own cached
-/// view: any animation re-renders every view above it, and the shell is above everything, so
-/// drawn inline the sidebar was rebuilt on every frame of a lyric sweep, a hover, a bar tick.
-pub struct Sidebar {
-    models: Models,
-    nav: Entity<Nav>,
-    panels: Entity<Panels>,
-    shell: gpui::WeakEntity<Shell>,
-    playing: bool,
-    _subs: Vec<Subscription>,
-}
-
-impl Sidebar {
-    fn new(models: Models, shell: gpui::WeakEntity<Shell>, cx: &mut Context<Self>) -> Self {
-        let ui = cx.global::<Ui>();
-        let (nav, panels) = (ui.nav.clone(), ui.panels.clone());
-        let subs = vec![
-            cx.observe(&nav, |_, _, cx| cx.notify()),
-            cx.observe(&panels, |_, _, cx| cx.notify()),
-            cx.observe(&models.library, |_, _, cx| cx.notify()),
-            // Only whether something plays: the nav reads as lit unless the player covers it. Not on
-            // every position tick, which redrew the whole sidebar four times a second.
-            cx.observe(&models.playback, |this, pb, cx| {
-                let playing = pb.read(cx).now.is_some();
-                if playing != this.playing {
-                    this.playing = playing;
-                    cx.notify();
-                }
-            }),
-        ];
-        let playing = models.playback.read(cx).now.is_some();
-        Sidebar { models, nav, panels, shell, playing, _subs: subs }
-    }
-
-    /// A sidebar entry (`Sidebar.svelte`'s nav): the page's icon and name, lit with a bar at its
-    /// left edge while that page is open. The tint and colour fade in 150 ms (`transition-colors`),
-    /// the bar grows in from 40% over 200 ms (its `transition:scale`), a hover washes in.
-    #[allow(clippy::too_many_arguments)]
-    fn nav_item(
-        &self,
-        id: &'static str,
-        icon_name: &str,
-        label: String,
-        active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let el: ElementId = id.into();
-        let lit = motion::follow(
-            motion::key(id, "lit"),
-            active,
-            motion::HOVER,
-            motion::hover_curve(),
-            false,
-            window,
-            cx,
-        );
-        let grow = motion::follow(
-            motion::key(id, "bar"),
-            active,
-            Duration::from_millis(200),
-            motion::enter(cx),
-            false,
-            window,
-            cx,
-        );
-        let hover = motion::Hover::new(&el, window, cx);
-        let theme = cx.theme();
-        let (primary, fg, wash) =
-            (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
-        let h = hover.t * (1. - lit);
-        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
-        let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
-        let item = div()
-            .id(el)
-            .relative()
-            .px_3()
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded(crate::theme::radius_lg())
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .text_color(color)
-            .bg(primary.opacity(0.1 * lit))
-            .when(h > 0., |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(crate::theme::radius_lg())
-                        .bg(wash)
-                        .opacity(h),
-                )
-            })
-            .when(grow > 0., |d| {
-                d.child(
-                    div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
-                        div()
-                            .h(px(20. * scale))
-                            .w(px(4. * scale))
-                            .rounded_tr_full()
-                            .rounded_br_full()
-                            .bg(primary)
-                            .opacity(grow),
-                    ),
-                )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-            .child(icon(icon_name).size(px(20.)).text_color(color))
-            .child(label);
-        hover.track(item)
-    }
-
-    fn go(page: Page) -> impl Fn(&mut Self, &mut Window, &mut Context<Self>) {
-        move |_, _, cx| nav::go(page.clone(), cx)
-    }
-
-    /// The library's playlists under the nav (`Sidebar.svelte`'s list), On Repeat first.
-    fn playlists(
-        &self,
-        page: &Page,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let lib = self.models.library.read(cx).playlists.clone();
-        let hovers: Vec<motion::Hover> = (0..lib.len())
-            .map(|i| motion::Hover::new(&ElementId::from(("playlist", i)), window, cx))
-            .collect();
-        let theme = cx.theme();
-        let (muted, primary, wash) =
-            (theme.muted_foreground, theme.primary, theme.sidebar_accent.opacity(0.5));
-        let lib = self.models.library.read(cx);
-        let rows = lib.playlists.iter().enumerate().map(|(i, pl)| {
-            let open = Page::Playlist(pl.id.clone());
-            let here = *page == open;
-            let art = if pl.id == limusic_core::state::ON_REPEAT_ID {
-                div()
-                    .size_10()
-                    .flex_none()
-                    .rounded(crate::theme::radius_md())
-                    .bg(primary.opacity(0.1))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("ListRestartIcon").size(px(20.)).text_color(primary))
-                    .into_any_element()
-            } else {
-                let song =
-                    innertube::SongItem { thumbnail: pl.thumbnail.clone(), ..Default::default() };
-                cover(&song, 40., crate::theme::radius_md(), 96, cx)
-            };
-            let local = limusic_core::state::is_local_playlist(&pl.id);
-            let item = pl.clone();
-            let row = div()
-                .id(("playlist", i))
-                .py_1p5()
-                .pl_2()
-                .pr_2()
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .rounded(crate::theme::radius_lg())
-                .cursor_pointer()
-                .bg(wash.opacity(if here { 1. } else { hovers[i].t }))
-                .on_click(move |_, _, cx| nav::go(open.clone(), cx))
-                .child(art)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(pl.title.clone()),
-                        )
-                        .when_some(pl.subtitle.clone(), |d, sub| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .when(local, |d| {
-                                        d.child(
-                                            icon("ComputerIcon").size(px(12.)).text_color(muted),
-                                        )
-                                    })
-                                    .child(div().truncate().child(sub)),
-                            )
-                        }),
-                );
-            hovers[i]
-                .track(row)
-                .context_menu(move |m, window, cx| cards::item_menu(m, &item, window, cx))
-        });
-        // Always there, signed out too: a playlist can live on this machine with no account.
-        let new = widgets::button("new-playlist")
-            .outline()
-            .icon(Icon::new(tracks::Hi("Add01Icon")))
-            .label(t("nav.new_playlist"))
-            .w_full()
-            .px_3()
-            .mb_2()
-            .rounded_full()
-            .on_click(|_, window, cx| playlists::open_new(Vec::new(), false, window, cx));
-        div()
-            .mt_3()
-            .pt_3()
-            .border_t_1()
-            .border_color(theme.sidebar_border)
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(new)
-            .child(
-                div()
-                    .id("sidebar-playlists")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    // On a narrow window the player bar's card spans the sidebar's foot (D72).
-                    .pb(px(BAR_H))
-                    .flex()
-                    .flex_col()
-                    .when(lib.loading && lib.playlists.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .px_3()
-                                .py_1p5()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(t("common.loading")),
-                        )
-                    })
-                    .children(rows),
-            )
-    }
-}
-
-impl Render for Sidebar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (sidebar, border) = (theme.sidebar, theme.sidebar_border);
-        let player = self.panels.read(cx).player && self.playing;
-        let page = self.nav.read(cx).page.clone();
-        let on = |p: Page| !player && page == p;
-        let nav_items = div()
-            .mt_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(self.nav_item(
-                "nav-home",
-                "Home01Icon",
-                t("nav.home"),
-                on(Page::Home),
-                window,
-                cx,
-                Self::go(Page::Home),
-            ))
-            .child(self.nav_item(
-                "nav-search",
-                "Search01Icon",
-                t("nav.search"),
-                on(Page::Search),
-                window,
-                cx,
-                Self::go(Page::Search),
-            ))
-            .child(self.nav_item(
-                "nav-library",
-                "LibraryIcon",
-                t("nav.library"),
-                on(Page::Library),
-                window,
-                cx,
-                Self::go(Page::Library),
-            ))
-            .child(self.nav_item(
-                "nav-stats",
-                "Chart02Icon",
-                t("nav.stats"),
-                on(Page::Stats),
-                window,
-                cx,
-                Self::go(Page::Stats),
-            ))
-            .child(self.nav_item(
-                "nav-settings",
-                "Settings01Icon",
-                t("nav.settings"),
-                false,
-                window,
-                cx,
-                |this, window, cx| {
-                    let _ = this.shell.update(cx, |s, cx| s.open_settings(window, cx));
-                },
-            ));
-        let side = div()
-            .w(px(240.))
-            .flex_none()
-            .p_3()
-            .flex()
-            .flex_col()
-            .bg(sidebar)
-            .border_r_1()
-            .border_color(border)
-            .child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .font_family(crate::theme::heading())
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Limusic"),
-            )
-            .child(nav_items)
-            .child(self.playlists(&page, window, cx));
-        side.size_full()
-    }
-}
-
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::probe::begin();
@@ -1555,7 +1222,7 @@ impl Render for Shell {
         // its content stops above the card (D72).
         let w = f32::from(window.viewport_size().width);
         let queue_w = if show_queue { PANEL_W } else { 0. };
-        let lyrics_x0 = if big { now::SIDEBAR_W } else { w - queue_w - PANEL_W };
+        let lyrics_x0 = if big { sidebar::width(window) } else { w - queue_w - PANEL_W };
         let lyrics_foot =
             if playing { bar::under_card(lyrics_x0, w - queue_w, window) } else { 0. };
         let queue_foot = if playing { bar::under_card(w - PANEL_W, w, window) } else { 0. };
@@ -1713,8 +1380,12 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .child(
-                        AnyView::from(self.sidebar.clone())
-                            .cached(StyleRefinement::default().w(px(240.)).h_full().flex_none()),
+                        AnyView::from(self.sidebar.clone()).cached(
+                            StyleRefinement::default()
+                                .w(px(sidebar::width(window)))
+                                .h_full()
+                                .flex_none(),
+                        ),
                     )
                     .child(main),
             )

@@ -85,7 +85,7 @@ const MUTE_KEYS: &str = if cfg!(target_os = "macos") { "cmd-shift-m" } else { "c
 /// that way, it spans the window instead, over the sidebar's foot (`true`). Whole pixels: a card
 /// at a half pixel blurs its text (#75).
 pub(super) fn card_box(w: f32) -> (f32, f32, bool) {
-    let room = w - 2. * (super::now::SIDEBAR_W + CARD_AIR);
+    let room = w - 2. * (super::sidebar::width_in(w) + CARD_AIR);
     if room < CARD_MIN {
         return (CARD_SIDE, (w - 2. * CARD_SIDE).round(), true);
     }
@@ -349,7 +349,7 @@ fn bare(
 /// `el` with a tooltip saying what it does and, beside the words, the key that does it from
 /// anywhere (`keys` in GPUI's form, `secondary` being ⌘ on macOS and Ctrl elsewhere), drawn as the
 /// kit's key chip: the shortcuts are found where they are used (D72).
-fn hint(
+pub(super) fn hint(
     id: &'static str,
     label: String,
     keys: Option<&'static str>,

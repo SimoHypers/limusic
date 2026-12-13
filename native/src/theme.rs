@@ -529,6 +529,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // The web UI's toast: centred, `bottom-40` above the player bar.
         theme.notification.placement = gpui::Anchor::BottomCenter;
         theme.notification.margins.bottom = gpui::px(160.);
+        // No 3 px halo round a focused control (maintainer, 2026-12-13): a field's border takes
+        // the ring colour instead, and a borderless control shows its line on keyboard focus only.
+        theme.focus_ring = false;
         motion(&mut theme.motion);
     });
 }
