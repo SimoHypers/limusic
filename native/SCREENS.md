@@ -547,5 +547,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A row in a `list`/`uniform_list` page is only as wide as its content** unless it says
   `.w_full()`: the Library header's `justify_between` left New Playlist beside the tabs instead of
   at the right edge.
+- **A bake keyed on a theme colour runs again on every song change** while Adapt colors to
+  artwork is on (D75): the cover's colour retints the background, card and primary. Keep such a
+  bake cheap or on a background thread, and never animate the theme's colours.
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.

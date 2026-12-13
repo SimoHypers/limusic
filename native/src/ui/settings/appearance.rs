@@ -27,7 +27,7 @@ use super::super::{motion, nav::Ui, room, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::i18n::{t, tf};
-use crate::theme::{self, Custom};
+use crate::theme::{self, hsv_rgb, rgb_hsv, Custom};
 
 const MODES: [(&str, &str, &str); 3] = [
     ("light", "settings.themes.mode_light", "Sun01Icon"),
@@ -277,10 +277,24 @@ impl Settings {
         ];
 
         let saved = theme::custom();
+        // While a song's cover colours the app, the swatches do not show: say so (the web's note).
+        let ui = cx.global::<Ui>();
+        let following = ui.panels.read(cx).artwork && ui.playback.read(cx).now.is_some();
+        let muted = cx.theme().muted_foreground;
         let accent = Row::new("settings.themes.primary_color")
             .hint("settings.themes.accent_hint")
             .wide_desc()
-            .below(self.swatches(&preset, cx));
+            .below(div().child(self.swatches(&preset, cx)).when(following, |d| {
+                d.child(
+                    div()
+                        .mt_3()
+                        .max_w(px(560.))
+                        .text_xs()
+                        .line_height(px(19.5))
+                        .text_color(muted)
+                        .child(t("settings.themes.accent_artwork_note")),
+                )
+            }));
         // The tint shades the default palette's greys; every other preset brings its own.
         let tint = Row::new("settings.themes.background_color").wide_desc();
         let tint = if preset == "default" {
@@ -293,10 +307,18 @@ impl Settings {
             let name = theme::PRESETS.iter().find(|(id, _)| *id == preset).map_or("", |p| p.1);
             tint.desc(tf("settings.themes.tint_palette_hint", &[("theme", name)]))
         };
+        let artwork = self
+            .layout_switch(
+                theme::ARTWORK_KEY,
+                "artwork_accent",
+                |p| p.artwork,
+                |p, on| p.artwork = on,
+                cx,
+            )
+            .badge(t("settings.themes.experimental"));
 
         let r = self.look.draft.radius.unwrap_or_else(|| self.look.radius.read(cx).value().start());
         let mono = cx.theme().mono_font_family.clone();
-        let muted = cx.theme().muted_foreground;
         let radius = Row::new("settings.themes.roundness")
             .hint("settings.themes.roundness_hint")
             .wide_desc()
@@ -353,11 +375,11 @@ impl Settings {
             ),
         ];
         player.extend(self.clock(cx));
-        // shortcut: no artwork accent, matugen, zoom, app icon, header blur, now-playing pill or
+        // shortcut: no matugen, zoom, app icon, header blur, now-playing pill or
         // font file rows: each waits on its feature in native. Add the row with it.
         vec![
             Section::new("settings.sections.theme", theme_rows),
-            Section::new("settings.sections.colors", vec![accent, tint]),
+            Section::new("settings.sections.colors", vec![accent, tint, artwork]),
             Section::new("settings.sections.interface", vec![radius]),
             Section::new(
                 "settings.sections.typography",
@@ -987,8 +1009,9 @@ impl Settings {
         cx.notify();
     }
 
-    /// A player view switch (`settings.themes.<name>`, kept under `key`): the window's panels
-    /// follow it at once, and it is kept for the next launch.
+    /// A switch the window's panels hold (`settings.themes.<name>`, kept under `key`): a player
+    /// view one, or the artwork's colours. The window follows it at once, and it is kept for the
+    /// next launch.
     fn layout_switch(
         &self,
         key: &'static str,
@@ -1424,30 +1447,6 @@ fn mock(p: &theme::Palette, cx: &App) -> AnyElement {
                 .child(div().size(px(22.)).flex_none().rounded_full().bg(p.primary)),
         )
         .into_any_element()
-}
-
-/// `h` in degrees, `s` and `v` 0..1, to red, green and blue 0..1.
-fn hsv_rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
-    let f = |n: f32| {
-        let k = (n + h / 60.).rem_euclid(6.);
-        v - v * s * k.min(4. - k).clamp(0., 1.)
-    };
-    [f(5.), f(3.), f(1.)]
-}
-
-fn rgb_hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
-    let max = r.max(g).max(b);
-    let d = max - r.min(g).min(b);
-    let h = if d == 0. {
-        0.
-    } else if max == r {
-        60. * ((g - b) / d).rem_euclid(6.)
-    } else if max == g {
-        60. * ((b - r) / d + 2.)
-    } else {
-        60. * ((r - g) / d + 4.)
-    };
-    (h, if max == 0. { 0. } else { d / max }, max)
 }
 
 fn hex_of(rgb: [f32; 3]) -> String {
