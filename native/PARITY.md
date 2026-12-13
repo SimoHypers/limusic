@@ -58,7 +58,10 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Toasts and loading skeletons
 - [x] Memory and GPU memory level off however long you browse: covers held while drawn or recent
       (05506d35, D51)
-- [ ] Memory comes back down after a music video (about 200 MB stays for minutes after it ends)
+- [x] Less memory at start and while playing (D78): Vulkan alone at start, a 16 MB cover cache,
+      mpv without its Lua scripts; a video's contexts go 5 s after it leaves the screen (ef0b9e8e)
+- [ ] Memory comes back down after a music video (about 100 MB stays: the EGL and Mesa libraries
+      mpv loads, and driver pages)
 - [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
 - [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
 
