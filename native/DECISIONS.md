@@ -1443,6 +1443,17 @@ Home's light already crossfade between their bakes, so the parts that carry the 
 **Binds:** never animate the theme's colours. A bake keyed on a theme colour runs again on every song
 change while this is on: keep it cheap or off the main thread.
 
+### D76. Toasts: a face of our own over the kit's stack, just above the player bar (2026-12-13, from the maintainer)
+A toast keeps the kit's notification stack (sonner stacking, pause on hover, the slide) and draws
+its own face: the kind's icon (HugeIcons, the web's three) on a tinted 32 px disc, the message in
+medium weight up to three lines, and the card lit from the icon's side in the kind's colour, an
+opaque gradient over the popover colour with a border tinted the same. It sits centred 12 px above
+the player bar's card, or 12 px from the window's foot when nothing plays, at 400 px wide.
+**Why:** the maintainer found the kit's plain card lackluster, and it floated 160 px up, the web's
+`bottom-40` carried over from a bar that no longer exists (D72), leaving a gap under it.
+**Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
+with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

@@ -613,9 +613,9 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // The config takes whole pixels; the web UI's steps are fractional.
         theme.radius = radius_md();
         theme.radius_lg = radius_lg();
-        // The web UI's toast: centred, `bottom-40` above the player bar.
+        // Centred over the player bar's card; `toast::show` sets the bottom margin from the card.
         theme.notification.placement = gpui::Anchor::BottomCenter;
-        theme.notification.margins.bottom = gpui::px(160.);
+        theme.notification.width = gpui::px(400.);
         // No 3 px halo round a focused control (maintainer, 2026-12-13): a field's border takes
         // the ring colour instead, and a borderless control shows its line on keyboard focus only.
         theme.focus_ring = false;
