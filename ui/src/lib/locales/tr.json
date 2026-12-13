@@ -253,7 +253,7 @@
 		"in_library": "Kitaplıkta",
 		"no_matching_tracks": "“{query}” ile eşleşen parça bulunamadı.",
 		"empty_album": "Bu albüm boş.",
-		"play_count": "{count} dinlenme",
+		"play_count": "{count} dinleme",
 		"added_by": "{user} tarafından eklendi",
 		"search_playlists": "Çalma listelerinizde ara…",
 		"no_playlists_hint": "Şu an hiçbir çalma listesi yok. Sayfasında bir listeyi kaydedin veya kütüphanenizde bir liste oluşturun.",
@@ -2031,7 +2031,7 @@
 		"note_fixed": "Düzeltildi ve onaylandı",
 		"drafts": {
 			"opening": "Açılıyor…",
-			"editing_published": "Yayınlanmış düzenleniyor",
+			"editing_published": "Yayınlandı",
 			"new": "Yeni",
 			"delete_title": "Bu taslak silinsin mi?",
 			"delete_confirm": "Taslağı sil",
@@ -2119,7 +2119,52 @@
 		"sound_on": "Ses parçasını oynat",
 		"sound_off": "Ses parçasını kapat",
 		"volume": "Ses seviyesi",
-		"time_lead": "Bu yıl şu süre boyunca müzik dinledin"
+		"time_lead": "Bu yıl şu süre boyunca müzik dinledin",
+		"guess_wrong": "Tam olarak değil! Fakat bu öyle.",
+		"guess_reveal": "Gör",
+		"song_kicker": "Yılın şarkısı",
+		"song_lead": "Dinlemekten kendinizi alamadığınız şarkı",
+		"song_fact": "Bu şarkıyla birlikte {time}, {plays}.",
+		"types": {
+			"loyalist": {
+				"name": "Sadık",
+				"line": "Aradığınız sanatçıyı bulduğunuzda, ona bağlı kalırsınız. {artist}, yılınızın {percent}’ini oluşturdu.",
+				"meaning": "Sadık dinleyiciler, kendilerine uygun sanatçıları bulur ve onlara sadık kalır. Bir sanatçı, dinleme sürenizin en az dörtte birini kapladı."
+			},
+			"curator": {
+				"name": "Küratör",
+				"line": "{artists} sanatçı ve {songs} şarkı, harika bir denge içinde.",
+				"meaning": "Küratörler dengeyi korur. Hiçbir sanatçı ya da şarkı, yılınızı tek başına doldurmadı."
+			}
+		},
+		"card_minutes": "dakika dinlendi",
+		"empty_title": "Henüz geriye bakılacak bir şey yok",
+		"empty": "Limusic'te biraz müzik çalın, {year} Özeti buraya otomatik olarak eklenecektir.",
+		"type_all": "Dört farklı tür",
+		"outro_kicker": "{year} yılı da böylece sona erdi",
+		"outro_title": "Yılını yanına al",
+		"outro_body": "Kartını paylaş ya da en sevdiğin şarkıları bir çalma listesine kaydet.",
+		"save_playlist": "Çalma listesini kaydet",
+		"play_top": "En sevdiğin şarkıları oynat",
+		"playlist_name": "{year} yılında en sevdiğim şarkılar",
+		"biggest_day": "En önemli gün",
+		"biggest_day_hint": "O gün ne yaşadın?",
+		"active_days": "Müzikle geçen günler",
+		"active_days_of": "/80",
+		"every_day": "Her bir gün.",
+		"longest_streak": "En uzun seri",
+		"song_streak": "En yoğun zamanında {days} gün üst üste",
+		"runners_up": "Diğer sürekli dinledikleriniz",
+		"artist_kicker": "En sevdiğin sanatçı",
+		"artist_lead": "Dinlemeye doyamadığınız sanatçı",
+		"artist_fact": "Birlikte {time}, dinlediğiniz tüm şarkılar arasında {percent}.",
+		"album_lead": "Yılın albümü",
+		"share_line": {
+			"morning": "Şarkılarınızın {percent} kadarını sabah dinlediniz.",
+			"afternoon": "Şarkılarınızın {percent} kadarını öğleden sonra dinlediniz.",
+			"evening": "Şarkılarınızın {percent} kadarını akşam dinlediniz.",
+			"night": "Şarkılarınızın {percent} kadarını gece dinlediniz."
+		}
 	},
 	"recovery": {
 		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
