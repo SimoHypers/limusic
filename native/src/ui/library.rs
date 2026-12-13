@@ -582,6 +582,7 @@ impl LibraryPage {
             .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_tab(TABS[*ix].0, cx)))
             .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key), 6.)));
         div()
+            .w_full()
             .px_6()
             .pt_6()
             .flex()

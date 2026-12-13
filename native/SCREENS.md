@@ -544,3 +544,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **✕ on the main window goes through `close_main`; the tray, a second launch and an MPRIS Raise
   bring it back through `show_main`** (`ui/mod.rs`). Both keep the `Main` global right, which the
   mini player reads too. The app quits only through `cx.quit()` (`QuitMode::Explicit`, D55).
+- **A row in a `list`/`uniform_list` page is only as wide as its content** unless it says
+  `.w_full()`: the Library header's `justify_between` left New Playlist beside the tabs instead of
+  at the right edge.
+- **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
+  at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
