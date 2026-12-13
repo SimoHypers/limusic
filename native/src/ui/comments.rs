@@ -415,14 +415,21 @@ impl CommentsView {
         else {
             return;
         };
-        if sort.selected || self.status == Status::Loading {
+        // A vote or write in flight lands in the list a sort swaps out: let it settle first.
+        let busy = !self.acting.is_empty() || self.create_pending || self.draft_pending;
+        if sort.selected || self.status == Status::Loading || busy {
             return;
         }
         let token = sort.token.clone();
         self.gen += 1;
         let gen = self.gen;
         // What to put back if the switch fails: the old order is still the truth.
-        let prev = (std::mem::take(&mut self.threads), self.continuation.take(), self.page_state);
+        let mut threads = std::mem::take(&mut self.threads);
+        // Reply loads in flight belong to the old generation and will never land.
+        for v in &mut threads {
+            v.loading = false;
+        }
+        let prev = (threads, self.continuation.take(), self.page_state);
         self.clear_list();
         self.status = Status::Loading;
         self.relayout(cx);
@@ -461,7 +468,7 @@ impl CommentsView {
     fn toggle_replies(&mut self, t: usize, cx: &mut Context<Self>) {
         let Some(v) = self.threads.get_mut(t) else { return };
         v.open = !v.open;
-        if v.open && v.replies.is_empty() && v.replies_token.is_some() {
+        if v.open && v.replies.is_empty() && v.replies_token.is_some() && !v.loading {
             self.more_replies(t, cx);
         } else {
             self.relayout(cx);
@@ -592,9 +599,6 @@ impl CommentsView {
     /// The comment is gone on YouTube's side (404): off the screen, with anything open on it.
     fn drop_gone(&mut self, id: &str, cx: &mut App) {
         self.remove(id);
-        if self.draft_target.as_ref().is_some_and(|(_, d)| d == id) {
-            self.draft_target = None;
-        }
         toast::error(cx, t("toasts.comment_gone"));
     }
 
@@ -604,6 +608,12 @@ impl CommentsView {
         self.threads.retain(|v| v.comment.id != id);
         for v in &mut self.threads {
             v.replies.retain(|r| r.id != id);
+        }
+        if let Some((_, d)) = &self.draft_target {
+            let d = d.clone();
+            if self.find_mut(&d).is_none() {
+                self.draft_target = None;
+            }
         }
     }
 
@@ -627,7 +637,7 @@ impl CommentsView {
         let text = Self::text_of(&self.create, cx);
         let Some(video_id) = self.video_id.clone() else { return };
         let can = self.header.as_ref().is_some_and(|h| h.composer.is_some());
-        if text.is_empty() || self.create_pending || !can {
+        if text.is_empty() || self.create_pending || !can || self.status == Status::Loading {
             return;
         }
         self.create_pending = true;
@@ -803,7 +813,8 @@ impl CommentsView {
                     return;
                 }
                 match got {
-                    Ok(()) => this.remove(&id),
+                    // Gone: deleted elsewhere already, which is what was asked.
+                    Ok(()) | Err(CommentsError::Gone) => this.remove(&id),
                     Err(e) => {
                         this.hidden.remove(&id);
                         match e {
@@ -1154,7 +1165,7 @@ impl CommentsView {
             .when(author.is_artist, |d| d.child(badge("comments.artist")))
             .children(c.published.clone().map(|p| div().text_color(muted).child(p)));
 
-        let long = c.text.len() > LONG || c.text.lines().count() > 6;
+        let long = c.text.len() > LONG || c.text.lines().count() > CLAMP;
         let body = if draft == Some(DraftKind::Edit) {
             div().mt_1().child(self.composer(false, true, window, cx)).into_any_element()
         } else {
@@ -1618,19 +1629,22 @@ fn skeleton() -> impl IntoElement {
 /// meaning lunch from jumping in a three-minute song. Byte ranges, with their seconds.
 fn timecodes(text: &str, max_secs: f64) -> Vec<(Range<usize>, f64)> {
     let b = text.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    // Any letter counts, so "é1:23" and "1:23秒" stay text (the web's \w is ASCII only).
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        let starts =
-            b[i].is_ascii_digit() && (i == 0 || !(word(b[i - 1]) || b":.".contains(&b[i - 1])));
+        let starts = b[i].is_ascii_digit()
+            && (i == 0 || !(word(text[..i].chars().next_back()) || b":.".contains(&b[i - 1])));
         if !starts {
             i += 1;
             continue;
         }
         // A clock is the whole run of digits and colons from here, and never runs into a word.
         let end = i + b[i..].iter().take_while(|c| c.is_ascii_digit() || **c == b':').count();
-        if end < b.len() && word(b[end]) {
+        // Nor into a decimal ("1:23.5"); a full stop ending the sentence is fine.
+        let decimal = b.get(end) == Some(&b'.') && b.get(end + 1).is_some_and(u8::is_ascii_digit);
+        if word(text[end..].chars().next()) || decimal {
             i = end;
             continue;
         }
@@ -1675,7 +1689,18 @@ mod tests {
         assert_eq!(found("at 1:02:03!", 0.), [("1:02:03", 3723.)]);
         assert_eq!(found("123:45", 0.), [("123:45", 7425.)]);
         assert_eq!(found("(0:45) and 2:10.", 0.), [("0:45", 45.), ("2:10", 130.)]);
-        for text in ["12:30pm", "v1:23abc", "1.5:30", "10:20:30:40", "1:75", "1:2:03", "a1:23"] {
+        for text in [
+            "12:30pm",
+            "v1:23abc",
+            "1.5:30",
+            "10:20:30:40",
+            "1:75",
+            "1:2:03",
+            "a1:23",
+            "é1:23",
+            "1:23秒",
+            "1:23.5",
+        ] {
             assert!(found(text, 0.).is_empty(), "{text}");
         }
     }
