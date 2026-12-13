@@ -88,8 +88,10 @@ pub fn extra(cx: &App) -> &Extra {
     cx.global::<Extra>()
 }
 
+/// Tailwind's `color/60`: scales the color's own alpha, so dark `--border` (white at 10%) at
+/// `/60` stays a faint 6% rule instead of a bright 60% one.
 fn alpha(c: Hsla, a: f32) -> Hsla {
-    Hsla { a, ..c }
+    Hsla { a: c.a * a, ..c }
 }
 
 /// The `--name: value` lines of the rule whose selector is exactly `selector`, in order. A rule
@@ -564,6 +566,12 @@ fn hex(c: Hsla) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_scales_a_translucent_color() {
+        let border = Hsla { h: 0., s: 0., l: 1., a: 0.1 };
+        assert!((alpha(border, 0.6).a - 0.06).abs() < 1e-6);
+    }
 
     #[test]
     fn presets_read_out_of_layout_css() {
