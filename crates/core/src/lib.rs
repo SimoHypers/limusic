@@ -7,6 +7,7 @@ pub mod autopause;
 pub mod blocked;
 pub mod boot;
 pub mod cipher;
+pub mod comments;
 pub mod db;
 pub mod devicelink;
 pub mod discord;

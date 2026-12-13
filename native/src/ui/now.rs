@@ -5,8 +5,8 @@
 //! playing; or the classic cover alone), and the queue and lyrics as tabs beside it. Siblings,
 //! because a cached view that redraws redraws every cached view under it (D24): a hover on the
 //! stage, the heart, a new lyric line or the room's fade would otherwise redraw the queue too.
-// shortcut: no comments tab or mini player (fullscreen video is theater's cinema, theater.rs); the
-// web's switch for the lyric line is always on here.
+// shortcut: no mini player (fullscreen video is theater's cinema, theater.rs); the web's switch for
+// the lyric line is always on here.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -768,19 +768,34 @@ pub(super) fn level_plate(volume: i64, shown: f32, cx: &App) -> Div {
 /// view, a tint of the background so the room still shows; classic, the kit's segmented tabs.
 pub struct NpColumn {
     panels: Entity<Panels>,
+    playback: Entity<Playback>,
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
+    comments_view: Entity<super::comments::CommentsView>,
 }
 
 impl NpColumn {
     pub(super) fn new(
         panels: Entity<Panels>,
+        playback: Entity<Playback>,
         queue_list: Entity<QueueList>,
         lyrics_view: Entity<LyricsView>,
+        comments_view: Entity<super::comments::CommentsView>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
-        NpColumn { panels, queue_list, lyrics_view }
+        // Only whether the track is a local file (no Comments tab), never the position ticks.
+        let mut local = None;
+        cx.observe(&playback, move |_, pb, cx| {
+            let now =
+                pb.read(cx).now.as_ref().map(|s| limusic_core::local::is_local_song(&s.video_id));
+            if now != local {
+                local = now;
+                cx.notify();
+            }
+        })
+        .detach();
+        NpColumn { panels, playback, queue_list, lyrics_view, comments_view }
     }
 }
 
@@ -788,8 +803,29 @@ impl Render for NpColumn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (bg, fg, muted) = (theme.background, theme.foreground, theme.muted_foreground);
+        let (mut tab, big, classic, before) = {
+            let p = self.panels.read(cx);
+            (p.tab, p.big, p.classic, p.before_comments)
+        };
+        // A file on this machine has no YouTube comments: no tab, and the view goes back to the
+        // one open before it (`tabBeforeComments`).
+        let local = self
+            .playback
+            .read(cx)
+            .now
+            .as_ref()
+            .is_some_and(|s| limusic_core::local::is_local_song(&s.video_id));
+        if local && tab == Tab::Comments {
+            tab = before;
+            let panels = self.panels.clone();
+            cx.defer(move |cx| {
+                panels.update(cx, |p, cx| {
+                    p.tab = p.before_comments;
+                    cx.notify();
+                })
+            });
+        }
         let p = self.panels.read(cx);
-        let (tab, big, classic) = (p.tab, p.big, p.classic);
         // Beside the stage it runs to the window's foot; where the bar's card is over it, what it
         // holds stops above the card (D72). Classic keeps it in its padded row.
         let right = f32::from(window.viewport_size().width) - inset(p, window);
@@ -823,15 +859,19 @@ impl Render for NpColumn {
             }
         });
         let panels = self.panels.clone();
-        let tabs = [
+        let all = [
             (Tab::Queue, "Queue01Icon", "player.queue"),
             (Tab::Lyrics, "Mic01Icon", "player.lyrics"),
+            (Tab::Comments, "Comment01Icon", "player.comments"),
         ];
+        let tabs: Vec<_> =
+            all.into_iter().filter(|(x, ..)| !local || *x != Tab::Comments).collect();
+        let picked = tabs.clone();
         let bar = TabBar::new("np-tabs")
             .flex_1()
             .selected_index(tabs.iter().position(|(x, ..)| *x == tab).unwrap_or(0))
             .on_click(move |ix, _, cx| {
-                let to = tabs[*ix].0;
+                let to = picked[*ix].0;
                 panels.update(cx, |p, cx| {
                     p.set_tab(to);
                     cx.notify();
@@ -860,6 +900,7 @@ impl Render for NpColumn {
         let body = match tab {
             Tab::Queue => AnyView::from(self.queue_list.clone()),
             Tab::Lyrics => AnyView::from(self.lyrics_view.clone()),
+            Tab::Comments => AnyView::from(self.comments_view.clone()),
         };
         keep(div())
             .size_full()

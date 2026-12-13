@@ -1508,6 +1508,19 @@ decoded once more; nothing is downloaded twice.
 kit (D34). Measure memory with resident and anonymous memory both, swap off, and say which one a
 number is: btop shows resident memory, Mission Center leaves file pages out.
 
+### D79. Comments are a tab of the player view, and nowhere else (2026-12-13, from the maintainer)
+**Decision:** the playing track's comments are the player view's third tab, after Queue and
+Lyrics, in the new and classic layouts. The player bar has no comments button and there is no
+comments side panel, unlike the Tauri app. The requests and the session that remembers who each
+token was issued to live in core (`comments.rs`, moved out of the Tauri commands, D2). The tab
+fetches only while it is drawn and follows the playing track from `render`, so it never asks
+again for a track whose comments it holds or failed on: only Retry and Reload do.
+**Why:** the maintainer wants the bar kept to what plays; comments are something you read with
+the view open.
+**Binds:** no comments control in the player bar, the mini player or theater mode. With the
+player's tabs turned off (Settings, Appearance) the native app shows no comments; that is open
+until the maintainer settles it.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

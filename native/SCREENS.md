@@ -405,6 +405,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   list holds its state mutably borrowed while it builds rows, and the app panics with "RefCell
   already mutably borrowed" on opening the page. A row's size comes from the window (D32;
   `detail::page_width`, D66), never from the list.
+- **A `ListState` scroll handler runs while the list holds its state**: a `splice` or `reset`
+  from inside it panics the same way. Load the next page from `cx.defer` there (comments,
+  2026-12-13; Library's handler only fetches, so it is safe).
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).

@@ -17,7 +17,7 @@ Last full check: 2026-12-12, `feat/gpui-native` at 38e4b1e4 (the tester-readines
 | [Platforms](#platforms) | Linux only | [Music videos](#music-videos) | Done on Linux |
 | [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
 | [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
-| [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Not started |
+| [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Done (a tab only, D79) |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
@@ -257,7 +257,7 @@ help right now: see "What to test" in [README.md](README.md).
       views in a well, the sound) and the tempo dialog in the ⋮ menu; the saved mark by the title;
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
 - [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
-- [ ] Comments and karaoke buttons
+- [ ] Karaoke button (comments have none here: a tab of the player view only, D79)
 - [ ] Device picker
 - [ ] Skip N seconds
 
@@ -267,7 +267,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 
 - [x] New and classic layouts, tabbed and untabbed (3f9b564d)
 - [x] Lit room, links, heart, menu, cover lyric line (3f9b564d)
-- [ ] Comments tab
+- [x] Comments tab (71991add, D79)
 - [x] The Tauri app's switches: album and year line, ambient light, click on empty space
       (41cc5535)
 - [x] Romanized cover line (2399c762)
@@ -340,7 +340,9 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Comments
 
-- [ ] Panel: sort, replies, like, post, edit, delete, timestamps
+- [x] Tab: sort, paging, replies, like and dislike, post, reply, edit, delete, long comments cut
+      to five lines, timecodes that jump the track (71991add, D79)
+- [ ] With the player's tabs turned off, comments show nowhere (the web's side panel; open, D79)
 
 ### Karaoke
 
