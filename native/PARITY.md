@@ -256,6 +256,8 @@ help right now: see "What to test" in [README.md](README.md).
       side panels running under it, its edge in the accent; the cover opens the album; buttons grouped (modes with a dot,
       views in a well, the sound) and the tempo dialog in the ⋮ menu; the saved mark by the title;
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
+- [x] Clear of the right-hand column when the window has room, the column running to the foot;
+      the volume slider narrows before it leaves (ae871727, D80)
 - [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
 - [ ] Karaoke button (comments have none here: a tab of the player view only, D79)
 - [ ] Device picker
