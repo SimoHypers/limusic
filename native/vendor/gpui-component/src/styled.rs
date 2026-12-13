@@ -270,6 +270,11 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
         return element.border_color(theme.ring);
     }
 
+    // LIMUSIC: a click focusing a button or a switch draws nothing; Tab still shows the line.
+    if !window.last_input_was_keyboard() {
+        return element;
+    }
+
     let gap = rem_size * FOCUS_LINE_GAP;
     let (color, inset) = match line {
         FocusLine::Edge => (theme.ring, Pixels::ZERO),

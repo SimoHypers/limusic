@@ -1416,6 +1416,16 @@ never a constant: every page sizes itself from the window less that, and a chang
 `window.refresh()` so cached pages measure again. A track row is a drag source of
 `sidebar::Dragged`; anything else that takes songs by drop takes that type.
 
+### D74. No focus halo: a field tints its border, a control shows its line on keyboard focus only (2026-12-13, from the maintainer)
+The kit's 3 px halo round a focused control is off (`theme.focus_ring = false` in `theme::apply`).
+A focused text field (or anything else with a border) draws its border in the ring colour; a
+borderless control (a button, a switch) draws the kit's 1 px focus line only when the last input
+was the keyboard (a `LIMUSIC` patch in the kit's `styled::focus_style`), so a click leaves nothing.
+**Why:** the maintainer found the halo round every clicked button and focused field annoying,
+everywhere in the app. Tab still shows where focus is.
+**Binds:** never turn the halo back on for one control; a new focus mark goes through
+`focus_style`.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)
