@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use crate::theme;
 use gpui::{
     div, list, prelude::*, px, radians, Anchor, AnyElement, App, ClickEvent, Context, ElementId,
     Entity, FontWeight, ListAlignment, ListState, MouseButton, SharedString, Subscription,
@@ -805,7 +806,6 @@ impl Sidebar {
             .icon(Icon::new(Hi(name)))
             .with_size(px(16. / 0.75))
             .size(px(28.))
-            .rounded_full()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -977,7 +977,7 @@ impl Sidebar {
                     }))
                     .child(
                         Input::new(&input)
-                            .rounded_full()
+                            .rounded(theme::radius_4xl())
                             // Not `h`: the kit's Input takes that as a multi-line box's height.
                             .min_h(px(32.))
                             .border_color(field)
@@ -1110,7 +1110,6 @@ impl Sidebar {
             .icon(Icon::new(Hi("Sorting01Icon")))
             .with_size(px(14. / 0.75))
             .size(px(24.))
-            .rounded_full()
             .tooltip(t("sort.label"))
             .on_click(|_, _, cx| cx.stop_propagation())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut m, _, _| {
@@ -1275,7 +1274,6 @@ impl Sidebar {
                     .icon(Icon::new(Hi("MoreHorizontalIcon")))
                     .with_size(px(16. / 0.75))
                     .size(px(28.))
-                    .rounded_full()
                     .tooltip(t("a11y.more_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {

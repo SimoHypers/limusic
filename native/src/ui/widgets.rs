@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::theme;
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
     Corners, Div, Entity, Font, FontFeatures, FontStyle, FontWeight, Hsla, ImageCacheError,
@@ -72,7 +73,7 @@ pub(super) fn live_badge(cx: &App, on_art: bool) -> Div {
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .px_2()
         .text_size(px(11.))
         .line_height(px(16.))
@@ -499,7 +500,6 @@ pub(super) fn dialog_footer(
                 .label(t("common.cancel"))
                 .h(px(36.))
                 .px_3()
-                .rounded_full()
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
@@ -508,7 +508,6 @@ pub(super) fn dialog_footer(
                 .label(ok)
                 .h(px(36.))
                 .px_3()
-                .rounded_full()
                 .disabled(off)
                 .when(off, |b| b.cursor_default())
                 .on_click(on_ok),
@@ -534,7 +533,7 @@ pub(super) fn chip(id: impl Into<gpui::ElementId>, label: String, on: bool, cx: 
     button(id)
         .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
         .label(label)
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .h_8()
         .px(px(14.))
         .flex_none()
@@ -553,7 +552,7 @@ pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
         .active(theme.muted)
 }
 
-/// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px circle, the icon at
+/// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px box, the icon at
 /// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
 /// it) to itself, so the bar or card under it does not also take it. A caller can still turn it
 /// into another variant (`.primary()`, `.secondary()`) or size.
@@ -573,7 +572,6 @@ pub(super) fn icon_button(
         // box back to 32px.
         .with_size(px(icon_px / 0.75))
         .size(px(32.))
-        .rounded_full()
         .tooltip(label)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {

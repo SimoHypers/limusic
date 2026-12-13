@@ -1724,7 +1724,6 @@ impl DetailPage {
         let page = cx.entity().downgrade();
         let picker = button("playlist-sort")
             .custom(ghost(lit(key != sort::DEFAULT), cx))
-            .rounded_full()
             .px_3()
             .icon(Icon::new(Hi("Sorting01Icon")))
             .label(label)
@@ -1850,7 +1849,7 @@ impl DetailPage {
                 .icon(Icon::new(Hi(if subscribed { "FavouriteIconFill" } else { "FavouriteIcon" })))
                 .with_size(px(20. / 0.75))
                 .size(px(40.))
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .tooltip(t(if subscribed { "artist.unsubscribe" } else { "artist.subscribe" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_subscribed(channel.clone(), who.clone(), !subscribed, cx)
@@ -2263,7 +2262,6 @@ impl DetailPage {
                     .child(
                         button("more-retry")
                             .outline()
-                            .rounded_full()
                             .px_3()
                             .label(t("common.try_again"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2584,7 +2582,7 @@ fn badge(icon_name: &'static str, label: impl Into<SharedString>, cx: &App) -> A
         .gap_1p5()
         .h(px(26.))
         .px_2p5()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .bg(bg.opacity(0.35))
         .border_1()
         .border_color(fg.opacity(0.14))
@@ -2645,7 +2643,7 @@ fn solid(
         .bg(fill)
         .icon(Icon::new(Hi(icon_name)))
         .label(label)
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .h(px(40.))
         .px(px(pad))
         .font_weight(FontWeight::SEMIBOLD)
@@ -2657,7 +2655,7 @@ fn outline(id: &'static str, icon_name: &'static str, label: String) -> Button {
         .outline()
         .icon(Icon::new(Hi(icon_name)))
         .label(label)
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .h(px(40.))
         .px(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -2678,7 +2676,7 @@ fn more_button(
         .icon(Icon::new(Hi("MoreVerticalIcon")))
         .with_size(px(20. / 0.75))
         .size(px(40.))
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .tooltip(t("a11y.more_options"))
         .dropdown_menu_with_anchor(Anchor::TopLeft, menu)
 }

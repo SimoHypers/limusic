@@ -48,7 +48,7 @@ impl Settings {
                     )
                     .child(
                         div()
-                            .rounded_full()
+                            .rounded(theme::radius_4xl())
                             .bg(primary.opacity(0.12))
                             .px_2()
                             .py(px(2.))
@@ -70,7 +70,6 @@ impl Settings {
         let link = |id: &'static str, icon: &'static str, label: String, url: &'static str| {
             widgets::button(id)
                 .secondary()
-                .rounded_full()
                 .px_3()
                 .icon(Icon::new(Hi(icon)))
                 .label(label)
@@ -78,7 +77,6 @@ impl Settings {
         };
         let report = widgets::button("report-issue")
             .primary()
-            .rounded_full()
             .px_3()
             .label(t("settings.about.report_issue_button"))
             .on_click(move |_, _, cx| cx.open_url(&bug_form(&version)));

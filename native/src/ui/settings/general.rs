@@ -86,7 +86,7 @@ impl Settings {
                 .items_center()
                 .gap_2()
                 .px_3()
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .border_1()
                 .border_color(input)
                 .bg(input.opacity(0.3 + 0.2 * h.t))

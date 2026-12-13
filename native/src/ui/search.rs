@@ -747,7 +747,7 @@ impl SearchPage {
                     )
                     .child(
                         Input::new(&self.input)
-                            .rounded_full()
+                            .rounded(theme::radius_4xl())
                             // Not `h`: the kit's Input takes that as a multi-line box's height.
                             .min_h(px(48.))
                             .pl_4()
@@ -792,7 +792,7 @@ impl SearchPage {
                 .id(("recent", i))
                 .flex()
                 .items_center()
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .bg(fg.opacity(0.05))
                 .hover(move |s| s.bg(fg.opacity(0.1)))
                 .text_sm()
@@ -820,7 +820,7 @@ impl SearchPage {
                         .id(("recent-forget", i))
                         .mr_1()
                         .size_6()
-                        .rounded_full()
+                        .rounded(theme::radius_4xl())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -975,7 +975,7 @@ impl SearchPage {
             .into_any_element();
         }
         if self.searching {
-            let line = |w: f32| Skeleton::new().mb_4().h_6().w(px(w)).rounded(px(4.));
+            let line = |w: f32| Skeleton::new().mb_4().h_6().w(px(w)).rounded(theme::radius_md());
             return div()
                 .flex()
                 .flex_col()
@@ -1167,7 +1167,6 @@ impl SearchPage {
             .icon(Icon::new(Hi("MoreVerticalIcon")))
             .with_size(px(20. / 0.75))
             .size(px(36.))
-            .rounded_full()
             .tooltip(t("a11y.more_options"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |m, window, cx| {
                 cards::item_menu(m, &menu_item, window, cx)
@@ -1349,7 +1348,7 @@ impl SearchPage {
                 let top = if self.recent.is_empty() { 16. } else { 40. };
                 pad(div()
                     .pt(px(top))
-                    .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(px(4.)))
+                    .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(theme::radius_md()))
                     .children((0..2).map(|r| {
                         div().flex().gap(px(TILE_GAP)).when(r > 0, |d| d.pt(px(TILE_GAP))).children(
                             (0..cols).map(|_| {

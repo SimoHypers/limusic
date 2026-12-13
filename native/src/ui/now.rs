@@ -565,7 +565,7 @@ impl NowPlaying {
             .icon(Icon::new(Hi("MoreVerticalIcon")))
             .with_size(px(20. / 0.75))
             .size(px(40.))
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .tooltip(t("a11y.track_options"))
             .on_click(|_, _, cx| cx.stop_propagation())
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
@@ -737,7 +737,7 @@ pub(super) fn level_plate(volume: i64, shown: f32, cx: &App) -> Div {
             .gap_2()
             .px_2()
             .py_3()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover.opacity(0.9))

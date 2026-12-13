@@ -510,7 +510,7 @@ pub(super) fn row_face(
     let more = if live {
         hover::menu_spot(SharedString::from(format!("{id}-more")))
             .flex_none()
-            .rounded_full()
+            .rounded(theme::radius_md())
             .child(dots)
             .into_any_element()
     } else {

@@ -289,7 +289,7 @@ pub fn control(window: &Window, cx: &App) -> impl IntoElement {
         .h(px(28.))
         .pl(px(if invite { 10. } else { 4. }))
         .pr(px(if named { 10. } else { 4. }))
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .when(!named, |b| b.tooltip(label.clone()))
         .child(
             div()
@@ -507,7 +507,7 @@ fn saved_row(i: usize, s: Value, cx: &App) -> impl IntoElement {
                     .id(("saved-remove", i))
                     .flex_none()
                     .p(px(2.))
-                    .rounded(px(4.))
+                    .rounded(theme::radius_sm())
                     .cursor_pointer()
                     .text_color(muted)
                     .hover(|d| d.text_color(destructive))

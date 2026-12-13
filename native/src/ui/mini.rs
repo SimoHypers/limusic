@@ -446,7 +446,7 @@ fn live_badge(cx: &App) -> impl IntoElement {
             .items_center()
             .gap(px(6.))
             .px_2()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .bg(gpui::black().opacity(0.35))
             .text_color(gpui::white())
             .text_size(px(11.))

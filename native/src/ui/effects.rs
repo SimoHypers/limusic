@@ -358,7 +358,6 @@ pub fn open(window: &mut Window, cx: &mut App) {
                             )))
                             .label(t("dialogs.tempo_pitch.reset_all"))
                             .px_3()
-                            .rounded_full()
                             .disabled(original)
                             .when(original, |b| b.cursor_default())
                             .on_click(move |_, _, cx| {
@@ -370,7 +369,6 @@ pub fn open(window: &mut Window, cx: &mut App) {
                             .primary()
                             .label(t("common.done"))
                             .px_3()
-                            .rounded_full()
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
@@ -746,7 +744,6 @@ impl Effects {
                                     "common.save"
                                 }))
                                 .px_3()
-                                .rounded_full()
                                 .disabled(trimmed.is_empty())
                                 .on_click(move |_, _, cx| {
                                     let _ = save.update(cx, |this, cx| this.save(cx));
@@ -757,7 +754,6 @@ impl Effects {
                                 .custom(widgets::ghost(theme.foreground, cx))
                                 .label(t("common.cancel"))
                                 .px_3()
-                                .rounded_full()
                                 .on_click(move |_, _, cx| {
                                     let _ = cancel.update(cx, |this, cx| {
                                         this.naming = false;
