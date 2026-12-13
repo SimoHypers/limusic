@@ -1454,6 +1454,24 @@ the player bar's card, or 12 px from the window's foot when nothing plays, at 40
 **Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
 with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
 
+### D77. The titlebar: a search field in the middle, status only for what is on (2026-12-13, from the maintainer)
+The bar keeps back, forward and refresh at the left. The middle, where the web prints the app's
+name, is a search field that opens the Ctrl+K palette; under 760 px it folds to a search button
+after refresh. The palette also opens links: a pasted YouTube Music or Listen Together room link is
+its only row, and a link already on the clipboard is offered when it opens with nothing typed, so a
+copied link opens with Ctrl+K and Enter. The web's Open link button and dialog are not carried
+over. At the right, Discord and Last.fm each show only while switched on (presence on, an account
+connected): Discord's dot says whether the Discord app is listening (green) or not (amber), Last.fm
+carries a tick, and each opens a card with its status, its Settings tab and a way to turn it off.
+Then Listen Together, theater and the mini player, a hairline, and the account: a filled Sign in
+pill while signed out, a round chip with the picture when signed in.
+**Why:** the maintainer asked for a redesign with link pasting, Discord and Last.fm status that
+stay out of the way for people who use neither, and sign-in up front, and picked this of three
+directions. The web's bar showed both integrations to everyone and spent a button on a dialog the
+palette can host.
+**Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
+open something by link goes through `palette::link_of`, not a dialog of its own.
+
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
 - (none open; Phase 4's exit settled by D36)

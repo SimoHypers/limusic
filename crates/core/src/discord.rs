@@ -42,7 +42,9 @@
 //! which Discord dropped — leaving the card stuck as an elapsed counter with no progress bar.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
@@ -224,9 +226,15 @@ struct Track {
 /// is then a no-op.
 pub struct DiscordHandle {
     tx: Sender<Msg>,
+    connected: Arc<AtomicBool>,
 }
 
 impl DiscordHandle {
+    /// Whether a Discord client is listening right now: on, and Discord running.
+    pub fn connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
     pub fn set_track(&self, item: &SongItem) {
         let local = crate::local::is_local_song(&item.video_id);
         let _ = self.tx.send(Msg::Track(Box::new(Track {
@@ -285,11 +293,13 @@ pub fn spawn(enabled: bool, cfg: RpcConfig) -> Option<DiscordHandle> {
         return None;
     }
     let (tx, rx) = channel::<Msg>();
+    let connected = Arc::new(AtomicBool::new(false));
+    let flag = connected.clone();
     match std::thread::Builder::new()
         .name("discord-rpc".into())
-        .spawn(move || run(rx, Presence::new(enabled, cfg)))
+        .spawn(move || run(rx, Presence::new(enabled, cfg), flag))
     {
-        Ok(_) => Some(DiscordHandle { tx }),
+        Ok(_) => Some(DiscordHandle { tx, connected }),
         Err(e) => {
             tracing::warn!(error = %e, "discord-rpc thread spawn failed");
             None
@@ -297,11 +307,12 @@ pub fn spawn(enabled: bool, cfg: RpcConfig) -> Option<DiscordHandle> {
     }
 }
 
-fn run(rx: Receiver<Msg>, mut p: Presence) {
+fn run(rx: Receiver<Msg>, mut p: Presence, connected: Arc<AtomicBool>) {
     // Sync once up front: when presence is already enabled at launch this opens the socket now,
     // rather than on the first song — the loop below would otherwise just block on `recv`.
     let mut wait = p.sync();
     loop {
+        connected.store(p.client.is_some(), Ordering::Relaxed);
         // Block for the first message, then drain everything queued behind it so a burst
         // (Track + Duration + Playing on a track change) becomes one push, not three — and so a
         // backlog applies in order before we decide what to show.
@@ -940,7 +951,7 @@ mod tests {
     #[test]
     fn tempo_adjusted_ticks_stay_on_discords_timeline() {
         let (tx, rx) = channel();
-        let discord = DiscordHandle { tx };
+        let discord = DiscordHandle { tx, connected: Arc::default() };
         for (speed, duration, position) in
             [(0.5, 480.0, 120.0), (1.0, 240.0, 60.0), (1.25, 192.0, 48.0), (2.0, 120.0, 30.0)]
         {

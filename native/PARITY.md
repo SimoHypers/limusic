@@ -65,6 +65,9 @@ help right now: see "What to test" in [README.md](README.md).
 ### Shell and navigation
 
 - [x] Own titlebar
+- [x] Past the Tauri app (D77): the titlebar redesigned, a search field in the middle that opens
+      the Ctrl+K palette, Discord and Last.fm status shown only once switched on, a filled Sign in
+      button while signed out (topbar)
 - [x] Sidebar: Home, Search, Library, Settings and playlists
 - [x] Back and forward
 - [x] Account menu
@@ -74,12 +77,13 @@ help right now: see "What to test" in [README.md](README.md).
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Titlebar entry: Listen Together (b0a1861f)
-- [ ] Titlebar entry: Discord
+- [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (topbar, D77)
 - [x] New playlist button (8aa6a7cc)
 - [x] Command palette (18ffbefd)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
-- [ ] Open link dialog
+- [x] Open link: a pasted link in the Ctrl+K palette, or the copied one offered on open (topbar,
+      D77). Spotify links and the collaboration invite prompt wait on their own items
 - [ ] Update banner
 - [ ] Changelog
 - [ ] Recap banner
@@ -389,8 +393,8 @@ Windows and macOS are under [Platforms](#platforms).
       (b0a1861f)
 - [x] Titlebar button with the in-room dot; "joined" and engine notices as toasts (b0a1861f). The
       dot does not ping: a ping redraws the window every frame for as long as the room lasts
-- [ ] Room links from outside (`limusic://listen/...`): needs the Open link dialog and the URL
-      scheme
+- [ ] Room links from outside (`limusic://listen/...`): needs the URL scheme (a pasted room link
+      already opens from the Ctrl+K palette, D77)
 
 ### Spotify import
 

@@ -279,20 +279,33 @@ pub fn control(window: &Window, cx: &App) -> impl IntoElement {
             .with_transformation(Transformation::rotate(percentage(if a.open { 0.5 } else { 0. })))
             .into_any_element()
     };
+    // Signed out and idle, the one filled button in the bar: signing in is what the app needs
+    // first. Signed in, a round chip around the picture, the name beside it when there is room.
+    let invite = !signed && a.busy == Busy::No;
+    let named = wide || invite;
     let trigger = button("account")
-        .custom(ghost(fg, cx))
-        .h_full()
-        .px(px(10.))
-        .rounded(px(0.))
-        .when(!wide, |b| b.tooltip(label.clone()))
+        .when(invite, |b| b.primary())
+        .when(!invite, |b| b.custom(ghost(fg, cx)))
+        .h(px(28.))
+        .pl(px(if invite { 10. } else { 4. }))
+        .pr(px(if named { 10. } else { 4. }))
+        .rounded_full()
+        .when(!named, |b| b.tooltip(label.clone()))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .text_xs()
-                .child(avatar(thumb_url.as_deref(), 20., cx))
-                .when(wide, |d| {
+                .child(if invite {
+                    icon("UserIcon")
+                        .size(px(14.))
+                        .text_color(theme.primary_foreground)
+                        .into_any_element()
+                } else {
+                    avatar(thumb_url.as_deref(), 20., cx)
+                })
+                .when(named, |d| {
                     d.child(
                         div()
                             .max_w(px(112.))
@@ -302,7 +315,7 @@ pub fn control(window: &Window, cx: &App) -> impl IntoElement {
                     )
                 })
                 // Narrow, the arrow goes, but not the sign that a sign-in is under way.
-                .when(wide || a.busy != Busy::No, |d| d.child(trailing)),
+                .when(!invite && (wide || a.busy != Busy::No), |d| d.child(trailing)),
         );
     Popover::new("account-menu")
         .anchor(Anchor::TopRight)
@@ -514,7 +527,7 @@ fn saved_row(i: usize, s: Value, cx: &App) -> impl IntoElement {
 
 /// The web's `outline` `sm` button with its icon and label at the start, as the account menu has
 /// them: centred, each label's width would put every icon at a different x.
-fn action(
+pub(super) fn action(
     id: &'static str,
     name: &'static str,
     label: String,

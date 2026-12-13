@@ -1453,7 +1453,9 @@ impl Render for Sidebar {
                 window,
                 cx,
                 |this, window, cx| {
-                    let _ = this.shell.update(cx, |s, cx| s.open_settings(window, cx));
+                    let _ = this.shell.update(cx, |s, cx| {
+                        s.open_settings(super::settings::Tab::General, window, cx)
+                    });
                 },
             ));
         let rows =
