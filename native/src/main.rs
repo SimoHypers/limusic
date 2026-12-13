@@ -67,7 +67,12 @@ fn main() {
     engine.start();
     tray::init(state.clone(), tx);
 
-    gpui_platform::application().with_assets(front::Assets).run(move |cx| {
+    let app = gpui_platform::application().with_assets(front::Assets);
+    // macOS: ✕ closes the window only and the app stays in the Dock; its icon then reopens
+    // the window (`applicationShouldHandleReopen`, `ui::close_main`).
+    #[cfg(target_os = "macos")]
+    app.on_reopen(|cx| ui::show_main(cx));
+    app.run(move |cx| {
         gpui_component::init(cx);
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
