@@ -67,7 +67,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Own titlebar
 - [x] Past the Tauri app (D77): the titlebar redesigned, a search field in the middle that opens
       with the typeahead and Ctrl+K named beside it, Discord and Last.fm status shown only once
-      switched on, a filled Sign in button while signed out, the web's filled Discord mark (topbar)
+      switched on, a filled Sign in button while signed out, the web's filled Discord mark (c2538068, c14ab45a, 389f35bf; merged edfabfc3)
 - [x] Sidebar: Home, Search, Library, Settings and playlists
 - [x] Back and forward
 - [x] Account menu
@@ -77,13 +77,13 @@ help right now: see "What to test" in [README.md](README.md).
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Titlebar entry: Listen Together (b0a1861f)
-- [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (topbar, D77)
+- [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)
 - [x] Command palette (18ffbefd)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
-      offered there (topbar, D77). Spotify links and the collaboration invite prompt wait on their own items
+      offered there (c2538068, c14ab45a, D77). Spotify links and the collaboration invite prompt wait on their own items
 - [ ] Update banner
 - [ ] Changelog
 - [ ] Recap banner
