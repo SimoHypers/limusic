@@ -264,7 +264,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] The Tauri app's switches: album and year line, ambient light, click on empty space
       (41cc5535)
 - [x] Romanized cover line (2399c762)
-- [ ] Adaptive colours
+- [x] Adaptive colours: the cover's colour as the accent and in the fills, in one step (e81afa66, D75)
 
 ### Queue
 
@@ -430,8 +430,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
       diagnostics
-- [ ] Appearance: font files, matugen, artwork accent, zoom and scale, app icon, header blur,
-      now-playing pill, lyric styling
+- [x] Appearance: Adapt colors to artwork (e81afa66, D75)
+- [ ] Appearance: font files, matugen, zoom and scale, app icon, header blur, now-playing pill,
+      lyric styling
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
