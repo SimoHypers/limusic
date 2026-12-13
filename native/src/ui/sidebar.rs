@@ -110,6 +110,17 @@ impl Part {
         })
     }
 
+    /// Its heading's icon; the three kinds share the Library page's tab icons.
+    fn icon(self) -> &'static str {
+        match self {
+            Part::Pinned => "Pin02Icon",
+            Part::Recent => "HourglassIcon",
+            Part::Playlists => "Playlist02Icon",
+            Part::Albums => "MusicNoteSquare02Icon",
+            Part::Artists => "UserSharingIcon",
+        }
+    }
+
     /// The kind of card it lists, for the parts that are one kind.
     fn kind(self) -> Option<&'static str> {
         match self {
@@ -1075,6 +1086,7 @@ impl Sidebar {
                         -std::f32::consts::FRAC_PI_2 * turn,
                     ))),
             )
+            .child(icon(part.icon()).size(px(14.)).flex_none().text_color(c))
             .child(
                 div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(c).child(part.label()),
             )

@@ -196,6 +196,7 @@ icons!(
     HeadphonesIcon,
     HistoryIcon,
     Home01Icon,
+    HourglassIcon,
     ImageAdd02Icon,
     InfinityIcon,
     InformationCircleIcon,
