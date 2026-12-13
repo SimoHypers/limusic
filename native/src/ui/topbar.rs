@@ -10,13 +10,12 @@ use std::time::Duration;
 use gpui::Focusable as _;
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, App, Context, Entity,
-    EventEmitter, FontWeight, Global, Hsla, ImageSource, Keystroke, MouseButton, Window,
+    EventEmitter, FontWeight, Global, Hsla, ImageSource, MouseButton, Window,
 };
+use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState};
-use gpui_component::kbd::Kbd;
 use gpui_component::popover::Popover;
-use gpui_component::Sizable as _;
 use gpui_component::{ActiveTheme as _, TitleBar};
 use innertube::BrowseItem;
 use limusic_core::state::AppState;
@@ -147,10 +146,50 @@ fn plain(
     })
 }
 
-/// The field's width: a third of the window between 260 and 480 px, so the sides keep their room.
-/// Its typeahead takes the same width.
-fn field_width(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().width) * 0.3).clamp(260., 480.)
+/// Where the field sits in the free space between the bar's two sides, `(x0, x1)` in the window,
+/// as the last frame laid it out: its left offset in that space and its width. Centred on the
+/// window when it can be at a useful width, else centred in the space; up to 520 px. `None` when
+/// even the space is too narrow: the bar shows a search button there instead.
+fn place(room: (f32, f32), window_w: f32) -> Option<(f32, f32)> {
+    const PAD: f32 = 12.;
+    const MAX: f32 = 520.;
+    let (x0, x1) = room;
+    let space = x1 - x0;
+    if space < 220. {
+        return None;
+    }
+    let mid = window_w / 2.;
+    let centred = 2. * (mid - x0).min(x1 - mid) - 2. * PAD;
+    Some(if centred >= 320. {
+        let w = centred.min(MAX);
+        (mid - w / 2. - x0, w)
+    } else {
+        let w = (space - 2. * PAD).min(MAX);
+        ((space - w) / 2., w)
+    })
+}
+
+/// The panel under the field is never narrower than this: its rows carry a picture and two lines.
+const PANEL_MIN: f32 = 400.;
+
+/// A key as a keycap: a raised edge at the bottom, the label centred on it.
+fn keycap(label: &str, fg: Hsla, muted: Hsla) -> gpui::Div {
+    div()
+        .h(px(18.))
+        .min_w(px(18.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_b_2()
+        .border_color(fg.opacity(0.1))
+        .bg(fg.opacity(0.05))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(muted)
+        .child(label.to_owned())
 }
 
 /// The search field in the middle (`SearchSuggest.svelte`, as Home's): YouTube's suggestions as
@@ -159,6 +198,8 @@ fn field_width(window: &Window) -> f32 {
 /// right, opens the palette.
 pub(super) struct TopSearch {
     input: Entity<InputState>,
+    /// The free space between the bar's sides, from the shell's last frame (`place`).
+    pub(super) room: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
     typeahead: Typeahead,
     /// The link the panel offers: the field's text, or the clipboard's (`copied`).
     link: Option<(String, Link)>,
@@ -213,7 +254,30 @@ impl TopSearch {
             _ => {}
         })
         .detach();
-        TopSearch { input, typeahead: Typeahead::default(), link: None, copied: false }
+        TopSearch {
+            input,
+            room: Default::default(),
+            typeahead: Typeahead::default(),
+            link: None,
+            copied: false,
+        }
+    }
+
+    /// The field's offset and width this frame, or `None` while it folds to a button.
+    pub(super) fn place(&self, window: &Window) -> Option<(f32, f32)> {
+        place(self.room.get()?, f32::from(window.viewport_size().width))
+    }
+
+    /// Empty the field and shut what hangs off it. `set_value` sends no change of its own.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| {
+            i.set_value("", window, cx);
+            i.focus(window, cx);
+        });
+        self.typeahead.close();
+        self.link = None;
+        self.copied = false;
+        cx.notify();
     }
 
     fn focused(&self, window: &Window, cx: &App) -> bool {
@@ -327,68 +391,158 @@ impl Host for TopSearch {
 
 impl Render for TopSearch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = field_width(window);
+        let Some((left, width)) = self.place(window) else { return div().into_any_element() };
         let theme = cx.theme();
-        let (fg, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+        let (fg, muted, ring) = (theme.foreground, theme.muted_foreground, theme.ring);
+        let (border, solid) = (theme.border, theme.background);
         let focused = self.focused(window, cx);
-        let keys = if cfg!(target_os = "macos") { "cmd-k" } else { "ctrl-k" };
-        let keys = Keystroke::parse(keys).map(|k| Kbd::format(&k)).unwrap_or_default();
-        // Ctrl+K named at the right: the palette, which searches from anywhere.
-        let palette_key = motion::hovered("title-palette-key", move |h, _, _| {
-            let el = div()
-                .id("title-palette-key")
-                .flex_none()
-                .px_1p5()
-                .py(px(1.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(border)
-                .bg(fg.opacity(0.04 + 0.04 * h.t))
-                .text_size(px(11.))
-                .text_color(motion::mix(muted, fg, h.t))
-                .cursor_pointer()
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(t("dialogs.link.command_menu"))
-                        .build(window, cx)
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, window, cx| palette::toggle(window, cx))
-                .child(keys.clone());
-            h.track(el).into_any_element()
-        });
+        let typed = !self.input.read(cx).value().is_empty();
+        let panel_w = width.max(PANEL_MIN);
         let panel = if !focused {
             None
         } else if self.link.is_some() {
-            Some(self.link_panel(width, cx))
+            Some(self.link_panel(panel_w, cx))
         } else {
-            self.typeahead.open.as_ref().map(|s| suggest::panel(s, width, false, cx))
+            self.typeahead.open.as_ref().map(|s| suggest::panel(s, panel_w, false, cx))
         };
-        suggest::keys(div().id("title-search").relative().w(px(width)), cx)
-            // A link takes Enter before the field's own search.
-            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
-                if this.link.is_some() && this.focused(window, cx) {
-                    this.open(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                if this.link.take().is_some() {
-                    this.copied = false;
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }))
-            // The kit's bar starts a window move on a press anywhere in it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(panel)
-            .child(
-                Input::new(&self.input)
-                    .small()
+
+        // At the right: the palette's keys while the field is empty, a clear button once it is not.
+        let end = if typed {
+            let this = cx.entity().downgrade();
+            motion::hovered("title-search-clear", move |h, _, _| {
+                let el = div()
+                    .id("title-search-clear")
+                    .size(px(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded_full()
-                    .text_xs()
-                    .prefix(icon("Search01Icon").size(px(14.)).mr_1().text_color(muted))
-                    .suffix(palette_key),
+                    .bg(fg.opacity(0.08 * h.t))
+                    .cursor_pointer()
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("dialogs.link.clear"))
+                            .build(window, cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.clear(window, cx));
+                    })
+                    .child(
+                        icon("Cancel01Icon").size(px(12.)).text_color(motion::mix(muted, fg, h.t)),
+                    );
+                h.track(el).into_any_element()
+            })
+            .into_any_element()
+        } else {
+            // Ctrl+K (Cmd+K): the palette, which searches from anywhere.
+            let keys: &[&str] =
+                if cfg!(target_os = "macos") { &["⌘", "K"] } else { &["Ctrl", "K"] };
+            motion::hovered("title-palette-key", move |h, _, _| {
+                let el = div()
+                    .id("title-palette-key")
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .opacity(0.8 + 0.2 * h.t)
+                    .cursor_pointer()
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new(t("dialogs.link.command_menu"))
+                            .build(window, cx)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, window, cx| palette::toggle(window, cx))
+                    .children(keys.iter().map(|k| keycap(k, fg, motion::mix(muted, fg, h.t))));
+                h.track(el).into_any_element()
+            })
+            .into_any_element()
+        };
+
+        let input = self.input.clone();
+        let field = motion::hovered("title-search-box", move |h, _, _| {
+            let lit = if focused { 1. } else { h.t };
+            let el = div()
+                .id("title-search-box")
+                .w(px(width))
+                .h(px(28.))
+                .pl(px(11.))
+                .pr(px(5.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_full()
+                .border_1()
+                .border_color(if focused {
+                    ring
+                } else {
+                    motion::mix(border, fg.opacity(0.16), h.t)
+                })
+                .bg(if focused { solid } else { fg.opacity(0.05 + 0.03 * lit) })
+                .cursor_text()
+                .child(icon("Search01Icon").size(px(14.)).flex_none().text_color(muted))
+                .child(
+                    div().flex_1().min_w_0().h(px(18.)).flex().items_center().child(
+                        Input::new(&input)
+                            .appearance(false)
+                            .h(px(18.))
+                            .px_0()
+                            .py_0()
+                            .text_size(px(13.))
+                            .line_height(px(18.)),
+                    ),
+                )
+                .child(end);
+            h.track(el).into_any_element()
+        });
+
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .pl(px(left))
+            .child(
+                suggest::keys(div().id("title-search").relative(), cx)
+                    // A link takes Enter before the field's own search.
+                    .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                        if this.link.is_some() && this.focused(window, cx) {
+                            this.open(window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                        if this.link.take().is_some() {
+                            this.copied = false;
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    }))
+                    // The kit's bar starts a window move on a press anywhere in it; a press on
+                    // the frame round the text still puts the caret in it.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.input.update(cx, |i, cx| i.focus(window, cx))
+                    }))
+                    .children(panel)
+                    .child(field),
             )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place;
+
+    #[test]
+    fn the_field_centres_on_the_window_while_it_can() {
+        // A 1200 px window, the free space from 150 to 900: centred on 600, 520 wide.
+        assert_eq!(place((150., 900.), 1200.), Some((190., 520.)));
+        // Off-centre sides squeeze a centred field under 320: centred in the space instead.
+        let (left, w) = place((150., 560.), 800.).unwrap();
+        assert_eq!((left, w), (12., 386.));
+        // No room at all: the button.
+        assert_eq!(place((150., 360.), 640.), None);
     }
 }
 
@@ -585,9 +739,10 @@ impl Shell {
         });
         let nav = self.nav.read(cx);
         let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
-        // Below this the field would run into the sides: a search button after the browser's
-        // group takes its place, and opens the palette.
-        let roomy = window.viewport_size().width >= px(960.);
+        // Where there is no room for the field, a search button that opens the palette.
+        let search = self.top_search.clone();
+        let folded = search.read(cx).place(window).is_none();
+        let room = search.read(cx).room.clone();
         let status = cx.global::<Status>();
         let (discord, live, lastfm) =
             (status.discord_on, status.discord_live, status.lastfm.clone());
@@ -668,28 +823,34 @@ impl Shell {
                         nav::refresh(cx);
                     },
                 ))
-                .when(!roomy, |d| {
-                    d.child(plain(
-                        "title-search-narrow",
-                        "Search01Icon",
-                        16.,
-                        t("dialogs.link.search_or_paste"),
-                        true,
-                        true,
-                        palette::toggle,
-                    ))
-                })
-                // The free space between the sides, the window still dragging by it.
+                // The free space between the sides, the window still dragging by it. Measured
+                // each frame: the field centres on the window from it (`place`).
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .px_4()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .when(roomy, |d| d.child(self.top_search.clone())),
+                        .on_prepaint(move |b, window, _| {
+                            let at = (f32::from(b.origin.x), f32::from(b.origin.x + b.size.width));
+                            if room.get() != Some(at) {
+                                room.set(Some(at));
+                                window.refresh();
+                            }
+                        })
+                        .when(folded, |d| {
+                            d.child(plain(
+                                "title-search-narrow",
+                                "Search01Icon",
+                                16.,
+                                t("dialogs.link.search_or_paste"),
+                                true,
+                                true,
+                                palette::toggle,
+                            ))
+                        })
+                        .when(!folded, |d| d.child(search)),
                 )
                 .children(discord)
                 .children(lastfm)

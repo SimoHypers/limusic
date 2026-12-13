@@ -551,5 +551,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A bake keyed on a theme colour runs again on every song change** while Adapt colors to
   artwork is on (D75): the cover's colour retints the background, card and primary. Keep such a
   bake cheap or on a background thread, and never animate the theme's colours.
+- **A field in a tight bar is our own frame around `Input::appearance(false)`** with `h`,
+  `line_height` and `text_size` set, the icon and the end controls as flex siblings. The kit's
+  sized `Input` forces its own height, padding and a 1.25 rem line under the frame, and the icon
+  and text sat off one another in a 28 px pill (titlebar, D77).
+- **Something placed from where its neighbours end (a field centred on the window between two
+  sides of varying width) measures its slot with `gpui_base::ElementExt::on_prepaint` into a
+  `Cell`, and calls `window.refresh()` only when the slot moved.** Fold to a smaller form from
+  the slot, never from the window width: the sides change with what is switched on (D77).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
