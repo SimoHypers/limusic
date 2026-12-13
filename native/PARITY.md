@@ -66,8 +66,8 @@ help right now: see "What to test" in [README.md](README.md).
 
 - [x] Own titlebar
 - [x] Past the Tauri app (D77): the titlebar redesigned, a search field in the middle that opens
-      the Ctrl+K palette, Discord and Last.fm status shown only once switched on, a filled Sign in
-      button while signed out (topbar)
+      with the typeahead and Ctrl+K named beside it, Discord and Last.fm status shown only once
+      switched on, a filled Sign in button while signed out, the web's filled Discord mark (topbar)
 - [x] Sidebar: Home, Search, Library, Settings and playlists
 - [x] Back and forward
 - [x] Account menu
@@ -82,8 +82,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Command palette (18ffbefd)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
-- [x] Open link: a pasted link in the Ctrl+K palette, or the copied one offered on open (topbar,
-      D77). Spotify links and the collaboration invite prompt wait on their own items
+- [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
+      offered there (topbar, D77). Spotify links and the collaboration invite prompt wait on their own items
 - [ ] Update banner
 - [ ] Changelog
 - [ ] Recap banner

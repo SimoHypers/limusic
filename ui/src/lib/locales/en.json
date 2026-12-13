@@ -1396,7 +1396,8 @@
 			"invalid_link": "That is not a YouTube Music or Spotify link",
 			"search_or_paste": "Search or paste a link",
 			"open_copied": "Open copied link",
-			"room": "Listen Together room"
+			"room": "Listen Together room",
+			"command_menu": "Command menu"
 		},
 		"collab_invite": {
 			"desc": "You’ve been invited to collaborate on this playlist. Joining lets you add songs and saves it to your library.",

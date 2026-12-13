@@ -88,12 +88,12 @@ fn picks(link: bool, items: usize, queries: usize, searchable: bool) -> Vec<Pick
 
 /// Something a pasted link opens: a YouTube Music page or song, or a Listen Together room.
 #[derive(Clone, Debug, PartialEq)]
-enum Link {
+pub(super) enum Link {
     Yt(LinkTarget),
     Room(String),
 }
 
-fn link_of(text: &str) -> Option<Link> {
+pub(super) fn link_of(text: &str) -> Option<Link> {
     if invite::parse_link(text).is_some() {
         return Some(Link::Room(text.trim().to_owned()));
     }
@@ -103,7 +103,7 @@ fn link_of(text: &str) -> Option<Link> {
 /// Open what a link points at (`LinkDialog`'s `open`): a song plays with its radio behind it, from
 /// the link's start; a page opens; a room link fills in Listen Together's Join form and leaves the
 /// click on Join to the user, since joining hands the host the player.
-fn open_link(link: Link, window: &mut Window, cx: &mut App) {
+pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
     let target = match link {
         Link::Room(text) => return together::open_invite(text, window, cx),
         Link::Yt(target) => target,
@@ -126,7 +126,7 @@ fn open_link(link: Link, window: &mut Window, cx: &mut App) {
 }
 
 /// The kind a link opens, as its row names it.
-fn link_kind(link: &Link) -> String {
+pub(super) fn link_kind(link: &Link) -> String {
     match link {
         Link::Room(_) => t("dialogs.link.room"),
         Link::Yt(target) => t(match target.kind {

@@ -538,6 +538,8 @@ pub struct Shell {
     panels: Entity<Panels>,
     home: Entity<HomePage>,
     search: Entity<SearchPage>,
+    /// The titlebar's search field and its typeahead.
+    top_search: Entity<topbar::TopSearch>,
     library: Entity<LibraryPage>,
     history: Entity<HistoryPage>,
     stats: Entity<StatsPage>,
@@ -672,6 +674,17 @@ impl Shell {
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
         subs.push(home_search);
+        // The titlebar's field searches the same way.
+        let top_search = cx.new(|cx| topbar::TopSearch::new(window, cx));
+        let to_search = search.clone();
+        subs.push(cx.subscribe_in(
+            &top_search,
+            window,
+            move |_, _, ev: &home::Search, window, cx| {
+                to_search.update(cx, |s, cx| s.run(ev.0.clone(), window, cx));
+                nav::go(Page::Search, cx);
+            },
+        ));
         // "System" follows the desktop when it switches between light and dark.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             let db = &this.state.db;
@@ -719,6 +732,7 @@ impl Shell {
             panels,
             home,
             search,
+            top_search,
             library,
             detail: None,
             history,
