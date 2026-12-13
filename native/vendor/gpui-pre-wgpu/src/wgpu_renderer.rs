@@ -303,7 +303,7 @@ impl WgpuRenderer {
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
 
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        let target = || wgpu::SurfaceTargetUnsafe::RawHandle {
             // Fall back to the display handle already provided via InstanceDescriptor::display.
             raw_display_handle: None,
             raw_window_handle: window_handle.as_raw(),
@@ -321,25 +321,45 @@ impl WgpuRenderer {
         // Safety: The caller guarantees that the window handle is valid for the
         // lifetime of this renderer. In practice, the RawWindow struct is created
         // from the native window handles and the surface is dropped before the window.
-        let surface = unsafe {
-            instance
-                .create_surface_unsafe(target)
-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
-        };
+        // LIMUSIC: the instance is Vulkan only (`WgpuContext::instance`). No Vulkan for this window
+        // (no driver, so not even a surface; no adapter that can drive it; or only a software one,
+        // lavapipe beside a GPU without Vulkan): try again with GL as published, which keeps
+        // Vulkan's software adapter as the last resort.
+        let surface = unsafe { instance.create_surface_unsafe(target()) };
 
         let mut ctx_ref = gpu_context.borrow_mut();
         let surface_configured = ctx_ref.is_none();
-        let context = match ctx_ref.as_mut() {
+        let (surface, context) = match ctx_ref.as_mut() {
             Some(context) => {
+                let surface =
+                    surface.map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?;
                 context.check_compatible_with_surface(&surface)?;
-                context
+                (surface, context)
             }
-            None => ctx_ref.insert(WgpuContext::new(
-                instance,
-                &surface,
-                &config,
-                compositor_gpu,
-            )?),
+            None => {
+                let vulkan = surface.ok().and_then(|surface| {
+                    WgpuContext::new(instance, &surface, &config, compositor_gpu)
+                        .ok()
+                        .filter(|c| c.adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+                        .map(|made| (surface, made))
+                });
+                let (surface, made) = match vulkan {
+                    Some(found) => found,
+                    None => {
+                        log::info!("No hardware Vulkan adapter for this window; trying GL too");
+                        let instance =
+                            WgpuContext::instance_with_gl(Some(Box::new(window.clone())));
+                        let surface = unsafe {
+                            instance
+                                .create_surface_unsafe(target())
+                                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
+                        };
+                        let made = WgpuContext::new(instance, &surface, &config, compositor_gpu)?;
+                        (surface, made)
+                    }
+                };
+                (surface, ctx_ref.insert(made))
+            }
         };
 
         let atlas = Arc::new(WgpuAtlas::from_context(context));
@@ -2271,7 +2291,9 @@ impl WgpuRenderer {
             // may need more time to come back (e.g. after suspend/resume).
             std::thread::sleep(std::time::Duration::from_millis(350));
 
-            let instance = WgpuContext::instance(Some(Box::new(window.clone())));
+            // LIMUSIC: GL as published here; a device lost is rare, and a GL-only machine must
+            // get its context back.
+            let instance = WgpuContext::instance_with_gl(Some(Box::new(window.clone())));
             let surface = create_surface(&instance, window_handle.as_raw())?;
             let new_context = WgpuContext::new_rejecting_software(
                 instance,

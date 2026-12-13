@@ -17,10 +17,12 @@ use gpui::{
 
 use super::widgets::DiskCover;
 
-/// Decoded covers held in all, newest first; what is on screen stays even past it.
-const KEEP: usize = 64 << 20;
-/// New covers since the last sweep that make the next one due: about a page.
-const STEP: usize = 16 << 20;
+/// Decoded covers held in all, newest first; what is on screen stays even past it. About a page of
+/// cards: the page you just left finds its covers ready, older ones decode again from the kept
+/// downloads. 64 MB was most of the live heap on a real Home (87 of 186 MB, heaptrack, D52).
+const KEEP: usize = 16 << 20;
+/// New covers since the last sweep that make the next one due: about half a page.
+const STEP: usize = 8 << 20;
 /// How long no new cover may land before a sweep: a page still loading, or a list scrolling to new
 /// rows, is left alone until it settles, for at most `WAITS` of these.
 const SETTLE: Duration = Duration::from_secs(1);
@@ -204,10 +206,10 @@ mod tests {
     fn a_sweep_keeps_what_was_drawn_and_the_newest_that_fit() {
         let mut c = Covers::default();
         // GPUI's asset cache holds each cover too.
-        let gpui: Vec<_> = (0..7).map(|_| art(2048)).collect();
-        // 16 MB each: the second passes STEP and makes a sweep due, once until it runs.
+        let gpui: Vec<_> = (0..7).map(|_| art(1024)).collect();
+        // 4 MB each: the third passes STEP and makes a sweep due, once until it runs.
         let due: Vec<bool> = (0..7).map(|n| c.drawn(&key(n), &gpui[n as usize])).collect();
-        assert_eq!(due, [false, true, false, false, false, false, false]);
+        assert_eq!(due, [false, false, true, false, false, false, false]);
         // The sweep's frame draws only cover 0, the oldest; a crossfade still holds cover 1.
         c.scan += 1;
         c.drawn(&key(0), &gpui[0]);

@@ -476,10 +476,29 @@ impl WgpuContext {
         ))
     }
 
+    // LIMUSIC: Vulkan alone. Listing EGL's adapters loads every EGL vendor library, Mesa's with
+    // LLVM: about 50 MB resident for a backend a machine with Vulkan never draws with. The renderer
+    // falls back to `instance_with_gl` when no Vulkan adapter can drive the window.
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
+        Self::instance_for(wgpu::Backends::VULKAN, display)
+    }
+
+    // LIMUSIC: the instance as published, Vulkan and GL (EGL).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn instance_with_gl(
+        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    ) -> wgpu::Instance {
+        Self::instance_for(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn instance_for(
+        backends: wgpu::Backends,
+        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    ) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            backends,
             flags: wgpu::InstanceFlags::default(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),

@@ -286,7 +286,22 @@ impl Decks {
 fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
     // Mirror the Phase-0 spike: create, then set_property (setting some options during the
     // pre-init phase returns PROPERTY_NOT_FOUND on this mpv build).
-    let mpv = Mpv::new()?;
+    // mpv's built-in Lua scripts, which the app never uses (it drives mpv through the API alone):
+    // each is a thread with its own Lua heap, about 3 MB a player for the six. Options, so before
+    // init; an mpv that does not know one refuses it, which is harmless.
+    let mpv = Mpv::with_initializer(|init| {
+        for key in [
+            "load-stats-overlay",
+            "load-console",
+            "load-select",
+            "load-commands",
+            "load-positioning",
+            "load-context-menu",
+        ] {
+            let _ = init.set_option(key, false);
+        }
+        Ok(())
+    })?;
     // No picture until the app asks for one (`set_video_visible`). When it does, it goes through
     // the render API to the app's own GL surface: pinned, because left to probe mpv opens a window
     // of its own. `video-timing-offset=0` because otherwise each render call blocks until its

@@ -683,7 +683,7 @@ unflipped into an FBO at the smallest of the drawn box, the video's own size and
 box's shape (mpv letterboxes), sets alpha to 1 with a masked clear, reads back through a pack
 buffer whose fence is polled with a 1 ms sleep, and hands BGRA frames top row first. The glow's
 halving blits (nativevideo.rs's chain) run every 250 ms and are read a frame later. Hidden, mpv
-decodes nothing; 60 s later the GL and mpv contexts go. Native draws the frames with
+decodes nothing; 5 s later the GL and mpv contexts go (60 s until D78). Native draws the frames with
 `ui/video.rs`: `Picture`, a small view the shell draws above the now-playing view (or in the
 fullscreen layer), never inside the stage; it paints at the box NowPlaying writes at prepaint,
 through `room::stretch_round`. The stage's box is 16:9 whenever the track is a video the user
@@ -829,11 +829,11 @@ item updates PARITY.md in the same PR. The branch is long-lived and shared: neve
 ### D51. Every picture loads through one cover cache that lets go of what the window no longer draws (2026-12-04, memory growth)
 **Decision:** covers, banners, backdrops and avatars, from the network or from disk, load only
 through `ui/covers.rs` (`cover_src`, `covers::net`, `motion::resolve`). It counts what each holds.
-Every 16 MB of new covers, once none has landed for a second (or after five, for a list scrolled
+Every 8 MB of new covers, once none has landed for a second (or after five, for a list scrolled
 without a pause), it sweeps: `window.refresh()` makes
 every view draw again, cached ones included, so each cover on screen passes through it in that
 frame; the frame after, every cover that did not gives up its GPU texture, and the decoded ones
-past the newest 64 MB are dropped from GPUI's cache, then `malloc_trim`. A cover something else
+past the newest 16 MB are dropped from GPUI's cache, then `malloc_trim`. A cover something else
 still holds (a crossfade's last song) counts as drawn. The HTTP client keeps the last 24 MB of
 pictures as downloaded, so a cover let go decodes again without a download.
 **Why:** GPUI's asset cache keeps every picture it decodes, in RAM and as a texture, until the app
@@ -843,7 +843,7 @@ quits: about 11 MB of RAM and 16 MiB of GPU memory per new page of covers, never
 can replay it: a cached view repaints its last frame's primitives, so the sweep trusts only a frame
 where everything drew again. A texture dropped from a cover still held is uploaded again in the
 frame that draws it (no blank; going back measured no slower frame than a first visit). Only a page
-past the newest 64 MB shows its covers once they have decoded again from the kept downloads.
+past the newest 16 MB shows its covers once they have decoded again from the kept downloads.
 **Binds:** never `img(url)` or `img(path)`: go through `cover_src` or `covers::net`. Never keep a
 cover's `Arc<RenderImage>` across renders to paint it later; resolve it in each render
 (`motion::resolve`). Something that must (a crossfade) keeps the `Arc` itself and is safe.
@@ -1478,6 +1478,35 @@ that searches in place. The web's bar showed both integrations to everyone and s
 palette can host.
 **Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
 open something by link goes through `palette::link_of`, not a dialog of its own.
+### D78. Memory, second pass: Vulkan alone, a smaller cover cache, a video let go in seconds (2026-12-13, maintainer)
+**Decision:** four changes. GPUI's wgpu layer is vendored (`vendor/gpui-pre-wgpu`, edits marked
+`LIMUSIC`) so the instance starts with Vulkan alone; GL (EGL) is added only when no hardware Vulkan
+adapter can drive the window, and on a lost device. The cover cache (D51) keeps 16 MB of decoded
+covers past what is on screen, swept every 8 MB of new ones (was 64 and 16). A music video's GL and
+mpv render contexts go 5 s after the picture leaves the screen (was 60 s, D44). mpv starts without
+its built-in Lua scripts (stats, console, select, commands, positioning, context menu).
+**Why:** the maintainer's test build read about 400 MB at start, 650 to 750 MB while playing and
+870 MB with a video, held for a minute or two after it (btop, which shows resident memory with file
+pages, so about 200 MB above Mission Center's number for the same process). Measured on the same
+machine (GTX 1060, Wayland) with a copy of a real profile, release builds, swap off:
+- At start, EGL's adapter probe loaded Mesa's EGL, its gallium driver and LLVM next to NVIDIA's EGL
+  libraries: 50 MB resident (248 to 198 MB at idle, offline, repeated), never drawn with.
+- A heap profile of a real session (Home, Liked Music scrolled, shuffle, the player view, three
+  skips, back Home) held 186 MB live at the end; 87 MB of it was decoded covers, the most the cache
+  allowed, then 9 MB of kept downloads, 9 MB of the Japanese dictionary, 8 MB of shaping tables.
+- A 720p video took the process from 202 to 555 MB (NVIDIA mappings +187, heap +70, EGL and Mesa
+  libraries +46) and held it all for the 60 s grace. Software decoding saved nothing (the GL context
+  is most of it). After the release, about 100 MB stays: the EGL and Mesa libraries, which stay
+  loaded once mpv has used them, and the driver's own pages.
+- The Lua scripts: six threads, 2 to 5 MB.
+Together, same scenario on the real profile (that run also capped glibc at 4 arenas, which is not
+shipped: it cut held-but-free memory by about 5 MB, too little for the lock contention it risks): idle Home 291 MB resident (was 389 to 406), malloc in use
+89 MB (was 126); playing, back on Home a minute later, 417 MB (191 MB anonymous, was 272), malloc in
+use 116 MB (was 190). A page more than about one back shows its covers again from the kept downloads,
+decoded once more; nothing is downloaded twice.
+**Binds:** a GPUI bump re-vendors `gpui-pre-wgpu` and carries the `LIMUSIC` edits over, as with the
+kit (D34). Measure memory with resident and anonymous memory both, swap off, and say which one a
+number is: btop shows resident memory, Mission Center leaves file pages out.
 
 ## Open questions (the maintainer's to settle; move to a decision once answered)
 
