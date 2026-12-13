@@ -1385,8 +1385,9 @@ Refines D10.
 **Decision:** the web's labelled nav stays (Home, Search, Library, Stats, Settings, lit by the bar
 at its edge), under the name and three buttons: Discord, light or dark, fold. Under a rule comes
 "Your library": Find (Ctrl+Shift+F) and New Playlist as icons, the find field while it is open
-(Enter opens the first match, Escape closes it), and kind chips (Playlists, Albums, Artists; one
-at a time, a second click clears it; signed in only). The library is a `list` of sections that
+(Enter opens the first match, Escape closes it; it grows open and folds away), and kind chips
+(Playlists, Albums, Artists, sharing the row; any of them at once, each click toggles one, none on
+lists every kind; signed in only; maintainer, 2026-12-13). The library is a `list` of sections that
 fold, each remembered (`native_sidebar_shut`):
 - Pinned: up to six, in the order pinned (`native_sidebar_pins`), from Pin to top and Unpin in a
   row's menu. A pin the library no longer has goes once its list has loaded without it.

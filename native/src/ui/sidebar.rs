@@ -230,8 +230,8 @@ pub struct Sidebar {
     sort: Sort,
     /// The parts folded shut.
     shut: HashSet<Part>,
-    /// The chip on: one kind of card only.
-    kind: Option<&'static str>,
+    /// The chips on: only these kinds of card. None on lists every kind.
+    kinds: HashSet<&'static str>,
     find: Option<Entity<InputState>>,
     finding: bool,
     query: String,
@@ -247,8 +247,6 @@ pub struct Sidebar {
     flash: Option<(String, Instant)>,
     /// When each part last unfolded, so its rows fade in.
     opened: [Option<Instant>; 5],
-    /// When the field opened.
-    find_at: Option<Instant>,
     rows: Vec<Row>,
     keys: Vec<u64>,
     list: ListState,
@@ -323,7 +321,7 @@ impl Sidebar {
             rail: folded,
             sort,
             shut,
-            kind: None,
+            kinds: HashSet::new(),
             find: None,
             finding: false,
             query: String::new(),
@@ -334,7 +332,6 @@ impl Sidebar {
             starting: None,
             flash: None,
             opened: [None; 5],
-            find_at: None,
             rows: Vec::new(),
             keys: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -352,7 +349,7 @@ impl Sidebar {
     /// them is open. Once a run: the Library page retries a failure.
     fn want_extras(&mut self, cx: &mut Context<Self>) {
         let lib = self.models.library.read(cx);
-        let wanted = self.kind.is_some_and(|k| k != "playlist")
+        let wanted = self.kinds.iter().any(|k| *k != "playlist")
             || !self.shut.contains(&Part::Albums)
             || !self.shut.contains(&Part::Artists);
         if self.extras_asked
@@ -407,7 +404,7 @@ impl Sidebar {
         let query = self.query.trim().to_lowercase();
         let finding = !query.is_empty();
         let keep = |i: &BrowseItem| {
-            self.kind.is_none_or(|k| i.kind == k)
+            (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
         };
         let pins = self.pinned(lib);
@@ -417,16 +414,17 @@ impl Sidebar {
 
         let mut parts: Vec<(Part, Vec<BrowseItem>)> =
             vec![(Part::Pinned, pins.iter().filter(|i| keep(i)).cloned().collect())];
-        if self.kind.is_none() && !finding && !self.rail {
+        if self.kinds.is_empty() && !finding && !self.rail {
             let recent = self.recents.iter().filter(|i| fresh(i)).take(RECENT_ROWS).cloned();
             parts.push((Part::Recent, recent.collect()));
         }
         for part in [Part::Playlists, Part::Albums, Part::Artists] {
             let kind = part.kind();
-            // The rail lists the playlists, or the kind the chip picked.
-            let shown = match self.kind {
-                Some(k) => kind == Some(k),
-                None => !self.rail || part == Part::Playlists,
+            // The rail lists the playlists, or the kinds the chips picked.
+            let shown = if self.kinds.is_empty() {
+                !self.rail || part == Part::Playlists
+            } else {
+                kind.is_some_and(|k| self.kinds.contains(k))
             };
             if !shown {
                 continue;
@@ -527,9 +525,6 @@ impl Sidebar {
                 input
             }
         };
-        if !self.finding {
-            self.find_at = Some(Instant::now());
-        }
         self.finding = true;
         input.update(cx, |i, cx| i.focus(window, cx));
         cx.notify();
@@ -556,7 +551,9 @@ impl Sidebar {
     }
 
     fn set_kind(&mut self, kind: &'static str, cx: &mut Context<Self>) {
-        self.kind = (self.kind != Some(kind)).then_some(kind);
+        if !self.kinds.remove(kind) {
+            self.kinds.insert(kind);
+        }
         self.want_extras(cx);
         self.layout(cx);
         self.list.scroll_to(gpui::ListOffset::default());
@@ -905,6 +902,16 @@ impl Sidebar {
                 .into_any_element();
         }
         let find_keys = Some("secondary-shift-f");
+        // The field grows open under the title and folds away again, fading as it goes.
+        let shown = motion::follow(
+            "sb-find-field",
+            self.finding,
+            motion::normal(cx),
+            motion::enter(cx),
+            true,
+            window,
+            cx,
+        );
         let title = div()
             .flex()
             .items_center()
@@ -924,7 +931,7 @@ impl Sidebar {
                 "Search01Icon",
                 t("sidebar.find"),
                 find_keys,
-                if self.finding { primary } else { muted },
+                motion::mix(muted, primary, shown),
                 cx,
                 |this, window, cx| {
                     if this.finding {
@@ -935,40 +942,43 @@ impl Sidebar {
                 },
             ))
             .child(Self::tool("sb-new", "Add01Icon", t("nav.new_playlist"), None, muted, cx, new));
-        let field = self.find.clone().filter(|_| self.finding).map(|input| {
-            let shown = since(self.find_at, motion::fast(cx), window, cx);
-            div()
-                .mt_2()
-                .opacity(shown)
-                .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                    this.close_find(window, cx);
-                    cx.stop_propagation();
-                }))
-                .capture_action(cx.listener(|this, _: &Enter, _, cx| {
-                    this.open_first(cx);
-                    cx.stop_propagation();
-                }))
-                .child(
-                    Input::new(&input)
-                        .rounded_full()
-                        // Not `h`: the kit's Input takes that as a multi-line box's height.
-                        .min_h(px(32.))
-                        .border_color(field)
-                        .bg(field.opacity(0.3))
-                        .text_sm()
-                        .cleanable(true)
-                        .prefix(icon("Search01Icon").size_4().mr_1().text_color(muted)),
-                )
+        let field = self.find.clone().filter(|_| shown > 0.).map(|input| {
+            div().h(px(40. * shown)).overflow_hidden().opacity(shown).child(
+                div()
+                    .mt_2()
+                    .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                        this.close_find(window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .capture_action(cx.listener(|this, _: &Enter, _, cx| {
+                        this.open_first(cx);
+                        cx.stop_propagation();
+                    }))
+                    .child(
+                        Input::new(&input)
+                            .rounded_full()
+                            // Not `h`: the kit's Input takes that as a multi-line box's height.
+                            .min_h(px(32.))
+                            .border_color(field)
+                            .bg(field.opacity(0.3))
+                            .text_sm()
+                            .cleanable(true)
+                            .prefix(icon("Search01Icon").size_4().mr_1().text_color(muted)),
+                    ),
+            )
         });
         // Signed out there are no albums or artists to pick between.
         let chips = nav::state(cx).it.is_logged_in().then(|| {
-            div().id("sb-chips").mt_2().flex().gap_1p5().overflow_x_scroll().children(
+            div().mt_2().flex().gap_1().children(
                 [("playlist", Part::Playlists), ("album", Part::Albums), ("artist", Part::Artists)]
                     .into_iter()
                     .map(|(kind, part)| {
-                        chip(("sb-chip", part as usize), part.label(), self.kind == Some(kind), cx)
+                        let on = self.kinds.contains(kind);
+                        // The three share the row, each grown from its own label, so none is cut.
+                        chip(("sb-chip", part as usize), part.label(), on, cx)
+                            .flex_auto()
                             .h(px(28.))
-                            .px(px(12.))
+                            .px(px(8.))
                             .text_xs()
                             .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
                     }),
@@ -1169,6 +1179,7 @@ impl Sidebar {
                 .child(
                     div()
                         .relative()
+                        .flex_none()
                         .size(px(46.))
                         .rounded(crate::theme::radius_lg())
                         .bg(bg)
@@ -1444,6 +1455,8 @@ impl Render for Sidebar {
             div()
                 .size_full()
                 .p_3()
+                // The rail's 46 px cover ring needs more than its 39 px between 12 px sides.
+                .when(rail, |d| d.px_2())
                 .flex()
                 .flex_col()
                 .opacity(motion::lerp(0.25, 1., shown))
