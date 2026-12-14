@@ -1582,3 +1582,20 @@ to the edge (D68) and the mood tiles already fill (`repeat(auto-fill, minmax(...
 grids were the one surface that did not.
 **Binds:** a new grid passes its width to `grid_row` and its skeleton. Its list needs no re-measure
 on resize: a list forgets its rows' heights when its own width changes.
+
+### D83. A port goes past the Tauri app, never stops at a copy (2026-12-14, maintainer)
+Sharpens D39.
+**Decision:** porting a feature means doing it better than the Tauri app does. Before building,
+list what the Svelte version does badly or could do better (the flow, the design, speed, memory,
+edge cases, error states, the architecture) and build every improvement found, without waiting to
+be asked. A faithful copy that works is not finished. Only a pure matter of taste with no clearly
+better answer goes to the maintainer first.
+**Why:** D39 made matching the default and improving the exception. The maintainer wants the
+reverse: the move to GPUI is the chance to fix what the Tauri app got wrong, screen by screen.
+**Binds:** every port lists its improvements over the Tauri app in its PR. Karaoke is the first:
+the command glue the Tauri app kept in its commands moved into `limusic_core::karaoke_ctl`, which
+both apps call; Settings lists every quality tier with its own download, cancel and delete (the
+web managed only the tier picked, and locked every delete while karaoke was on); both two-click
+actions fall back after three seconds (the web's delete never did); the lyrics button's dot turns
+destructive when the song playing could not be prepared; Download answers at once instead of
+waiting for the first progress event.

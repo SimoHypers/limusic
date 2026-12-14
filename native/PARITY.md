@@ -18,7 +18,7 @@ Last full check: 2026-12-12, `feat/gpui-native` at 38e4b1e4 (the tester-readines
 | [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
 | [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Done (a tab only, D79) |
-| [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Not started |
+| [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Done on Linux |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
@@ -259,7 +259,8 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Clear of the right-hand column when the window has room, the column running to the foot;
       the volume slider narrows before it leaves (ae871727, D80)
 - [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
-- [ ] Karaoke button (comments have none here: a tab of the player view only, D79)
+- [x] Karaoke: its switch is in the lyrics footer, as on the web; the lyrics button carries a dot
+      while it is on, destructive when the song playing could not be prepared (86ec94f2, D83)
 - [ ] Device picker
 - [ ] Skip N seconds
 
@@ -298,8 +299,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (d2118ecd; merged 21aa7d7e)
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
       switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
-- [ ] Footer: the picker's lyric editor row (comes with the editor), the karaoke switch (comes with
-      Karaoke)
+- [x] Footer: the karaoke switch, its preparing ring and the panel under its chevron (86ec94f2)
+- [ ] Footer: the picker's lyric editor row (comes with the editor)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
 - [ ] LRC save and load
@@ -325,7 +326,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Ambient light
 - [ ] Episode speed and 15 s skips
 - [ ] The wave scrubber
-- [ ] Karaoke dot
+- [x] Karaoke dot, on the lyrics button while the column is closed (86ec94f2)
 
 ### Mini player
 
@@ -348,7 +349,15 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Karaoke
 
-- [ ] Vocal removal, model download, settings
+- [x] On and off from the lyrics footer; the panel with the song playing and the next two, their
+      progress and time left, the quality, why it cannot run, retry (86ec94f2)
+- [x] Setup: the three tiers, sizes, what downloading means, the credit; downloads, cancels and
+      turns karaoke on once the model lands (86ec94f2)
+- [x] Settings, Playback: every tier on a line of its own (pick, fetch, cancel, delete; only the
+      model in use is locked), cache limit and size, processor, status, credit; Data's storage rows
+      clear the cache and open the tiers (86ec94f2, D83)
+- [ ] Checked on Windows (DirectML, the VC++ runtime notice) and macOS
+- [ ] Clears failed songs again when the network comes back (the web listens for `online`)
 
 ## Menus and dialogs
 
@@ -435,7 +444,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
-- [ ] Tabs: Contributing, Hotkeys, Devices, karaoke
+- [ ] Tabs: Contributing, Hotkeys, Devices
 - [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
       from dev 2026-12-12)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)

@@ -96,6 +96,7 @@ the pinned crate.
 | `in:fade`, `in:fly` (something arriving) | `motion::arrive(id, key, dur, &easing, window, cx)` driving opacity |
 | Toggle transitions | `motion::follow(id, on, dur, easing, moves, window, cx)` (0..1, reverses midway) |
 | Durations, curves | `motion::fast/normal/slow(cx)` (150/220/320), `motion::HOVER`, `CARD_HOVER`, `CARD_ZOOM`, `CROSSFADE`, `SETTLE`, `POP`, `RISE`; `motion::enter(cx)`, `moving(cx)`, `hover_curve()`, `card_curve()`; colour fades `motion::mix` |
+| Settings opened on one row from elsewhere (`openKaraokeSettings`, a storage row's Manage) | `ui::open_settings_on(tab, Some(row title key), ..)` from outside the dialog, or `tab` and `land` set on `Settings` from inside it: it scrolls there and lights the row as a search hit does |
 | Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
 | Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
@@ -578,5 +579,14 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   sides of varying width) measures its slot with `gpui_base::ElementExt::on_prepaint` into a
   `Cell`, and calls `window.refresh()` only when the slot moved.** Fold to a smaller form from
   the slot, never from the window width: the sides change with what is switched on (D77).
+- **`every_key_used_is_in_en_json` reads any string literal shaped like `section.word` as a key,**
+  file names too: `include_str!("karaoke.rs")` failed it because `karaoke` is an en.json section.
+  Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83).
+- **A dialog an engine event opens (no window at hand) goes through `Main`'s window as an
+  `AnyWindowHandle`, from `cx.defer`; its content view's `on_release` is the one place that sees
+  every way it closes** (a button, Esc, a click outside, the job it waited on finishing). A dialog
+  that must not close meanwhile reads its state in the `open_dialog` builder (`keyboard`,
+  `overlay_closable`, `close_button`) and calls `window.refresh()` when that changes (karaoke
+  setup, D83).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
