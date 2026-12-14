@@ -1602,11 +1602,14 @@ waiting for the first progress event.
 
 ### D84. Library opens on an overview; its lists of cards sort and show as a grid or a list (2026-12-14, maintainer)
 **Decision:** Library's All tab is no longer every card in one grid. It is an overview: Liked
-Music, On Repeat and the newest saved album as Home's Top picks cards, each under why it is there
-(`Shape::Picks`), then Recently played (where plays last started, Home's Jump back in list, as
-Latest from your artists' editorial cards: the artist's kept photograph or the cover's light, the
-kind and when it was last played over the title, `Shape::Feature`; the maintainer's pick over the
-first build's wide cards and tiles, 2026-12-14), Playlists,
+Music, On Repeat, the most played saved albums, then the newest saved albums and playlists, up to
+ten past what Recently played shows, as Home's Top picks cards at their size, each under why it is
+there (`Shape::Picks`; three cards grew to fill the row and read far too big), then Recently played
+(where plays last started, Home's Jump back in list, as Latest from your artists' editorial cards:
+the artist's kept photograph, matched by channel or by name, else the cover itself, sharp; never the
+blurred aura, which read as mud on every editorial card; the kind and when it was last played over
+the title, `Shape::Feature`; the maintainer's pick over the first build's wide cards and tiles,
+2026-12-14), Playlists,
 Albums and Artists as shelves whose headings open their tab. The cards under the lead leave the
 lead's out. Every other list of cards (Playlists, Albums, Artists, Subscriptions, uploaded albums)
 has a tools row: its own filter, a sort kept per list (`native_library_sort_<list>`), and a grid or

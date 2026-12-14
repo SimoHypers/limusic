@@ -3,6 +3,7 @@
 //! this machine (`LocalMusic.svelte`). One `list`: the title and the tabs scroll away with what is
 //! under them, and a library of thousands of songs only draws the rows on screen.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -194,6 +195,9 @@ enum Shelf {
     Albums,
     Artists,
 }
+
+/// How many cards Quick access holds: a row's worth, so its cards keep Top picks' size.
+const QUICK: usize = 10;
 
 const SHELVES: [Shelf; 5] =
     [Shelf::Lead, Shelf::Recent, Shelf::Playlists, Shelf::Albums, Shelf::Artists];
@@ -505,12 +509,26 @@ impl LibraryPage {
                 let repeat =
                     limusic_core::pages::on_repeat_songs(&st).into_iter().find_map(|s| s.thumbnail);
                 let recents = super::home::recents(&st);
-                // The first artist whose page is kept lends the card its photograph.
+                // The first artist whose page is kept lends the card its photograph: by channel, or
+                // by name, as a played album often carries no channel.
                 let known = super::artists::load();
+                let by_name: HashMap<String, &super::artists::Known> =
+                    known.values().map(|k| (k.name.to_lowercase(), k)).collect();
                 let photos = recents
                     .iter()
                     .map(|i| {
-                        let k = i.artist_runs.iter().find_map(|a| known.get(a.id.as_ref()?))?;
+                        let names =
+                            i.artist_runs.iter().map(|a| a.text.as_str()).chain(
+                                i.subtitle.iter().flat_map(|s| s.split([',', '•', '·', '&'])),
+                            );
+                        let k =
+                            i.artist_runs.iter().find_map(|a| known.get(a.id.as_ref()?)).or_else(
+                                || {
+                                    names.clone().find_map(|n| {
+                                        by_name.get(&n.trim().to_lowercase()).copied()
+                                    })
+                                },
+                            )?;
                         k.banner.clone().or_else(|| k.avatar.clone())
                     })
                     .collect::<Vec<_>>();
@@ -983,11 +1001,36 @@ impl LibraryPage {
                     let thumbnail = p.thumbnail.clone().or_else(|| self.repeat_cover.clone());
                     BrowseItem { thumbnail, ..p.clone() }
                 });
-                liked.into_iter().chain(repeat).chain(lib.albums.first().cloned()).collect()
+                // Then the most played saved albums, then the newest saved, past what Recently
+                // played shows (as Home's Top picks pass over Jump back in).
+                let fresh =
+                    |i: &&BrowseItem| !lead(i) && !self.recents.iter().any(|r| r.id == i.id);
+                let mut played: Vec<(i64, &BrowseItem)> = lib
+                    .albums
+                    .iter()
+                    .filter(fresh)
+                    .filter_map(|i| Some((heard_of(i, &self.heard, &[])?.0, i)))
+                    .filter(|(plays, _)| *plays > 0)
+                    .collect();
+                played.sort_by_key(|(plays, _)| std::cmp::Reverse(*plays));
+                let newest = lib.albums.iter().take(QUICK).chain(lib.playlists.iter().take(QUICK));
+                let mut out: Vec<BrowseItem> = liked.into_iter().chain(repeat).collect();
+                for i in played.into_iter().map(|(_, i)| i).chain(newest.filter(fresh)) {
+                    if out.len() == QUICK {
+                        break;
+                    }
+                    if !out.iter().any(|o| o.id == i.id) {
+                        out.push(i.clone());
+                    }
+                }
+                out
             }
             Shelf::Recent => self.recents.clone(),
-            Shelf::Playlists => lib.playlists.iter().filter(|i| !lead(i)).cloned().collect(),
-            Shelf::Albums => lib.albums.iter().skip(1).cloned().collect(),
+            Shelf::Playlists | Shelf::Albums => {
+                let quick = self.shelf_items(Shelf::Lead, cx);
+                let list = if shelf == Shelf::Albums { &lib.albums } else { &lib.playlists };
+                list.iter().filter(|i| !quick.iter().any(|q| q.id == i.id)).cloned().collect()
+            }
             Shelf::Artists => lib.artists.clone(),
         }
     }
@@ -1084,7 +1127,12 @@ impl LibraryPage {
             .map(|i| match i.id.as_str() {
                 LIKED_MUSIC_ID => t("library.pick_liked"),
                 ON_REPEAT_ID => t("library.pick_repeat"),
-                _ => t("library.pick_newest"),
+                _ => match heard_of(i, &self.heard, &[]) {
+                    Some((plays, _)) if plays > 0 => {
+                        tf("library.play_count", &[("count", &plays.to_string())])
+                    }
+                    _ => t("library.sort_added"),
+                },
             })
             .collect();
         let (key, title, shape, tab) = match shelf {
