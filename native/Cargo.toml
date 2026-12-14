@@ -35,6 +35,9 @@ chrono = { version = "0.4", features = ["unstable-locales"] }
 image = { version = "0.25", default-features = false }
 # Glyph outlines for the lyrics' glow (`lyrics/sweep.rs`). GPUI's SVG renderer already builds it.
 ttf-parser = "0.25"
+# Every name an installed face answers to, for the custom-font rows (`theme.rs`): the text
+# systems list a face under one name only. Already in the tree under cosmic-text and usvg.
+fontdb = "0.23"
 # Music video frames (ui/video.rs): the engine's player crate, and the window's display connection
 # for mpv's VA-API decoding. Both already in the tree.
 player = { path = "../crates/player" }

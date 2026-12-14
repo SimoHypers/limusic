@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 use gpui::{px, App, Global, Hsla, Pixels, SharedString};
 use gpui_component::{oklch, Theme, ThemeConfig, ThemeMode};
@@ -513,10 +513,97 @@ fn family(name: &str) -> Option<SharedString> {
     (!name.is_empty() && name != "System").then(|| SharedString::from(name.to_owned()))
 }
 
+/// A typed family with its edges and repeated spaces tidied: how a name is compared to the
+/// installed ones, whose own spelling has neither.
+fn normalized(name: &str) -> String {
+    name.trim().trim_matches(['\'', '"']).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One installed face under every name it answers to (its families in every language, and its
+/// PostScript name), with the name GPUI's text system lists for it, when it lists the face at all.
+struct FaceNames {
+    names: Vec<String>,
+    accepted: Option<String>,
+}
+
+/// The installed spelling of a typed family: the name the text system lists, matched without
+/// regard to case, else a face that answers to the typed name drawn under the name listed for
+/// it (or its first family when none is listed). None when nothing installed answers to it.
+fn canonical_family(typed: &str, installed: &[String], faces: &[FaceNames]) -> Option<String> {
+    let wanted = normalized(typed).to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    if let Some(name) = installed.iter().find(|n| normalized(n).to_lowercase() == wanted) {
+        return Some(name.clone());
+    }
+    let face =
+        faces.iter().find(|f| f.names.iter().any(|n| normalized(n).to_lowercase() == wanted))?;
+    face.accepted.clone().or_else(|| face.names.first().cloned())
+}
+
+/// The families the platform text system lists, read once per process, after `load_fonts` so
+/// the bundled faces are among them. Like the kit's mono probe, this is paid once: the answer
+/// only depends on the system fonts.
+fn installed_families(cx: &App) -> &'static [String] {
+    static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
+    INSTALLED.get_or_init(|| cx.text_system().all_font_names())
+}
+
+/// Every face on the machine under all its names, for the families the text system lists under
+/// only one of them: Linux lists a face's first family, Windows its localized name, so a name
+/// in another language (or a PostScript name) reads as missing there while the face is
+/// installed and GPUI would draw it. Read lazily, only when a typed family matches no listed
+/// name: scanning the font directories is the expensive part.
+fn system_faces(installed: &[String]) -> &'static [FaceNames] {
+    static FACES: OnceLock<Vec<FaceNames>> = OnceLock::new();
+    FACES.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db.faces()
+            .map(|face| {
+                let mut names: Vec<String> =
+                    face.families.iter().map(|(name, _)| name.clone()).collect();
+                names.push(face.post_script_name.clone());
+                let accepted = names.iter().find(|n| installed.contains(n)).cloned();
+                FaceNames { names, accepted }
+            })
+            .collect()
+    })
+}
+
+/// The installed spelling to draw a typed family under, or None when no installed face answers
+/// to it. The platforms disagree on matching (Linux's text system compares names exactly), so
+/// a name typed in another case would silently fall back there: naming the listed spelling is
+/// what makes it resolve everywhere.
+fn resolve_family(name: &str, cx: &App) -> Option<SharedString> {
+    let installed = installed_families(cx);
+    canonical_family(name, installed, &[])
+        .or_else(|| canonical_family(name, installed, system_faces(installed)))
+        .map(SharedString::from)
+}
+
+/// Whether an installed face answers to a typed family: the "not installed" hint's probe, as
+/// the web's `fontAvailable` is. A hint only, never a gate: the typed name is applied either
+/// way, and a face this misses still draws through the text system's own matching.
+pub fn family_installed(name: &str, cx: &App) -> bool {
+    resolve_family(name, cx).is_some()
+}
+
 /// Draw everything in `preset`, light or dark. An unknown preset is the default one.
 pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     let preset = PRESETS.iter().find(|(id, _)| *id == preset).map_or("default", |(id, _)| id);
-    let custom = custom();
+    let mut custom = custom();
+    // A typed family may differ in case or spacing from the name the text system lists, and
+    // one text system matches names exactly: draw it under the installed spelling where there
+    // is one, and keep that spelling, so the preview and `heading` draw what the app draws.
+    // The setting itself keeps what was typed, as the web keeps its stack.
+    for mine in [&mut custom.sans, &mut custom.heading] {
+        if let Some(name) = mine.as_deref().and_then(|n| resolve_family(n, cx)) {
+            *mine = Some(name.to_string());
+        }
+    }
+    *CUSTOM.write().unwrap() = Some(custom.clone());
     let art = *ART.read().unwrap();
     // AMOLED stays black in light mode, so the artwork's fills and accent stay in the dark band.
     let art_dark = dark || preset == "amoled";
@@ -697,6 +784,41 @@ mod tests {
                 assert!(v.contains("var(--art-h)") && color(v, 0., 200.).is_some(), "{v}");
             }
         }
+    }
+
+    #[test]
+    fn a_typed_family_takes_the_installed_spelling() {
+        let installed: Vec<String> =
+            ["IBM Plex Sans", "Inter", "游ゴシック"].iter().map(|s| s.to_string()).collect();
+        let faces = [
+            FaceNames {
+                names: vec!["Yu Gothic".into(), "游ゴシック".into()],
+                accepted: Some("游ゴシック".into()),
+            },
+            FaceNames {
+                names: vec!["Fira Sans".into(), "FiraSans-Regular".into()],
+                accepted: None,
+            },
+        ];
+        // Case and spacing in the typed name do not change what it resolves to.
+        assert_eq!(canonical_family("inter", &installed, &faces).as_deref(), Some("Inter"));
+        assert_eq!(
+            canonical_family("  IBM   Plex Sans ", &installed, &faces).as_deref(),
+            Some("IBM Plex Sans")
+        );
+        assert_eq!(canonical_family("'Inter'", &installed, &faces).as_deref(), Some("Inter"));
+        // A face the text system lists under a localized name: drawn under the listed one
+        // when typed in another language, or by its PostScript name under its first family.
+        assert_eq!(
+            canonical_family("Yu Gothic", &installed, &faces).as_deref(),
+            Some("游ゴシック")
+        );
+        assert_eq!(
+            canonical_family("firasans-regular", &installed, &faces).as_deref(),
+            Some("Fira Sans")
+        );
+        assert_eq!(canonical_family("Missing Font", &installed, &faces), None);
+        assert_eq!(canonical_family("  ", &installed, &faces), None);
     }
 
     #[test]

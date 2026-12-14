@@ -92,8 +92,6 @@ pub(super) struct Look {
     draft: Draft,
     fonts: [FontRow; 2],
     font_open: Option<usize>,
-    /// The system's families, read the first time a typed face needs checking.
-    installed: Option<Rc<Vec<String>>>,
 }
 
 impl Look {
@@ -129,7 +127,6 @@ impl Look {
             draft: Draft::default(),
             fonts,
             font_open: None,
-            installed: None,
         }
     }
 
@@ -722,15 +719,8 @@ impl Settings {
         if !self.look.fonts[i].custom {
             return row;
         }
-        let typed = self.look.fonts[i].input.read(cx).value().trim().to_lowercase();
-        let missing = !typed.is_empty() && {
-            let installed = self
-                .look
-                .installed
-                .get_or_insert_with(|| Rc::new(cx.text_system().all_font_names()))
-                .clone();
-            !installed.iter().any(|f| f.to_lowercase() == typed)
-        };
+        let typed = self.look.fonts[i].input.read(cx).value().trim().to_owned();
+        let missing = !typed.is_empty() && !theme::family_installed(&typed, cx);
         let muted = cx.theme().muted_foreground;
         row.below(div().child(Input::new(&self.look.fonts[i].input).rounded_full()).when(
             missing,
