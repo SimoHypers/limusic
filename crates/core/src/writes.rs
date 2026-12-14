@@ -85,6 +85,14 @@ pub async fn set_in_library(
     Ok(true)
 }
 
+/// Add a song to Library ▸ Songs or take it out with a token from the row's own menu
+/// (`SongItem.library`): a feedback action, not a rating, so Liked Music is left alone (the Tauri
+/// app's `set_song_saved`).
+pub async fn set_song_saved(state: &Arc<AppState>, token: &str) -> Result<(), String> {
+    let client = require_login(state)?;
+    state.it.feedback(client, token).await.map_err(|e| e.to_string())
+}
+
 /// Like, dislike, or clear a track's rating. One call for all three: YouTube's states are
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Result<(), String> {

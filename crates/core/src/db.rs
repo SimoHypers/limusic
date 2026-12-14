@@ -1220,6 +1220,18 @@ impl Db {
         }
     }
 
+    /// Every song ever heard, as `(song_json, plays, last played_at)`. The Library's Recently
+    /// played and Most played sorts (`stats::heard`).
+    pub fn song_heard(&self) -> Vec<(String, i64, i64)> {
+        all(
+            &self.0.lock().unwrap(),
+            "SELECT s.song_json, COUNT(*), MAX(l.played_at) FROM listens l
+             JOIN listen_songs s ON s.video_id = l.video_id GROUP BY l.video_id",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    }
+
     /// Per song played in `[since, now)`: what [`Listening::songs`] holds, without the rest of the
     /// stats page. Home's Familiar Artists (#497).
     pub fn listened_songs(&self, since: i64, now: i64) -> Vec<(String, i64, i64, i64)> {

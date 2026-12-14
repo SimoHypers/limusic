@@ -653,6 +653,121 @@ fn song_tile_face(
         .child(more_spot(id, live, look.t, 0., (GRID_H - 32.) / 2., bg.opacity(0.9), fg))
 }
 
+/// The Library's list view: an album, artist or playlist as a row. The cover (round for an artist)
+/// plays it, the rest of the row opens it, and `note` (when it was last played, how often) sits
+/// before the ⋯. A row's hover, not a card's: a pointer crosses many on its way down (D24).
+pub fn list_row(
+    item: &BrowseItem,
+    id: impl Into<ElementId>,
+    note: Option<String>,
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let (copy, key, on, said) = (item.clone(), id.clone(), playing(item), note.clone());
+    let draw: Draw = Rc::new(move |look, _, cx| {
+        list_face(&copy, &key, look, false, on, said.as_deref(), cx).into_any_element()
+    });
+    let menu = item.clone();
+    hover::report(list_face(item, &id, Look::REST, true, on, note.as_deref(), cx), id, draw)
+        .context_menu(move |m, window, cx| item_menu(m, &menu, window, cx))
+        .into_any_element()
+}
+
+/// How tall a [`list_row`] is, and its cover's side.
+pub const LIST_H: f32 = 64.;
+const LIST_ART: f32 = 48.;
+
+fn list_face(
+    item: &BrowseItem,
+    id: &ElementId,
+    look: Look,
+    live: bool,
+    on: bool,
+    note: Option<&str>,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (bg, fg, muted, primary) =
+        (theme.background, theme.foreground, theme.muted_foreground, theme.primary);
+    let round = item.kind == "artist";
+    let radius = if round { px(LIST_ART / 2.) } else { theme::radius_md() };
+    let art = if item.id == ON_REPEAT_ID {
+        div()
+            .size(px(LIST_ART))
+            .rounded(radius)
+            .bg(bg.blend(primary.opacity(0.1)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("ListRestartIcon").size(px(20.)).text_color(primary))
+            .into_any_element()
+    } else {
+        let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+        cover(&song, LIST_ART, radius, 120, cx)
+    };
+    let (it, card) = (item.clone(), id.clone());
+    let cover_box = div()
+        .relative()
+        .size(px(LIST_ART))
+        .flex_none()
+        .child(div().absolute().inset_0().child(art))
+        .child(if on { ring(radius, primary) } else { hairline(radius, fg) })
+        // The page's row: the cover is the play button, a bare hit area (an artist opens, as its
+        // card does). The copy: a bare white mark on the dimmed cover, as Quick picks' tiles.
+        .when(live && !round, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("{id}-play")))
+                    .absolute()
+                    .inset_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if !hover::held(cx, &card) {
+                            play_item(&it, false, Some(card.clone()), cx)
+                        }
+                    }),
+            )
+        })
+        .when(!live && !round, |d| {
+            let mark = match look.busy {
+                Some(since) => {
+                    motion::loader(since, 20., gpui::white(), motion::still(cx)).into_any_element()
+                }
+                None => icon("PlayIcon").size(px(18.)).text_color(gpui::white()).into_any_element(),
+            };
+            d.child(
+                div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.45 * look.t)),
+            )
+            .child(motion::reveal(
+                div().absolute().inset_0().flex().items_center().justify_center().child(mark),
+                look.play.max(look.busy.map_or(0., |_| 1.)),
+            ))
+        });
+    let open = item.clone();
+    div()
+        .id(id.clone())
+        .relative()
+        .w_full()
+        .h(px(LIST_H))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(theme::radius_lg())
+        // Opaque over the row it covers, the accent's wash over it as the pointer comes (D24).
+        .when(!live, |d| d.bg(bg.blend(theme.accent.opacity(look.t))))
+        .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| open_item(&open, cx)))
+        .child(cover_box)
+        .child(div().flex_1().min_w_0().child(caption(item, false, true, on, cx)))
+        // Clear of the ⋯, which fades in over the row's end.
+        .children(
+            note.map(|n| div().flex_none().pr_10().text_xs().text_color(muted).child(n.to_owned())),
+        )
+        .when(note.is_none(), |d| d.child(div().flex_none().w_10()))
+        .child(more_spot(id, live, look.t, 8., (LIST_H - 32.) / 2., bg.opacity(0.9), fg))
+}
+
 /// A ranked shelf's card (Trending, D60): its place as big type before the cover, the type
 /// carrying the data, then the card. `rank` counts from 1.
 fn ranked(item: &BrowseItem, rank: usize, id: ElementId, cx: &App) -> AnyElement {

@@ -46,6 +46,8 @@ pub enum From {
     Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
     /// The player's ⋮ (`linksOnly`): the queue items are the bar's own.
     Bar,
+    /// A row of Library ▸ Songs that can leave it: the menu takes it out through the page.
+    Library(Rc<dyn Fn(&mut App)>),
 }
 
 /// What the menu offers for `song`: a strip of quick actions on top (like, dislike,
@@ -147,8 +149,14 @@ pub fn track_menu(
             }),
         ));
     }
-    if let From::Playlist(remove) | From::Picked(_, Some(remove)) = from {
-        menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove));
+    match from {
+        From::Playlist(remove) | From::Picked(_, Some(remove)) => {
+            menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove))
+        }
+        From::Library(remove) => {
+            menu = menu.item(item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove))
+        }
+        _ => {}
     }
     menu
 }

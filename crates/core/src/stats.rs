@@ -310,10 +310,67 @@ fn streaks(days: &[i64], today: i64) -> (i64, i64) {
     (current, best)
 }
 
+/// How often and how lately each album and artist was heard, over all time, from
+/// [`Db::song_heard`](crate::db::Db::song_heard): what the Library sorts its albums and artists by.
+/// Keyed by album id, by artist id, and by artist name lowercased behind `name:` (a library artist
+/// whose songs linked no channel is matched by name).
+#[derive(Clone, Debug, Default)]
+pub struct Heard(HashMap<String, (i64, i64)>);
+
+impl Heard {
+    pub fn new(rows: Vec<(String, i64, i64)>) -> Self {
+        let mut map: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut add = |key: String, plays: i64, last: i64| {
+            let e = map.entry(key).or_default();
+            e.0 += plays;
+            e.1 = e.1.max(last);
+        };
+        for (json, plays, last) in rows {
+            let Ok(song) = serde_json::from_str::<SongItem>(&json) else { continue };
+            if !is_song(&song) {
+                continue;
+            }
+            if let Some(album) = &song.album_id {
+                add(album.clone(), plays, last);
+            }
+            for (id, name) in credits(&song) {
+                if let Some(id) = id {
+                    add(id, plays, last);
+                }
+                add(format!("name:{}", name.to_lowercase()), plays, last);
+            }
+        }
+        Heard(map)
+    }
+
+    /// `(plays, last played_at)` for an album by its id, or an artist by its id or else its name.
+    pub fn of(&self, id: &str, artist_name: Option<&str>) -> Option<(i64, i64)> {
+        self.0.get(id).copied().or_else(|| {
+            let name = artist_name?.to_lowercase();
+            self.0.get(&format!("name:{name}")).copied()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use innertube::models::metadata::ArtistRun;
+
+    #[test]
+    fn heard_sums_plays_and_keeps_the_latest_per_album_and_artist() {
+        let rows = vec![
+            (song("a", "Daft Punk", &[("Daft Punk", Some("UCdp"))]), 3, 100),
+            (song("b", "Daft Punk", &[("Daft Punk", Some("UCdp"))]), 2, 300),
+            (song("c", "Someone", &[]), 1, 50),
+        ];
+        let h = Heard::new(rows);
+        assert_eq!(h.of("MPREalbum", None), Some((6, 300)));
+        assert_eq!(h.of("UCdp", Some("Daft Punk")), Some((5, 300)));
+        // No channel linked: found by name.
+        assert_eq!(h.of("UCother", Some("someone")), Some((1, 50)));
+        assert_eq!(h.of("UCnobody", Some("Nobody")), None);
+    }
 
     fn song(id: &str, artists: &str, runs: &[(&str, Option<&str>)]) -> String {
         serde_json::to_string(&SongItem {

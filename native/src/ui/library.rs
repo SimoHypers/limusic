@@ -8,25 +8,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, list, prelude::*, px, AnyElement, App, Context, Corners, ElementId, Entity,
-    FontWeight, ListAlignment, ListState, PathPromptOptions, RenderImage, Rgba, SharedString,
-    Subscription, Window,
+    canvas, div, img, list, prelude::*, px, Anchor, AnyElement, App, ClickEvent, Context, Corners,
+    ElementId, Entity, FontWeight, ListAlignment, ListState, PathPromptOptions, RenderImage, Rgba,
+    ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::tab::{Tab as KitTab, TabBar};
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
 use image::RgbaImage;
-use innertube::{BrowseItem, SongItem};
+use innertube::{BrowseItem, Rating, SongItem};
 use limusic_core::local::LocalLibrary;
-use limusic_core::state::AppState;
+use limusic_core::state::{AppState, ON_REPEAT_ID};
+use limusic_core::stats::Heard;
+use limusic_core::writes::LIKED_MUSIC_ID;
 
 use super::detail::{play_source, Source};
 use super::hover::{self, Draw};
 use super::nav::{self, fetch};
+use super::stats::Dates;
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_tab};
-use super::{cards, motion, room, skeleton, toast};
+use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_button, icon_tab};
+use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
 use crate::theme;
@@ -47,8 +51,7 @@ enum Tab {
     Local,
 }
 
-// shortcut: no new-playlist or import buttons, no Artists / Subscriptions split, and Uploads has no
-// albums sub-tab (2026-12-02).
+// shortcut: no import button until Spotify import is ported.
 const TABS: [(Tab, &str, &str); 7] = [
     (Tab::All, "common.all", "SquareStackIcon"),
     (Tab::Playlists, "library.playlists_tab", "Playlist02Icon"),
@@ -59,16 +62,180 @@ const TABS: [(Tab, &str, &str); 7] = [
     (Tab::Local, "library.local_tab", "DriveIcon"),
 ];
 
+/// Library ▸ Artists: the artists behind your songs, or the ones you subscribe to.
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    Artists,
+    Subscriptions,
+}
+
+/// Library ▸ Uploads: the songs, or the albums. The web's third tab, All, was the first twenty of
+/// one over the other: two taps less, one list too many.
+#[derive(Clone, Copy, PartialEq)]
+enum Up {
+    Songs,
+    Albums,
+}
+
+/// A list of cards with its own filter, sort and view.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Slot {
+    Playlists,
+    Albums,
+    Artists,
+    Subscriptions,
+    UploadAlbums,
+}
+
+const SLOTS: [Slot; 5] =
+    [Slot::Playlists, Slot::Albums, Slot::Artists, Slot::Subscriptions, Slot::UploadAlbums];
+
+impl Slot {
+    /// The sorts it offers. A playlist has no plays of its own to count: only where a play
+    /// started from it (Jump back in's list) says it was played.
+    fn sorts(self) -> &'static [Sort] {
+        use Sort::*;
+        match self {
+            Slot::Playlists => &[Added, Played, Title, Maker],
+            Slot::Albums | Slot::UploadAlbums => &[Added, Played, Plays, Title, Maker],
+            Slot::Artists | Slot::Subscriptions => &[Added, Played, Plays, Title],
+        }
+    }
+
+    fn placeholder(self) -> &'static str {
+        match self {
+            Slot::Playlists => "library.search_playlists",
+            Slot::Albums | Slot::UploadAlbums => "library.search_albums",
+            Slot::Artists | Slot::Subscriptions => "library.search_artists",
+        }
+    }
+
+    /// What an empty one says.
+    fn empty(self) -> &'static str {
+        match self {
+            Slot::Playlists => "library.no_saved_playlists",
+            Slot::Albums => "library.no_saved_albums",
+            Slot::Artists => "library.no_artists",
+            Slot::Subscriptions => "library.no_subscriptions",
+            Slot::UploadAlbums => "library.no_upload_albums",
+        }
+    }
+
+    /// What its cards' ids are made from.
+    fn key(self) -> &'static str {
+        match self {
+            Slot::Playlists => "lib-playlists",
+            Slot::Albums => "lib-albums",
+            Slot::Artists => "lib-artists",
+            Slot::Subscriptions => "lib-subs",
+            Slot::UploadAlbums => "lib-up-albums",
+        }
+    }
+
+    /// Its sort's key in the settings (D5: the native app's own).
+    fn setting(self) -> &'static str {
+        match self {
+            Slot::Playlists => "native_library_sort_playlists",
+            Slot::Albums => "native_library_sort_albums",
+            Slot::Artists => "native_library_sort_artists",
+            Slot::Subscriptions => "native_library_sort_subscriptions",
+            Slot::UploadAlbums => "native_library_sort_uploads",
+        }
+    }
+}
+
+/// How a list of cards is ordered. `Added` is YouTube's own order, newest save first.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sort {
+    Added,
+    Played,
+    Plays,
+    Title,
+    Maker,
+}
+
+impl Sort {
+    fn name(self) -> &'static str {
+        match self {
+            Sort::Added => "added",
+            Sort::Played => "played",
+            Sort::Plays => "plays",
+            Sort::Title => "title",
+            Sort::Maker => "maker",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Sort> {
+        [Sort::Added, Sort::Played, Sort::Plays, Sort::Title, Sort::Maker]
+            .into_iter()
+            .find(|s| s.name() == name)
+    }
+
+    fn label(self, slot: Slot) -> String {
+        t(match self {
+            Sort::Added => "library.sort_added",
+            Sort::Played => "library.sort_played",
+            Sort::Plays => "sort.plays",
+            Sort::Title => "sort.title",
+            Sort::Maker if slot == Slot::Playlists => "library.sort_creator",
+            Sort::Maker => "sort.artist",
+        })
+    }
+}
+
+/// The overview's shelves (the All tab), top to bottom.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shelf {
+    /// Liked Music, On Repeat and the newest album saved, as wide cards in their covers' light.
+    Lead,
+    /// What plays last started from (Home's Jump back in).
+    Recent,
+    Playlists,
+    Albums,
+    Artists,
+}
+
+const SHELVES: [Shelf; 5] =
+    [Shelf::Lead, Shelf::Recent, Shelf::Playlists, Shelf::Albums, Shelf::Artists];
+
+/// The grid or list view of every list of cards, kept between sessions.
+const VIEW_SETTING: &str = "native_library_view";
+
+/// Upload albums: asked for when their tab opens, as most accounts have none.
+#[derive(Default)]
+struct UploadAlbums {
+    items: Vec<BrowseItem>,
+    loading: bool,
+    loaded: bool,
+    error: Option<String>,
+}
+
+/// Which load a failure belongs to, for its retry.
+#[derive(Clone, Copy, PartialEq)]
+enum Half {
+    Playlists,
+    Extras,
+    Uploads,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Row {
     /// The title and the tabs.
     Head,
+    /// All: one shelf of the overview.
+    Shelf(Shelf),
+    /// Artists and Uploads: the line tabs under the main ones.
+    Sub,
+    /// A list of cards: its filter, sort and view.
+    Tools,
     /// Above cards that did load: the half of the library that didn't, with its retry.
     Notice,
     /// A grid with no cards: loading, failed or empty.
     Grid,
     /// The n-th row of the grid's cards. Its own item, so only the rows on screen are built.
     Cards(usize),
+    /// The list view's n-th item.
+    Item(usize),
     /// Songs and Uploads: the covers, the play buttons and the filter over the list.
     Band,
     /// Local: the folders card.
@@ -168,18 +335,36 @@ pub struct LibraryPage {
     state: Arc<AppState>,
     library: Entity<Library>,
     tab: Tab,
+    who: Who,
+    up: Up,
     songs: Songs,
     uploads: Songs,
+    upload_albums: UploadAlbums,
     local: Local,
+    /// Each list of cards' filter and sort, by `Slot`.
+    filters: Vec<Entity<InputState>>,
+    sorts: [Sort; 5],
+    /// Every list of cards as rows rather than a grid.
+    list_view: bool,
+    /// How often and how lately each album and artist was heard, read on each visit.
+    heard: Arc<Heard>,
+    /// What plays last started from, newest first (Home's Jump back in).
+    recents: Vec<BrowseItem>,
+    /// On Repeat's first cover: the lead card draws it where the grid draws an icon.
+    repeat_cover: Option<String>,
+    dates: Dates,
     rows: Vec<Row>,
     list: ListState,
+    /// The overview's shelves' scroll, by `Shelf`.
+    shelves: Vec<ScrollHandle>,
     /// The grid's cards and the key their ids are made from, as last laid out, and how many fit
     /// across the page.
     grid: (&'static str, Vec<BrowseItem>),
     cols: usize,
     /// The cards' width across the page, as last laid out.
     width: f32,
-    now: Option<String>,
+    /// What plays: the song and its album, for the playing mark on rows and cards.
+    now: Option<(String, Option<String>)>,
     wash: BandWash,
     _subs: Vec<Subscription>,
 }
@@ -196,13 +381,20 @@ impl LibraryPage {
         let uploads = Songs::new(LIBRARY_UPLOADS_ID, window, cx);
         let local_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("common.search_your_music")));
+        let filters: Vec<Entity<InputState>> = SLOTS
+            .iter()
+            .map(|s| cx.new(|cx| InputState::new(window, cx).placeholder(t(s.placeholder()))))
+            .collect();
+        let now_of = |pb: &crate::model::Playback| {
+            pb.now.as_ref().map(|s| (s.video_id.clone(), s.album_id.clone()))
+        };
         let mut subs = vec![
             cx.observe(&library, |this, _, cx| {
                 this.layout(false, cx);
                 cx.notify();
             }),
-            cx.observe(&playback, |this, pb, cx| {
-                let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
+            cx.observe(&playback, move |this, pb, cx| {
+                let now = now_of(pb.read(cx));
                 if now != this.now {
                     this.now = now;
                     cx.notify();
@@ -221,18 +413,36 @@ impl LibraryPage {
                 this.filter_songs(uploads, ev, cx)
             }));
         }
+        for input in &filters {
+            subs.push(cx.subscribe(input, |this, _, ev: &InputEvent, cx| {
+                if let InputEvent::Change = ev {
+                    this.layout(false, cx);
+                    cx.notify();
+                }
+            }));
+        }
         let list = ListState::new(1, ListAlignment::Top, px(800.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
             if ev.visible_range.end + 20 >= ev.count {
                 let _ = this.update(cx, |this, cx| match this.tab {
                     Tab::Songs => this.more_songs(false, cx),
-                    Tab::Uploads => this.more_songs(true, cx),
+                    Tab::Uploads if this.up == Up::Songs => this.more_songs(true, cx),
                     _ => {}
                 });
             }
         });
-        let now = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+        let now = now_of(playback.read(cx));
+        let sorts = SLOTS.map(|s| {
+            state
+                .db
+                .get_setting(s.setting())
+                .as_deref()
+                .and_then(Sort::parse)
+                .unwrap_or(Sort::Added)
+        });
+        let list_view = state.db.get_setting(VIEW_SETTING).as_deref() == Some("list");
+        let dates = Dates::new(crate::i18n::current(state.db.get_setting("locale").as_deref()));
         let mut me = LibraryPage {
             local: Local {
                 filter: local_filter,
@@ -249,13 +459,24 @@ impl LibraryPage {
                 artists: Vec::new(),
                 songs: Vec::new(),
             },
+            recents: super::home::recents(&state),
             state,
             library,
             tab: Tab::All,
+            who: Who::Artists,
+            up: Up::Songs,
             songs,
             uploads,
+            upload_albums: UploadAlbums::default(),
+            filters,
+            sorts,
+            list_view,
+            heard: Arc::default(),
+            repeat_cover: None,
+            dates,
             rows: Vec::new(),
             list,
+            shelves: Vec::new(),
             grid: ("lib", Vec::new()),
             cols: cards::columns(content_w(window, cx)),
             width: content_w(window, cx),
@@ -264,7 +485,30 @@ impl LibraryPage {
             _subs: subs,
         };
         me.layout(true, cx);
+        me.read_heard(cx);
         me
+    }
+
+    /// What the sorts and the list view's notes read from this device: how often and how lately
+    /// each album and artist was heard, what plays started from, and On Repeat's cover. Off the
+    /// main thread: it reads every listen.
+    fn read_heard(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        fetch(
+            cx,
+            async move {
+                let heard = Heard::new(st.db.song_heard());
+                let repeat =
+                    limusic_core::pages::on_repeat_songs(&st).into_iter().find_map(|s| s.thumbnail);
+                Ok::<_, String>((heard, super::home::recents(&st), repeat))
+            },
+            |this, got, cx| {
+                let Ok((heard, recents, repeat)) = got else { return };
+                (this.heard, this.recents, this.repeat_cover) = (Arc::new(heard), recents, repeat);
+                this.layout(false, cx);
+                cx.notify();
+            },
+        );
     }
 
     /// Opening the page asks again, as the web UI does: a playlist made or saved elsewhere shows,
@@ -276,6 +520,7 @@ impl LibraryPage {
             l.load(&st, cx);
             l.load_extras(&st, cx);
         });
+        self.read_heard(cx);
         self.enter(cx);
     }
 
@@ -292,10 +537,143 @@ impl LibraryPage {
     fn enter(&mut self, cx: &mut Context<Self>) {
         match self.tab {
             Tab::Songs => self.load_songs(false, cx),
-            Tab::Uploads => self.load_songs(true, cx),
+            Tab::Uploads if self.up == Up::Songs => self.load_songs(true, cx),
+            Tab::Uploads => self.load_upload_albums(cx),
             Tab::Local => self.rescan(cx),
             _ => {}
         }
+    }
+
+    /// A line tab under Artists or Uploads.
+    fn open_sub(&mut self, ix: usize, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Artists => self.who = [Who::Artists, Who::Subscriptions][ix.min(1)],
+            Tab::Uploads => self.up = [Up::Songs, Up::Albums][ix.min(1)],
+            _ => return,
+        }
+        self.layout(true, cx);
+        self.enter(cx);
+        cx.notify();
+    }
+
+    fn load_upload_albums(&mut self, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let u = &mut self.upload_albums;
+        if u.loaded || u.loading || !st.it.is_logged_in() {
+            return;
+        }
+        u.loading = true;
+        u.error = None;
+        self.layout(false, cx);
+        fetch(
+            cx,
+            async move {
+                let client = limusic_core::pages::metadata_client(&st)?;
+                st.it.upload_albums(client).await.map_err(|e| e.to_string())
+            },
+            |this, got, cx| {
+                let u = &mut this.upload_albums;
+                u.loading = false;
+                match got {
+                    Ok(items) => {
+                        u.items = items;
+                        u.loaded = true;
+                    }
+                    Err(e) => u.error = Some(e),
+                }
+                this.layout(false, cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// The list of cards the tab shows, if it shows one.
+    fn slot(&self) -> Option<Slot> {
+        match (self.tab, self.who, self.up) {
+            (Tab::Playlists, ..) => Some(Slot::Playlists),
+            (Tab::Albums, ..) => Some(Slot::Albums),
+            (Tab::Artists, Who::Artists, _) => Some(Slot::Artists),
+            (Tab::Artists, Who::Subscriptions, _) => Some(Slot::Subscriptions),
+            (Tab::Uploads, _, Up::Albums) => Some(Slot::UploadAlbums),
+            _ => None,
+        }
+    }
+
+    /// Every card of `slot`, in YouTube's order.
+    fn items_of(&self, slot: Slot, cx: &App) -> Vec<BrowseItem> {
+        let lib = self.library.read(cx);
+        match slot {
+            Slot::Playlists => lib.playlists.clone(),
+            Slot::Albums => lib.albums.clone(),
+            Slot::Artists => lib.artists.clone(),
+            Slot::Subscriptions => lib.subscriptions.clone(),
+            Slot::UploadAlbums => self.upload_albums.items.clone(),
+        }
+    }
+
+    /// The cards of `slot` its filter lets through, in its sort.
+    fn shown(&self, slot: Slot, cx: &App) -> Vec<BrowseItem> {
+        let q = query(&self.filters[slot as usize], cx);
+        let mut items = ranked(&self.items_of(slot, cx), &q, |c: &BrowseItem| {
+            let name = c.title.to_lowercase();
+            (name.clone(), format!("{name} {}", c.subtitle.as_deref().unwrap_or("").to_lowercase()))
+        });
+        order(&mut items, self.sorts[slot as usize], &self.heard, &self.recents);
+        items
+    }
+
+    fn set_sort(&mut self, slot: Slot, sort: Sort, cx: &mut Context<Self>) {
+        self.sorts[slot as usize] = sort;
+        self.state.db.set_setting(slot.setting(), sort.name());
+        self.layout(true, cx);
+        cx.notify();
+    }
+
+    fn set_list_view(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.list_view == on {
+            return;
+        }
+        self.list_view = on;
+        self.state.db.set_setting(VIEW_SETTING, if on { "list" } else { "grid" });
+        self.layout(true, cx);
+        cx.notify();
+    }
+
+    /// Takes a song out of Library ▸ Songs by the way it has (`removeSongFromLibrary`): the row's
+    /// own token, or else clearing the like that put it there. The row goes once YouTube agrees.
+    fn remove_song(&mut self, song: SongItem, cx: &mut Context<Self>) {
+        let id = song.video_id.clone();
+        if let Some(token) = song.library.as_ref().and_then(|l| l.remove_token.clone()) {
+            let st = self.state.clone();
+            fetch(
+                cx,
+                async move { limusic_core::writes::set_song_saved(&st, &token).await },
+                move |this, got, cx| match got {
+                    Ok(()) => {
+                        toast::success(cx, t("toasts.removed_from_library"));
+                        this.drop_song(&id, cx);
+                    }
+                    Err(e) => toast::error(cx, e),
+                },
+            );
+            return;
+        }
+        let page = cx.entity().downgrade();
+        rating::rate(
+            &song,
+            Rating::Indifferent,
+            move |cx| {
+                let _ = page.update(cx, |this, cx| this.drop_song(&id, cx));
+            },
+            cx,
+        );
+    }
+
+    fn drop_song(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.songs.items.retain(|s| s.video_id != id);
+        self.songs.refilter(cx);
+        self.layout(false, cx);
+        cx.notify();
     }
 
     fn list_of(&mut self, uploads: bool) -> &mut Songs {
@@ -310,7 +688,7 @@ impl LibraryPage {
     fn tab_songs(&self) -> Option<&Songs> {
         match self.tab {
             Tab::Songs => Some(&self.songs),
-            Tab::Uploads => Some(&self.uploads),
+            Tab::Uploads if self.up == Up::Songs => Some(&self.uploads),
             _ => None,
         }
     }
@@ -497,8 +875,24 @@ impl LibraryPage {
     fn layout(&mut self, reset: bool, cx: &App) {
         let mut rows = vec![Row::Head];
         let mut grid = None;
+        let signed_in = self.state.it.is_logged_in();
         match self.tab {
-            Tab::Songs | Tab::Uploads => {
+            Tab::All => {
+                let shown: Vec<Shelf> =
+                    SHELVES.into_iter().filter(|&s| !self.shelf_items(s, cx).is_empty()).collect();
+                if shown.is_empty() {
+                    rows.push(Row::Grid);
+                } else {
+                    if self.half(cx).1.is_some() {
+                        rows.push(Row::Notice);
+                    }
+                    rows.extend(shown.into_iter().map(Row::Shelf));
+                }
+            }
+            Tab::Songs | Tab::Uploads if self.tab_songs().is_some() => {
+                if self.tab == Tab::Uploads && signed_in {
+                    rows.push(Row::Sub);
+                }
                 let s = self.tab_songs().expect("a song tab");
                 if s.loaded {
                     rows.push(Row::Band);
@@ -517,7 +911,17 @@ impl LibraryPage {
                     }
                 }
             }
-            _ => grid = Some(("lib", self.cards(cx).0)),
+            _ => {
+                if matches!(self.tab, Tab::Artists | Tab::Uploads) && signed_in {
+                    rows.push(Row::Sub);
+                }
+                if let Some(slot) = self.slot() {
+                    if !self.items_of(slot, cx).is_empty() {
+                        rows.push(Row::Tools);
+                    }
+                    grid = Some((slot.key(), self.shown(slot, cx)));
+                }
+            }
         }
         if let Some((key, items)) = grid {
             // A failed refresh leaves the cards on screen (the web's `library.error` too), so the
@@ -527,6 +931,8 @@ impl LibraryPage {
             }
             if items.is_empty() {
                 rows.push(Row::Grid);
+            } else if self.list_view && self.tab != Tab::Local {
+                rows.extend((0..items.len()).map(Row::Item));
             } else {
                 rows.extend((0..items.len().div_ceil(self.cols)).map(Row::Cards));
             }
@@ -544,24 +950,50 @@ impl LibraryPage {
         self.rows = rows;
     }
 
-    /// The cards of a grid tab, and what to say when there are none.
-    fn cards(&self, cx: &App) -> (Vec<BrowseItem>, &'static str) {
+    /// What one of the overview's shelves holds. The lead cards are left out of the shelves under
+    /// them, so nothing shows twice on one screen.
+    fn shelf_items(&self, shelf: Shelf, cx: &App) -> Vec<BrowseItem> {
         let lib = self.library.read(cx);
-        let signed_out = !self.state.it.is_logged_in();
-        match self.tab {
-            Tab::Playlists => (lib.playlists.clone(), "library.no_saved_playlists"),
-            Tab::Albums => (lib.albums.clone(), "library.no_saved_albums"),
-            Tab::Artists => (lib.artists.clone(), "library.no_saved_artists"),
-            _ => (
-                lib.playlists.iter().chain(&lib.albums).chain(&lib.artists).cloned().collect(),
-                if signed_out { "library.empty_signed_out" } else { "library.empty" },
-            ),
+        let lead = |i: &&BrowseItem| i.id == LIKED_MUSIC_ID || i.id == ON_REPEAT_ID;
+        match shelf {
+            Shelf::Lead => {
+                let liked = lib.playlists.iter().find(|p| p.id == LIKED_MUSIC_ID).cloned();
+                // The grid draws On Repeat an icon; a wide card is lit by a cover.
+                let repeat = lib.playlists.iter().find(|p| p.id == ON_REPEAT_ID).map(|p| {
+                    let thumbnail = p.thumbnail.clone().or_else(|| self.repeat_cover.clone());
+                    BrowseItem { thumbnail, ..p.clone() }
+                });
+                liked.into_iter().chain(repeat).chain(lib.albums.first().cloned()).collect()
+            }
+            Shelf::Recent => self.recents.clone(),
+            Shelf::Playlists => lib.playlists.iter().filter(|i| !lead(i)).cloned().collect(),
+            Shelf::Albums => lib.albums.iter().skip(1).cloned().collect(),
+            Shelf::Artists => lib.artists.clone(),
         }
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Cards mark what plays (`cards::NOW`); the overview's rows reach the page's right edge as
+        // Home's do (`cards::FILL`, D68).
+        cards::NOW.set(self.now.clone());
+        cards::FILL.set(self.tab == Tab::All);
+        let el = self.row_content(ix, window, cx);
+        cards::FILL.set(false);
+        cards::NOW.set(None);
+        el
+    }
+
+    fn row_content(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match self.rows.get(ix).copied().unwrap_or(Row::Foot) {
             Row::Head => self.head(cx),
+            Row::Shelf(s) => self.shelf(s, window, cx),
+            Row::Sub => self.sub(cx),
+            Row::Tools => self.tools(cx),
             Row::Notice => self.notice(cx),
             Row::Grid => self.grid(cx),
             Row::Cards(r) => {
@@ -571,6 +1003,7 @@ impl LibraryPage {
                     .child(cards::grid_row(key, items, r, self.cols, self.width, cx))
                     .into_any_element()
             }
+            Row::Item(i) => self.item(i, cx),
             Row::Band => self.band(window, cx),
             Row::Folders => self.folders(cx),
             Row::LocalBar => self.local_bar(cx),
@@ -622,47 +1055,214 @@ impl LibraryPage {
             .into_any_element()
     }
 
-    /// The half of the library a grid tab draws: whether it is still loading from nothing, why it
-    /// failed if it did, and whether that was the albums-and-artists half (`loadLibraryExtras`).
-    /// All draws both halves, so it reports whichever half failed.
-    fn half(&self, cx: &App) -> (bool, Option<String>, bool) {
-        let lib = self.library.read(cx);
-        match self.tab {
-            Tab::Albums | Tab::Artists => {
-                (lib.extras_loading && !lib.extras_loaded, lib.extras_error.clone(), true)
+    /// One of the overview's shelves; its heading opens the tab it summarizes.
+    fn shelf(&mut self, shelf: Shelf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.shelf_items(shelf, cx);
+        let (key, title, shape, tab) = match shelf {
+            Shelf::Lead => ("lib-lead", "library.quick_access", cards::Shape::Lead, None),
+            Shelf::Recent => ("lib-recent", "library.recently_played", cards::Shape::Tiles, None),
+            Shelf::Playlists => (
+                "lib-sh-playlists",
+                "library.playlists_tab",
+                cards::Shape::Cards,
+                Some(Tab::Playlists),
+            ),
+            Shelf::Albums => {
+                ("lib-sh-albums", "library.albums_tab", cards::Shape::Cards, Some(Tab::Albums))
             }
-            Tab::Playlists => (lib.loading && !lib.loaded, lib.error.clone(), false),
-            Tab::All => match (&lib.error, &lib.extras_error) {
-                (Some(e), _) => (lib.loading && !lib.loaded, Some(e.clone()), false),
-                (None, Some(e)) => {
-                    (lib.extras_loading && !lib.extras_loaded, Some(e.clone()), true)
+            Shelf::Artists => {
+                ("lib-sh-artists", "library.artists_tab", cards::Shape::Cards, Some(Tab::Artists))
+            }
+        };
+        let more = tab.map(|tab| {
+            let page = cx.entity().downgrade();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = page.update(cx, |this, cx| this.open_tab(tab, cx));
+            }) as cards::More
+        });
+        let scroll = cards::shelf_scroll(&mut self.shelves, shelf as usize);
+        div()
+            .w_full()
+            .pb_10()
+            .child(cards::shelf(key, &t(title), &items, shape, more, &scroll, window, cx))
+            .into_any_element()
+    }
+
+    /// Artists' and Uploads' line tabs: line, not the pill row above them, which a second pill row
+    /// would read as drawn twice (the web's note).
+    fn sub(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (tabs, at) = match self.tab {
+            Tab::Artists => (
+                [
+                    ("UserSharingIcon", "library.artists_tab"),
+                    ("UserCheck01Icon", "library.subscriptions_tab"),
+                ],
+                usize::from(self.who == Who::Subscriptions),
+            ),
+            _ => (
+                [("MusicNote01Icon", "common.songs"), ("MusicNoteSquare02Icon", "common.albums")],
+                usize::from(self.up == Up::Albums),
+            ),
+        };
+        div()
+            .w_full()
+            .px_6()
+            .pb_4()
+            .child(
+                TabBar::new("library-sub")
+                    .underline()
+                    .self_start()
+                    .selected_index(at)
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_sub(*ix, cx)))
+                    .children(tabs.map(|(i, k)| icon_tab(i, t(k), 6.))),
+            )
+            .into_any_element()
+    }
+
+    /// Over a list of cards: its filter at the left; its sort and the grid or list view at the
+    /// right.
+    fn tools(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(slot) = self.slot() else { return div().into_any_element() };
+        let (fg, muted) = (cx.theme().foreground, cx.theme().muted_foreground);
+        let sort = self.sorts[slot as usize];
+        let page = cx.entity().downgrade();
+        let picker = button("library-sort")
+            .custom(ghost(if sort == Sort::Added { muted } else { fg }, cx))
+            .px_3()
+            .icon(Icon::new(Hi("Sorting01Icon")))
+            .label(sort.label(slot))
+            // Right-anchored: the button sits at the row's end, so the menu opens leftwards.
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut m, _, _| {
+                for &k in slot.sorts() {
+                    let page = page.clone();
+                    m = m.item(PopupMenuItem::new(k.label(slot)).checked(k == sort).on_click(
+                        move |_: &ClickEvent, _, cx: &mut App| {
+                            let _ = page.update(cx, |this, cx| this.set_sort(slot, k, cx));
+                        },
+                    ));
                 }
-                (None, None) => (
-                    (lib.loading && !lib.loaded) || (lib.extras_loading && !lib.extras_loaded),
-                    None,
-                    false,
-                ),
+                m
+            });
+        let view = |id: &'static str, name: &'static str, label: &str, list: bool| {
+            let page = cx.entity().downgrade();
+            let on = self.list_view == list;
+            icon_button(
+                id,
+                name,
+                16.,
+                t(label),
+                if on { fg } else { muted },
+                cx,
+                move |_, _, cx| {
+                    let _ = page.update(cx, |this, cx| this.set_list_view(list, cx));
+                },
+            )
+        };
+        div()
+            .w_full()
+            .px_6()
+            .pb_4()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(filter_input(&self.filters[slot as usize], cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .child(picker)
+                    .child(view("lib-view-grid", "GridViewIcon", "library.view_grid", false))
+                    .child(view("lib-view-list", "ListViewIcon", "library.view_list", true)),
+            )
+            .into_any_element()
+    }
+
+    /// The list view's row `i`.
+    fn item(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let (key, items) = &self.grid;
+        let Some(item) = items.get(i) else { return div().into_any_element() };
+        let note = self.slot().and_then(|slot| self.note(item, slot));
+        // The row pads its cover by 8, so its cover lines up with the page's 24.
+        div()
+            .w_full()
+            .px_4()
+            .child(cards::list_row(item, SharedString::from(format!("{key}-row-{i}")), note, cx))
+            .into_any_element()
+    }
+
+    /// What a list row says at its end: how often it was played under Most played, else when it
+    /// was last played. Albums and artists only: a playlist's plays are not counted.
+    fn note(&self, item: &BrowseItem, slot: Slot) -> Option<String> {
+        let (plays, last) = heard_of(item, &self.heard, &[])?;
+        if self.sorts[slot as usize] == Sort::Plays {
+            return Some(tf("library.play_count", &[("count", &plays.to_string())]));
+        }
+        let day = chrono::DateTime::from_timestamp(last, 0)?.with_timezone(&chrono::Local);
+        let today = chrono::Local::now().date_naive();
+        Some(match (today - day.date_naive()).num_days() {
+            ..=0 => t("library.played_today"),
+            1 => t("library.played_yesterday"),
+            _ => tf("library.played_on", &[("date", &self.dates.medium(day.date_naive()))]),
+        })
+    }
+
+    /// The state of what the tab draws from: whether it is still loading from nothing, why it
+    /// failed if it did, and which load that was (`loadLibrary`, `loadLibraryExtras`,
+    /// `loadUploadAlbums`). The overview draws both halves of the library, so it reports
+    /// whichever failed.
+    fn half(&self, cx: &App) -> (bool, Option<String>, Half) {
+        let lib = self.library.read(cx);
+        let playlists = (lib.loading && !lib.loaded, lib.error.clone(), Half::Playlists);
+        let extras =
+            (lib.extras_loading && !lib.extras_loaded, lib.extras_error.clone(), Half::Extras);
+        match self.tab {
+            Tab::Albums | Tab::Artists => extras,
+            Tab::Playlists => playlists,
+            Tab::Uploads => {
+                let u = &self.upload_albums;
+                (u.loading && !u.loaded, u.error.clone(), Half::Uploads)
+            }
+            Tab::All => match (&playlists.1, &extras.1) {
+                (Some(_), _) => playlists,
+                (None, Some(_)) => extras,
+                (None, None) => (playlists.0 || extras.0, None, Half::Playlists),
             },
-            _ => (false, None, false),
+            _ => (false, None, Half::Playlists),
         }
     }
 
-    /// A grid with no cards to show: the skeleton while that half of the library loads, its own
-    /// error with a retry, or the note for an empty tab (a filter that leaves Local with none shows
-    /// nothing).
+    /// Cards to show, but none: the skeleton while the list loads, its own error with a retry,
+    /// a note that the filter matches nothing, or the note for an empty tab (a filter that leaves
+    /// Local with none shows nothing).
     fn grid(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.tab == Tab::Local {
             return div().into_any_element();
         }
         let muted = cx.theme().muted_foreground;
-        let (loading, error, extras) = self.half(cx);
-        let body = if loading {
+        let (loading, error, half) = self.half(cx);
+        let body = if loading && self.tab == Tab::All {
+            skeleton::shelves(3).into_any_element()
+        } else if loading {
             skeleton::grid(12, self.width).into_any_element()
         } else if let Some(e) = error {
-            error_state("lib-retry", &e, cx, self.retry(extras)).into_any_element()
+            error_state("lib-retry", &e, cx, self.retry(half, cx)).into_any_element()
         } else {
-            let empty = self.cards(cx).1;
-            div().text_sm().text_color(muted).child(t(empty)).into_any_element()
+            let text = match self.slot() {
+                Some(slot) => {
+                    let typed = self.filter_text(&self.filters[slot as usize], cx);
+                    if typed.is_empty() {
+                        t(slot.empty())
+                    } else {
+                        tf("library.nothing_matches", &[("query", &typed)])
+                    }
+                }
+                None if self.state.it.is_logged_in() => t("library.empty"),
+                None => t("library.empty_signed_out"),
+            };
+            div().text_sm().text_color(muted).child(text).into_any_element()
         };
         div().px_6().child(body).into_any_element()
     }
@@ -671,22 +1271,22 @@ impl LibraryPage {
     /// that fails leaves what the user was looking at on screen (the web's `library.error`), so the
     /// error sits over the cards rather than replacing them.
     fn notice(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (_, Some(e), extras) = self.half(cx) else { return div().into_any_element() };
-        div().px_6().child(error_state("lib-notice", &e, cx, self.retry(extras))).into_any_element()
+        let (_, Some(e), half) = self.half(cx) else { return div().into_any_element() };
+        let retry = self.retry(half, cx);
+        div().px_6().pb_4().child(error_state("lib-notice", &e, cx, retry)).into_any_element()
     }
 
-    /// Asking again for the half of the library that failed.
-    fn retry(&self, extras: bool) -> impl Fn(&mut Window, &mut App) + 'static {
+    /// Asking again for the load that failed.
+    fn retry(&self, half: Half, cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         let st = self.state.clone();
         let library = self.library.clone();
-        move |_, cx| {
-            library.update(cx, |l, cx| {
-                if extras {
-                    l.load_extras(&st, cx);
-                } else {
-                    l.load(&st, cx);
-                }
-            })
+        let page = cx.entity().downgrade();
+        move |_, cx| match half {
+            Half::Playlists => library.update(cx, |l, cx| l.load(&st, cx)),
+            Half::Extras => library.update(cx, |l, cx| l.load_extras(&st, cx)),
+            Half::Uploads => {
+                let _ = page.update(cx, |this, cx| this.load_upload_albums(cx));
+            }
         }
     }
 
@@ -697,7 +1297,7 @@ impl LibraryPage {
     ) -> Option<Arc<RenderImage>> {
         let items = match self.tab {
             Tab::Songs => &self.songs.items,
-            Tab::Uploads => &self.uploads.items,
+            Tab::Uploads if self.up == Up::Songs => &self.uploads.items,
             _ => return None,
         };
         self.wash.get(items, window, cx)
@@ -944,6 +1544,16 @@ impl LibraryPage {
         };
         let Some(song) = song else { return div().into_any_element() };
         let this = cx.entity().downgrade();
+        // Library ▸ Songs only: an upload leaves by being deleted, a file by its folder.
+        let from = if self.tab == Tab::Songs && removable(song, cx) {
+            let (page, s) = (this.clone(), song.clone());
+            tracks::From::Library(Rc::new(move |cx| {
+                let _ = page.update(cx, |this, cx| this.remove_song(s.clone(), cx));
+            }))
+        } else {
+            tracks::From::List
+        };
+        let playing = self.now.as_ref().map(|(id, _)| id.as_str());
         div()
             .px_6()
             .child(tracks::track_row(
@@ -951,10 +1561,10 @@ impl LibraryPage {
                 song,
                 RowOpts {
                     index: Some(k),
-                    active: self.now.as_deref() == Some(song.video_id.as_str()),
+                    active: playing == Some(song.video_id.as_str()),
                     ..Default::default()
                 },
-                tracks::From::List,
+                from,
                 cx,
                 move |_, cx| {
                     let Some(this) = this.upgrade() else { return };
@@ -963,8 +1573,6 @@ impl LibraryPage {
                     }
                 },
             ))
-            // shortcut: no "Remove from library" on Songs rows yet (a library-toggle write, or an
-            // unlike); it comes with the track menu's Save to library.
             .into_any_element()
     }
 
@@ -1321,6 +1929,49 @@ fn ranked<T: Clone>(items: &[T], q: &str, text: impl Fn(&T) -> (String, String))
     hits.into_iter().map(|(_, item)| item.clone()).collect()
 }
 
+/// Whether a row of Library ▸ Songs can leave it (`songLibraryRemoval`): by the token its menu
+/// came with, or else by clearing the like that put it there. A song there only because its album
+/// is saved has neither: YouTube sends it with no menu, the album is what holds it.
+fn removable(song: &SongItem, cx: &App) -> bool {
+    song.library.as_ref().is_some_and(|l| l.remove_token.is_some())
+        || rating::rating_of(song, cx) == Rating::Like
+}
+
+/// `(plays, last played_at)` for a card: an album's or artist's from what was heard; a
+/// playlist's only by its place in what plays started from (`recents`, newest first), its plays
+/// uncounted.
+fn heard_of(item: &BrowseItem, heard: &Heard, recents: &[BrowseItem]) -> Option<(i64, i64)> {
+    match item.kind {
+        "album" => heard.of(&item.id, None),
+        "artist" => heard.of(&item.id, Some(&item.title)),
+        _ => recents.iter().position(|r| r.id == item.id).map(|at| (0, i64::MAX - at as i64)),
+    }
+}
+
+/// `items` in `sort`. Stable: what ties keeps YouTube's order, and what was never played goes
+/// last.
+fn order(items: &mut [BrowseItem], sort: Sort, heard: &Heard, recents: &[BrowseItem]) {
+    use std::cmp::Reverse;
+    let of = |i: &BrowseItem| heard_of(i, heard, recents);
+    match sort {
+        Sort::Added => {}
+        Sort::Played => items.sort_by_cached_key(|i| Reverse(of(i).map(|h| h.1))),
+        Sort::Plays => items.sort_by_cached_key(|i| Reverse(of(i).map(|h| h.0).filter(|&p| p > 0))),
+        Sort::Title => items.sort_by_cached_key(|i| i.title.to_lowercase()),
+        Sort::Maker => items.sort_by_cached_key(|i| (maker(i), i.title.to_lowercase())),
+    }
+}
+
+/// Who made a card, lowercased: its first linked artist, else its subtitle's second part ("Album
+/// • Daft Punk • 2013", "Playlist • You • 12 songs"), else its first.
+fn maker(i: &BrowseItem) -> String {
+    if let Some(r) = i.artist_runs.first() {
+        return r.text.to_lowercase();
+    }
+    let parts: Vec<&str> = i.subtitle.as_deref().unwrap_or("").split(" • ").collect();
+    parts.get(1).or(parts.first()).map_or_else(String::new, |p| p.trim().to_lowercase())
+}
+
 /// The rows that changed between `old` and `new`: the run between their common head and tail, as
 /// the range it replaces in `old` and how many rows take its place.
 pub(super) fn changed<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usize) {
@@ -1357,6 +2008,58 @@ impl Render for LibraryPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn card(kind: &'static str, id: &str, title: &str) -> BrowseItem {
+        BrowseItem {
+            kind,
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+            avatar: None,
+        }
+    }
+
+    #[test]
+    fn sorts_put_the_played_first_and_keep_youtubes_order_on_ties() {
+        let song = |id: &str, album: &str| {
+            serde_json::to_string(&SongItem {
+                video_id: id.into(),
+                album_id: Some(album.into()),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let heard = Heard::new(vec![(song("a", "MPREb"), 1, 500), (song("b", "MPREc"), 9, 100)]);
+        let mut items = vec![
+            card("album", "MPREa", "zed"),
+            card("album", "MPREb", "Alpha"),
+            card("album", "MPREc", "mid"),
+        ];
+        let ids = |items: &[BrowseItem]| items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        order(&mut items, Sort::Played, &heard, &[]);
+        assert_eq!(ids(&items), ["MPREb", "MPREc", "MPREa"]);
+        order(&mut items, Sort::Plays, &heard, &[]);
+        assert_eq!(ids(&items), ["MPREc", "MPREb", "MPREa"]);
+        order(&mut items, Sort::Title, &heard, &[]);
+        assert_eq!(ids(&items), ["MPREb", "MPREc", "MPREa"]);
+        // A playlist was played by where a play started from it.
+        let recents = [card("playlist", "VLy", ""), card("playlist", "VLx", "")];
+        let mut lists = vec![
+            card("playlist", "VLx", ""),
+            card("playlist", "VLz", ""),
+            card("playlist", "VLy", ""),
+        ];
+        order(&mut lists, Sort::Played, &heard, &recents);
+        assert_eq!(ids(&lists), ["VLy", "VLx", "VLz"]);
+    }
 
     #[test]
     fn the_band_wash_fades_in_from_the_background() {

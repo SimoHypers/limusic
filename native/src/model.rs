@@ -343,6 +343,9 @@ pub struct Library {
     pub playlists: Vec<innertube::BrowseItem>,
     pub albums: Vec<innertube::BrowseItem>,
     pub artists: Vec<innertube::BrowseItem>,
+    /// The artists the account subscribes to (Library ▸ Artists ▸ Subscriptions), loaded with the
+    /// albums and artists.
+    pub subscriptions: Vec<innertube::BrowseItem>,
     pub loading: bool,
     pub loaded: bool,
     /// Why the account's half of the playlists isn't here (`library.error`). What this machine
@@ -465,12 +468,16 @@ impl Library {
             let client = limusic_core::pages::metadata_client(&st)?;
             // Signed out there is no album or artist list to ask for.
             if !st.it.is_logged_in() {
-                return Ok::<_, String>((Vec::new(), Vec::new()));
+                return Ok::<_, String>((Vec::new(), Vec::new(), Vec::new()));
             }
-            // Both asked at once and both replaced or both kept, as the web's `Promise.all`.
-            let (albums, artists) =
-                tokio::join!(st.it.library_albums(client), st.it.library_artists(client),);
-            Ok((albums.map_err(|e| e.to_string())?, artists.map_err(|e| e.to_string())?))
+            // All asked at once and all replaced or all kept, as the web's `Promise.all`.
+            let (albums, artists, subs) = tokio::join!(
+                st.it.library_albums(client),
+                st.it.library_artists(client),
+                st.it.library_subscriptions(client),
+            );
+            let err = |e: innertube::transport::Error| e.to_string();
+            Ok((albums.map_err(err)?, artists.map_err(err)?, subs.map_err(err)?))
         });
         cx.spawn(async move |this, cx| {
             let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -507,11 +514,14 @@ impl Library {
     /// last ones that arrived and carries its own error (`loadLibraryExtras`).
     fn apply_extras(
         &mut self,
-        got: Result<(Vec<innertube::BrowseItem>, Vec<innertube::BrowseItem>), String>,
+        got: Result<
+            (Vec<innertube::BrowseItem>, Vec<innertube::BrowseItem>, Vec<innertube::BrowseItem>),
+            String,
+        >,
     ) {
         match got {
-            Ok((albums, artists)) => {
-                (self.albums, self.artists) = (albums, artists);
+            Ok((albums, artists, subs)) => {
+                (self.albums, self.artists, self.subscriptions) = (albums, artists, subs);
                 self.extras_loaded = true;
                 self.extras_error = None;
             }
@@ -792,13 +802,13 @@ mod tests {
     #[test]
     fn a_failed_extras_load_keeps_the_albums_and_artists_it_had() {
         let mut lib = Library::default();
-        lib.apply_extras(Ok((vec![card("MPREa")], vec![card("UCb")])));
+        lib.apply_extras(Ok((vec![card("MPREa")], vec![card("UCb")], Vec::new())));
         assert!(lib.extras_loaded && lib.extras_error.is_none());
         lib.apply_extras(Err("offline".into()));
         assert_eq!(ids(&lib.albums), ["MPREa"]);
         assert_eq!(ids(&lib.artists), ["UCb"]);
         assert_eq!(lib.extras_error.as_deref(), Some("offline"));
-        lib.apply_extras(Ok((vec![card("MPREc")], Vec::new())));
+        lib.apply_extras(Ok((vec![card("MPREc")], Vec::new(), Vec::new())));
         assert_eq!(ids(&lib.albums), ["MPREc"]);
         assert!(lib.artists.is_empty() && lib.extras_error.is_none());
     }
