@@ -19,9 +19,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, point, prelude::*, px, size, svg, App, Bounds, ContentMask, Corners, FontId,
-    FontWeight, GlyphId, HighlightStyle, Hsla, LineLayout, Pixels, Point, RenderImage, Rgba,
-    ScaledPixels, SharedString, StyledText, TextAlign, TextLayout, Transformation,
+    canvas, div, point, prelude::*, px, size, svg, App, Bounds, ContentMask, Corners, FontFeatures,
+    FontId, FontWeight, GlyphId, HighlightStyle, Hsla, LineLayout, Pixels, Point, RenderImage,
+    Rgba, ScaledPixels, SharedString, StyledText, TextAlign, TextLayout, Transformation,
     TransformationMatrix, Window, WrapBoundary,
 };
 use gpui_base::Easing;
@@ -307,7 +307,13 @@ pub fn run(
     }
     let text = StyledText::new(text).with_highlights(marks);
     let layout = text.layout().clone();
-    let mut el = div().relative();
+    // The sweep repaints glyphs by their byte ranges (`paint_over`): a ligature glyph (`fi` in
+    // most faces) spans two letters' ranges, so the second letter's job finds no glyph in its
+    // range and vanishes. Shape without ligatures so every letter keeps its own glyph.
+    let mut el = div().relative().font_features(FontFeatures(Arc::new(vec![
+        ("liga".to_string(), 0),
+        ("calt".to_string(), 0),
+    ])));
     // Each letter's halo is a layer of its own, so its opacity fades it alone (`.lyric-halo >
     // span`), under the text.
     for (g, t) in under {
