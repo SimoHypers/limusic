@@ -9,14 +9,18 @@
 use gpui::{div, prelude::*, px, relative, Div};
 use gpui_component::skeleton::Skeleton;
 
-use super::cards::{CARD_W, PICK_TEXT, PICK_W};
+use super::cards::{columns, fill, CARD_W, PICK_TEXT, PICK_W};
 use crate::theme;
 
 /// A card: the cover, a title line and a shorter subtitle.
 pub fn card() -> Div {
-    let side = CARD_W;
+    card_w(CARD_W)
+}
+
+/// A card `side` wide: the cover, a title line and a shorter subtitle.
+fn card_w(side: f32) -> Div {
     div()
-        .w(px(CARD_W))
+        .w(px(side))
         .flex_none()
         .flex()
         .flex_col()
@@ -32,9 +36,10 @@ pub fn card() -> Div {
         )
 }
 
-/// A grid of `n` cards (`.card-grid`).
-pub fn grid(n: usize) -> Div {
-    div().flex().flex_wrap().gap_4().children((0..n).map(|_| card()))
+/// A grid of `n` cards (`.card-grid`) across `width`, cut as the grid itself is.
+pub fn grid(n: usize, width: f32) -> Div {
+    let w = fill(width, columns(width));
+    div().flex().flex_wrap().gap_4().children((0..n).map(|_| card_w(w)))
 }
 
 /// Home's Top picks: a heading over a row of tall cards.

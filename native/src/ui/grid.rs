@@ -32,6 +32,8 @@ pub struct GridPage {
     error: Option<String>,
     rows: Vec<Row>,
     cols: usize,
+    /// The cards' width across the page, as last laid out.
+    width: f32,
     list: ListState,
 }
 
@@ -44,6 +46,7 @@ impl GridPage {
             error: None,
             rows: Vec::new(),
             cols: 1,
+            width: 0.,
             list: ListState::new(0, ListAlignment::Top, px(800.)),
         };
         me.load(cx);
@@ -114,7 +117,7 @@ impl GridPage {
                         });
                     })
                     .into_any_element(),
-                    (None, None) => skeleton::grid(12).into_any_element(),
+                    (None, None) => skeleton::grid(12, self.width).into_any_element(),
                     (Some(_), None) => div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
@@ -125,7 +128,7 @@ impl GridPage {
             }
             Row::Grid(r) => {
                 let items = self.items.as_deref().unwrap_or_default();
-                pad(div().child(cards::grid_row("grid-card", items, r, self.cols, cx)))
+                pad(div().child(cards::grid_row("grid-card", items, r, self.cols, self.width, cx)))
             }
             Row::End => div().h_6().into_any_element(),
         }
@@ -134,7 +137,9 @@ impl GridPage {
 
 impl Render for GridPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.;
+        let width = super::detail::page_width(window, cx) - 48.;
+        // The list forgets its rows' heights when its width changes, so a wider card re-measures.
+        self.width = width;
         let cols = cards::columns(width);
         if cols != self.cols {
             self.cols = cols;

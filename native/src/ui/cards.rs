@@ -432,11 +432,8 @@ fn item_menu_with(
 /// the ⋯ (bottom right) fade in over it. Nothing zooms, lifts or moves. Where the buttons are
 /// drawn, the page's card keeps two bare, unseen hit areas: no kit button and no hover style, since
 /// either makes GPUI redraw the whole page when the pointer crosses it (D24).
-pub fn card(item: &BrowseItem, id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    sized(item, id.into(), CARD_W, CARD_W, Tag::None, cx)
-}
-
-/// A card whose picture is `w` by `h`: a music video's is 16:9, as wide as the frame it came in.
+///
+/// Its picture is `w` by `h`: a music video's is 16:9, as wide as the frame it came in.
 fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, tag: Tag, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
         face(item, id, look, live, on, w, h, tag, cx)
@@ -2098,16 +2095,32 @@ pub fn columns(width: f32) -> usize {
     (((width + GRID_GAP) / (CARD_W + GRID_GAP)).floor() as usize).max(1)
 }
 
-/// Row `r` of a grid `cols` cards wide (`.card-grid`), drawn as its own list item so a page only
-/// builds the rows on screen.
-pub fn grid_row(key: &str, items: &[BrowseItem], r: usize, cols: usize, cx: &App) -> Div {
+/// How wide each of `cols` cards across `width` is: the room left after the gaps spread
+/// alike over the cards, as search's mood tiles are cut (`tile_grid`). Past the last whole
+/// `CARD_W` the leftover goes to the cards instead of sitting dead at the row's right.
+pub fn fill(width: f32, cols: usize) -> f32 {
+    let cols = cols.max(1) as f32;
+    (width - GRID_GAP * (cols - 1.)) / cols
+}
+
+/// Row `r` of a grid `cols` cards wide (`.card-grid`) across `width`, drawn as its own list
+/// item so a page only builds the rows on screen. Every row is cut to `fill`, the last
+/// included, so its cards keep the columns above them.
+pub fn grid_row(
+    key: &str,
+    items: &[BrowseItem],
+    r: usize,
+    cols: usize,
+    width: f32,
+    cx: &App,
+) -> Div {
     let start = (r * cols).min(items.len());
     let end = (start + cols).min(items.len());
+    let w = fill(width, cols);
     div().w_full().flex().gap(px(GRID_GAP)).when(r > 0, |d| d.pt(px(GRID_GAP))).children(
-        items[start..end]
-            .iter()
-            .zip(start..)
-            .map(|(item, i)| card(item, SharedString::from(format!("{key}-{i}")), cx)),
+        items[start..end].iter().zip(start..).map(|(item, i)| {
+            sized(item, SharedString::from(format!("{key}-{i}")).into(), w, w, Tag::None, cx)
+        }),
     )
 }
 
@@ -2149,6 +2162,13 @@ mod tests {
     #[test]
     fn a_shelf_builds_what_shows_and_a_grid_fills_the_width() {
         assert_eq!((columns(0.), columns(335.), columns(336.)), (1, 1, 2));
+        // The leftover past the last whole card spreads over the row, never under `CARD_W`.
+        for width in [336., 500., 900., 1200.] {
+            let (cols, w) = (columns(width), fill(width, columns(width)));
+            assert!(w >= CARD_W - 0.01, "{width}: {w}");
+            assert!((w * cols as f32 + GRID_GAP * (cols - 1) as f32 - width).abs() < 0.01);
+        }
+        assert_eq!(fill(500., 2), 242.);
         let slot = CARD_W + GAP;
         let scroll = ScrollHandle::new();
         // Not laid out: a big window's worth, one spare.

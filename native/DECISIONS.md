@@ -1567,3 +1567,18 @@ same gpui-pre 0.3.12 crates, so nothing else moved.
 - Kit 0.9.1 still builds `gpui-pre`, unused (a required dependency there): build time and binary
   size are not comparable with builds before this. gpui-fast's later work (Zed's renderer rewrite,
   presses without redrawing every view) needs kit 1.0, a bump of its own that re-vendors D34's tabs.
+
+### D82. A card grid fills its row (2026-12-14, maintainer)
+Amends D33 (the grid follows `.card-grid`).
+**Decision:** a card grid's columns still come from `cards::columns` (160px cards, 16px gaps), but
+the room left after the last whole card spreads alike over the cards (`cards::fill`) instead of
+sitting at the row's right. Every row is cut the same, the last included, so its cards stay under
+the columns above; the grid skeleton is cut the same. The width is `detail::page_width` less the
+page's padding, so an open side panel narrows it. Stats' Top albums keeps its 6, 3 and 2 columns
+and fills them, as the Tauri page's `grid-cols-*` does.
+**Why:** the web's `repeat(auto-fill, 10rem)` left up to a card's width of dead space at the right
+at every width between two column counts, and it showed while resizing. Home's shelves already grow
+to the edge (D68) and the mood tiles already fill (`repeat(auto-fill, minmax(...))`), so the
+grids were the one surface that did not.
+**Binds:** a new grid passes its width to `grid_row` and its skeleton. Its list needs no re-measure
+on resize: a list forgets its rows' heights when its own width changes.

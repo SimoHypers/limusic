@@ -740,11 +740,9 @@ impl SearchPage {
             .when(self.fill > 0., |d| d.bg(bg.opacity(self.fill)))
             .child(
                 suggest::keys(div().id("search-field").relative().max_w(px(672.)), cx)
-                    .children(
-                        self.typeahead.open.as_ref().map(|s| {
-                            suggest::panel(s, Self::content_w(window).min(672.), false, cx)
-                        }),
-                    )
+                    .children(self.typeahead.open.as_ref().map(|s| {
+                        suggest::panel(s, Self::content_w(window, cx).min(672.), false, cx)
+                    }))
                     .child(
                         Input::new(&self.input)
                             .rounded(theme::radius_4xl())
@@ -762,9 +760,9 @@ impl SearchPage {
             .children(chips)
     }
 
-    /// The width the results get: the sidebar and the page's padding come off.
-    fn content_w(window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.
+    /// The width the results get: the page's, less its padding.
+    fn content_w(window: &Window, cx: &App) -> f32 {
+        super::detail::page_width(window, cx) - 48.
     }
 
     /// The recent searches (`RECENT_KEY`): each a chip that searches it again, with an X that
@@ -990,7 +988,7 @@ impl SearchPage {
         match self.cat {
             Cat::All => note(tf("common.no_results", &[("query", &self.searched)])),
             Cat::Songs | Cat::Videos => note(t("common.nothing_found")),
-            _ if self.cards_loading => skeleton::grid(12).into_any_element(),
+            _ if self.cards_loading => skeleton::grid(12, self.width).into_any_element(),
             _ => match &self.cards_error {
                 Some(e) => error_state("search-cards-error", e, cx, move |_, cx| {
                     let _ = this.update(cx, |this, cx| {
@@ -1248,7 +1246,7 @@ impl SearchPage {
     fn wash_art(&mut self, window: &mut Window, cx: &App) -> Arc<RenderImage> {
         let theme = cx.theme();
         let (bg, primary) = (theme.background.to_rgb(), theme.primary.to_rgb());
-        let width = (Self::content_w(window) + 48.).max(256.);
+        let width = (Self::content_w(window, cx) + 48.).max(256.);
         let width = (width / 128.).round() * 128.;
         let colours = [bg.r, bg.g, bg.b, primary.r, primary.g, primary.b].map(f32::to_bits);
         let key = motion::hash((width as u32, colours));
@@ -1270,7 +1268,7 @@ impl SearchPage {
             Row::Field => self.field(window, cx).into_any_element(),
             Row::Body => pad(div().pt_4().child(self.body(cx))),
             Row::TopSongs => {
-                let width = Self::content_w(window);
+                let width = Self::content_w(window, cx);
                 let top = self.found.as_ref().and_then(|f| f.res.top.first().cloned());
                 let songs = self.song_list().to_vec();
                 let side = top.is_some() && !songs.is_empty() && width >= SIDE_BY_SIDE;
@@ -1342,6 +1340,7 @@ impl SearchPage {
                 &self.cards,
                 r,
                 self.cols,
+                self.width,
                 cx,
             ))),
             Row::Recent => pad(div().pt_4().child(self.recent_row(cx))),
@@ -1784,7 +1783,7 @@ fn note(list: &mut Vec<String>, query: &str) -> bool {
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bg = cx.theme().background;
-        let width = Self::content_w(window);
+        let width = Self::content_w(window, cx);
         // The pinned field says what it covers of the list.
         hover::uncover();
         let cols = cards::columns(width);
