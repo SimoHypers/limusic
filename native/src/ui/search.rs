@@ -1977,8 +1977,9 @@ mod tests {
         assert!(alpha(&sl, 100, 90) > 140);
         assert!(alpha(&sl, 119, 50) > 0);
         assert_eq!(alpha(&sl, 0, 0), 0);
-        // The tile's rounded corner is cut out.
-        assert_eq!(alpha(&sl, 119, 97), 0);
+        // The tile's rounded corner is not cut here: `tile` clips the picture at paint time
+        // (`stretch_round`), so the corner carries the tint in the bake.
+        assert!(alpha(&sl, 119, 97) > 100);
         // Lifted and straighter, its top edge covers a point that was only glow at rest.
         let up = tile(Kind::Genres, 98.).at(1.);
         assert!(alpha(&sl, 97, 33) < 20 && alpha(&up, 97, 33) > 80);
