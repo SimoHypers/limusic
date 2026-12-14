@@ -257,7 +257,7 @@ impl LibraryPage {
             rows: Vec::new(),
             list,
             grid: ("lib", Vec::new()),
-            cols: page_columns(window, cx),
+            cols: cards::columns(content_w(window, cx)),
             width: content_w(window, cx),
             now,
             wash: BandWash::default(),
@@ -1335,24 +1335,15 @@ fn content_w(window: &Window, cx: &App) -> f32 {
     super::detail::page_width(window, cx) - 48.
 }
 
-/// How many cards fit across the page in `window`.
-fn page_columns(window: &Window, cx: &App) -> usize {
-    cards::columns(content_w(window, cx))
-}
-
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A resize redraws a cached view, so this is where the grid learns the page's new width.
-        let width = content_w(window, cx);
-        let cols = page_columns(window, cx);
-        if width != self.width {
-            self.width = width;
-            if cols != self.cols {
-                self.cols = cols;
-                self.layout(false, cx);
-            }
-            // A card's height follows its width, so last frame's measures are stale.
-            self.list.remeasure();
+        // The list forgets its rows' heights when its width changes, so a wider card re-measures.
+        self.width = content_w(window, cx);
+        let cols = cards::columns(self.width);
+        if cols != self.cols {
+            self.cols = cols;
+            self.layout(false, cx);
         }
         div().size_full().child(
             // Room under the last row for the player bar's card, which floats over the page (D72).

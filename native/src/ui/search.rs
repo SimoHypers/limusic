@@ -1789,15 +1789,10 @@ impl Render for SearchPage {
         let cols = cards::columns(width);
         self.wide = window.viewport_size().width >= px(1024.);
         let tiles = |w: f32| [Kind::ForYou, Kind::Moods, Kind::Genres].map(|k| tile_grid(k, w).0);
-        let changed = width != self.width;
         if cols != self.cols || tiles(width) != tiles(self.width) {
             self.cols = cols;
             self.width = width;
             self.layout();
-        }
-        if changed {
-            // A card's height follows its width, so last frame's measures are stale.
-            self.list.remeasure();
         }
         self.width = width;
         if self.browsing() && !self.moods_asked {

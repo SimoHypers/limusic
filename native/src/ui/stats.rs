@@ -293,7 +293,7 @@ impl StatsPage {
                 activity(s, self.shown, &self.dates, rise, cx)
             }
             Row::Tops => self.tops(s, vw, cx),
-            Row::Albums => albums(s, vw, cx),
+            Row::Albums => albums(s, super::detail::page_width(window, cx) - 48., cx),
             Row::When => when(&s.hours, &self.dates, vw, cx),
             Row::Foot => self.foot(cx),
         }
@@ -1005,7 +1005,8 @@ fn avatar(f: &ArtistFace, side: f32, cx: &App) -> Div {
         .child(pic)
 }
 
-fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
+/// The top albums across `room`, the page's width less its padding.
+fn albums(s: &Stats, room: f32, cx: &App) -> AnyElement {
     let items: Vec<BrowseItem> = s
         .top_albums
         .iter()
@@ -1033,7 +1034,6 @@ fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
         })
         .collect();
     // Six albums in whole rows, as the Tauri page's 2, 3 and 6 columns lay them: never 5 and 1.
-    let room = vw - super::sidebar::width_in(vw) - 48.;
     let fit = cards::columns(room);
     let cols = [6, 3, 2].into_iter().find(|&c| c <= fit).unwrap_or(1);
     div()

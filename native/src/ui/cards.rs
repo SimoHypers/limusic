@@ -432,7 +432,8 @@ fn item_menu_with(
 /// the ⋯ (bottom right) fade in over it. Nothing zooms, lifts or moves. Where the buttons are
 /// drawn, the page's card keeps two bare, unseen hit areas: no kit button and no hover style, since
 /// either makes GPUI redraw the whole page when the pointer crosses it (D24).
-/// A card whose picture is `w` by `h`: a music video's is 16:9, as wide as the frame it came in.
+///
+/// Its picture is `w` by `h`: a music video's is 16:9, as wide as the frame it came in.
 fn sized(item: &BrowseItem, id: ElementId, w: f32, h: f32, tag: Tag, cx: &App) -> AnyElement {
     surface(item, id, cx, move |item, id, look, live, on, cx| {
         face(item, id, look, live, on, w, h, tag, cx)

@@ -138,15 +138,12 @@ impl GridPage {
 impl Render for GridPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = super::detail::page_width(window, cx) - 48.;
+        // The list forgets its rows' heights when its width changes, so a wider card re-measures.
+        self.width = width;
         let cols = cards::columns(width);
-        if width != self.width {
-            self.width = width;
-            if cols != self.cols {
-                self.cols = cols;
-                self.layout();
-            }
-            // A card's height follows its width, so last frame's measures are stale.
-            self.list.remeasure();
+        if cols != self.cols {
+            self.cols = cols;
+            self.layout();
         }
         // Room under the last row for the player bar's card, which floats over the page (D72).
         list(self.list.clone(), cx.processor(|this, ix, window, cx| this.row(ix, window, cx)))
