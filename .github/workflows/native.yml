@@ -1,0 +1,237 @@
+name: Native app
+
+# The GPUI front-end (native/) on its branch, feat/gpui-native, while it grows toward parity with
+# the Tauri app (native/DECISIONS.md D36, D50). Not a release: nothing here signs, bundles, publishes or
+# touches latest.json. checks.yml still runs on pull requests into the branch and keeps the Tauri
+# app honest (D1: it must behave the same at every commit).
+#
+# Each leg runs rustfmt or the tests, then builds limusic-native and limusic-login in release and
+# uploads them as an artifact, so testers on Windows and macOS (where nobody on the project can
+# build) can try a push or a pull request. README.md in native/ tells them how to run each one.
+#
+# Release, not dev: testers compare memory and CPU with the regular app. `cargo test --release`
+# shares the compiled dependencies with the build after it, so the tests cost little extra.
+#
+# Every native step runs inside native/: cargo reads native/.cargo/config.toml (target-dir ../target)
+# only from there. From the repo root it builds into native/target/ instead, away from
+# limusic-login, which the app looks for beside itself.
+#
+# Three separate jobs, not a matrix, so a Windows failure never cancels the macOS result: neither
+# has ever built this app before (PARITY.md, Platforms).
+
+on:
+  push:
+    branches: [feat/gpui-native]
+  pull_request:
+    branches: [feat/gpui-native]
+  workflow_dispatch:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # 24.04 for libmpv 2 (22.04 ships libmpv 1, which the libmpv2 crate cannot use). Its glibc,
+    # 2.39, is the floor for the Linux test build.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      # native/ is its own workspace building into the repo's target/ (native/.cargo/config.toml).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            native -> ../target
+
+      # GPUI's half: xkbcommon, wayland, fontconfig, freetype. limusic-login's half: WebKitGTK and
+      # GTK. The engine's: libmpv, dbus, openssl. Retried like checks.yml: Ubuntu's mirrors answer
+      # 503 for minutes at a time.
+      - name: Build deps
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev libdbus-1-dev libmpv-dev \
+              libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev \
+              && exit 0
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::apt failed on attempt $attempt, retrying in 60 s"
+            sleep 60
+          done
+
+      # The root rustfmt job in checks.yml does not reach native/: it is a separate workspace.
+      - name: cargo fmt --check (native)
+        working-directory: native
+        run: cargo fmt --check
+
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
+
+      - name: cargo test (native)
+        working-directory: native
+        run: cargo test --release
+
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
+
+      # A tarball, because the artifact zip drops the executable bit.
+      - name: Package
+        run: |
+          mkdir limusic-native
+          cp target/release/limusic-native target/release/limusic-login limusic-native/
+          tar czf limusic-native-linux.tar.gz limusic-native
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: limusic-native-linux
+          path: limusic-native-linux.tar.gz
+          retention-days: 14
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (MSVC)
+        shell: bash
+        run: rustup default stable-msvc
+
+      # Before rust-cache: its key and cargo's fingerprints both hash RUSTFLAGS. The dynamic C
+      # runtime (no crt-static) on purpose: V8's prebuilt library is built against it.
+      - name: RUSTFLAGS (libmpv link path)
+        shell: bash
+        run: echo "RUSTFLAGS=-L native=${{ github.workspace }}\.libmpv" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            native -> ../target
+
+      - name: libmpv
+        shell: pwsh
+        run: ./native/libmpv-windows.ps1
+
+      # The test binary imports libmpv-2.dll when it loads.
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
+
+      - name: cargo test (native)
+        shell: pwsh
+        working-directory: native
+        run: |
+          $env:PATH = "${{ github.workspace }}\.libmpv;$env:PATH"
+          cargo test --release
+
+      # One cargo call per step: pwsh only fails a step on its last command's exit code.
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path limusic-native | Out-Null
+          Copy-Item target\release\limusic-native.exe, target\release\limusic-login.exe, .libmpv\libmpv-2.dll limusic-native\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: limusic-native-windows
+          path: limusic-native/
+          retention-days: 14
+
+  macos:
+    # Apple Silicon only, like macos-release.yml; the runner's macOS is the floor.
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            native -> ../target
+
+      # Linked against Homebrew's libmpv by its absolute path, so testers `brew install mpv`. A real
+      # bundle would run dylibbundler as macos-release.yml does; that waits for parity (D36).
+      # LIBRARY_PATH rather than RUSTFLAGS, for the reason given in macos-release.yml.
+      - name: mpv
+        run: |
+          brew install mpv
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+          fi
+
+      - name: cargo test (native)
+        working-directory: native
+        run: cargo test --release
+
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
+
+      - name: Package
+        run: |
+          mkdir limusic-native
+          cp target/release/limusic-native target/release/limusic-login limusic-native/
+          tar czf limusic-native-macos.tar.gz limusic-native
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: limusic-native-macos
+          path: limusic-native-macos.tar.gz
+          retention-days: 14

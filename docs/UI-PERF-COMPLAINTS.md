@@ -200,3 +200,127 @@ accent restyle that remains is the price of the feature: every element inherits 
   threshold, the accent on, Discord running.
 - `content-visibility: hidden` looked like the cheaper switch, with no rebuild on the way back.
   WebKitGTK resolves style under it anyway.
+
+### 2026-12-02, card hovers in the GPUI front-end were choppy (`feat/gpui-native`)
+
+**Wanted:** the card hover the web UI had before #341: the wash fading in, the cover leaning in
+with its shadow, the play button rising into place. GPUI draws on the GPU, so it looked free.
+
+**What it cost:** frames on Home missed at 75 Hz while the pointer crossed a shelf, with stalls of
+150-350 ms in a screen recording. Measured with the native app's frame probe
+(`LIMUSIC_FRAME_PROBE=1`, GPUI 0.3.12, i5-8400, GTX 1060): 11-15 ms per frame of build, layout and
+paint, 80-96 ms at worst. Release and dev builds cost about the same.
+
+**What we settled for:** the page draws its cards at rest and is never redrawn for the pointer. A
+hover layer over the page draws a lit copy of the one card under the pointer; the real buttons
+stay in the page's card, see-through, so clicks and menus are unchanged. The sidebar became its
+own cached view. Home, same sweep: 3.4 ms per frame, the same as hovering the sidebar.
+
+**What wasted time:**
+
+- Each card as its own cached view, the textbook fix, changed nothing. On a cache miss GPUI marks
+  everything under the redrawn view for refresh, so every cached view inside a page redraws with
+  the page, and a hover redraws its page because the page is above it. Counting card redraws per
+  frame showed it at once (20 per frame on Home, all 6 on the Library grid); the timings alone
+  did not.
+- Taking pieces out of the Library page one at a time while sweeping moved the cards out from under
+  the pointer, so those runs measured nothing. Forced full redraws with no pointer gave the steady
+  numbers.
+- The probe window runs on a headless output, where GPUI falls back to GLES and frames arrive every
+  40-50 ms. Its draw costs hold; its frame gaps say nothing about a real monitor.
+- The first version of the layer still froze for 240-400 ms on a large library. The resting cards
+  kept their buttons, see-through, and a kit button carries a hover style: crossing one redrew the
+  page that holds it. The card's position report also read the layer while the page drew, which
+  GPUI counts as the page depending on the layer. A frame probe that only printed 2 s averages hid
+  both; naming every frame over 30 ms and every main-thread block over 50 ms found them in one run.
+  The resting surfaces now hold bare hit areas and no hover style at all: 66 albums, sweeping over
+  cards or song rows, no frame over 3.5 ms.
+
+### 2026-12-02: GPUI hover still choppy after the frame cost was fixed
+
+- Wanted: the card hover from the web (wash, 4% cover lift, play button rising 4px) in the GPUI
+  front-end at the monitor's 75 Hz.
+- Cost: none in frame time. A frame-by-frame read of the owner's screen recording showed the app
+  presenting at about 75 fps, but GPUI rounds every element to whole pixels, so the growing cover's
+  edge moved 9, 8, 7, 6 px, one jump every 3 to 6 frames, and the 4px rise was four jumps. A lit
+  copy also trailed its card by a frame on every scroll step.
+- Settled for: the picture zooms 105% inside its fixed frame, painted with `paint_image` so the
+  crop moves by a texel (about a third of a pixel); shadow and play button fade only; copies are
+  placed in the same frame as the page.
+- Wasted time: three rounds of cutting draw cost (13 ms to 3 ms a frame) that could not help, and
+  a probe that reported 30 fps frame gaps because GPUI throttles unfocused windows to 30 fps, which
+  read as "the test output is slow" instead of as a setting.
+
+### 2026-12-02: GPUI hovers above the page, and pages that grow with the library
+
+- Wanted: the 150 ms hover fade on queue rows, playlist picker rows and the Library folder row, the
+  web's 500 ms fade on lyric lines, and scrolling that costs the same however big the library is.
+- Cost: the hover layer sits under the side panels and dialogs, so queue rows, lyric lines and
+  the picker fade inside their own small views. Measured on the headless output at 75 Hz: queue
+  rows about 3 ms a frame, lyric lines 4.3 ms (5.0 ms p95), the folder row through the layer 3.0
+  to 3.6 ms. The picker built all 40 rows every frame, 9.5 ms p95, mostly layout. Library Local
+  built every card on every scroll step: 5 ms a frame at 66 albums, growing with the library.
+- Settled for: the picker builds only the rows on screen (5.5 ms p95). A card grid is one list
+  item per row of cards and a shelf builds only the cards its scroll shows, one spare each side:
+  Library Local scrolls at 4 to 5 ms a frame with 606 albums, the same as with 66, and a shelf
+  scrolls sideways at 3.6 to 3.9 ms.
+- Wasted time: queue rows read 9 ms at p95, twice a card hover, and looked like a reason to give
+  the panels their own hover layer. Logging which views drew in each slow frame showed the same
+  views as in the fast ones, every phase (layout, prepaint, paint) about 2.5 times slower, and
+  only in the first 3 or 4 frames after the pointer stopped on a row. That is the CPU coming back
+  up from idle under the `powersave` governor, not the rows. A sweep that pauses on each row hits
+  it every time; a continuous sweep does not. Before that, a guess that cards under the panel were
+  being lit through it led to the right fix (GPUI counts every hitbox under the pointer as hovered
+  unless one blocks, so the panels now occlude the page) but changed nothing in the numbers.
+
+### 2026-12-02: GPUI cover change, and a sidebar that redrew on every tick
+
+- Wanted: a new song's cover to replace the old one without a blank, with the web's settle on the
+  now-playing stage.
+- Cost: nothing measurable. The crossfade frames on the stage cost 3 to 6 ms at 75 Hz; the frame
+  where the song changes costs 21 ms, as it did before (queue, title and lyrics all update).
+- Settled for: the web's settle from 96% runs inside out, from 104% to 100% inside the cover's
+  fixed frame. A picture smaller than its frame has its edges snapped to whole pixels and steps.
+- Wasted time: the first probe of the stage read 11 to 13 ms frames and gaps up to 88 ms, which
+  looked like the crossfade dropping frames. Logging which views drew in each frame showed the
+  crossfade at 3 to 4 ms; the dear frames were the position ticks, four a second, each redrawing
+  the sidebar because its playback observer notified on every tick. It now notifies only when
+  playback starts or stops, and a tick costs about 1 ms.
+
+### 2026-12-02: GPUI heart pop, play/pause flash and card loader
+
+- Wanted: the web's heart pop on a like, the play/pause flash over the now-playing cover (in from
+  70%, out to 130%), and the logo loader on a card's play button while its playlist starts.
+- Cost: nothing that misses a frame at 75 Hz on the headless output. Heart pop 1.3 ms a frame,
+  flash 2.2 to 2.5 ms, loader 1.0 to 3.5 ms (the higher figure with the CPU at idle clocks). The
+  first flash frame costs 32 to 40 ms, but toggling play from the bar's own button costs 22 to
+  25 ms too: that is the toggle, not the flash.
+- Settled for: scaled icons and the flash's plate are drawn with edges blurred to about a pixel
+  while they scale. GPUI rasterizes an SVG at twice its size and the GPU samples it at pixel
+  centres, so a scaled SVG's edges are about a third of a pixel wide and move in near steps: at
+  8x slow the plate's edge sat on a pixel for 10 frames, then crossed to the next in 3 or 4. With
+  soft edges it moves on every frame. The flash is its own small view drawn over the now-playing
+  view, and the loader is the card's copy in the hover layer, so neither redraws the view under it.
+- Wasted time: the first check summed the brightness of each frame, which changed on every frame
+  and read as smooth. Measuring where one edge sat, to a fraction of a pixel, showed the steps. A
+  copy kept past the pointer also hung where its card had been once the list scrolled it away and
+  the page stopped redrawing; it now stays hidden until its card is laid out again.
+
+### 2026-12-02: GPUI now-playing room, and the stage split from its tabs
+
+- Wanted: the web's lit room behind the now-playing view (the cover blurred into a wash, three
+  soft blobs off its colour, a vignette back to the background, a glow behind the cover), the
+  classic layout's blurred cover, and a stage with links, a heart and a menu that hover.
+- Cost: the room is baked once per song and theme on a background thread into a 160 px opaque
+  picture, painted stretched over the view: one image per frame, nothing measurable. Hovering the
+  stage's title, artists, heart and menu costs 4.5 ms a crossing (p95 4.8), a lyric line change
+  2 ms a frame (p95 5.6), a song change with the room's 700 ms fade and the cover's settle 2.8 ms
+  (p95 5.3), all at 75 Hz on the headless output. The frame where the song changes is 17 ms.
+- Settled for: the stage, the tabs column and the room are three views side by side rather than
+  one view holding the others. In GPUI a cached view that redraws makes every cached view under
+  it redraw too, so with the queue inside the stage's view every hover, heart pop, lyric line and
+  cover settle redrew the queue (12 ms a lyric line before).
+- Wasted time: the first room showed two thin vertical lines down the sides of the glow. GPUI
+  samples a stretched picture linearly and its texture atlas has no padding between pictures, so
+  the outermost pixels of a picture drawn several times its size pull in a line of whatever sits
+  next to it in the atlas. Painting it with its outermost texel cut off removed them.

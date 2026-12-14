@@ -11,7 +11,7 @@ Everything below is per-OS under Tauri's app-data dir for identifier `com.limusi
 
 ## 1. SQLite: `limusic.sqlite`
 
-The canonical store of your saved Google accounts and the active session. Schema: `src-tauri/src/db.rs`.
+The canonical store of your saved Google accounts and the active session. Schema: `crates/core/src/db.rs`.
 
 ### `accounts` table
 
@@ -56,6 +56,13 @@ This is why a re-login is one click with no password/paste, and why deleting `li
 alone does not sign the webview out of Google. Limusic never reads this store as state:
 `session.rs` copies the youtube-domain cookies out of it into a `Cookie` header and stores that
 copy in SQLite.
+
+The GPUI front-end (`native/`) has no webview of its own. It signs in through `limusic-login`
+(`crates/login`), a small program next to the app binary that opens the same sign-in window on
+this same profile, prints the youtube.com cookies to the app over a pipe and exits. Everything in
+this section holds for it too, and a Google session signed in from either app is there for the
+other. If the window cannot open (no WebKitGTK or WebView2), the app offers to sign in with a
+pasted `Cookie` header instead.
 
 It holds **one** Google session at a time, and **Add account** replaces it: that flow deletes every
 google.com/youtube.com cookie from the store first (webview-side only, the SQLite rows are

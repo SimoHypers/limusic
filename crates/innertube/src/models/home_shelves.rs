@@ -377,6 +377,11 @@ const BY_TITLE: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// `name` as the static name of one of these kinds, when it is one: a cached feed read back.
+pub(super) fn known(name: &str) -> Option<&'static str> {
+    BY_MORE.iter().map(|&(_, k)| k).chain(BY_TITLE.iter().map(|&(k, _)| k)).find(|k| *k == name)
+}
+
 /// A title as it gets compared: lowercased, and every run of whitespace collapsed to one space.
 /// YouTube's localized titles carry non-breaking spaces ("Od\u{a0}komunity"), which are a different
 /// byte but the same word.
