@@ -1813,7 +1813,6 @@ pub fn seeded_shelf(
                 .icon(Icon::new(Hi("PlayIcon")))
                 .label(t("common.play_all"))
                 .xsmall()
-                .rounded(theme::radius_4xl())
                 .px(px(10.))
                 .font_weight(FontWeight::MEDIUM)
                 .on_click(move |_, _, cx| {

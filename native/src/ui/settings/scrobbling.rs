@@ -1048,9 +1048,12 @@ impl Settings {
             )
             .when(self.scrob.lb_custom, |d| {
                 d.child(
-                    div()
-                        .mb_2()
-                        .child(Input::new(&self.scrob.lb_url).font_family(mono.clone()).text_xs()),
+                    div().mb_2().child(
+                        Input::new(&self.scrob.lb_url)
+                            .rounded(theme::radius_4xl())
+                            .font_family(mono.clone())
+                            .text_xs(),
+                    ),
                 )
             })
             .child(
@@ -1058,10 +1061,12 @@ impl Settings {
                     .flex()
                     .gap_2()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.scrob.lb_token).font_family(mono).text_xs()),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.scrob.lb_token)
+                                .rounded(theme::radius_4xl())
+                                .font_family(mono)
+                                .text_xs(),
+                        ),
                     )
                     .child(connect),
             )
@@ -1140,8 +1145,9 @@ impl Settings {
                         }
                     },
                 );
-                let input =
-                    |s: &Entity<InputState>| Input::new(s).font_family(mono.clone()).text_xs();
+                let input = |s: &Entity<InputState>| {
+                    Input::new(s).rounded(theme::radius_4xl()).font_family(mono.clone()).text_xs()
+                };
                 Some(
                     div()
                         .px_4()
@@ -1623,7 +1629,7 @@ impl Settings {
                 .flex_col()
                 .gap_1()
                 .child(div().text_xs().text_color(muted).child(Self::field_label(k)))
-                .child(Input::new(input).disabled(skip))
+                .child(Input::new(input).rounded(theme::radius_4xl()).disabled(skip))
         });
         let skip_switch = rows::switch("scrob-skip", skip, {
             let view = view.clone();

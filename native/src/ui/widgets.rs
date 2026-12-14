@@ -516,9 +516,10 @@ pub(super) fn dialog_footer(
 
 /// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
 /// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
-/// arrow back with `.when(off, |b| b.cursor_default())`.
+/// arrow back with `.when(off, |b| b.cursor_default())`. Its corners are the web button's
+/// `rounded-4xl`: a pill at the default roundness, following the setting; a caller can override.
 pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
-    Button::new(id).cursor_pointer()
+    Button::new(id).cursor_pointer().rounded(theme::radius_4xl())
 }
 
 /// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
@@ -533,7 +534,6 @@ pub(super) fn chip(id: impl Into<gpui::ElementId>, label: String, on: bool, cx: 
     button(id)
         .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
         .label(label)
-        .rounded(theme::radius_4xl())
         .h_8()
         .px(px(14.))
         .flex_none()

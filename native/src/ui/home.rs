@@ -623,7 +623,6 @@ impl HomePage {
                             .icon(Icon::new(Hi("HistoryIcon")))
                             .with_size(px(20. / 0.75))
                             .size(px(36.))
-                            .rounded(theme::radius_4xl())
                             .tooltip(t("nav.history"))
                             .on_click(|_, _, cx| nav::go(Page::History, cx)),
                     )
@@ -1056,7 +1055,6 @@ impl Render for BackToTop {
                     .icon(Icon::new(Hi("ArrowUpBigIcon")))
                     .with_size(px(20. / 0.75))
                     .size(px(44.))
-                    .rounded(theme::radius_4xl())
                     .shadow_lg()
                     .tooltip(t("a11y.back_to_top"))
                     .on_click(move |_, _, cx| {

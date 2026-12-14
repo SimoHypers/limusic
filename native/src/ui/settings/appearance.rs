@@ -732,15 +732,20 @@ impl Settings {
             !installed.iter().any(|f| f.to_lowercase() == typed)
         };
         let muted = cx.theme().muted_foreground;
-        row.below(div().child(Input::new(&self.look.fonts[i].input)).when(missing, |d| {
-            d.child(
-                div()
-                    .mt(px(6.))
-                    .text_xs()
-                    .text_color(muted)
-                    .child(t("settings.themes.font_not_installed")),
-            )
-        }))
+        row.below(
+            div().child(Input::new(&self.look.fonts[i].input).rounded(theme::radius_4xl())).when(
+                missing,
+                |d| {
+                    d.child(
+                        div()
+                            .mt(px(6.))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(t("settings.themes.font_not_installed")),
+                    )
+                },
+            ),
+        )
     }
 
     /// The face drawn in row `i` now: the user's own, else the preset's.

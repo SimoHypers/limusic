@@ -722,7 +722,6 @@ impl LibraryPage {
                     .map(|b| if shuffle { b.primary() } else { b.outline() })
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
-                    .rounded(theme::radius_4xl())
                     .h(px(36.))
                     .px_3()
                     .disabled(none)
@@ -899,7 +898,6 @@ impl LibraryPage {
             |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
                 button(id)
                     .map(|b| if shuffle { b.outline() } else { b.primary() })
-                    .rounded(theme::radius_4xl())
                     .px_3()
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)

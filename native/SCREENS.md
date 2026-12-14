@@ -36,14 +36,14 @@ the pinned crate.
 | `bg-card` | `theme::extra(cx).card` |
 | `bg-accent/10` (row and menu hover wash) | `cx.theme().accent` (already the 10% wash) |
 | `/50`, `/80` opacity on a colour | `.opacity(0.5)` on the `Hsla` |
-| `rounded-md/lg/xl/2xl` | `theme::radius_md()` / `radius_lg()` / `radius_xl()` / `radius_2xl()` |
-| `rounded-4xl` (every web button), `rounded-full` | `.rounded_full()` |
+| `rounded-sm/md/lg/xl/2xl/4xl` | `theme::radius_sm()` / `radius_md()` / `radius_lg()` / `radius_xl()` / `radius_2xl()` / `radius_4xl()`: they follow the roundness setting. `rounded-4xl` is every web button and input, a pill at the default |
+| `rounded-full` | `.rounded_full()`, only for a true circle (an avatar, a dot, a slider thumb, a track) |
 | `text-xs/sm/base/lg/xl/2xl` | `.text_xs()` ... same names |
 | `font-medium/semibold/bold` | `.font_weight(FontWeight::MEDIUM / SEMIBOLD / BOLD)` |
 | `font-heading` | `.font_family(theme::heading())` |
 | `uppercase`, `text-[10px]` (a badge) | `.text_size(px(10.))` + `.to_uppercase()`, as `settings::rows::badge`. GPUI has no letter spacing: `tracking-wide` is dropped. At 10px a chip needs the strongest ink the kind has (`foreground`, or `primary`), never `muted_foreground`, and its wash a 6-16% tint: a chip has to read over the row it highlights too |
 | `gap-4`, `p-3`, `px-3`, `h-9` | Same-named GPUI helpers, same 4px scale. Odd sizes: `.h(px(36.))` |
-| `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), `.rounded_full()`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
+| `<Button>` | `widgets::button(id)` (never `Button::new`: no pointer, D31), already `radius_4xl()`; an `Input` takes `.rounded(theme::radius_4xl())`. shadcn `sm` = kit default size + `.px_3()` (32px); shadcn default = `.h(px(36.)).px_3()`; kit `.small()` is neither (D33) |
 | A filled pill in an arbitrary colour | Transparent `ButtonCustomVariant` + `.bg(fill)`: the kit draws a custom `color` at a fifth (D32) |
 | Ghost icon button (`size="icon-sm"`) | `widgets::icon_button(id, "XIcon", icon_px, label, colour, cx, on_click)` |
 | `<Tabs>` / `variant="line"` / the segmented picker | `TabBar::segmented()` / `.underline()` / `.segmented().small()` (D37). Tab with an icon: `widgets::icon_tab`, never `Tab::icon()` (D20) |
@@ -263,8 +263,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `deferred(anchored().child(panel))`; deferred draws are not clipped to the list. Its rows act on
   `on_mouse_down`, ahead of the field's blur (2026-12-04, Search typeahead).
 - **A tile clips its children to a plain box, not its rounded corners.** Art at a rounded edge is
-  either an `img` with its own `rounded_tr/br`, or baked with the corner cut out
-  (`search::corners`) (2026-12-04, mood tiles).
+  either an `img` with its own `rounded_tr/br`, or a baked picture painted with
+  `room::stretch_round` at the live radius. Never bake the corner into the picture: it goes stale
+  when the roundness setting moves (2026-12-04, mood tiles; paint-time clip 2026-12-14).
 - **GPUI cannot turn a picture** (`paint_image` has no transform; only monochrome svgs take a
   `Transformation`). A turning or tilting cover is baked on the CPU, and only in its hover copy,
   baked again each frame it moves; `Look::since` says how long the pointer has stayed. Retire

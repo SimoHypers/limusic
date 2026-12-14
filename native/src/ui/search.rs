@@ -930,6 +930,7 @@ impl SearchPage {
         }
         let src =
             self.art.get(&m.params).map(|(u, _)| ImageSource::from(SharedUri::from(thumb(u, 200))));
+        // Still loading: whatever was baked before stands in.
         let cover = motion::resolve(&src, window, cx);
         let card = theme::extra(cx).card;
         let theme = cx.theme();
@@ -947,7 +948,7 @@ impl SearchPage {
             radius.to_bits(),
         ));
         if let Some((k, bake, art)) = self.tiles.get(&m.params) {
-            if *k == key {
+            if *k == key || cover.is_none() {
                 return Some((bake.clone(), art.clone()));
             }
         }

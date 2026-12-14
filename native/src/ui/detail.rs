@@ -1849,7 +1849,6 @@ impl DetailPage {
                 .icon(Icon::new(Hi(if subscribed { "FavouriteIconFill" } else { "FavouriteIcon" })))
                 .with_size(px(20. / 0.75))
                 .size(px(40.))
-                .rounded(theme::radius_4xl())
                 .tooltip(t(if subscribed { "artist.unsubscribe" } else { "artist.subscribe" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_subscribed(channel.clone(), who.clone(), !subscribed, cx)
@@ -2643,7 +2642,6 @@ fn solid(
         .bg(fill)
         .icon(Icon::new(Hi(icon_name)))
         .label(label)
-        .rounded(theme::radius_4xl())
         .h(px(40.))
         .px(px(pad))
         .font_weight(FontWeight::SEMIBOLD)
@@ -2655,7 +2653,6 @@ fn outline(id: &'static str, icon_name: &'static str, label: String) -> Button {
         .outline()
         .icon(Icon::new(Hi(icon_name)))
         .label(label)
-        .rounded(theme::radius_4xl())
         .h(px(40.))
         .px(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -2676,7 +2673,6 @@ fn more_button(
         .icon(Icon::new(Hi("MoreVerticalIcon")))
         .with_size(px(20. / 0.75))
         .size(px(40.))
-        .rounded(theme::radius_4xl())
         .tooltip(t("a11y.more_options"))
         .dropdown_menu_with_anchor(Anchor::TopLeft, menu)
 }

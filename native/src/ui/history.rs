@@ -212,7 +212,6 @@ impl HistoryPage {
                 .map(|b| if shuffle { b.primary() } else { b.outline() })
                 .icon(Icon::new(Hi(icon_name)))
                 .label(label)
-                .rounded(theme::radius_4xl())
                 .h(px(36.))
                 .px_3()
                 .disabled(none)

@@ -196,7 +196,11 @@ impl Settings {
             "settings.sections.discord_status",
             vec![
                 hinted("status_line").control(status),
-                hinted("app_name").control(div().w(px(192.)).child(Input::new(&self.rpc_name))),
+                hinted("app_name").control(
+                    div()
+                        .w(px(192.))
+                        .child(Input::new(&self.rpc_name).rounded(theme::radius_4xl())),
+                ),
             ],
         ));
         let content_label = |id: &str| t(&format!("settings.discord.content_{id}"));

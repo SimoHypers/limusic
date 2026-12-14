@@ -734,7 +734,12 @@ impl Effects {
                             this.naming = false;
                             cx.notify();
                         }))
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.name)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.name).rounded(theme::radius_4xl())),
+                        )
                         .child(
                             button("fx-name-save")
                                 .primary()

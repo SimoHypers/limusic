@@ -289,7 +289,6 @@ pub fn control(window: &Window, cx: &App) -> impl IntoElement {
         .h(px(28.))
         .pl(px(if invite { 10. } else { 4. }))
         .pr(px(if named { 10. } else { 4. }))
-        .rounded(theme::radius_4xl())
         .when(!named, |b| b.tooltip(label.clone()))
         .child(
             div()

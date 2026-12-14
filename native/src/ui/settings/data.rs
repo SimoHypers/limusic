@@ -196,7 +196,7 @@ impl Settings {
                 div()
                     .flex_1()
                     .on_action(move |_: &gpui_component::input::Enter, _, cx| save2(cx))
-                    .child(Input::new(&self.proxy)),
+                    .child(Input::new(&self.proxy).rounded(theme::radius_4xl())),
             )
             .child(rows::outline("proxy-save", t("common.save"), move |_, _, cx| save(cx)).h_9())
             .into_any_element()

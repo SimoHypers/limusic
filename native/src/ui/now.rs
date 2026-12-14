@@ -565,7 +565,6 @@ impl NowPlaying {
             .icon(Icon::new(Hi("MoreVerticalIcon")))
             .with_size(px(20. / 0.75))
             .size(px(40.))
-            .rounded(theme::radius_4xl())
             .tooltip(t("a11y.track_options"))
             .on_click(|_, _, cx| cx.stop_propagation())
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, window, cx| {
