@@ -33,12 +33,12 @@ pub fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
 }
 
-/// The app menu's only item: quit. macOS-only, like the windowless state it covers (below).
+// The app menu's only item: quit. macOS-only, like the windowless state it covers (below).
 #[cfg(target_os = "macos")]
 gpui::actions!(limusic, [QuitApp]);
 
 /// Cmd+Q is an app-level shortcut, but the app's own handler for it lives in the window's key
-/// interception (ui::keys), which close_main drops along with the window — so with the
+/// interception (ui::keys), which close_main drops along with the window, so with the
 /// window closed and the app only in the Dock, nothing caught Cmd+Q. The menu item catches it
 /// instead; its key equivalent is read from the keymap, hence the binding first.
 #[cfg(target_os = "macos")]
