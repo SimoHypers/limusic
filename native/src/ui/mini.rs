@@ -397,7 +397,7 @@ fn play_button(id: &'static str, side: f32, playing: bool, st: Arc<AppState>) ->
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .cursor_pointer()
             .bg(motion::mix(theme.primary, theme.primary.opacity(0.8), h.t))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

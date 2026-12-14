@@ -915,7 +915,9 @@ impl SearchPage {
     }
 
     /// A Moods or Genres tile's picture, baked once its cover has loaded (or without one), again
-    /// when the theme's colours change. For you draws its cover as an image and needs none.
+    /// when the theme's colours or corner radius change (the sleeve's own corners are baked;
+    /// the tile's are clipped at paint time in `tile`). For you draws its cover as an image
+    /// and needs none.
     fn tile_art(
         &mut self,
         m: &Mood,
@@ -928,7 +930,6 @@ impl SearchPage {
         }
         let src =
             self.art.get(&m.params).map(|(u, _)| ImageSource::from(SharedUri::from(thumb(u, 200))));
-        // Still loading: whatever was baked before stands in.
         let cover = motion::resolve(&src, window, cx);
         let card = theme::extra(cx).card;
         let theme = cx.theme();
@@ -946,7 +947,7 @@ impl SearchPage {
             radius.to_bits(),
         ));
         if let Some((k, bake, art)) = self.tiles.get(&m.params) {
-            if *k == key || cover.is_none() {
+            if *k == key {
                 return Some((bake.clone(), art.clone()));
             }
         }
@@ -1451,12 +1452,23 @@ fn tile(
     });
     let baked = art.map(|art| {
         let aw = if kind == Kind::Moods { DISC_W } else { SLEEVE_W };
-        canvas(|_, _, _| {}, move |b, _, window, _| room::stretch(window, b, b, art.clone()))
-            .absolute()
-            .top_0()
-            .right_0()
-            .w(px(aw))
-            .h(px(h))
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                room::stretch_round(
+                    window,
+                    b,
+                    b,
+                    art.clone(),
+                    Corners { top_right: r, bottom_right: r, ..Corners::default() },
+                )
+            },
+        )
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(aw))
+        .h(px(h))
     });
     // Drawn last, over the pictures: GPUI places a child from the tile's outer edge, so a
     // picture at the right edge would cover the border.
@@ -1606,7 +1618,7 @@ fn moving(
 /// degrees under the fade. No cover: the tile's colour at 45%.
 fn disc(b: &TileBake, turn: f32) -> Arc<RenderImage> {
     const R: f32 = DISC_R;
-    let TileBake { mood, bg, ring, h, radius, scale, n, .. } = *b;
+    let TileBake { mood, bg, ring, h, scale, n, .. } = *b;
     let (sin, cos) = turn.to_radians().sin_cos();
     bake(DISC_W, h, scale, |x, y| {
         // From the disc's centre (32 px inside the border), x growing leftwards.
@@ -1633,7 +1645,7 @@ fn disc(b: &TileBake, turn: f32) -> Arc<RenderImage> {
         let hole = cover_of(8. - d, scale);
         c = mix3(c, [bg.r, bg.g, bg.b], hole);
         a += (1. - a) * hole.max(ring_a);
-        let a = a * fade * shown * corners(x, y, h, radius, scale);
+        let a = a * fade * shown;
         [c[0], c[1], c[2], a]
     })
 }
@@ -1653,7 +1665,6 @@ fn sleeve(b: &TileBake, lift: f32) -> Arc<RenderImage> {
     // the border at rest.
     let (cx, cy) = (35. - 6. * lift * sin, h - 23. - 6. * lift * cos);
     bake(SLEEVE_W, h, scale, |x, y| {
-        let clip = corners(x, y, h, radius, scale);
         let e = ((x - 1.) / 110.).hypot((h - 1. - y) / (0.95 * (h - 2.)));
         let glow = 0.5 * (1. - e / 0.75).max(0.);
         // Into the sleeve's own frame; screen x runs left here, so undo the turn with x flipped.
@@ -1678,16 +1689,8 @@ fn sleeve(b: &TileBake, lift: f32) -> Arc<RenderImage> {
         }
         let m = [mood.r, mood.g, mood.b];
         let rgb = [0, 1, 2].map(|i| (c[i] * sa + m[i] * glow * (1. - sa)) / out);
-        [rgb[0], rgb[1], rgb[2], out * clip]
+        [rgb[0], rgb[1], rgb[2], out]
     })
-}
-
-/// The tile's rounded right corners cut out of a picture at its right edge: a tile clips its
-/// children to a plain box.
-fn corners(x: f32, y: f32, h: f32, radius: f32, scale: f32) -> f32 {
-    let corner = radius * 2. + 6.;
-    let (qx, qy) = ((corner - x).max(0.), (corner - y.min(h - y)).max(0.));
-    cover_of(corner - qx.hypot(qy), scale)
 }
 
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {

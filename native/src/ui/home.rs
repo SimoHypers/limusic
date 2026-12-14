@@ -1056,7 +1056,7 @@ impl Render for BackToTop {
                     .icon(Icon::new(Hi("ArrowUpBigIcon")))
                     .with_size(px(20. / 0.75))
                     .size(px(44.))
-                    .rounded_full()
+                    .rounded(theme::radius_4xl())
                     .shadow_lg()
                     .tooltip(t("a11y.back_to_top"))
                     .on_click(move |_, _, cx| {
