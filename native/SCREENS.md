@@ -597,3 +597,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   setup, D83).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
+- **gpui-fast moves scrolled content without prepainting it again (D81),** so anything that
+  learns where it is in prepaint (a `canvas`, `on_prepaint`) keeps the place it had before the
+  scroll. A lit hover copy hung about 100 px from its card while a page scrolled, and lit at the
+  old place when hovered after a scroll. The hover layer now hears every scroll first and hides
+  each copy until its surface prepaints again, which a change of hover does at once
+  (`hover::WHEELS`). Something new that pins itself to a surface's bounds needs the same.

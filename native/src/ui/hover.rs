@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, point, prelude::*, size, AnyElement, AnyView, App, Bounds, ContentMask, Context,
     Div, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage, Stateful, Window,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage, ScrollEvent, Stateful,
+    Window,
 };
 
 use gpui_component::ActiveTheme as _;
@@ -109,6 +110,8 @@ struct Lit {
     fresh: bool,
     /// A card's copy: it lights and zooms at the cards' slower pace.
     card: bool,
+    /// [`WHEELS`] when `bounds` were laid out.
+    wheels: u64,
 }
 
 pub struct HoverLayer {
@@ -137,6 +140,8 @@ struct Pin {
     clip: Bounds<Pixels>,
     at: u64,
     gone: bool,
+    /// [`WHEELS`] when `bounds` were laid out.
+    wheels: u64,
 }
 
 thread_local! {
@@ -148,6 +153,10 @@ thread_local! {
     /// Frames the layer has drawn, and the last one in which the page laid its surfaces out again
     /// (a page redraws whole or not at all, D24).
     static FRAME: Cell<u64> = const { Cell::new(0) };
+    /// Scroll events the window has had. gpui-fast moves scrolled content without laying it out
+    /// again (D81), so a surface laid out before the last one may be somewhere else now: its copy
+    /// waits, hidden, until the surface is laid out again (its hover changing does that).
+    static WHEELS: Cell<u64> = const { Cell::new(0) };
     static PAGE_FRAME: Cell<u64> = const { Cell::new(0) };
     /// Copies the page drew again while the layer showed them, newest last: what a surface looks
     /// like may have changed under the pointer (a row ticked), and the layer's draw is the one it
@@ -158,8 +167,9 @@ thread_local! {
 }
 
 /// The bounds and clip `key`'s surface was last laid out at, if the layer shows it, and whether
-/// it is gone: the page was laid out again without it (scrolled past what a list builds) and has
-/// not brought it back, so its copy would hang where the surface last was.
+/// its copy must hide: the page was laid out again without it (scrolled past what a list builds)
+/// and has not brought it back, or something scrolled since, so the copy would hang where the
+/// surface last was.
 fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>, bool)> {
     let frame = FRAME.get();
     let relaid = PAGE_FRAME.get() == frame;
@@ -170,8 +180,16 @@ fn pinned(key: &ElementId) -> Option<(Bounds<Pixels>, Bounds<Pixels>, bool)> {
         } else if relaid {
             p.gone = true;
         }
-        Some((p.bounds, p.clip, p.gone))
+        Some((p.bounds, p.clip, p.gone || p.wheels != WHEELS.get()))
     })
+}
+
+/// Something scrolled: every copy hides until its surface is laid out again.
+fn scrolled(cx: &mut App) {
+    WHEELS.set(WHEELS.get() + 1);
+    if PINS.with_borrow(|v| !v.is_empty()) {
+        cx.notify(cx.global::<Ui>().hover.entity_id());
+    }
 }
 
 /// The page's resting surface `el` (with id `key`), reporting the pointer to the layer, which then
@@ -188,19 +206,20 @@ pub fn report_card(el: Stateful<Div>, key: ElementId, draw: Draw) -> Stateful<Di
 }
 
 fn reported(el: Stateful<Div>, key: ElementId, draw: Draw, card: bool) -> Stateful<Div> {
-    let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>)>>> = Rc::default();
+    let frame: Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>, u64)>>> = Rc::default();
     let seen = frame.clone();
     let (pin_key, fresh) = (key.clone(), draw.clone());
     el.child(
         canvas(
             move |bounds, window, cx| {
                 let clip = window.content_mask().bounds;
-                seen.set(Some((bounds, clip)));
+                let wheels = WHEELS.get();
+                seen.set(Some((bounds, clip, wheels)));
                 let frame = FRAME.get();
                 PAGE_FRAME.set(frame);
                 let shown = PINS.with_borrow_mut(|v| {
                     let p = v.iter_mut().find(|p| p.key == pin_key)?;
-                    (p.bounds, p.clip, p.at) = (bounds, clip, frame);
+                    (p.bounds, p.clip, p.at, p.wheels) = (bounds, clip, frame, wheels);
                     Some(())
                 });
                 // The page drew this surface again while its copy shows: the copy follows it,
@@ -227,8 +246,8 @@ fn reported(el: Stateful<Div>, key: ElementId, draw: Draw, card: bool) -> Statef
         .size_full(),
     )
     .on_hover(move |on, _, cx| {
-        if let Some((bounds, clip)) = frame.get() {
-            show(cx, key.clone(), draw.clone(), bounds, clip, *on, card);
+        if let Some((bounds, clip, wheels)) = frame.get() {
+            show(cx, key.clone(), draw.clone(), (bounds, clip, wheels), *on, card);
         }
     })
 }
@@ -259,13 +278,13 @@ pub fn menu_spot(id: impl Into<ElementId>) -> Stateful<Div> {
     )
 }
 
-/// A surface's pointer came or went. `bounds` and `clip` are in window coordinates.
+/// A surface's pointer came or went. `bounds` and `clip` are in window coordinates, laid out
+/// under `wheels`.
 fn show(
     cx: &mut App,
     key: ElementId,
     draw: Draw,
-    bounds: Bounds<Pixels>,
-    clip: Bounds<Pixels>,
+    (bounds, clip, wheels): (Bounds<Pixels>, Bounds<Pixels>, u64),
     on: bool,
     card: bool,
 ) {
@@ -279,6 +298,7 @@ fn show(
                 x.on = on;
                 x.bounds = bounds;
                 x.clip = clip;
+                x.wheels = wheels;
                 x.draw = draw;
             }
             None if on => {
@@ -303,6 +323,7 @@ fn show(
                         held: None,
                         fresh: true,
                         card,
+                        wheels,
                     },
                 );
             }
@@ -438,9 +459,11 @@ impl Render for HoverLayer {
         PINS.with_borrow_mut(|v| {
             let old = std::mem::take(v);
             v.extend(self.lit.iter().map(|l| {
-                let seen =
-                    old.iter().find(|p| p.key == l.key).map_or((0, false), |p| (p.at, p.gone));
-                Pin { key: l.key.clone(), bounds: l.bounds, clip: l.clip, at: seen.0, gone: seen.1 }
+                let (at, gone, wheels) = old
+                    .iter()
+                    .find(|p| p.key == l.key)
+                    .map_or((0, false, l.wheels), |p| (p.at, p.gone, p.wheels));
+                Pin { key: l.key.clone(), bounds: l.bounds, clip: l.clip, at, gone, wheels }
             }));
         });
         div().size_full().children(faces)
@@ -449,9 +472,26 @@ impl Render for HoverLayer {
 
 /// How the shell places the layer: over the page area, under the panels. Not a cached view: the
 /// layer has to prepaint in every frame the page does, after it, or [`Pinned`] would replay last
-/// frame's place. It is a few elements, so that costs nothing.
+/// frame's place. It is a few elements, so that costs nothing. It hears every scroll first, the
+/// eased wheel's steps included, to hide copies whose surfaces move (see [`WHEELS`]).
 pub fn layer(layer: &Entity<HoverLayer>) -> Div {
-    div().absolute().top_0().left_0().size_full().child(AnyView::from(layer.clone()))
+    let wheel = canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    scrolled(cx);
+                }
+            });
+        },
+    );
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(wheel.absolute().size_0())
+        .child(AnyView::from(layer.clone()))
 }
 
 /// A copy, moved at prepaint to wherever its surface was laid out in this frame and clipped like
