@@ -14,10 +14,12 @@ publish = false
 
 [dependencies]
 # Pinned exactly: GPUI moves fast and breaks between releases. Bump on purpose.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui-component = "=0.9.1"
+# Trial: Longbridge's gpui-fast (retained layout) in place of gpui-pre. 0.1.15: 0.1.16 adds a blanket
+# IntoElement impl kit 0.9.1 cannot build on; same gpui-pre 0.3.12 base, so only gpui-fast differs.
+gpui = { package = "gpui-fast", version = "=0.1.15" }
+gpui-component = { version = "=0.9.1", features = ["gpui-fast"] }
 # gpui-component's unstyled primitives (the slider's track and thumb), drawn in the app's look.
-gpui-base = "=0.9.1"
+gpui-base = { version = "=0.9.1", features = ["gpui-fast"] }
 # GPUI's HTTP client trait, implemented over the engine's reqwest client (front.rs).
 http_client = { package = "gpui-pre-http-client", version = "=0.3.12" }
 anyhow = "1"
@@ -42,7 +44,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["wayland", "x11"] }
 # The single-instance name the Tauri app claims (tauri-plugin-single-instance), so the two never run
 # on one profile at once.
 zbus = "5"
@@ -67,7 +69,7 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 # `font-kit` is what lays out and rasterises text on macOS. Without it the platform compiles and
 # draws, but logs "no text will be rendered" and every label comes out blank.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["font-kit"] }
 
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
@@ -98,4 +100,4 @@ strip = "symbols"
 gpui-component = { path = "vendor/gpui-component" }
 # GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
-gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }

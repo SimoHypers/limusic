@@ -19,7 +19,7 @@ why.
 
 | Crate | Version | Source to grep |
 |---|---|---|
-| GPUI | `gpui-pre` 0.3.12 | `~/.cargo/registry/src/index.crates.io-*/gpui-pre-0.3.12/src` |
+| GPUI | `gpui-fast` 0.1.15 (D81) | `~/.cargo/registry/src/index.crates.io-*/gpui-fast-0.1.15/src` |
 | GPUI Kit | `gpui-component` 0.9.1, vendored, tabs patched (`LIMUSIC`) | `native/vendor/gpui-component/src` |
 | gpui-base | 0.9.1 (motion, transitions, unstyled slider) | `~/.cargo/registry/src/index.crates.io-*/gpui-base-0.9.1/src` |
 
@@ -178,6 +178,12 @@ the pinned crate.
     side runs to its foot, under the card, and pads its content by `bar::under_card(x0, x1, ..)`,
     which is `BAR_H` only where the card is over it. A new column at the window's right goes in
     `now::beside` so the card keeps clear of it.
+17. **State a view draws changes through `update`, never in place behind `read`** (D81). The
+    engine is gpui-fast: a view whose inputs did not change is drawn from the last frame, and it
+    sees an entity change only through `entity.update(..)` with a notify. A `RefCell` or `Cell`
+    reached through `read(cx)` and changed in place leaves the screen showing the old state until
+    a hover or scroll redraws it. `GPUI_SCROLL_LAYERS=0` turns gpui-fast's scroll layers off for a
+    run, to tell whether a scroll glitch is theirs.
 
 ## 5. Recipe: porting a page
 
