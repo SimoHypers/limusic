@@ -1034,7 +1034,8 @@ fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
         })
         .collect();
     // Six albums in whole rows, as the Tauri page's 2, 3 and 6 columns lay them: never 5 and 1.
-    let fit = cards::columns(vw - super::sidebar::width_in(vw) - 48.);
+    let room = vw - super::sidebar::width_in(vw) - 48.;
+    let fit = cards::columns(room);
     let cols = [6, 3, 2].into_iter().find(|&c| c <= fit).unwrap_or(1);
     div()
         .w_full()
@@ -1043,7 +1044,7 @@ fn albums(s: &Stats, vw: f32, cx: &App) -> AnyElement {
         .child(cards::heading(t("stats.top_albums"), Some("Vynil03Icon"), None, cx))
         .children(
             (0..items.len().div_ceil(cols))
-                .map(|r| cards::grid_row("stats-album", &items, r, cols, cx)),
+                .map(|r| cards::grid_row("stats-album", &items, r, cols, room, cx)),
         )
         .into_any_element()
 }

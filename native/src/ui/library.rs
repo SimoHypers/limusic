@@ -177,6 +177,8 @@ pub struct LibraryPage {
     /// across the page.
     grid: (&'static str, Vec<BrowseItem>),
     cols: usize,
+    /// The cards' width across the page, as last laid out.
+    width: f32,
     now: Option<String>,
     wash: BandWash,
     _subs: Vec<Subscription>,
@@ -255,7 +257,8 @@ impl LibraryPage {
             rows: Vec::new(),
             list,
             grid: ("lib", Vec::new()),
-            cols: page_columns(window),
+            cols: page_columns(window, cx),
+            width: content_w(window, cx),
             now,
             wash: BandWash::default(),
             _subs: subs,
@@ -563,7 +566,10 @@ impl LibraryPage {
             Row::Grid => self.grid(cx),
             Row::Cards(r) => {
                 let (key, items) = &self.grid;
-                div().px_6().child(cards::grid_row(key, items, r, self.cols, cx)).into_any_element()
+                div()
+                    .px_6()
+                    .child(cards::grid_row(key, items, r, self.cols, self.width, cx))
+                    .into_any_element()
             }
             Row::Band => self.band(window, cx),
             Row::Folders => self.folders(cx),
@@ -652,7 +658,7 @@ impl LibraryPage {
         let muted = cx.theme().muted_foreground;
         let (loading, error, extras) = self.half(cx);
         let body = if loading {
-            skeleton::grid(12).into_any_element()
+            skeleton::grid(12, self.width).into_any_element()
         } else if let Some(e) = error {
             error_state("lib-retry", &e, cx, self.retry(extras)).into_any_element()
         } else {
@@ -1038,7 +1044,7 @@ impl LibraryPage {
                         let _ = this.update(cx, |this, cx| this.rescan(cx));
                     }));
                 } else if l.scanning && !l.scanned {
-                    foot = foot.child(skeleton::grid(6));
+                    foot = foot.child(skeleton::grid(6, self.width));
                 } else if !l.lib.songs.is_empty() {
                     let q = self.filter_text(&l.filter, cx);
                     let nothing = l.songs.is_empty() && l.albums.is_empty() && l.artists.is_empty();
@@ -1334,18 +1340,29 @@ pub(super) fn changed<T: PartialEq>(old: &[T], new: &[T]) -> (Range<usize>, usiz
     (head..old.len() - tail, new.len() - head - tail)
 }
 
-/// How many cards fit across the page in `window`: the sidebar and the page's padding come off.
-fn page_columns(window: &Window) -> usize {
-    cards::columns(f32::from(window.viewport_size().width) - super::sidebar::width(window) - 48.)
+/// The width the cards get: the page's, less its padding.
+fn content_w(window: &Window, cx: &App) -> f32 {
+    super::detail::page_width(window, cx) - 48.
+}
+
+/// How many cards fit across the page in `window`.
+fn page_columns(window: &Window, cx: &App) -> usize {
+    cards::columns(content_w(window, cx))
 }
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A resize redraws a cached view, so this is where the grid learns the page's new width.
-        let cols = page_columns(window);
-        if cols != self.cols {
-            self.cols = cols;
-            self.layout(false, cx);
+        let width = content_w(window, cx);
+        let cols = page_columns(window, cx);
+        if width != self.width {
+            self.width = width;
+            if cols != self.cols {
+                self.cols = cols;
+                self.layout(false, cx);
+            }
+            // A card's height follows its width, so last frame's measures are stale.
+            self.list.remeasure();
         }
         div().size_full().child(
             // Room under the last row for the player bar's card, which floats over the page (D72).
