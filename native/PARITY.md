@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-12, `feat/gpui-native` at 38e4b1e4 (the tester-readiness merge).
+Last full check: 2026-12-14, `feat/gpui-native` at the Library redesign merge (Library area rechecked;
+the rest as of 2026-12-12, 38e4b1e4).
 
 ## Overview
 
