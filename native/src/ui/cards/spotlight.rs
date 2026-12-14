@@ -184,10 +184,19 @@ pub(super) fn shot(
     window: &mut Window,
     cx: &mut App,
 ) -> Shot {
-    let photo = story.and_then(|s| s.photo.as_deref());
+    let net = |url: &str| super::super::covers::net(wide(url, 1080));
+    let photo = story.and_then(|s| s.photo.as_deref()).map(net);
+    // A playlist's own cover is a file on this disk.
+    let cover = match item.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(net(url)),
+        _ => {
+            let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+            super::super::widgets::cover_src(&song, 1080)
+        }
+    };
     // A photograph that failed falls back to the cover.
-    for url in photo.into_iter().chain(item.thumbnail.as_deref()) {
-        match motion::resolve(&Some(super::super::covers::net(wide(url, 1080))), window, cx) {
+    for src in [photo, cover].into_iter().flatten() {
+        match motion::resolve(&Some(src), window, cx) {
             Some(Some(art)) => return Shot::Photo(art),
             None => return Shot::Loading,
             Some(None) => {}
