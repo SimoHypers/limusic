@@ -33,6 +33,12 @@
 	import ThemeMock from '$lib/components/ThemeMock.svelte';
 	import { LEVELS as ZOOM_LEVELS, setZoom, zoom } from '$lib/zoom.svelte';
 	import { playback, toast } from '$lib/player.svelte';
+	import {
+		canvasLink,
+		connectCanvasLink,
+		disconnectCanvasLink,
+		loadCanvasLink
+	} from '$lib/canvas.svelte';
 	import { link } from '$lib/link.svelte';
 	import { linkSetMatchTheme } from '$lib/api';
 	import { thumb } from '$lib/thumb';
@@ -69,6 +75,36 @@
 	const CARD = 'divide-y divide-border/60 overflow-hidden rounded-xl border bg-card';
 
 	const isDark = $derived(mode.current === 'dark');
+
+	// --- Spotify Canvas ---------------------------------------------------------------------------
+	// The cookie is only ever in this field until Connect: Rust checks it signs in, keeps it, and
+	// never hands it back.
+	loadCanvasLink();
+	let canvasCookie = $state('');
+	let canvasBusy = $state(false);
+	let canvasError = $state('');
+	async function connectCanvas() {
+		canvasBusy = true;
+		canvasError = '';
+		try {
+			await connectCanvasLink(canvasCookie);
+			canvasCookie = '';
+			toast.success(t('settings.themes.spotify_canvas_connected'));
+		} catch (e) {
+			const code = String(e);
+			canvasError =
+				code === 'bad_cookie'
+					? t('settings.themes.spotify_canvas_bad_cookie')
+					: code === 'spotify_changed'
+						? t('settings.themes.spotify_canvas_spotify_changed')
+						: code;
+		} finally {
+			canvasBusy = false;
+		}
+	}
+	function disconnectCanvas() {
+		disconnectCanvasLink().catch((e) => toast.error(String(e)));
+	}
 
 	// --- Live preview -----------------------------------------------------------------------------
 	// What a drag in progress would set. Empty between drags; the miniatures read it over `custom`.
@@ -488,6 +524,12 @@
 					control: artworkBgSwitch
 				})}
 				{@render row({
+					title: t('settings.themes.spotify_canvas'),
+					desc: t('settings.themes.spotify_canvas_hint'),
+					control: canvasLink.connected ? canvasDisconnect : undefined,
+					below: canvasLink.connected ? undefined : canvasConnect
+				})}
+				{@render row({
 					title: t('settings.themes.theater_clock'),
 					desc: t('settings.themes.theater_clock_hint'),
 					control: theaterClockSwitch
@@ -813,6 +855,36 @@
 		checked={appearance.tabbedPlayer}
 		onCheckedChange={(on) => setAppearance({ tabbedPlayer: on })}
 	/>{/snippet}
+{#snippet canvasDisconnect()}
+	<Button variant="outline" size="sm" onclick={disconnectCanvas}>
+		{t('settings.themes.spotify_canvas_disconnect')}
+	</Button>
+{/snippet}
+{#snippet canvasConnect()}
+	<form
+		class="flex gap-2"
+		onsubmit={(e) => {
+			e.preventDefault();
+			connectCanvas();
+		}}
+	>
+		<Input
+			type="password"
+			bind:value={canvasCookie}
+			placeholder={t('settings.themes.spotify_canvas_placeholder')}
+			aria-label={t('settings.themes.spotify_canvas_cookie')}
+			aria-invalid={canvasError ? true : undefined}
+			autocomplete="off"
+			spellcheck={false}
+		/>
+		<Button type="submit" size="sm" class="shrink-0" disabled={!canvasCookie.trim() || canvasBusy}>
+			{t('settings.themes.spotify_canvas_connect')}
+		</Button>
+	</form>
+	{#if canvasError}
+		<p class="mt-1.5 text-xs text-destructive" role="alert">{canvasError}</p>
+	{/if}
+{/snippet}
 {#snippet artworkBgSwitch()}<Switch
 		checked={appearance.artworkBackground}
 		onCheckedChange={(on) => setAppearance({ artworkBackground: on })}

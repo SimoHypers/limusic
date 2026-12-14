@@ -282,7 +282,7 @@ fn embed_track(entity: &Value) -> Option<SourceTrack> {
 
 // --- pathfinder ----------------------------------------------------------------------------------
 
-const PATHFINDER: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+pub(crate) const PATHFINDER: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 /// `fetchPlaylistContents`, as Spotify's web player bundle named it on 2026-10-04. Old hashes
 /// keep working for a while after a new one ships, which is why one baked in here is worth having.
 const PLAYLIST_HASH: &str = "8964e8eafb21aa992a7d951d256d83285c04be2105d209262901de70cb97584a";
@@ -297,24 +297,37 @@ fn playlist_hash() -> String {
     HEALED_HASH.lock().unwrap().clone().unwrap_or_else(|| PLAYLIST_HASH.to_owned())
 }
 
-/// Read the current `fetchPlaylistContents` hash out of the web player's main bundle, the way the
-/// cipher reads its functions out of `player.js`.
-async fn heal_hash() -> Option<String> {
-    let shell = get_text("https://open.spotify.com/").await.ok()?;
+/// The web player's page and its main bundle (about 5 MB): where the values Spotify rotates are
+/// read back from, the persisted-query hashes here and the token's TOTP secret in `canvas.rs`.
+/// A network failure is passed through as text; a page that no longer leads to a bundle is
+/// `spotify_changed`, so a caller can tell "offline" from "Spotify moved things".
+pub(crate) async fn web_player() -> Result<(String, String), String> {
+    let changed = |e: String| if e == "private" { "spotify_changed".to_owned() } else { e };
+    let shell = get_text("https://open.spotify.com/").await.map_err(changed)?;
     let bundle = regex::Regex::new(
         r"https://open\.spotifycdn\.com/cdn/build/web-player/web-player\.[0-9a-f]+\.js",
     )
-    .ok()?
-    .find(&shell)?
+    .map_err(|e| e.to_string())?
+    .find(&shell)
+    .ok_or("spotify_changed")?
     .as_str()
     .to_owned();
-    let js = get_text(&bundle).await.ok()?;
-    let hash = regex::Regex::new(r#""fetchPlaylistContents","query","([0-9a-f]{64})""#)
-        .ok()?
-        .captures(&js)?
-        .get(1)?
-        .as_str()
-        .to_owned();
+    let js = get_text(&bundle).await.map_err(changed)?;
+    Ok((shell, js))
+}
+
+/// A persisted query's hash, as the bundle registers it: `"<name>","query","<sha256>"`.
+pub(crate) fn query_hash(js: &str, name: &str) -> Option<String> {
+    let re = regex::Regex::new(&format!(r#""{}","query","([0-9a-f]{{64}})""#, regex::escape(name)))
+        .ok()?;
+    Some(re.captures(js)?.get(1)?.as_str().to_owned())
+}
+
+/// Read the current `fetchPlaylistContents` hash out of the web player's main bundle, the way the
+/// cipher reads its functions out of `player.js`.
+async fn heal_hash() -> Option<String> {
+    let (_, js) = web_player().await.ok()?;
+    let hash = query_hash(&js, "fetchPlaylistContents")?;
     tracing::info!(hash, "spotify: re-read the playlist query hash");
     *HEALED_HASH.lock().unwrap() = Some(hash.clone());
     Some(hash)

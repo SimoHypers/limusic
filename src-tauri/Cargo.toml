@@ -37,6 +37,8 @@ rustypipe-botguard = "0.1.2"
 base64 = "0.22"
 gethostname = "1.1"
 regex = "1"
+# HMAC-SHA1 for the Spotify web player's TOTP (canvas.rs). Already built for rustls.
+ring = "0.17"
 urlencoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "stream"] }
 # Loopback HTTP server for the music-video proxy (videoproxy.rs). Already in the tree behind

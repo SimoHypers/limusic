@@ -41,6 +41,7 @@
 	import { copyText } from '$lib/clipboard';
 	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import * as api from '$lib/api';
+	import { forgetAllCanvases } from '$lib/canvas.svelte';
 	import { blocked, karaokeAvailability, karaokeConsent, karaokeModels, karaokeSelection, cancelKaraokeModelDownload, deleteKaraokeModel, playback, prefs, refreshLanguage, setAutoplay, ui, toast, unblockArtist, setKaraokeDevice, applyKaraokeStatus, chooseKaraokeModel, refreshKaraokeModels } from '$lib/player.svelte';
 	import { win } from '$lib/win.svelte';
 	import { lt } from '$lib/lt.svelte';
@@ -613,6 +614,7 @@
 		await api.setSetting('quality', q);
 		// Cached URLs are keyed by video only, so clear them to apply the new quality everywhere.
 		await api.clearCaches();
+		forgetAllCanvases();
 		toast.success(t('toasts.quality_updated'));
 	}
 
@@ -771,6 +773,7 @@
 		clearing = true;
 		try {
 			await api.clearCaches();
+			forgetAllCanvases();
 			toast.success(t('toasts.caches_cleared'));
 		} finally {
 			clearing = false;

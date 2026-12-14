@@ -117,6 +117,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.themes.empty_click_player', 'settings.themes.empty_click_player_hint'],
 			['settings.themes.tabbed_player', 'settings.themes.tabbed_player_hint'],
 			['settings.themes.artwork_background', 'settings.themes.artwork_background_hint'],
+			['settings.themes.spotify_canvas', 'settings.themes.spotify_canvas_hint'],
 			['settings.themes.theater_clock', 'settings.themes.theater_clock_hint'],
 			['settings.themes.theater_clock_side', undefined, 'settings.themes.theater_clock'],
 			['settings.themes.theater_clock_format', undefined, 'settings.themes.theater_clock']
