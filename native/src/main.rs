@@ -33,6 +33,23 @@ pub fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
 }
 
+// The app menu's only item: quit. macOS-only, like the windowless state it covers (below).
+#[cfg(target_os = "macos")]
+gpui::actions!(limusic, [QuitApp]);
+
+/// Cmd+Q is an app-level shortcut, but the app's own handler for it lives in the window's key
+/// interception (ui::keys), which close_main drops along with the window, so with the
+/// window closed and the app only in the Dock, nothing caught Cmd+Q. The menu item catches it
+/// instead; its key equivalent is read from the keymap, hence the binding first.
+#[cfg(target_os = "macos")]
+fn macos_quit_menu(cx: &mut gpui::App) {
+    cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
+    cx.set_menus([
+        gpui::Menu::new("Limusic").items([gpui::MenuItem::action(i18n::t("tray.quit"), QuitApp)])
+    ]);
+    cx.on_action(|_: &QuitApp, cx| cx.quit());
+}
+
 fn main() {
     let data_dir = data_dir();
     std::fs::create_dir_all(&data_dir).ok();
@@ -67,10 +84,17 @@ fn main() {
     engine.start();
     tray::init(state.clone(), tx);
 
-    gpui_platform::application().with_assets(front::Assets).run(move |cx| {
+    let app = gpui_platform::application().with_assets(front::Assets);
+    // macOS: ✕ closes the window only and the app stays in the Dock; its icon then reopens
+    // the window (`applicationShouldHandleReopen`, `ui::close_main`).
+    #[cfg(target_os = "macos")]
+    app.on_reopen(|cx| ui::show_main(cx));
+    app.run(move |cx| {
         gpui_component::init(cx);
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
+        #[cfg(target_os = "macos")]
+        macos_quit_menu(cx);
         ui::open(state, rx, cx);
         // The window is up: a restored queue may start now (Settings ▸ Resume playback on open).
         limusic_core::state::UI_MOUNTED.notify_one();

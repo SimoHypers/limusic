@@ -4,7 +4,8 @@
 //!
 //! Linux only for now: a StatusNotifierItem through ksni, as the Tauri app on Linux. Its
 //! libappindicator route exposes no `Activate`, so a click could not bring the window back. Windows
-//! and macOS have no tray here yet, and there ✕ quits.
+//! has no tray here yet, and there ✕ quits; macOS has none either, but there ✕ only closes the
+//! window, the Dock icon bringing it back (`ui::close_main`).
 //!
 //! The menu runs on the engine's runtime: the transport goes to the engine as the keys do, and
 //! what needs the window goes through the window's channel.

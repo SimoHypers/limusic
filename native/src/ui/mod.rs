@@ -290,12 +290,15 @@ fn main_window(
 }
 
 /// ✕ on the main window, from its titlebar or the desktop: into the tray while an icon is showing
-/// and Settings allows it (`close_to_tray`, on unless turned off), otherwise quit. GPUI cannot hide
-/// a window, so it closes, and [`show_main`] opens it again where it was, on the same page, as
-/// after the mini player. Its pages go with it, and their pictures: nothing draws them there.
+/// and Settings allows it (`close_to_tray`, on unless turned off), on macOS into the Dock's keeping
+/// always (no tray there, and a Mac ✕ closes the window, never the app: Cmd+Q quits), otherwise
+/// quit. GPUI cannot hide a window, so it closes, and [`show_main`] opens it again where it was, on
+/// the same page, as after the mini player. Its pages go with it, and their pictures: nothing draws
+/// them there.
 pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
-    let hide = crate::tray::available()
-        && nav::state(cx).db.get_setting("close_to_tray").as_deref() != Some("false");
+    let hide = cfg!(target_os = "macos")
+        || (crate::tray::available()
+            && nav::state(cx).db.get_setting("close_to_tray").as_deref() != Some("false"));
     if !hide {
         cx.quit();
         return;
@@ -313,9 +316,10 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
     window.remove_window();
 }
 
-/// Bring the main window back from the tray or the mini player, or forward when it is open: the
-/// tray, a second launch, an MPRIS Raise (`tray::show_main` in the Tauri app).
-fn show_main(cx: &mut App) {
+/// Bring the main window back from the tray, the Dock or the mini player, or forward when it is
+/// open: the tray, the Dock icon on macOS, a second launch, an MPRIS Raise
+/// (`tray::show_main` in the Tauri app).
+pub(crate) fn show_main(cx: &mut App) {
     let main = cx.global::<Main>();
     if let Some(window) = main.window {
         let _ = window.update(cx, |_, window, _| window.activate_window());
