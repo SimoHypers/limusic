@@ -24,7 +24,7 @@ const QUALITIES: [(&str, &str); 3] = [
 const BLOCKED_PREVIEW: usize = 5;
 
 impl Settings {
-    pub(super) fn playback(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
+    pub(super) fn playback(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
         vec![
             Section::new("settings.sections.audio", self.audio(cx)),
             Section::new("settings.sections.video", self.video(cx)),
@@ -46,6 +46,7 @@ impl Settings {
                         st.db.clear_lyrics_cache()
                     }))],
             ),
+            self.karaoke(window, cx),
             Section::new(
                 "settings.sections.advanced",
                 vec![Row::new("settings.general.stream_clients").below(self.clients(cx))],

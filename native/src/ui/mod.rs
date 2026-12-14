@@ -21,6 +21,7 @@ mod grid;
 mod history;
 mod home;
 mod hover;
+mod karaoke;
 mod keys;
 mod library;
 mod lyrics;
@@ -56,8 +57,9 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, relative, size, AnyView, App, Bounds, Context, Entity, FocusHandle,
-    Global, KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, StyleRefinement,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    Global, KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, SharedString,
+    StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
@@ -127,6 +129,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
     together::init(cx);
+    karaoke::init(&state, cx);
     topbar::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
@@ -211,6 +214,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     }
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
+                    karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
@@ -348,9 +352,24 @@ pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
 
 /// Settings on one of its tabs (the titlebar's Discord and Last.fm menus).
 fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
+    open_settings_on(tab, None, window, cx)
+}
+
+/// Settings on Playback, scrolled to karaoke and lit (`openKaraokeSettings`).
+pub(super) fn open_karaoke_settings(window: &mut Window, cx: &mut App) {
+    open_settings_on(settings::Tab::Playback, Some(settings::KARAOKE.into()), window, cx)
+}
+
+/// Settings on `tab`, scrolled to the row whose title key is `land`, as a search hit lands.
+fn open_settings_on(
+    tab: settings::Tab,
+    land: Option<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
     if let Some(shell) = shell {
-        shell.update(cx, |s, cx| s.open_settings(tab, window, cx));
+        shell.update(cx, |s, cx| s.open_settings(tab, land, window, cx));
     }
 }
 
@@ -853,7 +872,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_settings(&mut self, tab: settings::Tab, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_settings(
+        &mut self,
+        tab: settings::Tab,
+        land: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (shell, win) = (cx.entity().downgrade(), window.window_handle());
         let redraw = move |cx: &mut App| {
             let shell = shell.clone();
@@ -864,7 +889,7 @@ impl Shell {
                 });
             });
         };
-        settings::open(self.state.clone(), redraw, tab, window, cx);
+        settings::open(self.state.clone(), redraw, tab, land, window, cx);
     }
 
     /// Make every view again, for a new language: strings stored when a view was made (input

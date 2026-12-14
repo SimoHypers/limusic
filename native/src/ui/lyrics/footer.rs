@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, percentage, prelude::*, px, relative, Anchor, AnyElement, App, Context, Entity,
-    FontWeight, SharedString, Transformation, Window,
+    FontWeight, SharedString, StyleRefinement, Transformation, Window,
 };
+use gpui_base::ElementExt as _;
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::popover::Popover;
@@ -24,14 +25,17 @@ use limusic_core::state::AppState;
 
 use super::Prefs;
 use crate::i18n::{t, tf};
-use crate::model::{NowLyrics, Playback};
+use crate::model::{NowLyrics, Playback, Queue};
 use crate::theme;
 use crate::ui::widgets::{button, icon, icon_button};
-use crate::ui::{engine, motion, toast};
+use crate::ui::{engine, karaoke, motion, toast};
 
 /// One step of the timing nudge. A quarter second is under what anyone hears as early.
 const STEP_MS: i64 = 250;
 const MAX_OFFSET_MS: i64 = 15_000;
+/// Below this width the Translation and Romanized pills keep only their icons, so the source has
+/// room to be read: every switch and a long source name come to about 535 px.
+const FOLD_PX: f32 = 560.;
 
 /// One provider's answer for this song.
 #[derive(Clone)]
@@ -114,6 +118,10 @@ pub struct Footer {
     /// The timing nudge waiting to be saved: a later click or a pick makes it stale. Shared with
     /// the save's task, so the save still lands when the window closes to the tray meanwhile.
     nudge_gen: Arc<AtomicU64>,
+    /// Karaoke's switch: singing is what the lyrics are open for (`KaraokeButton.svelte`).
+    karaoke: Entity<karaoke::Switcher>,
+    /// Whether the footer was last laid out narrower than `FOLD_PX`.
+    narrow: std::rc::Rc<std::cell::Cell<bool>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -122,9 +130,11 @@ impl Footer {
         state: Arc<AppState>,
         playback: Entity<Playback>,
         lyrics: Entity<NowLyrics>,
+        queue: Entity<Queue>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let karaoke = cx.new(|cx| karaoke::Switcher::new(playback.clone(), queue, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(t("lyrics.search_title")));
         let artists =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("lyrics.search_artist")));
@@ -175,6 +185,8 @@ impl Footer {
             busy: None,
             shown_for,
             nudge_gen: Arc::default(),
+            karaoke,
+            narrow: Default::default(),
             _subs: subs,
         }
     }
@@ -1070,7 +1082,10 @@ impl Render for Footer {
             None
         };
         let open = self.open;
+        // The pill holds its width elsewhere; this one gives way, its name truncating.
         let trigger = pill("lyrics-source", false, open, cx)
+            .flex_shrink(1.)
+            .min_w_0()
             .ml(px(-8.))
             .pl_2()
             .pr_1p5()
@@ -1120,6 +1135,7 @@ impl Render for Footer {
                 let _ = weak.update(cx, |f, cx| f.set_open(*open, window, cx));
             })
             .trigger(trigger)
+            .trigger_style(StyleRefinement::default().flex().min_w_0())
             .p_0()
             .rounded(theme::radius_xl())
             .content(move |_, window, cx| {
@@ -1132,6 +1148,7 @@ impl Render for Footer {
         let can = |f: fn(&core_lyrics::LyricLine) -> bool| {
             lyrics.as_ref().is_some_and(|l| l.lines.iter().any(f))
         };
+        let narrow = self.narrow.get();
         let toggle = |id: &'static str, name: &'static str, label: &str, hint: &str, on: bool| {
             let hint = hint.to_owned();
             pill(id, on, false, cx).tooltip(t(&hint)).child(
@@ -1140,7 +1157,7 @@ impl Render for Footer {
                     .items_center()
                     .gap_1p5()
                     .child(icon(name).size(px(14.)).text_color(if on { primary } else { muted }))
-                    .child(t(label)),
+                    .when(!narrow, |d| d.child(t(label))),
             )
         };
         let translate = can(|l| l.translation.is_some()).then(|| {
@@ -1214,8 +1231,21 @@ impl Render for Footer {
             .text_xs()
             .text_color(muted)
             .child(div().flex().flex_1().min_w_0().child(picker))
+            .on_prepaint({
+                let (was, weak) = (self.narrow.clone(), cx.entity().downgrade());
+                move |b, _, cx| {
+                    let narrow = b.size.width < px(FOLD_PX);
+                    if was.replace(narrow) != narrow {
+                        // Mid-frame a notify schedules nothing; once the frame is done it does.
+                        cx.defer(move |cx| {
+                            let _ = weak.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                }
+            })
             .children(translate)
             .children(romanize)
+            .child(self.karaoke.clone())
             .children(sizer)
     }
 }

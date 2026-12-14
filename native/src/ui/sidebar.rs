@@ -1563,7 +1563,7 @@ impl Render for Sidebar {
                 cx,
                 |this, window, cx| {
                     let _ = this.shell.update(cx, |s, cx| {
-                        s.open_settings(super::settings::Tab::General, window, cx)
+                        s.open_settings(super::settings::Tab::General, None, window, cx)
                     });
                 },
             ));
