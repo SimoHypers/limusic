@@ -336,6 +336,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   every `on_drag_move` listener for the dragged type in the capture phase, hovered or not, with that
   element's bounds; compute the slot from the pointer and the scroll offset. `on_drop` fires on the
   wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
+- **A drag view is drawn at the dragged element's corner, kept where the pointer took it.** GPUI
+  places it at pointer minus the grab offset (`on_drag`'s second argument), so a small card from a
+  wide row hung far left of the pointer when the row was taken past its title. Root the view in an
+  empty `div` and place the card `absolute()` at the grab offset (`queue::Ghost`, 2026-12-14).
+- **An effect across a drop (a cover flying into a target) is a `canvas` on the target that paints
+  in window coordinates.** `on_drop` gives no bounds; keep `window.mouse_position()` from it and let
+  the canvas read its own bounds in paint (`sidebar::Landing`, 2026-12-14).
 - **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
   "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
 - **A `list` does take bottom padding, as room after its last row.** It renders rows through

@@ -1400,7 +1400,11 @@ A row is a 40 px cover, the name and the count (a playlist's owner dropped, as `
 a ⋯ that fades in. The cover plays on hover, or pauses and resumes the playlist the queue plays
 from, which has its name in the primary and a still speaker (#646). The page open is lit with the
 hover wash. A song row dragged onto a playlist adds it as Save to playlist does, and onto Liked
-Music likes it; a row that takes it lights while a song is over it and flashes when it lands. The
+Music likes it; a row that takes it lights while a song is over it. The dragged song is a card of
+its cover and title, the cover under the pointer wherever the row was taken (`queue::Ghost`, the
+queue's reorder too). Let go on a row, the cover shrinks from the pointer into the row's art over
+220 ms, then the art pops to 110% and back (the heart's pop, a quarter as big) and the row flashes
+(maintainer, 2026-12-14). The
 sidebar folds to a 64 px rail (its button, Ctrl+B, remembered in `native_sidebar_folded`, and
 always under 1024 px, the web's `lg`): the nav as icons, New Playlist, then the pins and the
 playlists as covers, names in tooltips, the playing one ringed. Folding fades the content in;
