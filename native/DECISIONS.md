@@ -1599,3 +1599,20 @@ web managed only the tier picked, and locked every delete while karaoke was on);
 actions fall back after three seconds (the web's delete never did); the lyrics button's dot turns
 destructive when the song playing could not be prepared; Download answers at once instead of
 waiting for the first progress event.
+
+### D84. Library opens on an overview; its lists of cards sort and show as a grid or a list (2026-12-14, maintainer)
+**Decision:** Library's All tab is no longer every card in one grid. It is an overview: Liked
+Music, On Repeat and the newest saved album as wide cards in their covers' light (`Shape::Lead`),
+then Recently played (where plays last started, Home's Jump back in list, as tiles), Playlists,
+Albums and Artists as shelves whose headings open their tab. The cards under the lead leave the
+lead's out. Every other list of cards (Playlists, Albums, Artists, Subscriptions, uploaded albums)
+has a tools row: its own filter, a sort kept per list (`native_library_sort_<list>`), and a grid or
+list view kept for all of them (`native_library_view`). The list view draws `cards::list_row`.
+Recently played and Most played read this device's listens per album and artist
+(`limusic_core::stats::Heard`); a playlist's plays are not counted, so it sorts by where plays
+started from it and offers no Most played.
+**Why:** the maintainer picked this over a refined grid and a list-first page. One grid of
+hundreds of mixed cards said nothing about what you play; the overview leads with it, and a long
+list needs a way to find and order things that YouTube's order alone does not give.
+**Binds:** a new list of cards a user keeps (saved, uploaded, subscribed) gets the same tools row
+and both views. Library cards mark what plays (`cards::NOW`), as Home's do.
