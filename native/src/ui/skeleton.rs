@@ -12,9 +12,6 @@ use gpui_component::skeleton::Skeleton;
 use super::cards::{columns, fill, CARD_W, PICK_TEXT, PICK_W};
 use crate::theme;
 
-/// The web UI's `rounded` on a skeleton's text lines.
-const LINE_R: f32 = 4.;
-
 /// A card: the cover, a title line and a shorter subtitle.
 pub fn card() -> Div {
     card_w(CARD_W)
@@ -34,8 +31,8 @@ fn card_w(side: f32) -> Div {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(Skeleton::new().h(px(14.)).w(relative(0.75)).rounded(px(LINE_R)))
-                .child(Skeleton::new().h_3().w(relative(0.5)).rounded(px(LINE_R))),
+                .child(Skeleton::new().h(px(14.)).w(relative(0.75)).rounded(theme::radius_md()))
+                .child(Skeleton::new().h_3().w(relative(0.5)).rounded(theme::radius_md())),
         )
 }
 
@@ -47,7 +44,7 @@ pub fn grid(n: usize, width: f32) -> Div {
 
 /// Home's Top picks: a heading over a row of tall cards.
 pub fn picks() -> Div {
-    div().child(Skeleton::new().mb_3().h_6().w(px(120.)).rounded(px(LINE_R))).child(
+    div().child(Skeleton::new().mb_3().h_6().w(px(120.)).rounded(theme::radius_md())).child(
         div().flex().gap_4().overflow_hidden().children((0..6).map(|_| {
             Skeleton::new()
                 .w(px(PICK_W))
@@ -62,7 +59,7 @@ pub fn picks() -> Div {
 pub fn shelves(n: usize) -> Div {
     div().flex().flex_col().gap_12().children((0..n).map(|_| {
         div()
-            .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(px(LINE_R)))
+            .child(Skeleton::new().mb_4().h_6().w(px(176.)).rounded(theme::radius_md()))
             .child(div().flex().gap_4().overflow_hidden().pb_2().children((0..6).map(|_| card())))
     }))
 }
@@ -71,8 +68,8 @@ pub fn shelves(n: usize) -> Div {
 /// `DetailPage::header` lays them out) over `rows` song rows. An album's rows have no covers.
 pub fn detail(thumbs: bool, rows: usize) -> Div {
     let side = 112.;
-    let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(LINE_R));
-    let pill = |w: f32| Skeleton::new().h(px(40.)).w(px(w)).rounded_full();
+    let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
+    let pill = |w: f32| Skeleton::new().h(px(40.)).w(px(w)).rounded(theme::radius_4xl());
     let art = Skeleton::new().size(px(side)).flex_none().rounded(theme::radius_xl());
     div()
         .child(
@@ -102,7 +99,7 @@ pub fn detail(thumbs: bool, rows: usize) -> Div {
 /// The artist page (D71): the hero `hero` tall with the name, two badges and the three buttons at
 /// its foot, then the top songs.
 pub fn artist(hero: f32) -> Div {
-    let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(LINE_R));
+    let line = |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
     let disc = |side: f32| Skeleton::new().size(px(side)).rounded_full();
     div()
         .child(
@@ -137,7 +134,7 @@ pub fn stats(cols: u16) -> Div {
     div()
         .pt_6()
         .child(Skeleton::new().h_16().w(px(288.)).rounded(theme::radius_lg()))
-        .child(Skeleton::new().mt_4().h_4().w(px(224.)).rounded(px(LINE_R)))
+        .child(Skeleton::new().mt_4().h_4().w(px(224.)).rounded(theme::radius_md()))
         .child(
             div()
                 .mt_8()
@@ -170,8 +167,8 @@ pub fn row(thumb: bool) -> Div {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(Skeleton::new().h(px(14.)).w(relative(1. / 3.)).rounded(px(LINE_R)))
-                .child(Skeleton::new().h_3().w(relative(0.2)).rounded(px(LINE_R))),
+                .child(Skeleton::new().h(px(14.)).w(relative(1. / 3.)).rounded(theme::radius_md()))
+                .child(Skeleton::new().h_3().w(relative(0.2)).rounded(theme::radius_md())),
         )
-        .child(Skeleton::new().h_3().w_8().flex_none().rounded(px(LINE_R)))
+        .child(Skeleton::new().h_3().w_8().flex_none().rounded(theme::radius_md()))
 }

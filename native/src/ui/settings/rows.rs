@@ -163,7 +163,7 @@ pub(super) fn badge(text: String, cx: &App) -> Div {
     let primary = cx.theme().primary;
     div()
         .flex_none()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .bg(primary.opacity(0.12))
         .px(px(6.))
         .py(px(2.))
@@ -349,7 +349,7 @@ pub(super) fn outline(
     label: String,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui_component::button::Button {
-    widgets::button(id).outline().label(label).rounded_full().px_3().on_click(on_click)
+    widgets::button(id).outline().label(label).px_3().on_click(on_click)
 }
 
 /// A muted inset line inside a row's block (`rounded-lg bg-muted/60`): a blocked artist, a client.

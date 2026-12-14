@@ -361,7 +361,6 @@ fn bare(
         .icon(Icon::new(Hi(name)))
         .with_size(px(icon_px / 0.75))
         .size(px(32.))
-        .rounded_full()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
@@ -714,7 +713,6 @@ impl Render for PlayerBar {
                     .icon(Icon::new(Hi("MoreVerticalIcon")))
                     .with_size(px(16. / 0.75))
                     .size(px(NEAR))
-                    .rounded_full()
                     .tooltip(t("a11y.track_options"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::BottomLeft, move |m, window, cx| {
@@ -833,7 +831,6 @@ impl Render for PlayerBar {
                     // The kit pads a button with children as a labelled one (10 px a side), which
                     // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
                     .p_0()
-                    .rounded_full()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |ev, window, cx| {
                         cx.stop_propagation();
@@ -967,7 +964,7 @@ impl Render for PlayerBar {
             .items_center()
             .gap_0p5()
             .p(px(2.))
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .bg(wash)
             .child(view_chip(
                 "lyrics",

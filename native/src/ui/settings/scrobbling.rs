@@ -873,7 +873,6 @@ impl Settings {
             };
             widgets::button("lastfm-account")
                 .custom(widgets::ghost(colour, cx))
-                .rounded_full()
                 .px_3()
                 .loading(connecting && name.is_none())
                 .label(label)
@@ -881,7 +880,6 @@ impl Settings {
         } else {
             widgets::button("lastfm-account")
                 .primary()
-                .rounded_full()
                 .px_3()
                 .label(t("settings.scrobbling.connect"))
                 .on_click(move |_, _, cx| {
@@ -972,7 +970,6 @@ impl Settings {
             head.push(
                 widgets::button("lb-disconnect")
                     .custom(widgets::ghost(danger, cx))
-                    .rounded_full()
                     .px_3()
                     .label(t("integrations.disconnect"))
                     .on_click(move |_, _, _| listenbrainz::disconnect(&st))
@@ -1008,7 +1005,6 @@ impl Settings {
         let ready = self.lb_ready(cx);
         let connect = widgets::button("lb-connect")
             .primary()
-            .rounded_full()
             .px_3()
             .loading(connecting)
             .label(t("settings.scrobbling.connect"))
@@ -1033,7 +1029,6 @@ impl Settings {
                 div().mb(px(10.)).flex().child(
                     widgets::button("lb-settings")
                         .secondary()
-                        .rounded_full()
                         .px_3()
                         .icon(Icon::new(Hi("LinkSquare02Icon")))
                         .label(t("settings.scrobbling.lb_open_settings"))
@@ -1055,7 +1050,7 @@ impl Settings {
                 d.child(
                     div().mb_2().child(
                         Input::new(&self.scrob.lb_url)
-                            .rounded_full()
+                            .rounded(theme::radius_4xl())
                             .font_family(mono.clone())
                             .text_xs(),
                     ),
@@ -1065,9 +1060,14 @@ impl Settings {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.scrob.lb_token).rounded_full().font_family(mono).text_xs(),
-                    ))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.scrob.lb_token)
+                                .rounded(theme::radius_4xl())
+                                .font_family(mono)
+                                .text_xs(),
+                        ),
+                    )
                     .child(connect),
             )
     }
@@ -1146,7 +1146,7 @@ impl Settings {
                     },
                 );
                 let input = |s: &Entity<InputState>| {
-                    Input::new(s).rounded_full().font_family(mono.clone()).text_xs()
+                    Input::new(s).rounded(theme::radius_4xl()).font_family(mono.clone()).text_xs()
                 };
                 Some(
                     div()
@@ -1214,7 +1214,6 @@ impl Settings {
         let open = self.open_select == Some(ID);
         let trigger = widgets::button(ID)
             .secondary()
-            .rounded_full()
             .px_3()
             .icon(Icon::new(Hi("Add01Icon")))
             .label(t("settings.scrobbling.add_rule"));
@@ -1358,7 +1357,6 @@ impl Settings {
                     .custom(widgets::ghost(muted, cx))
                     .h_7()
                     .px_2()
-                    .rounded_full()
                     .text_xs()
                     .label(label)
                     .on_click(move |_, _, cx| {
@@ -1584,7 +1582,6 @@ impl Settings {
             div().mt_3().flex().child(
                 widgets::button("scrob-edit-track")
                     .secondary()
-                    .rounded_full()
                     .px_3()
                     .icon(Icon::new(Hi("PencilEdit02Icon")))
                     .label(t("settings.scrobbling.edit_track"))
@@ -1632,7 +1629,7 @@ impl Settings {
                 .flex_col()
                 .gap_1()
                 .child(div().text_xs().text_color(muted).child(Self::field_label(k)))
-                .child(Input::new(input).rounded_full().disabled(skip))
+                .child(Input::new(input).rounded(theme::radius_4xl()).disabled(skip))
         });
         let skip_switch = rows::switch("scrob-skip", skip, {
             let view = view.clone();
@@ -1688,7 +1685,6 @@ impl Settings {
                     .child(
                         widgets::button("scrob-save")
                             .primary()
-                            .rounded_full()
                             .px_3()
                             .label(t("common.save"))
                             .on_click(move |_, _, cx| {
@@ -1698,7 +1694,6 @@ impl Settings {
                     .child(
                         widgets::button("scrob-cancel")
                             .custom(widgets::ghost(theme.foreground, cx))
-                            .rounded_full()
                             .px_3()
                             .label(t("common.cancel"))
                             .on_click(move |_, _, cx| {
@@ -1709,7 +1704,6 @@ impl Settings {
                         div().ml_auto().child(
                             widgets::button("scrob-remove")
                                 .custom(widgets::ghost(danger, cx))
-                                .rounded_full()
                                 .px_3()
                                 .label(t("settings.scrobbling.edit_remove"))
                                 .on_click(move |_, _, cx| {
@@ -1752,7 +1746,7 @@ fn account_job<V: 'static>(
 fn pill(text: String, primary: gpui::Hsla) -> Div {
     div()
         .flex_none()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .bg(primary.opacity(0.12))
         .px(px(6.))
         .py(px(2.))

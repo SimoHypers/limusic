@@ -467,7 +467,7 @@ impl Settings {
                     .py(px(6.))
                     .pl_2()
                     .pr(px(14.))
-                    .rounded_full()
+                    .rounded(theme::radius_4xl())
                     .border_1()
                     .cursor_pointer()
                     .text_sm()
@@ -698,7 +698,7 @@ impl Settings {
                         div()
                             .size(px(14.))
                             .flex_none()
-                            .rounded(px(4.))
+                            .rounded(theme::radius_sm())
                             .border_1()
                             .border_color(cx.theme().foreground.opacity(0.15))
                             .bg(colour),
@@ -732,18 +732,20 @@ impl Settings {
             !installed.iter().any(|f| f.to_lowercase() == typed)
         };
         let muted = cx.theme().muted_foreground;
-        row.below(div().child(Input::new(&self.look.fonts[i].input).rounded_full()).when(
-            missing,
-            |d| {
-                d.child(
-                    div()
-                        .mt(px(6.))
-                        .text_xs()
-                        .text_color(muted)
-                        .child(t("settings.themes.font_not_installed")),
-                )
-            },
-        ))
+        row.below(
+            div().child(Input::new(&self.look.fonts[i].input).rounded(theme::radius_4xl())).when(
+                missing,
+                |d| {
+                    d.child(
+                        div()
+                            .mt(px(6.))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(t("settings.themes.font_not_installed")),
+                    )
+                },
+            ),
+        )
     }
 
     /// The face drawn in row `i` now: the user's own, else the preset's.
@@ -796,7 +798,6 @@ impl Settings {
             .h_9()
             .w(px(176.))
             .px_3()
-            .rounded_full()
             .border_1()
             .border_color(input)
             .child(

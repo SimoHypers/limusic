@@ -11,25 +11,32 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-wgpu"
-version = "0.3.12"
+name = "gpui-fast-wgpu"
+version = "0.1.15"
+authors = ["Longbridge"]
 build = false
-publish = true
+include = [
+    "/src/**",
+    "/resources/**",
+    "/build.rs",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+]
+publish = ["crates-io"]
 autolib = false
 autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_wgpu` crate (gpui-pre snapshot of zed@d2a4fb6)"
-readme = false
+description = "gpui_wgpu: GPUI with gpui-fast rendering and layout optimizations"
+homepage = "https://github.com/longbridge/gpui-fast"
+documentation = "https://docs.rs/gpui-fast-wgpu/0.1.15/gpui_wgpu/"
+readme = "README.md"
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/longbridge/gpui-fast"
 resolver = "2"
-
-[package.metadata.gpui-pre]
-zed-crate = "gpui_wgpu"
-zed-version = "0.1.0"
-zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
 
 [features]
 bench-support = [
@@ -47,11 +54,6 @@ test-support = [
 name = "gpui_wgpu"
 path = "src/gpui_wgpu.rs"
 doctest = false
-
-[[bench]]
-name = "layout_line"
-path = "benches/layout_line.rs"
-harness = false
 
 [dependencies.anyhow]
 version = "1.0.86"
@@ -76,9 +78,9 @@ default-features = false
 package = "zed-font-kit"
 
 [dependencies.gpui]
-version = "=0.3.12"
+version = "^0.1.15"
 default-features = false
-package = "gpui-pre"
+package = "gpui-fast"
 
 [dependencies.gpui_util]
 version = "=0.3.12"
@@ -142,7 +144,7 @@ default-features = false
 version = "1.10"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wgpu]
-version = "30.0.1"
+version = "=30.0.1"
 features = [
     "std",
     "metal",
@@ -152,39 +154,19 @@ features = [
     "webgpu",
 ]
 default-features = false
-package = "wgpu"
 
 [target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies.wgpu]
-version = "30.0.1"
+version = "=30.0.1"
 default-features = true
-package = "wgpu"
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-sys]
 version = "0.3"
 features = ["HtmlCanvasElement"]
 
 [target.'cfg(target_family = "wasm")'.dependencies.wgpu]
-version = "30.0.1"
+version = "=30.0.1"
 features = ["webgl"]
 default-features = false
-package = "wgpu"
-
-[lints.clippy]
-dbg_macro = "deny"
-declare_interior_mutable_const = "deny"
-disallowed_methods = "deny"
-large_enum_variant = "allow"
-let_underscore_future = "allow"
-nonminimal_bool = "allow"
-redundant_clone = "deny"
-single_range_in_vec_init = "allow"
-todo = "deny"
-too_many_arguments = "allow"
-type_complexity = "allow"
-
-[lints.clippy.style]
-level = "allow"
-priority = -1
 
 [lints.rust.unexpected_cfgs]
 level = "allow"

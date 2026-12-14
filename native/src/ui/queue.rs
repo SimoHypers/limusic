@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     div, point, prelude::*, px, uniform_list, Anchor, AnyElement, App, Context, DragMoveEvent,
-    ElementId, Entity, FontWeight, Global, Hsla, MouseButton, Pixels, ScrollStrategy, SharedString,
+    ElementId, Entity, FontWeight, Global, Hsla, MouseButton, Pixels, ScrollStrategy,
     UniformListScrollHandle, Window,
 };
 use gpui_component::button::ButtonVariants as _;
@@ -29,6 +29,7 @@ use super::widgets::*;
 use super::{engine, motion, nav, Panels};
 use crate::i18n::{t, tf};
 use crate::model::{Playback, Queue};
+use crate::theme;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
@@ -128,28 +129,53 @@ fn move_target(from: usize, slot: usize) -> Option<usize> {
 #[derive(Clone, Copy)]
 struct Dragged(usize);
 
-/// What follows the pointer while a row is dragged: its title on a pill. Track rows dragged to a
-/// sidebar playlist show it too.
-pub(super) struct Ghost(pub(super) SharedString);
+/// What follows the pointer while a row is dragged: its cover and title on a card, the cover under
+/// the pointer. Track rows dragged to a sidebar playlist show it too.
+pub(super) struct Ghost {
+    pub(super) song: SongItem,
+    /// Where the pointer took the row, from the row's corner. GPUI draws this view at the row's
+    /// corner kept that far from the pointer, so the card is placed back by it.
+    pub(super) grab: gpui::Point<Pixels>,
+}
+
+impl Ghost {
+    /// The cover's side, and where its centre sits in the card: under the pointer.
+    pub(super) const COVER: f32 = 28.;
+    const MIDDLE: f32 = 1. + 6. + Self::COVER / 2.; // border, padding, half the cover
+}
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div()
-            .max_w(px(240.))
-            .px_3()
-            .py_1p5()
-            .rounded_full()
-            .border_1()
-            .border_color(theme.border)
-            // Solid over the rows it passes, as the Now playing pill.
-            .bg(Hsla { a: 1., ..theme.popover })
-            .shadow_lg()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.popover_foreground)
-            .truncate()
-            .child(self.0.clone())
+        let at = self.grab - point(px(Self::MIDDLE), px(Self::MIDDLE));
+        div().child(
+            div()
+                .absolute()
+                .left(at.x)
+                .top(at.y)
+                .max_w(px(260.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .p_1p5()
+                .pr_3()
+                .rounded(crate::theme::radius_lg())
+                .border_1()
+                .border_color(theme.border)
+                // Solid over the rows it passes, as the Now playing pill.
+                .bg(Hsla { a: 1., ..theme.popover })
+                .shadow_lg()
+                .child(cover(&self.song, Self::COVER, crate::theme::radius_md(), 96, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.popover_foreground)
+                        .child(self.song.title.clone()),
+                ),
+        )
     }
 }
 
@@ -512,7 +538,7 @@ impl QueueList {
         let opts = RowOpts { index: Some(ix), active: current, queue: true, ..Default::default() };
         let state = self.state.clone();
         let id = ElementId::from(("queue", ix));
-        let (list, title) = (cx.entity().downgrade(), SharedString::from(song.title.clone()));
+        let (list, held) = (cx.entity().downgrade(), song.clone());
         // The playing row sits on a card of its own, under the hover wash like any row.
         let card = current.then(|| cx.theme().muted.opacity(0.6));
         // A TrackRow like any other, faded in place: this list is a small view of its own, so a
@@ -526,14 +552,14 @@ impl QueueList {
                     });
                 })
                 .when(movable, |r| {
-                    r.on_drag(Dragged(ix), move |d, _, _, cx| {
+                    r.on_drag(Dragged(ix), move |d, grab, _, cx| {
                         let from = d.0;
                         list.update(cx, |this, cx| {
                             this.drag_from = Some(from);
                             cx.notify();
                         })
                         .ok();
-                        cx.new(|_| Ghost(title.clone()))
+                        cx.new(|_| Ghost { song: held.clone(), grab })
                     })
                 });
             h.track(row)
@@ -822,7 +848,6 @@ impl QueueList {
                     .icon(Icon::new(Hi("Delete02Icon")))
                     .with_size(px(16. / 0.75))
                     .size(px(32.))
-                    .rounded_full()
                     .tooltip(t("player.clear_queue"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
@@ -916,7 +941,7 @@ impl Render for QueueList {
                     .gap_1p5()
                     .px_3()
                     .py_1p5()
-                    .rounded_full()
+                    .rounded(theme::radius_4xl())
                     .border_1()
                     .border_color(theme.border)
                     .bg(fill.blend(theme.accent.opacity(h.t)))

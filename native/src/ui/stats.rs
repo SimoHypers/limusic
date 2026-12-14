@@ -387,7 +387,7 @@ impl StatsPage {
                 .flex()
                 .items_center()
                 .gap_0p5()
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .px_2()
                 .py_0p5()
                 .text_xs()
@@ -521,7 +521,6 @@ impl StatsPage {
                     .custom(ghost(muted, cx))
                     .icon(Icon::new(Hi("Delete02Icon")))
                     .label(t("stats.clear"))
-                    .rounded_full()
                     .px_3()
                     .on_click(cx.listener(|this, _, window, cx| this.ask_clear(window, cx))),
             )

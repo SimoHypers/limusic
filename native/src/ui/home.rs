@@ -623,7 +623,6 @@ impl HomePage {
                             .icon(Icon::new(Hi("HistoryIcon")))
                             .with_size(px(20. / 0.75))
                             .size(px(36.))
-                            .rounded_full()
                             .tooltip(t("nav.history"))
                             .on_click(|_, _, cx| nav::go(Page::History, cx)),
                     )
@@ -639,7 +638,7 @@ impl HomePage {
                             )
                             .child(
                                 Input::new(&self.input)
-                                    .rounded_full()
+                                    .rounded(theme::radius_4xl())
                                     .prefix(icon("Search01Icon").size_4().text_color(muted)),
                             ),
                     ),
@@ -657,10 +656,9 @@ impl HomePage {
                 .flex()
                 .gap_2()
                 .overflow_hidden()
-                .children(
-                    [40., 64., 80., 56., 96., 64.]
-                        .map(|w| Skeleton::new().h_8().w(px(w)).flex_none().rounded_full()),
-                )
+                .children([40., 64., 80., 56., 96., 64.].map(|w| {
+                    Skeleton::new().h_8().w(px(w)).flex_none().rounded(theme::radius_4xl())
+                }))
                 .into_any_element();
         }
         let chip = |key: SharedString, label: String, on: bool, params: Option<String>| {
@@ -1057,7 +1055,6 @@ impl Render for BackToTop {
                     .icon(Icon::new(Hi("ArrowUpBigIcon")))
                     .with_size(px(20. / 0.75))
                     .size(px(44.))
-                    .rounded_full()
                     .shadow_lg()
                     .tooltip(t("a11y.back_to_top"))
                     .on_click(move |_, _, cx| {

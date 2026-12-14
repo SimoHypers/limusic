@@ -55,7 +55,7 @@ pub(super) fn toggle(window: &mut Window, cx: &mut App) {
             .entrance(DialogEntrance::FadeSlide)
             .bg(theme.popover)
             .border_color(theme.foreground.opacity(0.05))
-            .rounded(px(32.))
+            .rounded(theme::radius_4xl())
             .p_1()
             .w(px(576.))
             .close_button(false)
@@ -325,7 +325,7 @@ impl Palette {
     }
 
     fn skeleton() -> impl Iterator<Item = AnyElement> {
-        let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(4.));
+        let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
         (0..4).map(move |_| {
             div()
                 .flex()
@@ -498,7 +498,7 @@ impl Render for Palette {
             .child(
                 div().p_1().pb_0().child(
                     Input::new(&self.input)
-                        .rounded_full()
+                        .rounded(theme::radius_4xl())
                         // Not `h`: the kit's Input takes that as a multi-line box's height.
                         .min_h(px(36.))
                         .border_color(field)

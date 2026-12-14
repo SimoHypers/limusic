@@ -707,7 +707,7 @@ fn find_lyrics(footer: Entity<footer::Footer>) -> impl IntoElement {
             .flex()
             .items_center()
             .gap_1p5()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .border_1()
             .border_color(theme.border)
             .px_3()

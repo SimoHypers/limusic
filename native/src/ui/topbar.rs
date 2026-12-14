@@ -181,7 +181,7 @@ fn keycap(label: &str, fg: Hsla, muted: Hsla) -> gpui::Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(theme::radius_md())
         .border_1()
         .border_b_2()
         .border_color(fg.opacity(0.1))
@@ -417,7 +417,7 @@ impl Render for TopSearch {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(theme::radius_4xl())
                     .bg(fg.opacity(0.08 * h.t))
                     .cursor_pointer()
                     .tooltip(|window, cx| {
@@ -471,7 +471,7 @@ impl Render for TopSearch {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .border_1()
                 .border_color(if focused {
                     ring
@@ -559,7 +559,6 @@ fn status_button(
         .h_full()
         .w_8()
         .p_0()
-        .rounded(px(0.))
         .tooltip(label)
         // Room round the icon for its badge: the button clips to its child's box.
         .child(

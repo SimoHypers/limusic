@@ -31,6 +31,7 @@ use super::widgets::{button, ghost, icon, icon_button, thumb};
 use super::{account, covers, engine, nav, toast};
 use crate::i18n::{t, tf};
 use crate::model::{clock_secs, Playback, Queue};
+use crate::theme;
 
 /// A comment this long is cut to a few lines with a Show more. By length, as the web does.
 const LONG: usize = 280;
@@ -1004,16 +1005,13 @@ impl CommentsView {
                     .gap_3()
                     .child(div().text_sm().text_color(muted).text_center().child(t(msg)))
                     .children(action.map(|key| {
-                        button("comments-retry")
-                            .secondary()
-                            .label(t(key))
-                            .px_3()
-                            .rounded_full()
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        button("comments-retry").secondary().label(t(key)).px_3().on_click(
+                            cx.listener(|this, _, window, cx| {
                                 if let Some(id) = this.video_id.clone() {
                                     this.load(&id, true, window, cx);
                                 }
-                            }))
+                            }),
+                        )
                     }))
                     .into_any_element()
             }
@@ -1072,7 +1070,7 @@ impl CommentsView {
                 .w_full()
                 .pl(px(60.))
                 .py_2()
-                .child(Skeleton::new().h_3().w(px(120.)).rounded(px(4.)))
+                .child(Skeleton::new().h_3().w(px(120.)).rounded(theme::radius_md()))
                 .into_any_element(),
             Row::RepliesRetry { t: th } => div()
                 .w_full()
@@ -1083,7 +1081,6 @@ impl CommentsView {
                         .custom(ghost(fg, cx))
                         .label(t("comments.retry"))
                         .px_3()
-                        .rounded_full()
                         .on_click(cx.listener(move |this, _, _, cx| this.more_replies(th, cx))),
                 )
                 .into_any_element(),
@@ -1113,7 +1110,6 @@ impl CommentsView {
                         .custom(ghost(fg, cx))
                         .label(t("comments.load_more"))
                         .px_3()
-                        .rounded_full()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.more_error = false;
                             this.load_more(cx);
@@ -1141,7 +1137,13 @@ impl CommentsView {
         let author = &c.author;
         let side = if reply { 24. } else { 32. };
         let badge = |key: &str| {
-            div().rounded(px(4.)).bg(wash).px_1().text_size(px(10.)).text_color(muted).child(t(key))
+            div()
+                .rounded(theme::radius_md())
+                .bg(wash)
+                .px_1()
+                .text_size(px(10.))
+                .text_color(muted)
+                .child(t(key))
         };
         let name_line = div()
             .flex()
@@ -1410,7 +1412,6 @@ impl CommentsView {
                             .custom(ghost(fg, cx))
                             .label(t("common.cancel"))
                             .px_3()
-                            .rounded_full()
                             .disabled(pending)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_draft(cx))),
                     )
@@ -1420,7 +1421,6 @@ impl CommentsView {
                         .primary()
                         .label(submit_label)
                         .px_3()
-                        .rounded_full()
                         .disabled(empty || pending)
                         .when(empty || pending, |b| b.cursor_default())
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1522,7 +1522,6 @@ impl Render for CommentsView {
                         .custom(ghost(fg, cx))
                         .label(t("comments.follow_current"))
                         .px_3()
-                        .rounded_full()
                         .disabled(sending)
                         .on_click(cx.listener(|this, _, window, cx| this.follow(true, window, cx))),
                 )
@@ -1617,9 +1616,9 @@ fn skeleton() -> impl IntoElement {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Skeleton::new().h_3().w(gpui::relative(0.33)).rounded(px(4.)))
-                .child(Skeleton::new().h_3().w_full().rounded(px(4.)))
-                .child(Skeleton::new().h_3().w(gpui::relative(0.66)).rounded(px(4.))),
+                .child(Skeleton::new().h_3().w(gpui::relative(0.33)).rounded(theme::radius_md()))
+                .child(Skeleton::new().h_3().w_full().rounded(theme::radius_md()))
+                .child(Skeleton::new().h_3().w(gpui::relative(0.66)).rounded(theme::radius_md())),
         )
 }
 

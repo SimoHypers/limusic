@@ -400,7 +400,7 @@ impl Settings {
             });
         let theme = cx.theme();
         let kbd = div()
-            .rounded(px(4.))
+            .rounded(theme::radius_md())
             .border_1()
             .border_color(border)
             .px_1()

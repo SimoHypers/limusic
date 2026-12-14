@@ -721,7 +721,6 @@ impl EditPlaylist {
                         .label(label)
                         .text_xs()
                         .px_3()
-                        .rounded_full()
                         .disabled(busy)
                         .when(busy, |b| b.cursor_default())
                         .on_click(cx.listener(|this, _, _, cx| this.invite_link(cx))),
@@ -752,7 +751,6 @@ impl EditPlaylist {
                     .text_xs()
                     .h(px(28.))
                     .px_2()
-                    .rounded_full()
                     .on_click(cx.listener(|this, _, _, cx| this.copy_invite(cx))),
             )
             .into_any_element()
@@ -806,7 +804,6 @@ impl Render for EditPlaylist {
                         }))
                         .text_xs()
                         .px_3()
-                        .rounded_full()
                         .disabled(removing)
                         .on_click(cx.listener(|this, _, _, cx| this.store_cover(None, cx))),
                 )

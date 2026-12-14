@@ -448,7 +448,6 @@ fn add_button(chosen: usize, me: Entity<Picker>, cx: &App) -> AnyElement {
         .w_full()
         .h(px(36.))
         .px_3()
-        .rounded_full()
         .disabled(chosen == 0)
         .when(chosen == 0, |b| b.cursor_default())
         .when(chosen > 0, |b| {
@@ -470,7 +469,7 @@ fn add_button(chosen: usize, me: Entity<Picker>, cx: &App) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(theme::radius_4xl())
                 .bg(theme.primary_foreground)
                 .text_color(theme.primary)
                 .text_xs()

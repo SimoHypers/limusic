@@ -410,9 +410,9 @@ pub fn track_row(
     let dragged = super::sidebar::Dragged { songs: vec![song.clone()] };
     let row = row_face(&id, song, opts, Look::REST, true, None, cx)
         .on_click(move |ev, _, cx| on_play(ev, cx))
-        .on_drag(dragged, |d, _, _, cx| {
-            let title = d.songs.first().map(|s| s.title.clone()).unwrap_or_default();
-            cx.new(|_| super::queue::Ghost(title.into()))
+        .on_drag(dragged, |d, grab, _, cx| {
+            let song = d.songs.first().cloned().unwrap_or_default();
+            cx.new(|_| super::queue::Ghost { song, grab })
         });
     hover::report(row, id, draw)
         .context_menu(move |menu, window, cx| {
@@ -510,7 +510,7 @@ pub(super) fn row_face(
     let more = if live {
         hover::menu_spot(SharedString::from(format!("{id}-more")))
             .flex_none()
-            .rounded_full()
+            .rounded(theme::radius_md())
             .child(dots)
             .into_any_element()
     } else {

@@ -613,7 +613,6 @@ impl LibraryPage {
                             .icon(Icon::new(Hi("Add01Icon")))
                             .label(t("nav.new_playlist"))
                             .px_3()
-                            .rounded_full()
                             .on_click(|_, window, cx| {
                                 super::playlists::open_new(Vec::new(), false, window, cx)
                             }),
@@ -729,7 +728,6 @@ impl LibraryPage {
                     .map(|b| if shuffle { b.primary() } else { b.outline() })
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
-                    .rounded_full()
                     .h(px(36.))
                     .px_3()
                     .disabled(none)
@@ -834,7 +832,6 @@ impl LibraryPage {
                     .child(
                         button("rescan")
                             .custom(ghost(fg, cx))
-                            .rounded_full()
                             .px_3()
                             .icon(Icon::new(Hi("Refresh01Icon")))
                             .label(scan_label)
@@ -845,7 +842,6 @@ impl LibraryPage {
                     .child(
                         button("add-folder")
                             .outline()
-                            .rounded_full()
                             .px_3()
                             .icon(Icon::new(Hi("Add01Icon")))
                             .label(t("local.add_folder"))
@@ -908,7 +904,6 @@ impl LibraryPage {
             |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
                 button(id)
                     .map(|b| if shuffle { b.outline() } else { b.primary() })
-                    .rounded_full()
                     .px_3()
                     .icon(Icon::new(Hi(icon_name)))
                     .label(label)
@@ -1017,20 +1012,15 @@ impl LibraryPage {
                     }
                     if s.more_failed {
                         let label = t("common.try_again");
-                        foot = foot.child(
-                            div().p_3().flex().justify_center().child(
-                                button("more-retry")
-                                    .outline()
-                                    .rounded_full()
-                                    .px_3()
-                                    .label(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.list_of(uploads).more_failed = false;
-                                        this.more_songs(uploads, cx);
-                                        cx.notify();
-                                    })),
+                        foot = foot.child(div().p_3().flex().justify_center().child(
+                            button("more-retry").outline().px_3().label(label).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.list_of(uploads).more_failed = false;
+                                    this.more_songs(uploads, cx);
+                                    cx.notify();
+                                }),
                             ),
-                        );
+                        ));
                     } else if s.loading_more {
                         foot = foot.children((0..4).map(|_| skeleton::row(true)));
                     }
@@ -1146,7 +1136,7 @@ pub(super) fn filter_input(state: &Entity<InputState>, cx: &App) -> Input {
     Input::new(state)
         .prefix(icon("SearchList01Icon").size_4().text_color(cx.theme().muted_foreground))
         .cleanable(true)
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .w(px(240.))
 }
 
