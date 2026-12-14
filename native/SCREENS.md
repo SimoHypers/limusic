@@ -19,7 +19,7 @@ why.
 
 | Crate | Version | Source to grep |
 |---|---|---|
-| GPUI | `gpui-pre` 0.3.12 | `~/.cargo/registry/src/index.crates.io-*/gpui-pre-0.3.12/src` |
+| GPUI | `gpui-fast` 0.1.15 (D81) | `~/.cargo/registry/src/index.crates.io-*/gpui-fast-0.1.15/src` |
 | GPUI Kit | `gpui-component` 0.9.1, vendored, tabs patched (`LIMUSIC`) | `native/vendor/gpui-component/src` |
 | gpui-base | 0.9.1 (motion, transitions, unstyled slider) | `~/.cargo/registry/src/index.crates.io-*/gpui-base-0.9.1/src` |
 
@@ -178,6 +178,12 @@ the pinned crate.
     side runs to its foot, under the card, and pads its content by `bar::under_card(x0, x1, ..)`,
     which is `BAR_H` only where the card is over it. A new column at the window's right goes in
     `now::beside` so the card keeps clear of it.
+17. **State a view draws changes through `update`, never in place behind `read`** (D81). The
+    engine is gpui-fast: a view whose inputs did not change is drawn from the last frame, and it
+    sees an entity change only through `entity.update(..)` with a notify. A `RefCell` or `Cell`
+    reached through `read(cx)` and changed in place leaves the screen showing the old state until
+    a hover or scroll redraws it. `GPUI_SCROLL_LAYERS=0` turns gpui-fast's scroll layers off for a
+    run, to tell whether a scroll glitch is theirs.
 
 ## 5. Recipe: porting a page
 
@@ -336,6 +342,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   every `on_drag_move` listener for the dragged type in the capture phase, hovered or not, with that
   element's bounds; compute the slot from the pointer and the scroll offset. `on_drop` fires on the
   wrapper; `on_mouse_up_out` clears a drag let go elsewhere (queue reorder, 2026-12-04).
+- **A drag view is drawn at the dragged element's corner, kept where the pointer took it.** GPUI
+  places it at pointer minus the grab offset (`on_drag`'s second argument), so a small card from a
+  wide row hung far left of the pointer when the row was taken past its title. Root the view in an
+  empty `div` and place the card `absolute()` at the grab offset (`queue::Ghost`, 2026-12-14).
+- **An effect across a drop (a cover flying into a target) is a `canvas` on the target that paints
+  in window coordinates.** `on_drop` gives no bounds; keep `window.mouse_position()` from it and let
+  the canvas read its own bounds in paint (`sidebar::Landing`, 2026-12-14).
 - **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
   "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
 - **A `list` does take bottom padding, as room after its last row.** It renders rows through

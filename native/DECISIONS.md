@@ -71,6 +71,7 @@ back (#678). Isolates must live on descendants of the V8 init thread (#133, PKU 
 maintainer's say.
 
 ### D4. `native/` is its own workspace and lockfile, GPUI pinned exactly (2026-12-02)
+Engine amended by D81 (2026-12-14).
 **Decision:** `gpui-pre =0.3.12` (wayland + x11 on Linux), `gpui-component =0.9.1`,
 `gpui-base =0.9.1`. Own `[workspace]`, lockfile seeded from the app's, builds into `../target`.
 **Why:** in the app's workspace GPUI moved about 35 packages the Tauri app also builds. GPUI breaks
@@ -1400,7 +1401,11 @@ A row is a 40 px cover, the name and the count (a playlist's owner dropped, as `
 a ⋯ that fades in. The cover plays on hover, or pauses and resumes the playlist the queue plays
 from, which has its name in the primary and a still speaker (#646). The page open is lit with the
 hover wash. A song row dragged onto a playlist adds it as Save to playlist does, and onto Liked
-Music likes it; a row that takes it lights while a song is over it and flashes when it lands. The
+Music likes it; a row that takes it lights while a song is over it. The dragged song is a card of
+its cover and title, the cover under the pointer wherever the row was taken (`queue::Ghost`, the
+queue's reorder too). Let go on a row, the cover shrinks from the pointer into the row's art over
+220 ms, then the art pops to 110% and back (the heart's pop, a quarter as big) and the row flashes
+(maintainer, 2026-12-14). The
 sidebar folds to a 64 px rail (its button, Ctrl+B, remembered in `native_sidebar_folded`, and
 always under 1024 px, the web's `lg`): the nav as icons, New Playlist, then the pins and the
 playlists as covers, names in tooltips, the playing one ringed. Folding fades the content in;
@@ -1479,6 +1484,7 @@ palette can host.
 **Binds:** a new integration in the bar shows only while it is on, as `topbar::Status`; a new way to
 open something by link goes through `palette::link_of`, not a dialog of its own.
 ### D78. Memory, second pass: Vulkan alone, a smaller cover cache, a video let go in seconds (2026-12-13, maintainer)
+The vendored wgpu layer is `vendor/gpui-fast-wgpu` since D81 (2026-12-14).
 **Decision:** four changes. GPUI's wgpu layer is vendored (`vendor/gpui-pre-wgpu`, edits marked
 `LIMUSIC`) so the instance starts with Vulkan alone; GL (EGL) is added only when no hardware Vulkan
 adapter can drive the window, and on a lost device. The cover cache (D51) keeps 16 MB of decoded
@@ -1541,3 +1547,23 @@ at 900 px it went while there was room for most of it.
 window's foot. D72's first version, centred between the panels, was turned down for leaving a strip
 of page under panels that stopped above the card; here the column itself runs to the foot, so no
 page shows under it. On a small window the overlap is accepted.
+
+### D81. GPUI is gpui-fast, upstream GPUI with frame work retained (2026-12-14, maintainer)
+Amends D4 (the engine) and D78 (which crate holds the `LIMUSIC` wgpu edits).
+**Decision:** `gpui-fast =0.1.15` and `gpui-fast-platform =0.1.15` replace `gpui-pre` and
+`gpui-pre-platform` 0.3.12, through the kit's own `gpui-fast` feature on `gpui-component` and
+`gpui-base`. The dependency keeps the name `gpui`, so no app code changed. GPUI's wgpu layer is
+vendored as `vendor/gpui-fast-wgpu`, with D78's `LIMUSIC` edits carried over and its headless
+instance (`fast/rounded_clip.rs`) given GL as before.
+**Why:** gpui-fast (Longbridge, who also make the kit) keeps upstream's API and draws a frame from
+the last one: a view whose inputs did not change is not rendered, laid out or painted again, and
+scrolled content is reused at its new offset. Its own measurement on the kit's gallery: scrolling
+CPU down 37% on average. The maintainer compared both builds by hand and saw CPU and memory both
+fall. Going back is the same manifest change. 0.1.15 is the newest the kit 0.9.1 builds against
+(0.1.16 adds a blanket `IntoElement` impl the kit's own impls conflict with), and it sits on the
+same gpui-pre 0.3.12 crates, so nothing else moved.
+**Binds:**
+- State a view draws changes through `update`, never in place behind `read` (SCREENS.md section 4).
+- Kit 0.9.1 still builds `gpui-pre`, unused (a required dependency there): build time and binary
+  size are not comparable with builds before this. gpui-fast's later work (Zed's renderer rewrite,
+  presses without redrawing every view) needs kit 1.0, a bump of its own that re-vendors D34's tabs.
