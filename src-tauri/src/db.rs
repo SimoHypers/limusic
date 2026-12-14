@@ -1214,14 +1214,35 @@ impl Db {
     pub fn move_listens(&self, moves: &[(String, String, String)]) {
         let mut conn = self.0.lock().unwrap();
         let Ok(tx) = conn.transaction() else { return };
-        let moved = moves.iter().try_for_each(|(from, to, json)| {
-            tx.execute("UPDATE listens SET video_id = ?2 WHERE video_id = ?1", [from, to])?;
-            tx.execute(
-                "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
-                [to, json],
-            )?;
-            tx.execute("DELETE FROM listen_songs WHERE video_id = ?1", [from]).map(drop)
-        });
+        // Two rows are one play when they start in the same second and are both ours or both
+        // received (`listens_play`, `listens_received`): fold those into the `to` row first.
+        let same = "o.played_at = listens.played_at
+            AND (o.origin = listens.origin OR (o.origin != '' AND listens.origin != ''))";
+        let moved =
+            moves.iter().filter(|(from, to, _)| from != to).try_for_each(|(from, to, json)| {
+                tx.execute(
+                    &format!(
+                        "UPDATE listens SET secs = max(secs, (SELECT max(o.secs) FROM listens o
+                         WHERE o.video_id = ?1 AND {same}))
+                     WHERE video_id = ?2 AND EXISTS (SELECT 1 FROM listens o
+                         WHERE o.video_id = ?1 AND {same})"
+                    ),
+                    [from, to],
+                )?;
+                tx.execute(
+                    &format!(
+                    "DELETE FROM listens WHERE video_id = ?1 AND EXISTS (SELECT 1 FROM listens o
+                         WHERE o.video_id = ?2 AND {same})"
+                ),
+                    [from, to],
+                )?;
+                tx.execute("UPDATE listens SET video_id = ?2 WHERE video_id = ?1", [from, to])?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
+                    [to, json],
+                )?;
+                tx.execute("DELETE FROM listen_songs WHERE video_id = ?1", [from]).map(drop)
+            });
         // A failure drops `tx`, which rolls the whole move back.
         if moved.is_ok() {
             let _ = tx.commit();
@@ -2117,6 +2138,34 @@ mod tests {
                 ("z".into(), "a".into(), 100, 40),
                 ("x".into(), "b".into(), 200, 50),
                 ("y".into(), "b".into(), 300, 50),
+            ]
+        );
+    }
+
+    /// Moving a song onto its new id when both already hold the same play: one row, the longest,
+    /// and the move still happens. Our own play and a received one stay two plays.
+    #[test]
+    fn moving_plays_folds_the_same_play() {
+        let d = db();
+        d.record_listen("old", "{}", 100, 30);
+        d.record_listen("new", "{}", 100, 10);
+        let play = |id: &str, at, secs| (id.to_string(), at, secs, "{}".to_string());
+        d.save_received_listens("phone", &[play("old", 100, 20), play("old", 300, 5)]);
+        d.save_received_listens("tablet", &[play("new", 100, 50)]);
+        d.move_listens(&[("old".into(), "new".into(), "{}".into())]);
+        let conn = d.0.lock().unwrap();
+        let rows: Vec<(String, String, i64, i64)> = all(
+            &conn,
+            "SELECT origin, video_id, played_at, secs FROM listens ORDER BY played_at, origin",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        );
+        assert_eq!(
+            rows,
+            vec![
+                ("".into(), "new".into(), 100, 30),
+                ("tablet".into(), "new".into(), 100, 50),
+                ("phone".into(), "new".into(), 300, 5),
             ]
         );
     }
