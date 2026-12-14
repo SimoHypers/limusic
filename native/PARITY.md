@@ -183,8 +183,9 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Remove from library on Songs rows: the row's library token, or an unlike (c95feab5)
 - [x] Filter on every list of cards (c95feab5)
 - [x] Local folders: add, remove, rescan (1ae2be02)
-- [x] New in the native app (c95feab5): All is an overview (Liked Music, On Repeat and the newest
-      most played and newest saved as Top picks cards, then Recently played as editorial cards, Playlists, Albums, Artists); every list of cards
+- [x] New in the native app (c95feab5): All is an overview (Liked Music, On Repeat, the most
+      played and newest saved as Top picks cards, then Recently played as editorial cards,
+      Playlists, Albums, Artists); every list of cards
       sorts (Recently added, Recently played, Most played, Title, Artist or Creator) and shows as
       a grid or a list
 - [ ] Local playlists
