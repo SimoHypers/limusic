@@ -93,7 +93,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Spotify nudge
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
-- [ ] Tray on Windows and macOS (closing the window quits there)
+- [ ] Tray on Windows and macOS (closing the window quits on Windows; on macOS ✕ closes into the Dock and Cmd+Q quits, #977)
 
 ### Keyboard shortcuts
 
