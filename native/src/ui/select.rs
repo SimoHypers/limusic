@@ -126,9 +126,8 @@ pub(super) fn bar(bar: Bar, shown: f32, page: WeakEntity<DetailPage>, cx: &App) 
         .disabled(blocked)
         .when(blocked, |b| b.cursor_default())
     };
-    let text = |id: &'static str, label: String| {
-        button(id).custom(ghost(fg, cx)).label(label).rounded_full().px_3()
-    };
+    let text =
+        |id: &'static str, label: String| button(id).custom(ghost(fg, cx)).label(label).px_3();
     let status = div().px_2().text_sm().whitespace_nowrap().map(|d| match bar.count {
         0 => d.text_color(muted).child(t("selection.hint")),
         n => d
@@ -171,7 +170,6 @@ pub(super) fn bar(bar: Bar, shown: f32, page: WeakEntity<DetailPage>, cx: &App) 
                 row = row.child(
                     button("select-remove")
                         .danger()
-                        .rounded_full()
                         .px_3()
                         .label(tf("selection.remove_confirm", &[("count", &bar.count.to_string())]))
                         .disabled(blocked)
@@ -267,7 +265,7 @@ pub(super) fn check(on: bool, cx: &App) -> AnyElement {
     div()
         .flex_none()
         .size_4()
-        .rounded(px(6.))
+        .rounded(theme::radius_md())
         .border_1()
         .border_color(if on { theme.primary } else { theme.input })
         .bg(if on { theme.primary } else { off })

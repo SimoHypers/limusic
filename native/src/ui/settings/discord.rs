@@ -196,8 +196,11 @@ impl Settings {
             "settings.sections.discord_status",
             vec![
                 hinted("status_line").control(status),
-                hinted("app_name")
-                    .control(div().w(px(192.)).child(Input::new(&self.rpc_name).rounded_full())),
+                hinted("app_name").control(
+                    div()
+                        .w(px(192.))
+                        .child(Input::new(&self.rpc_name).rounded(theme::radius_4xl())),
+                ),
             ],
         ));
         let content_label = |id: &str| t(&format!("settings.discord.content_{id}"));
@@ -279,7 +282,6 @@ impl Settings {
             .h_9()
             .w(px(192.))
             .px_3()
-            .rounded_full()
             .border_1()
             .border_color(input)
             .child(
@@ -393,7 +395,6 @@ impl Settings {
             .custom(widgets::ghost(muted, cx))
             .h_7()
             .px_2()
-            .rounded_full()
             .text_xs()
             .icon(Icon::new(Hi("ArrowTurnBackwardIcon")))
             .label(t("settings.discord.reset"))
@@ -420,7 +421,7 @@ impl Settings {
                 .child(t(key))
         };
         let pill = div()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .bg(primary.opacity(0.12))
             .px(px(6.))
             .py(px(2.))
@@ -532,7 +533,7 @@ impl Settings {
             Some(s) => widgets::cover(s, 60., px(4.), 128, cx),
             None => div()
                 .size_full()
-                .rounded(px(4.))
+                .rounded(theme::radius_md())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -560,7 +561,7 @@ impl Settings {
         };
         div()
             .w_full()
-            .rounded(px(8.))
+            .rounded(theme::radius_lg())
             .bg(c(0x232428))
             .border_1()
             .border_color(gpui::black().opacity(0.4))
@@ -601,7 +602,7 @@ impl Settings {
                                     .relative()
                                     .size(px(60.))
                                     .flex_none()
-                                    .rounded(px(4.))
+                                    .rounded(theme::radius_md())
                                     .bg(c(0x1e1f22))
                                     .when(link_cover, |d| {
                                         d.border_1().border_color(c(0xb5bac1).opacity(0.5))
@@ -738,7 +739,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(8.))
+            .rounded(theme::radius_lg())
             .bg(c(0x2b2d31))
             .border_1()
             .border_color(gpui::black().opacity(0.4))

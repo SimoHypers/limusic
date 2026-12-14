@@ -335,7 +335,6 @@ fn small_ghost(
         .label(label)
         .h_7()
         .px_2()
-        .rounded_full()
         .xsmall()
         .on_click(move |_, _, cx| on_click(cx));
     match icon {

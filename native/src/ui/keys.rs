@@ -19,6 +19,7 @@ use limusic_core::state::AppState;
 use super::nav::Page;
 use super::{bar, engine, motion, rating, widgets::icon, Shell};
 use crate::i18n::{t, tf};
+use crate::theme;
 
 const MAC: bool = cfg!(target_os = "macos");
 /// Seconds per ← / → press, the same jump as the global seek hotkeys.
@@ -334,7 +335,7 @@ pub(super) fn settings_chip() -> impl IntoElement {
             .gap_2()
             .px_3()
             .py_1()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .border_1()
             .border_color(theme.border)
             .bg(motion::mix(wash.opacity(0.5), wash, h.t))

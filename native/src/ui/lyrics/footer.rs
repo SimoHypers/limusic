@@ -402,14 +402,7 @@ fn pill(id: &'static str, on: bool, open: bool, cx: &App) -> gpui_component::but
         .foreground(fg)
         .hover(wash)
         .active(wash);
-    button(id)
-        .custom(variant)
-        .when(open, |b| b.bg(wash))
-        .h(px(20.))
-        .px_2()
-        .rounded_full()
-        .flex_none()
-        .text_xs()
+    button(id).custom(variant).when(open, |b| b.bg(wash)).h(px(20.)).px_2().flex_none().text_xs()
 }
 
 /// The `− value +` stepper both popovers use: a bordered pill, its ends dead when they would do
@@ -455,7 +448,7 @@ fn stepper(
         .flex()
         .flex_none()
         .items_center()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .border_1()
         .border_color(theme.border)
         .bg(theme.muted.opacity(0.4))
@@ -755,7 +748,7 @@ impl Footer {
                         .flex_none()
                         .w(px(56.))
                         .h_4()
-                        .rounded_full()
+                        .rounded(theme::radius_md())
                         .bg(theme.muted)
                         .into_any_element(),
                     Answer::Idle => {
@@ -795,7 +788,7 @@ impl Footer {
                             })
                             .child(
                                 div()
-                                    .rounded_full()
+                                    .rounded(theme::radius_4xl())
                                     .px_2()
                                     .py_0p5()
                                     .bg(bg)
@@ -960,7 +953,9 @@ impl Footer {
                 .py_3()
                 .border_t_1()
                 .border_color(border)
-                .child(Input::new(&self.title).min_h(px(32.)).text_sm())
+                .child(
+                    Input::new(&self.title).rounded(theme::radius_4xl()).min_h(px(32.)).text_sm(),
+                )
                 .child(
                     div()
                         .flex()
@@ -975,7 +970,6 @@ impl Footer {
                             button("lyrics-search-go")
                                 .primary()
                                 .px_3()
-                                .rounded_full()
                                 .flex_none()
                                 .disabled(!ready)
                                 .when(!ready, |b| b.cursor_default())

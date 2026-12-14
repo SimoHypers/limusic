@@ -174,7 +174,7 @@ pub(super) fn panel<T: Host>(
     let mut rows: Vec<AnyElement> = Vec::new();
     let items = &s.found.items;
     if s.loading && s.len() == 0 {
-        let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(px(4.));
+        let line = |w: f32, h: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
         rows.extend((0..4).map(|_| {
             div()
                 .flex()

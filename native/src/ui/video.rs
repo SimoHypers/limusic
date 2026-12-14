@@ -449,7 +449,7 @@ pub fn switch(videos: &Entity<Videos>, queue: &Entity<Queue>, cx: &App) -> impl 
         div()
             .id(if on { "np-mode-video" } else { "np-mode-song" })
             .cursor_pointer()
-            .rounded_full()
+            .rounded(theme::radius_4xl())
             .px_4()
             .py_1()
             .text_sm()
@@ -465,7 +465,7 @@ pub fn switch(videos: &Entity<Videos>, queue: &Entity<Queue>, cx: &App) -> impl 
     };
     div()
         .flex()
-        .rounded_full()
+        .rounded(theme::radius_4xl())
         .bg(fg.opacity(0.07))
         .p_1()
         .child(mode(false, "player.song"))

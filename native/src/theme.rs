@@ -54,6 +54,9 @@ static HEADING: RwLock<Option<SharedString>> = RwLock::new(None);
 fn radius() -> f32 {
     f32::from_bits(RADIUS.load(Ordering::Relaxed)).max(0.)
 }
+pub fn radius_sm() -> Pixels {
+    px(radius() * 0.6)
+}
 pub fn radius_md() -> Pixels {
     px(radius() * 0.8)
 }

@@ -452,7 +452,6 @@ impl Together {
             .child(
                 button("lt-cancel")
                     .custom(ghost(theme.foreground, cx))
-                    .rounded_full()
                     .px_3()
                     .label(t("common.cancel"))
                     .on_click(|_, _, cx| leave(cx)),
@@ -486,7 +485,6 @@ impl Together {
                 .primary()
                 .w_full()
                 .h(px(36.))
-                .rounded_full()
                 .label(t(key))
                 .disabled(busy)
                 .when(busy, |b| b.cursor_default())
@@ -630,7 +628,7 @@ impl Together {
                 .when(custom, |d| {
                     d.child(
                         div()
-                            .rounded_full()
+                            .rounded(theme::radius_4xl())
                             .bg(primary.opacity(0.1))
                             .px(px(6.))
                             .py(px(2.))
@@ -726,7 +724,6 @@ impl Together {
             let done = self.copied == Some(what);
             button(id)
                 .outline()
-                .rounded_full()
                 .px_3()
                 .flex_1()
                 .icon(Icon::new(Hi(if done { "Tick02Icon" } else { icon_name })))
@@ -858,7 +855,6 @@ impl Together {
                     .child(
                         button(("lt-let-in", i))
                             .primary()
-                            .rounded_full()
                             .px_3()
                             .label(t("dialogs.listen_together.approve"))
                             .on_click(move |_, _, cx| {
@@ -869,7 +865,6 @@ impl Together {
                     .child(
                         button(("lt-decline", i))
                             .custom(ghost(fg, cx))
-                            .rounded_full()
                             .px_3()
                             .label(t("dialogs.listen_together.decline"))
                             .on_click(move |_, _, cx| {
@@ -1055,7 +1050,6 @@ impl Together {
                     .child(
                         button(("lt-queue-it", i))
                             .primary()
-                            .rounded_full()
                             .px_3()
                             .label(t("dialogs.listen_together.queue_it"))
                             .on_click(move |_, _, cx| {
@@ -1123,7 +1117,6 @@ impl Together {
         } else {
             button("lt-resync")
                 .custom(ghost(fg, cx))
-                .rounded_full()
                 .px_3()
                 .icon(Icon::new(Hi("Refresh01Icon")))
                 .label(t("dialogs.listen_together.resync"))
@@ -1141,7 +1134,6 @@ impl Together {
             .child(div().flex_1())
             .child(
                 destructive(button("lt-leave"), cx)
-                    .rounded_full()
                     .px_3()
                     .icon(Icon::new(Hi("Logout01Icon")))
                     .label(t("dialogs.listen_together.leave"))

@@ -29,6 +29,7 @@ use super::widgets::*;
 use super::{engine, motion, nav, Panels};
 use crate::i18n::{t, tf};
 use crate::model::{Playback, Queue};
+use crate::theme;
 use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 
 /// Every row is this tall (`p-2` around a 40px cover), the divider too, so the list can window.
@@ -847,7 +848,6 @@ impl QueueList {
                     .icon(Icon::new(Hi("Delete02Icon")))
                     .with_size(px(16. / 0.75))
                     .size(px(32.))
-                    .rounded_full()
                     .tooltip(t("player.clear_queue"))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
@@ -941,7 +941,7 @@ impl Render for QueueList {
                     .gap_1p5()
                     .px_3()
                     .py_1p5()
-                    .rounded_full()
+                    .rounded(theme::radius_4xl())
                     .border_1()
                     .border_color(theme.border)
                     .bg(fill.blend(theme.accent.opacity(h.t)))
