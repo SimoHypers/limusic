@@ -18,7 +18,7 @@ use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::popover::Popover;
 use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, WindowExt as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _};
 use limusic_core::karaoke_ctl::{self, DevicePref, ModelId};
 use limusic_core::state::AppState;
 use serde_json::Value;
@@ -373,9 +373,8 @@ impl Karaoke {
                 m.error = None;
                 let enable = self.consent.is_some_and(|c| c.enable_after);
                 self.consent = None;
+                // Its refresh also shows every other tier's download smaller: the runtime came with it.
                 self.select(tier, enable, cx);
-                // The runtime came with it: every other tier's download is smaller now.
-                self.refresh(cx);
             }
             "error" => {
                 let m = &mut self.models[tier];
@@ -508,14 +507,18 @@ impl Karaoke {
         nav::fetch(
             cx,
             async move { karaoke_ctl::set_model(&st, model_id(tier)).await },
-            move |k, r, cx| match r {
-                Ok(_) if enable && !k.on => k.set_on(true, cx),
-                Ok(_) => k.refresh(cx),
-                Err(_) => {
-                    k.selected = previous;
-                    toast::error(cx, t("karaoke.error.failed"));
-                    cx.notify();
+            move |k, r, cx| {
+                match r {
+                    Ok(_) if enable && !k.on => k.set_on(true, cx),
+                    Ok(_) => {}
+                    Err(_) => {
+                        k.selected = previous;
+                        toast::error(cx, t("karaoke.error.failed"));
+                    }
                 }
+                // Only once the engine stored the pick: a status read sooner carries the old tier back.
+                k.refresh(cx);
+                cx.notify();
             },
         );
     }
@@ -894,6 +897,8 @@ impl Render for Setup {
                             b.icon(gpui_component::Icon::new(super::tracks::Hi("Download04Icon")))
                         })
                         .label(label)
+                        // The engine fetches one tier at a time.
+                        .disabled(downloading && !m.installed)
                         .on_click(move |_, _, cx| act.update(cx, |k, cx| k.download(tier, cx))),
                 )
                 .into_any_element()
