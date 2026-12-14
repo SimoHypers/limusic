@@ -442,8 +442,8 @@
      updating classes here and the background has to come back on its own.
      Calm hides the pointer on everything inside, not just here: a `cursor-pointer` child (a lyrics
      line, the cover, cinema's play/pause) overrides an inherited `cursor-none` (#573).
-     `select-none`: Ctrl+A here selected the whole overlay, and dragging that selection crashed the
-     app on Linux (#976). Nothing in theater is text anyone copies. -->
+     `select-none`: Ctrl+A painted a selection over the whole overlay, and nothing in theater is text
+     anyone copies. Dragging that selection crashed the app (#976); `blockStrayDrag` stops that. -->
 <section
 	bind:this={view}
 	transition:fade={{ duration: 220 }}
