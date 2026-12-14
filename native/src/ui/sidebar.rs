@@ -10,9 +10,9 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, list, prelude::*, px, radians, Anchor, AnyElement, App, ClickEvent, Context, ElementId,
-    Entity, FontWeight, ListAlignment, ListState, MouseButton, SharedString, Subscription,
-    Transformation, WeakEntity, Window,
+    canvas, div, list, point, prelude::*, px, radians, size, Anchor, AnyElement, App, Bounds,
+    ClickEvent, Context, Corners, ElementId, Entity, FontWeight, ListAlignment, ListState,
+    MouseButton, Pixels, Point, SharedString, Subscription, Transformation, WeakEntity, Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState};
@@ -26,7 +26,7 @@ use limusic_core::writes::LIKED_MUSIC_ID;
 
 use super::nav::{self, Nav, Page};
 use super::tracks::Hi;
-use super::widgets::{button, chip, cover, ghost, icon};
+use super::widgets::{button, chip, cover, cover_src, ghost, icon};
 use super::{bar, cards, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels};
 use crate::i18n::{t, tf};
 use crate::model::{Library, Queue};
@@ -254,8 +254,8 @@ pub struct Sidebar {
     extras_asked: bool,
     /// The card whose play is being fetched, and since when.
     starting: Option<(String, Instant)>,
-    /// The row a drop just landed on, and when: it flashes.
-    flash: Option<(String, Instant)>,
+    /// The row a drop just landed on: the song's cover flies into its art, which pops and flashes.
+    landing: Option<Landing>,
     /// When each part last unfolded, so its rows fade in.
     opened: [Option<Instant>; 5],
     rows: Vec<Row>,
@@ -341,7 +341,7 @@ impl Sidebar {
             targets: HashSet::new(),
             extras_asked: false,
             starting: None,
-            flash: None,
+            landing: None,
             opened: [None; 5],
             rows: Vec::new(),
             keys: Vec::new(),
@@ -643,7 +643,13 @@ impl Sidebar {
 
     /// Songs dropped on `item`: Liked Music likes them, a playlist takes them as Save to playlist
     /// would, with its toast.
-    fn drop_on(&mut self, item: &BrowseItem, d: &Dragged, cx: &mut Context<Self>) {
+    fn drop_on(
+        &mut self,
+        item: &BrowseItem,
+        d: &Dragged,
+        from: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.takes(item, d) {
             return;
         }
@@ -658,7 +664,8 @@ impl Sidebar {
         } else {
             picker::add(d.songs.clone(), vec![item.clone()], picker::Mode::Skip, false, cx);
         }
-        self.flash = Some((item.id.clone(), Instant::now()));
+        let song = d.songs.first().cloned().unwrap_or_default();
+        self.landing = Some(Landing { id: item.id.clone(), at: Instant::now(), from, song });
         cx.notify();
     }
 
@@ -1152,13 +1159,12 @@ impl Sidebar {
             window,
             cx,
         );
-        // Rows of a part just opened fade in; a row a drop landed on flashes.
+        // Rows of a part just opened fade in; a row a drop landed on takes the song's cover into
+        // its art, which then pops and flashes.
         let shown = since(self.opened[part as usize], motion::normal(cx), window, cx);
-        let flash = match &self.flash {
-            Some((id, at)) if *id == item.id => {
-                1. - since(Some(*at), motion::slow(cx) * 2, window, cx)
-            }
-            _ => 0.,
+        let (flight, flash) = match self.landing.as_ref().filter(|l| l.id == item.id) {
+            Some(l) => l.progress(window, cx),
+            None => (None, 0.),
         };
         if self.starting.as_ref().is_some_and(|(_, at)| at.elapsed() > START_LIMIT) {
             self.starting = None;
@@ -1343,6 +1349,11 @@ impl Sidebar {
                         .bg(primary.opacity(0.25 * flash)),
                 )
             })
+            .when_some(flight, |d, f| {
+                let l = self.landing.clone().expect("a flight has its landing");
+                let art = (item.id != ON_REPEAT_ID).then(|| item.thumbnail.clone()).flatten();
+                d.child(l.draw(f, art, self.rail))
+            })
             .on_click(move |_, _, cx| cards::open_item(&open, cx));
         // Only what a song can go in takes the drop, and lights while one is over it.
         let listed = self.targets.contains(&item.id);
@@ -1358,7 +1369,9 @@ impl Sidebar {
                     }
                 },
             )
-            .on_drop(cx.listener(move |this, d: &Dragged, _, cx| this.drop_on(&target, d, cx)))
+            .on_drop(cx.listener(move |this, d: &Dragged, window, cx| {
+                this.drop_on(&target, d, window.mouse_position(), cx)
+            }))
         } else {
             row
         };
@@ -1368,6 +1381,92 @@ impl Sidebar {
                 Self::menu(me.clone(), m, &menu_item, pinnable, pins, window, cx)
             })
             .into_any_element()
+    }
+}
+
+/// Songs dropped on a sidebar row (D73): the first one's cover flies from where they were let go
+/// into the row's art, which then pops a little and the row flashes, as a like pops the heart.
+#[derive(Clone)]
+struct Landing {
+    id: String,
+    at: Instant,
+    /// Where the pointer let go, the dragged card's cover centred on it (`queue::Ghost`).
+    from: Point<Pixels>,
+    song: SongItem,
+}
+
+/// How far a landing has got.
+#[derive(Clone, Copy)]
+struct Flight {
+    /// The cover's way from the pointer to the art, eased 0..1; 1 once it is in.
+    t: f32,
+    /// The art's scale as it takes the song.
+    pop: f32,
+}
+
+impl Landing {
+    /// The flight while it runs (`None` once the pop is over too), and the row's flash. Asks for
+    /// frames until both are done; under reduced motion the cover does not travel.
+    fn progress(&self, window: &mut Window, cx: &App) -> (Option<Flight>, f32) {
+        let still = motion::still(cx);
+        let way = if still { Duration::ZERO } else { motion::normal(cx) };
+        let gone = self.at.elapsed();
+        if gone < way {
+            let t = since(Some(self.at), way, window, cx);
+            return (Some(Flight { t, pop: 1. }), 0.);
+        }
+        let landed = self.at + way;
+        let flash = 1. - since(Some(landed), motion::slow(cx) * 2, window, cx);
+        let p = (gone - way).as_secs_f32() / motion::POP.as_secs_f32();
+        if still || p >= 1. {
+            return (None, flash);
+        }
+        window.request_animation_frame();
+        // The heart's pop (to 140%) cut to a quarter: the art grows to 110% and settles.
+        let pop = 1. + (motion::pop(p) - 1.) * 0.25;
+        (Some(Flight { t: 1., pop }), flash)
+    }
+
+    /// The flight over its row: the song's cover shrinking from the pointer into the art, then the
+    /// row's own `art` (its thumbnail) drawn grown over it. Painted, so neither waits on layout.
+    fn draw(self, f: Flight, art: Option<String>, rail: bool) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, cx| {
+                let side = 40.;
+                // The art: centred in the rail's square; on a row, after its 8 px of padding.
+                let centre = if rail {
+                    b.center()
+                } else {
+                    point(b.left() + px(8. + side / 2.), b.center().y)
+                };
+                let square = |c: Point<Pixels>, s: f32| {
+                    Bounds::new(c - point(px(s / 2.), px(s / 2.)), size(px(s), px(s)))
+                };
+                let radius = Corners::all(crate::theme::radius_md());
+                if f.pop > 1. {
+                    let src = cover_src(&SongItem { thumbnail: art, ..Default::default() }, 96);
+                    if let Some(Some(img)) = motion::resolve(&src, window, cx) {
+                        let at = square(centre, side * f.pop);
+                        let _ = window.paint_image(at, at, radius, img, 0, false);
+                    }
+                }
+                if f.t < 1. {
+                    let src = cover_src(&self.song, 96);
+                    if let Some(Some(img)) = motion::resolve(&src, window, cx) {
+                        let c = self.from + (centre - self.from) * f.t;
+                        let s =
+                            super::queue::Ghost::COVER + (12. - super::queue::Ghost::COVER) * f.t;
+                        let at = square(c, s);
+                        let _ = window.paint_image(at, at, radius, img, 0, false);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 }
 
