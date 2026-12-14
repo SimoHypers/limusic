@@ -350,6 +350,9 @@ pub struct LibraryPage {
     heard: Arc<Heard>,
     /// What plays last started from, newest first (Home's Jump back in).
     recents: Vec<BrowseItem>,
+    /// Recently played's editorial lines, by place in `recents`: the artist's photograph and what
+    /// the card is, as Home's Latest from your artists draws them (D68).
+    stories: Vec<cards::Story>,
     /// On Repeat's first cover: the lead card draws it where the grid draws an icon.
     repeat_cover: Option<String>,
     dates: Dates,
@@ -460,6 +463,7 @@ impl LibraryPage {
                 songs: Vec::new(),
             },
             recents: super::home::recents(&state),
+            stories: Vec::new(),
             state,
             library,
             tab: Tab::All,
@@ -500,11 +504,27 @@ impl LibraryPage {
                 let heard = Heard::new(st.db.song_heard());
                 let repeat =
                     limusic_core::pages::on_repeat_songs(&st).into_iter().find_map(|s| s.thumbnail);
-                Ok::<_, String>((heard, super::home::recents(&st), repeat))
+                let recents = super::home::recents(&st);
+                // The first artist whose page is kept lends the card its photograph.
+                let known = super::artists::load();
+                let photos = recents
+                    .iter()
+                    .map(|i| {
+                        let k = i.artist_runs.iter().find_map(|a| known.get(a.id.as_ref()?))?;
+                        k.banner.clone().or_else(|| k.avatar.clone())
+                    })
+                    .collect::<Vec<_>>();
+                Ok::<_, String>((heard, recents, photos, repeat))
             },
             |this, got, cx| {
-                let Ok((heard, recents, repeat)) = got else { return };
+                let Ok((heard, recents, photos, repeat)) = got else { return };
                 (this.heard, this.recents, this.repeat_cover) = (Arc::new(heard), recents, repeat);
+                this.stories = this
+                    .recents
+                    .iter()
+                    .zip(photos)
+                    .map(|(i, photo)| cards::Story { photo, kicker: this.kicker(i) })
+                    .collect();
                 this.layout(false, cx);
                 cx.notify();
             },
@@ -958,7 +978,7 @@ impl LibraryPage {
         match shelf {
             Shelf::Lead => {
                 let liked = lib.playlists.iter().find(|p| p.id == LIKED_MUSIC_ID).cloned();
-                // The grid draws On Repeat an icon; a wide card is lit by a cover.
+                // The grid draws On Repeat an icon; a tall card needs a cover.
                 let repeat = lib.playlists.iter().find(|p| p.id == ON_REPEAT_ID).map(|p| {
                     let thumbnail = p.thumbnail.clone().or_else(|| self.repeat_cover.clone());
                     BrowseItem { thumbnail, ..p.clone() }
@@ -1058,9 +1078,23 @@ impl LibraryPage {
     /// One of the overview's shelves; its heading opens the tab it summarizes.
     fn shelf(&mut self, shelf: Shelf, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let items = self.shelf_items(shelf, cx);
+        // Quick access is Home's Top picks' tall cards, each under why it is there.
+        let labels: Vec<String> = items
+            .iter()
+            .map(|i| match i.id.as_str() {
+                LIKED_MUSIC_ID => t("library.pick_liked"),
+                ON_REPEAT_ID => t("library.pick_repeat"),
+                _ => t("library.pick_newest"),
+            })
+            .collect();
         let (key, title, shape, tab) = match shelf {
-            Shelf::Lead => ("lib-lead", "library.quick_access", cards::Shape::Lead, None),
-            Shelf::Recent => ("lib-recent", "library.recently_played", cards::Shape::Tiles, None),
+            Shelf::Lead => ("lib-lead", "library.quick_access", cards::Shape::Picks(&labels), None),
+            Shelf::Recent => (
+                "lib-recent",
+                "library.recently_played",
+                cards::Shape::Feature(&self.stories),
+                None,
+            ),
             Shelf::Playlists => (
                 "lib-sh-playlists",
                 "library.playlists_tab",
@@ -1200,6 +1234,27 @@ impl LibraryPage {
         if self.sorts[slot as usize] == Sort::Plays {
             return Some(tf("library.play_count", &[("count", &plays.to_string())]));
         }
+        self.played(last)
+    }
+
+    /// A Recently played card's line over its title: its kind, and when it was last played where
+    /// that is counted (albums).
+    fn kicker(&self, item: &BrowseItem) -> String {
+        let kind = match item.kind {
+            "album" => t("common.album_singular"),
+            "playlist" => t("common.playlist_singular"),
+            _ => String::new(),
+        };
+        let when = heard_of(item, &self.heard, &[]).and_then(|(_, last)| self.played(last));
+        match when {
+            Some(when) if !kind.is_empty() => format!("{kind} · {when}"),
+            Some(when) => when,
+            None => kind,
+        }
+    }
+
+    /// "Played today", "Played yesterday" or "Played <date>" for a unix time.
+    fn played(&self, last: i64) -> Option<String> {
         let day = chrono::DateTime::from_timestamp(last, 0)?.with_timezone(&chrono::Local);
         let today = chrono::Local::now().date_naive();
         Some(match (today - day.date_naive()).num_days() {
