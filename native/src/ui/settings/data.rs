@@ -100,7 +100,7 @@ fn measure() -> Usage {
 }
 
 /// `formatCacheSize`: one decimal, binary steps.
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         return "0 KB".into();
     }
@@ -164,8 +164,12 @@ impl Settings {
                         .child(bytes.map_or_else(|| "…".to_owned(), size)),
                 );
             // The action rides next to the title, so every size stays in one column.
-            if *kind == "audio" {
-                row = row.extra(self.clear_button(cx));
+            match *kind {
+                "audio" => row = row.extra(self.clear_button(cx)),
+                "karaoke" => row = row.extra(self.karaoke_clear(true, cx)),
+                // Models are removed one by one in Playback ▸ Karaoke.
+                "models" => row = row.extra(self.manage_models(cx)),
+                _ => {}
             }
             rows.push(row);
         }
@@ -176,7 +180,6 @@ impl Settings {
                     .hint("settings.general.proxy_hint")
                     .below(self.proxy_form(cx))],
             ),
-            // shortcut: the karaoke rows' Clear and Manage buttons wait on native karaoke.
             Section::new("settings.sections.storage", rows),
         ]
     }
@@ -203,6 +206,26 @@ impl Settings {
     }
 
     /// The audio cache's clear, the size measured again after it.
+    /// Manage: over to Playback ▸ Karaoke, scrolled to the tiers and lit.
+    fn manage_models(&self, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_component::Sizable as _;
+        let view = cx.entity().downgrade();
+        super::super::widgets::button("karaoke-manage")
+            .outline()
+            .xsmall()
+            .h_5()
+            .px_2()
+            .label(t("settings.data.manage"))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.tab = super::Tab::Playback;
+                    this.land = Some(super::KARAOKE.into());
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    }
+
     fn clear_button(&self, cx: &mut Context<Self>) -> AnyElement {
         use gpui_component::{Disableable as _, Sizable as _};
         let (st, view) = (self.state.clone(), cx.entity().downgrade());

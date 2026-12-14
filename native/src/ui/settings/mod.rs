@@ -12,8 +12,17 @@ mod playback;
 mod rows;
 mod scrobbling;
 mod search;
+mod vocals;
 
 pub(super) use about::DISCORD_URL;
+
+/// The karaoke section's first row: where karaoke's own "Karaoke settings" lands.
+pub(super) const KARAOKE: &str = "karaoke.settings.model";
+
+/// The Experimental pill, for a screen outside Settings (karaoke's panel and setup).
+pub(super) fn badge(text: String, cx: &App) -> gpui::Div {
+    rows::badge(text, cx)
+}
 pub(super) use scrobbling::on_event as scrobbling_event;
 
 use std::rc::Rc;
@@ -110,10 +119,15 @@ pub(super) fn open(
     state: Arc<AppState>,
     redraw: impl Fn(&mut App) + 'static,
     tab: Tab,
+    land: Option<SharedString>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let view = cx.new(|cx| Settings::new(state, Rc::new(redraw), tab, window, cx));
+    let view = cx.new(|cx| {
+        let mut s = Settings::new(state, Rc::new(redraw), tab, window, cx);
+        s.land = land;
+        s
+    });
     window.open_dialog(cx, move |dialog, window, cx| {
         let w = view.read(cx).tab.width();
         // The rail's tint and the pane end at the surface's own corners.
@@ -151,6 +165,10 @@ pub(super) struct Settings {
     proxy: Entity<InputState>,
     usage: Option<data::Usage>,
     clearing: bool,
+    /// A two-click action armed (karaoke's Delete and Clear cache), and the arming that set it:
+    /// it falls back after a few seconds, unless armed again meanwhile.
+    confirm: Option<&'static str>,
+    confirm_gen: u64,
     /// Appearance: the tint, roundness and font sliders and inputs.
     look: appearance::Look,
     /// Discord: the card's layout as core keeps it, its app name field, the edit count that lets
@@ -192,7 +210,12 @@ impl Settings {
         });
         let fade = playback::crossfade_slider(&state, cx);
         let look = appearance::Look::new(&state, window, cx);
-        let mut subs = vec![cx.observe(&fade, |_, _, cx| cx.notify())];
+        let karaoke = super::karaoke::model(cx);
+        karaoke.update(cx, |k, cx| k.refresh(cx));
+        let mut subs = vec![
+            cx.observe(&fade, |_, _, cx| cx.notify()),
+            cx.observe(&karaoke, |_, _, cx| cx.notify()),
+        ];
         subs.extend(look.subscriptions(window, cx));
         let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);
         subs.extend(scrob_subs);
@@ -205,6 +228,8 @@ impl Settings {
             scroll: ScrollHandle::new(),
             places: Rc::default(),
             land: None,
+            confirm: None,
+            confirm_gen: 0,
             lit: None,
             fade,
             lang_open: false,

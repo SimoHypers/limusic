@@ -47,6 +47,8 @@ pub struct PlayerBar {
     /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
     /// second, and a fill that waited for it moved in visible hops.
     coast: Option<Task<()>>,
+    /// Karaoke's dot on the lyrics button, as last drawn.
+    karaoke_dot: super::karaoke::Dot,
 }
 
 /// The card: its height, the air left above it in [`super::BAR_H`], and its margin from the
@@ -238,6 +240,16 @@ impl PlayerBar {
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
+        // Karaoke's dot: redrawn only when it changes, not on each progress step.
+        cx.observe(&super::karaoke::model(cx), |this, _, cx| {
+            let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+            let dot = super::karaoke::dot(now.as_deref(), cx);
+            if dot != this.karaoke_dot {
+                this.karaoke_dot = dot;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
             SliderEvent::Change(_) => this.seeking = true,
             SliderEvent::Release(v) => {
@@ -288,6 +300,7 @@ impl PlayerBar {
             title: Scroll::default(),
             artist: Scroll::default(),
             coast: None,
+            karaoke_dot: super::karaoke::Dot::Off,
         }
     }
 
@@ -958,6 +971,7 @@ impl Render for PlayerBar {
             });
         // The views, one group: what each opens is a place, not a switch, so they sit together in
         // a well and the open ones fill (in the tabbed player, lyrics and queue are its tabs).
+        let now_id = self.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
         let views = div()
             .flex()
             .flex_none()
@@ -966,16 +980,27 @@ impl Render for PlayerBar {
             .p(px(2.))
             .rounded(theme::radius_4xl())
             .bg(wash)
-            .child(view_chip(
-                "lyrics",
-                "Mic01Icon",
-                t("player.lyrics"),
-                None,
-                lyrics_lit,
-                window,
-                cx,
-                self.panels(Panels::toggle_lyrics),
-            ))
+            .child({
+                // Karaoke's switch is in the lyrics footer; the dot says it is on, and where.
+                let dot = super::karaoke::dot(now_id.as_deref(), cx);
+                self.karaoke_dot = dot;
+                let label = match dot {
+                    super::karaoke::Dot::Off => t("player.lyrics"),
+                    _ => t("karaoke.lyrics_hint"),
+                };
+                view_chip(
+                    "lyrics",
+                    "Mic01Icon",
+                    label,
+                    None,
+                    lyrics_lit,
+                    window,
+                    cx,
+                    self.panels(Panels::toggle_lyrics),
+                )
+                .relative()
+                .children(super::karaoke::dot_el(dot, cx))
+            })
             .child(view_chip(
                 "queue",
                 "Queue01Icon",

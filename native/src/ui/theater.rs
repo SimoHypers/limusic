@@ -700,6 +700,8 @@ pub struct Chrome {
     /// The last Up next, kept through its exit.
     up_next: Option<SongItem>,
     wheel: Pixels,
+    /// Karaoke's dot, as last drawn.
+    karaoke_dot: super::karaoke::Dot,
     _minute: Task<()>,
 }
 
@@ -724,6 +726,16 @@ impl Chrome {
         cx.observe(&videos, |_, _, cx| cx.notify()).detach();
         cx.observe(&seek, |_, _, cx| cx.notify()).detach();
         cx.observe(&volume, |_, _, cx| cx.notify()).detach();
+        // Karaoke's dot on the lyrics button: redrawn only when it changes, not on each progress.
+        cx.observe(&super::karaoke::model(cx), |this, _, cx| {
+            let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
+            let dot = super::karaoke::dot(now.as_deref(), cx);
+            if dot != this.karaoke_dot {
+                this.karaoke_dot = dot;
+                cx.notify();
+            }
+        })
+        .detach();
         // The clock turns on the minute, paused or not.
         let minute = cx.spawn(async move |this, cx| loop {
             let s = chrono::Timelike::second(&chrono::Local::now()) as u64;
@@ -749,6 +761,7 @@ impl Chrome {
             text_w: Rc::default(),
             up_next: None,
             wheel: px(0.),
+            karaoke_dot: super::karaoke::Dot::Off,
             _minute: minute,
         }
     }
@@ -1097,9 +1110,22 @@ impl Render for Chrome {
 
         // What the stage shows (one pill, so it reads as a view switch), the volume, cinema.
         let roomy = g.roomy;
-        let side = |id: &'static str, name: &'static str, label: String, on: bool, lyrics: bool| {
+        // Karaoke's switch is in the lyrics footer: with the column closed, the dot says it is on,
+        // and where (as on the player bar's lyrics button).
+        self.karaoke_dot = super::karaoke::dot(now.as_ref().map(|s| s.video_id.as_str()), cx);
+        let dot = if s.lyrics_col { super::karaoke::Dot::Off } else { self.karaoke_dot };
+        let lyrics_dot = super::karaoke::dot_el(dot, cx).map(|d| d.into_any_element());
+        let lyrics_label =
+            if lyrics_dot.is_some() { t("karaoke.lyrics_hint") } else { t("player.lyrics") };
+        let side = |id: &'static str,
+                    name: &'static str,
+                    label: String,
+                    on: bool,
+                    lyrics: bool,
+                    dot: Option<gpui::AnyElement>| {
             div()
                 .id(id)
+                .relative()
                 .size_8()
                 .rounded(theme::radius_4xl())
                 .flex()
@@ -1113,6 +1139,7 @@ impl Render for Chrome {
                 })
                 .on_click(move |_, _, cx| toggle_side(lyrics, roomy, cx))
                 .child(icon(name).size_4().text_color(if on { primary } else { muted }))
+                .children(dot)
         };
         let pill = (g.wide && !cinema).then(|| {
             div()
@@ -1122,8 +1149,22 @@ impl Render for Chrome {
                 .rounded(theme::radius_4xl())
                 .bg(fg.opacity(0.06))
                 .p_1()
-                .child(side("theater-lyrics", "Mic01Icon", t("player.lyrics"), s.lyrics, true))
-                .child(side("theater-queue", "Queue01Icon", t("player.queue"), s.queue, false))
+                .child(side(
+                    "theater-lyrics",
+                    "Mic01Icon",
+                    lyrics_label,
+                    s.lyrics,
+                    true,
+                    lyrics_dot,
+                ))
+                .child(side(
+                    "theater-queue",
+                    "Queue01Icon",
+                    t("player.queue"),
+                    s.queue,
+                    false,
+                    None,
+                ))
         });
         let st = self.state.clone();
         let held = self.bar.read(cx).volume_held;

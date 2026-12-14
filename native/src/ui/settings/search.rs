@@ -187,6 +187,18 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
     (
         Tab::Playback,
+        Some("karaoke.settings.title"),
+        &[
+            ("karaoke.settings.model", Some("karaoke.settings.model_desc"), None),
+            ("karaoke.settings.cache_limit", Some("karaoke.settings.cache_limit_desc"), None),
+            ("karaoke.settings.cache_used", Some("karaoke.settings.cache_used_desc"), None),
+            ("karaoke.settings.device", Some("karaoke.settings.device_desc"), None),
+            ("karaoke.settings.status", Some("karaoke.settings.status_desc"), None),
+            ("karaoke.settings.credit", Some("karaoke.consent.credit"), None),
+        ],
+    ),
+    (
+        Tab::Playback,
         Some("settings.sections.advanced"),
         &[("settings.general.stream_clients", None, None)],
     ),
@@ -355,6 +367,11 @@ fn entries() -> impl Iterator<Item = Entry> {
         })
         // Nor a tray off Linux (tray.rs).
         .filter(|e| cfg!(target_os = "linux") || e.title != "settings.general.close_to_tray")
+        // Karaoke's processor row only where there is a graphics card path to pick.
+        .filter(|e| {
+            e.title != "karaoke.settings.device"
+                || limusic_core::karaoke_ctl::DevicePref::gpu_supported()
+        })
 }
 
 /// Every word of `query` somewhere in the row's words, in the window's language or English (the
@@ -583,6 +600,7 @@ mod tests {
             include_str!("general.rs"),
             include_str!("appearance.rs"),
             include_str!("playback.rs"),
+            include_str!("vocals.rs"),
             include_str!("data.rs"),
             include_str!("discord.rs"),
             include_str!("scrobbling.rs"),
@@ -593,7 +611,10 @@ mod tests {
         for part in src.split("Row::new(\"").skip(1) {
             let key = part.split('"').next().unwrap();
             // The tray's row is built on Linux only, and `entries` leaves it out elsewhere to match.
-            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray" {
+            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray"
+                || key == "karaoke.settings.device"
+                    && !limusic_core::karaoke_ctl::DevicePref::gpu_supported()
+            {
                 continue;
             }
             assert!(entries().any(|e| e.title == key), "{key} has no search entry");

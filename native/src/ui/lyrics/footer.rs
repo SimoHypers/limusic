@@ -24,10 +24,10 @@ use limusic_core::state::AppState;
 
 use super::Prefs;
 use crate::i18n::{t, tf};
-use crate::model::{NowLyrics, Playback};
+use crate::model::{NowLyrics, Playback, Queue};
 use crate::theme;
 use crate::ui::widgets::{button, icon, icon_button};
-use crate::ui::{engine, motion, toast};
+use crate::ui::{engine, karaoke, motion, toast};
 
 /// One step of the timing nudge. A quarter second is under what anyone hears as early.
 const STEP_MS: i64 = 250;
@@ -114,6 +114,8 @@ pub struct Footer {
     /// The timing nudge waiting to be saved: a later click or a pick makes it stale. Shared with
     /// the save's task, so the save still lands when the window closes to the tray meanwhile.
     nudge_gen: Arc<AtomicU64>,
+    /// Karaoke's switch: singing is what the lyrics are open for (`KaraokeButton.svelte`).
+    karaoke: Entity<karaoke::Switcher>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -122,9 +124,11 @@ impl Footer {
         state: Arc<AppState>,
         playback: Entity<Playback>,
         lyrics: Entity<NowLyrics>,
+        queue: Entity<Queue>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let karaoke = cx.new(|cx| karaoke::Switcher::new(playback.clone(), queue, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(t("lyrics.search_title")));
         let artists =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("lyrics.search_artist")));
@@ -175,6 +179,7 @@ impl Footer {
             busy: None,
             shown_for,
             nudge_gen: Arc::default(),
+            karaoke,
             _subs: subs,
         }
     }
@@ -1216,6 +1221,7 @@ impl Render for Footer {
             .child(div().flex().flex_1().min_w_0().child(picker))
             .children(translate)
             .children(romanize)
+            .child(self.karaoke.clone())
             .children(sizer)
     }
 }

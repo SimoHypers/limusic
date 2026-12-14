@@ -179,6 +179,7 @@ impl LyricsView {
                 state.clone(),
                 models.playback.clone(),
                 models.lyrics.clone(),
+                models.queue.clone(),
                 window,
                 cx,
             )
