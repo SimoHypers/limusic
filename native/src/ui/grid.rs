@@ -137,6 +137,8 @@ impl GridPage {
 
 impl Render for GridPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         let width = super::detail::page_width(window, cx) - 48.;
         // The list forgets its rows' heights when its width changes, so a wider card re-measures.
         self.width = width;

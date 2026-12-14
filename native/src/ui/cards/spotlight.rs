@@ -170,11 +170,10 @@ fn picture(url: String, window: &mut Window, cx: &mut App) -> Option<Option<Arc<
 }
 
 /// What an editorial card has behind its words: the artist's photograph, or, without one, the
-/// release cover's aura.
+/// release cover itself, sharp. Its blurred aura read as mud (maintainer, 2026-12-14).
 #[derive(Clone)]
 pub(super) enum Shot {
     Photo(Arc<RenderImage>),
-    Aura(Arc<RenderImage>),
     Loading,
 }
 
@@ -185,18 +184,25 @@ pub(super) fn shot(
     window: &mut Window,
     cx: &mut App,
 ) -> Shot {
-    if let Some(url) = story.and_then(|s| s.photo.as_deref()) {
-        match motion::resolve(&Some(super::super::covers::net(wide(url, 1080))), window, cx) {
+    let net = |url: &str| super::super::covers::net(wide(url, 1080));
+    let photo = story.and_then(|s| s.photo.as_deref()).map(net);
+    // A playlist's own cover is a file on this disk.
+    let cover = match item.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(net(url)),
+        _ => {
+            let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
+            super::super::widgets::cover_src(&song, 1080)
+        }
+    };
+    // A photograph that failed falls back to the cover.
+    for src in [photo, cover].into_iter().flatten() {
+        match motion::resolve(&Some(src), window, cx) {
             Some(Some(art)) => return Shot::Photo(art),
             None => return Shot::Loading,
-            // Failed: the cover's light instead.
             Some(None) => {}
         }
     }
-    match lit_of(item.thumbnail.as_deref(), FEATURE_W / FEATURE_H, window, cx) {
-        Some((_, aura)) => Shot::Aura(aura),
-        None => Shot::Loading,
-    }
+    Shot::Loading
 }
 
 /// An editorial card (D68), as music stores run them: the artist's photograph filling a wide card,
@@ -236,18 +242,6 @@ fn feature_face(
     let side = (h * 0.34).round();
     let backdrop = match shot {
         Shot::Photo(art) => Some(layer(art, radius, 1. + 0.05 * look.zoom)),
-        Shot::Aura(aura) => Some(
-            canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
-                    room::stretch_round(window, b, b, aura.clone(), Corners::all(radius))
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        ),
         Shot::Loading => None,
     };
     let scrim = linear_gradient(

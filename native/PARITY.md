@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-12, `feat/gpui-native` at 38e4b1e4 (the tester-readiness merge).
+Last full check: 2026-12-14, `feat/gpui-native` at the Library redesign merge (Library area rechecked;
+the rest as of 2026-12-12, 38e4b1e4).
 
 ## Overview
 
@@ -150,7 +151,8 @@ help right now: see "What to test" in [README.md](README.md).
       play mark without the accent disc
 - [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
-- [ ] The playing mark on cards outside Home (Search, Library, detail shelves), new in the native app
+- [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
+      in the native app
 - [ ] Edit Home (after the design pass, D34)
 - [ ] Shortcuts row
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
@@ -175,13 +177,18 @@ help right now: see "What to test" in [README.md](README.md).
 - [x] Tabs: All, Playlists, Albums, Artists, Songs, Uploads, Local (f72c0323, 1ae2be02)
 - [x] New playlist button (8aa6a7cc)
 - [ ] Import button (comes with Spotify import)
-- [ ] Subscriptions tab
-- [ ] Uploads: albums sub-tab
+- [x] Subscriptions: Artists splits into Artists and Subscriptions (c95feab5)
+- [x] Uploads: Songs and Albums (c95feab5; the web's All, the first twenty of each, is left out)
 - [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
       album, artist and playlist card (d77aadd6)
-- [ ] Remove from library on Songs rows (the row's library token, or an unlike)
-- [ ] Filter and playlist search
-- [ ] Local folders: add, remove, rescan
+- [x] Remove from library on Songs rows: the row's library token, or an unlike (c95feab5)
+- [x] Filter on every list of cards (c95feab5)
+- [x] Local folders: add, remove, rescan (1ae2be02)
+- [x] New in the native app (c95feab5): All is an overview (Liked Music, On Repeat, the most
+      played and newest saved as Top picks cards, then Recently played as editorial cards,
+      Playlists, Albums, Artists); every list of cards
+      sorts (Recently added, Recently played, Most played, Title, Artist or Creator) and shows as
+      a grid or a list
 - [ ] Local playlists
 
 ### History

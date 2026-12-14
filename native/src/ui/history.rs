@@ -428,6 +428,8 @@ fn day_at(rows: &[Row], ix: usize) -> Option<usize> {
 
 impl Render for HistoryPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         // The list redraws this view as it scrolls, so the pinned heading follows the top row.
         let top = self.list.logical_scroll_top();
         let pinned = day_at(&self.rows, top.item_ix).filter(|_| top.item_ix > 0);

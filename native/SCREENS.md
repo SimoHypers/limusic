@@ -57,6 +57,7 @@ the pinned crate.
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
 | `PortraitCard` (a shelf picks its card from `mode`) | `cards::portrait`, the photograph clear at rest, the web's scrim coming in with the hover, the name on a soft shadow (D71); a shelf of music videos draws 16:9 cards (`mode` "video"). A playlist and a song are plain `cards::card`s: no sheet stack, no columns of rows in a shelf (D57; Home's Quick picks grid of song tiles is the maintainer's one exception, D61) |
+| A list of cards as rows (Library's list view) | `cards::list_row(item, id, note, cx)`, `cards::LIST_H` tall: a row's hover, the cover plays and the rest opens, `note` before the ⋯. A list a user keeps carries the tools row: filter, sort, grid or list (D84) |
 | `.card-grid` | One list row per row of cards: `cards::grid_row(key, items, r, cols, width, cx)`, `cols = cards::columns(width)`, gap 16, `width` from `detail::page_width` less the padding. The leftover past the last whole card spreads over the cards (`cards::fill`), the last row cut alike; its skeleton is `skeleton::grid(n, width)` (D82) |
 | Horizontal shelf | `cards::shelf(..)` with its own `ScrollHandle` (`cards::shelf_scroll`), in a row with no side padding: it runs to the page's edge and keeps its own margin (D57). Its `cards::Shape` draws it: `Cards` everywhere but Home; `Picks(labels)` is Home's Top picks (`cards::pick`): two from each shelf of albums or playlists, never the mixes (D63) |
 | A Home shelf (Trending, New releases, Quick picks, any other) | `home::shapes(sections)` picks each one's `cards::Shape`: by kind where D60 names it (`Ranked`, `Lead`, `Large`, `Grid`, the mixes `Mixes` leading the shelves, the stations `Stations`), else by what it holds (albums `Lead`, playlists `Banner`, `Large` or `Tiles`, songs `Cards`), the least drawn so far and never the shape of the shelf above (D60 to D63). Built with `cards::FILL` set, a row too short for the page grows its cards to reach the right edge (D68) |
@@ -129,6 +130,9 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
+   The view holding the `list` calls `hover::follow_list(&self.list)` in its `render` (D85), or
+   gpui-fast moves the scrolled rows without laying them out and the lit copy stays behind (or
+   blinks and zooms in again on every wheel step).
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, as
    `(picture, where it is stretched, the clip it is drawn in)`, and
    copied faces honour `hover::under()` (D32, D41).
@@ -596,3 +600,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   setup, D83).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
+- **gpui-fast moves a scrolled `list` without prepainting its rows (D81) unless the view that
+  holds it read the list's offset in `render`** (D85). Anything that learns where it is in
+  prepaint (a `canvas`, `on_prepaint`) then keeps its place from before the scroll: a lit hover
+  copy hung about 100 px off its card on Library and Stats, never on Home, whose way back to the
+  top reads the offset. Hiding copies on every scroll (`hover::WHEELS`) traded that for a blink and
+  a replayed zoom. The fix is the read, `hover::follow_list`; when one page misbehaves and its
+  twin does not, compare what their `render` reads before touching the shared code.

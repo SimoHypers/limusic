@@ -1782,6 +1782,8 @@ fn note(list: &mut Vec<String>, query: &str) -> bool {
 
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         let bg = cx.theme().background;
         let width = Self::content_w(window, cx);
         // The pinned field says what it covers of the list.

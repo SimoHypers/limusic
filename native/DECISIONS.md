@@ -1599,3 +1599,46 @@ web managed only the tier picked, and locked every delete while karaoke was on);
 actions fall back after three seconds (the web's delete never did); the lyrics button's dot turns
 destructive when the song playing could not be prepared; Download answers at once instead of
 waiting for the first progress event.
+
+### D84. Library opens on an overview; its lists of cards sort and show as a grid or a list (2026-12-14, maintainer)
+**Decision:** Library's All tab is no longer every card in one grid. It is an overview: Liked
+Music, On Repeat, the most played saved albums, then the newest saved albums and playlists, up to
+ten past what Recently played shows, as Home's Top picks cards at their size, each under why it is
+there (`Shape::Picks`; three cards grew to fill the row and read far too big), then Recently played
+(where plays last started, Home's Jump back in list, as Latest from your artists' editorial cards:
+the artist's kept photograph, matched by channel or by name, else the cover itself, sharp; never the
+blurred aura, which read as mud on every editorial card; the kind and when it was last played over
+the title, `Shape::Feature`; the maintainer's pick over the first build's wide cards and tiles,
+2026-12-14), Playlists,
+Albums and Artists as shelves whose headings open their tab. The cards under the lead leave the
+lead's out. Every other list of cards (Playlists, Albums, Artists, Subscriptions, uploaded albums)
+has a tools row: its own filter, a sort kept per list (`native_library_sort_<list>`), and a grid or
+list view kept for all of them (`native_library_view`). The list view draws `cards::list_row`.
+Recently played and Most played read this device's listens per album and artist
+(`limusic_core::stats::Heard`); a playlist's plays are not counted, so it sorts by where plays
+started from it and offers no Most played.
+**Why:** the maintainer picked this over a refined grid and a list-first page. One grid of
+hundreds of mixed cards said nothing about what you play; the overview leads with it, and a long
+list needs a way to find and order things that YouTube's order alone does not give.
+**Binds:** a new list of cards a user keeps (saved, uploaded, subscribed) gets the same tools row
+and both views. Library cards mark what plays (`cards::NOW`), as Home's do.
+
+### D85. A page's list holding hover surfaces reads its offset in render (2026-12-14, maintainer's report)
+Amends D81 (gpui-fast) for the hover layer (D24, D25).
+**Decision:** every view whose `list` holds hover surfaces (`hover::report`, `cards::surface`)
+calls `hover::follow_list(&self.list)` in its `render`: Home, Search, Library, Grid, Stats, Detail
+and History. The read costs nothing; what it buys is that gpui-fast lays the rows out again on
+every scroll step instead of moving their last frame.
+**Why:** gpui-fast composites a list that only scrolled from its last frame, without laying its
+rows out, unless the view that holds it read the list's offset while rendering (it then takes the
+content to depend on the offset). A hover surface tells the layer where it is only when laid out,
+so on a composited list the lit copy hung where its card had been. Home, Search, Detail and History
+read the offset for their own reasons (the way back up, the pinned field, the pinned header), which
+is why only Library and Stats showed it. The first fix, `hover::WHEELS`, hid every copy on a scroll
+until its card was laid out again; on a composited list that meant a blink and the zoom playing
+again on each wheel step. Library now scrolls the way Home always has, at Home's cost.
+**Binds:**
+- A new page, or a list of surfaces inside a panel, calls `hover::follow_list` in its render.
+  Removing a page's own offset read never removes this call.
+- `hover::WHEELS` stays only as the fallback for a list that misses the rule: there a copy blinks
+  instead of hanging. A blink on scroll means a missing `follow_list`, not a hover layer bug.

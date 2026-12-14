@@ -2813,6 +2813,8 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
 
 impl Render for DetailPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         // The pinned column header says what it covers of the list.
         hover::uncover();
         let album = matches!(self.data, Some(Data::Album(_)));
