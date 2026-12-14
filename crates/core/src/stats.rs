@@ -345,10 +345,10 @@ impl Heard {
 
     /// `(plays, last played_at)` for an album by its id, or an artist by its id or else its name.
     pub fn of(&self, id: &str, artist_name: Option<&str>) -> Option<(i64, i64)> {
-        self.0.get(id).copied().or_else(|| {
-            let name = artist_name?.to_lowercase();
-            self.0.get(&format!("name:{name}")).copied()
-        })
+        // Every credit counts under its name, linked to a channel or not, so the name's total
+        // holds the channel's.
+        let name = artist_name.and_then(|n| self.0.get(&format!("name:{}", n.to_lowercase())));
+        name.or_else(|| self.0.get(id)).copied()
     }
 }
 
@@ -370,6 +370,17 @@ mod tests {
         // No channel linked: found by name.
         assert_eq!(h.of("UCother", Some("someone")), Some((1, 50)));
         assert_eq!(h.of("UCnobody", Some("Nobody")), None);
+    }
+
+    #[test]
+    fn an_artists_total_holds_plays_credited_by_name_only() {
+        let rows = vec![
+            (song("a", "X", &[("X", Some("UCx"))]), 2, 100),
+            (song("b", "X", &[("X", None)]), 3, 300),
+        ];
+        let h = Heard::new(rows);
+        assert_eq!(h.of("UCx", Some("X")), Some((5, 300)));
+        assert_eq!(h.of("UCx", None), Some((2, 100)));
     }
 
     fn song(id: &str, artists: &str, runs: &[(&str, Option<&str>)]) -> String {

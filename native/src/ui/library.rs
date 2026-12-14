@@ -357,6 +357,10 @@ pub struct LibraryPage {
     /// Recently played's editorial lines, by place in `recents`: the artist's photograph and what
     /// the card is, as Home's Latest from your artists draws them (D68).
     stories: Vec<cards::Story>,
+    /// Quick access's cards (`pick_quick`), as last laid out.
+    quick: Vec<BrowseItem>,
+    /// Counts `read_heard`'s reads, so an older one finishing late leaves a newer one's answer.
+    heard_read: u64,
     /// On Repeat's first cover: the lead card draws it where the grid draws an icon.
     repeat_cover: Option<String>,
     dates: Dates,
@@ -468,6 +472,8 @@ impl LibraryPage {
             },
             recents: super::home::recents(&state),
             stories: Vec::new(),
+            quick: Vec::new(),
+            heard_read: 0,
             state,
             library,
             tab: Tab::All,
@@ -502,6 +508,8 @@ impl LibraryPage {
     /// main thread: it reads every listen.
     fn read_heard(&mut self, cx: &mut Context<Self>) {
         let st = self.state.clone();
+        self.heard_read += 1;
+        let read = self.heard_read;
         fetch(
             cx,
             async move {
@@ -534,8 +542,11 @@ impl LibraryPage {
                     .collect::<Vec<_>>();
                 Ok::<_, String>((heard, recents, photos, repeat))
             },
-            |this, got, cx| {
+            move |this, got, cx| {
                 let Ok((heard, recents, photos, repeat)) = got else { return };
+                if read != this.heard_read {
+                    return;
+                }
                 (this.heard, this.recents, this.repeat_cover) = (Arc::new(heard), recents, repeat);
                 this.stories = this
                     .recents
@@ -911,6 +922,7 @@ impl LibraryPage {
     /// only the run that changed is measured again, so a page landing at the end keeps the
     /// scroll where it is.
     fn layout(&mut self, reset: bool, cx: &App) {
+        self.quick = self.pick_quick(cx);
         let mut rows = vec![Row::Head];
         let mut grid = None;
         let signed_in = self.state.it.is_logged_in();
@@ -992,9 +1004,23 @@ impl LibraryPage {
     /// them, so nothing shows twice on one screen.
     fn shelf_items(&self, shelf: Shelf, cx: &App) -> Vec<BrowseItem> {
         let lib = self.library.read(cx);
-        let lead = |i: &&BrowseItem| i.id == LIKED_MUSIC_ID || i.id == ON_REPEAT_ID;
+        let quick = |i: &&BrowseItem| !self.quick.iter().any(|q| q.id == i.id);
         match shelf {
-            Shelf::Lead => {
+            Shelf::Lead => self.quick.clone(),
+            Shelf::Recent => self.recents.clone(),
+            Shelf::Playlists => lib.playlists.iter().filter(quick).cloned().collect(),
+            Shelf::Albums => lib.albums.iter().filter(quick).cloned().collect(),
+            Shelf::Artists => lib.artists.clone(),
+        }
+    }
+
+    /// Quick access, picked again on each layout (what it reads only changes then): Liked Music,
+    /// On Repeat, then the most played saved albums, then the newest saved albums and playlists.
+    fn pick_quick(&self, cx: &App) -> Vec<BrowseItem> {
+        let lib = self.library.read(cx);
+        let lead = |i: &&BrowseItem| i.id == LIKED_MUSIC_ID || i.id == ON_REPEAT_ID;
+        {
+            {
                 let liked = lib.playlists.iter().find(|p| p.id == LIKED_MUSIC_ID).cloned();
                 // The grid draws On Repeat an icon; a tall card needs a cover.
                 let repeat = lib.playlists.iter().find(|p| p.id == ON_REPEAT_ID).map(|p| {
@@ -1013,9 +1039,10 @@ impl LibraryPage {
                     .filter(|(plays, _)| *plays > 0)
                     .collect();
                 played.sort_by_key(|(plays, _)| std::cmp::Reverse(*plays));
-                let newest = lib.albums.iter().take(QUICK).chain(lib.playlists.iter().take(QUICK));
+                let newest = lib.albums.iter().filter(fresh).take(QUICK);
+                let newest = newest.chain(lib.playlists.iter().filter(fresh).take(QUICK));
                 let mut out: Vec<BrowseItem> = liked.into_iter().chain(repeat).collect();
-                for i in played.into_iter().map(|(_, i)| i).chain(newest.filter(fresh)) {
+                for i in played.into_iter().map(|(_, i)| i).chain(newest) {
                     if out.len() == QUICK {
                         break;
                     }
@@ -1025,13 +1052,6 @@ impl LibraryPage {
                 }
                 out
             }
-            Shelf::Recent => self.recents.clone(),
-            Shelf::Playlists | Shelf::Albums => {
-                let quick = self.shelf_items(Shelf::Lead, cx);
-                let list = if shelf == Shelf::Albums { &lib.albums } else { &lib.playlists };
-                list.iter().filter(|i| !quick.iter().any(|q| q.id == i.id)).cloned().collect()
-            }
-            Shelf::Artists => lib.artists.clone(),
         }
     }
 
