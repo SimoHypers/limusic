@@ -222,13 +222,13 @@
 			"quick_picks": "Scelte rapide",
 			"from_library": "Dalla tua libreria",
 			"community": "Dalla community",
-			"fresh_finds": "Novità e vecchi preferiti",
+			"fresh_finds": "Nuove scoperte, vecchi preferiti",
 			"albums_for_you": "Album per te",
 			"trending": "Brani di tendenza per te",
 			"featured_playlists": "Playlist in evidenza per te",
 			"new_releases": "Nuove uscite",
 			"mixed_for_you": "Mix per te",
-			"daily_discover": "La tua scoperta quotidiana",
+			"daily_discover": "Le tue scoperte quotidiane",
 			"music_videos": "Video musicali per te"
 		}
 	},
@@ -1670,7 +1670,7 @@
 			"year": "rispetto ai 12 mesi precedenti"
 		},
 		"plays": "Riproduzioni",
-		"new_songs": "{count} nuovi",
+		"new_songs": "{count} novità",
 		"streak": "Serie giornaliera",
 		"best_streak": "Migliore: {count}",
 		"activity": "Attività di ascolto",
