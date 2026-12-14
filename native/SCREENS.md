@@ -577,8 +577,14 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   and text sat off one another in a 28 px pill (titlebar, D77).
 - **Something placed from where its neighbours end (a field centred on the window between two
   sides of varying width) measures its slot with `gpui_base::ElementExt::on_prepaint` into a
-  `Cell`, and calls `window.refresh()` only when the slot moved.** Fold to a smaller form from
-  the slot, never from the window width: the sides change with what is switched on (D77).
+  `Cell`, and redraws only when the slot moved.** Fold to a smaller form from the slot, never
+  from the window width: the sides change with what is switched on (D77). The redraw goes through
+  `cx.defer` and the view's own `notify`: during prepaint `window.refresh()` and `notify` schedule
+  no frame (gpui-fast ignores both while drawing), and a cached view skips a bare refresh anyway
+  (the lyrics footer folds its Translation and Romanized pills this way, D83).
+- **A kit `Button` filling a shrinking slot needs `flex_shrink(1.)` and `min_w_0()` on itself as
+  well as `trigger_style(.. min_w_0())` on its popover:** our pills are `flex_none`, and the source
+  name drew under the pills beside it until both gave way (lyrics footer, D83).
 - **`every_key_used_is_in_en_json` reads any string literal shaped like `section.word` as a key,**
   file names too: `include_str!("karaoke.rs")` failed it because `karaoke` is an en.json section.
   Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83).
