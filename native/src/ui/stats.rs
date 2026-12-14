@@ -571,6 +571,8 @@ impl StatsPage {
 
 impl Render for StatsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         let art = self.hero_art(window, cx);
         let at_top = self.list.clone();
         // Behind the list, scrolled with it (Home's header does the same).

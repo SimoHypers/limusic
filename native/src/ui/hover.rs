@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, div, point, prelude::*, size, AnyElement, AnyView, App, Bounds, ContentMask, Context,
-    Div, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage, ScrollEvent, Stateful,
-    Window,
+    Div, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, ListState, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, RenderImage,
+    ScrollEvent, Stateful, Window,
 };
 
 use gpui_component::ActiveTheme as _;
@@ -153,9 +153,11 @@ thread_local! {
     /// Frames the layer has drawn, and the last one in which the page laid its surfaces out again
     /// (a page redraws whole or not at all, D24).
     static FRAME: Cell<u64> = const { Cell::new(0) };
-    /// Scroll events the window has had. gpui-fast moves scrolled content without laying it out
-    /// again (D81), so a surface laid out before the last one may be somewhere else now: its copy
-    /// waits, hidden, until the surface is laid out again (its hover changing does that).
+    /// Scroll events the window has had. A list whose view skips [`follow_list`] is moved by
+    /// gpui-fast without laying it out again (D81, D85), so a surface laid out before the last
+    /// scroll may be somewhere else now: its copy waits, hidden, until the surface is laid out again
+    /// (its hover changing does that). Only a fallback: the copy blinks and zooms in again, which is
+    /// why every page list with surfaces calls [`follow_list`].
     static WHEELS: Cell<u64> = const { Cell::new(0) };
     static PAGE_FRAME: Cell<u64> = const { Cell::new(0) };
     /// Copies the page drew again while the layer showed them, newest last: what a surface looks
@@ -190,6 +192,15 @@ fn scrolled(cx: &mut App) {
     if PINS.with_borrow(|v| !v.is_empty()) {
         cx.notify(cx.global::<Ui>().hover.entity_id());
     }
+}
+
+/// Call from the render of every view whose `list` holds surfaces (D85). gpui-fast moves a list
+/// that only scrolled without laying its rows out again unless the view's render read the list's
+/// offset (D81), and a surface learns where it is only when laid out: its copy hung where the card
+/// had been, and [`WHEELS`] hiding it made it blink. Reading the offset here lays the rows out on
+/// every scroll step, as Home's way back to the top always did.
+pub fn follow_list(list: &ListState) {
+    list.scroll_px_offset_for_scrollbar();
 }
 
 /// The page's resting surface `el` (with id `key`), reporting the pointer to the layer, which then

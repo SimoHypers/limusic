@@ -1005,6 +1005,8 @@ impl Host for HomePage {
 
 impl Render for HomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         let off = -self.list.scroll_px_offset_for_scrollbar().y;
         // Past the first 400px: the way back up shows (drawn by the shell, above the hovers).
         let far = off > px(400.);

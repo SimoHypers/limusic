@@ -1988,6 +1988,8 @@ fn content_w(window: &Window, cx: &App) -> f32 {
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Hover copies follow their rows as the list scrolls (D85).
+        super::hover::follow_list(&self.list);
         // A resize redraws a cached view, so this is where the grid learns the page's new width.
         // The list forgets its rows' heights when its width changes, so a wider card re-measures.
         self.width = content_w(window, cx);

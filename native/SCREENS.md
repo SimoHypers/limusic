@@ -130,6 +130,9 @@ the pinned crate.
    `hover::menu_spot`. A surface that must stay lit while something loads uses `hover::hold`.
    The lit copy follows the page's newest draw of its surface a frame after the page redraws
    it (a row ticked under the pointer), so a surface whose look changes needs nothing of its own.
+   The view holding the `list` calls `hover::follow_list(&self.list)` in its `render` (D85), or
+   gpui-fast moves the scrolled rows without laying them out and the lit copy stays behind (or
+   blinks and zooms in again on every wheel step).
 4. **A page painting a picture under hover surfaces pushes it to `hover::BACKDROP`** in paint, as
    `(picture, where it is stretched, the clip it is drawn in)`, and
    copied faces honour `hover::under()` (D32, D41).
@@ -597,9 +600,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   setup, D83).
 - **`theme::alpha` scales a token's own alpha, like Tailwind's `/60`.** Dark `--border` is white
   at 10%; replacing that alpha with 60% drew the title bar rule as a bright grey line.
-- **gpui-fast moves scrolled content without prepainting it again (D81),** so anything that
-  learns where it is in prepaint (a `canvas`, `on_prepaint`) keeps the place it had before the
-  scroll. A lit hover copy hung about 100 px from its card while a page scrolled, and lit at the
-  old place when hovered after a scroll. The hover layer now hears every scroll first and hides
-  each copy until its surface prepaints again, which a change of hover does at once
-  (`hover::WHEELS`). Something new that pins itself to a surface's bounds needs the same.
+- **gpui-fast moves a scrolled `list` without prepainting its rows (D81) unless the view that
+  holds it read the list's offset in `render`** (D85). Anything that learns where it is in
+  prepaint (a `canvas`, `on_prepaint`) then keeps its place from before the scroll: a lit hover
+  copy hung about 100 px off its card on Library and Stats, never on Home, whose way back to the
+  top reads the offset. Hiding copies on every scroll (`hover::WHEELS`) traded that for a blink and
+  a replayed zoom. The fix is the read, `hover::follow_list`; when one page misbehaves and its
+  twin does not, compare what their `render` reads before touching the shared code.
