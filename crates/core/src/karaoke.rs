@@ -252,6 +252,11 @@ impl KaraokeEngine {
         })
     }
 
+    /// The model files: what is downloaded, and the downloads.
+    pub fn models(&self) -> &Arc<ModelManager> {
+        &self.ctx.models
+    }
+
     pub fn wake(&self) {
         self.ctx.board.notify();
     }

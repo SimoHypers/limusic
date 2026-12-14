@@ -19,6 +19,7 @@ pub mod inhibit;
 #[path = "inhibit_windows.rs"]
 pub mod inhibit;
 pub mod karaoke;
+pub mod karaoke_ctl;
 pub mod karaoke_model;
 pub mod karaoke_runtime;
 pub mod lastfm;
