@@ -106,6 +106,8 @@ jobs:
           path: dist
 
       # The updater refuses an archive without its binary; so does this, before anything is signed.
+      # `grep -x .. >/dev/null`, never `grep -q`: -q quits at the first match, and tar, still
+      # listing past a 60 MB binary, dies writing to the closed pipe (pipefail fails the step).
       - name: Pack
         run: |
           set -euo pipefail
@@ -115,9 +117,9 @@ jobs:
           mkdir -p win/limusic-native
           cp dist/limusic-native-windows/* win/limusic-native/
           (cd win && zip -qr "../out/limusic-native-$VERSION-windows-x86_64.zip" limusic-native)
-          tar tzf out/*-linux-x86_64.tar.gz | grep -qx limusic-native/limusic-native
-          tar tzf out/*-macos-aarch64.tar.gz | grep -qx limusic-native/limusic-native
-          unzip -Z1 out/*-windows-x86_64.zip | grep -qx limusic-native/limusic-native.exe
+          tar tzf out/*-linux-x86_64.tar.gz | grep -x limusic-native/limusic-native >/dev/null
+          tar tzf out/*-macos-aarch64.tar.gz | grep -x limusic-native/limusic-native >/dev/null
+          unzip -Z1 out/*-windows-x86_64.zip | grep -x limusic-native/limusic-native.exe >/dev/null
           ls -l out
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
