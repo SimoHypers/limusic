@@ -91,6 +91,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.themes.heading_font_short_hint"),
                 None,
             ),
+            (
+                "settings.themes.load_font_file",
+                Some("settings.themes.load_font_file_hint_native"),
+                None,
+            ),
         ],
     ),
     (

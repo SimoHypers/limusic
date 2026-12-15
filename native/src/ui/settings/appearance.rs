@@ -10,8 +10,8 @@ use std::time::Duration;
 use gpui::{
     div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, Anchor, AnyElement,
     App, Bounds, Context, CursorStyle, DragMoveEvent, Empty, Entity, FontWeight, Hsla, ImageSource,
-    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, RenderImage, Rgba, SharedString,
-    Subscription, Window,
+    MouseButton, MouseDownEvent, ObjectFit, PathPromptOptions, Pixels, Point, RenderImage, Rgba,
+    SharedString, Subscription, Window,
 };
 use gpui_base::{ElementExt as _, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
@@ -23,7 +23,7 @@ use limusic_core::state::AppState;
 
 use super::super::now::{ALBUM_KEY, CLASSIC_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
 use super::super::tracks::Hi;
-use super::super::{motion, nav::Ui, room, widgets, Panels};
+use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::i18n::{t, tf};
@@ -106,7 +106,7 @@ impl Look {
         let hue = cx.new(|_| SliderState::new().min(0.).max(360.).step(1.));
         let hex = cx.new(|cx| InputState::new(window, cx));
         let mut font = |mine: &Option<String>| {
-            let custom = mine.as_deref().is_some_and(|m| !choices().any(|c| c == m));
+            let custom = mine.as_deref().is_some_and(|m| !choices().iter().any(|c| c == m));
             let input = cx.new(|cx| {
                 let mut s =
                     InputState::new(window, cx).placeholder(t("settings.themes.font_placeholder"));
@@ -244,8 +244,11 @@ impl Look {
 }
 
 /// The font list's choices, by the name each is kept under.
-fn choices() -> impl Iterator<Item = &'static str> {
-    theme::bundled_faces().chain(std::iter::once(SYSTEM))
+fn choices() -> Vec<String> {
+    let mut out: Vec<String> =
+        theme::bundled_faces().chain(std::iter::once(SYSTEM)).map(str::to_owned).collect();
+    out.extend(theme::user_families());
+    out
 }
 
 /// What the app is drawn in now: the saved preset and mode with `custom` over them.
@@ -375,16 +378,16 @@ impl Settings {
             ),
         ];
         player.extend(self.clock(cx));
-        // shortcut: no matugen, zoom, app icon, header blur, now-playing pill or
-        // font file rows: each waits on its feature in native. Add the row with it.
+        // shortcut: no matugen, zoom, app icon, header blur or now-playing pill rows: each waits on
+        // its feature in native. Add the row with it.
+        let mut typography: Vec<Row> =
+            (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
+        typography.push(self.font_files(cx));
         vec![
             Section::new("settings.sections.theme", theme_rows),
             Section::new("settings.sections.colors", vec![accent, tint, artwork]),
             Section::new("settings.sections.interface", vec![radius]),
-            Section::new(
-                "settings.sections.typography",
-                (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect(),
-            ),
+            Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
         ]
     }
@@ -866,11 +869,11 @@ impl Settings {
              on: bool,
              pick: Rc<dyn Fn(&mut Settings, &mut Window, &mut Context<Settings>)>| {
                 let view = view.clone();
-                motion::hovered(("font-item", row * 100 + n), move |h, _, cx| {
+                motion::hovered(("font-item", row * 1000 + n), move |h, _, cx| {
                     let theme = cx.theme();
                     let (fg, wash) = (theme.foreground, theme.accent);
                     let el = div()
-                        .id(("font-item", row * 100 + n))
+                        .id(("font-item", row * 1000 + n))
                         .h_8()
                         .flex()
                         .items_center()
@@ -898,29 +901,43 @@ impl Settings {
             };
         let key = FONT_ROWS[row].0;
         let preset = preset.to_owned();
-        let mut items: Vec<AnyElement> = choices()
-            .enumerate()
-            .map(|(n, name)| {
-                let label =
-                    if name == SYSTEM { t("settings.themes.mode_system") } else { name.to_owned() };
-                let on = !custom && now.as_deref() == Some(name);
-                item(
-                    n,
-                    label,
-                    family(name),
-                    on,
-                    Rc::new(move |this: &mut Settings, _, cx| {
-                        this.look.fonts[row].custom = false;
-                        // A typed family still waiting to save would overwrite this pick.
-                        this.look.fonts[row].typed += 1;
-                        this.save(key, name, cx);
-                    }),
-                )
-            })
-            .collect();
+        let muted = cx.theme().muted_foreground;
+        let bundled = theme::bundled_faces().count() + 1;
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (n, name) in choices().into_iter().enumerate() {
+            // The loaded files follow the bundled faces under their own heading (`your_fonts`).
+            if n == bundled {
+                items.push(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(t("settings.themes.your_fonts"))
+                        .into_any_element(),
+                );
+            }
+            let label =
+                if name == SYSTEM { t("settings.themes.mode_system") } else { name.clone() };
+            let on = !custom && now.as_deref() == Some(name.as_str());
+            let face = family(&name);
+            items.push(item(
+                n,
+                label,
+                face,
+                on,
+                Rc::new(move |this: &mut Settings, _, cx| {
+                    this.look.fonts[row].custom = false;
+                    // A typed family still waiting to save would overwrite this pick.
+                    this.look.fonts[row].typed += 1;
+                    this.save(key, &name, cx);
+                }),
+            ));
+        }
         items.push(div().my_1().h(px(1.)).bg(cx.theme().border).into_any_element());
         items.push(item(
-            99,
+            999,
             t("settings.themes.custom_font"),
             cx.theme().font_family.clone(),
             custom,
@@ -934,7 +951,133 @@ impl Settings {
                 });
             }),
         ));
-        div().w(px(176.)).flex().flex_col().children(items).into_any_element()
+        // Loaded files can make the list taller than the window.
+        div()
+            .id(("font-items", row))
+            .w(px(176.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(items)
+            .into_any_element()
+    }
+
+    /// Load font from file: the button, then each loaded file named in its own face, with its
+    /// remove.
+    fn font_files(&mut self, cx: &mut Context<Self>) -> Row {
+        let view = cx.entity().downgrade();
+        let add = rows::outline("add-font", t("settings.themes.add_font"), move |_, _, cx| {
+            let _ = view.update(cx, |this, cx| this.pick_font_files(cx));
+        });
+        let row = Row::new("settings.themes.load_font_file")
+            .hint("settings.themes.load_font_file_hint_native")
+            .wide_desc()
+            .control(add);
+        let files = theme::user_font_files();
+        if files.is_empty() {
+            return row;
+        }
+        let muted = cx.theme().muted_foreground;
+        let view = cx.entity().downgrade();
+        let lines = files.into_iter().enumerate().map(|(i, (face, path))| {
+            let file =
+                path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+            let view = view.clone();
+            let label = tf("a11y.remove_font", &[("name", &face)]);
+            rows::inset(cx)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(0.6))
+                                .truncate()
+                                .text_sm()
+                                .font_family(SharedString::from(face.clone()))
+                                .child(face),
+                        )
+                        // Two files of one family (Regular and Bold) read apart by their names.
+                        .child(div().min_w_0().truncate().text_xs().text_color(muted).child(file)),
+                )
+                .child(widgets::icon_button(
+                    ("remove-font", i),
+                    "Cancel01Icon",
+                    14.,
+                    label,
+                    muted,
+                    cx,
+                    move |_, window, cx| {
+                        let path = path.clone();
+                        let _ =
+                            view.update(cx, |this, cx| this.remove_font_file(&path, window, cx));
+                    },
+                ))
+        });
+        row.below(div().flex().flex_col().gap(px(6.)).children(lines))
+    }
+
+    fn pick_font_files(&mut self, cx: &mut Context<Self>) {
+        // shortcut: the dialog cannot filter by type here; a file that is not a font is refused
+        // after the pick, with a toast naming it.
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t("settings.themes.load_font_dialog").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let paths = match picked.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Err(e)) => {
+                    let msg = e.to_string();
+                    cx.update(|cx| toast::error(cx, msg));
+                    return;
+                }
+                _ => return,
+            };
+            let _ = this.update(cx, |this, cx| {
+                // The typed-face check reads the system's families once; a loaded one joins them.
+                this.look.installed = None;
+                for path in paths {
+                    match theme::add_font_file(&path, cx) {
+                        Ok(face) => {
+                            toast::success(cx, tf("toasts.font_loaded", &[("name", &face)]))
+                        }
+                        Err(e) => toast::error(cx, e),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Drop a loaded file. A row drawn in its family, gone with it, goes back to the preset's.
+    fn remove_font_file(
+        &mut self,
+        path: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(gone) = theme::remove_font_file(path) {
+            for (i, (key, _, _)) in FONT_ROWS.iter().enumerate() {
+                if self.state.db.get_setting(key).as_deref() == Some(gone.as_str()) {
+                    self.state.db.set_setting(key, "");
+                    let f = &mut self.look.fonts[i];
+                    f.custom = false;
+                    f.typed += 1;
+                    f.input.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+            }
+            theme::apply_saved(&self.state.db, cx);
+        }
+        cx.notify();
     }
 
     /// The preview beside the rows (`ThemeMock.svelte` in its aside): the app in miniature, in the
