@@ -77,6 +77,8 @@ pub(super) struct Bell {
     /// A look at the releases is owed (`releases`), and one is out.
     due: bool,
     asking: bool,
+    /// Filled with samples (`LIMUSIC_BELL_DEMO`): never saved, never asks anything.
+    demo: bool,
 }
 
 /// The bell, for whoever draws it. Its view observes it: the count and the card follow it.
@@ -122,6 +124,9 @@ fn load() -> (Vec<Item>, i64, HashMap<String, Vec<String>>) {
 impl Bell {
     /// Written whole and moved into place, as `artists::save`.
     fn save(&self) {
+        if self.demo {
+            return;
+        }
         let items: Vec<serde_json::Value> = self
             .items
             .iter()
@@ -176,7 +181,8 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         }
         state.db.set_setting("native_last_version", version);
     }
-    let bell = Bell {
+    let demo = cfg!(debug_assertions) && std::env::var_os("LIMUSIC_BELL_DEMO").is_some();
+    let mut bell = Bell {
         open: false,
         items,
         notes: Vec::new(),
@@ -186,13 +192,20 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         seen,
         due: false,
         asking: false,
+        demo,
     };
+    if demo {
+        samples(&mut bell, state, cx);
+    }
     bell.save();
     let bell = cx.new(|_| bell);
     cx.set_global(Model(bell.clone()));
     // An update found, or installing: the count and its row follow.
     let b = bell.clone();
     cx.observe_global::<Updates>(move |cx| b.update(cx, |_, cx| cx.notify())).detach();
+    if demo {
+        return;
+    }
     // The subscriptions arrived, or were asked for by `look`.
     cx.observe(library, |_, cx| releases(cx)).detach();
     let library = library.clone();
@@ -204,6 +217,54 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         }
     })
     .detach();
+}
+
+/// `LIMUSIC_BELL_DEMO=1` (debug builds): a sample of every kind, to judge the card by eye. The
+/// releases are the newest Home keeps for the artists it knows, the notes are on songs from this
+/// device's history, the update on offer is made up.
+fn samples(bell: &mut Bell, state: &AppState, cx: &mut App) {
+    let now = chrono::Utc::now().timestamp();
+    cx.update_global::<Updates, _>(|u, _| u.available = Some(Update::sample("2.0.0-alpha.9")));
+    let ago = [5 * 60, 26 * 3_600, 9 * 86_400];
+    let mut items: Vec<Item> = artists::load()
+        .into_values()
+        .filter(|k| !k.name.is_empty())
+        .filter_map(|k| Some((k.name, k.latest?)))
+        .zip(ago)
+        .map(|((artist, item), ago)| Item::Release { artist, item, at: now - ago })
+        .collect();
+    let version = env!("CARGO_PKG_VERSION").to_owned();
+    items.push(Item::Updated { version, at: now - 3 * 3_600 });
+    bell.items = items;
+    // Under two days old is unread.
+    bell.read_at = now - 2 * 86_400;
+    let mut songs: Vec<innertube::SongItem> = Vec::new();
+    for (json, ..) in state.db.listened_songs(now - 90 * 86_400, now) {
+        let Ok(song) = serde_json::from_str::<innertube::SongItem>(&json) else { continue };
+        if !songs.iter().any(|s| s.video_id == song.video_id) {
+            songs.push(song);
+        }
+    }
+    let note = |ix: usize, verdict: &str, fixed: bool, reason: Option<&str>, at: i64| {
+        let song = songs.get(ix).cloned().unwrap_or_default();
+        Note {
+            id: ix as i64 + 1,
+            revision: 0,
+            video_id: song.video_id,
+            title: song.title,
+            artist: song.artists,
+            verdict: verdict.into(),
+            fixed,
+            reason: reason.map(str::to_owned),
+            at: now - at,
+            unread: at < 2 * 86_400,
+        }
+    };
+    bell.notes = vec![
+        note(0, "reject", false, Some("The timing drifts after the second chorus."), 40 * 60),
+        note(1, "approve", true, None, 4 * 86_400),
+        note(2, "takedown", false, None, 12 * 86_400),
+    ];
 }
 
 /// One look: the reviewers' notes, and the releases once the subscriptions are here.
