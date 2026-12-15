@@ -17,7 +17,7 @@ use std::sync::Arc;
 use gpui::Window;
 use limusic_core::rt;
 use limusic_core::state::AppState;
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -69,7 +69,8 @@ thread_local! {
 /// Give a newly opened main window its toolbar. On the UI thread, from inside `open_window`.
 /// A failure here just means no toolbar.
 pub fn attach(window: &Window, state: Arc<AppState>) {
-    let Ok(handle) = window.window_handle() else { return };
+    // The trait's, not `Window::window_handle`, which is GPUI's own handle and shadows it.
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
     let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
     let hwnd = HWND(h.hwnd.get() as _);
     let ready = BAR.with(|b| {

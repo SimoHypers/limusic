@@ -205,14 +205,15 @@ fn start_move(window: &Window) {
 /// So the card asks Windows for the move a press on a title bar starts.
 #[cfg(windows)]
 fn start_move(window: &Window) {
-    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, PostMessageW, HTCAPTION, SC_MOVE, WM_SYSCOMMAND,
     };
 
-    let Ok(handle) = window.window_handle() else { return };
+    // The trait's, not `Window::window_handle`, which is GPUI's own handle and shadows it.
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
     let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
     let mut p = POINT { x: 0, y: 0 };
     // SAFETY: plain Win32 calls on this thread's own window handle.
