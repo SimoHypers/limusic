@@ -152,10 +152,18 @@ dev has now rather than the 21-23 ms it had before. An X11 session keeps the sof
 acceleration there would cost every steady animation 25 points of a core.
 
 **Revisited 2026-12 (#936):** X11 is forced too now. Painted in software, a music video flickers
-wherever the page repaints over it (the command palette, a hover), and forcing acceleration made it
-stop on the reporter's machine (RTX 4090, Zorin on X11). Why software painting breaks the mpv surface
-under the webview was not pinned down. The 25 points were measured through XWayland, where 12-15 of
-them are Xwayland's own; on Xorg the price is unmeasured.
+wherever the page repaints over it (the command palette, a hover). Forcing acceleration stops the
+software-painting flicker in the middle of the window, but on WebKitGTK < 2.54.2 any partial redraw
+asymmetric around `H / 2` still flickered (and page-only partial repaints could slice overlays) due
+to WebKit bug 326202 (`AcceleratedBackingStore::Buffer::paint()` flipping `clipRect` vertically
+before clipping; fixed in `322670@main` / 2.54.2). `symmetrize_webkit_damage` in `lib.rs` closes
+that gap with a 1x1 mirror anchor pixel on X11 builds `< 2.54.2` (and Wayland with `FORCE_SHM`
+`< 2.54.0`, since 2.52 flipped `BufferSHM` while 2.54.0–2.54.1 only flip `BufferGBM`). Two
+interleaved rounds of the same debug build on native Xorg (RTX 4090, 595.112.07, WebKitGTK 2.52.6,
+1400x820, UI + web process CPU) measured within noise of baseline: Home shelf hover 16.0-17.4% vs
+15.4-22.3%, playing native video 31.4-31.6% vs 30.8-37.4%, and `Ctrl+K` flicker jumps dropped to 0.
+The 25 points for forcing acceleration were measured through XWayland, where 12-15 of them are
+Xwayland's own; on Xorg the software-vs-accelerated gap remains unmeasured.
 
 **What wasted time:**
 

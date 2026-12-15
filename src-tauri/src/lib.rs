@@ -472,6 +472,243 @@ fn release_on_destroy(webview: &tauri::Webview) {
     });
 }
 
+/// Keeps every partial redraw vertically symmetric around the webview's midpoint on WebKitGTK
+/// builds affected by WebKit bug 326202 (fixed in 2.54.2 / `322670@main`), where
+/// `AcceleratedBackingStore::Buffer::paint()` flips `clipRect` vertically before clipping (#936).
+///
+/// On GTK 3 X11 (GLX, no EGLImage sharing), WebKitGTK presents through `BufferGBM` (Mesa) or
+/// `BufferSHM` (NVIDIA with `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1`, observed on 2.52.6). When a
+/// partial damage region `[y0, y1]` is asymmetric around `H / 2`, `Buffer::paint()` clips to
+/// `[H - y1, H - y0]` instead: over `nativevideo.rs`'s GL surface the uncovered strip flickers to
+/// raw mpv video (cutting `Ctrl+K`, rounded corners and overlays), and page-only partial repaints
+/// can leave clipped slices elsewhere in the window.
+///
+/// Installing a GDK invalidate handler on the toplevel `GtkWindow` intercepts every invalidation
+/// (from `GtkGLArea`, `WebKitWebView`, resizes and X11 `Expose`) and unions a single 1x1 anchor
+/// pixel at the far edge of the region's vertical mirror inside the webview. Because the union of
+/// symmetric intervals is symmetric, both simultaneous damages and GTK 3's GLX buffer-age history
+/// remain vertically symmetric, so WebKit's flipped `clipRect` equals the unflipped one while
+/// Cairo's actual clip region only grows by 1 pixel.
+///
+/// ponytail: delete once the AppImage and supported distros ship WebKitGTK >= 2.54.2.
+#[cfg(target_os = "linux")]
+fn symmetrize_webkit_damage(webview: &tauri::Webview) {
+    use gtk::prelude::{Cast, WidgetExt};
+
+    let _ = webview.with_webview(|wv| {
+        if !needs_mirror_invalidation() {
+            return;
+        }
+        let view = wv.inner();
+        let Some(win) = view.toplevel().and_then(|w| w.downcast::<gtk::Window>().ok()) else {
+            return;
+        };
+        if win.is_realized() {
+            attach_mirror_invalidate_handler(&win);
+        }
+        win.connect_realize(attach_mirror_invalidate_handler);
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn attach_mirror_invalidate_handler(win: &gtk::Window) {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::WidgetExt;
+
+    if let Some(gdk_win) = win.window() {
+        // SAFETY: `gdk_win` is a live `GdkWindow` owned by `win`; `mirror_invalidate_handler` is a
+        // static C callback with no borrowed state, and GTK's `GtkWindow` installs no invalidate
+        // handler of its own.
+        unsafe {
+            gtk::gdk::ffi::gdk_window_set_invalidate_handler(
+                gdk_win.to_glib_none().0,
+                Some(mirror_invalidate_handler),
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn needs_mirror_invalidation() -> bool {
+    use gtk::glib::ObjectExt;
+
+    let wayland =
+        gtk::gdk::Display::default().is_some_and(|d| d.type_().name() == "GdkWaylandDisplay");
+    // SAFETY: plain version getters taking no arguments.
+    let ver = unsafe {
+        (
+            webkit2gtk::ffi::webkit_get_major_version(),
+            webkit2gtk::ffi::webkit_get_minor_version(),
+            webkit2gtk::ffi::webkit_get_micro_version(),
+        )
+    };
+    let disable_dmabuf = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER");
+    let force_shm = std::env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM");
+    needs_mirror_invalidation_for(ver, wayland, disable_dmabuf.as_deref(), force_shm.as_deref())
+}
+
+/// Pure decision behind [`needs_mirror_invalidation`].
+///
+/// In WebKitGTK 2.52, `Buffer::paint()` flips `clipRect` for both `BufferSHM` and `BufferGBM`; in
+/// 2.54.0–2.54.1 only `BufferGBM` still flips; 2.54.2 fixes both (`322670@main`). X11 stays on the
+/// `< 2.54.2` gate conservatively (covering Mesa `BufferGBM` and NVIDIA `BufferSHM`), where GTK's
+/// intermediate paint surface grows to the symmetric bounding box (measured within noise on Xorg).
+/// Wayland assumes `BufferEGLImage` (`textureID()`, unaffected) unless `FORCE_SHM` is forced below
+/// 2.54.0, keeping Wayland's intermediate surface tight.
+#[cfg(target_os = "linux")]
+fn needs_mirror_invalidation_for(
+    ver: (u32, u32, u32),
+    wayland: bool,
+    disable_dmabuf: Option<&std::ffi::OsStr>,
+    force_shm: Option<&std::ffi::OsStr>,
+) -> bool {
+    let env_enabled = |v: Option<&std::ffi::OsStr>| v.is_some_and(|s| s != "0");
+    if env_enabled(disable_dmabuf) {
+        return false;
+    }
+    if ver >= (2, 54, 2) {
+        return false;
+    }
+    if !wayland {
+        return true;
+    }
+    ver < (2, 54, 0) && env_enabled(force_shm)
+}
+
+/// Accumulates the bounding box `(min_x, min_y, max_x, max_y)` of `rect` clipped to
+/// `[vx0, vx1) x [vy0, vy1)`.
+#[cfg(target_os = "linux")]
+fn accumulate_clipped_rect(
+    bounds: Option<(i32, i32, i32, i32)>,
+    rect: (i32, i32, i32, i32),
+    view: (i32, i32, i32, i32),
+) -> Option<(i32, i32, i32, i32)> {
+    let (rx, ry, rw, rh) = rect;
+    let (vx0, vy0, vx1, vy1) = view;
+    if rw <= 0 || rh <= 0 || vx1 <= vx0 || vy1 <= vy0 {
+        return bounds;
+    }
+    let x0 = rx.max(vx0);
+    let y0 = ry.max(vy0);
+    let x1 = rx.saturating_add(rw).min(vx1);
+    let y1 = ry.saturating_add(rh).min(vy1);
+    if x1 <= x0 || y1 <= y0 {
+        return bounds;
+    }
+    Some(match bounds {
+        Some((bx0, by0, bx1, by1)) => (bx0.min(x0), by0.min(y0), bx1.max(x1), by1.max(y1)),
+        None => (x0, y0, x1, y1),
+    })
+}
+
+/// A 1x1 anchor pixel at the far vertical edge of `area`'s mirror across `view_h`, in webview-local
+/// logical pixels. Returns `None` when `area` is already symmetric around `view_h / 2` or empty.
+#[cfg(target_os = "linux")]
+fn mirror_damage_anchor(
+    area: (i32, i32, i32, i32),
+    view_w: i32,
+    view_h: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    if view_w <= 0 || view_h <= 0 {
+        return None;
+    }
+    let (x, y, w, h) = area;
+    let x0 = x.clamp(0, view_w);
+    let x1 = x.saturating_add(w).clamp(0, view_w);
+    let y0 = y.clamp(0, view_h);
+    let y1 = y.saturating_add(h).clamp(0, view_h);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let my0 = view_h - y1;
+    let my1 = view_h - y0;
+    if my0 == y0 {
+        return None;
+    }
+    let anchor_y = if my1 > y1 { my1 - 1 } else { my0 };
+    Some((x0, anchor_y, 1, 1))
+}
+
+/// GDK invalidate handler for the toplevel `GtkWindow`.
+///
+/// # Safety
+/// GDK invokes this on the GTK main thread during `gdk_window_invalidate_maybe_recurse_full` with
+/// live `gdk_win` and `region` pointers valid for the duration of the call. `gdk_window_get_user_data`
+/// returns `NULL` once `GtkWindow::unrealize` unregisters the window; checking `GtkWindow`'s GType
+/// ensures `from_glib_borrow` borrows a live `GtkWindow`.
+///
+/// Invariant: every Limusic window hosts a single webview filling `win.child()` (`GtkBox` or
+/// `nativevideo`'s `GtkOverlay`), with no GTK menu bar above it.
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn mirror_invalidate_handler(
+    gdk_win: *mut gtk::gdk::ffi::GdkWindow,
+    region: *mut gtk::cairo::ffi::cairo_region_t,
+) {
+    use gtk::glib::prelude::StaticType;
+    use gtk::glib::translate::{from_glib_borrow, IntoGlib};
+    use gtk::prelude::{BinExt, WidgetExt};
+
+    if gdk_win.is_null() || region.is_null() {
+        return;
+    }
+    let mut user_data: *mut std::ffi::c_void = std::ptr::null_mut();
+    gtk::gdk::ffi::gdk_window_get_user_data(gdk_win, &mut user_data);
+    if user_data.is_null()
+        || gtk::glib::gobject_ffi::g_type_check_instance_is_a(
+            user_data.cast(),
+            gtk::Window::static_type().into_glib(),
+        ) == 0
+    {
+        return;
+    }
+    let win: gtk::glib::translate::Borrowed<gtk::Window> =
+        from_glib_borrow(user_data.cast::<gtk::ffi::GtkWindow>());
+    // The webview fills the window's single child (`GtkBox`, or `GtkOverlay` once `nativevideo`
+    // installs), excluding any client-side titlebar or shadow margins on the toplevel `GdkWindow`.
+    let Some(child) = win.child() else { return };
+    if !child.is_realized() {
+        return;
+    }
+    let alloc = child.allocation();
+    let (vx, vy) = child.translate_coordinates(&*win, 0, 0).unwrap_or((alloc.x(), alloc.y()));
+    let (vw, vh) = (alloc.width(), alloc.height());
+    if vw <= 0 || vh <= 0 {
+        return;
+    }
+    let n = gtk::cairo::ffi::cairo_region_num_rectangles(region);
+    if n <= 0 {
+        return;
+    }
+    let vx1 = vx.saturating_add(vw);
+    let vy1 = vy.saturating_add(vh);
+    let mut bounds = None;
+    let mut rect = gtk::cairo::ffi::cairo_rectangle_int_t { x: 0, y: 0, width: 0, height: 0 };
+    for i in 0..n {
+        gtk::cairo::ffi::cairo_region_get_rectangle(region, i, &mut rect);
+        bounds = accumulate_clipped_rect(
+            bounds,
+            (rect.x, rect.y, rect.width, rect.height),
+            (vx, vy, vx1, vy1),
+        );
+    }
+    let Some((min_x, min_y, max_x, max_y)) = bounds else { return };
+    let local = (
+        min_x.saturating_sub(vx),
+        min_y.saturating_sub(vy),
+        max_x.saturating_sub(min_x),
+        max_y.saturating_sub(min_y),
+    );
+    if let Some((ax, ay, aw, ah)) = mirror_damage_anchor(local, vw, vh) {
+        let mut anchor = gtk::cairo::ffi::cairo_rectangle_int_t {
+            x: vx.saturating_add(ax),
+            y: vy.saturating_add(ay),
+            width: aw,
+            height: ah,
+        };
+        let _ = gtk::cairo::ffi::cairo_region_union_rectangle(region, &mut anchor);
+    }
+}
+
 /// Pull the main window back onto a display if the window-state plugin restored it somewhere that
 /// no longer exists (#459). The plugin keeps a saved position when any one corner lands on a
 /// monitor, so after a layout change the window could come back with only its invisible resize
@@ -942,16 +1179,17 @@ pub fn run() {
         //
         // X11 gets it too (#936). Painted in software there, the music video flickers wherever the
         // page repaints over its hole (the command palette, a hover, any overlay): the mpv surface
-        // under the webview (nativevideo.rs) and the page are no longer presented together. Why
-        // exactly is not pinned down; forced, the flicker is gone (RTX 4090, 595.112.07, Zorin
-        // X11, 1.5.0). It lands on the SHM path above, which Fedora and Arch users on X11 and
-        // NVIDIA already run. The price is every steady animation: 25 points of a core more than
-        // software painting (hovering a shelf 31% -> 57%), measured through XWayland, where 12-15
-        // of those points are Xwayland's own; on Xorg it is unmeasured. Transitions get the
-        // Wayland gain in the same move (navigation p95 40 -> 38 ms, opening the player 14% -> 6%
-        // of frames over 20 ms). On Wayland it is the DMABUF path that Fedora and Arch users on
-        // NVIDIA already run. With Intel drawing on a hybrid laptop the patch sees Mesa and stands
-        // down by itself, so this changes nothing there.
+        // under the webview (nativevideo.rs) and the page are no longer presented together. Forcing
+        // acceleration stops the software-painting flicker and lands on the SHM path above (which
+        // Fedora and Arch users on X11 and NVIDIA already run), while `symmetrize_webkit_damage`
+        // covers the remaining WebKitGTK < 2.54.2 flipped-`clipRect` flicker (WebKit bug 326202).
+        // The price is every steady animation: 25 points of a core more than software painting
+        // (hovering a shelf 31% -> 57%), measured through XWayland, where 12-15 of those points
+        // are Xwayland's own; on Xorg it is unmeasured. Transitions get the Wayland gain in the
+        // same move (navigation p95 40 -> 38 ms, opening the player 14% -> 6% of frames over
+        // 20 ms). On Wayland it is the DMABUF path that Fedora and Arch users on NVIDIA already
+        // run. With Intel drawing on a hybrid laptop the patch sees Mesa and stands down by itself,
+        // so this changes nothing there.
         //
         // ponytail: buy back the X11 points the day the driver backs GBM there.
         if nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
@@ -1023,14 +1261,16 @@ pub fn run() {
         }));
     }
 
-    // Every webview, so a destroyed one gives its web process back on WebKitGTK 2.54 (#572), and
-    // a transparent one stays visible without GL (#728).
+    // Every webview, so a destroyed one gives its web process back on WebKitGTK 2.54 (#572),
+    // a transparent one stays visible without GL (#728), and partial redraws stay vertically
+    // symmetric on WebKitGTK < 2.54.2 (#936).
     #[cfg(target_os = "linux")]
     {
         builder = builder.plugin(
             tauri::plugin::Builder::<_, ()>::new("webview-release")
                 .on_webview_ready(|webview| {
                     opaque_without_gl(&webview);
+                    symmetrize_webkit_damage(&webview);
                     release_on_destroy(&webview);
                 })
                 .build(),
@@ -2079,6 +2319,8 @@ fn spawn_event_pump(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use super::{accumulate_clipped_rect, mirror_damage_anchor, needs_mirror_invalidation_for};
     use super::{close_hides, PositionThrottle};
     use std::time::{Duration, Instant};
 
@@ -2202,5 +2444,126 @@ mod tests {
         let mut t = PositionThrottle::new();
         // NaN last_pos (fresh throttle) → always emits on the very first tick, even at t=now.
         assert!(t.should_emit(5.0, Instant::now()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mirror_damage_anchor_exhaustive_small_grid() {
+        for view_h in 1..=12 {
+            for view_w in [1, 5] {
+                for y in -2..=(view_h + 2) {
+                    for h in -1..=(view_h + 4) {
+                        for (x, w) in [(-2, 1), (-1, 4), (0, view_w), (view_w - 1, 3), (view_w, 2)]
+                        {
+                            let vis_xs: Vec<i32> =
+                                (0..view_w).filter(|&px| px >= x && px < x + w).collect();
+                            let vis_ys: Vec<i32> =
+                                (0..view_h).filter(|&py| py >= y && py < y + h).collect();
+                            let anchor = mirror_damage_anchor((x, y, w, h), view_w, view_h);
+                            if vis_xs.is_empty() || vis_ys.is_empty() {
+                                assert_eq!(anchor, None);
+                                continue;
+                            }
+                            let min_x = *vis_xs.first().unwrap();
+                            let min_y = *vis_ys.first().unwrap();
+                            let max_y_excl = *vis_ys.last().unwrap() + 1;
+                            let already_sym = min_y + max_y_excl == view_h;
+                            match anchor {
+                                None => assert!(already_sym),
+                                Some((ax, ay, aw, ah)) => {
+                                    assert!(!already_sym);
+                                    assert_eq!((aw, ah), (1, 1));
+                                    assert_eq!(ax, min_x);
+                                    assert!((0..view_w).contains(&ax));
+                                    assert!((0..view_h).contains(&ay));
+                                    let u0 = min_y.min(ay);
+                                    let u1 = max_y_excl.max(ay + 1);
+                                    // Flipped clipRect `[view_h - u1, view_h - u0)` equals `[u0, u1)`.
+                                    assert_eq!(u0 + u1, view_h);
+                                    assert!(view_h - u1 <= min_y && view_h - u0 >= max_y_excl);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mirror_damage_anchor_real_geometries_and_overflow() {
+        // 1400x820 video hole, 1920x1024 video hole, bottom seekbar, top-right Queue/Lyrics tabs.
+        assert_eq!(mirror_damage_anchor((279, 134, 666, 379), 1400, 820), Some((279, 685, 1, 1)));
+        assert_eq!(mirror_damage_anchor((290, 108, 1054, 595), 1920, 1024), Some((290, 915, 1, 1)));
+        assert_eq!(mirror_damage_anchor((500, 785, 400, 20), 1400, 820), Some((500, 15, 1, 1)));
+        assert_eq!(mirror_damage_anchor((990, 55, 360, 30), 1400, 820), Some((990, 764, 1, 1)));
+        // Fullscreen theater mode with 1px slack is already symmetric.
+        assert_eq!(mirror_damage_anchor((-1, -1, 1922, 1026), 1920, 1024), None);
+        // Asymmetric negative clamp and saturating overflow.
+        assert_eq!(mirror_damage_anchor((-5, -5, 200, 100), 1000, 800), Some((0, 799, 1, 1)));
+        assert_eq!(
+            mirror_damage_anchor((10, 10, i32::MAX, i32::MAX), 1000, 800),
+            Some((10, 0, 1, 1))
+        );
+        assert_eq!(mirror_damage_anchor((i32::MAX - 10, i32::MAX - 10, 100, 100), 1000, 800), None);
+        assert_eq!(mirror_damage_anchor((0, 0, 100, 100), 0, 800), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn accumulate_clipped_rect_ignores_csd_and_unions_stay_symmetric() {
+        // Webview offset by CSD margins/headerbar at (26, 63), size 1400x820.
+        let view = (26, 63, 26 + 1400, 63 + 820);
+        // Headerbar damage above the webview is ignored.
+        let b = accumulate_clipped_rect(None, (0, 0, 1452, 60), view);
+        assert_eq!(b, None);
+        // Video hole + top-right tabs inside the webview.
+        let b = accumulate_clipped_rect(b, (26 + 279, 63 + 134, 666, 379), view);
+        let b = accumulate_clipped_rect(b, (26 + 990, 63 + 55, 360, 30), view);
+        let (x0, y0, x1, y1) = b.unwrap();
+        assert_eq!((x0 - 26, y0 - 63, x1 - x0, y1 - y0), (279, 55, 1071, 458));
+
+        // Symmetry closure: augmenting two separate frames (e.g. video + progress bar, or GTK 3
+        // GLX buffer-age history) yields a combined bounding box that is still symmetric.
+        let view_w = 1400;
+        let view_h = 820;
+        let r1 = (279, 134, 666, 379);
+        let a1 = mirror_damage_anchor(r1, view_w, view_h).unwrap();
+        let r2 = (500, 785, 400, 20);
+        let a2 = mirror_damage_anchor(r2, view_w, view_h).unwrap();
+        let mut combined = None;
+        for r in [r1, a1, r2, a2] {
+            combined = accumulate_clipped_rect(combined, r, (0, 0, view_w, view_h));
+        }
+        let (cx0, cy0, cx1, cy1) = combined.unwrap();
+        assert_eq!(mirror_damage_anchor((cx0, cy0, cx1 - cx0, cy1 - cy0), view_w, view_h), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn needs_mirror_invalidation_matrix() {
+        use std::ffi::OsStr;
+        let on = Some(OsStr::new("1"));
+        let empty = Some(OsStr::new(""));
+        let off = Some(OsStr::new("0"));
+
+        // X11 affected below 2.54.2, fixed from 2.54.2 on.
+        assert!(needs_mirror_invalidation_for((2, 52, 6), false, None, None));
+        assert!(needs_mirror_invalidation_for((2, 54, 0), false, None, None));
+        assert!(needs_mirror_invalidation_for((2, 54, 1), false, None, None));
+        assert!(!needs_mirror_invalidation_for((2, 54, 2), false, None, None));
+        assert!(!needs_mirror_invalidation_for((2, 56, 0), false, None, None));
+        // WEBKIT_DISABLE_DMABUF_RENDERER disables the accelerated backing store for any non-"0".
+        assert!(!needs_mirror_invalidation_for((2, 52, 6), false, on, None));
+        assert!(!needs_mirror_invalidation_for((2, 52, 6), false, empty, None));
+        assert!(needs_mirror_invalidation_for((2, 52, 6), false, off, None));
+        // Wayland stays untouched unless FORCE_SHM is active below 2.54.0.
+        assert!(!needs_mirror_invalidation_for((2, 52, 6), true, None, None));
+        assert!(!needs_mirror_invalidation_for((2, 52, 6), true, None, off));
+        assert!(needs_mirror_invalidation_for((2, 52, 6), true, None, on));
+        assert!(needs_mirror_invalidation_for((2, 52, 6), true, None, empty));
+        assert!(!needs_mirror_invalidation_for((2, 54, 0), true, None, on));
+        assert!(!needs_mirror_invalidation_for((2, 54, 1), true, None, on));
     }
 }
