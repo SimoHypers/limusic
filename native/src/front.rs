@@ -141,6 +141,7 @@ icons!(
     Add01Icon,
     Alert02Icon,
     AlertCircleIcon,
+    ArrowAllDirectionIcon,
     ArrowDown01Icon,
     ArrowDown02Icon,
     ArrowDownRight01Icon,

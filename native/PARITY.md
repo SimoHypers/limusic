@@ -89,6 +89,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Long translations stay in their space: Settings titles wrap before their control, the
       sidebar's chips wrap, labels beside a count or a button are cut, wide tab bars scroll (b341b122)
 - [x] Command palette (18ffbefd)
+- [x] Middle-click autoscroll, as WebView2 does on Windows: hold and drag, or click and move,
+      both ways, every scroller (COMMIT; not yet checked on Windows)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one

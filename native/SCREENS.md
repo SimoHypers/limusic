@@ -613,6 +613,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   top reads the offset. Hiding copies on every scroll (`hover::WHEELS`) traded that for a blink and
   a replayed zoom. The fix is the read, `hover::follow_list`; when one page misbehaves and its
   twin does not, compare what their `render` reads before touching the shared code.
+- **A synthetic wheel step reaches every scroller: dispatch a `ScrollDelta::Pixels` `ScrollEvent`
+  at the pointer from a clock of its own** (`motion::smooth_wheel`, `autoscroll`). Never send one
+  with no vertical part: a scroller that only goes up and down and lacks `restrict_scroll_to_axis`
+  reads a sideways step as a vertical one. A window-wide gesture listens in the capture phase from a
+  `canvas` in a small view the shell draws (middle-click autoscroll, 2026-12-15).
 - **`window.start_window_move()` does nothing on Windows** in the pinned GPUI: only macOS and
   Linux implement it. Windows moves a window only from a `WindowControlArea::Drag` hitbox, and its
   hit test counts every hitbox under the pointer, so one over a whole card also takes the presses of
