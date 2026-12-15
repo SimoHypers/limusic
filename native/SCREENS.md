@@ -613,3 +613,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   top reads the offset. Hiding copies on every scroll (`hover::WHEELS`) traded that for a blink and
   a replayed zoom. The fix is the read, `hover::follow_list`; when one page misbehaves and its
   twin does not, compare what their `render` reads before touching the shared code.
+- **`window.start_window_move()` does nothing on Windows** in the pinned GPUI: only macOS and
+  Linux implement it. Windows moves a window only from a `WindowControlArea::Drag` hitbox, and its
+  hit test counts every hitbox under the pointer, so one over a whole card also takes the presses of
+  the controls on it. The mini player posts `WM_SYSCOMMAND` `SC_MOVE | HTCAPTION` itself
+  (`mini::start_move`); anything else that moves a window from a press does the same.
