@@ -38,6 +38,11 @@ pub struct Update {
 }
 
 impl Update {
+    /// A made-up offer, for the bell's samples (`LIMUSIC_BELL_DEMO`, debug builds).
+    pub fn sample(version: &str) -> Self {
+        Update { version: version.into(), url: String::new(), signature: String::new() }
+    }
+
     /// Its release on GitHub, for the notes and the manual download.
     pub fn page(&self) -> String {
         release_page(&self.version)

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use chrono::Datelike as _;
 use innertube::models::browse::ArtistPage;
 use innertube::BrowseItem;
 use limusic_core::state::AppState;
@@ -25,6 +26,9 @@ pub struct Known {
     pub banner: Option<String>,
     /// Their newest album or single (`newest`).
     pub latest: Option<BrowseItem>,
+    /// Their releases dated this year or last (`recent`), which the bell compares between reads
+    /// (`bell::releases`). `None` for a page kept before they were.
+    pub recent: Option<Vec<BrowseItem>>,
     /// When the page was read, in unix seconds.
     pub at: i64,
 }
@@ -48,6 +52,7 @@ pub fn load() -> HashMap<String, Known> {
                 avatar: text(&v, "avatar"),
                 banner: text(&v, "banner"),
                 latest: serde_json::from_value(v["latest"].clone()).ok(),
+                recent: serde_json::from_value(v["recent"].clone()).ok(),
                 at: v["at"].as_i64().unwrap_or(0),
             };
             (id, known)
@@ -65,6 +70,7 @@ fn save(map: &HashMap<String, Known>) {
                 "avatar": k.avatar,
                 "banner": k.banner,
                 "latest": k.latest,
+                "recent": k.recent,
                 "at": k.at,
             });
             (id.clone(), v)
@@ -89,7 +95,12 @@ pub fn stale(known: &HashMap<String, Known>, ids: &[String], now: i64) -> Vec<St
 /// them, keeps them, and gives back all that is kept. The first that fails ends the run: what is
 /// left waits for the next visit rather than pressing on against a refusing YouTube.
 pub async fn refresh(st: Arc<AppState>, ids: Vec<String>, now: i64) -> HashMap<String, Known> {
+    // Home and the bell both read and rewrite the file: one at a time, or one loses the other's.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
     let mut known = load();
+    // The other run may have read some of them while this one waited.
+    let ids = stale(&known, &ids, now);
     let Ok(client) = limusic_core::pages::metadata_client(&st) else { return known };
     for id in ids.into_iter().take(ASK) {
         match st.it.artist(client, &id).await {
@@ -99,6 +110,7 @@ pub async fn refresh(st: Arc<AppState>, ids: Vec<String>, now: i64) -> HashMap<S
                     avatar: page.avatar.clone(),
                     banner: page.thumbnail.clone(),
                     latest: newest(&page),
+                    recent: Some(recent(&page, now)),
                     at: now,
                 };
                 known.insert(id, k);
@@ -123,6 +135,18 @@ pub(super) fn newest(page: &ArtistPage) -> Option<BrowseItem> {
         .filter_map(|i| Some((year(i)?, i)))
         .min_by_key(|(y, _)| std::cmp::Reverse(*y))
         .map(|(_, i)| i.clone())
+}
+
+/// An artist's releases dated this year or last, each once: what a new one is told apart from.
+fn recent(page: &ArtistPage, now: i64) -> Vec<BrowseItem> {
+    let this_year = chrono::DateTime::from_timestamp(now, 0).map_or(0, |d| d.year());
+    let mut out: Vec<BrowseItem> = Vec::new();
+    for item in page.sections.iter().flat_map(|c| &c.items).filter(|i| i.kind == "album") {
+        if year(item).is_some_and(|y| y >= this_year - 1) && !out.iter().any(|o| o.id == item.id) {
+            out.push(item.clone());
+        }
+    }
+    out
 }
 
 /// The year a release card's subtitle names ("Single • 2025", "2019").
@@ -185,6 +209,9 @@ mod tests {
             ],
         };
         assert_eq!(newest(&page).map(|i| i.id), Some("new".to_owned()));
+        // Read in 2026 (2026-01-01 UTC): 2025 and 2026 are recent, 2019 and an undated card not.
+        let ids: Vec<String> = recent(&page, 1_767_225_600).into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, ["new", "also"]);
         assert_eq!(year(&card("x", "EP • 1999 • 4 songs")), Some(1999));
         assert_eq!(year(&card("x", "12345 views")), None);
     }

@@ -1121,7 +1121,7 @@ pub async fn my_rejection(state: &AppState, video_id: &str) -> Option<Rejection>
 
 /// What a reviewer decided about this account's lyrics: a reject, a takedown, or an approval that
 /// fixed the lines or came with a word. Never who decided it.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Note {
     pub id: i64,
     pub revision: i64,

@@ -1,0 +1,864 @@
+//! The bell in Home's header and the card it opens: what came in for this listener. An update to
+//! install, the update that just installed, new releases from the artists the account subscribes
+//! to, and what reviewers decided about their Limusic Lyrics (the web keeps those last ones in
+//! Settings ▸ Contributing only).
+//!
+//! Releases cost no request of their own beyond the artists' pages Home already keeps
+//! (`artists::refresh`, at most every three days an artist): a release is new when a page read
+//! again lists one it did not list before. The first read of an artist only learns what is there.
+
+use std::collections::HashMap;
+
+use gpui::{
+    div, img, prelude::*, px, Anchor, AnyElement, App, Entity, FontWeight, Global, Hsla, Window,
+};
+use gpui_component::button::ButtonVariants as _;
+use gpui_component::popover::Popover;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::BrowseItem;
+use limusic_core::limusic::Note;
+use limusic_core::state::AppState;
+
+use super::artists::{self, Known};
+use super::stats::Dates;
+use super::tracks::Hi;
+use super::updates::{self, Updates};
+use super::widgets::{button, icon, placeholder, thumb};
+use super::{cards, covers, motion, nav};
+use crate::i18n::{t, tf};
+use crate::theme;
+use crate::update::{self, Update};
+
+/// The first look waits for Home's own requests; then one every six hours.
+const FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(90);
+const EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+/// The most notices kept on disk, newest first.
+const KEEP: usize = 50;
+const PANEL_W: f32 = 380.;
+const PIC: f32 = 40.;
+
+/// A notice kept between sessions.
+#[derive(Clone, Debug)]
+enum Item {
+    /// `item` came out, by `artist` (their name).
+    Release { artist: String, item: BrowseItem, at: i64 },
+    /// This copy was updated to `version`.
+    Updated { version: String, at: i64 },
+}
+
+impl Item {
+    fn at(&self) -> i64 {
+        match self {
+            Item::Release { at, .. } | Item::Updated { at, .. } => *at,
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Item::Release { item, .. } => format!("r:{}", item.id),
+            Item::Updated { version, .. } => format!("u:{version}"),
+        }
+    }
+}
+
+pub(super) struct Bell {
+    open: bool,
+    items: Vec<Item>,
+    /// The reviewers' notes, as Limusic Lyrics keeps them (it keeps what is read, too).
+    notes: Vec<Note>,
+    /// Every kept notice at or before this is read.
+    read_at: i64,
+    /// The update whose notice was seen; the banner keeps its own ✕.
+    update_seen: Option<String>,
+    /// What was unread when the card opened: their dots stay while it is open.
+    lit: Vec<String>,
+    /// The releases already known of each subscribed artist, by channel.
+    seen: HashMap<String, Vec<String>>,
+    /// A look at the releases is owed (`releases`), and one is out.
+    due: bool,
+    asking: bool,
+    /// Filled with samples (`LIMUSIC_BELL_DEMO`): never saved, never asks anything.
+    demo: bool,
+}
+
+/// The bell, for whoever draws it. Its view observes it: the count and the card follow it.
+pub(super) struct Model(pub Entity<Bell>);
+
+impl Global for Model {}
+
+pub(super) fn model(cx: &App) -> Entity<Bell> {
+    cx.global::<Model>().0.clone()
+}
+
+fn path() -> std::path::PathBuf {
+    crate::data_dir().join("native-notifications.json")
+}
+
+fn load() -> (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>) {
+    let v: serde_json::Value = std::fs::read(path())
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let items = v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let at = i["at"].as_i64()?;
+            let text = |k: &str| i[k].as_str().map(str::to_owned);
+            Some(match i["kind"].as_str()? {
+                "release" => Item::Release {
+                    artist: text("artist")?,
+                    item: serde_json::from_value(i["item"].clone()).ok()?,
+                    at,
+                },
+                "updated" => Item::Updated { version: text("version")?, at },
+                _ => return None,
+            })
+        })
+        .collect();
+    let seen = serde_json::from_value(v["seen"].clone()).unwrap_or_default();
+    let update_seen = v["update_seen"].as_str().map(str::to_owned);
+    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen)
+}
+
+impl Bell {
+    /// Written whole and moved into place, as `artists::save`.
+    fn save(&self) {
+        if self.demo {
+            return;
+        }
+        let items: Vec<serde_json::Value> = self
+            .items
+            .iter()
+            .map(|i| match i {
+                Item::Release { artist, item, at } => {
+                    serde_json::json!({ "kind": "release", "artist": artist, "item": item, "at": at })
+                }
+                Item::Updated { version, at } => {
+                    serde_json::json!({ "kind": "updated", "version": version, "at": at })
+                }
+            })
+            .collect();
+        let json = serde_json::json!({
+            "items": items,
+            "read_at": self.read_at,
+            "update_seen": self.update_seen,
+            "seen": self.seen,
+        });
+        let tmp = path().with_extension("json.tmp");
+        let written = serde_json::to_vec(&json)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(&tmp, bytes))
+            .and_then(|_| std::fs::rename(&tmp, path()));
+        if let Err(e) = written {
+            tracing::warn!("bell: could not keep the notifications: {e}");
+        }
+    }
+
+    /// The keys of what is unread, the update offered among them.
+    fn unread(&self, offered: Option<&Update>) -> Vec<String> {
+        let update = offered
+            .filter(|u| self.update_seen.as_deref() != Some(u.version.as_str()))
+            .map(|u| format!("a:{}", u.version));
+        let items = self.items.iter().filter(|i| i.at() > self.read_at).map(Item::key);
+        let notes = self.notes.iter().filter(|n| n.unread).map(|n| format!("n:{}", n.id));
+        update.into_iter().chain(items).chain(notes).collect()
+    }
+}
+
+/// The update on offer, as the banner has it but whether or not its ✕ was pressed.
+fn offered(cx: &App) -> Option<Update> {
+    cx.try_global::<Updates>().and_then(|u| u.available.clone())
+}
+
+pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
+    let (mut items, read_at, update_seen, seen) = load();
+    // An update just installed says so once, with its notes a click away. A first launch has
+    // nothing to compare with.
+    let version = env!("CARGO_PKG_VERSION");
+    let last = state.db.get_setting("native_last_version");
+    if last.as_deref() != Some(version) {
+        if last.is_some() {
+            let at = chrono::Utc::now().timestamp();
+            items.insert(0, Item::Updated { version: version.into(), at });
+            items.truncate(KEEP);
+        }
+        state.db.set_setting("native_last_version", version);
+    }
+    let demo = cfg!(debug_assertions) && std::env::var_os("LIMUSIC_BELL_DEMO").is_some();
+    let mut bell = Bell {
+        open: false,
+        items,
+        notes: Vec::new(),
+        read_at,
+        update_seen,
+        lit: Vec::new(),
+        seen,
+        due: false,
+        asking: false,
+        demo,
+    };
+    if demo {
+        samples(&mut bell, state, cx);
+    }
+    bell.save();
+    let bell = cx.new(|_| bell);
+    cx.set_global(Model(bell.clone()));
+    // An update found, or installing: the count and its row follow.
+    let b = bell.clone();
+    cx.observe_global::<Updates>(move |cx| b.update(cx, |_, cx| cx.notify())).detach();
+    if demo {
+        return;
+    }
+    // The subscriptions arrived, or were asked for by `look`.
+    cx.observe(library, |_, cx| releases(cx)).detach();
+    let library = library.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(FIRST_AFTER).await;
+        loop {
+            cx.update(|cx| look(&library, cx));
+            cx.background_executor().timer(EVERY).await;
+        }
+    })
+    .detach();
+}
+
+/// `LIMUSIC_BELL_DEMO=1` (debug builds): a sample of every kind, to judge the card by eye. The
+/// releases are the newest Home keeps for the artists it knows, the notes are on songs from this
+/// device's history, the update on offer is made up.
+fn samples(bell: &mut Bell, state: &AppState, cx: &mut App) {
+    let now = chrono::Utc::now().timestamp();
+    cx.update_global::<Updates, _>(|u, _| u.available = Some(Update::sample("2.0.0-alpha.9")));
+    let ago = [5 * 60, 26 * 3_600, 9 * 86_400];
+    let mut items: Vec<Item> = artists::load()
+        .into_values()
+        .filter(|k| !k.name.is_empty())
+        .filter_map(|k| Some((k.name, k.latest?)))
+        .zip(ago)
+        .map(|((artist, item), ago)| Item::Release { artist, item, at: now - ago })
+        .collect();
+    let version = env!("CARGO_PKG_VERSION").to_owned();
+    items.push(Item::Updated { version, at: now - 3 * 3_600 });
+    bell.items = items;
+    // Under two days old is unread.
+    bell.read_at = now - 2 * 86_400;
+    let mut songs: Vec<innertube::SongItem> = Vec::new();
+    for (json, ..) in state.db.listened_songs(now - 90 * 86_400, now) {
+        let Ok(song) = serde_json::from_str::<innertube::SongItem>(&json) else { continue };
+        if !songs.iter().any(|s| s.video_id == song.video_id) {
+            songs.push(song);
+        }
+    }
+    let note = |ix: usize, verdict: &str, fixed: bool, reason: Option<&str>, at: i64| {
+        let song = songs.get(ix).cloned().unwrap_or_default();
+        Note {
+            id: ix as i64 + 1,
+            revision: 0,
+            video_id: song.video_id,
+            title: song.title,
+            artist: song.artists,
+            verdict: verdict.into(),
+            fixed,
+            reason: reason.map(str::to_owned),
+            at: now - at,
+            unread: at < 2 * 86_400,
+        }
+    };
+    bell.notes = vec![
+        note(0, "reject", false, Some("The timing drifts after the second chorus."), 40 * 60),
+        note(1, "approve", true, None, 4 * 86_400),
+        note(2, "takedown", false, None, 12 * 86_400),
+    ];
+}
+
+/// One look: the reviewers' notes, and the releases once the subscriptions are here.
+fn look(library: &Entity<crate::model::Library>, cx: &mut App) {
+    let st = nav::state(cx);
+    let bell = model(cx);
+    // Signed out of Limusic Lyrics this asks nothing: `notes` fails before any request.
+    let job = limusic_core::rt::spawn({
+        let st = st.clone();
+        async move { limusic_core::limusic::notes(&st).await }
+    });
+    let b = bell.clone();
+    cx.spawn(async move |cx| {
+        let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        b.update(cx, |b, cx| match got {
+            Ok(notes) => {
+                b.notes = notes;
+                cx.notify();
+            }
+            Err(e) if e == "unauthorized" && !b.notes.is_empty() => {
+                b.notes.clear();
+                cx.notify();
+            }
+            // Unreachable: the last ones stay.
+            Err(_) => {}
+        });
+    })
+    .detach();
+
+    bell.update(cx, |b, _| b.due = true);
+    let lib = library.read(cx);
+    let ask = lib.loaded && !lib.extras_loaded && !lib.extras_loading;
+    // Asked for here once a look, never from the observer: a failing load would ask forever.
+    if ask && st.it.is_logged_in() {
+        library.update(cx, |l, cx| l.load_extras(&st, cx));
+    }
+    releases(cx);
+}
+
+/// Reads the pages of the subscribed artists that are stale, then compares (`compare`). Waits for
+/// the subscriptions to have loaded, and does nothing unless a look asked for it.
+fn releases(cx: &mut App) {
+    let bell = model(cx);
+    let lib = cx.global::<nav::Ui>().library.read(cx);
+    let b = bell.read(cx);
+    if !b.due || b.asking || !lib.extras_loaded {
+        return;
+    }
+    let subs: Vec<(String, String)> =
+        lib.subscriptions.iter().map(|a| (a.id.clone(), a.title.clone())).collect();
+    bell.update(cx, |b, _| {
+        b.due = false;
+        b.asking = true;
+    });
+    let st = nav::state(cx);
+    let now = chrono::Utc::now().timestamp();
+    let ids: Vec<String> = subs.iter().map(|(id, _)| id.clone()).collect();
+    let job = limusic_core::rt::spawn(async move {
+        let known = artists::load();
+        let stale = artists::stale(&known, &ids, now);
+        if stale.is_empty() {
+            known
+        } else {
+            artists::refresh(st, stale, now).await
+        }
+    });
+    cx.spawn(async move |cx| {
+        let known = job.await.unwrap_or_default();
+        bell.update(cx, |b, cx| {
+            b.asking = false;
+            // Dated when found, not when asked: a card opened meanwhile has not shown them.
+            let found = chrono::Utc::now().timestamp().max(b.read_at + 1);
+            if compare(&mut b.seen, &mut b.items, &subs, &known, found) {
+                // Arriving in the open card: their dots, as the ones it opened with.
+                if b.open {
+                    let new: Vec<String> =
+                        b.items.iter().filter(|i| i.at() == found).map(Item::key).collect();
+                    b.lit.extend(new);
+                }
+                b.save();
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Puts each release a subscribed artist's page lists for the first time into `items`, newest
+/// first, and remembers it in `seen`. An artist met for the first time is only learned, and one
+/// no longer subscribed is forgotten. True when anything changed.
+fn compare(
+    seen: &mut HashMap<String, Vec<String>>,
+    items: &mut Vec<Item>,
+    subs: &[(String, String)],
+    known: &HashMap<String, Known>,
+    now: i64,
+) -> bool {
+    let before = seen.len();
+    seen.retain(|id, _| subs.iter().any(|(s, _)| s == id));
+    let mut changed = seen.len() != before;
+    for (id, title) in subs {
+        let Some(k) = known.get(id) else { continue };
+        // A page kept before releases were: wait for its next read.
+        let Some(recent) = &k.recent else { continue };
+        let Some(had) = seen.get_mut(id) else {
+            seen.insert(id.clone(), recent.iter().map(|r| r.id.clone()).collect());
+            changed = true;
+            continue;
+        };
+        for r in recent {
+            if had.contains(&r.id) {
+                continue;
+            }
+            // Kept for good: a release that drops off the page and comes back is not new again.
+            had.push(r.id.clone());
+            let artist = if k.name.is_empty() { title.clone() } else { k.name.clone() };
+            items.insert(0, Item::Release { artist, item: r.clone(), at: now });
+            changed = true;
+        }
+    }
+    items.truncate(KEEP);
+    changed
+}
+
+fn set_open(open: bool, cx: &mut App) {
+    let up = offered(cx);
+    let bell = model(cx);
+    if bell.read(cx).open == open {
+        return;
+    }
+    let mut seen_note = None;
+    bell.update(cx, |b, cx| {
+        b.open = open;
+        if open {
+            b.lit = b.unread(up.as_ref());
+            b.read_at = chrono::Utc::now().timestamp();
+            b.update_seen = up.map(|u| u.version);
+            b.save();
+            // Newest first: the first is as far as there is to read.
+            seen_note = b.notes.first().filter(|n| n.unread).map(|n| n.id);
+            b.notes.iter_mut().for_each(|n| n.unread = false);
+        } else {
+            b.lit.clear();
+        }
+        cx.notify();
+    });
+    if let Some(last) = seen_note {
+        let st = nav::state(cx);
+        limusic_core::rt::spawn(async move {
+            if let Err(e) = limusic_core::limusic::notes_seen(&st, last).await {
+                tracing::info!("bell: the notes stay unread on the service: {e}");
+            }
+        });
+    }
+}
+
+/// The bell and the card it opens, with the unread count over its corner. The view drawing it
+/// observes `model(cx)`.
+pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let bell = model(cx);
+    let (count, open) = {
+        let b = bell.read(cx);
+        (b.unread(offered(cx).as_ref()).len(), b.open)
+    };
+    let shown = motion::follow(
+        "bell-count",
+        count > 0,
+        motion::fast(cx),
+        motion::enter(cx),
+        false,
+        window,
+        cx,
+    );
+    let trigger = button("home-bell")
+        .outline()
+        .icon(Icon::new(Hi("Notification01Icon")))
+        .with_size(px(20. / 0.75))
+        .size(px(36.))
+        .tooltip(t("notifications.title"));
+    let theme = cx.theme();
+    let badge = (count > 0).then(|| {
+        div()
+            .absolute()
+            .top(px(-4.))
+            .right(px(-4.))
+            .min_w(px(18.))
+            .h(px(18.))
+            .px(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_2()
+            .border_color(theme.background)
+            .bg(theme.primary)
+            .text_color(theme.primary_foreground)
+            .text_size(px(10.5))
+            .font_weight(FontWeight::BOLD)
+            .opacity(shown)
+            .child(if count > 9 { "9+".to_owned() } else { count.to_string() })
+    });
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            Popover::new("home-bell-card")
+                .anchor(Anchor::TopRight)
+                .open(open)
+                .on_open_change(|open, _, cx| set_open(*open, cx))
+                .trigger(trigger)
+                .w(px(PANEL_W))
+                .p_0()
+                .rounded(theme::radius_xl())
+                .content(move |_, _, cx| card(&bell, cx)),
+        )
+        .children(badge)
+}
+
+/// What a row of the card shows, newest first after the update on offer.
+enum Entry {
+    Offered(Update),
+    Kept(Item),
+    Note(Note),
+}
+
+fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
+    let b = bell.read(cx);
+    let mut dated: Vec<(i64, Entry)> =
+        b.items.iter().map(|i| (i.at(), Entry::Kept(i.clone()))).collect();
+    dated.extend(b.notes.iter().map(|n| (n.at, Entry::Note(n.clone()))));
+    dated.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let entries: Vec<Entry> = offered(cx)
+        .map(Entry::Offered)
+        .into_iter()
+        .chain(dated.into_iter().map(|(_, e)| e))
+        .collect();
+    let lit = b.lit.clone();
+    let theme = cx.theme();
+    let head = div()
+        .px_4()
+        .pt_3()
+        .pb_2()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(t("notifications.title"));
+    if entries.is_empty() {
+        return div()
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .px_6()
+                    .pt_4()
+                    .pb_8()
+                    .text_center()
+                    .child(
+                        div()
+                            .size(px(44.))
+                            .mb_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(theme.muted)
+                            .child(
+                                icon("Notification01Icon")
+                                    .size(px(20.))
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t("notifications.empty")),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(t("notifications.empty_hint")),
+                    ),
+            )
+            .into_any_element();
+    }
+    let st = nav::state(cx);
+    let dates = Dates::new(crate::i18n::current(st.db.get_setting("locale").as_deref()));
+    let now = chrono::Utc::now().timestamp();
+    let rows: Vec<AnyElement> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(ix, e)| entry(ix, e, &lit, &dates, now, cx))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .child(head)
+        .child(
+            div()
+                .id("home-bell-list")
+                .max_h(px(440.))
+                .overflow_y_scroll()
+                .px_1p5()
+                .pb_1p5()
+                .flex()
+                .flex_col()
+                .children(rows),
+        )
+        .into_any_element()
+}
+
+fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, primary) = (theme.muted_foreground, theme.primary);
+    let line =
+        |s: String| div().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(s);
+    let detail = |s: String| div().text_xs().line_clamp(2).text_color(muted).child(s);
+    match e {
+        Entry::Offered(up) => {
+            let page = up.page();
+            let actions = div()
+                .mt_2()
+                .flex()
+                .gap_2()
+                .child(updates::action("home-bell-install", &up, cx))
+                .child(
+                    button("home-bell-notes")
+                        .ghost()
+                        .px_3()
+                        .label(t("settings.sections.whats_new"))
+                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                );
+            let key = format!("a:{}", up.version);
+            let body = div()
+                .child(line(tf("settings.about.update_available", &[("version", &up.version)])))
+                .child(actions);
+            row(
+                ix,
+                mark("Download04Icon", primary),
+                body,
+                None,
+                lit.contains(&key),
+                None,
+                dates,
+                now,
+                cx,
+            )
+        }
+        Entry::Kept(item) => {
+            let key = item.key();
+            let at = item.at();
+            match item {
+                Item::Release { artist, item, .. } => {
+                    let picture = match item.thumbnail.as_deref() {
+                        Some(url) => picture(covers::net(thumb(url, 96)), cx),
+                        None => placeholder(px(PIC), theme::radius_md(), cx).into_any_element(),
+                    };
+                    let sub = match item.subtitle.as_deref() {
+                        Some(s) => format!("{} · {s}", item.title),
+                        None => item.title.clone(),
+                    };
+                    let body = div()
+                        .child(line(tf("notifications.new_release", &[("artist", &artist)])))
+                        .child(detail(sub));
+                    let go: Click = Box::new(move |cx| cards::open_item(&item, cx));
+                    row(ix, picture, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                }
+                Item::Updated { version, .. } => {
+                    let body = div()
+                        .child(line(tf("notifications.updated", &[("version", &version)])))
+                        .child(detail(t("notifications.updated_hint")));
+                    let go: Click =
+                        Box::new(move |cx| cx.open_url(&update::release_page(&version)));
+                    let m = mark("SparklesIcon", primary);
+                    row(ix, m, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                }
+            }
+        }
+        Entry::Note(n) => {
+            let key = format!("n:{}", n.id);
+            let (badge, colour) = match (n.verdict.as_str(), n.fixed) {
+                ("reject", _) => ("limusic.note_rejected", theme.danger),
+                ("takedown", _) => ("limusic.note_taken_down", theme.danger),
+                (_, true) => ("limusic.note_fixed", primary),
+                _ => ("limusic.note_approved", primary),
+            };
+            let said = match (&n.reason, n.verdict.as_str()) {
+                (Some(r), _) => tf("limusic.note_quote", &[("reason", r)]),
+                (None, "approve") => t("limusic.note_fixed_silent"),
+                _ => t("limusic.note_no_reason"),
+            };
+            // YouTube's thumbnail for the video, 16:9: the square crops its middle, the cover.
+            let valid = n.video_id.len() == 11
+                && n.video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            let picture = if valid {
+                picture(
+                    covers::net(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", n.video_id)),
+                    cx,
+                )
+            } else {
+                placeholder(px(PIC), theme::radius_md(), cx).into_any_element()
+            };
+            let title = if n.artist.is_empty() {
+                n.title.clone()
+            } else {
+                format!("{} · {}", n.title, n.artist)
+            };
+            let body = div()
+                .child(
+                    div().flex().items_center().gap_2().child(line(title).flex_1()).child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .rounded(theme::radius_4xl())
+                            .bg(colour.opacity(0.14))
+                            .text_color(colour)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t(badge)),
+                    ),
+                )
+                .child(detail(said));
+            // shortcut: a note opens nothing yet; once the native Contributing tab or the lyrics
+            // editor lands, a click opens it on this song (the web opens Settings ▸ Contributing).
+            row(ix, picture, body, Some(n.at), lit.contains(&key), None, dates, now, cx)
+        }
+    }
+}
+
+type Click = Box<dyn Fn(&mut App)>;
+
+/// One row: the picture, the words, and on the right how long ago and the unread dot. A row that
+/// goes somewhere washes in on hover and closes the card on its click.
+#[allow(clippy::too_many_arguments)]
+fn row(
+    ix: usize,
+    picture: AnyElement,
+    body: gpui::Div,
+    at: Option<i64>,
+    unread: bool,
+    go: Option<Click>,
+    dates: &Dates,
+    now: i64,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let side = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap_1p5()
+        .pt(px(2.))
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .children(at.map(|at| ago(at, now, dates)))
+        .when(unread, |d| d.child(div().size(px(8.)).rounded_full().bg(theme.primary)));
+    let accent = theme.accent;
+    let radius = theme::radius_lg();
+    motion::hovered(("home-bell-row", ix), move |h, _, _| {
+        let lit = if go.is_some() { h.t } else { 0. };
+        let el = div()
+            .id(("home-bell-row-el", ix))
+            .flex()
+            .items_start()
+            .gap_3()
+            .p_2p5()
+            .rounded(radius)
+            .bg(accent.opacity(lit))
+            .child(picture)
+            .child(body.flex_1().min_w_0())
+            .child(side)
+            .when_some(go, |d, go| {
+                d.cursor_pointer().on_click(move |_, _, cx| {
+                    set_open(false, cx);
+                    go(cx);
+                })
+            });
+        h.track(el).into_any_element()
+    })
+    .into_any_element()
+}
+
+/// An app notice's picture: its icon on a tinted square, the size of a cover.
+fn mark(glyph: &'static str, colour: Hsla) -> AnyElement {
+    div()
+        .size(px(PIC))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::radius_md())
+        .bg(colour.opacity(0.12))
+        .child(icon(glyph).size(px(18.)).text_color(colour))
+        .into_any_element()
+}
+
+/// A cover off the network, cropped square: a video's thumbnail is 16:9.
+fn picture(src: gpui::ImageSource, cx: &App) -> AnyElement {
+    let (bg, r) = (cx.theme().muted, theme::radius_md());
+    img(src)
+        .size(px(PIC))
+        .aspect_ratio(1.)
+        .flex_none()
+        .rounded(r)
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_fallback(move || div().size(px(PIC)).rounded(r).bg(bg).into_any_element())
+        .into_any_element()
+}
+
+/// How long ago, short: "Now", "5m", "3h", "2d", then the date.
+fn ago(at: i64, now: i64, dates: &Dates) -> String {
+    let secs = (now - at).max(0);
+    let n = |d: i64| (secs / d).to_string();
+    match secs {
+        0..60 => t("notifications.now"),
+        60..3_600 => tf("notifications.minutes", &[("count", &n(60))]),
+        3_600..86_400 => tf("notifications.hours", &[("count", &n(3_600))]),
+        86_400..604_800 => tf("notifications.days", &[("count", &n(86_400))]),
+        _ => chrono::DateTime::from_timestamp(at, 0)
+            .map(|d| dates.medium(d.with_timezone(&chrono::Local).date_naive()))
+            .unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(id: &str) -> BrowseItem {
+        BrowseItem {
+            kind: "album",
+            id: id.into(),
+            title: id.into(),
+            subtitle: Some("Single • 2026".into()),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            is_upload: false,
+            explicit: false,
+            avatar: None,
+        }
+    }
+
+    fn page(name: &str, recent: Option<&[&str]>) -> Known {
+        Known {
+            name: name.into(),
+            recent: recent.map(|ids| ids.iter().map(|id| release(id)).collect()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_release_is_new_only_once_and_only_after_the_artist_was_met() {
+        let subs = vec![("UCa".to_owned(), "A".to_owned()), ("UCb".to_owned(), "B".to_owned())];
+        let (mut seen, mut items) = (HashMap::new(), Vec::new());
+        let mut known = HashMap::new();
+        known.insert("UCa".to_owned(), page("Artist A", Some(&["one"])));
+        // UCb's page was kept before releases were: nothing learned of it yet.
+        known.insert("UCb".to_owned(), page("", None));
+        assert!(compare(&mut seen, &mut items, &subs, &known, 10));
+        assert!(items.is_empty(), "the first read only learns");
+        assert!(!seen.contains_key("UCb"));
+
+        known.insert("UCa".to_owned(), page("Artist A", Some(&["two", "one"])));
+        known.insert("UCb".to_owned(), page("", Some(&["old"])));
+        assert!(compare(&mut seen, &mut items, &subs, &known, 20));
+        let keys = |items: &[Item]| items.iter().map(|i| (i.key(), i.at())).collect::<Vec<_>>();
+        assert_eq!(keys(&items), [("r:two".to_owned(), 20)]);
+        assert!(matches!(&items[0], Item::Release { artist, .. } if artist == "Artist A"));
+
+        // "one" falls off the page and comes back: not new again; nothing changed.
+        known.insert("UCa".to_owned(), page("Artist A", Some(&["two"])));
+        assert!(!compare(&mut seen, &mut items, &subs, &known, 30));
+        known.insert("UCa".to_owned(), page("Artist A", Some(&["two", "one"])));
+        assert!(!compare(&mut seen, &mut items, &subs, &known, 40));
+        assert_eq!(keys(&items), [("r:two".to_owned(), 20)]);
+
+        // Unsubscribed from B: forgotten.
+        assert!(compare(&mut seen, &mut items, &subs[..1], &known, 50));
+        assert!(!seen.contains_key("UCb"));
+    }
+}
