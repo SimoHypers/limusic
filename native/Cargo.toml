@@ -1,6 +1,6 @@
 [package]
 name = "limusic-native"
-version = "1.5.0-rc.4"
+version = "2.0.0-alpha.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
@@ -41,6 +41,15 @@ ttf-parser = "0.25"
 # for mpv's VA-API decoding. Both already in the tree.
 player = { path = "../crates/player" }
 raw-window-handle = "0.6"
+# The preview builds' updater (update.rs, D86): the Tauri updater's signature check, the channel's
+# versions, and the archives it unpacks (tar.gz, and zip on Windows). Only minisign-verify is new to
+# the tree; the rest are already built for the engine and karaoke, with these features.
+minisign-verify = "0.2"
+base64 = "0.22"
+semver = "1"
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.

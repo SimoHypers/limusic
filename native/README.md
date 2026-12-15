@@ -14,8 +14,7 @@ Windows it would also drop WebView2, which shows up as its own group of processe
 (#678).
 
 **Where it stands:** [PARITY.md](PARITY.md) lists everything that is built and everything left.
-It has only ever run on Linux. Windows and macOS have never been tried, so that is where testing
-helps most.
+Testers run it on Windows 10 and 11, macOS and Linux; reports from Windows and macOS help most.
 
 - [Try it](#try-it)
 - [What to test](#what-to-test)
@@ -25,6 +24,15 @@ helps most.
 
 ## Try it
 
+### Preview releases
+
+Preview builds are on the [releases page](https://github.com/SimoHypers/limusic/releases), tagged
+`native-v…` and marked Pre-release. Download your system's archive, unpack it as described in the
+table below, and run it from there: when a newer preview comes out, the app offers it in a banner
+and in Settings, About, then downloads it, checks its signature, replaces its own files and
+restarts. Keep the `limusic-native` folder somewhere you can write to; installed where it cannot
+replace itself, it links to the download instead.
+
 ### Test builds
 
 Every push to `feat/gpui-native` builds Linux, Windows and macOS binaries. Open
@@ -32,13 +40,15 @@ Every push to `feat/gpui-native` builds Linux, Windows and macOS binaries. Open
 the newest green run, and download your system's file under Artifacts (you need to be signed in
 to GitHub). Pull requests into the branch get their own builds the same way.
 
-These are test builds: not signed, no installer, no updates.
+These are test builds of every change, before it reaches a preview. An Actions artifact comes as
+a zip around the files below: unzip it first. Once a newer preview is out, a test build offers it
+like a preview does.
 
 | System | What to do |
 |---|---|
 | Windows 10 or 11 (x64) | Unzip, run `limusic-native.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
-| macOS 15 or later (Apple Silicon) | Install mpv first: `brew install mpv`. Unzip, then `tar xzf limusic-native-macos.tar.gz`, then `xattr -dr com.apple.quarantine limusic-native` and run `./limusic-native/limusic-native`. |
-| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window). Unzip, `tar xzf limusic-native-linux.tar.gz`, run `./limusic-native/limusic-native`. |
+| macOS 15 or later (Apple Silicon) | Install mpv first: `brew install mpv`. Then `tar xzf limusic-native-*macos*.tar.gz`, `xattr -dr com.apple.quarantine limusic-native` and run `./limusic-native/limusic-native`. |
+| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window). `tar xzf limusic-native-*linux*.tar.gz`, run `./limusic-native/limusic-native`. |
 
 Keep `limusic-login` next to `limusic-native`: it is the Google sign-in window.
 

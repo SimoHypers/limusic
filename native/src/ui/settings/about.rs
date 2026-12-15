@@ -3,13 +3,14 @@
 
 use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, Window};
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::{ActiveTheme as _, Icon};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
 
 use super::super::tracks::Hi;
+use super::super::updates;
 use super::super::widgets;
 use super::rows::{Row, Section};
 use super::Settings;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::theme;
 
 /// The sidebar's Discord button opens it too.
@@ -105,8 +106,20 @@ impl Settings {
                         )),
                 ],
             ),
-            // shortcut: no update check, banner or beta rows: native has no updater before its beta
-            // (D36). No changelog either: it needs the release notes fetch the web has.
+            // One channel, the native previews (D86): no beta row. shortcut: no changelog yet, it
+            // needs the release notes fetch the web has; the banner's What's new opens the release.
+            Section::new(
+                "settings.sections.updates",
+                vec![
+                    self.update_row(cx),
+                    Row::new("settings.general.update_banner")
+                        .hint("settings.general.update_banner_hint")
+                        .tall()
+                        .control(self.flag("update_banner", true, cx, |_, on, cx| {
+                            updates::banner_switched(on, cx)
+                        })),
+                ],
+            ),
             Section::new(
                 "settings.sections.report",
                 vec![Row::new("settings.about.report_issue")
@@ -114,6 +127,42 @@ impl Settings {
                     .control(report)],
             ),
         ]
+    }
+}
+
+impl Settings {
+    /// Check for updates: what the last check found, and its button.
+    fn update_row(&self, cx: &Context<Self>) -> Row {
+        let u = cx.global::<updates::Updates>();
+        let row = Row::new("settings.about.check_updates");
+        let Some(up) = &u.available else {
+            let row = match (&u.failed, u.checked) {
+                (Some(_), _) | (None, false) => row,
+                (None, true) => row.hint("settings.about.up_to_date"),
+            };
+            let check = widgets::button("update-check")
+                .outline()
+                .px_3()
+                .label(t(if u.checking {
+                    "settings.about.checking_updates"
+                } else {
+                    "settings.about.check_updates"
+                }))
+                .disabled(u.checking)
+                .on_click(|_, _, cx| updates::check_now(cx));
+            let row = row.control(check);
+            return match u.failed.clone() {
+                Some(e) => row.below(div().text_xs().text_color(cx.theme().danger).child(e)),
+                None => row,
+            };
+        };
+        let found = tf("settings.about.update_available", &[("version", &up.version)]);
+        let desc = if u.can_install {
+            found
+        } else {
+            format!("{found} {}", t("settings.about.update_manual"))
+        };
+        row.desc(desc).control(updates::action("update-row", up, cx))
     }
 }
 
