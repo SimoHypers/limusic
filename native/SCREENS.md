@@ -469,6 +469,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   where a `Scrollable` attaches one (`vertical_scrollbar`, `overflow_y_scrollbar`, as Settings
   does). A scroller that must show none attaches none, and sets `scrollbar_width(px(0.))` when
   its column should not reserve the gutter either (theater's lyrics, 2026-12-05).
+- **`vertical_scrollbar` goes on a box that does not scroll.** Its bar sizes itself to its own layout
+  bounds, so hung on the `overflow_y_scroll` box it rides up with the rows and its track ends short
+  of the view. Hang it on the still `relative` wrapper around the scroller, or use
+  `overflow_y_scrollbar`, which builds that wrapper (Settings, 2026-12-16).
 - **`App::write_to_clipboard` reports nothing.** A copy that must say it failed reads the
   clipboard back and compares (`share::copy`): a value that differs means it never landed, and a
   read that returns `None` is not a failure (some platforms never read back).

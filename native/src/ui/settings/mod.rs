@@ -594,18 +594,24 @@ impl Render for Settings {
             _ => None,
         };
         let aside = aside.map(|a| div().h_full().opacity(arrive).child(a));
-        let scroller = div().relative().flex_1().min_w_0().child(
-            div()
-                .id("settings-scroll")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(div().px_6().py_5().opacity(arrive).child(body))
-                .vertical_scrollbar(&self.scroll),
-        );
+        // The bar hangs on the still wrapper: inside the scrolled box it sizes itself to its own
+        // layout bounds, which move with the offset, so it rode up with the rows.
+        let scroller = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .id("settings-scroll")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().px_6().py_5().opacity(arrive).child(body)),
+            )
+            .vertical_scrollbar(&self.scroll);
         let pane = div()
             .flex_1()
             .min_w_0()
