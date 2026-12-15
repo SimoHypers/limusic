@@ -126,10 +126,21 @@ jobs:
           same_build() {
             [ "$1" = "$GITHUB_SHA" ] && return 0
             [ "$(api "compare/$1...$GITHUB_SHA" --jq '"\(.status) \(.behind_by)"')" = "ahead 0" ] || return 1
-            local f
+            local files f
+            # A failed request is a no: errexit is off inside a condition.
+            files="$(api "compare/$1...$GITHUB_SHA" --jq '.files[].filename')" || return 1
             while read -r f; do
               [ -z "$f" ] || [ "$f" = .github/workflows/native-release.yml ] || return 1
-            done <<<"$(api "compare/$1...$GITHUB_SHA" --jq '.files[].filename')"
+            done <<<"$files"
+          }
+          # The files `draft` packs are still there: they expire after 14 days.
+          has_files() {
+            local names n
+            names="$(api "actions/runs/$1/artifacts?per_page=50" \
+              --jq '.artifacts[] | select(.expired | not) | .name')" || return 1
+            for n in limusic-native-linux limusic-native-windows-setup limusic-native-macos; do
+              grep -qx "$n" <<<"$names" || return 1
+            done
           }
           run="" wait_for=""
           # A dispatch right after the push can beat the push's run into existence.
@@ -140,7 +151,10 @@ jobs:
               | "\(.id) \(.head_sha) \(.status) \(.conclusion)"')"
             while read -r id sha status conclusion; do
               if [ -z "$id" ] || ! same_build "$sha"; then continue; fi
-              if [ "$status $conclusion" = "completed success" ]; then run=$id; break; fi
+              if [ "$status $conclusion" = "completed success" ]; then
+                if has_files "$id"; then run=$id; break; fi
+                continue
+              fi
               [ -n "$wait_for" ] || wait_for=$id
             done <<<"$runs"
             [ -n "$run$wait_for" ] && break
@@ -165,7 +179,11 @@ jobs:
               continue
             fi
             if [ "$(api "actions/runs/$run" --jq .conclusion)" = success ]; then
-              echo "run=$run" >> "$GITHUB_OUTPUT"
+              if has_files "$run"; then
+                echo "run=$run" >> "$GITHUB_OUTPUT"
+              else
+                echo "The push's build has no files to pack: building here."
+              fi
               exit 0
             fi
             # The latest attempt's jobs. A failed one is a broken build: building again won't help.
