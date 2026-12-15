@@ -128,6 +128,7 @@ pub(super) fn open(
         s.land = land;
         s
     });
+    let focus = view.read(cx).focus.clone();
     window.open_dialog(cx, move |dialog, window, cx| {
         let w = view.read(cx).tab.width();
         // The rail's tint and the pane end at the surface's own corners.
@@ -138,6 +139,9 @@ pub(super) fn open(
             .rounded(theme::radius_4xl())
             .child(view.clone())
     });
+    // The kit focuses the dialog's own handle on open, above the view: give the keys back to
+    // Settings so "/" reaches its search.
+    focus.focus(window, cx);
 }
 
 pub(super) struct Settings {
@@ -248,7 +252,6 @@ impl Settings {
             _subs: subs,
         };
         this.subscribe_inputs(cx);
-        this.focus.focus(window, cx);
         this
     }
 
