@@ -112,7 +112,8 @@ impl Row {
             .gap_2()
             .min_w_0()
             .when_some(self.dot, |d, c| d.child(div().size_2().flex_none().rounded_full().bg(c)))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(self.title))
+            // `min_w_0`: a long title wraps before the control instead of running under it.
+            .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(self.title))
             .when_some(self.badge, |d, b| d.child(badge(b, cx)))
             .children(self.extra);
         let (wide, tall) = (self.wide_desc, self.tall);

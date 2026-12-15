@@ -533,7 +533,7 @@ fn link_row(
                 theme.foreground,
                 h.t,
             )))
-            .child(label.clone())
+            .child(div().min_w_0().truncate().child(label.clone()))
             .when(arrow, |d| {
                 d.child(div().ml_auto().child(
                     icon("ArrowRight01Icon").size(px(14.)).text_color(motion::mix(

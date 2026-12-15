@@ -796,7 +796,7 @@ impl Effects {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_1().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+            .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(label))
             .when_some(reset, |d, (changed, to)| {
                 // Kept in the layout while hidden, so the value beside it does not jump.
                 d.child(

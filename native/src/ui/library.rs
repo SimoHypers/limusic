@@ -1100,6 +1100,9 @@ impl LibraryPage {
             .segmented()
             .mb_4()
             .self_start()
+            // Wider than the page (a long language, a narrow window): the kit's bar scrolls, the
+            // wheel moving it sideways, rather than running past the edge.
+            .max_w_full()
             .selected_index(TABS.iter().position(|(tab, ..)| *tab == self.tab).unwrap_or(0))
             .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_tab(TABS[*ix].0, cx)))
             .children(TABS.iter().map(|&(_, key, icon_name)| icon_tab(icon_name, t(key), 6.)));
@@ -1117,6 +1120,8 @@ impl LibraryPage {
                     .justify_between()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .font_family(theme::heading())
                             .text_2xl()
                             .font_weight(FontWeight::BOLD)
@@ -1214,6 +1219,7 @@ impl LibraryPage {
                 TabBar::new("library-sub")
                     .underline()
                     .self_start()
+                    .max_w_full()
                     .selected_index(at)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_sub(*ix, cx)))
                     .children(tabs.map(|(i, k)| icon_tab(i, t(k), 6.))),
