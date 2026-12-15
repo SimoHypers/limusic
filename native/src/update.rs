@@ -1,14 +1,14 @@
-//! The preview builds update themselves (D86). Each native release is a prerelease of its own
+//! The preview builds update themselves (D86, D87). Each native release is a prerelease of its own
 //! (`native-v<version>`), and the permanent `native` prerelease holds the channel's `latest.json`,
 //! in the Tauri updater's format and signed with its key. The release workflow
-//! (`.github/workflows/native-release.yml`) packs each system's build as one archive holding a
-//! `limusic-native/` folder: a tar.gz on Linux and macOS, a zip on Windows.
+//! (`.github/workflows/native-release.yml`) ships each system's installer, and an update arrives in
+//! the shape the copy was installed in: on Linux the AppImage, renamed over the running one; on
+//! macOS the `.app`, swapped whole; on Windows the setup, run silently once this copy has quit.
 //!
-//! An update unpacks beside the running binary and swaps its files in, keeping each one it replaces
-//! as `<name>.limusic-old` until the next launch; any failure puts back what it had swapped. The
-//! new copy is started before this one quits and waits for it to exit (`wait_for_parent`).
+//! On Linux and macOS the new copy is started before this one quits and waits for it to exit
+//! (`wait_for_parent`); on Windows the setup waits, installs, and starts it.
 
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,9 +20,11 @@ use base64::Engine as _;
 const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
 /// The Tauri app's updater key (`src-tauri/tauri.conf.json`): every Limusic build is signed with it.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0MENDMzA1NUFGMDI0NTQKUldSVUpQQmFCY01NbENPbW9XOTRvVU9YQ2lCQytOU2RyeDhHNFhkWHlNc1dITkFmbkd1ZTBlM1gK";
-/// The folder an update unpacks into, beside the binary, gone once it is swapped in.
-const STAGING: &str = ".limusic-update";
-/// What a replaced file is renamed to; the next launch deletes it (`clean`).
+/// Beside the AppImage or the `.app`, what the update is written or unpacked into before the swap.
+#[cfg_attr(windows, allow(dead_code))]
+const NEW: &str = ".limusic-new";
+/// What the replaced `.app` is renamed to; the next launch deletes it (`clean`).
+#[cfg_attr(windows, allow(dead_code))]
 const OLD: &str = ".limusic-old";
 /// Set on the copy `relaunch` starts.
 const RELAUNCH: &str = "LIMUSIC_RELAUNCH";
@@ -46,13 +48,16 @@ pub fn release_page(version: &str) -> String {
     format!("https://github.com/SimoHypers/limusic/releases/tag/native-v{version}")
 }
 
-/// The manifest's key for this system, as the Tauri updater names it.
+/// The manifest's key for this system's installer, as the Tauri updater names them. The bare
+/// `<os>-<arch>` keys stay out of the manifest: test builds from before the installers read those,
+/// and could not install what an installer key points at.
 fn platform() -> String {
-    let os = match std::env::consts::OS {
-        "macos" => "darwin",
-        os => os,
+    let (os, kind) = match std::env::consts::OS {
+        "macos" => ("darwin", "app"),
+        "windows" => ("windows", "nsis"),
+        os => (os, "appimage"),
     };
-    format!("{os}-{}", std::env::consts::ARCH)
+    format!("{os}-{}-{kind}", std::env::consts::ARCH)
 }
 
 /// What `manifest` offers `platform`, when it is newer than `current`. Never an older one: a
@@ -159,93 +164,138 @@ fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
         .map_err(|e| format!("the download failed its signature check: {e}"))
 }
 
-/// Whether this copy can replace itself: not a cargo build, and its folder is writable. A copy
-/// installed where the user cannot write is updated by downloading the new one.
-pub fn can_install() -> bool {
-    let Some(dir) = exe_dir() else { return false };
-    // `target/<profile>/`, beside the CACHEDIR.TAG cargo writes: a developer's build.
-    if dir.parent().is_some_and(|t| t.join("CACHEDIR.TAG").exists()) {
-        return false;
+/// What an update replaces, when this copy came from a release's installer: the AppImage, the
+/// `.app` bundle, or on Windows the folder the setup installed into (it leaves its uninstaller
+/// there). Anything else, a cargo build or a test build's loose folder, has nothing to replace.
+fn installed() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(windows)]
+    {
+        let dir = exe.parent()?;
+        dir.join("uninstall.exe").is_file().then(|| dir.to_path_buf())
     }
+    #[cfg(target_os = "macos")]
+    {
+        // <name>.app/Contents/MacOS/limusic-native
+        let app = exe.parent()?.parent()?.parent()?;
+        (app.extension()? == "app").then(|| app.to_path_buf())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        // The runtime sets both for the binary it mounts. One running inside another AppImage's
+        // launcher inherits that one's: only ours holds this binary.
+        let appdir = std::env::var_os("APPDIR")?;
+        let appimage = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        exe.starts_with(appdir).then_some(appimage)
+    }
+}
+
+/// Whether this copy can replace itself: it came from an installer, and the folder an update
+/// writes in is the user's to write. Otherwise it is updated by downloading the new one.
+pub fn can_install() -> bool {
+    let Some(target) = installed() else { return false };
+    // The setup rewrites its own folder; the AppImage and the bundle are swapped in theirs.
+    let dir = if cfg!(windows) { Some(target.as_path()) } else { target.parent() };
+    let Some(dir) = dir else { return false };
     let probe = dir.join(".limusic-write-test");
     let ok = std::fs::write(&probe, b"").is_ok();
     let _ = std::fs::remove_file(&probe);
     ok
 }
 
-fn exe_dir() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
+/// `path` with `suffix` added to its name.
+#[cfg_attr(windows, allow(dead_code))]
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
-/// Swaps the verified `archive` in beside the running binary; returns the binary to start.
-pub fn install(archive: &[u8]) -> Result<PathBuf, String> {
-    // Read before the swap: on Linux the running binary's path follows it to its new name.
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
-        return Err("no folder for the running binary".into());
-    };
-    install_into(dir, &name.to_string_lossy(), archive)?;
-    Ok(exe)
+/// Puts the verified `update` in place; returns what `relaunch` starts.
+pub fn install(update: &[u8]) -> Result<PathBuf, String> {
+    let target = installed().ok_or("this copy was not installed from a release")?;
+    #[cfg(windows)]
+    {
+        let _ = target;
+        // The setup itself, run by `relaunch`: it waits for this copy to exit and installs over it.
+        let setup = setup_path();
+        std::fs::write(&setup, update).map_err(|e| format!("saving the setup: {e}"))?;
+        Ok(setup)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let name = exe.file_name().ok_or("no name for the running binary")?;
+        install_bundle(&target, &name.to_string_lossy(), update)?;
+        Ok(exe)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        install_file(&target, update)?;
+        Ok(target)
+    }
 }
 
-fn install_into(dir: &Path, exe_name: &str, archive: &[u8]) -> Result<(), String> {
-    let staging = dir.join(STAGING);
+#[cfg(windows)]
+fn setup_path() -> PathBuf {
+    std::env::temp_dir().join("limusic-native-setup.exe")
+}
+
+/// The AppImage: written beside the running one, then renamed over it, which swaps it whole in
+/// one step. The running copy keeps the old file's mount until it exits.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn install_file(target: &Path, update: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let new = beside(target, NEW);
+    let result = std::fs::write(&new, update)
+        .and_then(|()| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&new, target))
+        .map_err(|e| format!("replacing {}: {e}", target.display()));
+    remove(&new);
+    result
+}
+
+/// The `.app`: the archive unpacks beside it, then the bundle is swapped whole (its signature
+/// covers every file in it), the old one kept as `<name>.app.limusic-old` until the next launch.
+/// The update keeps the name the user gave the bundle.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn install_bundle(app: &Path, exe_name: &str, archive: &[u8]) -> Result<(), String> {
+    let staging = beside(app, NEW);
     remove(&staging);
-    let result = unpack(archive, &staging)
-        .and_then(|()| swap(&staging.join("limusic-native"), dir, exe_name));
+    let result = unpack(archive, &staging).and_then(|()| {
+        let new = std::fs::read_dir(&staging)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "app"))
+            .ok_or("the update holds no .app")?;
+        // Never leave the app without its binary.
+        if !new.join("Contents/MacOS").join(exe_name).is_file() {
+            return Err(format!("the update holds no {exe_name}"));
+        }
+        let old = beside(app, OLD);
+        remove(&old); // an earlier update's, if the launch after it never ran
+        std::fs::rename(app, &old).map_err(|e| format!("moving the old app aside: {e}"))?;
+        std::fs::rename(&new, app).map_err(|e| {
+            let _ = std::fs::rename(&old, app);
+            format!("moving the new app in: {e}")
+        })
+    });
     remove(&staging);
     result
 }
 
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn unpack(archive: &[u8], to: &Path) -> Result<(), String> {
-    let err = |e: &dyn std::fmt::Display| format!("unpacking the update: {e}");
-    if archive.starts_with(b"PK\x03\x04") {
-        zip::ZipArchive::new(Cursor::new(archive))
-            .and_then(|mut z| z.extract(to))
-            .map_err(|e| err(&e))
-    } else if archive.starts_with(&[0x1f, 0x8b]) {
-        tar::Archive::new(flate2::read::GzDecoder::new(archive)).unpack(to).map_err(|e| err(&e))
-    } else {
-        Err(err(&"not a zip or a tar.gz"))
+    if !archive.starts_with(&[0x1f, 0x8b]) {
+        return Err("unpacking the update: not a tar.gz".into());
     }
-}
-
-/// Moves every entry of `from` into `dir`, the one there before kept as `<name>.limusic-old`.
-/// All or nothing: a failure part way puts back what it had swapped.
-fn swap(from: &Path, dir: &Path, exe_name: &str) -> Result<(), String> {
-    // Never leave the app without its binary.
-    if !from.join(exe_name).is_file() {
-        return Err(format!("the update holds no {exe_name}"));
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(from)
-        .and_then(|d| d.map(|e| e.map(|e| e.file_name())).collect())
-        .map_err(|e| e.to_string())?;
-    entries.sort();
-    let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
-    for name in entries {
-        let target = dir.join(&name);
-        let mut old = target.clone().into_os_string();
-        old.push(OLD);
-        let old = PathBuf::from(old);
-        remove(&old); // an earlier update's, if the launch after it never ran
-        let had = target.exists();
-        let moved = (if had { std::fs::rename(&target, &old) } else { Ok(()) })
-            .and_then(|()| std::fs::rename(from.join(&name), &target));
-        if let Err(e) = moved {
-            if had && !target.exists() {
-                let _ = std::fs::rename(&old, &target);
-            }
-            for (target, old) in done.into_iter().rev() {
-                remove(&target);
-                if let Some(old) = old {
-                    let _ = std::fs::rename(old, target);
-                }
-            }
-            return Err(format!("replacing {}: {e}", name.to_string_lossy()));
-        }
-        done.push((target, had.then_some(old)));
-    }
-    Ok(())
+    tar::Archive::new(flate2::read::GzDecoder::new(archive))
+        .unpack(to)
+        .map_err(|e| format!("unpacking the update: {e}"))
 }
 
 fn remove(path: &Path) {
@@ -254,26 +304,40 @@ fn remove(path: &Path) {
     }
 }
 
-/// At launch, before any update can start: what the last update left behind. A few file
-/// operations in the binary's folder.
+/// At launch, before any update can start: what the last update left behind.
 pub fn clean() {
-    let Some(dir) = exe_dir() else { return };
-    remove(&dir.join(STAGING));
-    let Ok(entries) = std::fs::read_dir(&dir) else { return };
-    for e in entries.flatten() {
-        if e.file_name().to_string_lossy().ends_with(OLD) {
-            remove(&e.path());
-        }
+    #[cfg(windows)]
+    remove(&setup_path());
+    #[cfg(not(windows))]
+    if let Some(target) = installed() {
+        remove(&beside(&target, NEW));
+        remove(&beside(&target, OLD));
     }
 }
 
-/// Starts the new binary, which waits for this process to exit before it takes the profile.
-pub fn relaunch(exe: &Path) -> std::io::Result<()> {
-    let mut child = Command::new(exe)
-        .args(std::env::args_os().skip(1))
-        .env(RELAUNCH, "1")
-        .stdin(Stdio::piped())
-        .spawn()?;
+/// Starts what `install` returned. On Linux and macOS the new binary, which waits for this process
+/// to exit before it takes the profile; on Windows the setup, which waits for it too, installs,
+/// and starts the new copy itself.
+pub fn relaunch(path: &Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        Command::new(path).args(["/S", "/UPDATE"]).spawn()?;
+        return Ok(());
+    }
+    let mut cmd = Command::new(path);
+    cmd.args(std::env::args_os().skip(1)).env(RELAUNCH, "1").stdin(Stdio::piped());
+    // The AppImage runtime hands the app its keep-alive pipe and its mount without close-on-exec,
+    // so a copy inheriting them would keep the old version mounted until it quits. Every fd past
+    // stderr closes at exec; the spawn's own error pipe is already close-on-exec, so a failed exec
+    // is still reported. A kernel before 5.11 refuses the flag and the old mount just lingers.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| {
+            libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int);
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
     // Its stdin stays open until this process exits, which is the signal `wait_for_parent` reads.
     std::mem::forget(child.stdin.take());
     Ok(())
@@ -296,7 +360,6 @@ pub fn wait_for_parent() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     // A throwaway key made with `cargo tauri signer generate`, and its signature of `PAYLOAD`.
     const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk3RUI1QzBENjhCQTE0MjAKUldRZ0ZMcG9EVnpybHdpc3ByZlEyMlp1cGYyTGZqRmZIaGIwS3VrUDV4Y0pJQlJJV1k1eTlUM2oK";
@@ -318,18 +381,27 @@ mod tests {
         let m = serde_json::json!({
             "version": "2.0.0-alpha.2",
             "platforms": {
-                "linux-x86_64": { "url": "https://x/l.tar.gz", "signature": "s" },
-                "windows-x86_64": { "url": "https://x/w.zip", "signature": "s" },
+                "linux-x86_64-appimage": { "url": "https://x/l.AppImage", "signature": "s" },
+                "windows-x86_64-nsis": { "url": "https://x/w-setup.exe", "signature": "s" },
             }
         });
-        let up = pick(&m, "2.0.0-alpha.1", "linux-x86_64").unwrap().unwrap();
-        assert_eq!((up.version.as_str(), up.url.as_str()), ("2.0.0-alpha.2", "https://x/l.tar.gz"));
-        assert_eq!(pick(&m, "2.0.0-alpha.2", "linux-x86_64"), Ok(None), "same");
-        assert_eq!(pick(&m, "2.0.0-alpha.10", "linux-x86_64"), Ok(None), "ahead, numerically");
-        assert_eq!(pick(&m, "2.0.0", "linux-x86_64"), Ok(None), "the stable one is ahead");
-        assert!(pick(&m, "2.0.0-alpha.1", "darwin-aarch64").is_err(), "a missing build says so");
-        assert!(pick(&serde_json::json!({}), "2.0.0-alpha.1", "linux-x86_64").is_err());
-        assert!(platform().contains('-'));
+        let up = pick(&m, "2.0.0-alpha.1", "linux-x86_64-appimage").unwrap().unwrap();
+        assert_eq!(
+            (up.version.as_str(), up.url.as_str()),
+            ("2.0.0-alpha.2", "https://x/l.AppImage")
+        );
+        assert_eq!(pick(&m, "2.0.0-alpha.2", "linux-x86_64-appimage"), Ok(None), "same");
+        assert_eq!(pick(&m, "2.0.0-alpha.10", "linux-x86_64-appimage"), Ok(None), "ahead");
+        assert_eq!(pick(&m, "2.0.0", "linux-x86_64-appimage"), Ok(None), "the stable one is ahead");
+        assert!(
+            pick(&m, "2.0.0-alpha.1", "darwin-aarch64-app").is_err(),
+            "a missing build says so"
+        );
+        // What a test build from before the installers asks for: never an installer it can't open.
+        assert!(pick(&m, "2.0.0-alpha.1", "linux-x86_64").is_err());
+        assert!(pick(&serde_json::json!({}), "2.0.0-alpha.1", "linux-x86_64-appimage").is_err());
+        let key = platform();
+        assert!(["-appimage", "-nsis", "-app"].iter().any(|k| key.ends_with(k)), "{key}");
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -340,81 +412,95 @@ mod tests {
         dir
     }
 
-    fn tgz(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        let mut tar = tar::Builder::new(gz);
-        for (name, body) in files {
-            let mut h = tar::Header::new_gnu();
-            h.set_size(body.len() as u64);
-            h.set_mode(0o755);
-            h.set_cksum();
-            tar.append_data(&mut h, format!("limusic-native/{name}"), *body).unwrap();
-        }
-        tar.into_inner().unwrap().finish().unwrap()
-    }
-
-    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let opts = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        for (name, body) in files {
-            z.start_file(format!("limusic-native/{name}"), opts).unwrap();
-            z.write_all(body).unwrap();
-        }
-        z.finish().unwrap().into_inner()
-    }
-
     fn read(p: PathBuf) -> String {
         std::fs::read_to_string(p).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
-    fn an_update_swaps_every_file_and_keeps_the_old_ones() {
-        for (kind, archive) in [
-            ("tgz", tgz(&[("app", b"new app"), ("login", b"new login")])),
-            ("zip", zip(&[("app", b"new app"), ("login", b"new login")])),
-        ] {
-            let dir = scratch(kind);
-            std::fs::write(dir.join("app"), "old app").unwrap();
-            std::fs::write(dir.join("login"), "old login").unwrap();
-            std::fs::write(dir.join("notes.txt"), "mine").unwrap();
-            install_into(&dir, "app", &archive).unwrap();
-            assert_eq!(read(dir.join("app")), "new app", "{kind}");
-            assert_eq!(read(dir.join("login")), "new login", "{kind}");
-            assert_eq!(read(dir.join("app.limusic-old")), "old app", "{kind}");
-            assert_eq!(read(dir.join("notes.txt")), "mine", "{kind}");
-            assert!(!dir.join(STAGING).exists(), "{kind}");
-            // The tar.gz carries the mode (Linux and macOS); Windows' zip needs none.
-            #[cfg(unix)]
-            if kind == "tgz" {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(dir.join("app")).unwrap().permissions().mode();
-                assert!(mode & 0o111 != 0, "{kind}: still executable");
-            }
-            // A second update before any relaunch replaces the leftovers.
-            install_into(&dir, "app", &archive).unwrap();
-            assert_eq!(read(dir.join("app.limusic-old")), "new app", "{kind}");
-            let _ = std::fs::remove_dir_all(&dir);
+    fn an_appimage_is_replaced_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("appimage");
+        let app = dir.join("Limusic.AppImage");
+        std::fs::write(&app, "old").unwrap();
+        install_file(&app, b"new").unwrap();
+        assert_eq!(read(app.clone()), "new");
+        assert!(std::fs::metadata(&app).unwrap().permissions().mode() & 0o111 != 0, "executable");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
+        // A folder the user cannot write: the old one stays, nothing is left behind.
+        let locked = dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("Limusic.AppImage"), "old").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anyway (a CI container): the refusal is only checked as a user.
+        if std::fs::write(locked.join("probe"), "").is_err() {
+            assert!(install_file(&locked.join("Limusic.AppImage"), b"new").is_err());
+            assert_eq!(read(locked.join("Limusic.AppImage")), "old");
         }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A `<name>.app` holding `files`, as the release's `.app.tar.gz` does.
+    fn bundle(name: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        for (path, body) in files {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o755);
+            h.set_cksum();
+            tar.append_data(&mut h, format!("{name}/{path}"), *body).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn a_bad_update_changes_nothing() {
-        let dir = scratch("bad");
-        std::fs::write(dir.join("app"), "old app").unwrap();
-        // No binary in it.
-        assert!(install_into(&dir, "app", &tgz(&[("login", b"new login")])).is_err());
-        assert!(install_into(&dir, "app", b"garbage").is_err());
-        // A swap that fails part way, after `app` went in: the kept name of a 250-byte one is
-        // past every system's 255-byte limit. What was swapped is put back.
-        let long = "z".repeat(250);
-        std::fs::write(dir.join(&long), "old long").unwrap();
-        let archive = tgz(&[("app", b"new app"), (&long, b"new long")]);
-        assert!(install_into(&dir, "app", &archive).is_err());
-        assert_eq!(read(dir.join("app")), "old app");
-        assert_eq!(read(dir.join(&long)), "old long");
-        assert!(!dir.join("app.limusic-old").exists());
-        assert!(!dir.join(STAGING).exists());
+    fn a_bundle_is_swapped_whole_under_the_users_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("bundle");
+        // Renamed by the user; the update keeps the name.
+        let app = dir.join("Mine.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/limusic-native"), "old").unwrap();
+        std::fs::write(app.join("Contents/MacOS/stale"), "dropped by the new build").unwrap();
+        let archive = bundle(
+            "Limusic Native.app",
+            &[
+                ("Contents/MacOS/limusic-native", b"new"),
+                ("Contents/Frameworks/libmpv.2.dylib", b"lib"),
+            ],
+        );
+        install_bundle(&app, "limusic-native", &archive).unwrap();
+        assert_eq!(read(app.join("Contents/MacOS/limusic-native")), "new");
+        assert_eq!(read(app.join("Contents/Frameworks/libmpv.2.dylib")), "lib");
+        assert!(!app.join("Contents/MacOS/stale").exists(), "swapped whole, not file by file");
+        let mode = std::fs::metadata(app.join("Contents/MacOS/limusic-native")).unwrap();
+        assert!(mode.permissions().mode() & 0o111 != 0, "still executable");
+        assert_eq!(read(dir.join("Mine.app.limusic-old/Contents/MacOS/limusic-native")), "old");
+        assert!(!dir.join("Limusic Native.app").exists());
+        assert!(!beside(&app, NEW).exists());
+        // A second update before any relaunch replaces the leftover.
+        install_bundle(&app, "limusic-native", &archive).unwrap();
+        assert_eq!(read(dir.join("Mine.app.limusic-old/Contents/MacOS/limusic-native")), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bad_bundle_changes_nothing() {
+        let dir = scratch("bad-bundle");
+        let app = dir.join("Limusic Native.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/limusic-native"), "old").unwrap();
+        let no_binary = bundle("Limusic Native.app", &[("Contents/MacOS/limusic-login", b"x")]);
+        let no_app = bundle("limusic-native", &[("limusic-native", b"x")]);
+        for archive in [no_binary, no_app, b"garbage".to_vec()] {
+            assert!(install_bundle(&app, "limusic-native", &archive).is_err());
+            assert_eq!(read(app.join("Contents/MacOS/limusic-native")), "old");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

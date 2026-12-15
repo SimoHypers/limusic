@@ -4838,6 +4838,7 @@ dependencies = [
  "base64",
  "chrono",
  "dirs 6.0.0",
+ "embed-resource",
  "flate2",
  "gpui-base",
  "gpui-component",
@@ -4847,6 +4848,7 @@ dependencies = [
  "image",
  "innertube",
  "ksni",
+ "libc",
  "limusic-core",
  "minisign-verify",
  "player",
@@ -4860,7 +4862,6 @@ dependencies = [
  "ttf-parser",
  "windows-sys 0.61.2",
  "zbus 5.18.0",
- "zip",
 ]
 
 [[package]]

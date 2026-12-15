@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limusic Native
+GenericName=Music Player
+Comment=Preview of Limusic's native app
+Exec=limusic-native
+Icon=limusic-native
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=limusic-native

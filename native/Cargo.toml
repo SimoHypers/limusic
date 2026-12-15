@@ -42,14 +42,13 @@ ttf-parser = "0.25"
 player = { path = "../crates/player" }
 raw-window-handle = "0.6"
 # The preview builds' updater (update.rs, D86): the Tauri updater's signature check, the channel's
-# versions, and the archives it unpacks (tar.gz, and zip on Windows). Only minisign-verify is new to
-# the tree; the rest are already built for the engine and karaoke, with these features.
+# versions, and the macOS update's .app.tar.gz. Only minisign-verify is new to the tree; the rest
+# are already built for the engine and karaoke, with these features.
 minisign-verify = "0.2"
 base64 = "0.22"
 semver = "1"
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
@@ -61,6 +60,8 @@ zbus = "5"
 # async-io, never ksni's default tokio: that turns on zbus's tokio feature for the whole app, and
 # GPUI's own portal calls, made off any tokio runtime, then panic.
 ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
+# close_range for the restarted copy after an update (update.rs). Already in the tree.
+libc = "0.2"
 
 # The Tauri app's single-instance mutex and window on Windows (main.rs), as its plugin claims them.
 [target.'cfg(windows)'.dependencies]
@@ -74,6 +75,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# The exe's icon (build.rs). Already built for GPUI's own manifest, so nothing new.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 # `font-kit` is what lays out and rasterises text on macOS. Without it the platform compiles and

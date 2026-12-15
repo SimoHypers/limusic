@@ -27,30 +27,31 @@ Testers run it on Windows 10 and 11, macOS and Linux; reports from Windows and m
 ### Preview releases
 
 Preview builds are on the [releases page](https://github.com/SimoHypers/limusic/releases), tagged
-`native-v…` and marked Pre-release. Download your system's archive, unpack it as described in the
-table below, and run it from there: when a newer preview comes out, the app offers it in a banner
-and in Settings, About, then downloads it, checks its signature, replaces its own files and
-restarts. Keep the `limusic-native` folder somewhere you can write to; installed where it cannot
-replace itself, it links to the download instead.
-
-### Test builds
-
-Every push to `feat/gpui-native` builds Linux, Windows and macOS binaries. Open
-[Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), pick
-the newest green run, and download your system's file under Artifacts (you need to be signed in
-to GitHub). Pull requests into the branch get their own builds the same way.
-
-These are test builds of every change, before it reaches a preview. An Actions artifact comes as
-a zip around the files below: unzip it first. Once a newer preview is out, a test build offers it
-like a preview does.
+`native-v…` and marked Pre-release. Download your system's file and install it as the table below
+says. When a newer preview comes out, the app offers it in a banner and in Settings, About, then
+downloads it, checks its signature, installs it the same way and restarts. A copy that cannot
+replace itself (macOS in a folder you cannot write to, a test build's loose folder) links to the
+download instead.
 
 | System | What to do |
 |---|---|
-| Windows 10 or 11 (x64) | Unzip, run `limusic-native.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
-| macOS 15 or later (Apple Silicon) | Install mpv first: `brew install mpv`. Then `tar xzf limusic-native-*macos*.tar.gz`, `xattr -dr com.apple.quarantine limusic-native` and run `./limusic-native/limusic-native`. |
-| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window). `tar xzf limusic-native-*linux*.tar.gz`, run `./limusic-native/limusic-native`. |
+| Windows 10 or 11 (x64) | Run `limusic-native-…-windows-x86_64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic Native to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
+| macOS 15 or later (Apple Silicon) | Open `limusic-native-…-macos-aarch64.dmg` and drag Limusic Native to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic Native.app"` once before the first start. |
+| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window). `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it. Keep it in a folder you can write to, such as `~/Applications`, so it can update itself. |
 
-Keep `limusic-login` next to `limusic-native`: it is the Google sign-in window.
+### Test builds
+
+Every push to `feat/gpui-native` builds the same installers for Linux, Windows and macOS. Open
+[Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), pick
+the newest green run, and download your system's file under Artifacts (you need to be signed in
+to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg) or
+`limusic-native-linux` (the AppImage). Pull requests into the branch get their own builds the same
+way.
+
+These are test builds of every change, before it reaches a preview. An Actions artifact comes as
+a zip around the file: unzip it first, then install it as above (the AppImage needs its
+`chmod +x` again: the zip drops it). Once a newer preview is out, a test build offers it like a
+preview does.
 
 ### Before you run it
 
@@ -231,3 +232,5 @@ New feature ideas that the Tauri app doesn't have go to
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from the web UI's packages |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |
+| `packaging/` | The installers (D87): the AppImage script, the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` |
+| `build.rs` | Puts the icon into the Windows exe |

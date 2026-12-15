@@ -1,6 +1,6 @@
 //! The preview builds' updates in the window (D86): a quiet check after launch and every six hours,
 //! the banner (the web's in `+layout.svelte`), and the buttons Settings ▸ About shows. The work
-//! itself (the channel, the download, the swap) is `crate::update`.
+//! itself (the channel, the download, the install) is `crate::update`.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -122,7 +122,7 @@ pub(in crate::ui) fn banner_switched(on: bool, cx: &mut App) {
     cx.update_global::<Updates, _>(|u, _| u.banner = on);
 }
 
-/// Download, check, swap, then start the new copy and quit.
+/// Download, check, install, then start the new copy (on Windows the setup) and quit.
 fn install(cx: &mut App) {
     let u = cx.global::<Updates>();
     if u.installing.is_some() || u.available.is_none() {
@@ -153,7 +153,8 @@ fn install(cx: &mut App) {
         match result {
             Ok(Some(exe)) => match update::relaunch(&exe) {
                 Ok(()) => cx.update(|cx| cx.quit()),
-                // The new files are in: the next launch runs them.
+                // Linux and macOS: the new build is in place and the next launch runs it. Windows:
+                // the setup never started, and the banner comes back with the next check.
                 Err(e) => cx.update(|cx| {
                     toast::error(cx, tf("toasts.update_failed", &[("error", &e.to_string())]));
                     cx.update_global::<Updates, _>(|u, _| {

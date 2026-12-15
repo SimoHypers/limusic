@@ -1647,6 +1647,7 @@ again on each wheel step. Library now scrolls the way Home always has, at Home's
   instead of hanging. A blink on scroll means a missing `follow_list`, not a hover layer bug.
 
 ### D86. Preview releases on the releases page, updating themselves on a channel of their own (2026-12-15, maintainer)
+Its archives, the folder swap and the bare platform keys are superseded by D87 (2026-12-15).
 Supersedes D36's and D50's ban on release, updater and packaging work. D36's beta call stands:
 parity and a second comparison still come before the app is called a beta or offered to Tauri
 users.
@@ -1681,3 +1682,41 @@ maintainer picked shipping the test builds' formats first over waiting for prope
 - A proper bundle (a macOS `.app` with libmpv inside, a Windows installer, a Linux AppImage) changes
   what is swapped: the `.app` must be swapped whole, never file by file inside it (its signature
   covers the bundle). That work is PARITY's packaging item.
+
+### D87. Previews ship as installers, and update in the shape they were installed in (2026-12-15, maintainer)
+Supersedes D86's archives (a tar.gz or zip of a `limusic-native/` folder) before any was published.
+**Decision:** a tester downloads one file and runs it. Windows gets a per-user setup (NSIS, no admin
+prompt, into `%LOCALAPPDATA%\Programs\Limusic Native`, a Start menu entry and an uninstaller),
+macOS a `Limusic Native.app` in a .dmg with libmpv and everything it links inside, Linux one
+AppImage holding the app and its sign-in helper and no library. An installed copy updates in that
+same shape: on Linux the new AppImage is written beside `$APPIMAGE` and renamed over it; on macOS
+a `.app.tar.gz` unpacks beside the bundle, which is swapped whole and kept as `.limusic-old` until
+the next launch; on Windows the new setup runs with `/S /UPDATE` once the app has quit, waits up to
+30 s for the exe to be free, installs over it and starts it. A copy not installed that way (a cargo
+build, a loose folder) gets the download page. `latest.json` carries only the installers' keys, by
+the Tauri updater's names: `linux-x86_64-appimage`, `windows-x86_64-nsis`, `darwin-aarch64-app`.
+The packaging is hand-rolled in `native/packaging/` and run by `native.yml` on every push, so test
+builds come in the same shapes.
+**Why:** archives meant unpacking, `brew install mpv` on a Mac, and a folder kept somewhere
+writable: too much for testers. The Windows setup, rather than a zip swapped file by file, keeps the
+uninstall entry's version right, lets the installer alone decide what is on disk, and drops the two
+Windows paths that had never run (renaming the running exe and DLL, the stdin pipe on a GUI exe).
+cargo-packager was turned down: its AppImage bundles libraries through linuxdeploy (the Tauri app's
+KI-8 and KI-9), its `.app` still needs dylibbundler and a re-sign after it, and its NSIS template
+has no wait-then-install-then-start mode. The first public preview is 2.0.0-alpha.2: every copy
+that says alpha.1 is a folder build, so a version alone tells which shape a report came from.
+**Binds:**
+- Test builds before alpha.2 read the bare `linux-x86_64`, `windows-x86_64` and `darwin-aarch64`
+  keys and can only unpack a tar.gz or zip. Those keys never come back: such a copy reports no
+  build for its system rather than download a file it cannot install.
+- A file a build gains goes into each package: the AppImage script, the setup's file list and its
+  uninstaller's (both in `installer.nsi`), the .app through `bundle.sh`.
+- The AppImage bundles no library. The app runs on the system's libmpv 2, WebKitGTK 4.1 and glibc
+  2.39 or newer.
+- The macOS bundle follows `macos-release.yml` step for step (dylibbundler, the libavfilter with
+  rubberband for #944, rpath dedupe, ad-hoc signing inside out, the guards). A change to one is a
+  question about the other. Its floor is the runner's macOS, in `LSMinimumSystemVersion`.
+- Both Windows exes import the Visual C++ runtime (`vcruntime140.dll`, `vcruntime140_1.dll`), which
+  the setup ships beside them. The exe carries its icon (`build.rs`): GPUI loads icon 1.
+- Uninstalling never touches the profile, which the regular app shares. The two apps keep separate
+  install folders, uninstall entries, `.app` names and bundle ids (`com.limusic.native`).
