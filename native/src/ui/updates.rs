@@ -262,7 +262,13 @@ impl Render for Banner {
                 .bg(Hsla { a: 1., ..crate::theme::extra(cx).card })
                 .shadow_lg()
                 .text_sm()
-                .child(tf("settings.about.update_available", &[("version", &up.version)]))
+                // Cut, not under the buttons, where the window is too narrow for the sentence.
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(tf("settings.about.update_available", &[("version", &up.version)])),
+                )
                 .child(
                     widgets::button("update-notes")
                         .ghost()

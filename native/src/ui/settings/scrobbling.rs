@@ -1043,8 +1043,8 @@ impl Settings {
                     .justify_between()
                     .gap_3()
                     .text_xs()
-                    .child(t("settings.scrobbling.lb_custom_instance"))
-                    .child(custom),
+                    .child(div().min_w_0().child(t("settings.scrobbling.lb_custom_instance")))
+                    .child(div().flex_none().child(custom)),
             )
             .when(self.scrob.lb_custom, |d| {
                 d.child(

@@ -268,8 +268,8 @@ impl Settings {
                 .cursor_pointer()
                 .text_size(px(11.))
                 .text_color(c)
-                .child(widgets::icon("TranslateIcon").size(px(14.)).text_color(c))
-                .child(t("settings.general.language_contribute"))
+                .child(widgets::icon("TranslateIcon").size(px(14.)).flex_none().text_color(c))
+                .child(div().min_w_0().child(t("settings.general.language_contribute")))
                 .on_click(|_, _, cx| cx.open_url(WEBLATE));
             h.track(el).into_any_element()
         });

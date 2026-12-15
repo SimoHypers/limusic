@@ -168,7 +168,8 @@ impl Settings {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().text_xs().text_color(muted).child(status))
+                    // A reason is a sentence: it wraps in its own column, clear of the title.
+                    .child(div().max_w(px(220.)).text_xs().text_color(muted).child(status))
                     .when(reason.as_deref() == Some("vc_runtime"), |d| {
                         d.child(rows::outline(
                             "karaoke-vc",

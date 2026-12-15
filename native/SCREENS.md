@@ -190,6 +190,15 @@ the pinned crate.
     reached through `read(cx)` and changed in place leaves the screen showing the old state until
     a hover or scroll redraws it. `GPUI_SCROLL_LAYERS=0` turns gpui-fast's scroll layers off for a
     run, to tell whether a scroll glitch is theirs.
+18. **Every translated word has somewhere to go when it runs long.** GPUI takes a text's minimum
+    width as its whole line, not the web's longest word (`fast/layout.rs` measures min-content
+    unwrapped), so text beside anything in a flex row never shrinks: it runs under the control
+    next to it or out of its box. Give the text's div `min_w_0()`, then decide: it wraps (a
+    title or a sentence: `min_w_0()` alone, or `flex_1().min_w_0()` to take the room left),
+    it is cut (a one-line label: `truncate()`), or the row wraps (chips, buttons side by side:
+    `flex_wrap()`). A centred column (`items_center`) sizes children to their line: give long
+    text `w_full()`. Check a new screen in a long language: Portuguese and Ukrainian run about
+    twice the English (`Listas de reprodução`, `Списки відтворення`), and the app ships 27.
 
 ## 5. Recipe: porting a page
 
@@ -509,10 +518,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   cells with something to say.** In a flex row, `flex_1` plus `aspect_ratio` is 0 px tall. Each
   `.id().tooltip()` cell costs prepaint whenever its row draws (the heatmap's 168: 1.5 ms a scroll
   frame), and a tooltip showing or hiding redraws the whole page (8 to 12 ms once on Stats).
-- **Text beside something in a flex row wraps only with `flex_1().min_w_0()`.** Its minimum is
-  the whole line, not the web's longest word, so without `min_w_0` it runs out of its card. A
-  centred column (`items_center`) sizes children to their line: give long text `w_full()` (Listen
-  Together's host blurb, 2026-12-09).
 - **GPUI text has no letter spacing.** For a spaced-out code (`tracking-[0.3em]`), put each
   character in its own child of a flex row with `gap` at the em fraction (Listen Together's room
   code, 2026-12-09).

@@ -788,7 +788,7 @@ impl Sidebar {
         let item = if rail {
             item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         } else {
-            item.child(label)
+            item.child(div().min_w_0().truncate().child(label))
         };
         hover.track(item)
     }
@@ -997,12 +997,13 @@ impl Sidebar {
         });
         // Signed out there are no albums or artists to pick between.
         let chips = nav::state(cx).it.is_logged_in().then(|| {
-            div().mt_2().flex().gap_1().children(
+            div().mt_2().flex().flex_wrap().gap_1().children(
                 [("playlist", Part::Playlists), ("album", Part::Albums), ("artist", Part::Artists)]
                     .into_iter()
                     .map(|(kind, part)| {
                         let on = self.kinds.contains(kind);
-                        // The three share the row, each grown from its own label, so none is cut.
+                        // The three share the row, each grown from its own label, so none is cut;
+                        // labels too long for one row (Portuguese, Ukrainian) wrap to a second.
                         chip(("sb-chip", part as usize), part.label(), on, cx)
                             .flex_auto()
                             .h(px(28.))
@@ -1095,10 +1096,18 @@ impl Sidebar {
             )
             .child(icon(part.icon()).size(px(14.)).flex_none().text_color(c))
             .child(
-                div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(c).child(part.label()),
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c)
+                    .child(part.label()),
             )
             .when_some(count, |d, n| {
-                d.child(div().text_xs().text_color(muted.opacity(0.7)).child(n.to_string()))
+                d.child(
+                    div().flex_none().text_xs().text_color(muted.opacity(0.7)).child(n.to_string()),
+                )
             })
             .child(div().flex_1())
             .children(sort)

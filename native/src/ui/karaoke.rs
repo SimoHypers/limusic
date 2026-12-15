@@ -1287,7 +1287,7 @@ impl Render for Panel {
                                 .font_family(theme::heading())
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(t("karaoke.panel.title"))
+                                .child(div().min_w_0().child(t("karaoke.panel.title")))
                                 .child(experimental(cx)),
                         )
                         .child(

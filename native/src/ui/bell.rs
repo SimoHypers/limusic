@@ -599,6 +599,7 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
             let actions = div()
                 .mt_2()
                 .flex()
+                .flex_wrap()
                 .gap_2()
                 .child(updates::action("home-bell-install", &up, cx))
                 .child(

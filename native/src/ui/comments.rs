@@ -1317,6 +1317,7 @@ impl CommentsView {
         let actions = div()
             .mt_1()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_3()
             .text_xs()
