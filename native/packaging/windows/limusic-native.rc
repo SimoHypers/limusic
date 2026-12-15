@@ -1,0 +1,3 @@
+// The exe's icon: GPUI loads icon 1 for the window and the taskbar (gpui-pre-windows, load_icon).
+// icon.ico is the Tauri app's, found through build.rs's include path.
+1 ICON "icon.ico"

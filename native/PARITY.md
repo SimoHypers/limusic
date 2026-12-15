@@ -476,6 +476,6 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Phone device link, with history, recent searches and the theme shared between devices
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
-- [ ] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows installer, a Linux
-      AppImage. The preview archives stand in until then (D86)
+- [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
+      AppImage, each updating itself in that shape (D87, 79577d61)
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)

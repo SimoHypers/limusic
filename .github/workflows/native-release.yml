@@ -4,10 +4,11 @@ name: Native release
 # reaches anyone until the maintainer has checked the draft and published it by hand (below).
 #
 # Builds Linux, Windows and macOS through native.yml, the same build and tests as every push to
-# feat/gpui-native. Then a job that compiles nothing (so third-party build scripts never run beside
-# the signing key) packs each system's build as one archive, signs it with the updater key the
-# Tauri app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes latest.json in the Tauri updater's
-# format, and attaches all of it to the draft `native-v<version>`.
+# feat/gpui-native, which also packs each system's installer (D87, native/packaging/). Then a job
+# that compiles and runs nothing it downloaded (so no third-party build script or packed binary runs
+# beside the signing key) names the installers for the release, signs the three the updater takes
+# with the updater key the Tauri app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes latest.json
+# in the Tauri updater's format, and attaches all of it to the draft `native-v<version>`.
 #
 # Why it never reaches the Tauri app's users:
 # - the release is a prerelease made with --latest=false, so `releases/latest` (the Tauri updater's
@@ -16,9 +17,13 @@ name: Native release
 # - the native app reads only the `native` pointer prerelease's latest.json (native/src/update.rs),
 #   which nothing here touches: publishing moves it.
 #
-# Each archive holds one folder, limusic-native/, which the updater swaps in beside the running
-# binary: a tar.gz on Linux and macOS (it keeps the executable bit), a zip on Windows (Explorer
-# opens it without help).
+# What a tester downloads, and what an installed copy updates from (native/src/update.rs):
+# - Linux: the AppImage, both. The updater renames the new one over the running one.
+# - Windows: the setup, both. The updater runs it silently once the app has quit.
+# - macOS: the .dmg to download; the .app.tar.gz for the updater, which swaps the .app whole.
+# latest.json carries only the installers' keys (linux-x86_64-appimage, windows-x86_64-nsis,
+# darwin-aarch64-app). The bare linux-x86_64 / windows-x86_64 / darwin-aarch64 keys stay out: test
+# builds from before the installers read those and could not install what they would point at.
 #
 # Run, with native/Cargo.toml's version already bumped to it and pushed:
 #   gh workflow run native-release.yml --ref feat/gpui-native -f version=2.0.0-alpha.1
@@ -105,21 +110,25 @@ jobs:
         with:
           path: dist
 
-      # The updater refuses an archive without its binary; so does this, before anything is signed.
-      # `grep -x .. >/dev/null`, never `grep -q`: -q quits at the first match, and tar, still
-      # listing past a 60 MB binary, dies writing to the closed pipe (pipefail fails the step).
+      # The build jobs checked what is inside each one; this checks each is what its name says,
+      # by its first bytes, without running it. The updater refuses a .app.tar.gz without the
+      # binary, and so does this. `grep -x .. >/dev/null`, never `grep -q`: -q quits at the first
+      # match, and tar, still listing, dies writing to the closed pipe (pipefail fails the step).
       - name: Pack
         run: |
           set -euo pipefail
           mkdir out
-          mv dist/limusic-native-linux/limusic-native-linux.tar.gz "out/limusic-native-$VERSION-linux-x86_64.tar.gz"
-          mv dist/limusic-native-macos/limusic-native-macos.tar.gz "out/limusic-native-$VERSION-macos-aarch64.tar.gz"
-          mkdir -p win/limusic-native
-          cp dist/limusic-native-windows/* win/limusic-native/
-          (cd win && zip -qr "../out/limusic-native-$VERSION-windows-x86_64.zip" limusic-native)
-          tar tzf out/*-linux-x86_64.tar.gz | grep -x limusic-native/limusic-native >/dev/null
-          tar tzf out/*-macos-aarch64.tar.gz | grep -x limusic-native/limusic-native >/dev/null
-          unzip -Z1 out/*-windows-x86_64.zip | grep -x limusic-native/limusic-native.exe >/dev/null
+          P="out/limusic-native-$VERSION"
+          mv dist/limusic-native-linux/limusic-native-x86_64.AppImage "$P-linux-x86_64.AppImage"
+          mv dist/limusic-native-windows-setup/limusic-native-setup.exe "$P-windows-x86_64-setup.exe"
+          mv dist/limusic-native-macos/Limusic-Native.dmg "$P-macos-aarch64.dmg"
+          mv dist/limusic-native-macos/Limusic-Native.app.tar.gz "$P-macos-aarch64.app.tar.gz"
+          cmp -s -n 4 "$P-linux-x86_64.AppImage" <(printf '\177ELF') \
+            && cmp -s -i 8:0 -n 3 "$P-linux-x86_64.AppImage" <(printf 'AI\002') \
+            || { echo "::error::not an AppImage"; exit 1; }
+          cmp -s -n 2 "$P-windows-x86_64-setup.exe" <(printf MZ) || { echo "::error::not a Windows exe"; exit 1; }
+          [ "$(tail -c 512 "$P-macos-aarch64.dmg" | head -c 4)" = koly ] || { echo "::error::not a dmg"; exit 1; }
+          tar tzf "$P-macos-aarch64.app.tar.gz" | grep -x 'Limusic Native.app/Contents/MacOS/limusic-native' >/dev/null
           ls -l out
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -138,7 +147,8 @@ jobs:
             echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: no signature, no update"; exit 1
           fi
           npm install -g "@tauri-apps/cli@2.11.5"
-          for f in out/*; do
+          # The three the updater takes; the .dmg is only downloaded.
+          for f in out/*.AppImage out/*-setup.exe out/*.app.tar.gz; do
             tauri signer sign "$f"
             [ -f "$f.sig" ] || { echo "::error::tauri signer made no .sig for $f"; exit 1; }
           done
@@ -147,16 +157,17 @@ jobs:
         run: |
           set -euo pipefail
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/native-v$VERSION"
+          P="out/limusic-native-$VERSION"
           entry() {
-            f="$(ls out/*-"$1".* | grep -v '\.sig$')"
-            jq -n --arg url "$base/$(basename "$f")" --rawfile sig "$f.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}'
+            jq -n --arg url "$base/$(basename "$1")" --rawfile sig "$1.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}'
           }
           jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson linux "$(entry linux-x86_64)" \
-            --argjson windows "$(entry windows-x86_64)" \
-            --argjson mac "$(entry macos-aarch64)" \
+            --argjson linux "$(entry "$P-linux-x86_64.AppImage")" \
+            --argjson windows "$(entry "$P-windows-x86_64-setup.exe")" \
+            --argjson mac "$(entry "$P-macos-aarch64.app.tar.gz")" \
             '{version: $v, notes: "", pub_date: $date,
-              platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows, "darwin-aarch64": $mac}}' \
+              platforms: {"linux-x86_64-appimage": $linux, "windows-x86_64-nsis": $windows,
+                          "darwin-aarch64-app": $mac}}' \
             > out/latest.json
           cat out/latest.json
 
