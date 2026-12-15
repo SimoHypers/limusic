@@ -2137,47 +2137,126 @@ impl AppState {
         }
     }
 
+    /// Explicit play/pause intent, as opposed to a bare toggle.
+    pub async fn play(self: &std::sync::Arc<Self>) {
+        self.set_transport(TransportIntent::Play, false).await;
+    }
+
+    pub async fn pause(self: &std::sync::Arc<Self>) {
+        self.set_transport(TransportIntent::Pause, false).await;
+    }
+
     /// Play/pause toggle that also starts a *restored* (or exhausted) queue: if mpv has nothing
     /// loaded but the queue is non-empty, load the current track (applying any resume position);
     /// otherwise just toggle mpv. Keeps the UI's single play/pause button working after a restart.
     pub async fn resume_or_toggle(self: &std::sync::Arc<Self>) {
-        let mut playing = false;
-        if self.link_route(|v| {
-            playing = !v.playing;
-            Some(if v.playing { RemoteAction::Pause } else { RemoteAction::Play })
-        }) {
-            // Shown at once; the other device's answer follows within a round trip.
-            let _ = self.app.emit("playback-state", if playing { "playing" } else { "paused" });
-            return;
-        }
-        if self.lt.is_guest().await {
-            // Guest playback is host-driven: the host's app runs it if the room allows (#603).
-            let playing = self.is_playing.load(Ordering::Relaxed);
-            let action = if playing { RemoteAction::Pause } else { RemoteAction::Play };
-            if self.lt.guest_control(action).await {
-                // Shown at once; the host's broadcast moves this player within a round trip. If
-                // it never comes (the host dropped off), the real state goes back up.
-                let _ = self.app.emit("playback-state", if playing { "paused" } else { "playing" });
-                let me = self.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
-                    let playing = me.is_playing.load(Ordering::Relaxed);
-                    me.emit_own("playback-state", if playing { "playing" } else { "paused" });
-                });
-            }
-            return;
-        }
-        if self.player.is_idle() {
-            let (idx, has_items) = {
-                let q = self.queue.lock().await;
-                (q.current, !q.items.is_empty())
-            };
-            if has_items {
-                self.play_index(idx).await;
+        self.set_transport(TransportIntent::Toggle, false).await;
+    }
+
+    async fn set_transport(
+        self: &std::sync::Arc<Self>,
+        intent: TransportIntent,
+        from_remote: bool,
+    ) {
+        if !from_remote {
+            let mut target_playing = false;
+            if self.link_route(|v| {
+                target_playing = match intent {
+                    TransportIntent::Play => true,
+                    TransportIntent::Pause => false,
+                    TransportIntent::Toggle => !v.playing,
+                };
+                Some(if target_playing { RemoteAction::Play } else { RemoteAction::Pause })
+            }) {
+                // Shown at once; the other device's answer follows within a round trip.
+                let _ = self
+                    .app
+                    .emit("playback-state", if target_playing { "playing" } else { "paused" });
                 return;
             }
         }
-        let _ = self.player.toggle();
+        let is_playing = self.is_playing.load(Ordering::Relaxed);
+        let (is_guest, guest_control) = self.lt.guest_transport_state().await;
+        let decision = decide_transport(intent, is_playing, is_guest, guest_control);
+        match decision {
+            TransportDecision::GuestRemote { play } => {
+                // Guest playback is host-driven: the host's app runs it if the room allows (#603).
+                let action = if play { RemoteAction::Play } else { RemoteAction::Pause };
+                if self.lt.guest_control(action).await {
+                    // Shown at once; the host's broadcast moves this player within a round trip.
+                    // If it never comes (the host dropped off), the real state goes back up.
+                    let _ =
+                        self.app.emit("playback-state", if play { "playing" } else { "paused" });
+                    let me = self.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        let actual = me.is_playing.load(Ordering::Relaxed);
+                        me.emit_own("playback-state", if actual { "playing" } else { "paused" });
+                        if from_remote && actual != play {
+                            me.link_republish_play_state(actual);
+                        }
+                    });
+                    return;
+                }
+                self.snap_refused_transport(is_playing, from_remote);
+            }
+            TransportDecision::GuestBlocked => {
+                self.snap_refused_transport(is_playing, from_remote);
+            }
+            TransportDecision::Noop => {
+                if is_guest && from_remote {
+                    self.link_republish_play_state(is_playing);
+                }
+            }
+            TransportDecision::LocalPause => {
+                let _ = self.player.pause();
+            }
+            TransportDecision::LocalPlay | TransportDecision::LocalToggle => {
+                if self.player.is_idle() {
+                    let (idx, has_items) = {
+                        let q = self.queue.lock().await;
+                        (q.current, !q.items.is_empty())
+                    };
+                    if has_items {
+                        self.play_index(idx).await;
+                        return;
+                    }
+                }
+                let _ = if decision == TransportDecision::LocalPlay {
+                    self.player.play()
+                } else {
+                    self.player.toggle()
+                };
+            }
+        }
+    }
+
+    /// Snap linked remotes and the OS media widget back to our real state after refusing a guest
+    /// play/pause request (#988).
+    fn snap_refused_transport(&self, is_playing: bool, from_remote: bool) {
+        if from_remote {
+            self.link_republish_play_state(is_playing);
+        }
+        if let Some(m) = &self.media {
+            m.set_playback(is_playing, self.current_position(), self.player.speed());
+        }
+    }
+
+    /// Republish our real play/pause state on the Device Link while we are the link player, so a
+    /// linked remote clears its optimistic button state immediately when a command is refused.
+    fn link_republish_play_state(&self, playing: bool) {
+        if !self.link.linked() {
+            return;
+        }
+        let pos_ms = (self.current_position() * 1000.0) as i64;
+        let p = if playing {
+            let mut p = Playback::at(PlaybackKind::Play, pos_ms);
+            p.playing = true;
+            p
+        } else {
+            Playback::at(PlaybackKind::Pause, pos_ms)
+        };
+        let _ = self.link.publish(p);
     }
 
     /// Jump to a specific queue index.
@@ -6235,16 +6314,18 @@ impl AppState {
     pub async fn apply_link(self: &std::sync::Arc<Self>, cmd: LinkCommand) {
         match cmd {
             LinkCommand::Remote(action) => match action {
-                // Resume, not toggle: a play that crossed a pause on the wire must not pause.
-                RemoteAction::Play => {
-                    if !self.is_playing.load(Ordering::Relaxed) {
-                        self.resume_or_toggle().await;
+                // Resume/pause, not toggle: a play that crossed a pause on the wire must not
+                // pause, and a Listen Together guest routes through the host (or refuses) rather
+                // than pausing mpv locally (#988).
+                RemoteAction::Play => self.set_transport(TransportIntent::Play, true).await,
+                RemoteAction::Pause => self.set_transport(TransportIntent::Pause, true).await,
+                RemoteAction::Next => {
+                    if self.lt.is_guest().await {
+                        self.lt.guest_control(RemoteAction::Next).await;
+                    } else {
+                        self.next_in_queue_local().await;
                     }
                 }
-                RemoteAction::Pause => {
-                    let _ = self.player.pause();
-                }
-                RemoteAction::Next => self.next_in_queue_local().await,
                 RemoteAction::Previous => self.prev_in_queue().await,
                 RemoteAction::Seek { position_ms } => {
                     let _ = self.user_seek(position_ms.max(0) as f64 / 1000.0).await;
@@ -6270,7 +6351,15 @@ impl AppState {
                 }
                 RemoteAction::Remove { index, id } => {
                     if let Some(i) = self.link_row(index, &id).await {
-                        self.remove_from_queue_local(i).await;
+                        if self.lt.is_guest().await {
+                            if let Some((index, id)) =
+                                self.lt_wire_row(i).await.filter(|(n, _)| *n > 0)
+                            {
+                                self.lt.guest_control(RemoteAction::Remove { index, id }).await;
+                            }
+                        } else {
+                            self.remove_from_queue_local(i).await;
+                        }
                     }
                 }
                 RemoteAction::Move { from, to } => self.move_in_queue(from, to).await,
@@ -6566,6 +6655,54 @@ impl AppState {
             q.dynamic = false;
         }
         self.emit_queue().await;
+    }
+}
+
+/// Explicit play/pause intent, as opposed to a bare toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransportIntent {
+    Play,
+    Pause,
+    Toggle,
+}
+
+/// How a play/pause/toggle command should act once Device Link routing has been ruled out (#988).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransportDecision {
+    Noop,
+    GuestRemote { play: bool },
+    GuestBlocked,
+    LocalPlay,
+    LocalPause,
+    LocalToggle,
+}
+
+fn decide_transport(
+    intent: TransportIntent,
+    is_playing: bool,
+    is_guest: bool,
+    guest_control: bool,
+) -> TransportDecision {
+    if is_guest {
+        let want_playing = match intent {
+            TransportIntent::Play => true,
+            TransportIntent::Pause => false,
+            TransportIntent::Toggle => !is_playing,
+        };
+        if want_playing == is_playing {
+            return TransportDecision::Noop;
+        }
+        return if guest_control {
+            TransportDecision::GuestRemote { play: want_playing }
+        } else {
+            TransportDecision::GuestBlocked
+        };
+    }
+    match intent {
+        TransportIntent::Play if is_playing => TransportDecision::Noop,
+        TransportIntent::Play => TransportDecision::LocalPlay,
+        TransportIntent::Pause => TransportDecision::LocalPause,
+        TransportIntent::Toggle => TransportDecision::LocalToggle,
     }
 }
 
@@ -7714,15 +7851,15 @@ fn resolve_turn(
 mod tests {
     use super::{
         adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
-        drop_duplicates, enqueue_at, format_duration, freshen, get_url, guest_insert_index,
-        guest_row, history_threshold, interleave_suggestions, is_mix, karaoke_prepare_request,
-        link_status, loading_current, loudness_gain, merge_radio, next_index, parse_duration_ms,
-        persist_fingerprint, playlist_context, prefer_version, prev_track_title, put_url,
-        queue_fingerprint, radio_seed_for, remote_list, remote_queue_json, retain_upcoming,
-        shuffle_new_queue, shuffle_upcoming, splice_radio_into, suggestion_anchor, swap_version,
-        trim_played, twin_position, unshuffled, upcoming_queued, LoadInFlight, QueueState,
-        RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB,
-        MAX_STARVE_RELOADS,
+        decide_transport, drop_duplicates, enqueue_at, format_duration, freshen, get_url,
+        guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
+        karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
+        next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
+        prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
+        remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
+        suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
+        LoadInFlight, QueueState, RepeatMode, Shuffle, TransportDecision, TransportIntent,
+        VideoUrls, KEEP_PLAYED, LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9346,5 +9483,44 @@ mod tests {
         drop((a, again));
         let _c = super::resolve_turn(&busy, "c");
         assert_eq!(busy.lock().unwrap().len(), 1, "finished ids are pruned");
+    }
+
+    /// Pausing a Listen Together guest from a linked device or OS media key must never pause local
+    /// mpv directly: with guest control off it is refused, and with guest control on it routes to
+    /// the host so guest and host stay in sync (#988).
+    #[test]
+    fn guest_transport_never_pauses_locally() {
+        use TransportDecision::*;
+        use TransportIntent::*;
+        let cases = [
+            // Guest control OFF: Pause/Play/Toggle are blocked, never LocalPause/LocalPlay.
+            (Pause, true, true, false, GuestBlocked),
+            (Play, false, true, false, GuestBlocked),
+            (Toggle, true, true, false, GuestBlocked),
+            (Toggle, false, true, false, GuestBlocked),
+            // Guest control ON: Pause/Play/Toggle route to the host instead of touching local mpv.
+            (Pause, true, true, true, GuestRemote { play: false }),
+            (Play, false, true, true, GuestRemote { play: true }),
+            (Toggle, true, true, true, GuestRemote { play: false }),
+            (Toggle, false, true, true, GuestRemote { play: true }),
+            // Idempotent when guest is already in the requested state.
+            (Pause, false, true, true, Noop),
+            (Play, true, true, true, Noop),
+            (Pause, false, true, false, Noop),
+            (Play, true, true, false, Noop),
+            // Standalone / host acts locally; Play is idempotent while already playing.
+            (Pause, true, false, false, LocalPause),
+            (Pause, false, false, false, LocalPause),
+            (Play, false, false, false, LocalPlay),
+            (Play, true, false, false, Noop),
+            (Toggle, true, false, false, LocalToggle),
+        ];
+        for (intent, playing, guest, guest_control, expected) in cases {
+            assert_eq!(
+                decide_transport(intent, playing, guest, guest_control),
+                expected,
+                "{intent:?} playing={playing} guest={guest} guest_control={guest_control}"
+            );
+        }
     }
 }
