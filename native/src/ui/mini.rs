@@ -167,7 +167,7 @@ fn options(
         kind,
         is_resizable: false,
         is_minimizable: false,
-        // The whole card moves the window (`start_window_move`), as the Tauri widget's drag region.
+        // The whole card moves the window (`start_move`), as the Tauri widget's drag region.
         app_owns_titlebar_drag: true,
         display_id,
         // The card rounds its own corners.
@@ -191,6 +191,39 @@ fn layer() -> gpui::layer_shell::LayerShellOptions {
         margin: Some((px(0.), px(MARGIN), px(MARGIN), px(0.))),
         keyboard_interactivity: KeyboardInteractivity::OnDemand,
         ..Default::default()
+    }
+}
+
+/// Moves the widget with the pointer, from a press on the card.
+#[cfg(not(windows))]
+fn start_move(window: &Window) {
+    window.start_window_move();
+}
+
+/// GPUI's Windows backend leaves `start_window_move` empty: it only moves a window from a
+/// `WindowControlArea::Drag`, and one over the whole card would take every control's press too.
+/// So the card asks Windows for the move a press on a title bar starts.
+#[cfg(windows)]
+fn start_move(window: &Window) {
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, PostMessageW, HTCAPTION, SC_MOVE, WM_SYSCOMMAND,
+    };
+
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: plain Win32 calls on this thread's own window handle.
+    unsafe {
+        GetCursorPos(&mut p);
+        // GPUI captured the mouse for this press; the move loop has to have it.
+        ReleaseCapture();
+        // Posted, not sent: the move loop is modal, and run from inside GPUI's input handler it
+        // would re-enter the app while the handler still holds it.
+        let at = (p.x as u16 as u32 | (p.y as u16 as u32) << 16) as i32 as isize;
+        PostMessageW(h.hwnd.get() as _, WM_SYSCOMMAND, (SC_MOVE | HTCAPTION) as usize, at);
     }
 }
 
@@ -1343,7 +1376,7 @@ impl Render for MiniPlayer {
                     .font_family(font)
                     .text_color(fg)
                     // The whole card is a drag handle; every control keeps its own press.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()),
+                    .on_mouse_down(MouseButton::Left, |_, window, _| start_move(window)),
             )
             .children(layers)
             // Last: GPUI paints a border under the children, and the cover would hide it.
