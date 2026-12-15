@@ -86,6 +86,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)
+- [x] Long translations stay in their space: Settings titles wrap before their control, the
+      sidebar's chips wrap, labels beside a count or a button are cut, wide tab bars scroll (b341b122)
 - [x] Command palette (18ffbefd)
 - [ ] Zoom and scale
 - [ ] Drag and drop import
