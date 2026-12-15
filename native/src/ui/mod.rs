@@ -274,6 +274,9 @@ fn main_window(
     let keep = models.clone();
     let window = cx.open_window(options, |window, cx| {
         init(window, cx);
+        // Every main window, since the tray and the mini player build it again.
+        #[cfg(windows)]
+        crate::taskbar::attach(window, nav::state(cx));
         // ✕ from the desktop (a WM shortcut, a compositor's own frame).
         window.on_window_should_close(cx, |window, cx| {
             close_main(window, cx);

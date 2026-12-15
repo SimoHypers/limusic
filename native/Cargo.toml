@@ -77,6 +77,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# The taskbar thumbnail toolbar (taskbar.rs): ITaskbarList3 is COM, which windows-sys lacks. The
+# version GPUI's Windows backend already pulls in, as the Tauri app uses.
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # The exe's icon (build.rs). Already built for GPUI's own manifest, so nothing new.
 [target.'cfg(windows)'.build-dependencies]
