@@ -37,8 +37,9 @@ fn show(cx: &mut App, kind: Kind, msg: SharedString) {
     // window from inside it fails.
     cx.defer(move |cx| {
         // Just above the player bar's card (D72), read as each toast comes.
-        // shortcut: a toast already up keeps its place if the card comes or goes under it, and it
-        // can cover the selection bar; move both with the card if that turns out to bother anyone.
+        // shortcut: a toast already up keeps its place if the card or the update banner comes or
+        // goes under it, and it can cover the selection bar; move both with the card if that turns
+        // out to bother anyone.
         // Over the update banner while it is up, as the web stacks them.
         Theme::global_mut(cx).notification.margins.bottom =
             px(super::foot(cx) + super::updates::lift(cx) + AIR);

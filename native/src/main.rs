@@ -70,7 +70,8 @@ fn main() {
 
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
-    std::thread::spawn(update::clean);
+    // Before anything can start an update, so it never deletes what a running swap would restore.
+    update::clean();
     // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
     // what the build baked in. Unread, Last.fm says it isn't set up, whatever the build carries.
     limusic_core::lastfm::init_keys(

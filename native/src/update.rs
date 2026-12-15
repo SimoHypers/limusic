@@ -254,7 +254,8 @@ fn remove(path: &Path) {
     }
 }
 
-/// At launch: what the last update left behind. Off the main thread, it never blocks the window.
+/// At launch, before any update can start: what the last update left behind. A few file
+/// operations in the binary's folder.
 pub fn clean() {
     let Some(dir) = exe_dir() else { return };
     remove(&dir.join(STAGING));
