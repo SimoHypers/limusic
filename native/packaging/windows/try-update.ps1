@@ -26,27 +26,35 @@ if (-not (Test-Path $exe)) { throw "Limusic Native is not installed at $exe" }
 $manifest = @{
     version   = $Version
     notes     = ''
-    platforms = @{ 'windows-x86_64-nsis' = @{ url = "http://localhost:8765/$name"; signature = $sig } }
+    platforms = @{ 'windows-x86_64-nsis' = @{ url = "http://127.0.0.1:8765/$name"; signature = $sig } }
 } | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText((Join-Path $dir 'latest.json'), $manifest)
 
-# A static server for that folder on localhost:8765 (no admin needed for localhost).
+# A static server for that folder on 127.0.0.1:8765. A bare TCP listener: HttpListener goes through
+# HTTP.sys, which can ask for admin rights even on localhost.
 $server = Start-Job -ArgumentList $dir -ScriptBlock {
     param($dir)
-    $listener = [System.Net.HttpListener]::new()
-    $listener.Prefixes.Add('http://localhost:8765/')
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8765)
     $listener.Start()
-    while ($listener.IsListening) {
-        $ctx = $listener.GetContext()
-        $file = Join-Path $dir ([Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath.TrimStart('/')))
-        if (Test-Path -PathType Leaf $file) {
-            $bytes = [IO.File]::ReadAllBytes($file)
-            $ctx.Response.ContentLength64 = $bytes.Length
-            $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $reader = [IO.StreamReader]::new($stream)
+        $path = ($reader.ReadLine() -split ' ')[1]
+        # The rest of the request, so closing never cuts it off mid-read.
+        while ($reader.ReadLine()) { }
+        $file = Join-Path $dir ([Uri]::UnescapeDataString(($path -split '\?')[0].TrimStart('/')))
+        if ($path -and (Test-Path -PathType Leaf $file)) {
+            $body = [IO.File]::ReadAllBytes($file)
+            $head = "HTTP/1.1 200 OK`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
         } else {
-            $ctx.Response.StatusCode = 404
+            $body = [byte[]]@()
+            $head = "HTTP/1.1 404 Not Found`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
         }
-        $ctx.Response.Close()
+        $bytes = [Text.Encoding]::ASCII.GetBytes($head)
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Write($body, 0, $body.Length)
+        $client.Close()
     }
 }
 Start-Sleep -Seconds 2
@@ -54,7 +62,7 @@ if ($server.State -ne 'Running') { Receive-Job $server; throw 'the local server 
 
 # The app reads the manifest from here instead of GitHub; the setup it starts passes this on to the
 # new copy, which then finds nothing newer.
-$env:LIMUSIC_UPDATE_MANIFEST = 'http://localhost:8765/latest.json'
+$env:LIMUSIC_UPDATE_MANIFEST = 'http://127.0.0.1:8765/latest.json'
 Start-Process $exe
 Read-Host 'Press Enter once the updated app is open, to stop the local server'
 Stop-Job $server
