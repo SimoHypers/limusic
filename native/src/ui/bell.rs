@@ -94,7 +94,7 @@ fn path() -> std::path::PathBuf {
     crate::data_dir().join("native-notifications.json")
 }
 
-fn load() -> (Vec<Item>, i64, HashMap<String, Vec<String>>) {
+fn load() -> (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>) {
     let v: serde_json::Value = std::fs::read(path())
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -118,7 +118,8 @@ fn load() -> (Vec<Item>, i64, HashMap<String, Vec<String>>) {
         })
         .collect();
     let seen = serde_json::from_value(v["seen"].clone()).unwrap_or_default();
-    (items, v["read_at"].as_i64().unwrap_or(0), seen)
+    let update_seen = v["update_seen"].as_str().map(str::to_owned);
+    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen)
 }
 
 impl Bell {
@@ -139,8 +140,12 @@ impl Bell {
                 }
             })
             .collect();
-        let json =
-            serde_json::json!({ "items": items, "read_at": self.read_at, "seen": self.seen });
+        let json = serde_json::json!({
+            "items": items,
+            "read_at": self.read_at,
+            "update_seen": self.update_seen,
+            "seen": self.seen,
+        });
         let tmp = path().with_extension("json.tmp");
         let written = serde_json::to_vec(&json)
             .map_err(std::io::Error::other)
@@ -168,7 +173,7 @@ fn offered(cx: &App) -> Option<Update> {
 }
 
 pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
-    let (mut items, read_at, seen) = load();
+    let (mut items, read_at, update_seen, seen) = load();
     // An update just installed says so once, with its notes a click away. A first launch has
     // nothing to compare with.
     let version = env!("CARGO_PKG_VERSION");
@@ -187,7 +192,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         items,
         notes: Vec::new(),
         read_at,
-        update_seen: None,
+        update_seen,
         lit: Vec::new(),
         seen,
         due: false,
@@ -335,7 +340,15 @@ fn releases(cx: &mut App) {
         let known = job.await.unwrap_or_default();
         bell.update(cx, |b, cx| {
             b.asking = false;
-            if compare(&mut b.seen, &mut b.items, &subs, &known, now) {
+            // Dated when found, not when asked: a card opened meanwhile has not shown them.
+            let found = chrono::Utc::now().timestamp().max(b.read_at + 1);
+            if compare(&mut b.seen, &mut b.items, &subs, &known, found) {
+                // Arriving in the open card: their dots, as the ones it opened with.
+                if b.open {
+                    let new: Vec<String> =
+                        b.items.iter().filter(|i| i.at() == found).map(Item::key).collect();
+                    b.lit.extend(new);
+                }
                 b.save();
                 cx.notify();
             }
