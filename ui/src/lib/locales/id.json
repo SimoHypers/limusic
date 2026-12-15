@@ -493,7 +493,9 @@
 			"theater_clock_format_24": "24 jam",
 			"cover_lyric_romanized": "Lirik romanisasi di bawah sampul",
 			"cover_lyric_romanized_hint": "Baris lirik di bawah sampul menampilkan romanisasi alih-alih aksara aslinya, untuk lagu yang memilikinya. Tab lirik tetap memiliki tombol Romanisasi tersendiri. Hanya untuk tata letak baru.",
-			"cover_lyric": "Baris lirik di bawah artwork"
+			"cover_lyric": "Baris lirik di bawah artwork",
+			"cover_lyric_hint": "Menampilkan baris yang dinyanyikan di antara sampul dan judul lagunya, untuk lagu dengan lirik tersinkron. Mengetuk itu membuka tampilan lirik secara penuh. Hanya untuk tata letak baru.",
+			"player_album": "Album dan tahun di bawah judul lagu"
 		},
 		"playback": {
 			"audio_quality": "Kualitas audio",
