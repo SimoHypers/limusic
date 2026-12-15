@@ -10,6 +10,8 @@ mod i18n;
 mod model;
 mod probe;
 mod signin;
+#[cfg(windows)]
+mod taskbar;
 mod theme;
 mod tray;
 mod ui;

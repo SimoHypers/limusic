@@ -488,6 +488,8 @@ Windows and macOS are under [Platforms](#platforms).
 
 - [x] OS media keys and now playing (engine)
 - [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
+- [x] Windows taskbar preview buttons: previous, play or pause, next, with translated tooltips,
+      greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
 - [ ] Song notifications
 - [ ] Global hotkeys
 - [ ] Phone device link, with history, recent searches and the theme shared between devices

@@ -297,6 +297,8 @@ impl Settings {
         self.state.it.set_locale(id);
         i18n::init(Some(id));
         crate::tray::relabel();
+        #[cfg(windows)]
+        crate::taskbar::refresh();
         self.lang_open = false;
         self.relabel(window, cx);
         (self.redraw)(cx);

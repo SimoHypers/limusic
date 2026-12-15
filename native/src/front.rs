@@ -35,6 +35,18 @@ impl Frontend for NativeFront {
         let _ = self.0.send(Msg::Raise);
     }
 
+    /// The taskbar preview's play/pause button (taskbar.rs).
+    #[cfg(windows)]
+    fn set_playing(&self, playing: bool) {
+        crate::taskbar::set_playing(playing);
+    }
+
+    /// The taskbar preview's buttons grey out while nothing is current.
+    #[cfg(windows)]
+    fn now_playing(&self, item: Option<&innertube::SongItem>) {
+        crate::taskbar::set_loaded(item.is_some());
+    }
+
     fn tray_playing(&self, playing: bool) {
         crate::tray::set_playing(playing);
     }
