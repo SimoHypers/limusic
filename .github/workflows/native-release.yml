@@ -42,6 +42,11 @@ on:
         description: The version to release, as native/Cargo.toml has it (e.g. 2.0.0-alpha.1)
         required: true
         type: string
+  # GitHub dispatches only a workflow it has seen, and one living on a branch other than the
+  # default is seen only through an event like this push. Every job skips on it.
+  push:
+    branches: [feat/gpui-native]
+    paths: [.github/workflows/native-release.yml]
 
 concurrency:
   group: native-release
@@ -52,6 +57,7 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
