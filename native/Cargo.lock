@@ -4832,11 +4832,13 @@ dependencies = [
 
 [[package]]
 name = "limusic-native"
-version = "1.5.0-rc.4"
+version = "2.0.0-alpha.1"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "dirs 6.0.0",
+ "flate2",
  "gpui-base",
  "gpui-component",
  "gpui-fast",
@@ -4846,15 +4848,19 @@ dependencies = [
  "innertube",
  "ksni",
  "limusic-core",
+ "minisign-verify",
  "player",
  "raw-window-handle",
+ "semver 1.0.28",
  "serde_json",
+ "tar",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "ttf-parser",
  "windows-sys 0.61.2",
  "zbus 5.18.0",
+ "zip",
 ]
 
 [[package]]
@@ -5458,6 +5464,12 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
 name = "miniz_oxide"

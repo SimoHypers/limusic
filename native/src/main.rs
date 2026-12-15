@@ -13,6 +13,7 @@ mod signin;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -55,6 +56,8 @@ fn main() {
     std::fs::create_dir_all(&data_dir).ok();
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // Started by an update: the copy it replaces still holds the profile until it exits.
+    update::wait_for_parent();
     // First: a running copy of either app owns the profile, and gets this launch instead.
     // `LIMUSIC_MULTI=1` lifts the guard, as in the Tauri app (pair it with another XDG_DATA_HOME).
     let _instance = match std::env::var_os("LIMUSIC_MULTI") {
@@ -67,6 +70,8 @@ fn main() {
 
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
+    // Before anything can start an update, so it never deletes what a running swap would restore.
+    update::clean();
     // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
     // what the build baked in. Unread, Last.fm says it isn't set up, whatever the build carries.
     limusic_core::lastfm::init_keys(

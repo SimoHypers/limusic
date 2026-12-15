@@ -13,7 +13,8 @@ Hyprland output and a frame-time probe). The numbers stand as recorded; `LIMUSIC
 Milestone names come from the original plan: M1 was search and playback, M2 the player bar, now
 playing, lyrics and queue, M3 Home, Library, the detail pages and Settings. "Step 5" was the last
 step of moving onto GPUI Kit's controls (M3's gaps), Phase 4 the first resource comparison, and
-Phase 5 a beta, which waits for parity (D36).
+Phase 5 a beta, which waits for parity (D36); preview releases that update themselves came before
+it (D86).
 
 ## Adding a decision
 
@@ -537,6 +538,7 @@ leave `LIMUSIC_FRAME_PROBE` unset; frame times come from separate runs with it o
 the probe on. A new timer loop in native gets the same scrutiny: idle CPU is where it shows.
 
 ### D36. No beta yet: feature parity first, then a second comparison, then the beta (2026-12-03, maintainer)
+Its ban on release, updater and packaging work is superseded by D86 (2026-12-15).
 Settles the Phase 4 exit question.
 **Decision:** the maintainer read the Phase 4 numbers (2026-12-03: native about half the memory,
 a third of the CPU on scroll and hover at a steady 70 fps, a third while playing; only idle is
@@ -816,6 +818,7 @@ notifications, autostart, system titlebar, updater, Contributing, Hotkeys, Devic
 karaoke, ambient light, lyric sources, matugen, artwork accent, app icon, zoom, diagnostics.
 
 ### D50. The port is open for testing and contributions; its test builds are not a beta (2026-12-04, maintainer)
+"No signing, updater, `latest.json` or release" is superseded by D86 (2026-12-15).
 **Decision:** `feat/gpui-native` is public, with a draft PR into `dev` that tracks it and carries
 PARITY.md as its body. It is never merged piece by piece. Contributions are PRs into the branch,
 one checklist item each, with no issue (`pr-gate.yml` exempts that base; the open-PR cap still
@@ -1642,3 +1645,39 @@ again on each wheel step. Library now scrolls the way Home always has, at Home's
   Removing a page's own offset read never removes this call.
 - `hover::WHEELS` stays only as the fallback for a list that misses the rule: there a copy blinks
   instead of hanging. A blink on scroll means a missing `follow_list`, not a hover layer bug.
+
+### D86. Preview releases on the releases page, updating themselves on a channel of their own (2026-12-15, maintainer)
+Supersedes D36's and D50's ban on release, updater and packaging work. D36's beta call stands:
+parity and a second comparison still come before the app is called a beta or offered to Tauri
+users.
+**Decision:** the maintainer moves the native app from 14-day CI artifacts to preview releases,
+because testers on Windows 10 and 11, Linux and macOS report it runs everywhere, with only rare
+UI bugs. Versions run `2.0.0-alpha.N` (the maintainer's pick: the next major, above every 1.x).
+`native-release.yml` builds through `native.yml` and leaves a draft prerelease `native-v<version>`
+holding one signed archive per system (the test builds' formats: tar.gz on Linux and macOS, a zip
+on Windows, each a `limusic-native/` folder) and a `latest.json` in the Tauri updater's format,
+signed with the Tauri app's updater key. The maintainer checks the draft, publishes it and copies
+its `latest.json` onto the permanent `native` prerelease, which is the only manifest the app reads.
+The app asks 10 s after launch and every 6 h (skipped with the shared `update_banner` switch off),
+shows a banner at the window's foot and the result in Settings, About, and on Install downloads
+with its progress, checks the signature (`minisign-verify`, Tauri's own check), swaps every file of
+the folder in beside the running binary (the old ones kept as `*.limusic-old` until the next launch,
+all put back on a failure), starts the new copy and quits. The new copy waits for the old one to
+exit, through a pipe on its stdin, before it claims the single-instance name. A cargo build, or a
+copy in a folder the user cannot write, gets the download page instead.
+**Why:** a build that updates itself reaches more testers than an artifact behind a GitHub login
+that expires. One workflow builds every system, so the manifest is written once and never merged
+from three runs, the Tauri flow's race. The signing runs in a job that compiles nothing, away from
+third-party build scripts. Prereleases with `--latest=false` under their own tag prefix and
+manifest never reach the Tauri app's updater, its beta channel or the website's links. The
+maintainer picked shipping the test builds' formats first over waiting for proper bundles.
+**Binds:**
+- The app only takes a newer version than its own: there is no rollback, a broken preview is fixed
+  by the next one. Dev builds and test builds ahead of the channel are never offered an older one.
+- `native/Cargo.toml`'s version is the release's; bump it before running the workflow, which
+  refuses a mismatch or a version already published.
+- Any new file a build needs goes in the `limusic-native/` folder of each archive: the updater
+  swaps that folder's entries and nothing else, and refuses an archive without the binary.
+- A proper bundle (a macOS `.app` with libmpv inside, a Windows installer, a Linux AppImage) changes
+  what is swapped: the `.app` must be swapped whole, never file by file inside it (its signature
+  covers the bundle). That work is PARITY's packaging item.

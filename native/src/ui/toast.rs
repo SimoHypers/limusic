@@ -37,9 +37,12 @@ fn show(cx: &mut App, kind: Kind, msg: SharedString) {
     // window from inside it fails.
     cx.defer(move |cx| {
         // Just above the player bar's card (D72), read as each toast comes.
-        // shortcut: a toast already up keeps its place if the card comes or goes under it, and it
-        // can cover the selection bar; move both with the card if that turns out to bother anyone.
-        Theme::global_mut(cx).notification.margins.bottom = px(super::foot(cx) + AIR);
+        // shortcut: a toast already up keeps its place if the card or the update banner comes or
+        // goes under it, and it can cover the selection bar; move both with the card if that turns
+        // out to bother anyone.
+        // Over the update banner while it is up, as the web stacks them.
+        Theme::global_mut(cx).notification.margins.bottom =
+            px(super::foot(cx) + super::updates::lift(cx) + AIR);
         // The main window's: the mini player's has no kit root to show them, nor any place to.
         if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
             let note = note(kind, msg, cx);
@@ -119,7 +122,7 @@ fn face(kind: Kind, msg: &SharedString, cx: &App) -> impl IntoElement {
 /// The web UI's `friendlyNetError` (`neterr.ts`): a dead connection reads as `offline`, keeping
 /// whatever the caller put before the transport's words. Anything else passes through untouched,
 /// so a real error can still be copied into an issue.
-fn friendly(raw: &str, offline: &str) -> String {
+pub(super) fn friendly(raw: &str, offline: &str) -> String {
     let Some(at) = net_at(raw) else { return raw.to_owned() };
     // The transport's own `http: ` / `json: ` prefix goes with it.
     let head = raw[..at].trim_end();

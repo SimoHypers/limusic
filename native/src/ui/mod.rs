@@ -50,6 +50,7 @@ mod toast;
 mod together;
 mod topbar;
 mod tracks;
+mod updates;
 mod video;
 mod widgets;
 
@@ -131,6 +132,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     together::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
+    updates::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -592,6 +594,8 @@ pub struct Shell {
     picture: Entity<video::Picture>,
     videos: Entity<video::Videos>,
     bar: Entity<PlayerBar>,
+    /// The update banner over the window's foot (updates.rs).
+    update_banner: Entity<updates::Banner>,
     sidebar: Entity<sidebar::Sidebar>,
     /// Theater mode's views and its own room (theater.rs).
     theater: Entity<theater::Stage>,
@@ -678,6 +682,7 @@ impl Shell {
         });
         picture.update(cx, |p, _| p.room = room.downgrade());
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
+        let update_banner = cx.new(updates::Banner::new);
         let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, cx));
         let theater_glow = room::Glow::default();
         let theater = cx.new(|cx| {
@@ -796,6 +801,7 @@ impl Shell {
             picture,
             videos,
             bar,
+            update_banner,
             sidebar,
             theater,
             chrome,
@@ -1365,6 +1371,7 @@ impl Render for Shell {
                         )),
                 )
             })
+            .child(AnyView::from(self.update_banner.clone()))
             .child(motion::smooth_wheel())
             .child(crate::probe::end())
     }

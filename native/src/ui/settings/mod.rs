@@ -215,6 +215,7 @@ impl Settings {
         let mut subs = vec![
             cx.observe(&fade, |_, _, cx| cx.notify()),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
+            cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
         ];
         subs.extend(look.subscriptions(window, cx));
         let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);

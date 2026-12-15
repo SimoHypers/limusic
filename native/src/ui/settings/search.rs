@@ -344,6 +344,14 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
     (
         Tab::About,
+        Some("settings.sections.updates"),
+        &[
+            ("settings.about.check_updates", None, None),
+            ("settings.general.update_banner", Some("settings.general.update_banner_hint"), None),
+        ],
+    ),
+    (
+        Tab::About,
         Some("settings.sections.report"),
         &[("settings.about.report_issue", Some("settings.about.report_issue_hint"), None)],
     ),

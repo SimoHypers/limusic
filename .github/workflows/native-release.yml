@@ -1,0 +1,177 @@
+name: Native release
+
+# A preview build of the native app (native/DECISIONS.md D86), left as a DRAFT prerelease. Nothing
+# reaches anyone until the maintainer has checked the draft and published it by hand (below).
+#
+# Builds Linux, Windows and macOS through native.yml, the same build and tests as every push to
+# feat/gpui-native. Then a job that compiles nothing (so third-party build scripts never run beside
+# the signing key) packs each system's build as one archive, signs it with the updater key the
+# Tauri app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes latest.json in the Tauri updater's
+# format, and attaches all of it to the draft `native-v<version>`.
+#
+# Why it never reaches the Tauri app's users:
+# - the release is a prerelease made with --latest=false, so `releases/latest` (the Tauri updater's
+#   latest.json, the website's download links) never moves to it;
+# - its tag starts with `native-v`; the Tauri release workflows only build the tag they are given;
+# - the native app reads only the `native` pointer prerelease's latest.json (native/src/update.rs),
+#   which nothing here touches: publishing moves it.
+#
+# Each archive holds one folder, limusic-native/, which the updater swaps in beside the running
+# binary: a tar.gz on Linux and macOS (it keeps the executable bit), a zip on Windows (Explorer
+# opens it without help).
+#
+# Run, with native/Cargo.toml's version already bumped to it and pushed:
+#   gh workflow run native-release.yml --ref feat/gpui-native -f version=2.0.0-alpha.1
+#
+# Publish, once the draft's builds were checked and its notes written:
+#   V=2.0.0-alpha.1
+#   gh release edit native-v$V --draft=false --prerelease --latest=false
+#   gh release download native-v$V -p latest.json -D /tmp/native-$V
+#   gh release upload native /tmp/native-$V/latest.json --clobber
+# Only the last command offers it to installed copies. The first time, create the pointer:
+#   gh release create native --prerelease --latest=false --target feat/gpui-native \
+#     --title "Native preview channel" --notes "The native preview builds' update channel. Not a release."
+#
+# There is no rollback: the app only takes a newer version than its own, so a broken build is fixed
+# by publishing the next one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, as native/Cargo.toml has it (e.g. 2.0.0-alpha.1)
+        required: true
+        type: string
+
+concurrency:
+  group: native-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The app compares its own version with latest.json's, so they must be one: a build that
+      # calls itself older than the manifest would offer the same update again after installing it.
+      - name: The version is the app's, and not released yet
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::not a version: $VERSION"; exit 1
+          fi
+          APP="$(sed -n 's/^version = "\(.*\)"$/\1/p' native/Cargo.toml | head -1)"
+          if [ "$APP" != "$VERSION" ]; then
+            echo "::error::native/Cargo.toml says $APP, not $VERSION. Bump it, push, and run again."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/native-v$VERSION" >/dev/null; then
+            echo "::error::native-v$VERSION is already published. Releases only go forward: bump the version."
+            exit 1
+          fi
+
+  build:
+    needs: check
+    uses: ./.github/workflows/native.yml
+    secrets: inherit
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    # A stalled upload (`gh` has no timeout of its own) fails the run instead of hanging it.
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+
+      # The updater refuses an archive without its binary; so does this, before anything is signed.
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir out
+          mv dist/limusic-native-linux/limusic-native-linux.tar.gz "out/limusic-native-$VERSION-linux-x86_64.tar.gz"
+          mv dist/limusic-native-macos/limusic-native-macos.tar.gz "out/limusic-native-$VERSION-macos-aarch64.tar.gz"
+          mkdir -p win/limusic-native
+          cp dist/limusic-native-windows/* win/limusic-native/
+          (cd win && zip -qr "../out/limusic-native-$VERSION-windows-x86_64.zip" limusic-native)
+          tar tzf out/*-linux-x86_64.tar.gz | grep -qx limusic-native/limusic-native
+          tar tzf out/*-macos-aarch64.tar.gz | grep -qx limusic-native/limusic-native
+          unzip -Z1 out/*-windows-x86_64.zip | grep -qx limusic-native/limusic-native.exe
+          ls -l out
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      # The npm CLI ships a prebuilt binary; `cargo install tauri-cli` would compile it. The same
+      # pin as the Tauri release workflows.
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: no signature, no update"; exit 1
+          fi
+          npm install -g "@tauri-apps/cli@2.11.5"
+          for f in out/*; do
+            tauri signer sign "$f"
+            [ -f "$f.sig" ] || { echo "::error::tauri signer made no .sig for $f"; exit 1; }
+          done
+
+      - name: latest.json
+        run: |
+          set -euo pipefail
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/native-v$VERSION"
+          entry() {
+            f="$(ls out/*-"$1".* | grep -v '\.sig$')"
+            jq -n --arg url "$base/$(basename "$f")" --rawfile sig "$f.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}'
+          }
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson linux "$(entry linux-x86_64)" \
+            --argjson windows "$(entry windows-x86_64)" \
+            --argjson mac "$(entry macos-aarch64)" \
+            '{version: $v, notes: "", pub_date: $date,
+              platforms: {"linux-x86_64": $linux, "windows-x86_64": $windows, "darwin-aarch64": $mac}}' \
+            > out/latest.json
+          cat out/latest.json
+
+      - name: Draft release
+        run: |
+          set -euo pipefail
+          TAG="native-v$VERSION"
+          # A draft an earlier run of this version left: drafts can share a tag name, so it goes
+          # first rather than sitting beside the new one.
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          printf '%s\n' "Preview build of the native app. Replace this with the release notes before publishing." > notes.md
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Limusic Native $VERSION (preview)" --notes-file notes.md
+          # An upload that died part way leaves its asset listed with the right name and the
+          # "starter" state, and every download of it 404s (linux-release.yml has the story). Check
+          # each one landed, at its size.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | "\(.name) \(.size) \(.state)"' > landed
+          cat landed
+          for f in out/*; do
+            grep -qx "$(basename "$f") $(stat -c %s "$f") uploaded" landed \
+              || { echo "::error::$(basename "$f") did not land whole. Run the workflow again."; exit 1; }
+          done
+          echo "Draft ready: $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"

@@ -33,16 +33,17 @@ the rest as of 2026-12-12, 38e4b1e4).
 
 ## Platforms
 
-Everything below was built and checked on Linux. Reports from Windows and macOS are the most useful
-help right now: see "What to test" in [README.md](README.md).
+Everything below was built and checked on Linux. Testers have run it on Windows 10 and 11 and on
+macOS (2026-12-15); reports from both are still the most useful help: see "What to test" in
+[README.md](README.md).
 
 - [x] Linux on Wayland (Hyprland, NVIDIA)
 - [ ] Linux on X11
 - [ ] Linux on Intel or AMD graphics (music videos use VA-API there; only NVIDIA's decoder has run)
-- [ ] Windows 10 and 11: builds
-- [ ] Windows: starts, plays, sign-in window, media keys, window buttons
-- [ ] macOS on Apple Silicon: builds
-- [ ] macOS: starts, plays, sign-in window, media keys, window buttons
+- [x] Windows 10 and 11: builds (`native.yml`)
+- [ ] Windows: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
+- [x] macOS on Apple Silicon: builds (`native.yml`)
+- [ ] macOS: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
 - [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
       waiting on a tester to confirm it
 - [ ] Music videos on Windows (WGL) and macOS (CGL): never run (D44)
@@ -88,7 +89,7 @@ help right now: see "What to test" in [README.md](README.md).
 - [ ] Drag and drop import
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
       offered there (c2538068, c14ab45a, D77). Spotify links and the collaboration invite prompt wait on their own items
-- [ ] Update banner
+- [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
 - [ ] Recap banner
 - [ ] Spotify nudge
@@ -455,8 +456,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
       from dev 2026-12-12)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
-- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar, updater,
+- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
       diagnostics
+- [x] About: Check for updates, which says "up to date" only after a check answered, and the
+      update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
 - [ ] Appearance: font files, matugen, zoom and scale, app icon, header blur, now-playing pill,
       lyric styling
@@ -471,4 +474,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Song notifications
 - [ ] Global hotkeys
 - [ ] Phone device link, with history, recent searches and the theme shared between devices
-- [ ] Updater and packaging (after parity, D36; CI test builds stand in until then, D50)
+- [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
+      and restarted (D86, 5d3a7e2b)
+- [ ] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows installer, a Linux
+      AppImage. The preview archives stand in until then (D86)
+- [ ] The updater checked on Windows and macOS (an update from one preview to the next)

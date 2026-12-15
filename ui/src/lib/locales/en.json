@@ -1113,6 +1113,8 @@
 			"up_to_date": "You are using the latest version.",
 			"update_check_failed": "Update check failed: {error}",
 			"update_packaged": "This build was installed with a package manager, update it the same way.",
+			"update_manual": "This copy can't replace itself where it runs from. Get the new version from the download page.",
+			"downloading": "Downloading {percent}%",
 			"update_available": "Version {version} is available!",
 			"rollback_available": "This version is being rolled back to {version}, the last known-good release.",
 			"beta": "Beta versions",
