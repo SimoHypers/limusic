@@ -153,6 +153,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       play mark without the accent disc
 - [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
+- [x] Notifications, new in the native app (D88, 95497522): a bell beside History with the unread
+      count, its card listing the update on offer, the update that installed, new releases from
+      subscribed artists and reviewers' notes on the listener's Limusic Lyrics
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
 - [ ] Edit Home (after the design pass, D34)
@@ -429,7 +432,12 @@ Windows and macOS are under [Platforms](#platforms).
 
 - [ ] Editor
 - [ ] Limusic account
-- [ ] Contributing tab
+- [ ] Contributing tab. Reviewers' notes already reach the bell (D88), from an account signed in
+      through the Tauri app: the tab lists the same `Bell.notes` rather than asking again, signing in
+      or out asks the bell for its notes at once (today it asks 90 s after launch and every six
+      hours), and a note's click in the bell opens the tab on it (the `shortcut:` in `bell.rs`). A
+      plain approval is no note on the service, so "accepted" shows only when a reviewer fixed the
+      lines or left a word; telling every approval would take a change to Limusic Lyrics' notes
 - [ ] Review and team pages
 
 ### Discord and scrobbling
