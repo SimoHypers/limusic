@@ -98,6 +98,7 @@ fn main() {
         gpui_component::init(cx);
         cx.set_http_client(Arc::new(front::Http));
         theme::load_fonts(cx);
+        theme::load_user_fonts(cx);
         #[cfg(target_os = "macos")]
         macos_quit_menu(cx);
         ui::open(state, rx, cx);

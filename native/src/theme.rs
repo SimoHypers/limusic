@@ -239,6 +239,102 @@ pub fn load_fonts(cx: &mut App) {
     }
 }
 
+/// Font files the user loaded (Settings ▸ Appearance), copied into the data dir: the original can
+/// be moved or deleted and the face stays. The folder is the list; nothing else records it.
+fn fonts_dir() -> std::path::PathBuf {
+    crate::data_dir().join("fonts")
+}
+
+/// The loaded files and the family each one adds, by family. Read by the font lists.
+static USER_FONTS: RwLock<Vec<(String, std::path::PathBuf)>> = RwLock::new(Vec::new());
+
+/// The family a font file adds, as the text system names it: the typographic family (16) when the
+/// file has one, so "Inter Thin" files under "Inter", else the plain family (1). English first.
+fn file_family(bytes: &[u8]) -> Option<String> {
+    let face = ttf_parser::Face::parse(bytes, 0).ok()?;
+    let id = |id: u16| {
+        let names = || face.names().into_iter().filter(move |n| n.name_id == id);
+        names()
+            .find(|n| n.language() == ttf_parser::Language::English_UnitedStates)
+            .and_then(|n| n.to_string())
+            .or_else(|| names().find_map(|n| n.to_string()))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    id(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| id(ttf_parser::name_id::FAMILY))
+}
+
+/// The families the user loaded, each once, sorted.
+pub fn user_families() -> Vec<String> {
+    let mut out: Vec<String> = USER_FONTS.read().unwrap().iter().map(|(f, _)| f.clone()).collect();
+    out.sort_by_key(|f| f.to_lowercase());
+    out.dedup();
+    out
+}
+
+/// The loaded files, with their families, sorted by family.
+pub fn user_font_files() -> Vec<(String, std::path::PathBuf)> {
+    let mut out = USER_FONTS.read().unwrap().clone();
+    out.sort_by_key(|(f, p)| (f.to_lowercase(), p.clone()));
+    out
+}
+
+/// Load the files in the fonts folder. Once, at startup, after the bundled faces.
+pub fn load_user_fonts(cx: &mut App) {
+    let Ok(dir) = std::fs::read_dir(fonts_dir()) else { return };
+    let mut bytes = Vec::new();
+    let mut list = USER_FONTS.write().unwrap();
+    for path in dir.flatten().map(|e| e.path()) {
+        let Ok(b) = std::fs::read(&path) else { continue };
+        match file_family(&b) {
+            Some(family) => {
+                list.push((family, path));
+                bytes.push(Cow::Owned(b));
+            }
+            None => tracing::warn!("{}: not a font, skipped", path.display()),
+        }
+    }
+    if let Err(e) = cx.text_system().add_fonts(bytes) {
+        tracing::warn!("loaded font files not loaded: {e}");
+    }
+}
+
+/// Load the font file at `path`: copied into the fonts folder, then into the text system. The
+/// family it adds, or why it was refused.
+pub fn add_font_file(path: &std::path::Path, cx: &mut App) -> Result<String, String> {
+    let name = path.file_name().ok_or_else(|| path.display().to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    // shortcut: no WOFF or WOFF2 (the web loads both); the text system reads TrueType and OpenType
+    // only. Decode them here if anyone asks.
+    let family = file_family(&bytes).ok_or_else(|| {
+        crate::i18n::tf("toasts.font_not_a_font", &[("name", &name.to_string_lossy())])
+    })?;
+    let dir = fonts_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let copy = dir.join(name);
+    if copy != path {
+        std::fs::write(&copy, &bytes).map_err(|e| e.to_string())?;
+    }
+    cx.text_system().add_fonts(vec![Cow::Owned(bytes)]).map_err(|e| e.to_string())?;
+    let mut list = USER_FONTS.write().unwrap();
+    // The same file name again replaces the old copy.
+    list.retain(|(_, p)| *p != copy);
+    list.push((family.clone(), copy));
+    Ok(family)
+}
+
+/// Forget a loaded file and delete its copy. The face stays drawable until the next launch: the
+/// text system cannot drop a font. Its family, when no other file still adds it.
+pub fn remove_font_file(path: &std::path::Path) -> Option<String> {
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::warn!("{}: not removed: {e}", path.display());
+    }
+    let mut list = USER_FONTS.write().unwrap();
+    let i = list.iter().position(|(_, p)| p == path)?;
+    let (family, _) = list.remove(i);
+    (!list.iter().any(|(f, _)| *f == family)).then_some(family)
+}
+
 /// Whether `mode` (the `native_mode` setting) means dark. Dark unless set to light, as the web UI
 /// starts: "system" asks the window's appearance.
 pub fn is_dark(mode: Option<&str>, cx: &App) -> bool {
@@ -654,6 +750,15 @@ fn hex(c: Hsla) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_file_is_named_by_its_family() {
+        // The bundled faces are renamed to these by fonts.py, as a loaded file would be named.
+        for ((_, ours), face) in FACES.iter().zip(&SEMIBOLD) {
+            assert_eq!(file_family(face.1).as_deref(), Some(*ours));
+        }
+        assert_eq!(file_family(b"not a font"), None);
+    }
 
     #[test]
     fn alpha_scales_a_translucent_color() {
