@@ -11,6 +11,7 @@
 mod account;
 mod artists;
 mod bar;
+mod bell;
 mod cards;
 mod columns;
 mod comments;
@@ -133,6 +134,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
+    bell::init(&state, &library, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {

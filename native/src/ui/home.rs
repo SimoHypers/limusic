@@ -182,6 +182,8 @@ impl HomePage {
             }
         })
         .detach();
+        // The bell in the header: its count and its card (`bell`).
+        cx.observe(&super::bell::model(cx), |_, _, cx| cx.notify()).detach();
         let now = ids(playback.read(cx));
         let mut page = HomePage {
             state,
@@ -578,9 +580,9 @@ impl HomePage {
         );
     }
 
-    /// The header (`HomeHero.svelte`): the avatar and the greeting, History and the search box at
-    /// the right. Refresh is in the titlebar, beside back and forward (D65).
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    /// The header (`HomeHero.svelte`): the avatar and the greeting, the bell, History and the
+    /// search box at the right. Refresh is in the titlebar, beside back and forward (D65).
+    fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let avatar = self.avatar.clone().map(|url| {
             img(super::covers::net(url))
@@ -617,6 +619,7 @@ impl HomePage {
                     .flex_none()
                     .items_center()
                     .gap_2()
+                    .child(super::bell::button_with_card(window, cx))
                     .child(
                         button("home-history")
                             .outline()
@@ -826,7 +829,7 @@ impl HomePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match ix {
-            0 => self.header(cx).into_any_element(),
+            0 => self.header(window, cx).into_any_element(),
             // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
             1 => div().px_6().py(px(10.)).child(self.chips(cx)).into_any_element(),
             2 if self.picks.is_empty() => div().into_any_element(),

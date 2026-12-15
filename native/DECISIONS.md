@@ -1720,3 +1720,29 @@ that says alpha.1 is a folder build, so a version alone tells which shape a repo
   the setup ships beside them. The exe carries its icon (`build.rs`): GPUI loads icon 1.
 - Uninstalling never touches the profile, which the regular app shares. The two apps keep separate
   install folders, uninstall entries, `.app` names and bundle ids (`com.limusic.native`).
+
+### D88. Notifications: one bell, notices kept on disk, no YouTube request of their own (2026-12-15, from the maintainer)
+**Decision:** what comes in for the listener goes to the bell, a button in Home's header beside
+History (the maintainer's place for now), whose card lists the notices newest first: the update on
+offer with its install button, the update that just installed with its notes, new releases from
+the artists the account subscribes to, and what reviewers decided about the listener's Limusic
+Lyrics. A count over the bell says how many are unread; opening the card reads them all, and their
+dots stay while it is open. A release is new when a subscribed artist's page, read again, lists a
+release card dated this year or last that it did not list before; the first read of an artist only
+learns what is there, and a release once known is never new again. Reviewers' notes are Limusic
+Lyrics' own (`/v1/me/notes`), which keeps what is read for both apps.
+**Why:** the web has no inbox: the update is a banner, a reviewer's note a toast and a Settings
+section, and a release from an artist you follow is never told at all. YouTube Music's own inbox
+has no endpoint we can rely on, and asking for every subscribed artist's page on every look would
+be bulk traffic on the listener's address. The pages Home already keeps (`artists::refresh`, read
+again after three days, at most twelve a look, one look 90 s after launch and every six hours,
+the first failure ending the run) cost nothing new.
+**Binds:**
+- A new kind of notice is an `Item` kept in `native-notifications.json` (something that happened
+  once) or an `Entry` drawn from state another module keeps (something that holds until it
+  changes, like the update on offer). It never polls YouTube on its own.
+- `artists::refresh` is the only reader of artists' pages for Home and the bell, one run at a time:
+  two at once would each rewrite the file without the other's pages.
+- The view that draws the bell observes `bell::model`, so the bell moves without its logic.
+- The update banner stays (D86): the bell lists the update whether or not the banner's ✕ was
+  pressed, and the `update_banner` switch still turns off the check behind both.

@@ -231,6 +231,7 @@ icons!(
     MusicNoteSquare02Icon,
     NextIcon,
     NoInternetIcon,
+    Notification01Icon,
     PaintBoardIcon,
     PauseIcon,
     PencilEdit02Icon,

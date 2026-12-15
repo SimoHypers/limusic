@@ -2136,6 +2136,18 @@
 		"no_releases": "No releases yet.",
 		"load_failed": "Couldn't load the changelog ({error})."
 	},
+	"notifications": {
+		"title": "Notifications",
+		"empty": "You're all caught up",
+		"empty_hint": "New releases from artists you subscribe to, app updates and what reviewers decide about your lyrics show up here.",
+		"new_release": "New from {artist}",
+		"updated": "Updated to {version}",
+		"updated_hint": "See what's new in this version",
+		"now": "Now",
+		"minutes": "{count}m",
+		"hours": "{count}h",
+		"days": "{count}d"
+	},
 	"toasts": {
 		"could_not_play": "Could not play — try opening it instead",
 		"could_not_queue": "Could not queue that — try opening it instead",
