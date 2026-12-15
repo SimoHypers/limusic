@@ -477,5 +477,5 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
-      AppImage, each updating itself in that shape (D87)
+      AppImage, each updating itself in that shape (D87, 79577d61)
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)
