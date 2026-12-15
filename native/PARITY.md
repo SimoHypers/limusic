@@ -475,8 +475,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
-- [ ] Appearance: font files, matugen, zoom and scale, app icon, header blur, now-playing pill,
-      lyric styling
+- [x] Appearance: font files, copied into the data folder so the original can move, named by
+      the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
+- [ ] Appearance: matugen, zoom and scale, app icon, header blur, now-playing pill, lyric styling
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
