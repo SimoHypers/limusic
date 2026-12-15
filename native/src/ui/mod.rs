@@ -10,6 +10,7 @@
 
 mod account;
 mod artists;
+mod autoscroll;
 mod bar;
 mod bell;
 mod cards;
@@ -598,6 +599,8 @@ pub struct Shell {
     bar: Entity<PlayerBar>,
     /// The update banner over the window's foot (updates.rs).
     update_banner: Entity<updates::Banner>,
+    /// Middle-click autoscroll and its mark (autoscroll.rs).
+    autoscroll: Entity<autoscroll::AutoScroll>,
     sidebar: Entity<sidebar::Sidebar>,
     /// Theater mode's views and its own room (theater.rs).
     theater: Entity<theater::Stage>,
@@ -685,6 +688,7 @@ impl Shell {
         picture.update(cx, |p, _| p.room = room.downgrade());
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let update_banner = cx.new(updates::Banner::new);
+        let autoscroll = cx.new(|_| autoscroll::AutoScroll::default());
         let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, cx));
         let theater_glow = room::Glow::default();
         let theater = cx.new(|cx| {
@@ -804,6 +808,7 @@ impl Shell {
             videos,
             bar,
             update_banner,
+            autoscroll,
             sidebar,
             theater,
             chrome,
@@ -1128,6 +1133,7 @@ impl Render for Shell {
                         ),
                 )
                 .child(motion::smooth_wheel())
+                .child(AnyView::from(self.autoscroll.clone()))
                 .child(crate::probe::end());
         }
         let page = self.nav.read(cx).page.clone();
@@ -1375,6 +1381,7 @@ impl Render for Shell {
             })
             .child(AnyView::from(self.update_banner.clone()))
             .child(motion::smooth_wheel())
+            .child(AnyView::from(self.autoscroll.clone()))
             .child(crate::probe::end())
     }
 }
