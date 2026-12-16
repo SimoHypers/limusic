@@ -93,6 +93,10 @@ pub struct WindowsWindowState {
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub mouse_position: Cell<Point<Pixels>>,
+    /// LIMUSIC: the pen and finger contacts handed to GPUI as touches (`handle_pointer_msg`):
+    /// Windows' pointer id, GPUI's touch id, and where the contact last was.
+    pub(crate) touches: RefCell<Vec<(u32, TouchId, Point<Pixels>)>>,
+    pub(crate) next_touch: Cell<u64>,
 }
 
 pub(crate) struct WindowsWindowInner {
@@ -198,6 +202,8 @@ impl WindowsWindowState {
             direct_manipulation,
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
+            touches: RefCell::new(Vec::new()),
+            next_touch: Cell::new(0),
         })
     }
 

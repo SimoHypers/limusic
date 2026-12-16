@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, ElementId, Entity,
-    FontWeight, Hsla, Keystroke, MouseButton, Pixels, ScrollEvent, Task, Transformation, Window,
+    FontWeight, Hsla, Keystroke, MouseButton, Pixels, ScrollEvent, ScrollSource, Task,
+    Transformation, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -343,6 +344,11 @@ impl PlayerBar {
     /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
     /// notch over as pixel steps, so they are added up to a notch's worth first.
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A pen or finger pan scrolls, as the web's touch never sends a wheel; only the wheel is
+        // the volume.
+        if ev.source == ScrollSource::Touch {
+            return;
+        }
         cx.stop_propagation();
         wheel_volume(&mut self.wheel, ev, &self.state, window);
     }

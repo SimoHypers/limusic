@@ -11,7 +11,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*},
+            Input::{Ime::*, KeyboardAndMouse::*, Pointer::GetPointerType},
             WindowsAndMessaging::*,
         },
     },
@@ -159,6 +159,10 @@ impl WindowsWindowInner {
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
+            // LIMUSIC: a pen or a finger is a GPUI touch (`handle_pointer_msg`).
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                self.handle_pointer_msg(handle, msg, wparam, lparam)
+            }
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
@@ -1343,6 +1347,84 @@ impl WindowsWindowInner {
     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
         self.state.direct_manipulation.on_pointer_hit_test(wparam);
         None
+    }
+
+    /// LIMUSIC: a pen or a finger on the client area goes to GPUI's touch recognizer, as the web
+    /// platform's touches do: a tap clicks, a drag scrolls (with momentum), a long press opens a
+    /// context menu, and the kit's sliders, scrollbars and text fields claim their own drags.
+    /// Left to `DefWindowProc`, these became mouse messages and a drag was a held mouse button, so
+    /// nothing scrolled. A hovering pen, a press with the pen's barrel button (a right click) and a
+    /// fixed-size window (the mini player: nothing to scroll, and a press moves it) keep the mouse.
+    fn handle_pointer_msg(
+        &self,
+        handle: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        let pointer = wparam.loword() as u32;
+        let flags = wparam.hiword() as u32;
+        let tracked = self.state.touches.borrow().iter().position(|t| t.0 == pointer);
+        // Screen pixels in `lparam`, except on a capture change, which carries a window.
+        let position = || {
+            let mut p = POINT {
+                x: lparam.signed_loword() as i32,
+                y: lparam.signed_hiword() as i32,
+            };
+            let _ = unsafe { ScreenToClient(handle, &mut p) };
+            logical_point(p.x as f32, p.y as f32, self.state.scale_factor.get())
+        };
+        let (id, phase, position) = match (msg, tracked) {
+            (WM_POINTERDOWN, _) => {
+                let tip = flags & POINTER_MESSAGE_FLAG_FIRSTBUTTON != 0
+                    && flags & POINTER_MESSAGE_FLAG_SECONDBUTTON == 0;
+                let mut kind = POINTER_INPUT_TYPE::default();
+                let touch_like = unsafe { GetPointerType(pointer, &mut kind) }.is_ok()
+                    && (kind == PT_PEN || kind == PT_TOUCH);
+                let mut touches = self.state.touches.borrow_mut();
+                // A contact whose release never came: forget it rather than refuse the new one.
+                touches.retain(|t| t.0 != pointer);
+                if !(self.is_resizable && tip && touch_like) {
+                    return None;
+                }
+                let id = TouchId(self.state.next_touch.get());
+                self.state.next_touch.set(id.0 + 1);
+                let position = position();
+                touches.push((pointer, id, position));
+                (id, TouchPhase::Started, position)
+            }
+            (WM_POINTERUPDATE, Some(i)) => {
+                let position = position();
+                let mut touches = self.state.touches.borrow_mut();
+                touches[i].2 = position;
+                (touches[i].1, TouchPhase::Moved, position)
+            }
+            (WM_POINTERUP, Some(i)) => {
+                let (_, id, _) = self.state.touches.borrow_mut().remove(i);
+                let phase = if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 {
+                    TouchPhase::Cancelled
+                } else {
+                    TouchPhase::Ended
+                };
+                (id, phase, position())
+            }
+            (WM_POINTERCAPTURECHANGED, Some(i)) => {
+                let (_, id, last) = self.state.touches.borrow_mut().remove(i);
+                (id, TouchPhase::Cancelled, last)
+            }
+            _ => return None,
+        };
+        if let Some(mut func) = self.state.callbacks.input.take() {
+            func(PlatformInput::Touch(TouchEvent {
+                id,
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
+            }));
+            self.state.callbacks.input.set(Some(func));
+        }
+        Some(0)
     }
 
     #[inline]
