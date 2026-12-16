@@ -1746,3 +1746,45 @@ the first failure ending the run) cost nothing new.
 - The view that draws the bell observes `bell::model`, so the bell moves without its logic.
 - The update banner stays (D86): the bell lists the update whether or not the banner's ✕ was
   pressed, and the `update_banner` switch still turns off the check behind both.
+
+### D89. The lyric editor: drafts as files, its keys through the interceptor, its playhead above the page (2026-12-16, maintainer's brief)
+**Decision:** the editor (`ui/editor.rs`, `Page::Editor(video id)`) is one page view over
+`editor/model.rs`, which holds every timing rule as plain functions with tests. A draft is a JSON
+file per song in `lyric-drafts/` beside the database, in the web's `packDraft` shape, written
+400 ms after a change and moved into place whole; leaving the page writes it at once. While the
+editor is the page its keys come first in `keys.rs`'s interceptor (F/J tap, ↑/↓ lines, R, L, B,
+V, E, digits, Ctrl+Z/Y, Ctrl+C/V for timing, Alt+↑/↓ to move a line); the interceptor has no
+`is_held`, so the shell root's key-up and the window losing focus free a tap key, and a held key
+is one tap. The word track's playhead is `editor::Playhead`, a small view the shell draws above
+the page at the bounds the track's canvas writes in prepaint, as `Picture` does for video (D44):
+a playing song redraws that view every frame and the page only when the lit word changes (a 25 ms
+tick looks). The tempo the editor sets and its crossfade hold are given back when the page is
+left. Beyond the web: undo and redo, timing kept through text edits, copied timing for a line or
+a Shift-picked section, word blocks that move whole, each word's length, a filter over the lines,
+lines and breaks added above, a line moved with its neighbour, a line's timing cleared, 0.25x, more
+singers with names, and the "every line is timed" moment as a note, not a screen.
+**Why:** the maintainer asked for the editor ported, redesigned and improved, with the requests in
+Discussions #864, #896, #959, #924, #966, #897, #895, #874, #909 and a Discord request to swap
+lines. A file per draft survives a crash and needs no schema; the web's shape lets a later import
+read a web draft as it is.
+**Binds:**
+- New timing rules go in `editor/model.rs` with a test, never in the drawing.
+- Anything else that must move every frame on a page follows the playhead: its own view above the
+  page, fed bounds through a cell.
+- The reviewer's "Fix before approving" comes with the review page and starts the editor from the
+  submission, never from a draft.
+
+### D90. Limusic Lyrics counts views with a beacon, once a day per listener (2026-12-16, maintainer's brief)
+**Decision:** core's `get_lyrics` tells the service when it showed a community lyric (`POST
+/v1/lyrics/{id}/views` with the revision), at most once a day per song per running app, from both
+apps. The service counts a revision once per client (the same pseudonym its rate limits use) per
+UTC day and keeps only today's marks. `/v1/me` carries the account's total; `/v1/me/lyrics` lists
+each lyric it sent with its own count. Plain approvals reach `/v1/me/notes` only when the app asks
+with `?approvals=1`, which native does and 1.4.x does not, since that one reads every approval
+without a reason as a fix.
+**Why:** the maintainer asked contributors to see how many listened. Lyrics answers are cached at
+Cloudflare for an hour and in the app for a week, so counting requests at the origin counts almost
+nothing; a beacon counts listeners. Listeners behind one shared address count as one.
+**Binds:** the phone app owes the same beacon. A new count on the service is read through
+`MyLyric` or `Account`, never by counting requests.
+

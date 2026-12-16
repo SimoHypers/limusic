@@ -102,6 +102,8 @@ the pinned crate.
 | Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
 | Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
+| `goto('/lyrics-editor')`, a draft opened | `editor::open(Song, cx)` (`Song::playing(&playback)` for the song playing); drafts through `editor::drafts`, `draft_of`, `delete_draft` (D89) |
+| Settings opened on Contributing from a notice | `ui::open_contributing(cx)`, deferred so it runs outside the click's update |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
@@ -633,3 +635,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   hit test counts every hitbox under the pointer, so one over a whole card also takes the presses of
   the controls on it. The mini player posts `WM_SYSCOMMAND` `SC_MOVE | HTCAPTION` itself
   (`mini::start_move`); anything else that moves a window from a press does the same.
+- **The keystroke interceptor has no `is_held`:** a held key's repeats arrive as presses. A key that
+  must count once per press (the editor's F/J) is freed by the shell root's `on_key_up` and by the
+  window losing focus, which swallows the key-up (D89, 2026-12-16).
+- **Dragging part of an element:** `on_drag(value, ..)` on the grip, `on_drag_move::<T>` on the
+  container, whose `DragMoveEvent::bounds` are the container's own; `occlude()` on the grips keeps
+  the container's `on_mouse_down` (a seek) from firing under them (editor word track, 2026-12-16).
+- **Something that moves every frame on a page** (a playhead) is a small view the shell draws above
+  the page, painting at bounds a canvas in the page writes in prepaint (`editor::Playhead`, D89).
