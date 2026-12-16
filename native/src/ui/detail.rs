@@ -130,6 +130,11 @@ pub struct DetailPage {
     cols_open: Option<&'static str>,
     /// Date added in the app's language.
     dates: super::stats::Dates,
+    /// A playlist imported from a Spotify link: whether it follows Spotify on its own. Read when
+    /// the page opens; `None` for any other page.
+    spotify: Option<bool>,
+    /// An "Update from Spotify" of this playlist is running.
+    spotify_busy: bool,
 }
 
 impl DetailPage {
@@ -147,6 +152,21 @@ impl DetailPage {
             }
         })
         .detach();
+        // Only a change to this playlist's update redraws the page, not every import event.
+        let imports = super::import::model(cx);
+        cx.observe(&imports, |this, m, cx| {
+            let Page::Playlist(id) = &this.page else { return };
+            let busy = m.read(cx).updating(id);
+            if busy != this.spotify_busy {
+                this.spotify_busy = busy;
+                cx.notify();
+            }
+        })
+        .detach();
+        let spotify = match &page {
+            Page::Playlist(id) => limusic_core::import::source_info(&state, id).map(|s| s.auto),
+            _ => None,
+        };
         let list = ListState::new(1, ListAlignment::Top, px(800.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
@@ -201,6 +221,8 @@ impl DetailPage {
                     st.db.get_setting("locale").as_deref(),
                 ))
             },
+            spotify,
+            spotify_busy: false,
         };
         me.load(cx);
         me
@@ -1469,6 +1491,10 @@ impl DetailPage {
         if p.collaborative {
             badges.push(badge("UserGroupIcon", t("library.collab"), cx));
         }
+        // Imported from a Spotify link, and yours to change: bring it up to date from here.
+        if self.spotify.is_some() && (local || super::playlists::editable(id, p, cx)) {
+            badges.push(spotify_badge(id.clone(), self.spotify_busy, cx));
+        }
         badges.extend(
             match p.privacy.as_deref() {
                 Some("PUBLIC") => Some(("Globe02Icon", "common.public")),
@@ -1554,6 +1580,7 @@ impl DetailPage {
                 let page_item = item.clone();
                 let savable = account && !local && id != ON_REPEAT_ID;
                 let (pid, this) = (id.clone(), this.clone());
+                let (follows, spot_id) = (self.spotify, id.clone());
                 move |m, window, cx| {
                     let songs = songs.clone();
                     let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
@@ -1570,6 +1597,33 @@ impl DetailPage {
                         window,
                         cx,
                     );
+                    let m = match (follows, mine.is_some() || local) {
+                        (Some(on), true) => m.item(
+                            PopupMenuItem::new(t("import.keep_updated"))
+                                .icon(Icon::new(Hi("SpotifyIcon")))
+                                .checked(on)
+                                .on_click({
+                                    let (pid, page) = (spot_id.clone(), page.clone());
+                                    move |_, _, cx| {
+                                        let set = limusic_core::import::set_auto(
+                                            &nav::state(cx),
+                                            &pid,
+                                            !on,
+                                        );
+                                        match set {
+                                            Ok(()) => {
+                                                let _ = page.update(cx, |this, cx| {
+                                                    this.spotify = Some(!on);
+                                                    cx.notify();
+                                                });
+                                            }
+                                            Err(e) => super::toast::error(cx, e),
+                                        }
+                                    }
+                                }),
+                        ),
+                        _ => m,
+                    };
                     match mine.clone() {
                         Some((id, name)) => {
                             super::playlists::owner_items(m, page.clone(), id, name, cx)
@@ -2590,6 +2644,37 @@ fn badge(icon_name: &'static str, label: impl Into<SharedString>, cx: &App) -> A
         .text_color(fg.opacity(0.9))
         .child(icon(icon_name).size(px(13.)).text_color(fg.opacity(0.7)))
         .child(label.into())
+        .into_any_element()
+}
+
+/// "From Spotify · Update" (#375): the badge's look in the primary, and a click brings the
+/// playlist up to date with its Spotify playlist.
+fn spotify_badge(id: String, busy: bool, cx: &App) -> AnyElement {
+    let primary = cx.theme().primary;
+    let word = t(if busy { "import.updating" } else { "import.update" });
+    div()
+        .id("spotify-update")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(26.))
+        .px_2p5()
+        .rounded(theme::radius_4xl())
+        .bg(primary.opacity(0.15))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(primary)
+        .when(busy, |d| d.opacity(0.6))
+        .when(!busy, |d| {
+            d.cursor_pointer().on_click(move |_, _, cx| super::import::update(id.clone(), cx))
+        })
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(t("import.update_tooltip")).build(window, cx)
+        })
+        .child(icon("SpotifyIcon").size(px(13.)).text_color(primary))
+        .child(t("import.from_spotify"))
+        .child(div().opacity(0.7).child(word))
         .into_any_element()
 }
 

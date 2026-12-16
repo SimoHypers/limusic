@@ -262,6 +262,9 @@ pub struct Sidebar {
     rows: Vec<Row>,
     keys: Vec<u64>,
     list: ListState,
+    /// A Spotify import in the background, under the links (its own view: it moves four times a
+    /// second).
+    import: Entity<super::import::Pill>,
     _subs: Vec<Subscription>,
 }
 
@@ -347,6 +350,7 @@ impl Sidebar {
             rows: Vec::new(),
             keys: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
+            import: cx.new(super::import::Pill::new),
             _subs: subs,
         };
         this.layout(cx);
@@ -1592,6 +1596,7 @@ impl Render for Sidebar {
                 .opacity(motion::lerp(0.25, 1., shown))
                 .child(self.header(window, cx))
                 .child(nav_items)
+                .child(self.import.clone())
                 .child(self.library_head(window, cx))
                 .child(div().mt_1().flex_1().min_h_0().child(rows)),
         )

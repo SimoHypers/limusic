@@ -1683,6 +1683,19 @@ impl Dates {
         render(day, if long { "%A" } else { "%a" }, self.loc)
     }
 
+    /// A unix second as a time of day on this machine's clock, as the language writes one:
+    /// "6:40 PM", "18:40" (`toLocaleTimeString` with `timeStyle: 'short'`).
+    pub(super) fn clock(&self, unix: i64) -> String {
+        let Some(at) = Local.timestamp_opt(unix, 0).single() else { return String::new() };
+        if self.h12 {
+            let mut s = String::new();
+            let _ = write!(s, "{}", at.format_localized("%-I:%M %p", self.loc));
+            s
+        } else {
+            at.format("%H:%M").to_string()
+        }
+    }
+
     fn hour(&self, h: u32) -> String {
         if self.h12 {
             let at = NaiveDate::default().and_hms_opt(h % 24, 0, 0).unwrap_or_default();

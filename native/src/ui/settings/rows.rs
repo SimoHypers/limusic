@@ -160,7 +160,7 @@ impl Row {
 }
 
 /// The web's Experimental pill: `bg-primary/12`, primary text, 10px uppercase.
-pub(super) fn badge(text: String, cx: &App) -> Div {
+pub(in crate::ui) fn badge(text: String, cx: &App) -> Div {
     let primary = cx.theme().primary;
     div()
         .flex_none()

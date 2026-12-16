@@ -288,6 +288,7 @@ icons!(
     SmileIcon,
     Sorting01Icon,
     SparklesIcon,
+    SpotifyIcon,
     SquareArrowRightDoubleIcon,
     SquareIcon,
     SquareLock02Icon,
