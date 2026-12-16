@@ -355,6 +355,7 @@ Windows and macOS are under [Platforms](#platforms).
       frame)
 - [ ] Compact keeps the nearest screen corner (GPUI cannot move a window; the Wayland surface does)
 - [ ] Dragged on Wayland (a layer surface cannot be); always on top on X11
+- [ ] No Windows 11 border around the card (51340c96, built, not yet checked on Windows)
 - [ ] Dragged on Windows: GPUI's window move does nothing there, so the card asks Windows itself
       (built, not yet checked on Windows)
 - [ ] Lyrics: word sweep, romanization, translation, text size
