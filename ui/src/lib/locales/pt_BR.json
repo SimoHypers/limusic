@@ -175,9 +175,9 @@
 		"karaoke": "Karaokê: remover vocais",
 		"live": "Ao vivo",
 		"shuffle_hint": "Essas músicas em ordem aleatória",
-		"dynamic_shuffle": "Embaralhamento dinâmico",
+		"dynamic_shuffle": "Ordem aleatória inteligente",
 		"dynamic_shuffle_hint": "Misturado com músicas que você pode gostar",
-		"suggested": "Sugerido pelo embaralhamento dinâmico"
+		"suggested": "Sugerida pela ordem aleatória inteligente"
 	},
 	"home": {
 		"good_morning": "Bom dia",
@@ -719,7 +719,7 @@
 			"action_seek_backward": "Retroceder",
 			"action_seek_backward_hint": "Retrocede 10 segundos na faixa.",
 			"action_toggle_shuffle": "Alternar ordem aleatória",
-			"action_toggle_shuffle_hint": "Alterne a fila entre ordem aleatória, embaralhamento dinâmico e desligado.",
+			"action_toggle_shuffle_hint": "Alterne a fila entre ordem aleatória, ordem aleatória inteligente e desligado.",
 			"action_toggle_repeat": "Alternar repetição",
 			"action_toggle_repeat_hint": "Percorre o modo de repetição: desativado, tudo, uma.",
 			"action_show_app": "Mostrar aplicativo",
