@@ -10,9 +10,9 @@
 //! widget. Per platform:
 //! - Windows and macOS: a `PopUp` window, which GPUI keeps above every other window and out of the
 //!   taskbar (a tool window) and the Dock (a non-activating panel).
-//! - Wayland: a layer surface (`limusic-mini`) in the bottom-right corner, above the windows, on
-//!   every compositor that has them (Hyprland, sway, KDE, niri, COSMIC). It cannot be dragged.
-//!   GNOME has none and gets the plain window, which GNOME places and never keeps on top.
+//! - Wayland: a plain window of a fixed size, which Hyprland, sway and niri float above the tiled
+//!   windows and drag as their own (D92). The compositor places it; none keeps it on top of
+//!   other floating windows unless a rule for its title says so.
 //! - X11: a plain window, draggable, not on top: X11's `PopUp` is override-redirect, which no
 //!   window manager will move. Its title is the Tauri app's, so a rule written for one matches
 //!   both (#362).
@@ -113,22 +113,8 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
         cx.displays().into_iter().find(|d| d.bounds().contains(&origin)).map(|d| d.id());
     let bounds = Bounds { origin, size: sz };
     let kind = if cfg!(target_os = "linux") { WindowKind::Normal } else { WindowKind::PopUp };
-    // Wayland lets no window stay on top or place itself, and GPUI cannot ask for a fixed size,
-    // which is what makes Hyprland or sway float the Tauri widget: a tiling compositor would give
-    // this one half the screen. A layer surface is what bars and notifications are: in the corner,
-    // over the windows, out of the taskbar, on every compositor but GNOME's, which gets the plain
-    // window. It cannot be dragged.
-    #[cfg(target_os = "linux")]
-    let opened = match cx.compositor_name() == "Wayland" {
-        true => cx
-            .open_window(
-                options(WindowKind::LayerShell(layer()), bounds, display_id),
-                build(models.clone()),
-            )
-            .or_else(|_| cx.open_window(options(kind, bounds, display_id), build(models))),
-        false => cx.open_window(options(kind, bounds, display_id), build(models)),
-    };
-    #[cfg(not(target_os = "linux"))]
+    // On Wayland not resizable means a fixed size (the vendored backend, D92), which is what makes
+    // a tiling compositor float it, as it floats the Tauri widget; it would tile it otherwise.
     let opened = cx.open_window(options(kind, bounds, display_id), build(models));
     match opened {
         // The main window stays up: a failed widget must not leave the app with no window.
@@ -174,22 +160,6 @@ fn options(
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("limusic-native".into()),
-        ..Default::default()
-    }
-}
-
-/// The widget's layer surface on Wayland: the bottom-right corner, inset as the first spot is
-/// elsewhere, above windows but under a fullscreen one, and taking the keyboard when clicked.
-/// Anchored there, a switch to compact keeps the corner.
-#[cfg(target_os = "linux")]
-fn layer() -> gpui::layer_shell::LayerShellOptions {
-    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
-    LayerShellOptions {
-        namespace: "limusic-mini".into(),
-        layer: Layer::Top,
-        anchor: Anchor::BOTTOM | Anchor::RIGHT,
-        margin: Some((px(0.), px(MARGIN), px(MARGIN), px(0.))),
-        keyboard_interactivity: KeyboardInteractivity::OnDemand,
         ..Default::default()
     }
 }
@@ -268,7 +238,7 @@ pub fn back(cx: &mut App) {
 
 /// Switch between full and compact, and remember it. GPUI 0.3.12 cannot move a window, so the
 /// top-left corner stays put (the bottom-left on macOS), where the Tauri app holds it against the
-/// nearest screen edges. The Wayland layer surface is anchored to its corner, so it keeps it.
+/// nearest screen edges.
 fn set_compact(compact: bool, window: &mut Window, cx: &mut App) {
     let (w, h) = if compact { COMPACT } else { FULL };
     window.resize(size(px(w), px(h)));

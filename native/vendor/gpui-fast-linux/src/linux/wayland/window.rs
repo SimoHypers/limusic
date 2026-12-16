@@ -145,6 +145,15 @@ pub struct WaylandWindowState {
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
+    /// LIMUSIC: `WindowParams::is_resizable`; false is a fixed size (`fix_size`).
+    is_resizable: bool,
+}
+
+/// LIMUSIC: ask for `size` as both the window's minimum and maximum size.
+fn fix_size(toplevel: &xdg_toplevel::XdgToplevel, size: Size<Pixels>) {
+    let (w, h) = (f32::from(size.width) as i32, f32::from(size.height) as i32);
+    toplevel.set_min_size(w, h);
+    toplevel.set_max_size(w, h);
 }
 
 pub enum WaylandSurfaceState {
@@ -607,6 +616,12 @@ impl WaylandWindowState {
             xdg_state
                 .toplevel
                 .set_max_size(max_texture_size, max_texture_size);
+            // LIMUSIC: a window that is not resizable is fixed-size, its size its minimum and its
+            // maximum, as GTK's is. That is what makes Hyprland, sway and niri float it instead of
+            // tiling it across half the screen.
+            if !options.is_resizable {
+                fix_size(&xdg_state.toplevel, options.bounds.size);
+            }
         }
 
         Ok(Self {
@@ -653,6 +668,7 @@ impl WaylandWindowState {
             client_inset: None,
             client_corner_radii: Corners::default(),
             accesskit_adapter: None,
+            is_resizable: options.is_resizable,
         })
     }
 
@@ -1811,6 +1827,13 @@ impl PlatformWindow for WaylandWindow {
             window_geometry.size.width,
             window_geometry.size.height,
         );
+        // LIMUSIC: a fixed-size window moves its bounds with it, or the compositor holds it at
+        // the old size.
+        if !state.is_resizable {
+            if let Some(toplevel) = state.surface_state.toplevel() {
+                fix_size(toplevel, size);
+            }
+        }
 
         state
             .globals
