@@ -201,6 +201,20 @@ the pinned crate.
     `flex_wrap()`). A centred column (`items_center`) sizes children to their line: give long
     text `w_full()`. Check a new screen in a long language: Portuguese and Ukrainian run about
     twice the English (`Listas de reprodução`, `Списки відтворення`), and the app ships 27.
+    The same row has three more traps, each seen in a shipped screen:
+    - A button, toggle or badge beside text gets `flex_none()`, or the text squeezes it and its
+      label runs out of the button.
+    - A field in a row (an `Input` and its Save) sits in a `flex_1().min_w_0()` div: the input's
+      own width does not give way.
+    - Cards that should match go in `grid().grid_cols(n)`, never in a row of `flex_1()` children
+      with different text: each grows by its content, so the one with the longest line comes out
+      wider than the others. Their buttons align with a `flex_1()` spacer above them.
+19. **A page fits the smallest window, 640 by 620.** Read the room from the window
+    (`viewport_size()` less `sidebar::width`) and drop what can go first: labels from icon buttons
+    (the label becomes the tooltip), a side panel, a progress figure. A page whose parts share its
+    height (a stage that grows, panels under it) scrolls instead of cutting off the bottom one: the
+    column `overflow_y_scroll()`, the group inside it `flex_auto().flex_shrink_0()`, the part that
+    grows `flex_1()` with a `min_h`. Check both ends: the window full size and at its minimum.
 
 ## 5. Recipe: porting a page
 
@@ -641,5 +655,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Dragging part of an element:** `on_drag(value, ..)` on the grip, `on_drag_move::<T>` on the
   container, whose `DragMoveEvent::bounds` are the container's own; `occlude()` on the grips keeps
   the container's `on_mouse_down` (a seek) from firing under them (editor word track, 2026-12-16).
+- **A drag that changes what it is measured against feeds back on itself.** The word track's scale
+  came from the line's own word times, so pulling an edge rescaled the track under the pointer and
+  the word ran away from it. Freeze everything at the press in one struct (`track::Hold`: the
+  words as they were, the track's range, the grab offset, the snap distance) and compute every
+  step from it, never from the last step; the track refits on release. Take the grab offset in
+  `on_mouse_down`: `on_drag`'s constructor runs only after the pointer has gone 2 px
+  (`DRAG_THRESHOLD`), so an offset taken there is 2 px off and the word jumps when it lifts.
 - **Something that moves every frame on a page** (a playhead) is a small view the shell draws above
   the page, painting at bounds a canvas in the page writes in prepaint (`editor::Playhead`, D89).

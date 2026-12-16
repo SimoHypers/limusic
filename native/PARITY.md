@@ -447,7 +447,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Contributing lists the reviewers' notes too, and signing in or out asks the bell for its
       notes at once (it asks 90 s after launch and every six hours)
 - [ ] Editor: the reviewer's "Fix before approving" (comes with the review page)
-- [ ] Review and team pages
+- [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
+      scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
+      fills the page; a start screen of one aligned column; fits the window minimum (D91; 907759f2)
+- [x] Team page for admins and review leads: staff and top contributors with review records, role
+      changes, bans, a name search; opened from Contributing (D91; 907759f2)
+- [ ] Review page
 
 ### Discord and scrobbling
 

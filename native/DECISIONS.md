@@ -1788,3 +1788,27 @@ nothing; a beacon counts listeners. Listeners behind one shared address count as
 **Binds:** the phone app owes the same beacon. A new count on the service is read through
 `MyLyric` or `Account`, never by counting requests.
 
+
+### D91. The lyric editor is a studio, a held word freezes its track, and the team has its own page (2026-12-16, maintainer)
+**Decision:** the editor reads as one studio: a header with the song, the progress and the
+actions; the line being timed large on a stage between its neighbours; the word track under it as
+a timeline with a song map; the transport and options in a dock; the line list as a side sheet
+that hides on narrow pages. Its preview fills the room the editor had, at the expanded lyric size.
+The start screen is one column: the song, three steps, a radio list of what each source found with
+the sources that found nothing folded into one line, then three equal tiles (paste, open a file,
+mark instrumental). While a word or an edge is held, the track keeps the scale it had at the press
+and every step is computed from the words as they were then (`track::Hold`); edges snap to a
+neighbour within 7 px. A word dragged by its body comes away from its neighbours whole: one it
+leaves keeps its time, one it runs into is pushed along with its length kept, never past the
+song's ends. Settings › Contributing opens the lyrics team as `Page::Team`, for admins and review
+leads: staff and top contributors with their review record, role changes and bans, a name search.
+**Why:** the maintainer found the first editor hard to read, its word drag jumpy (the track
+rescaled under the pointer as an edge moved) and its start screen misaligned, and asked for the
+team panel the Tauri app has, redesigned. A team list with review records needs a page's width,
+not a Settings tab.
+**Binds:**
+- Anything else dragged against a scale that the drag itself changes freezes that scale at the
+  press (SCREENS.md section 7).
+- Moving a word never shrinks or deletes another one; a new timing rule that would goes back to
+  the maintainer.
+- The review page, when built, is a page of its own beside `Page::Team`, reached the same way.

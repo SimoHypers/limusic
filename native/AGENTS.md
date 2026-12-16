@@ -44,6 +44,8 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
   `cargo test -p limusic-core` from the repo root too.
 - You ran the app and looked at what you built next to the same screen in the Tauri app (D21),
   in every layout it appears in (new and classic player, tabbed and untabbed, theater mode).
+- Nothing runs out of its box or past the window, at full size and at the 640x620 minimum, in a
+  long language as well as English (SCREENS.md rules 18 and 19).
 - Hover surfaces and scrolling were checked with `LIMUSIC_FRAME_PROBE=1` and stay under about
   4-5 ms a frame.
 - The item is ticked in `native/PARITY.md` with the commit. A new decision that binds later work
