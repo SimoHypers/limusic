@@ -463,13 +463,17 @@ Windows and macOS are under [Platforms](#platforms).
       passing a view milestone is a notice (D90; 5ca4c572)
 - [ ] Contributing lists the reviewers' notes too, and signing in or out asks the bell for its
       notes at once (it asks 90 s after launch and every six hours)
-- [ ] Editor: the reviewer's "Fix before approving" (comes with the review page)
+- [x] Editor: the reviewer's "Fix before approving": the editor opens on the submission, keeps
+      no draft, and approves under the author's name (D93; 4ea6d3cc)
 - [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
       scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
       fills the page; a start screen of one aligned column; fits the window minimum (D91; 907759f2)
 - [x] Team page for admins and review leads: staff and top contributors with review records, role
       changes, bans, a name search; opened from Contributing (D91; 907759f2)
-- [ ] Review page
+- [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
+      edit's changes marked in place, "Worth a look" checks, five seconds to undo a decision,
+      combinable reject reasons, keys; opened from Contributing (D93; 4ea6d3cc)
+- [ ] Review page: the blurred cover behind the header the web page has
 
 ### Discord and scrobbling
 
