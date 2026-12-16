@@ -338,6 +338,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   Hyprland and sway tile a small window across half the screen. A fixed-size window floats there
   and drags with `start_window_move`. A layer surface (`WindowKind::LayerShell`) cannot be dragged
   smoothly: Hyprland slides it on every margin change (mini player, 2026-12-09, 2026-12-16).
+- **Windows 11 outlines every top-level window in a one-pixel border**, a `PopUp` included, which
+  frames the transparent corners around a card that rounds itself. Set `DWMWA_BORDER_COLOR` to
+  `DWMWA_COLOR_NONE` on the window (`no_border` in the mini player, 2026-12-16).
 - **An `img` sized on both sides still takes its file's aspect ratio** when none is set, and the
   layout's automatic minimum grows the box from it: a 4:3 cover in a 314x180 box was 235px tall,
   its bottom corners below the window and drawn square. Give a picture whose box is not its file's
