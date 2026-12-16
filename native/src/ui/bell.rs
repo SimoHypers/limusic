@@ -37,6 +37,17 @@ const KEEP: usize = 50;
 const PANEL_W: f32 = 380.;
 const PIC: f32 = 40.;
 
+/// The view counts worth a notice.
+const MILESTONES: [i64; 15] = [
+    10, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000,
+    1_000_000,
+];
+
+/// The highest milestone `views` has passed, 0 for none.
+fn milestone(views: i64) -> i64 {
+    MILESTONES.iter().rev().find(|&&m| views >= m).copied().unwrap_or(0)
+}
+
 /// A notice kept between sessions.
 #[derive(Clone, Debug)]
 enum Item {
@@ -44,12 +55,14 @@ enum Item {
     Release { artist: String, item: BrowseItem, at: i64 },
     /// This copy was updated to `version`.
     Updated { version: String, at: i64 },
+    /// One of the user's Limusic lyrics was seen `milestone` times.
+    Views { video_id: String, title: String, milestone: i64, at: i64 },
 }
 
 impl Item {
     fn at(&self) -> i64 {
         match self {
-            Item::Release { at, .. } | Item::Updated { at, .. } => *at,
+            Item::Release { at, .. } | Item::Updated { at, .. } | Item::Views { at, .. } => *at,
         }
     }
 
@@ -57,6 +70,7 @@ impl Item {
         match self {
             Item::Release { item, .. } => format!("r:{}", item.id),
             Item::Updated { version, .. } => format!("u:{version}"),
+            Item::Views { video_id, milestone, .. } => format!("v:{video_id}:{milestone}"),
         }
     }
 }
@@ -74,6 +88,8 @@ pub(super) struct Bell {
     lit: Vec<String>,
     /// The releases already known of each subscribed artist, by channel.
     seen: HashMap<String, Vec<String>>,
+    /// The view milestone each of the user's lyrics last passed, by video id.
+    views: HashMap<String, i64>,
     /// A look at the releases is owed (`releases`), and one is out.
     due: bool,
     asking: bool,
@@ -94,7 +110,9 @@ fn path() -> std::path::PathBuf {
     crate::data_dir().join("native-notifications.json")
 }
 
-fn load() -> (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>) {
+type Loaded = (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>, HashMap<String, i64>);
+
+fn load() -> Loaded {
     let v: serde_json::Value = std::fs::read(path())
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -113,13 +131,20 @@ fn load() -> (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>) {
                     at,
                 },
                 "updated" => Item::Updated { version: text("version")?, at },
+                "views" => Item::Views {
+                    video_id: text("video_id")?,
+                    title: text("title").unwrap_or_default(),
+                    milestone: i["milestone"].as_i64()?,
+                    at,
+                },
                 _ => return None,
             })
         })
         .collect();
     let seen = serde_json::from_value(v["seen"].clone()).unwrap_or_default();
     let update_seen = v["update_seen"].as_str().map(str::to_owned);
-    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen)
+    let views = serde_json::from_value(v["views"].clone()).unwrap_or_default();
+    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen, views)
 }
 
 impl Bell {
@@ -138,6 +163,9 @@ impl Bell {
                 Item::Updated { version, at } => {
                     serde_json::json!({ "kind": "updated", "version": version, "at": at })
                 }
+                Item::Views { video_id, title, milestone, at } => serde_json::json!({
+                    "kind": "views", "video_id": video_id, "title": title, "milestone": milestone, "at": at
+                }),
             })
             .collect();
         let json = serde_json::json!({
@@ -145,6 +173,7 @@ impl Bell {
             "read_at": self.read_at,
             "update_seen": self.update_seen,
             "seen": self.seen,
+            "views": self.views,
         });
         let tmp = path().with_extension("json.tmp");
         let written = serde_json::to_vec(&json)
@@ -154,6 +183,29 @@ impl Bell {
         if let Err(e) = written {
             tracing::warn!("bell: could not keep the notifications: {e}");
         }
+    }
+
+    /// The milestones the user's live lyrics passed since the last look, as notices. A lyric seen
+    /// for the first time is only noted: its count so far is not news.
+    fn passed(&mut self, list: &[limusic_core::limusic::MyLyric], now: i64) -> bool {
+        let mut changed = false;
+        for l in list.iter().filter(|l| l.live) {
+            let m = milestone(l.views);
+            match self.views.get(&l.video_id) {
+                Some(&prev) if m > prev => {
+                    let title =
+                        if l.title.is_empty() { l.video_id.clone() } else { l.title.clone() };
+                    let video_id = l.video_id.clone();
+                    self.items.insert(0, Item::Views { video_id, title, milestone: m, at: now });
+                }
+                Some(_) => continue,
+                None => {}
+            }
+            self.views.insert(l.video_id.clone(), m);
+            changed = true;
+        }
+        self.items.truncate(KEEP);
+        changed
     }
 
     /// The keys of what is unread, the update offered among them.
@@ -173,7 +225,7 @@ fn offered(cx: &App) -> Option<Update> {
 }
 
 pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
-    let (mut items, read_at, update_seen, seen) = load();
+    let (mut items, read_at, update_seen, seen, views) = load();
     // An update just installed says so once, with its notes a click away. A first launch has
     // nothing to compare with.
     let version = env!("CARGO_PKG_VERSION");
@@ -195,6 +247,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         update_seen,
         lit: Vec::new(),
         seen,
+        views,
         due: false,
         asking: false,
         demo,
@@ -279,11 +332,13 @@ fn look(library: &Entity<crate::model::Library>, cx: &mut App) {
     // Signed out of Limusic Lyrics this asks nothing: `notes` fails before any request.
     let job = limusic_core::rt::spawn({
         let st = st.clone();
-        async move { limusic_core::limusic::notes(&st).await }
+        async move { limusic_core::limusic::notes(&st, true).await }
     });
     let b = bell.clone();
+    let st_views = st.clone();
     cx.spawn(async move |cx| {
         let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        let signed_in = got.is_ok();
         b.update(cx, |b, cx| match got {
             Ok(notes) => {
                 b.notes = notes;
@@ -296,6 +351,22 @@ fn look(library: &Entity<crate::model::Library>, cx: &mut App) {
             // Unreachable: the last ones stay.
             Err(_) => {}
         });
+        // Signed in: how often each of the user's lyrics was seen, for its milestones.
+        if signed_in {
+            let mine = limusic_core::rt::spawn(async move {
+                limusic_core::limusic::my_lyrics(&st_views, None).await
+            })
+            .await;
+            if let Ok(Ok((list, _))) = mine {
+                let now = chrono::Utc::now().timestamp();
+                b.update(cx, |b, cx| {
+                    if b.passed(&list, now) {
+                        b.save();
+                        cx.notify();
+                    }
+                });
+            }
+        }
     })
     .detach();
 
@@ -653,6 +724,18 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                     let m = mark("SparklesIcon", primary);
                     row(ix, m, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
                 }
+                Item::Views { video_id, title, milestone, .. } => {
+                    let count = super::settings::compact_count(milestone);
+                    let body = div()
+                        .child(line(tf(
+                            "notifications.views_milestone",
+                            &[("count", &count), ("title", &title)],
+                        )))
+                        .child(detail(t("notifications.views_hint")));
+                    let go: Click = Box::new(super::open_contributing);
+                    let p = video_picture(&video_id, cx);
+                    row(ix, p, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                }
             }
         }
         Entry::Note(n) => {
@@ -665,20 +748,12 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
             };
             let said = match (&n.reason, n.verdict.as_str()) {
                 (Some(r), _) => tf("limusic.note_quote", &[("reason", r)]),
-                (None, "approve") => t("limusic.note_fixed_silent"),
+                (None, "approve") if n.fixed => t("limusic.note_fixed_silent"),
+                // A plain approval (asked for with `approvals`): the lyric is live.
+                (None, "approve") => t("limusic.note_approved_live"),
                 _ => t("limusic.note_no_reason"),
             };
-            // YouTube's thumbnail for the video, 16:9: the square crops its middle, the cover.
-            let valid = n.video_id.len() == 11
-                && n.video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-            let picture = if valid {
-                picture(
-                    covers::net(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", n.video_id)),
-                    cx,
-                )
-            } else {
-                placeholder(px(PIC), theme::radius_md(), cx).into_any_element()
-            };
+            let picture = video_picture(&n.video_id, cx);
             let title = if n.artist.is_empty() {
                 n.title.clone()
             } else {
@@ -699,14 +774,23 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                     ),
                 )
                 .child(detail(said));
-            // shortcut: a note opens nothing yet; once the native Contributing tab or the lyrics
-            // editor lands, a click opens it on this song (the web opens Settings ▸ Contributing).
-            row(ix, picture, body, Some(n.at), lit.contains(&key), None, dates, now, cx)
+            // Settings ▸ Contributing, where the lyric and its views are, as the web opens it.
+            let go: Click = Box::new(super::open_contributing);
+            row(ix, picture, body, Some(n.at), lit.contains(&key), Some(go), dates, now, cx)
         }
     }
 }
 
 type Click = Box<dyn Fn(&mut App)>;
+
+/// YouTube's thumbnail for a video, 16:9: the square crops its middle, the cover.
+fn video_picture(video_id: &str, cx: &App) -> AnyElement {
+    if limusic_core::limusic::plausible_id(video_id) {
+        picture(covers::net(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")), cx)
+    } else {
+        placeholder(px(PIC), theme::radius_md(), cx).into_any_element()
+    }
+}
 
 /// One row: the picture, the words, and on the right how long ago and the unread dot. A row that
 /// goes somewhere washes in on hover and closes the card on its click.

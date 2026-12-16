@@ -27,6 +27,8 @@ pub enum Page {
         params: Option<String>,
         title: String,
     },
+    /// The lyric editor (`/lyrics-editor`), for one song by its video id.
+    Editor(String),
 }
 
 /// One search on the way back (`/search?q=..&cat=..` in the web UI's URL): the query and the tab
