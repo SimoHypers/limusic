@@ -216,6 +216,11 @@ the pinned crate.
     height (a stage that grows, panels under it) scrolls instead of cutting off the bottom one: the
     column `overflow_y_scroll()`, the group inside it `flex_auto().flex_shrink_0()`, the part that
     grows `flex_1()` with a `min_h`. Check both ends: the window full size and at its minimum.
+20. **A pen or a finger is a touch, not a mouse** (D94). On Windows a pen or finger drag scrolls
+    whatever is under it, and a tap clicks. GPUI's `on_drag` and `on_mouse_move` never see that
+    drag: one that must also work by pen or finger listens for `TouchDragEvent` and claims it at
+    `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
+    is not a scroll (the volume) returns early on `ScrollSource::Touch`.
 
 ## 5. Recipe: porting a page
 

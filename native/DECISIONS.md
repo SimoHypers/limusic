@@ -1858,3 +1858,24 @@ client from the lines alone; the service still decides.
   through `open_to_fix`'s path: no local draft, the send button names what it does.
 - New "Worth a look" checks go in `review/model.rs` with a test, capped so the card stays three
   rows tall before it scrolls.
+
+### D94. A pen or a finger on Windows is a GPUI touch, through a vendored GPUI Windows backend (2026-12-16, tester report)
+**Decision:** GPUI's Windows backend is vendored (`vendor/gpui-fast-windows`, edits marked
+`LIMUSIC`) so that a pen tip or a finger on a resizable window reaches GPUI as
+`PlatformInput::Touch`, the events the web platform sends for a finger. GPUI's recognizer does the
+rest: a tap is a click, a drag scrolls the scroller under it and coasts after the release, a long
+press opens the kit's context menu, and gpui-base's slider, scrollbar and text field claim their
+own drags. A hovering pen, a press with the pen's barrel button (Windows makes it a right click)
+and a fixed-size window (the mini player: nothing to scroll, and a press on its card moves it)
+stay mouse input. A wheel handler that is not a scroll (the volume over the player bar, the cover
+and theater mode) ignores `ScrollSource::Touch`, as the web sends no wheel for a touch pan.
+**Why:** a tester with a pen tablet (Windows Ink) could scroll nothing in the native app, and could
+in the Tauri app, where WebView2 pans on a pen or finger drag. The backend handed only touchpad
+contacts to DirectManipulation and left pen and touch to `DefWindowProc`, which turns them into
+mouse messages, so a drag was a held left button. No GPUI release up to 0.1.23 feeds touch on
+Windows.
+**Binds:** a GPUI bump re-vendors `gpui-fast-windows` and carries the `LIMUSIC` edits over (as D78,
+D92). GPUI's `on_drag` is mouse-only: a drag that must work by pen or finger claims
+`TouchDragEvent` at `Started` with `window.prevent_default()`, as gpui-base's slider does. Until
+then the queue's reorder, a track dragged to a playlist, the colour square and the lyric editor's
+grips pan instead when dragged by pen or finger.

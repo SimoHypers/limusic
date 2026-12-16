@@ -132,3 +132,7 @@ gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # resizable sends its size as its min and max, so tiling compositors float the mini player. Marked
 # `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
+# GPUI's Windows backend with a pen or a finger fed to GPUI's touch recognizer (DECISIONS.md D94):
+# left as mouse messages, a pen or finger drag scrolled nothing. Marked `LIMUSIC`; a GPUI bump
+# re-vendors it.
+gpui-fast-windows = { path = "vendor/gpui-fast-windows" }

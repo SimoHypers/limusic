@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative, size, Anchor,
     AnyView, App, Bounds, Context, Div, Entity, FontWeight, Pixels, Point, ScrollEvent,
-    SharedString, Stateful, StyleRefinement, Task, Transformation, Window,
+    ScrollSource, SharedString, Stateful, StyleRefinement, Task, Transformation, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
@@ -369,6 +369,11 @@ impl Stage {
 
     /// Scrolling the picture is the volume, as in the player view; the dock comes back to show it.
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A pen or finger pan scrolls, as the web's touch never sends a wheel; only the wheel is
+        // the volume.
+        if ev.source == ScrollSource::Touch {
+            return;
+        }
         cx.stop_propagation();
         bar::wheel_volume(&mut self.wheel, ev, &self.state, window);
         self.calm.update(cx, |c, cx| c.wake(cx));
@@ -767,6 +772,11 @@ impl Chrome {
     }
 
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A pen or finger pan scrolls, as the web's touch never sends a wheel; only the wheel is
+        // the volume.
+        if ev.source == ScrollSource::Touch {
+            return;
+        }
         cx.stop_propagation();
         bar::wheel_volume(&mut self.wheel, ev, &self.state, window);
     }

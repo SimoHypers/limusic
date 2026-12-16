@@ -91,6 +91,11 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Command palette (18ffbefd)
 - [x] Middle-click autoscroll, as WebView2 does on Windows: hold and drag, or click and move,
       both ways, every scroller (43dec62b; not yet checked on Windows)
+- [x] A pen or a finger on Windows, as WebView2: a drag scrolls and coasts, a tap clicks, a long
+      press opens the menu, sliders and text fields keep their drags (e22dc2bb, D94; not yet
+      checked on Windows)
+- [ ] Reorder and drag by pen or finger: the queue, a track onto a playlist, the colour square,
+      the lyric editor's grips (GPUI's `on_drag` is mouse-only, D94)
 - [ ] Zoom and scale
 - [x] Drag and drop import: a Spotify export zip, one of its JSON files or a CSV, dropped anywhere
       on the window (7ba7dfec)

@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, point, prelude::*, px, relative, size, Anchor, AnyElement, AnyView, App, Bounds,
     BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Pixels, ScrollEvent,
-    SharedString, Stateful, StyleRefinement, Task, Transformation, TransformationMatrix,
-    UnderlineStyle, Window,
+    ScrollSource, SharedString, Stateful, StyleRefinement, Task, Transformation,
+    TransformationMatrix, UnderlineStyle, Window,
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
@@ -335,6 +335,11 @@ impl NowPlaying {
     /// A notch of the wheel over the cover: the volume moves, and its level shows for a second
     /// after the last notch.
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A pen or finger pan scrolls, as the web's touch never sends a wheel; only the wheel is
+        // the volume.
+        if ev.source == ScrollSource::Touch {
+            return;
+        }
         cx.stop_propagation();
         bar::wheel_volume(&mut self.wheel, ev, &self.state, window);
         let hide = cx.spawn(async move |this, cx| {
