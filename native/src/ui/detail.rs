@@ -536,6 +536,10 @@ impl DetailPage {
         match shuffle_plan(now, mode) {
             ShufflePlan::Noop => {}
             ShufflePlan::InPlace(mode) => {
+                // A play still waiting on the list is the older intent, and landing would put the
+                // sticky mode back: the newest pick wins, as in `play`. Pages keep loading.
+                self.pending = None;
+                cx.notify();
                 nav::run(cx, move |st| Box::pin(async move { st.set_shuffle_mode(mode).await }))
             }
             ShufflePlan::Start(mode) => self.play(None, true, Some(mode == Shuffle::Dynamic), cx),
