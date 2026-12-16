@@ -905,7 +905,7 @@ impl Shell {
         // Left: a decision waiting out its undo window goes, the claim lets go.
         if page != Page::Review {
             if let Some(r) = self.review.clone() {
-                r.update(cx, |r, cx| r.leave(cx));
+                r.update(cx, |r, cx| r.leave(&page, cx));
             }
         }
         // Left: the draft goes to disk and the player gets its tempo back.

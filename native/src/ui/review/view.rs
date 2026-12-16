@@ -229,6 +229,13 @@ impl Render for ReviewPage {
                 }
             }))
             .when(wide || self.open.is_none(), |d| d.child(self.header(window, cx)))
+            // Narrow with one open, the header is gone: the pending decision shows on its own.
+            .when(!wide && self.open.is_some(), |d| {
+                d.children(
+                    self.undo_pill(window, cx)
+                        .map(|p| div().flex_none().px_6().pt_3().flex().child(p)),
+                )
+            })
             .children(self.notice_strip(cx))
             .child(body)
     }
@@ -244,43 +251,7 @@ impl ReviewPage {
                 &[("count", &model::waiting_label(self.items.len(), self.next.is_some()))],
             )
         });
-        let undo = self.undo_label().map(|label| {
-            let fade = motion::arrive(
-                ("review-undo", cx.entity_id()),
-                &self.pending_gen,
-                motion::normal(cx),
-                &motion::enter(cx),
-                window,
-                cx,
-            );
-            div()
-                .max_w(px(420.))
-                .min_w_0()
-                .opacity(fade)
-                .h(px(36.))
-                .pl_4()
-                .pr_1()
-                .flex()
-                .items_center()
-                .gap_3()
-                .rounded(theme::radius_4xl())
-                .bg(theme.foreground.opacity(0.06))
-                .child(icon("Tick02Icon").size(px(15.)).text_color(theme.success))
-                .child(div().min_w_0().truncate().text_sm().child(label))
-                .child(
-                    div().flex_none().child(bar::hint(
-                        "review-undo-hint",
-                        t("review.undo"),
-                        Some("secondary-z"),
-                        button("review-undo")
-                            .custom(ghost(theme.primary, cx))
-                            .label(t("review.undo"))
-                            .h(px(28.))
-                            .px_3()
-                            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
-                    )),
-                )
-        });
+        let undo = self.undo_pill(window, cx);
         div()
             .flex_none()
             .px_6()
@@ -329,6 +300,48 @@ impl ReviewPage {
                         .on_click(|_, _, cx| nav::go(nav::Page::Team, cx)),
                 )
             })
+    }
+
+    /// A decision in its undo window, with Undo.
+    fn undo_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let theme = cx.theme().clone();
+        self.undo_label().map(|label| {
+            let fade = motion::arrive(
+                ("review-undo", cx.entity_id()),
+                &self.pending_gen,
+                motion::normal(cx),
+                &motion::enter(cx),
+                window,
+                cx,
+            );
+            div()
+                .max_w(px(420.))
+                .min_w_0()
+                .opacity(fade)
+                .h(px(36.))
+                .pl_4()
+                .pr_1()
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(theme::radius_4xl())
+                .bg(theme.foreground.opacity(0.06))
+                .child(icon("Tick02Icon").size(px(15.)).text_color(theme.success))
+                .child(div().min_w_0().truncate().text_sm().child(label))
+                .child(
+                    div().flex_none().child(bar::hint(
+                        "review-undo-hint",
+                        t("review.undo"),
+                        Some("secondary-z"),
+                        button("review-undo")
+                            .custom(ghost(theme.primary, cx))
+                            .label(t("review.undo"))
+                            .h(px(28.))
+                            .px_3()
+                            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
+                    )),
+                )
+        })
     }
 
     fn notice_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {

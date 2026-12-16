@@ -232,6 +232,7 @@ impl Contributing {
         limusic::sign_out(&self.state);
         self.account = None;
         self.lyrics = None;
+        self.to_review = None;
         cx.notify();
     }
 
@@ -741,13 +742,14 @@ impl Contributing {
         }
         let muted = cx.theme().muted_foreground;
         let waiting = self.to_review.filter(|(n, _)| *n > 0);
-        let line = match waiting {
-            Some((n, more)) => {
+        // No line until the count is in: a failed or slow count is not an empty queue.
+        let line = self.to_review.map(|(n, more)| match n {
+            0 => t("review.settings_none"),
+            _ => {
                 let count = if more { format!("{n}+") } else { n.to_string() };
                 tf("review.settings_waiting", &[("count", &count)])
             }
-            None => t("review.settings_none"),
-        };
+        });
         Some(
             card(cx)
                 .p_4()
@@ -767,7 +769,7 @@ impl Contributing {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(t("review.settings_open")),
                         )
-                        .child(div().text_xs().text_color(muted).child(line)),
+                        .children(line.map(|l| div().text_xs().text_color(muted).child(l))),
                 )
                 .child(
                     widgets::button("open-review")

@@ -192,6 +192,8 @@ pub(super) struct ReviewPage {
     polling: bool,
     /// Into the editor with the open one: it stays this reviewer's.
     fixing: bool,
+    /// On screen: `leave` has something to do.
+    on: bool,
     /// Crossfade held for the song under review (#694).
     holding: bool,
     _poll: Task<()>,
@@ -220,6 +222,7 @@ impl ReviewPage {
             }),
             cx.observe(&models.playback, |this, _, cx| this.playback_changed(cx)),
             cx.observe_global::<Prefs>(|_, cx| cx.notify()),
+            cx.on_release(|this, _| this.release()),
             // Back from another window: whatever changed meanwhile shows at once.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() && on_screen(cx) {
@@ -289,6 +292,7 @@ impl ReviewPage {
             decided: 0,
             polling: false,
             fixing: false,
+            on: true,
             holding: false,
             _poll: poll,
             _subs: subs,
@@ -300,6 +304,7 @@ impl ReviewPage {
     /// The page is on screen again (back from the editor, F5, the sidebar): the queue fresh, the
     /// open one claimed again, or after an approved fix the next one opened.
     pub(super) fn shown(&mut self, cx: &mut Context<Self>) {
+        self.on = true;
         self.fixing = false;
         if let Some(rev) = FIXED.take() {
             let at = self.items.iter().position(|i| i.revision == rev);
@@ -324,17 +329,55 @@ impl ReviewPage {
         cx.notify();
     }
 
-    /// The page is left: a decision in its undo window goes now, the claim lets go unless the
-    /// editor is fixing the open one, and crossfade is the listener's again.
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+    /// The page is left for `to`: a decision in its undo window goes now, the claim lets go
+    /// unless `to` is the editor fixing the open one, and crossfade is the listener's again.
+    /// Called on every page change; a fix left for anywhere but the page lets its claim go too.
+    pub(super) fn leave(&mut self, to: &Page, cx: &mut Context<Self>) {
+        let keep = self.fixing
+            && self.open.as_ref().is_some_and(|o| *to == Page::Editor(o.video_id.clone()));
+        if !self.on {
+            if self.fixing && !keep {
+                self.fixing = false;
+                self.claim(None, cx);
+            }
+            return;
+        }
+        self.on = false;
         self.send_pending(cx);
-        if !self.fixing {
+        if !keep {
+            self.fixing = false;
             self.claim(None, cx);
         }
-        self.holding = false;
-        if !self.fixing {
+        // The editor holds crossfade itself.
+        if std::mem::take(&mut self.holding) && !keep {
             engine(&self.state, |st| Box::pin(async move { st.set_crossfade_hold(false).await }));
         }
+    }
+
+    /// The page goes with its window (closed to the tray, a language change): what `leave` would
+    /// send goes now, with nobody left to show the answer.
+    fn release(&mut self) {
+        let pending = self.pending.take();
+        let claimed = self.on || self.fixing;
+        let hold = self.holding;
+        if pending.is_none() && !claimed && !hold {
+            return;
+        }
+        let st = self.state.clone();
+        rt::spawn(async move {
+            if let Some(p) = pending {
+                let verdict = if p.verdict == Verdict::Approve { "approve" } else { "reject" };
+                let (rev, vid) = (p.row.revision, p.row.video_id);
+                let _ =
+                    limusic::review_verdict(&st, rev, &vid, verdict, p.reason, None, None).await;
+            }
+            if claimed {
+                let _ = limusic::review_claim(&st, None).await;
+            }
+            if hold {
+                st.set_crossfade_hold(false).await;
+            }
+        });
     }
 
     // --- The queue ----------------------------------------------------------------------------
@@ -397,6 +440,10 @@ impl ReviewPage {
                             }
                         } else {
                             this.items = q.items;
+                        }
+                        // A decision in its undo window stays out, as in `refresh`.
+                        if let Some(p) = &this.pending {
+                            model::without(&mut this.items, p.row.revision);
                         }
                         this.next = q.next;
                     }

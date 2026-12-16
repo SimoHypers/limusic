@@ -1850,8 +1850,10 @@ app, better than it. The web page jumps from a table to a split when one opens, 
 asked to see a missing opening break (#895 discussion). The checks are hints computed on the
 client from the lines alone; the service still decides.
 **Binds:**
-- A review action that publishes or removes something for listeners waits out an undo window
-  before it is sent, and is sent at once when the page is left.
+- A one-key review decision that publishes or removes something for listeners waits out an undo
+  window before it is sent, and is sent at once when the page is left or goes with its window.
+  One confirmed in a dialog (approving with fixes) goes at once: a refusal shows in that dialog,
+  where the fixes still are.
 - Anything the editor opens for someone else's work (a fix, later a team member's draft) goes
   through `open_to_fix`'s path: no local draft, the send button names what it does.
 - New "Worth a look" checks go in `review/model.rs` with a test, capped so the card stays three

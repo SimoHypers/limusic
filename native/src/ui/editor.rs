@@ -247,6 +247,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Taken either way: a fix asked for another song must not wait for the next editor.
+        let fixing = OPENING_FIX
+            .with_borrow_mut(|f| f.take())
+            .filter(|(id, _)| *id == song.video_id)
+            .map(|(_, f)| f);
         let setting = |k: &str| state.db.get_setting(k);
         let speed = setting(SPEED_KEY)
             .and_then(|v| v.parse::<f32>().ok())
@@ -390,7 +395,7 @@ impl Editor {
             spot,
             lit: None,
             was_on: false,
-            fixing: OPENING_FIX.with_borrow_mut(|f| f.take()),
+            fixing,
             pending_jump: None,
             _tick: tick,
             _subs: subs,
@@ -965,6 +970,8 @@ impl Editor {
         // A fix starts over from the submission as it was sent.
         if let Some(f) = self.fixing.clone() {
             self.preview = None;
+            // Else `select` writes the open field's edited text into the restored line.
+            self.field_for = None;
             self.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
             cx.notify();
             return;
@@ -1667,15 +1674,15 @@ pub(super) fn delete_draft(st: &AppState, video_id: &str) {
 thread_local! {
     /// The song the next editor page opens for, set by whoever opens it.
     static OPENING: std::cell::RefCell<Option<Song>> = const { std::cell::RefCell::new(None) };
-    /// The submission a reviewer fixes on that page, if that is what it opens for.
-    static OPENING_FIX: std::cell::RefCell<Option<super::review::Fix>> =
+    /// The submission a reviewer fixes on that page, with the song it is for.
+    static OPENING_FIX: std::cell::RefCell<Option<(String, super::review::Fix)>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Open the editor for `song` to fix a submission before approving it (`fix`), or with `None`
 /// as a plain edit (a reported live lyric).
 pub(super) fn open_to_fix(song: Song, fix: Option<super::review::Fix>, cx: &mut App) {
-    OPENING_FIX.with_borrow_mut(|f| *f = fix);
+    OPENING_FIX.with_borrow_mut(|f| *f = fix.map(|x| (song.video_id.clone(), x)));
     open(song, cx);
 }
 
