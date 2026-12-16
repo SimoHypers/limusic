@@ -354,7 +354,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [ ] Checked on Windows and macOS (a `PopUp` window; the macOS window buttons pushed out of the
       frame)
 - [ ] Compact keeps the nearest screen corner (GPUI cannot move a window)
-- [x] Dragged on Wayland, by the compositor (D92)
+- [x] Dragged on Wayland, by the compositor (99c03890, D92)
 - [ ] Always on top on X11 (on Wayland only a compositor rule can, D92)
 - [ ] Dragged on Windows: GPUI's window move does nothing there, so the card asks Windows itself
       (built, not yet checked on Windows)
