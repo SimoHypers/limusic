@@ -272,6 +272,9 @@ impl Engine {
             ..
         } = self;
 
+        // Playlists imported from Spotify with "Keep up to date" follow their source (import.rs).
+        crate::import::spawn_auto_updates(app_state.clone());
+
         // Bridge: apply Listen Together sync commands (guest playback / host seed) to AppState.
         {
             let st = app_state.clone();

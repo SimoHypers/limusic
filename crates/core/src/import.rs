@@ -581,7 +581,7 @@ fn remember(state: &AppState, key: &str, (tier, pick, candidates): &Answer, manu
 
 // --- the job -------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     Matching,
@@ -609,7 +609,7 @@ struct Picked {
     keys: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListResult {
     pub kind: ListKind,
@@ -622,7 +622,7 @@ pub struct ListResult {
     pub removed: usize,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recent {
     pub title: String,
@@ -659,7 +659,7 @@ struct Job {
     last_emit: Option<Instant>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListBrief {
     pub kind: ListKind,
@@ -671,7 +671,7 @@ pub struct ListBrief {
 }
 
 /// Everything the UI draws from, small enough to send four times a second.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     /// Which job this is. A command's reply can land after the job's first events, so the UI
@@ -2333,5 +2333,13 @@ mod tests {
             Doubts { length_off: Some(40), other_artist: true, other_version: true }
         );
         assert_eq!(doubts(&track, None), Doubts::default());
+    }
+
+    #[test]
+    fn a_snapshot_reads_back_as_it_was_sent() {
+        let sent = Job::new(7, Vec::new()).snapshot();
+        let json = serde_json::to_string(&sent).unwrap();
+        let back: Snapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.gen, back.phase), (7, Phase::Matching));
     }
 }

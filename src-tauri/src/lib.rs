@@ -1118,8 +1118,6 @@ pub fn run() {
             app.manage(automatic_backup.clone());
             auto_backup::start(handle.clone(), automatic_backup, db.clone());
 
-            import::spawn_auto_updates(app_state.clone());
-
             // The login entry runs whichever binary last wrote it. A dev build that wrote it leaves
             // the login launch loading the vite server, which isn't running then: tray icon, no
             // window, "Could not connect to localhost". An AppImage moved after enabling leaves it
