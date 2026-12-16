@@ -1393,13 +1393,10 @@ impl WindowsWindowInner {
                 touches.push((pointer, id, position));
                 (id, TouchPhase::Started, position)
             }
-            (WM_POINTERUPDATE, Some(i)) => {
-                let position = position();
-                let mut touches = self.state.touches.borrow_mut();
-                touches[i].2 = position;
-                (touches[i].1, TouchPhase::Moved, position)
-            }
-            (WM_POINTERUP, Some(i)) => {
+            // Windows may cancel a contact on an update as well as on its release.
+            (WM_POINTERUPDATE | WM_POINTERUP, Some(i))
+                if msg == WM_POINTERUP || flags & POINTER_MESSAGE_FLAG_CANCELED != 0 =>
+            {
                 let (_, id, _) = self.state.touches.borrow_mut().remove(i);
                 let phase = if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 {
                     TouchPhase::Cancelled
@@ -1407,6 +1404,12 @@ impl WindowsWindowInner {
                     TouchPhase::Ended
                 };
                 (id, phase, position())
+            }
+            (WM_POINTERUPDATE, Some(i)) => {
+                let position = position();
+                let mut touches = self.state.touches.borrow_mut();
+                touches[i].2 = position;
+                (touches[i].1, TouchPhase::Moved, position)
             }
             (WM_POINTERCAPTURECHANGED, Some(i)) => {
                 let (_, id, last) = self.state.touches.borrow_mut().remove(i);
