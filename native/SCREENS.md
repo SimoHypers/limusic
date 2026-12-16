@@ -667,3 +667,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   (`DRAG_THRESHOLD`), so an offset taken there is 2 px off and the word jumps when it lifts.
 - **Something that moves every frame on a page** (a playhead) is a small view the shell draws above
   the page, painting at bounds a canvas in the page writes in prepaint (`editor::Playhead`, D89).
+- **Follow an engine job through its event's payload, not a status read.** The Spotify update pass
+  clears its job right after its last `import-progress` event, so a `status()` call in the handler
+  finds nothing; the native side deserializes the `Snapshot` the event carries (2026-12-16).
+- **A file drop goes to one `on_drop` only.** The first listener under the pointer takes the drag
+  and stops it, and a dialog's overlay hides the shell root beneath it: a dialog that takes drops
+  needs its own `on_drop` (2026-12-16, Spotify import).
+- **An icon-only `button(..)` with `px_3()` squeezes its icon to a sliver.** Use `icon_button` for
+  an icon alone, as rows do for Play and Remove (2026-12-16, Spotify import).

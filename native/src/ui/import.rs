@@ -65,8 +65,6 @@ pub(super) struct Model {
     open: bool,
     /// An "Update from Spotify" asked for and not answered yet: the badge says Updating at once.
     asking: Option<String>,
-    /// The last file dropped, and when: the window and the dialog over it can both hear one drop.
-    last_drop: Option<(PathBuf, std::time::Instant)>,
 }
 
 struct Imports(Entity<Model>);
@@ -350,15 +348,6 @@ fn show(window: &mut Window, cx: &mut App) {
 pub(super) fn dropped(paths: &ExternalPaths, window: &mut Window, cx: &mut App) {
     let Some(path) = paths.paths().iter().find(|p| readable(p)).cloned() else { return };
     let m = model(cx);
-    let again = m
-        .read(cx)
-        .last_drop
-        .as_ref()
-        .is_some_and(|(p, at)| *p == path && at.elapsed() < Duration::from_secs(1));
-    if again {
-        return;
-    }
-    m.update(cx, |m, _| m.last_drop = Some((path.clone(), std::time::Instant::now())));
     if m.read(cx).job().is_none() {
         m.update(cx, |m, _| m.preview = None);
         read_file(path, cx);
