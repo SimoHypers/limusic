@@ -26,7 +26,7 @@ use crate::theme;
 
 /// Where the last new playlist went: it sticks until changed, so someone who keeps their playlists
 /// on this machine does not say so every time. Unset, it is the account.
-const WHERE_KEY: &str = "native_new_playlist_where";
+pub(super) const WHERE_KEY: &str = "native_new_playlist_where";
 
 /// "New playlist". `songs` go into it once it exists: the picker's row hands over the batch it was
 /// opened for (`partial` as the picker had it).

@@ -12,7 +12,7 @@ mod data;
 mod discord;
 mod general;
 mod playback;
-mod rows;
+pub(super) mod rows;
 mod scrobbling;
 mod search;
 mod vocals;

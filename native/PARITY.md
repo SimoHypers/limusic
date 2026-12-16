@@ -26,7 +26,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
-| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
+| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
 | [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
@@ -92,13 +92,16 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Middle-click autoscroll, as WebView2 does on Windows: hold and drag, or click and move,
       both ways, every scroller (43dec62b; not yet checked on Windows)
 - [ ] Zoom and scale
-- [ ] Drag and drop import
+- [x] Drag and drop import: a Spotify export zip, one of its JSON files or a CSV, dropped anywhere
+      on the window (7ba7dfec)
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
-      offered there (c2538068, c14ab45a, D77). Spotify links and the collaboration invite prompt wait on their own items
+      offered there (c2538068, c14ab45a, D77). Spotify links: a playlist opens the import, a song plays
+      its radio, an album or artist opens its page (7ba7dfec). The collaboration invite prompt waits on
+      its own item
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
 - [ ] Recap banner
-- [ ] Spotify nudge
+- [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
 - [ ] Tray on Windows and macOS (closing the window quits on Windows; on macOS ✕ closes into the Dock and Cmd+Q quits, #977)
@@ -186,7 +189,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 
 - [x] Tabs: All, Playlists, Albums, Artists, Songs, Uploads, Local (f72c0323, 1ae2be02)
 - [x] New playlist button (8aa6a7cc)
-- [ ] Import button (comes with Spotify import)
+- [x] Import button (7ba7dfec)
 - [x] Subscriptions: Artists splits into Artists and Subscriptions (c95feab5)
 - [x] Uploads: Songs and Albums (c95feab5; the web's All, the first twenty of each, is left out)
 - [x] Remove from library: the card menu's library row, Save, Remove or In library, on every
@@ -248,7 +251,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Add shortcut
 - [ ] Dynamic shuffle
 - [ ] Explicit mark
-- [ ] Spotify playlist update
+- [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
+      on and off (7ba7dfec)
 
 ### Stats and Recap
 
@@ -435,7 +439,18 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Spotify import
 
-- [ ] All of it
+- [x] The import dialog: a public link or the account's data export (zip, JSON, or a CSV from
+      Exportify, TuneMyMusic or Soundiiz), lists to pick, paced matching, review with a picker,
+      playlists made on the account or this device, kept up to date with Spotify (d550a20f,
+      7ba7dfec). Not yet checked against live Spotify and YouTube Music
+- [x] The progress pill in the sidebar, an icon with a tooltip on the narrow rail (7ba7dfec)
+- [x] The background "keep up to date" pass runs in the native app too, from the engine (4c35acc5)
+- [x] Past the Tauri app (D39): the time left counts the hourly search budget and says when it
+      ends past an hour and a half; a match to check says what differs (length, artist, version); a
+      link imported before offers to update that playlist instead of making a copy; a Spotify link
+      on the clipboard fills the field; a row's picker opens in the row and takes a pasted YouTube
+      link; Change drops to an icon in a narrow window; Try again waits out a cooldown; a lost
+      connection reads as one (e666f593, 7ba7dfec, 8d9ddecf)
 
 ### Lyrics editor and Limusic Lyrics
 

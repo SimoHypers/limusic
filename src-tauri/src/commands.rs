@@ -1737,8 +1737,6 @@ pub async fn delete_playlist(state: St<'_>, playlist_id: String) -> Result<(), S
 // edit, cover, delete), and each one answers it from SQLite before any of the YouTube path runs.
 // That is what lets every playlist surface in the UI take both kinds without branching.
 
-pub(crate) use crate::writes::playlist_row;
-
 /// Just the playlists on this machine, as library cards. The UI re-reads these after every edit
 /// (the count and the artwork follow the tracks), and falls back on them when the account's
 /// library can't be fetched, since these need no network.

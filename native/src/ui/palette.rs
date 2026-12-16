@@ -23,6 +23,7 @@ use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::models::browse::SearchSuggestions;
 use limusic_core::listentogether::invite;
+use limusic_core::spotify;
 use limusic_core::ytlink::{self, LinkTarget};
 
 use super::cards;
@@ -86,16 +87,21 @@ fn picks(link: bool, items: usize, queries: usize, searchable: bool) -> Vec<Pick
         .collect()
 }
 
-/// Something a pasted link opens: a YouTube Music page or song, or a Listen Together room.
+/// Something a pasted link opens: a YouTube Music page or song, a Listen Together room, or a
+/// Spotify link, found on YouTube Music or imported.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Link {
     Yt(LinkTarget),
     Room(String),
+    Spotify(String, spotify::LinkKind),
 }
 
 pub(super) fn link_of(text: &str) -> Option<Link> {
     if invite::parse_link(text).is_some() {
         return Some(Link::Room(text.trim().to_owned()));
+    }
+    if let Some((kind, _)) = spotify::parse_link(text) {
+        return Some(Link::Spotify(text.trim().to_owned(), kind));
     }
     ytlink::parse(text).map(Link::Yt)
 }
@@ -106,6 +112,7 @@ pub(super) fn link_of(text: &str) -> Option<Link> {
 pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
     let target = match link {
         Link::Room(text) => return together::open_invite(text, window, cx),
+        Link::Spotify(text, _) => return super::import::open_link(text, window, cx),
         Link::Yt(target) => target,
     };
     match target.kind {
@@ -129,6 +136,12 @@ pub(super) fn open_link(link: Link, window: &mut Window, cx: &mut App) {
 pub(super) fn link_kind(link: &Link) -> String {
     match link {
         Link::Room(_) => t("dialogs.link.room"),
+        Link::Spotify(_, kind) => t(match kind {
+            spotify::LinkKind::Track => "common.song_singular",
+            spotify::LinkKind::Album => "common.album_singular",
+            spotify::LinkKind::Artist => "common.artist_singular",
+            spotify::LinkKind::Playlist => "common.playlist_singular",
+        }),
         Link::Yt(target) => t(match target.kind {
             "song" => "common.song_singular",
             "album" => "common.album_singular",
@@ -539,6 +552,10 @@ mod tests {
             Some(super::Link::Room(_))
         ));
         assert!(matches!(link_of("youtu.be/dQw4w9WgXcQ"), Some(super::Link::Yt(_))));
+        assert!(matches!(
+            link_of("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x"),
+            Some(super::Link::Spotify(_, limusic_core::spotify::LinkKind::Playlist))
+        ));
         assert_eq!(link_of("daft punk"), None);
     }
 

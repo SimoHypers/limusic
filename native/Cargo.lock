@@ -4792,6 +4792,7 @@ version = "1.6.0-rc.3"
 dependencies = [
  "any_ascii",
  "base64",
+ "csv",
  "deno_core",
  "discord-rich-presence",
  "futures-util",
@@ -4817,6 +4818,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "souvlaki",
+ "strsim",
  "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite",
@@ -4826,6 +4828,7 @@ dependencies = [
  "wana_kana",
  "windows 0.61.3",
  "zbus 5.18.0",
+ "zip",
 ]
 
 [[package]]

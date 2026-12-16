@@ -24,6 +24,7 @@ mod grid;
 mod history;
 mod home;
 mod hover;
+mod import;
 mod karaoke;
 mod keys;
 mod library;
@@ -223,6 +224,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     together::on_event(&name, &v, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
+                    import::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -1060,6 +1062,8 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
+            // The Spotify export, one of its files or a CSV, dropped anywhere (`handleImportDrop`).
+            .on_drop(|paths: &gpui::ExternalPaths, window, cx| import::dropped(paths, window, cx))
             // The editor's tap keys tap again only once let go: a held key is one tap.
             .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| {
                 if let Some(e) = &this.editor {

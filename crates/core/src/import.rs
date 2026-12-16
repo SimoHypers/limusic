@@ -68,7 +68,7 @@ const VERSIONS: &[&str] = &[
     "taylors",
 ];
 
-pub(crate) use limusic_core::pages::norm;
+pub(crate) use crate::pages::norm;
 
 /// The title without its dressing, and the dressing: bracketed parts, a Spotify-style
 /// " - 2011 Remaster" tail and a bare "feat. X" tail. Both as written, not normalized.
@@ -279,6 +279,31 @@ const COOLDOWN_SECS: i64 = HOUR;
 /// `settings` rows: "<window start> <searches in it>", and the unix second the cooldown ends.
 const BUDGET_KEY: &str = "import_search_budget";
 const COOLDOWN_KEY: &str = "import_cooldown_until";
+
+/// For the time left, the average cost of one track: a search slot (the gap's middle, 1.6 s, plus a
+/// break's share, 20 s every 40) and the video search a share of tracks also needs.
+const SECS_PER_SEARCH: f64 = 2.1;
+const SEARCHES_PER_TRACK: f64 = 1.15;
+
+/// When matching `pending` more tracks should be done, as a unix second: at the pace above, and once
+/// the hourly budget `(window start, searches)` is spent, after the wait for each new hour. An
+/// estimate, and the UI words it as one.
+fn finish_at(pending: usize, (start, count): (i64, i64), now: i64) -> i64 {
+    let mut left = (pending as f64 * SEARCHES_PER_TRACK).ceil() as i64;
+    let (mut start, mut count) = if now - start >= HOUR { (now, 0) } else { (start, count) };
+    let mut at = now as f64;
+    loop {
+        let take = left.min((SEARCHES_PER_HOUR - count).max(0));
+        at += take as f64 * SECS_PER_SEARCH;
+        left -= take;
+        if left == 0 {
+            return at.ceil() as i64;
+        }
+        // Spent: the next search waits for the hour to end.
+        at = at.max((start + HOUR) as f64);
+        (start, count) = (at as i64, 0);
+    }
+}
 
 fn between((lo, hi): (u64, u64)) -> Duration {
     Duration::from_millis(lo + rand::random::<u64>() % (hi - lo))
@@ -556,7 +581,7 @@ fn remember(state: &AppState, key: &str, (tier, pick, candidates): &Answer, manu
 
 // --- the job -------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     Matching,
@@ -584,26 +609,26 @@ struct Picked {
     keys: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListResult {
-    kind: ListKind,
-    name: String,
+    pub kind: ListKind,
+    pub name: String,
     /// The browse id the UI opens: `VL…` on the account, `LOCALPLAYLIST:<n>` on this machine.
-    id: String,
-    local: bool,
-    added: usize,
-    missing: usize,
-    removed: usize,
+    pub id: String,
+    pub local: bool,
+    pub added: usize,
+    pub missing: usize,
+    pub removed: usize,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Recent {
-    title: String,
-    artists: String,
-    tier: Tier,
-    thumbnail: Option<String>,
+pub struct Recent {
+    pub title: String,
+    pub artists: String,
+    pub tier: Tier,
+    pub thumbnail: Option<String>,
 }
 
 struct Job {
@@ -626,44 +651,49 @@ struct Job {
     step: (usize, usize),
     /// Waiting out the hourly search budget: the unix second it frees up.
     waiting_until: Option<i64>,
+    /// While matching asks YouTube: when it should be done ([`finish_at`]).
+    eta_at: Option<i64>,
     message: Option<String>,
     results: Vec<ListResult>,
     recent: VecDeque<Recent>,
     last_emit: Option<Instant>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListBrief {
-    kind: ListKind,
-    name: String,
-    count: usize,
-    cover: Option<String>,
+    pub kind: ListKind,
+    pub name: String,
+    pub count: usize,
+    pub cover: Option<String>,
     /// Read off a link, so it can be kept up to date with Spotify.
-    linked: bool,
+    pub linked: bool,
 }
 
 /// Everything the UI draws from, small enough to send four times a second.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     /// Which job this is. A command's reply can land after the job's first events, so the UI
     /// keeps whichever it saw last for a generation rather than the reply.
-    gen: u64,
-    phase: Phase,
-    total: usize,
-    done: usize,
-    matched: usize,
-    check: usize,
-    missing: usize,
-    lists: Vec<ListBrief>,
-    recent: Vec<Recent>,
-    step: [usize; 2],
-    waiting_until: Option<i64>,
-    message: Option<String>,
-    results: Vec<ListResult>,
-    update: Option<String>,
-    auto: bool,
+    pub gen: u64,
+    pub phase: Phase,
+    pub total: usize,
+    pub done: usize,
+    pub matched: usize,
+    pub check: usize,
+    pub missing: usize,
+    pub lists: Vec<ListBrief>,
+    pub recent: Vec<Recent>,
+    pub step: [usize; 2],
+    pub waiting_until: Option<i64>,
+    /// While matching asks YouTube: the unix second it should be done, budget waits included.
+    /// Known from the first search, unlike a rate measured on screen.
+    pub eta_at: Option<i64>,
+    pub message: Option<String>,
+    pub results: Vec<ListResult>,
+    pub update: Option<String>,
+    pub auto: bool,
 }
 
 impl Job {
@@ -709,6 +739,7 @@ impl Job {
             auto: false,
             step: (0, 0),
             waiting_until: None,
+            eta_at: None,
             message: None,
             results: Vec::new(),
             recent: VecDeque::new(),
@@ -755,6 +786,7 @@ impl Job {
             recent: self.recent.iter().cloned().collect(),
             step: [self.step.0, self.step.1],
             waiting_until: self.waiting_until,
+            eta_at: self.eta_at.filter(|_| self.phase == Phase::Matching),
             message: self.message.clone(),
             results: self.results.clone(),
             update: self.update_of.clone(),
@@ -836,19 +868,19 @@ fn halt(state: &AppState, gen: u64, h: Halt) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListPreview {
-    kind: ListKind,
-    name: String,
-    owner: Option<String>,
-    cover: Option<String>,
-    count: usize,
-    skipped: usize,
-    truncated: bool,
+    pub kind: ListKind,
+    pub name: String,
+    pub owner: Option<String>,
+    pub cover: Option<String>,
+    pub count: usize,
+    pub skipped: usize,
+    pub truncated: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
-    lists: Vec<ListPreview>,
+    pub lists: Vec<ListPreview>,
 }
 
 fn keep(lib: spotify::Library) -> Preview {
@@ -916,7 +948,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
     let snapshot = job.snapshot();
     g.job = Some(job);
     drop(g);
-    tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
+    crate::rt::spawn(run_matching(Arc::clone(state), gen));
     Ok(snapshot)
 }
 
@@ -941,10 +973,16 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             None => network.push((i, key, track)),
         }
     }
+    let left = network.len();
+    let eta = |state: &AppState, n: usize| {
+        let at = (n > 0).then(|| finish_at(n, budget(state), now_secs()));
+        with_job(gen, |j| j.eta_at = at);
+    };
+    eta(&state, left);
     emit(&state, gen, true);
 
     let mut failures = 0;
-    for (i, key, track) in network {
+    for (n, (i, key, track)) in network.into_iter().enumerate() {
         match search(&state, Some(gen), &track).await {
             Ok(ranked) => {
                 failures = 0;
@@ -965,6 +1003,7 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
             }
             Err(h) => return halt(&state, gen, h),
         }
+        eta(&state, left - n - 1);
         emit(&state, gen, false);
     }
 
@@ -988,15 +1027,45 @@ async fn run_matching(state: Arc<AppState>, gen: u64) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewRow {
-    key: String,
-    title: String,
-    artists: String,
-    album: Option<String>,
-    duration_ms: Option<u64>,
-    tier: Tier,
-    pick: Option<SongItem>,
+    pub key: String,
+    pub title: String,
+    pub artists: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub tier: Tier,
+    pub pick: Option<SongItem>,
     /// Left empty for matched rows: there can be thousands, and they rarely need a second look.
-    candidates: Vec<SongItem>,
+    pub candidates: Vec<SongItem>,
+    /// Why the pick may not be the track, for the UI to point at ([`doubts`]).
+    pub doubts: Doubts,
+}
+
+/// What differs between a track and its pick: the pick's length less the track's, in seconds,
+/// when they are further apart than `score` forgives; the track's first artist missing from the
+/// pick; a version word (live, remix, sped up) on one side only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Doubts {
+    pub length_off: Option<i64>,
+    pub other_artist: bool,
+    pub other_version: bool,
+}
+
+fn doubts(src: &SourceTrack, pick: Option<&SongItem>) -> Doubts {
+    let Some(pick) = pick else {
+        return Doubts::default();
+    };
+    let length_off = src
+        .duration_ms
+        .zip(pick.duration.as_deref().and_then(secs))
+        .map(|(ms, c)| (c - ms as f64 / 1000.0).round() as i64)
+        .filter(|off| off.abs() > 3);
+    Doubts {
+        length_off,
+        other_artist: !src.artists.is_empty() && artist_score(&src.artists, pick) < 0.7,
+        other_version: versions(&strip_dressing(&src.title).1)
+            != versions(&strip_dressing(&pick.title).1),
+    }
 }
 
 pub fn rows(tier: Tier) -> Vec<ReviewRow> {
@@ -1016,6 +1085,7 @@ pub fn rows(tier: Tier) -> Vec<ReviewRow> {
             tier: r.tier,
             pick: r.pick.clone(),
             candidates: if tier == Tier::Matched { Vec::new() } else { r.candidates.clone() },
+            doubts: doubts(&r.track, r.pick.as_ref()),
         })
         .collect()
 }
@@ -1068,11 +1138,11 @@ pub fn cancel(state: &AppState) {
 pub struct CreateOptions {
     /// A new name per list (its index in the job), when the user changed one. The UI also sends
     /// one for Liked Songs, whose name Rust doesn't know in the user's language.
-    names: HashMap<usize, String>,
+    pub names: HashMap<usize, String>,
     /// On this machine rather than the account. Forced when signed out.
-    local: bool,
+    pub local: bool,
     /// Keep the lists read off a link up to date with Spotify on their own.
-    auto: bool,
+    pub auto: bool,
 }
 
 pub fn create(state: &Arc<AppState>, opts: CreateOptions) -> Result<(), String> {
@@ -1087,7 +1157,7 @@ pub fn create(state: &Arc<AppState>, opts: CreateOptions) -> Result<(), String> 
         j.phase = Phase::Creating;
         j.gen
     };
-    tauri::async_runtime::spawn(run_create(Arc::clone(state), gen, opts.names, local, opts.auto));
+    crate::rt::spawn(run_create(Arc::clone(state), gen, opts.names, local, opts.auto));
     Ok(())
 }
 
@@ -1280,7 +1350,7 @@ async fn make_playlist(
         let rows = songs
             .iter()
             .map(|s| {
-                let s = crate::commands::playlist_row(s.clone());
+                let s = crate::writes::playlist_row(s.clone());
                 serde_json::to_string(&s).map(|json| (s.video_id, json))
             })
             .collect::<Result<Vec<_>, _>>()
@@ -1386,6 +1456,16 @@ fn source(state: &AppState, playlist_id: &str) -> Option<Source> {
     serde_json::from_str(&state.db.get_setting(&source_key(playlist_id))?).ok()
 }
 
+/// The playlist an earlier import made from this Spotify link and still follows, if one does: a
+/// second import of it only makes a copy, where an update brings the first one up to date.
+pub fn imported_as(state: &AppState, link: &str) -> Option<String> {
+    let want = spotify::parse_link(link)?;
+    state.db.settings_with_prefix(SOURCE_PREFIX).into_iter().find_map(|(k, v)| {
+        let src: Source = serde_json::from_str(&v).ok()?;
+        (spotify::parse_link(&src.url)? == want).then(|| source_playlist(&k)).flatten()
+    })
+}
+
 /// The playlist was deleted: nothing left to update.
 pub fn forget_source(state: &AppState, playlist_id: &str) {
     state.db.delete_setting(&source_key(playlist_id));
@@ -1394,8 +1474,8 @@ pub fn forget_source(state: &AppState, playlist_id: &str) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
-    url: String,
-    auto: bool,
+    pub url: String,
+    pub auto: bool,
 }
 
 /// The Spotify link a playlist was imported from, for its "Update from Spotify" chip, and whether
@@ -1469,7 +1549,7 @@ pub async fn update(state: &Arc<AppState>, playlist_id: String) -> Result<Snapsh
     let src = source(state, &playlist_id).ok_or("gone")?;
     let list = read_source(&src).await?;
     let (gen, snapshot) = begin_update(playlist_id, list, false)?;
-    tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
+    crate::rt::spawn(run_matching(Arc::clone(state), gen));
     Ok(snapshot)
 }
 
@@ -1620,7 +1700,7 @@ fn apply_local(
     let add = add
         .iter()
         .map(|s| {
-            let s = crate::commands::playlist_row(s.clone());
+            let s = crate::writes::playlist_row(s.clone());
             serde_json::to_string(&s).map(|json| (s.video_id, json))
         })
         .collect::<Result<Vec<_>, _>>()
@@ -1778,7 +1858,7 @@ fn increasing_run(seq: &[usize]) -> Vec<bool> {
 const AUTO_EVERY: i64 = 6 * HOUR;
 
 pub fn spawn_auto_updates(state: Arc<AppState>) {
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // Past startup, and past a network that comes up after the desktop does.
         tokio::time::sleep(Duration::from_secs(120)).await;
         loop {
@@ -2104,7 +2184,7 @@ mod tests {
     #[test]
     fn only_a_refused_track_halves_the_batch() {
         let http = |code: u16| {
-            let r = tauri::http::Response::builder().status(code).body(Vec::<u8>::new()).unwrap();
+            let r = ::http::Response::builder().status(code).body(Vec::<u8>::new()).unwrap();
             innertube::Error::Http(reqwest::Response::from(r).error_for_status().unwrap_err())
         };
         for code in [500, 503, 429, 403] {
@@ -2228,5 +2308,38 @@ mod tests {
         }
         let reversed: Vec<String> = from.iter().rev().cloned().collect();
         assert_eq!(moves(&from, &reversed).len(), from.len() - 1);
+    }
+
+    #[test]
+    fn time_left_counts_the_pace_and_the_hourly_budget() {
+        let now = 100_000;
+        // 10 tracks, a fresh budget: 12 searches at 2.1 s.
+        assert_eq!(finish_at(10, (0, 0), now), now + 26);
+        assert_eq!(finish_at(0, (0, 0), now), now);
+        // 1,000 tracks are 1,150 searches: 600 in 21 min, the rest of the hour waited, then 550.
+        assert_eq!(finish_at(1_000, (now, 0), now), now + 3_600 + 1_155);
+        // A budget nearly spent half an hour ago: 10 now, then the wait for its hour to end.
+        assert_eq!(finish_at(100, (now - 1_800, 590), now), now + 1_800 + 221);
+    }
+
+    #[test]
+    fn a_doubtful_pick_says_what_differs() {
+        let track = src("Halo", &["Beyoncé"], None, Some(261));
+        let same = song("a", "Halo", "Beyoncé", None, "4:22");
+        assert_eq!(doubts(&track, Some(&same)), Doubts::default());
+        let off = song("b", "Halo (Live)", "Some Cover Band", None, "5:01");
+        assert_eq!(
+            doubts(&track, Some(&off)),
+            Doubts { length_off: Some(40), other_artist: true, other_version: true }
+        );
+        assert_eq!(doubts(&track, None), Doubts::default());
+    }
+
+    #[test]
+    fn a_snapshot_reads_back_as_it_was_sent() {
+        let sent = Job::new(7, Vec::new()).snapshot();
+        let json = serde_json::to_string(&sent).unwrap();
+        let back: Snapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.gen, back.phase), (7, Phase::Matching));
     }
 }

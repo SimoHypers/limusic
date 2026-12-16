@@ -52,7 +52,6 @@ enum Tab {
     Local,
 }
 
-// shortcut: no import button until Spotify import is ported.
 const TABS: [(Tab, &str, &str); 7] = [
     (Tab::All, "common.all", "SquareStackIcon"),
     (Tab::Playlists, "library.playlists_tab", "Playlist02Icon"),
@@ -1127,16 +1126,34 @@ impl LibraryPage {
                             .font_weight(FontWeight::BOLD)
                             .child(t("library.title")),
                     )
-                    // Signed out too: a playlist can live on this machine with no account.
                     .child(
-                        button("lib-new-playlist")
-                            .outline()
-                            .icon(Icon::new(Hi("Add01Icon")))
-                            .label(t("nav.new_playlist"))
-                            .px_3()
-                            .on_click(|_, window, cx| {
-                                super::playlists::open_new(Vec::new(), false, window, cx)
-                            }),
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                button("lib-import")
+                                    .outline()
+                                    .icon(Icon::new(Hi("SpotifyIcon")))
+                                    .label(t("import.button"))
+                                    .px_3()
+                                    .tooltip(t("import.button_tooltip"))
+                                    .on_click(|_, window, cx| {
+                                        super::import::open(None, window, cx)
+                                    }),
+                            )
+                            // Signed out too: a playlist can live on this machine with no account.
+                            .child(
+                                button("lib-new-playlist")
+                                    .outline()
+                                    .icon(Icon::new(Hi("Add01Icon")))
+                                    .label(t("nav.new_playlist"))
+                                    .px_3()
+                                    .on_click(|_, window, cx| {
+                                        super::playlists::open_new(Vec::new(), false, window, cx)
+                                    }),
+                            ),
                     ),
             )
             .child(tabs)
@@ -1379,9 +1396,10 @@ impl LibraryPage {
         } else if let Some(e) = error {
             error_state("lib-retry", &e, cx, self.retry(half, cx)).into_any_element()
         } else {
+            let mut typed = String::new();
             let text = match self.slot() {
                 Some(slot) => {
-                    let typed = self.filter_text(&self.filters[slot as usize], cx);
+                    typed = self.filter_text(&self.filters[slot as usize], cx);
                     if typed.is_empty() {
                         t(slot.empty())
                     } else {
@@ -1391,7 +1409,13 @@ impl LibraryPage {
                 None if self.state.it.is_logged_in() => t("library.empty"),
                 None => t("library.empty_signed_out"),
             };
-            div().text_sm().text_color(muted).child(text).into_any_element()
+            // An empty library is most likely a new one, and a new one is often someone coming
+            // from Spotify (#375). Gone once there is anything here, so it never needs dismissing.
+            let nudge = typed.is_empty() && matches!(self.tab, Tab::All | Tab::Playlists);
+            div()
+                .child(div().text_sm().text_color(muted).child(text))
+                .when(nudge, |d| d.child(nudge_card(cx)))
+                .into_any_element()
         };
         div().px_6().child(body).into_any_element()
     }
@@ -2134,6 +2158,50 @@ impl Render for LibraryPage {
                 .pb(px(super::BAR_H)),
         )
     }
+}
+
+/// "Coming from Spotify?" under an empty library: opens the import. Its wash is the hover layer's
+/// copy (D24).
+fn nudge_card(cx: &App) -> AnyElement {
+    let key = ElementId::from("lib-nudge");
+    let draw: Draw = Rc::new(|look, _, cx| nudge_face(look.t, cx).into_any_element());
+    let face = nudge_face(0., cx)
+        .cursor_pointer()
+        .on_click(|_, window, cx| super::import::open(None, window, cx));
+    div().mt_4().max_w(px(448.)).child(hover::report(face, key, draw)).into_any_element()
+}
+
+fn nudge_face(lit: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let (primary, muted, border) = (theme.primary, theme.muted_foreground, theme.border);
+    let r = theme::radius_2xl();
+    div()
+        .id("lib-nudge-card")
+        .relative()
+        .flex()
+        .items_center()
+        .gap_4()
+        .rounded(r)
+        .bg(theme.background.blend(theme.accent.opacity(lit)))
+        .p_4()
+        .child(icon("SpotifyIcon").size(px(32.)).flex_none().text_color(primary))
+        .child(
+            div()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(t("import.nudge_title"))
+                        .child(super::settings::rows::badge(t("import.experimental"), cx)),
+                )
+                .child(div().text_xs().text_color(muted).child(t("import.nudge_desc"))),
+        )
+        .child(div().absolute().inset_0().rounded(r).border_1().border_color(border))
 }
 
 #[cfg(test)]
