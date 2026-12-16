@@ -101,10 +101,11 @@ fn answer_of(o: &Submitted, mark: bool) -> Answer {
 impl Editor {
     /// The send dialog, or with `mark` the one that marks the song as having no lyrics.
     pub(super) fn open_send(&mut self, mark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A word still in the text field counts before readiness is judged.
+        self.commit_field(cx);
         if !mark && !model::missing(&self.lines).ready() {
             return;
         }
-        self.commit_field(cx);
         self.marking = mark;
         self.answer = None;
         // Who it goes out as, and whether a reviewer checks it first: asked fresh.
@@ -124,10 +125,13 @@ impl Editor {
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         let mark = self.marking;
-        if self.submitting || !(mark || model::missing(&self.lines).ready()) {
+        if self.submitting {
             return;
         }
         self.commit_field(cx);
+        if !(mark || model::missing(&self.lines).ready()) {
+            return;
+        }
         self.flush();
         self.submitting = true;
         self.answer = None;
@@ -149,14 +153,17 @@ impl Editor {
             instrumental: mark,
         };
         let st = self.state.clone();
+        let sent_lines = self.lines.clone();
         nav::fetch(cx, async move { limusic::submit(&st, s).await }, move |this, o, cx| {
             this.submitting = false;
             let a = answer_of(&o, mark);
-            if a.sent {
-                // It is on the service now: the draft has done its job.
+            // It is on the service now: the draft has done its job, unless it changed meanwhile.
+            if a.sent && this.lines == sent_lines {
                 this.sent = true;
                 this.save_gen += 1;
                 super::delete_draft(&this.state, &this.song.video_id);
+            }
+            if a.sent {
                 toast::success(cx, a.title.clone());
             }
             this.answer = Some(a);

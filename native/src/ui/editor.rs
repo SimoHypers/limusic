@@ -304,6 +304,14 @@ impl Editor {
                 }
             }),
             cx.observe(&panels, |this, _, cx| this.sync_active(cx)),
+            // A room ended: the tempo it held is the editor's again.
+            cx.observe(&super::together::model(cx), |this, lt, cx| {
+                if this.blocked == Some(Blocked::Room) && !lt.read(cx).in_room() {
+                    this.blocked = None;
+                    this.sync_active(cx);
+                    cx.notify();
+                }
+            }),
         ];
         let tick = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(TICK).await;
@@ -509,7 +517,9 @@ impl Editor {
 
     fn apply_speed(&mut self, speed: f64, quiet: bool, cx: &mut Context<Self>) {
         let p = self.models.playback.read(cx);
-        if (p.speed - speed).abs() < 1e-6 {
+        // Giving the tempo back (`quiet`) always sends: the editor's own change may still be on
+        // its way, and would land after a skipped restore.
+        if !quiet && (p.speed - speed).abs() < 1e-6 {
             return;
         }
         let (semitones, reverb) = (p.semitones, p.reverb);
@@ -608,7 +618,7 @@ impl Editor {
             return;
         }
         self.save_gen += 1;
-        let path = draft_path(&self.state, &self.song.video_id);
+        let Some(path) = draft_path(&self.state, &self.song.video_id) else { return };
         let json = model::pack(&self.draft()).to_string();
         self.save_failed = write_draft(&path, &json).is_err();
     }
@@ -654,6 +664,10 @@ impl Editor {
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
+        // The preview shows the lines as they were when it opened.
+        if self.mode == Mode::Preview {
+            return;
+        }
         let Some(s) = self.undo.pop() else { return };
         self.redo.push(Snap {
             lines: self.lines.clone(),
@@ -664,6 +678,10 @@ impl Editor {
     }
 
     fn redo(&mut self, cx: &mut Context<Self>) {
+        // The preview shows the lines as they were when it opened.
+        if self.mode == Mode::Preview {
+            return;
+        }
         let Some(s) = self.redo.pop() else { return };
         self.undo.push(Snap {
             lines: self.lines.clone(),
@@ -895,6 +913,8 @@ impl Editor {
             })
             .await;
             let _ = this.update(cx, |this, cx| match read {
+                // Started another way while the file was read: that start stands.
+                Ok(Ok(_)) if this.mode != Mode::Start => {}
                 Ok(Ok(text)) => this.import_text(text, cx),
                 Ok(Err(key)) => toast::error(cx, t(key)),
                 Err(_) => toast::error(cx, t("lyrics_editor.start_failed")),
@@ -933,7 +953,9 @@ impl Editor {
 
     fn discard(&mut self, cx: &mut Context<Self>) {
         self.save_gen += 1;
-        let _ = std::fs::remove_file(draft_path(&self.state, &self.song.video_id));
+        if let Some(p) = draft_path(&self.state, &self.song.video_id) {
+            let _ = std::fs::remove_file(p);
+        }
         self.lines.clear();
         self.undo.clear();
         self.redo.clear();
@@ -1218,9 +1240,10 @@ impl Editor {
             this.lines.swap(at, to);
             // Lines sort by time when sent: two timed lines trade places by trading their times.
             let (a, b) = (this.lines[at].clone(), this.lines[to].clone());
-            if let (Some(_), Some(_)) = (model::start_of(&a), model::start_of(&b)) {
-                this.lines[at] = model::clear_timing(&a);
-                this.lines[to] = model::clear_timing(&b);
+            // Each place keeps its start, so the order holds when sent; the words are timed again.
+            if let (Some(ta), Some(tb)) = (model::start_of(&a), model::start_of(&b)) {
+                this.lines[at] = Line { time: Some(tb), ..model::clear_timing(&a) };
+                this.lines[to] = Line { time: Some(ta), ..model::clear_timing(&b) };
             }
             this.cur = to;
         });
@@ -1548,8 +1571,10 @@ fn first_todo(lines: &[Line]) -> usize {
     lines.iter().position(|l| !l.words.is_empty() && !model::words_timed(l)).unwrap_or(0)
 }
 
-fn draft_path(st: &AppState, video_id: &str) -> PathBuf {
-    st.drafts_dir().join(format!("{video_id}.json"))
+/// `None` for an id that is not a plain video id: it becomes a file name.
+fn draft_path(st: &AppState, video_id: &str) -> Option<PathBuf> {
+    limusic_core::limusic::plausible_id(video_id)
+        .then(|| st.drafts_dir().join(format!("{video_id}.json")))
 }
 
 /// Written whole beside the old one, then moved over it: a crash mid-write keeps the last draft.
@@ -1563,10 +1588,7 @@ fn write_draft(path: &std::path::Path, json: &str) -> std::io::Result<()> {
 }
 
 fn read_draft(st: &AppState, video_id: &str) -> Option<model::Draft> {
-    if !limusic_core::limusic::plausible_id(video_id) {
-        return None;
-    }
-    let text = std::fs::read_to_string(draft_path(st, video_id)).ok()?;
+    let text = std::fs::read_to_string(draft_path(st, video_id)?).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     model::unpack(&v, video_id).filter(|d| !d.lines.is_empty())
 }
@@ -1620,8 +1642,8 @@ pub(super) fn drafts(st: &AppState) -> Vec<DraftInfo> {
 }
 
 pub(super) fn delete_draft(st: &AppState, video_id: &str) {
-    if limusic_core::limusic::plausible_id(video_id) {
-        let _ = std::fs::remove_file(draft_path(st, video_id));
+    if let Some(p) = draft_path(st, video_id) {
+        let _ = std::fs::remove_file(p);
     }
 }
 

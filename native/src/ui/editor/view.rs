@@ -826,7 +826,7 @@ impl Editor {
                         let _ = me.update(cx, |e, cx| e.undo(cx));
                     }
                 })
-                .disabled(self.undo.is_empty()),
+                .disabled(self.undo.is_empty() || preview_on),
             )
             .child(
                 icon_button("editor-redo", "Redo02Icon", 16., t("lyrics_editor.redo"), fg, cx, {
@@ -835,7 +835,7 @@ impl Editor {
                         let _ = me.update(cx, |e, cx| e.redo(cx));
                     }
                 })
-                .disabled(self.redo.is_empty()),
+                .disabled(self.redo.is_empty() || preview_on),
             )
             .child(sep())
             .child(
@@ -1858,10 +1858,10 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     if ev.modifiers.shift {
-                        // A section, for copying its timing.
-                        this.anchor = Some(this.cur);
-                        this.cur = i;
-                        cx.notify();
+                        // A section, for copying its timing. Selecting clears the line's take.
+                        let from = this.cur;
+                        this.select(i, false, cx);
+                        this.anchor = Some(from);
                     } else {
                         this.anchor = None;
                         this.select(i, true, cx);

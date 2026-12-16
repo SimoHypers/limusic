@@ -247,10 +247,13 @@ fn squash(s: &str) -> String {
 /// and between two matched words the same letters cut another way (a split "hel|lo", a merge)
 /// share the old time by letters, while anything else is new and waits for a tap.
 fn reword(old: &[Word], texts: &[String]) -> Vec<Word> {
-    if texts.len() == old.len() {
-        return texts.iter().zip(old).map(|(t, w)| Word { text: t.clone(), ..w.clone() }).collect();
-    }
     let (n, m) = (old.len(), texts.len());
+    // A line far longer than any sung one would make the table below gigabytes: treat it whole.
+    if n.saturating_mul(m) > 4_000_000 {
+        let mut out = Vec::with_capacity(m);
+        fill_gap(old, texts, false, &mut out);
+        return out;
+    }
     let same = |i: usize, j: usize| norm(&old[i].text) == norm(&texts[j]);
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
@@ -712,10 +715,12 @@ pub fn line_span(lines: &[Line], i: usize, duration: Ms, spill: bool) -> Option<
 pub fn loop_range(lines: &[Line], i: usize, duration: Ms, spill: bool) -> Option<Range> {
     let span = line_span(lines, i, duration, spill)?;
     let end = span.end + LEAD_OUT_MS;
-    Some(Range {
+    let range = Range {
         start: span.start.saturating_sub(LEAD_IN_MS),
         end: if duration > 0 { end.min(duration) } else { end },
-    })
+    };
+    // Timing past the song's end (pasted or imported) leaves nothing to loop.
+    (range.end > range.start).then_some(range)
 }
 
 /// How long after a seek the position may still be the old one.
@@ -1026,6 +1031,9 @@ pub fn build_lines(lines: &[Line]) -> Vec<LyricLine> {
         let last_end = words.iter().map(|w| w.end_ms).max().unwrap_or(time);
         let text = line_text(l);
         let same_text = l.orig.as_ref().is_some_and(|o| collapse(&o.text) == collapse(&text));
+        // A reading's word times follow the words: kept only while those are untouched.
+        let same_words =
+            same_text && l.orig.as_ref().is_some_and(|o| o.words.as_deref() == Some(&words[..]));
         out.push(LyricLine {
             time_ms: Some(time),
             end_time_ms: Some(l.end.unwrap_or(last_end).max(last_end).max(time)),
@@ -1036,7 +1044,7 @@ pub fn build_lines(lines: &[Line]) -> Vec<LyricLine> {
             romanized_words: l
                 .orig
                 .as_ref()
-                .filter(|_| same_text)
+                .filter(|_| same_words)
                 .and_then(|o| o.romanized_words.as_ref().map(|w| w.iter().map(wire).collect())),
             ..Default::default()
         });
@@ -1241,6 +1249,18 @@ mod tests {
         assert_eq!(a.words, [timed("ab", 0, 200)]);
         assert_eq!(b.words, [timed("cd ", 200, 400), timed("ef", 400, 600)]);
         assert_eq!(b.time, Some(200));
+    }
+
+    #[test]
+    fn a_word_dropped_and_one_added_keeps_the_times_of_those_that_stayed() {
+        let w = vec![timed("one ", 0, 100), timed("two ", 100, 200), timed("three", 200, 300)];
+        let t: Vec<String> = ["two ", "three ", "four"].iter().map(|s| s.to_string()).collect();
+        let out = reword(&w, &t);
+        assert_eq!(out[..2], [timed("two ", 100, 200), timed("three ", 200, 300)]);
+        assert!(!out[2].timed());
+        // A typo keeps its word's time.
+        let t: Vec<String> = ["one ", "tow ", "three"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(reword(&w, &t)[1], timed("tow ", 100, 200));
     }
 
     #[test]

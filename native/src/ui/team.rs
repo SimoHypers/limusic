@@ -36,6 +36,8 @@ pub(super) struct TeamPage {
     error: Option<String>,
     /// The account is an admin or a review lead.
     allowed: bool,
+    /// The account the list was loaded for: another one never sees it.
+    viewer: Option<String>,
     admin: bool,
     search: Entity<InputState>,
     /// Which search the list belongs to: an answer to an older one is dropped.
@@ -57,6 +59,7 @@ impl TeamPage {
             loading: true,
             error: None,
             allowed: true,
+            viewer: None,
             admin: false,
             search,
             asked: 0,
@@ -68,6 +71,10 @@ impl TeamPage {
 
     /// Who is asking, then the list.
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if limusic::status(&self.state)["signed_in"] != true {
+            self.members.clear();
+            self.allowed = false;
+        }
         self.loading = self.members.is_empty();
         self.error = None;
         let st = self.state.clone();
@@ -78,6 +85,11 @@ impl TeamPage {
                     this.loading = false;
                 }
                 Ok(a) => {
+                    let who = a.as_ref().and_then(|a| a.handle.clone());
+                    if who != this.viewer {
+                        this.members.clear();
+                        this.viewer = who;
+                    }
                     let role = a.as_ref().filter(|a| !a.anonymous).map(|a| a.role.clone());
                     this.allowed = matches!(role.as_deref(), Some("admin" | "lead"));
                     this.admin = role.as_deref() == Some("admin");
