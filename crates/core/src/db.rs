@@ -1318,14 +1318,12 @@ impl Db {
     }
 
     /// The playlist is gone from this machine or the account: its membership index rows go, and so
-    /// does its card in the recents, which would otherwise open the GONE page.
+    /// does its card in the recents, which would otherwise open the GONE page. Best effort like the
+    /// index rows, since the account side is already deleted and cannot come back.
     pub fn forget_playlist(&self, playlist_id: &str) {
-        {
-            let conn = self.0.lock().unwrap();
-            let _ =
-                conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
-        }
-        crate::recents::forget(self, playlist_id);
+        let conn = self.0.lock().unwrap();
+        let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
+        let _ = crate::recents::forget_in(&conn, playlist_id);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An
@@ -1602,18 +1600,15 @@ impl Db {
         Ok(())
     }
 
+    /// The playlist and its card in the recents go in one transaction: a stop between the two would
+    /// leave the row opening the GONE page.
     pub fn delete_local_playlist(&self, id: i64) -> rusqlite::Result<()> {
-        {
-            let mut conn = self.0.lock().unwrap();
-            let tx = conn.transaction()?;
-            tx.execute("DELETE FROM local_playlist_tracks WHERE playlist_id = ?1", [id])?;
-            tx.execute("DELETE FROM local_playlists WHERE id = ?1", [id])?;
-            tx.commit()?;
-        }
-        // The recents are a setting, so the connection is let go first: a second lock on it here
-        // would wait on itself.
-        crate::recents::forget(self, &format!("{}{id}", crate::state::LOCAL_PLAYLIST_PREFIX));
-        Ok(())
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM local_playlist_tracks WHERE playlist_id = ?1", [id])?;
+        tx.execute("DELETE FROM local_playlists WHERE id = ?1", [id])?;
+        crate::recents::forget_in(&tx, &format!("{}{id}", crate::state::LOCAL_PLAYLIST_PREFIX))?;
+        tx.commit()
     }
 
     // --- local music library (local.rs) -------------------------------------------------------

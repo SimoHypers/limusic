@@ -5,6 +5,7 @@
 //! GONE page.
 
 use innertube::BrowseItem;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::Db;
 
@@ -37,18 +38,27 @@ fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
     list
 }
 
-/// `id` no longer opens: the playlist was deleted from this machine or the account.
-pub fn forget(db: &Db, id: &str) {
-    let mut all = list(db);
+/// `id` no longer opens: the playlist was deleted from this machine or the account. Takes the
+/// connection the delete already holds, so a local playlist's rows and its card land together.
+pub(crate) fn forget_in(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    let stored: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| r.get(0))
+        .optional()?;
+    let mut all: Vec<BrowseItem> =
+        stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let before = all.len();
     all.retain(|i| i.id != id);
     if all.len() == before {
-        return;
+        return Ok(());
     }
-    match serde_json::to_string(&all) {
-        Ok(json) => db.set_setting(KEY, &json),
-        Err(e) => tracing::warn!("recents: could not drop {id}: {e}"),
-    }
+    let json = serde_json::to_string(&all)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e))))?;
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES(?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [KEY, &json],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -57,7 +67,7 @@ mod tests {
 
     use innertube::BrowseItem;
 
-    use super::{forget, list, note};
+    use super::{list, note};
     use crate::db::Db;
     use crate::state::LOCAL_PLAYLIST_PREFIX;
 
@@ -138,7 +148,7 @@ mod tests {
     fn forgetting_what_is_not_there_keeps_the_list_as_it_was() {
         let db = db();
         note(&db, &card("playlist", "VLkeep"));
-        forget(&db, "VLnever");
+        db.forget_playlist("VLnever");
         assert_eq!(ids(&list(&db)), ["VLkeep"]);
     }
 }
