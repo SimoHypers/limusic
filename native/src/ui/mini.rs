@@ -235,7 +235,34 @@ fn build(models: Models) -> impl FnOnce(&mut Window, &mut App) -> Entity<MiniPla
             cx.defer(back);
             false
         });
+        #[cfg(windows)]
+        no_border(window);
         cx.new(|cx| MiniPlayer::new(models, window, cx))
+    }
+}
+
+/// Windows 11 outlines every top-level window in a one-pixel border, which here framed the
+/// transparent corners around the card. The Tauri widget turns it off too (`shadow(false)`).
+#[cfg(windows)]
+fn no_border(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+    };
+
+    // The trait's, not `Window::window_handle`, which is GPUI's own handle and shadows it.
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let none = DWMWA_COLOR_NONE;
+    // SAFETY: a DWM attribute set on this thread's own window, from a u32 that outlives the call.
+    // Windows 10 has no such attribute (and draws no border): the call fails there, harmlessly.
+    unsafe {
+        DwmSetWindowAttribute(
+            h.hwnd.get() as _,
+            DWMWA_BORDER_COLOR as u32,
+            (&none as *const u32).cast(),
+            size_of::<u32>() as u32,
+        );
     }
 }
 
