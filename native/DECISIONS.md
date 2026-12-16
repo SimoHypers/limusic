@@ -895,7 +895,7 @@ Tauri app. The window has no kit `Root`. Its size, full or compact, is the Tauri
 window stayed on screen beside the widget. GPUI 0.3.12 cannot ask Wayland for a fixed size, which is what makes Hyprland and sway float
 the Tauri widget; as a plain window it was tiled to half the screen. A layer surface sits above the
 windows with no compositor rule and keeps its corner when it resizes, which no Wayland window can
-do; the price is that it cannot be dragged. X11's `PopUp` is override-redirect, which no window
+do; the price was that it could not be dragged. D92 replaced it with a fixed-size window. X11's `PopUp` is override-redirect, which no window
 manager moves. `Root` frames a client-decorated window with a shadow and resize edges.
 **Binds:** the main window is opened only through `main_window` in `ui/mod.rs`, and found through
 the `Main` global (`None` while the widget stands in for it), never `cx.windows().first()`: toasts
@@ -1812,3 +1812,21 @@ not a Settings tab.
 - Moving a word never shrinks or deletes another one; a new timing rule that would goes back to
   the maintainer.
 - The review page, when built, is a page of its own beside `Page::Team`, reached the same way.
+### D92. On Wayland the mini player is a fixed-size floating window, through a vendored GPUI Linux backend (2026-12-16, maintainer)
+**Decision:** D54's layer surface is gone: on Wayland the mini player is a plain window, as on X11
+and GNOME. GPUI's Linux backend is vendored (`vendor/gpui-fast-linux`, edits marked `LIMUSIC`) so
+that a window opened with `is_resizable: false` sends its size as both its minimum and its maximum,
+on open and on every `resize`, as GTK does. Hyprland, sway and niri float such a window, and the
+card's press moves it through `start_window_move`, the compositor's own drag. Wayland still lets no
+client place a window: the compositor picks the spot (Hyprland centres it) and none keeps it above
+other floating windows; a rule for its title ("Limusic Mini Player", #362) does both, as for the
+Tauri widget.
+**Why:** the maintainer found the GPUI widget pinned while the Tauri one drags. A layer surface was
+made draggable first, by moving its margins under the pointer: Hyprland runs its `layersIn` slide
+on every change of a layer surface's position (`setBox` in 0.57.2), so the widget chased the cursor
+in half-second slides and juddered. Only a `noanim` layer rule in the user's own config stops it.
+No GPUI release (0.1.15 to 0.1.23) can ask for a fixed size or move a layer surface.
+**Binds:** a GPUI bump re-vendors `gpui-fast-linux` and carries the `LIMUSIC` edits over, as for
+the wgpu layer (D78). A small window that should float on a tiling compositor (picture-in-picture)
+is opened with `is_resizable: false`. A layer surface is for what stays put: it cannot be dragged
+smoothly on Hyprland.

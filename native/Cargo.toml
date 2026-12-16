@@ -126,3 +126,7 @@ gpui-component = { path = "vendor/gpui-component" }
 # GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
+# GPUI's Linux backend with fixed-size windows on Wayland (DECISIONS.md D92): a window that is not
+# resizable sends its size as its min and max, so tiling compositors float the mini player. Marked
+# `LIMUSIC`; a GPUI bump re-vendors it.
+gpui-fast-linux = { path = "vendor/gpui-fast-linux" }

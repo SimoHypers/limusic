@@ -349,12 +349,13 @@ Windows and macOS are under [Platforms](#platforms).
 
 - [x] The window, full and compact: transport, seek, volume, like and dislike, the next songs,
       lyrics, episode skips, back to the app (6d076d35, D54)
-- [x] Wayland: a layer surface in the bottom-right corner, above the windows; GNOME and X11 get a
-      plain window (D54)
+- [x] Wayland: a fixed-size window that tiling compositors float; GNOME and X11 get the same
+      plain window (D54, D92)
 - [ ] Checked on Windows and macOS (a `PopUp` window; the macOS window buttons pushed out of the
       frame)
-- [ ] Compact keeps the nearest screen corner (GPUI cannot move a window; the Wayland surface does)
-- [ ] Dragged on Wayland (a layer surface cannot be); always on top on X11
+- [ ] Compact keeps the nearest screen corner (GPUI cannot move a window)
+- [x] Dragged on Wayland, by the compositor (99c03890, D92)
+- [ ] Always on top on X11 (on Wayland only a compositor rule can, D92)
 - [ ] Dragged on Windows: GPUI's window move does nothing there, so the card asks Windows itself
       (built, not yet checked on Windows)
 - [ ] Lyrics: word sweep, romanization, translation, text size
