@@ -52,6 +52,10 @@ pub struct Account {
     /// Reviewers' notes on this account's lyrics not read yet (`/v1/me` only).
     #[serde(default)]
     pub unread_notes: i64,
+    /// How often this account's lyrics were shown, all of them together (`/v1/me` only; 0 from a
+    /// service from before views).
+    #[serde(default)]
+    pub views: i64,
 }
 
 // --- HTTP ---------------------------------------------------------------------------------------
@@ -177,7 +181,7 @@ pub struct Live {
 }
 
 /// Whether a video id can go into a path as it is.
-fn plausible_id(id: &str) -> bool {
+pub fn plausible_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() == 11
         && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
@@ -1142,10 +1146,16 @@ pub struct Note {
     pub unread: bool,
 }
 
-/// The 50 latest notes, newest first.
-pub async fn notes(state: &AppState) -> Result<Vec<Note>, String> {
+/// The 50 latest notes, newest first. With `approvals`, plain approvals too (`?approvals=1`):
+/// the native app says "approved" for one, where the Tauri app reads any approval without a word
+/// as a fix.
+pub async fn notes(state: &AppState, approvals: bool) -> Result<Vec<Note>, String> {
     let t = session(state)?;
-    let r = expect(send(crate::http::client().get(url("/v1/me/notes")), Some(&t)).await, 200)
+    let mut rb = crate::http::client().get(url("/v1/me/notes"));
+    if approvals {
+        rb = rb.query(&[("approvals", "1")]);
+    }
+    let r = expect(send(rb, Some(&t)).await, 200)
         .and_then(|b| serde_json::from_value(b["notes"].clone()).map_err(|_| "unavailable".into()));
     checked(state, &t, r)
 }
@@ -1155,6 +1165,102 @@ pub async fn notes_seen(state: &AppState, last: i64) -> Result<(), String> {
     let t = session(state)?;
     let rb = crate::http::client().post(url("/v1/me/notes/seen")).json(&json!({ "last": last }));
     let r = expect(send(rb, Some(&t)).await, 204).map(drop);
+    checked(state, &t, r)
+}
+
+// --- Views and the account's own lyrics ---------------------------------------------------------
+
+/// The songs whose view went out today, as (filed id, revision), and which UTC day that is.
+static VIEWED: std::sync::Mutex<(i64, Vec<(String, i64)>)> = std::sync::Mutex::new((0, Vec::new()));
+
+/// Whether a view of `revision` of `video_id` is owed today, and marks it sent if so.
+fn view_owed(video_id: &str, revision: i64, now: i64) -> bool {
+    let day = now.div_euclid(86_400);
+    let mut seen = VIEWED.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.0 != day {
+        *seen = (day, Vec::new());
+    }
+    let key = (video_id.to_owned(), revision);
+    if seen.1.contains(&key) {
+        return false;
+    }
+    seen.1.push(key);
+    true
+}
+
+/// A community lyric is on screen for the song playing: tell the service, once a day per song
+/// (`POST /v1/lyrics/{id}/views`), so its author can see how many people it reached. Nothing is
+/// sent for any other source, a mirrored one included, and nothing waits on the answer.
+pub fn viewed(lyrics: &Lyrics) {
+    let (Some(revision), Some(id)) = (lyrics.revision, lyrics.limusic_id.as_deref()) else {
+        return;
+    };
+    if lyrics.via.is_some() || !plausible_id(id) || !view_owed(id, revision, now_secs()) {
+        return;
+    }
+    let rb = crate::http::client()
+        .post(url(&format!("/v1/lyrics/{id}/views")))
+        .json(&json!({ "revision": revision }));
+    crate::rt::spawn(async move {
+        if let Some((status, _)) = send(rb, None).await.filter(|(s, _)| *s != 204) {
+            tracing::info!("limusic lyrics: a view answered {status}");
+        }
+    });
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// One of this account's revisions, as `GET /v1/me/lyrics` lists them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MyLyric {
+    pub revision: i64,
+    pub video_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    /// `new` or `edit`.
+    #[serde(default)]
+    pub kind: String,
+    /// `pending`, `published`, `superseded`, `rejected` or `reverted`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub published_at: Option<i64>,
+    #[serde(default)]
+    pub views: i64,
+    /// The song shows this revision now.
+    #[serde(default)]
+    pub live: bool,
+    #[serde(default)]
+    pub instrumental: bool,
+    /// A reviewer changed it before approving it.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+/// This account's revisions, newest first, 100 at a time from before `before`; the second value
+/// is the next page's `before`. `Err("unavailable")` from a service from before views.
+pub async fn my_lyrics(
+    state: &AppState,
+    before: Option<i64>,
+) -> Result<(Vec<MyLyric>, Option<i64>), String> {
+    let t = session(state)?;
+    let mut rb = crate::http::client().get(url("/v1/me/lyrics")).query(&[("limit", "100")]);
+    if let Some(b) = before {
+        rb = rb.query(&[("before", b)]);
+    }
+    let r = expect(send(rb, Some(&t)).await, 200).and_then(|b| {
+        let items = serde_json::from_value(b["lyrics"].clone()).map_err(|_| "unavailable")?;
+        Ok((items, b["next"].as_i64()))
+    });
     checked(state, &t, r)
 }
 

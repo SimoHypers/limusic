@@ -1847,7 +1847,39 @@
 		"rejected_title": "A reviewer turned down your last version",
 		"rejected_reason": "Their reason: \"{reason}\". You can fix it and send it again.",
 		"rejected_no_reason": "They didn't give a reason. You can fix it and send it again.",
-		"rejected_open": "Open my version"
+		"rejected_open": "Open my version",
+		"undo": "Undo",
+		"redo": "Redo",
+		"filter": "Find a line",
+		"edit_text_key": "Edit the text (E)",
+		"singer_hint": "Who sings this line. Press 1 to 9 for a singer, 0 for none.",
+		"singer_add": "Add a singer",
+		"split_short": "Split here",
+		"readings": "Readings",
+		"add_above": "Add a line above",
+		"add_gap_before": "Add an instrumental break before",
+		"move_up": "Move up",
+		"move_down": "Move down",
+		"copy_timing": "Copy timing",
+		"paste_timing": "Paste timing",
+		"clear_timing": "Clear timing",
+		"copied_timing": "Timing of {count} lines copied",
+		"copy_untimed": "Only timed lines can be copied.",
+		"paste_no_room": "There are not enough lines below to paste onto.",
+		"empty_short": "Empty line",
+		"seconds": "{value} s",
+		"start_none_short": "Nothing found",
+		"start_off": "Off. Click to ask it.",
+		"start_kicker": "Sync lyrics",
+		"start_from": "Lyrics found for this song",
+		"start_nothing_at": "Nothing at {sources}.",
+		"start_other": "Or start another way",
+		"start_paste_open": "Paste text",
+		"start_use_from": "Start with {source}",
+		"progress_label": "Timed",
+		"timeline": "Timeline",
+		"preview_stopped": "Play the song to see the preview.",
+		"track_hint": "Drag a word to move it, or its edges to change how long it lasts. Click the track to play from there."
 	},
 	"limusic": {
 		"drafts": {
@@ -1919,7 +1951,26 @@
 		"note_taken_down": "Taken down",
 		"note_quote": "“{reason}”",
 		"note_fixed_silent": "A reviewer fixed it before approving it.",
-		"note_no_reason": "No reason given."
+		"note_no_reason": "No reason given.",
+		"renamed": "Name changed.",
+		"stat_live_now": "Live now",
+		"stat_views": "Views",
+		"status_live": "Live",
+		"status_replaced": "Replaced",
+		"status_pending": "Waiting for review",
+		"status_rejected": "Turned down",
+		"status_taken_down": "Taken down",
+		"kind_new": "New lyrics",
+		"kind_edit": "Improvement",
+		"kind_instrumental": "Marked instrumental",
+		"my_lyrics_page": "Page {n}",
+		"my_lyrics_page_of": "Page {n} of {total}",
+		"my_lyrics_prev": "Previous page",
+		"my_lyrics_next": "Next page",
+		"my_lyrics_title": "Your lyrics",
+		"my_lyrics_hint": "Everything you sent, and how often listeners saw it. A listener counts once a day.",
+		"my_lyrics_empty": "Lyrics you send show up here, with how many people saw them.",
+		"note_approved_live": "It's live now. Thank you."
 	},
 	"review": {
 		"title": "Review lyrics",
@@ -2054,7 +2105,8 @@
 		"stat_overturned": "Overturned",
 		"stat_overturned_hint": "Approvals that were taken down later",
 		"stat_last": "Last review",
-		"stat_never": "Never"
+		"stat_never": "Never",
+		"settings_manage": "Manage"
 	},
 	"queue": {
 		"title": "Queue"
@@ -2147,7 +2199,9 @@
 		"now": "Now",
 		"minutes": "{count}m",
 		"hours": "{count}h",
-		"days": "{count}d"
+		"days": "{count}d",
+		"views_milestone": "Your lyrics for {title} were seen {count} times",
+		"views_hint": "Listeners sing along with what you timed."
 	},
 	"toasts": {
 		"could_not_play": "Could not play — try opening it instead",

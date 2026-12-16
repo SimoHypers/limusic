@@ -27,7 +27,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Not started |
-| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Not started |
+| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -317,7 +317,7 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
       switches, Find lyrics on a song with none (2463eace, ca886e48; merged 75777ac7)
 - [x] Footer: the karaoke switch, its preparing ring and the panel under its chevron (86ec94f2)
-- [ ] Footer: the picker's lyric editor row (comes with the editor)
+- [x] Footer: the picker's lyric editor row, knowing about a draft (5ca4c572)
 - [ ] Footer: decimal mark, percent and the credited names' "and" in the app's language (a point,
       "115%" and commas for now)
 - [ ] LRC save and load
@@ -437,15 +437,22 @@ Windows and macOS are under [Platforms](#platforms).
 
 ### Lyrics editor and Limusic Lyrics
 
-- [ ] Editor
-- [ ] Limusic account
-- [ ] Contributing tab. Reviewers' notes already reach the bell (D88), from an account signed in
-      through the Tauri app: the tab lists the same `Bell.notes` rather than asking again, signing in
-      or out asks the bell for its notes at once (today it asks 90 s after launch and every six
-      hours), and a note's click in the bell opens the tab on it (the `shortcut:` in `bell.rs`). A
-      plain approval is no note on the service, so "accepted" shows only when a reviewer fixed the
-      lines or left a word; telling every approval would take a change to Limusic Lyrics' notes
-- [ ] Review and team pages
+- [x] Editor, redesigned, with undo, copied timing, moving word blocks, a line filter, lines added
+      above, lines moved, 0.25x and named singers (D89; 5ca4c572)
+- [x] Limusic account: link a name, rename, sign out, in Contributing (5ca4c572)
+- [x] Contributing tab: the account's points, lyrics, live count and views, every lyric sent with
+      its status and views, the drafts on this device (D90; 99cbae29, 5ca4c572)
+- [x] The bell: a note's click opens Contributing, plain approvals say the lyric is live, a lyric
+      passing a view milestone is a notice (D90; 5ca4c572)
+- [ ] Contributing lists the reviewers' notes too, and signing in or out asks the bell for its
+      notes at once (it asks 90 s after launch and every six hours)
+- [ ] Editor: the reviewer's "Fix before approving" (comes with the review page)
+- [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
+      scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
+      fills the page; a start screen of one aligned column; fits the window minimum (D91; 907759f2)
+- [x] Team page for admins and review leads: staff and top contributors with review records, role
+      changes, bans, a name search; opened from Contributing (D91; 907759f2)
+- [ ] Review page
 
 ### Discord and scrobbling
 
@@ -468,7 +475,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Playback: every switch, crossfade length, blocked artists, word lyrics (dcf6f9f5, eb4c2594)
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
-- [ ] Tabs: Contributing, Hotkeys, Devices
+- [x] Contributing (5ca4c572)
+- [ ] Tabs: Hotkeys, Devices
 - [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
       from dev 2026-12-12)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)

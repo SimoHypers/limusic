@@ -233,10 +233,15 @@ pub async fn get_lyrics(
     req: LyricsRequest,
     source: Option<String>,
 ) -> Result<Option<Lyrics>, String> {
+    let own = source.is_none();
     let lyrics = match source {
         Some(id) => preview(state, req, &id).await?,
         None => cached_or_fetched(state, req).await,
     };
+    // The song's own lyrics are the ones on screen: a community lyric's author learns it was seen.
+    if let Some(l) = lyrics.as_ref().filter(|_| own) {
+        crate::limusic::viewed(l);
+    }
     Ok(lyrics.map(|mut l| {
         crate::romanize::fill(&mut l);
         l

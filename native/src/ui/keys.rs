@@ -126,6 +126,18 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
             .0
             .is_empty();
         let playing = shell.read(cx).models.playback.read(cx).now.is_some();
+        // The lyric editor's keys come first while it is the page (F/J, ↑/↓, Ctrl+Z ...), unless
+        // a dialog is over it or the player view covers it.
+        let editor = shell.read(cx).editor.clone().filter(|_| {
+            let p = shell.read(cx).panels.read(cx);
+            !p.player && !p.theater
+        });
+        if let Some(e) = editor.filter(|_| !owned && !window.has_active_dialog(cx)) {
+            if e.update(cx, |e, cx| e.key(&ev.keystroke, typing, window, cx)) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let Some(s) = shortcut(&ev.keystroke, typing, owned, playing) else { return };
         // The mini player keeps the transport keys; what changes the main window is not its own.
         if super::mini::is(window, cx)
@@ -380,6 +392,13 @@ impl Shell {
             Page::Grid { .. } => {
                 self.grid = None;
                 self.show_page(window, cx);
+            }
+            // A draft is not something to fetch again.
+            Page::Editor(_) => {}
+            Page::Team => {
+                if let Some(p) = &self.team {
+                    p.update(cx, |p, cx| p.refresh(cx));
+                }
             }
         }
     }

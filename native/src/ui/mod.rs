@@ -18,6 +18,7 @@ mod columns;
 mod comments;
 mod covers;
 mod detail;
+mod editor;
 mod effects;
 mod grid;
 mod history;
@@ -47,6 +48,7 @@ mod sky;
 mod sort;
 mod stats;
 mod suggest;
+mod team;
 mod theater;
 mod toast;
 mod together;
@@ -362,6 +364,18 @@ pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
     open_settings_at(settings::Tab::General, window, cx)
 }
 
+/// Settings on Contributing, from a bell notice about the user's lyrics. Deferred: the click that
+/// asks is still inside the window's own update.
+pub(super) fn open_contributing(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(w) = cx.active_window() {
+            let _ = w.update(cx, |_, window, cx| {
+                open_settings_at(settings::Tab::Contributing, window, cx)
+            });
+        }
+    });
+}
+
 /// Settings on one of its tabs (the titlebar's Discord and Last.fm menus).
 fn open_settings_at(tab: settings::Tab, window: &mut Window, cx: &mut App) {
     open_settings_on(tab, None, window, cx)
@@ -588,6 +602,13 @@ pub struct Shell {
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
     grid: Option<Entity<GridPage>>,
+    /// The lyric editor while it is the page; dropped (its draft saved) when it is left.
+    editor: Option<Entity<editor::Editor>>,
+    /// The lyrics team, made the first time it is opened.
+    team: Option<Entity<team::TeamPage>>,
+    /// The editor's word-track playhead, drawn above the page (D23).
+    playhead: Entity<editor::Playhead>,
+    edit_spot: std::rc::Rc<std::cell::Cell<Option<editor::Spot>>>,
     queue_list: Entity<QueueList>,
     lyrics_view: Entity<LyricsView>,
     now: Entity<NowPlaying>,
@@ -641,6 +662,11 @@ impl Shell {
             cx.new(|cx| LibraryPage::new(state.clone(), models.library.clone(), window, cx));
         let history = cx.new(|cx| HistoryPage::new(state.clone(), window, cx));
         let stats = cx.new(|cx| StatsPage::new(state.clone(), cx));
+        let edit_spot = std::rc::Rc::new(std::cell::Cell::new(None));
+        let playhead = {
+            let (pb, spot) = (models.playback.clone(), edit_spot.clone());
+            cx.new(|cx| editor::Playhead::new(pb, spot, cx))
+        };
         let queue_list =
             cx.new(|cx| QueueList::new(state.clone(), models.queue.clone(), panels.clone(), cx));
         let lyrics_view =
@@ -801,6 +827,10 @@ impl Shell {
             history,
             stats,
             grid: None,
+            editor: None,
+            team: None,
+            playhead,
+            edit_spot,
             queue_list,
             lyrics_view,
             now,
@@ -866,7 +896,42 @@ impl Shell {
         hover::BACKDROP.take();
         hover::uncover();
         let page = self.nav.read(cx).page.clone();
+        // Left: the draft goes to disk and the player gets its tempo back.
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| page != Page::Editor(e.read(cx).video_id().to_string()))
+        {
+            if let Some(e) = self.editor.take() {
+                e.update(cx, |e, cx| e.leave(cx));
+            }
+        }
         match &page {
+            Page::Editor(id) => {
+                if self.editor.is_none() {
+                    let st = self.state.clone();
+                    match editor::song_for(id, &st, self.models.playback.read(cx)) {
+                        Some(song) => {
+                            let (spot, panels) = (self.edit_spot.clone(), self.panels.clone());
+                            let models = Models {
+                                playback: self.models.playback.clone(),
+                                queue: self.models.queue.clone(),
+                                lyrics: self.models.lyrics.clone(),
+                                library: self.models.library.clone(),
+                            };
+                            self.editor = Some(cx.new(|cx| {
+                                editor::Editor::new(st, &models, panels, song, spot, window, cx)
+                            }));
+                        }
+                        // Nothing to edit (a draft deleted meanwhile): back where it came from.
+                        None => {
+                            cx.defer(|cx| {
+                                nav::back(cx);
+                            });
+                        }
+                    }
+                }
+            }
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 if self.detail.as_ref().is_none_or(|d| *d.read(cx).page() != page) {
                     let (state, pb) = (self.state.clone(), self.models.playback.clone());
@@ -879,6 +944,13 @@ impl Shell {
                     self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
                 }
             }
+            Page::Team => match &self.team {
+                Some(p) => p.update(cx, |p, cx| p.refresh(cx)),
+                None => {
+                    let st = self.state.clone();
+                    self.team = Some(cx.new(|cx| team::TeamPage::new(st, window, cx)));
+                }
+            },
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
@@ -988,6 +1060,13 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
+            // The editor's tap keys tap again only once let go: a held key is one tap.
+            .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| {
+                if let Some(e) = &this.editor {
+                    let key = ev.keystroke.key.clone();
+                    e.update(cx, |e, _| e.key_up(&key));
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
                 let alt = ev.keystroke.modifiers.alt;
@@ -1169,6 +1248,12 @@ impl Render for Shell {
             (Page::Grid { .. }, _) => {
                 self.grid.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
+            (Page::Editor(_), _) => {
+                self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Team, _) => {
+                self.team.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
             _ => AnyView::from(self.home.clone()),
         };
 
@@ -1293,6 +1378,9 @@ impl Render for Shell {
             .when(np < 1., |d| d.child(hover::layer(&cx.global::<Ui>().hover)))
             .when(np < 1. && page == Page::Home, |d| {
                 d.child(AnyView::from(self.home.read(cx).up.clone()))
+            })
+            .when(np < 1. && self.editor.is_some() && matches!(page, Page::Editor(_)), |d| {
+                d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
             .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
             .when(np > 0., |d| {

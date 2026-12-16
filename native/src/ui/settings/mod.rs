@@ -5,6 +5,9 @@
 
 mod about;
 mod appearance;
+mod contributing;
+
+pub(super) use contributing::compact as compact_count;
 mod data;
 mod discord;
 mod general;
@@ -56,17 +59,19 @@ pub(super) enum Tab {
     Playback,
     Discord,
     Scrobbling,
+    Contributing,
     Data,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [
+    const ALL: [Tab; 8] = [
         Tab::General,
         Tab::Themes,
         Tab::Playback,
         Tab::Discord,
         Tab::Scrobbling,
+        Tab::Contributing,
         Tab::Data,
         Tab::About,
     ];
@@ -79,6 +84,7 @@ impl Tab {
             Tab::Playback => "playback",
             Tab::Discord => "discord",
             Tab::Scrobbling => "scrobbling",
+            Tab::Contributing => "contributing",
             Tab::Data => "data",
             Tab::About => "about",
         }
@@ -91,6 +97,7 @@ impl Tab {
             Tab::Playback => "PlayCircleIcon",
             Tab::Discord => "DiscordIcon",
             Tab::Scrobbling => "LastFmIcon",
+            Tab::Contributing => "MicVocalIcon",
             Tab::Data => "Database02Icon",
             Tab::About => "InformationCircleIcon",
         }
@@ -183,6 +190,8 @@ pub(super) struct Settings {
     open_select: Option<&'static str>,
     /// Scrobbling: the config being edited, its fields, the profiles, the track editor.
     scrob: scrobbling::Scrobbling,
+    /// Contributing: the account and lists, kept while the dialog is open.
+    contrib: Option<Entity<contributing::Contributing>>,
     _subs: Vec<Subscription>,
 }
 
@@ -249,6 +258,7 @@ impl Settings {
             rpc_gen: 0,
             open_select: None,
             scrob,
+            contrib: None,
             _subs: subs,
         };
         this.subscribe_inputs(cx);
@@ -519,6 +529,13 @@ impl Settings {
             Tab::Playback => self.playback(window, cx),
             Tab::Discord => self.discord(window, cx),
             Tab::Scrobbling => self.scrobbling(window, cx),
+            Tab::Contributing => {
+                let c = self.contrib.get_or_insert_with(|| {
+                    let st = self.state.clone();
+                    cx.new(|cx| contributing::Contributing::new(st, window, cx))
+                });
+                vec![Section::bare(gpui::AnyView::from(c.clone()))]
+            }
             Tab::Data => self.data(window, cx),
             Tab::About => self.about(window, cx),
         }

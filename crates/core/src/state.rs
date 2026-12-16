@@ -874,6 +874,11 @@ impl AppState {
         self.data_dir.join("covers")
     }
 
+    /// The native lyric editor's drafts, one JSON file per song.
+    pub fn drafts_dir(&self) -> std::path::PathBuf {
+        self.data_dir.join("lyric-drafts")
+    }
+
     /// Remember where the loopback video proxy should fetch `id` from.
     pub fn put_video_url(&self, id: &str, url: String) {
         let Ok(mut map) = self.video_urls.lock() else { return };
