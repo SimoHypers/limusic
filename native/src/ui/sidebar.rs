@@ -282,6 +282,9 @@ impl Sidebar {
             cx.observe(&panels, |_, _, cx| cx.notify()),
             cx.observe(&models.library, |this, _, cx| {
                 this.want_extras(cx);
+                // Deleting a playlist drops it from the recents, where the last read still names
+                // it: the list is read again with the library it changed.
+                this.recents = home::recents(&nav::state(cx));
                 this.layout(cx);
                 cx.notify();
             }),

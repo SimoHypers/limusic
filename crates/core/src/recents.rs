@@ -1,6 +1,8 @@
 //! What plays started from: the albums and playlists behind Home's Jump back in and both sidebars'
 //! Recently played. Kept in SQLite under `native_recents`, newest first (D61), so the app and its
-//! pages read one list.
+//! pages read one list, and a playlist that stops existing leaves it in the same write that removes
+//! the playlist (`Db::delete_local_playlist`, `Db::forget_playlist`): no row is left opening the
+//! GONE page.
 
 use innertube::BrowseItem;
 
@@ -35,14 +37,29 @@ fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
     list
 }
 
+/// `id` no longer opens: the playlist was deleted from this machine or the account.
+pub fn forget(db: &Db, id: &str) {
+    let mut all = list(db);
+    let before = all.len();
+    all.retain(|i| i.id != id);
+    if all.len() == before {
+        return;
+    }
+    match serde_json::to_string(&all) {
+        Ok(json) => db.set_setting(KEY, &json),
+        Err(e) => tracing::warn!("recents: could not drop {id}: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use innertube::BrowseItem;
 
-    use super::{list, note};
+    use super::{forget, list, note};
     use crate::db::Db;
+    use crate::state::LOCAL_PLAYLIST_PREFIX;
 
     fn db() -> Db {
         Db::open(Path::new(":memory:")).unwrap()
@@ -64,6 +81,10 @@ mod tests {
             explicit: false,
             avatar: None,
         }
+    }
+
+    fn ids(items: &[BrowseItem]) -> Vec<String> {
+        items.iter().map(|i| i.id.clone()).collect()
     }
 
     #[test]
@@ -89,5 +110,35 @@ mod tests {
         note(&db, &card("song", "abc"));
         note(&db, &card("artist", "UC1"));
         assert!(list(&db).is_empty());
+    }
+
+    /// Daniel's path: a local playlist played from, so it is in the recents, then deleted. The row
+    /// must go with it or the sidebar keeps a card that opens the GONE page.
+    #[test]
+    fn a_deleted_local_playlist_leaves_the_recent_list() {
+        let db = db();
+        let id = db.create_local_playlist("Road trip", 10).unwrap();
+        let browse_id = format!("{LOCAL_PLAYLIST_PREFIX}{id}");
+        note(&db, &card("playlist", &browse_id));
+        note(&db, &card("album", "MPREb_keep"));
+        db.delete_local_playlist(id).unwrap();
+        assert_eq!(ids(&list(&db)), ["MPREb_keep"], "the deleted playlist left the recents");
+    }
+
+    #[test]
+    fn a_deleted_youtube_playlist_leaves_the_recent_list() {
+        let db = db();
+        note(&db, &card("playlist", "VLgone"));
+        note(&db, &card("playlist", "VLkeep"));
+        db.forget_playlist("VLgone");
+        assert_eq!(ids(&list(&db)), ["VLkeep"]);
+    }
+
+    #[test]
+    fn forgetting_what_is_not_there_keeps_the_list_as_it_was() {
+        let db = db();
+        note(&db, &card("playlist", "VLkeep"));
+        forget(&db, "VLnever");
+        assert_eq!(ids(&list(&db)), ["VLkeep"]);
     }
 }
