@@ -681,3 +681,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   needs its own `on_drop` (2026-12-16, Spotify import).
 - **An icon-only `button(..)` with `px_3()` squeezes its icon to a sliver.** Use `icon_button` for
   an icon alone, as rows do for Play and Remove (2026-12-16, Spotify import).
+- **Shift turns the wheel into a sideways scroll in GPUI's Windows, X11 and Wayland backends:**
+  the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
+  nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as
+  `bar::wheel_travel` does (2026-12-17, fine volume step).
