@@ -6,7 +6,6 @@ mod backup;
 mod commands;
 mod diagnostics;
 mod hotkeys;
-mod import;
 mod matugen;
 mod mini;
 #[cfg(target_os = "linux")]
@@ -17,7 +16,6 @@ mod nativevideo;
 mod notify;
 mod preview;
 mod session;
-mod spotify;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod tray;
@@ -27,9 +25,8 @@ mod windowtitle;
 
 // The engine (crates/core), under the paths it had when it lived here.
 use limusic_core::{
-    blocked, boot, cipher, db, host, http, karaoke_ctl, karaoke_model, lastfm, limusic,
-    listenbrainz, local, lyrics, orchestrator, pages, romanize, rt, state, stats, videoproxy,
-    writes,
+    blocked, boot, cipher, db, host, http, import, karaoke_ctl, karaoke_model, lastfm, limusic,
+    listenbrainz, local, lyrics, pages, romanize, rt, state, stats, videoproxy, writes,
 };
 
 use std::sync::atomic::{AtomicBool, Ordering};

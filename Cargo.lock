@@ -3527,7 +3527,6 @@ name = "limusic-app"
 version = "1.6.0-rc.3"
 dependencies = [
  "anyhow",
- "csv",
  "futures-util",
  "gtk",
  "innertube",
@@ -3547,7 +3546,6 @@ dependencies = [
  "serde",
  "serde_json",
  "souvlaki",
- "strsim",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -3568,7 +3566,6 @@ dependencies = [
  "windows 0.61.3",
  "winreg 0.10.1",
  "zbus 5.18.0",
- "zip",
 ]
 
 [[package]]
@@ -3577,10 +3574,12 @@ version = "1.6.0-rc.3"
 dependencies = [
  "any_ascii",
  "base64 0.22.1",
+ "csv",
  "deno_core",
  "discord-rich-presence",
  "futures-util",
  "gethostname",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3602,6 +3601,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "souvlaki",
+ "strsim",
  "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite",
@@ -3611,6 +3611,7 @@ dependencies = [
  "wana_kana",
  "windows 0.61.3",
  "zbus 5.18.0",
+ "zip",
 ]
 
 [[package]]

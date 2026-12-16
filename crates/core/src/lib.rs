@@ -13,6 +13,7 @@ pub mod devicelink;
 pub mod discord;
 pub mod host;
 pub mod http;
+pub mod import;
 #[cfg(target_os = "linux")]
 pub mod inhibit;
 #[cfg(windows)]
@@ -34,6 +35,7 @@ pub mod pages;
 pub mod potoken;
 pub mod romanize;
 pub mod rt;
+pub mod spotify;
 pub mod state;
 pub mod stats;
 pub mod v8thread;

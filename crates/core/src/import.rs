@@ -68,7 +68,7 @@ const VERSIONS: &[&str] = &[
     "taylors",
 ];
 
-pub(crate) use limusic_core::pages::norm;
+pub(crate) use crate::pages::norm;
 
 /// The title without its dressing, and the dressing: bracketed parts, a Spotify-style
 /// " - 2011 Remaster" tail and a bare "feat. X" tail. Both as written, not normalized.
@@ -916,7 +916,7 @@ pub fn start(state: &Arc<AppState>, picked: Vec<usize>) -> Result<Snapshot, Stri
     let snapshot = job.snapshot();
     g.job = Some(job);
     drop(g);
-    tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
+    crate::rt::spawn(run_matching(Arc::clone(state), gen));
     Ok(snapshot)
 }
 
@@ -1087,7 +1087,7 @@ pub fn create(state: &Arc<AppState>, opts: CreateOptions) -> Result<(), String> 
         j.phase = Phase::Creating;
         j.gen
     };
-    tauri::async_runtime::spawn(run_create(Arc::clone(state), gen, opts.names, local, opts.auto));
+    crate::rt::spawn(run_create(Arc::clone(state), gen, opts.names, local, opts.auto));
     Ok(())
 }
 
@@ -1280,7 +1280,7 @@ async fn make_playlist(
         let rows = songs
             .iter()
             .map(|s| {
-                let s = crate::commands::playlist_row(s.clone());
+                let s = crate::writes::playlist_row(s.clone());
                 serde_json::to_string(&s).map(|json| (s.video_id, json))
             })
             .collect::<Result<Vec<_>, _>>()
@@ -1469,7 +1469,7 @@ pub async fn update(state: &Arc<AppState>, playlist_id: String) -> Result<Snapsh
     let src = source(state, &playlist_id).ok_or("gone")?;
     let list = read_source(&src).await?;
     let (gen, snapshot) = begin_update(playlist_id, list, false)?;
-    tauri::async_runtime::spawn(run_matching(Arc::clone(state), gen));
+    crate::rt::spawn(run_matching(Arc::clone(state), gen));
     Ok(snapshot)
 }
 
@@ -1620,7 +1620,7 @@ fn apply_local(
     let add = add
         .iter()
         .map(|s| {
-            let s = crate::commands::playlist_row(s.clone());
+            let s = crate::writes::playlist_row(s.clone());
             serde_json::to_string(&s).map(|json| (s.video_id, json))
         })
         .collect::<Result<Vec<_>, _>>()
@@ -1778,7 +1778,7 @@ fn increasing_run(seq: &[usize]) -> Vec<bool> {
 const AUTO_EVERY: i64 = 6 * HOUR;
 
 pub fn spawn_auto_updates(state: Arc<AppState>) {
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         // Past startup, and past a network that comes up after the desktop does.
         tokio::time::sleep(Duration::from_secs(120)).await;
         loop {
@@ -2104,7 +2104,7 @@ mod tests {
     #[test]
     fn only_a_refused_track_halves_the_batch() {
         let http = |code: u16| {
-            let r = tauri::http::Response::builder().status(code).body(Vec::<u8>::new()).unwrap();
+            let r = ::http::Response::builder().status(code).body(Vec::<u8>::new()).unwrap();
             innertube::Error::Http(reqwest::Response::from(r).error_for_status().unwrap_err())
         };
         for code in [500, 503, 429, 403] {
