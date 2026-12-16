@@ -227,6 +227,10 @@ pub(super) struct Editor {
     lit: Option<usize>,
     /// The song was the one playing at the last look.
     was_on: bool,
+    /// A reviewer fixing a submission before approving it: its lines are the start, sending is
+    /// the approval, and nothing is saved as a draft, so the reviewer's own draft of the song
+    /// stays as it was.
+    pub(super) fixing: Option<super::review::Fix>,
     /// A line to play from once the song is loaded again.
     pending_jump: Option<usize>,
     _tick: Task<()>,
@@ -243,6 +247,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Taken either way: a fix asked for another song must not wait for the next editor.
+        let fixing = OPENING_FIX
+            .with_borrow_mut(|f| f.take())
+            .filter(|(id, _)| *id == song.video_id)
+            .map(|(_, f)| f);
         let setting = |k: &str| state.db.get_setting(k);
         let speed = setting(SPEED_KEY)
             .and_then(|v| v.parse::<f32>().ok())
@@ -386,13 +395,16 @@ impl Editor {
             spot,
             lit: None,
             was_on: false,
+            fixing,
             pending_jump: None,
             _tick: tick,
             _subs: subs,
         };
         // The editor's hold on crossfade (#694): a loop that wraps must not fade into the next song.
         engine(&state, |st| Box::pin(async move { st.set_crossfade_hold(true).await }));
-        if let Some(d) = read_draft(&state, &ed.song.video_id) {
+        if let Some(f) = ed.fixing.clone() {
+            ed.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
+        } else if let Some(d) = read_draft(&state, &ed.song.video_id) {
             ed.next_id = d.next_id;
             ed.base_revision = d.base_revision;
             ed.names = d.singers;
@@ -408,7 +420,9 @@ impl Editor {
         } else {
             ed.load_start(cx);
         }
-        ed.ask_rejection(cx);
+        if ed.fixing.is_none() {
+            ed.ask_rejection(cx);
+        }
         ed.was_on = ed.on_track(cx);
         ed.sync_active(cx);
         if ed.mode == Mode::Edit {
@@ -611,6 +625,7 @@ impl Editor {
     /// The draft on disk now. Nothing once the lyric is sent, and nothing for an empty draft.
     fn flush(&mut self) {
         if self.sent
+            || self.fixing.is_some()
             || self.lines.is_empty()
             || self.mode == Mode::Start
             || self.mode == Mode::Loading
@@ -952,6 +967,15 @@ impl Editor {
     }
 
     fn discard(&mut self, cx: &mut Context<Self>) {
+        // A fix starts over from the submission as it was sent.
+        if let Some(f) = self.fixing.clone() {
+            self.preview = None;
+            // Else `select` writes the open field's edited text into the restored line.
+            self.field_for = None;
+            self.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
+            cx.notify();
+            return;
+        }
         self.save_gen += 1;
         if let Some(p) = draft_path(&self.state, &self.song.video_id) {
             let _ = std::fs::remove_file(p);
@@ -1650,6 +1674,16 @@ pub(super) fn delete_draft(st: &AppState, video_id: &str) {
 thread_local! {
     /// The song the next editor page opens for, set by whoever opens it.
     static OPENING: std::cell::RefCell<Option<Song>> = const { std::cell::RefCell::new(None) };
+    /// The submission a reviewer fixes on that page, with the song it is for.
+    static OPENING_FIX: std::cell::RefCell<Option<(String, super::review::Fix)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Open the editor for `song` to fix a submission before approving it (`fix`), or with `None`
+/// as a plain edit (a reported live lyric).
+pub(super) fn open_to_fix(song: Song, fix: Option<super::review::Fix>, cx: &mut App) {
+    OPENING_FIX.with_borrow_mut(|f| *f = fix.map(|x| (song.video_id.clone(), x)));
+    open(song, cx);
 }
 
 /// Open the editor for `song`.

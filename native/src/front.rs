@@ -208,6 +208,7 @@ icons!(
     FileImportIcon,
     FilterHorizontalIcon,
     FireIcon,
+    Flag02Icon,
     FullScreenIcon,
     GoBackward15SecIcon,
     GoForward15SecIcon,
@@ -232,6 +233,7 @@ icons!(
     ListRestartIcon,
     ListViewIcon,
     Loading03Icon,
+    LockIcon,
     LogoMark,
     Logout01Icon,
     MagicWand01Icon,
@@ -272,6 +274,7 @@ icons!(
     Redo02Icon,
     Refresh01Icon,
     Refresh03Icon,
+    Remove01Icon,
     RepeatIcon,
     RepeatOne01Icon,
     RowInsertIcon,
@@ -301,6 +304,7 @@ icons!(
     SunriseIcon,
     SunsetIcon,
     Tap01Icon,
+    TaskDone01Icon,
     TextFontIcon,
     TheaterIcon,
     ThumbsUpIcon,
@@ -409,5 +413,34 @@ mod tests {
             let path = format!("icons/{name}");
             assert!(super::ICONS.iter().any(|(p, _)| *p == path), "{name} is not in icons!()");
         }
+    }
+
+    /// An icon named in the code but never exported draws an empty box (the review card did).
+    #[test]
+    fn every_named_icon_is_exported() {
+        fn walk(dir: &std::path::Path, missing: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, missing);
+                    continue;
+                }
+                let Ok(src) = std::fs::read_to_string(&path) else { continue };
+                // Every piece between quotes: a char literal of a quote would throw off odd/even.
+                for name in src.split('"') {
+                    let named = name.len() > 4
+                        && name.ends_with("Icon")
+                        && name.starts_with(|c: char| c.is_ascii_uppercase())
+                        && name.chars().all(|c| c.is_ascii_alphanumeric());
+                    let file = format!("icons/{name}.svg");
+                    if named && !super::ICONS.iter().any(|(p, _)| *p == file) {
+                        missing.push(format!("{name} ({})", path.display()));
+                    }
+                }
+            }
+        }
+        let mut missing = Vec::new();
+        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut missing);
+        assert!(missing.is_empty(), "run icons.mjs for: {missing:?}");
     }
 }

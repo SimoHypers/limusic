@@ -138,6 +138,18 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
                 return;
             }
         }
+        // The review page's keys (A, R, E, the arrows, Ctrl+Z) the same way, while it is the page.
+        let review = shell.read(cx).review.clone().filter(|_| {
+            let s = shell.read(cx);
+            let p = s.panels.read(cx);
+            !p.player && !p.theater && s.nav.read(cx).page == super::nav::Page::Review
+        });
+        if let Some(r) = review.filter(|_| !owned && !window.has_active_dialog(cx)) {
+            if r.update(cx, |r, cx| r.key(&ev.keystroke, typing, window, cx)) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let Some(s) = shortcut(&ev.keystroke, typing, owned, playing) else { return };
         // The mini player keeps the transport keys; what changes the main window is not its own.
         if super::mini::is(window, cx)
@@ -398,6 +410,11 @@ impl Shell {
             Page::Team => {
                 if let Some(p) = &self.team {
                     p.update(cx, |p, cx| p.refresh(cx));
+                }
+            }
+            Page::Review => {
+                if let Some(p) = &self.review {
+                    p.update(cx, |p, cx| p.start(cx));
                 }
             }
         }

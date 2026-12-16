@@ -38,6 +38,7 @@ mod picker;
 mod playlists;
 mod queue;
 mod rating;
+mod review;
 mod room;
 mod search;
 mod select;
@@ -608,6 +609,8 @@ pub struct Shell {
     editor: Option<Entity<editor::Editor>>,
     /// The lyrics team, made the first time it is opened.
     team: Option<Entity<team::TeamPage>>,
+    /// The review page, made the first time it is opened; it keeps its queue between visits.
+    review: Option<Entity<review::ReviewPage>>,
     /// The editor's word-track playhead, drawn above the page (D23).
     playhead: Entity<editor::Playhead>,
     edit_spot: std::rc::Rc<std::cell::Cell<Option<editor::Spot>>>,
@@ -831,6 +834,7 @@ impl Shell {
             grid: None,
             editor: None,
             team: None,
+            review: None,
             playhead,
             edit_spot,
             queue_list,
@@ -898,6 +902,12 @@ impl Shell {
         hover::BACKDROP.take();
         hover::uncover();
         let page = self.nav.read(cx).page.clone();
+        // Left: a decision waiting out its undo window goes, the claim lets go.
+        if page != Page::Review {
+            if let Some(r) = self.review.clone() {
+                r.update(cx, |r, cx| r.leave(&page, cx));
+            }
+        }
         // Left: the draft goes to disk and the player gets its tempo back.
         if self
             .editor
@@ -946,6 +956,20 @@ impl Shell {
                     self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
                 }
             }
+            Page::Review => match &self.review {
+                Some(p) => p.update(cx, |p, cx| p.shown(cx)),
+                None => {
+                    let (st, panels) = (self.state.clone(), self.panels.clone());
+                    let models = Models {
+                        playback: self.models.playback.clone(),
+                        queue: self.models.queue.clone(),
+                        lyrics: self.models.lyrics.clone(),
+                        library: self.models.library.clone(),
+                    };
+                    self.review =
+                        Some(cx.new(|cx| review::ReviewPage::new(st, &models, panels, window, cx)));
+                }
+            },
             Page::Team => match &self.team {
                 Some(p) => p.update(cx, |p, cx| p.refresh(cx)),
                 None => {
@@ -1254,6 +1278,9 @@ impl Render for Shell {
             }
             (Page::Editor(_), _) => {
                 self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Review, _) => {
+                self.review.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             (Page::Team, _) => {
                 self.team.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
