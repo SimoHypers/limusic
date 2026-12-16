@@ -103,6 +103,7 @@ the pinned crate.
 | Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
 | `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
 | `goto('/lyrics-editor')`, a draft opened | `editor::open(Song, cx)` (`Song::playing(&playback)` for the song playing); drafts through `editor::drafts`, `draft_of`, `delete_draft` (D89) |
+| `goto('/review')`, a fix before approving | `nav::go(Page::Review, cx)`; the editor on someone else's submission through `editor::open_to_fix(song, Some(review::Fix), cx)`, no draft read or written (D93) |
 | Settings opened on Contributing from a notice | `ui::open_contributing(cx)`, deferred so it runs outside the click's update |
 | Fetch on mount | `nav::fetch(cx, job, \|this, result, cx\| ..)` from the page's `new` |
 | Card or row play | `cards::play_item`, `cards::play_song`, `cards::open_item`; menus `cards::item_menu`, `tracks::track_menu` |

@@ -796,7 +796,7 @@ pub(crate) async fn publish_for_test(admin: &str, video_id: &str) -> i64 {
 /// One waiting revision, as the queue lists it. `kind` is `new`, `edit` or `reported` (a live
 /// lyric with enough open reports). `author` is absent for an anonymous sender; `reviewing` names
 /// another reviewer who has it open.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct QueueItem {
     pub revision: i64,
     pub video_id: String,
@@ -815,14 +815,14 @@ pub struct QueueItem {
 }
 
 /// Another reviewer's hold on a revision: who, and since when (unix seconds).
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Claim {
     pub by: String,
     pub since: i64,
 }
 
 /// Oldest first. `next` is the `after` of the following page, `None` on the last.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Queue {
     pub items: Vec<QueueItem>,
     #[serde(default)]
@@ -830,7 +830,7 @@ pub struct Queue {
 }
 
 /// One revision with its lines, ready for the lyrics view.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Revision {
     pub revision: i64,
     pub video_id: String,
@@ -851,7 +851,7 @@ pub struct Revision {
     pub author_record: Option<Record>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Record {
     pub approved: i64,
     pub rejected: i64,

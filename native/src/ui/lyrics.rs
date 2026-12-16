@@ -47,7 +47,7 @@ pub struct Prefs {
 }
 
 impl Prefs {
-    fn load(db: &limusic_core::db::Db) -> Self {
+    pub(super) fn load(db: &limusic_core::db::Db) -> Self {
         let size = db.get_setting(SIZE_KEY).and_then(|v| v.parse::<f32>().ok());
         Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
@@ -56,7 +56,7 @@ impl Prefs {
         }
     }
 
-    fn save(self, db: &limusic_core::db::Db) {
+    pub(super) fn save(self, db: &limusic_core::db::Db) {
         let flag = |on: bool| if on { "1" } else { "0" };
         db.set_setting(ROMANIZED_KEY, flag(self.romanized));
         db.set_setting(TRANSLATED_KEY, flag(self.translated));

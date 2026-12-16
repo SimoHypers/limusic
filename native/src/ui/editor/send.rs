@@ -2,7 +2,8 @@
 //! discarding the draft.
 
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, FontWeight, Subscription, WeakEntity, Window,
+    div, prelude::*, px, App, Context, Entity, FontWeight, SharedString, Subscription, WeakEntity,
+    Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputState};
@@ -101,6 +102,13 @@ fn answer_of(o: &Submitted, mark: bool) -> Answer {
 impl Editor {
     /// The send dialog, or with `mark` the one that marks the song as having no lyrics.
     pub(super) fn open_send(&mut self, mark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Fixing a submission: sending is approving it, and it cannot be turned into a mark.
+        if self.fixing.is_some() {
+            if !mark {
+                self.open_approve(window, cx);
+            }
+            return;
+        }
         // A word still in the text field counts before readiness is judged.
         self.commit_field(cx);
         if !mark && !model::missing(&self.lines).ready() {
@@ -350,29 +358,28 @@ impl Render for SendBody {
     }
 }
 
-/// "Discard this draft?" before it goes.
+/// "Discard this draft?" before it goes; fixing a submission, "Undo your changes?".
 pub(super) fn confirm_discard(editor: WeakEntity<Editor>, window: &mut Window, cx: &mut App) {
+    let fixing = editor.upgrade().is_some_and(|e| e.read(cx).fixing.is_some());
+    let (title, body, ok) = if fixing {
+        ("review.fix_undo_title", "review.fix_undo_body", "review.fix_undo")
+    } else {
+        ("lyrics_editor.discard_title", "lyrics_editor.discard_body", "lyrics_editor.discard")
+    };
     window.open_dialog(cx, move |dialog, window, cx| {
         let editor = editor.clone();
         let muted = cx.theme().muted_foreground;
-        widgets::dialog(dialog, window, cx)
-            .w(px(420.))
-            .title(t("lyrics_editor.discard_title"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_sm().text_color(muted).child(t("lyrics_editor.discard_body")))
-                    .child(widgets::dialog_footer(
-                        t("lyrics_editor.discard"),
-                        false,
-                        move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = editor.update(cx, |e, cx| e.discard(cx));
-                        },
-                    )),
-            )
+        widgets::dialog(dialog, window, cx).w(px(420.)).title(t(title)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(div().text_sm().text_color(muted).child(t(body)))
+                .child(widgets::dialog_footer(t(ok), false, move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = editor.update(cx, |e, cx| e.discard(cx));
+                })),
+        )
     });
 }
 
@@ -443,4 +450,170 @@ pub(super) fn open_names(editor: Entity<Editor>, window: &mut Window, cx: &mut A
             .title(t("lyrics_editor.singer_names"))
             .child(body.clone())
     });
+}
+
+impl Editor {
+    /// Fixing a submission: the approval, with a note for its author.
+    fn open_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_field(cx);
+        if self.fixing.is_none() || !model::missing(&self.lines).ready() {
+            return;
+        }
+        let me = cx.entity();
+        let body = cx.new(|cx| FixBody::new(me, window, cx));
+        window.open_dialog(cx, move |dialog, window, cx| {
+            widgets::dialog(dialog, window, cx)
+                .w(px(480.))
+                .title(t("review.approve_fixes"))
+                .child(body.clone())
+        });
+    }
+}
+
+/// Note presets a reviewer gives most, one click each.
+const NOTE_PRESETS: [&str; 4] = [
+    "review.note_preset_timing",
+    "review.note_preset_bg",
+    "review.note_preset_spelling",
+    "review.note_preset_split",
+];
+
+/// The approval of a fix: whose work it is, what approving does, and what the author reads about
+/// it. It stays up until the service answers, and says why when it refuses.
+struct FixBody {
+    editor: Entity<Editor>,
+    note: Entity<InputState>,
+    busy: bool,
+    error: Option<String>,
+    _sub: Subscription,
+}
+
+impl FixBody {
+    fn new(editor: Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let note =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("review.note_placeholder")));
+        let _sub = cx.observe(&note, |_, _, cx| cx.notify());
+        FixBody { editor, note, busy: false, error: None, _sub }
+    }
+
+    fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let e = self.editor.read(cx);
+        let Some(fix) = e.fixing.clone() else { return };
+        if self.busy || !model::missing(&e.lines).ready() {
+            return;
+        }
+        let built = model::build_lines(&e.lines);
+        let singers = model::build_singers(&e.names.clone().unwrap_or_default(), &built);
+        let (st, vid) = (e.state.clone(), e.song.video_id.clone());
+        let note = Some(self.note.read(cx).value().trim().to_string()).filter(|n| !n.is_empty());
+        self.busy = true;
+        self.error = None;
+        let rev = fix.revision;
+        let job = limusic_core::rt::spawn(async move {
+            limusic::review_verdict(&st, rev, &vid, "approve", note, Some(built), Some(singers))
+                .await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(r) = job.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match r {
+                    Ok(_) => {
+                        window.close_dialog(cx);
+                        let _ = this.editor.update(cx, |e, _| e.sent = true);
+                        toast::success(cx, t("review.approved_fixed"));
+                        crate::ui::review::fixed(rev);
+                        nav::back(cx);
+                    }
+                    Err(code) => {
+                        let (said, gone) = crate::ui::review::refusal(&code);
+                        if gone {
+                            // Decided or replaced meanwhile: nothing left here to approve.
+                            window.close_dialog(cx);
+                            toast::error(cx, said);
+                            nav::back(cx);
+                        } else {
+                            this.error = Some(said);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for FixBody {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let (muted, fg) = (theme.muted_foreground, theme.foreground);
+        let author = self.editor.read(cx).fixing.as_ref().and_then(|f| f.author.clone());
+        let (title, label) = match &author {
+            Some(h) => (
+                tf("review.fixing_title", &[("handle", h)]),
+                tf("review.note_for", &[("handle", h)]),
+            ),
+            None => (t("review.fixing_title_anonymous"), t("review.note_for_anonymous")),
+        };
+        let now = self.note.read(cx).value().to_string();
+        let presets = NOTE_PRESETS.iter().map(|&key| {
+            let on = crate::ui::review::has_sentence(&now, &t(key));
+            widgets::chip(SharedString::from(format!("note-{key}")), t(key), on, cx)
+                .h(px(28.))
+                .px_3()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let now = this.note.read(cx).value().to_string();
+                    let next = crate::ui::review::toggle_sentence(&now, &t(key));
+                    this.note.update(cx, |s, cx| s.set_value(next, window, cx));
+                    cx.notify();
+                }))
+        });
+        let me = cx.entity().downgrade();
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(title),
+                    )
+                    .child(
+                        div().text_size(px(13.)).text_color(muted).child(t("review.fixing_body")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(label))
+                    .child(Input::new(&self.note).rounded(theme::radius_4xl()))
+                    .child(div().flex().flex_wrap().gap_1p5().children(presets))
+                    .child(div().text_xs().text_color(muted).child(t("review.note_hint"))),
+            )
+            .children(self.error.clone().map(|e| {
+                div()
+                    .px_4()
+                    .py_3()
+                    .rounded(theme::radius_xl())
+                    .bg(theme.danger.opacity(0.1))
+                    .text_sm()
+                    .text_color(fg)
+                    .child(e)
+            }))
+            .child(widgets::dialog_footer(
+                t(if self.busy { "lyrics_editor.sending" } else { "review.approve_fixes" }),
+                self.busy,
+                move |_, window, cx| {
+                    let _ = me.update(cx, |b, cx| b.approve(window, cx));
+                },
+            ))
+    }
 }

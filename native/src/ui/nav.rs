@@ -31,6 +31,8 @@ pub enum Page {
     Editor(String),
     /// The lyrics team (`/team`): admins and review leads choose who reviews.
     Team,
+    /// Review lyrics (`/review`): what waits for a reviewer, and one submission at a time.
+    Review,
 }
 
 /// One search on the way back (`/search?q=..&cat=..` in the web UI's URL): the query and the tab

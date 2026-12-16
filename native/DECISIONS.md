@@ -1830,3 +1830,29 @@ No GPUI release (0.1.15 to 0.1.23) can ask for a fixed size or move a layer surf
 the wgpu layer (D78). A small window that should float on a tiling compositor (picture-in-picture)
 is opened with `is_resizable: false`. A layer surface is for what stays put: it cannot be dragged
 smoothly on Hyprland.
+### D93. The review page is a split, decisions wait five seconds, and a fix is approved from the editor (2026-12-16, maintainer's brief)
+**Decision:** `Page::Review`, reached from Settings › Contributing (a card with the waiting count)
+like `Page::Team`. From 860 px of content the queue (320 px) and the open submission share the
+page from the start; below that one of them shows at a time. The queue filters by kind with
+counts. An open one has four views: Lines (numbered, an edit's changes marked in place, removed
+lines where they were), the player's lyric view, Changes (each row jumps to its line and plays
+it), and the live lyric. A "Worth a look" card lists what the reviewer should check (a late first
+line with no break, a long silence, a word with no length, a line past the song's end), each
+jumping to its line. A decision leaves the queue at once and opens the next unclaimed one, but is
+only sent after five seconds, with Undo and Ctrl/Cmd+Z meanwhile; leaving the page sends it at
+once. Reject reasons are presets that each add or take back their sentence. "Fix before
+approving" opens the editor on the submission (`editor::open_to_fix`): no draft is read or
+written, the send button approves with the fixes under the author's name, and the page opens the
+next one when it comes back. Keys: A approve, R reject, E fix, arrows step through the queue.
+**Why:** the maintainer reviews every day and asked for the reviewer's side to move from the Tauri
+app, better than it. The web page jumps from a table to a split when one opens, numbers no line
+(#878), shows an edit's changes only in a separate tab, and sends a stray A at once. Reviewers
+asked to see a missing opening break (#895 discussion). The checks are hints computed on the
+client from the lines alone; the service still decides.
+**Binds:**
+- A review action that publishes or removes something for listeners waits out an undo window
+  before it is sent, and is sent at once when the page is left.
+- Anything the editor opens for someone else's work (a fix, later a team member's draft) goes
+  through `open_to_fix`'s path: no local draft, the send button names what it does.
+- New "Worth a look" checks go in `review/model.rs` with a test, capped so the card stays three
+  rows tall before it scrolls.

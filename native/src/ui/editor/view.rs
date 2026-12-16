@@ -720,6 +720,8 @@ impl Editor {
         let tight = Self::page_w(window) < 720.;
         let share = if total == 0 { 0. } else { done as f32 / total as f32 };
         let me = cx.entity().downgrade();
+        let fixing = self.fixing.is_some();
+        let send_label = t(if fixing { "review.approve_fixes" } else { "lyrics_editor.submit" });
         let more = button("editor-more")
             .custom(ghost(muted, cx))
             .icon(Icon::new(Hi("MoreHorizontalIcon")))
@@ -728,21 +730,31 @@ impl Editor {
             .on_click(|_, _, cx| cx.stop_propagation())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |m: PopupMenu, _, _| {
                 let (a, b) = (me.clone(), me.clone());
+                // Fixing a submission: it cannot become a mark, and starting over is undoing
+                // the fixes.
+                let m = if fixing {
+                    m
+                } else {
+                    m.item(
+                        PopupMenuItem::new(t("lyrics_editor.start_mark_go"))
+                            .icon(Icon::new(Hi("MusicNote03Icon")))
+                            .on_click(move |_, window, cx| {
+                                let _ = a.update(cx, |e, cx| e.open_send(true, window, cx));
+                            }),
+                    )
+                    .separator()
+                };
                 m.item(
-                    PopupMenuItem::new(t("lyrics_editor.start_mark_go"))
-                        .icon(Icon::new(Hi("MusicNote03Icon")))
-                        .on_click(move |_, window, cx| {
-                            let _ = a.update(cx, |e, cx| e.open_send(true, window, cx));
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(t("lyrics_editor.discard"))
-                        .icon(Icon::new(Hi("Delete02Icon")))
-                        .on_click(move |_, window, cx| {
-                            let b = b.clone();
-                            super::send::confirm_discard(b, window, cx);
-                        }),
+                    PopupMenuItem::new(t(if fixing {
+                        "review.fix_undo"
+                    } else {
+                        "lyrics_editor.discard"
+                    }))
+                    .icon(Icon::new(Hi("Delete02Icon")))
+                    .on_click(move |_, window, cx| {
+                        let b = b.clone();
+                        super::send::confirm_discard(b, window, cx);
+                    }),
                 )
             });
         let preview_on = self.mode == Mode::Preview;
@@ -871,13 +883,13 @@ impl Editor {
                 small(
                     button("editor-send")
                         .primary()
-                        .icon(Icon::new(Hi("SentIcon")))
-                        .when(!tight, |b| b.label(t("lyrics_editor.submit"))),
+                        .icon(Icon::new(Hi(if fixing { "Tick02Icon" } else { "SentIcon" })))
+                        .when(!tight, |b| b.label(send_label.clone())),
                 )
                 .flex_none()
                 .disabled(!ready)
                 .when(!ready, |b| b.cursor_default().tooltip(t("lyrics_editor.submit_not_ready")))
-                .when(ready && tight, |b| b.tooltip(t("lyrics_editor.submit")))
+                .when(ready && tight, |b| b.tooltip(send_label.clone()))
                 .on_click(cx.listener(|this, _, window, cx| this.open_send(false, window, cx))),
             )
             .child(more)
@@ -966,11 +978,13 @@ impl Editor {
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.set_preview(true, window, cx)))
                     .into_any_element(),
-                    small(button("ready-send").primary().label(t("lyrics_editor.submit")))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_send(false, window, cx)),
-                        )
-                        .into_any_element(),
+                    small(button("ready-send").primary().label(t(if self.fixing.is_some() {
+                        "review.approve_fixes"
+                    } else {
+                        "lyrics_editor.submit"
+                    })))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_send(false, window, cx)))
+                    .into_any_element(),
                     icon_button(
                         "ready-close",
                         "Cancel01Icon",
@@ -992,6 +1006,14 @@ impl Editor {
                 ],
                 cx,
             );
+        }
+        // Whose work this is, and what approving does with it, while nothing is more pressing.
+        if let Some(f) = &self.fixing {
+            let title = match &f.author {
+                Some(h) => tf("review.fixing_title", &[("handle", h)]),
+                None => t("review.fixing_title_anonymous"),
+            };
+            return n(title, "review.fixing_body", info, vec![], cx);
         }
         if self.restored {
             let (done, total) = model::progress(&self.lines);

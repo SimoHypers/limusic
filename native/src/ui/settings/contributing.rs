@@ -41,6 +41,9 @@ pub(in crate::ui) struct Contributing {
     page: usize,
     /// A draft's Delete pressed once: the second press deletes it.
     armed: Option<String>,
+    /// For a reviewer: how many wait for review, from the queue's first page, and whether more
+    /// pages follow.
+    to_review: Option<(usize, bool)>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -71,6 +74,7 @@ impl Contributing {
             naming: false,
             page: 0,
             armed: None,
+            to_review: None,
             _subs: subs,
         };
         c.refresh(cx);
@@ -90,12 +94,27 @@ impl Contributing {
                 this.providers = p.providers;
                 if this.account.is_some() {
                     this.load_lyrics(None, cx);
+                    this.count_waiting(cx);
                 } else {
                     this.lyrics = None;
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// How many wait for review, for a reviewer's card.
+    fn count_waiting(&mut self, cx: &mut Context<Self>) {
+        let reviewer = self.account.as_ref().is_some_and(|a| a.can_review && !a.anonymous);
+        if !reviewer {
+            self.to_review = None;
+            return;
+        }
+        let st = self.state.clone();
+        nav::fetch(cx, async move { limusic::review_queue(&st, None).await }, |this, q, cx| {
+            this.to_review = q.ok().map(|q| (q.items.len(), q.next.is_some()));
+            cx.notify();
+        });
     }
 
     fn load_lyrics(&mut self, before: Option<i64>, cx: &mut Context<Self>) {
@@ -351,6 +370,7 @@ impl Render for Contributing {
             .child(self.profile(cx))
             .children(self.link_card(cx))
             .child(self.start_card(cx))
+            .children(self.review_card(cx))
             .children(self.team_card(cx))
             .child(self.my_lyrics(cx))
             .child(self.drafts_card(cx))
@@ -711,6 +731,58 @@ impl Contributing {
                     })
             }))
             .into_any_element()
+    }
+
+    /// For reviewers: how much waits, and the way in.
+    fn review_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.account.as_ref()?;
+        if a.anonymous || !a.can_review {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        let waiting = self.to_review.filter(|(n, _)| *n > 0);
+        let line = match waiting {
+            Some((n, more)) => {
+                let count = if more { format!("{n}+") } else { n.to_string() };
+                tf("review.settings_waiting", &[("count", &count)])
+            }
+            None => t("review.settings_none"),
+        };
+        Some(
+            card(cx)
+                .p_4()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_4()
+                .gap_y_3()
+                .child(badge_icon("TaskDone01Icon", cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(180.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t("review.settings_open")),
+                        )
+                        .child(div().text_xs().text_color(muted).child(line)),
+                )
+                .child(
+                    widgets::button("open-review")
+                        .map(|b| if waiting.is_some() { b.primary() } else { b.outline() })
+                        .label(t("review.settings_open"))
+                        .h(px(32.))
+                        .px_4()
+                        .flex_none()
+                        .on_click(|_, window, cx| {
+                            window.close_dialog(cx);
+                            nav::go(nav::Page::Review, cx);
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// For admins and review leads: the team, who reviews and who is banned.
