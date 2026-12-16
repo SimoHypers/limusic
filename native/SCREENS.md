@@ -365,6 +365,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **An effect across a drop (a cover flying into a target) is a `canvas` on the target that paints
   in window coordinates.** `on_drop` gives no bounds; keep `window.mouse_position()` from it and let
   the canvas read its own bounds in paint (`sidebar::Landing`, 2026-12-14).
+- **A sideways row of hover surfaces is never an `overflow_x_scroll` div.** gpui-fast makes a div
+  scrolled two frames running a scroll layer: inside it the content mask is the strip it paints
+  (two viewports past each side), so a lit copy ran over the sidebar, and frames that moved its
+  last paint showed slots a row built only for its viewport as blank. Use `overflow_x_hidden()`,
+  `track_scroll` and an `on_scroll` that calls `set_offset` and notifies the page (`cards::shelf`,
+  tester report 2026-12-16).
 - **Scrolling a list notifies the view that owns it, cached or not**, so scroll-derived state (a
   "Now playing" pill) can be computed in `render` from the scroll handle (queue, 2026-12-04).
 - **A `list` does take bottom padding, as room after its last row.** It renders rows through

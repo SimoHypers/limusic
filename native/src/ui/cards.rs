@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, AnyElement, App,
     BoxShadow, ClickEvent, Context, Corners, Div, ElementId, Entity, FontWeight, Hsla, MouseButton,
-    Pixels, RenderImage, Rgba, ScrollHandle, SharedString, Stateful, Window,
+    Pixels, RenderImage, Rgba, ScrollEvent, ScrollHandle, SharedString, Stateful, Window,
 };
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
@@ -1897,6 +1897,7 @@ pub fn seeded_shelf(
 ) -> Div {
     let mode = if matches!(shape, Shape::Picks(_)) { None } else { mode(items) };
     glide(key, scroll, window, cx);
+    let page = window.current_view();
     // What the row may show: never more than the window's width. Its own width is last frame's,
     // which after the window grew left cards out until something redrew the page.
     let view = f32::from(window.viewport_size().width);
@@ -1993,7 +1994,6 @@ pub fn seeded_shelf(
     if end > 0. {
         let theme = cx.theme();
         let (fg, line, muted) = (theme.foreground, theme.border, theme.muted_foreground);
-        let page = window.current_view();
         let arrow = |dir: f32| {
             let (scroll, key) = (scroll.clone(), key.to_owned());
             let (id, name, label) = if dir < 0. {
@@ -2140,12 +2140,30 @@ pub fn seeded_shelf(
         .id(SharedString::from(format!("shelf-{key}")))
         .flex()
         .gap(px(GAP))
-        .overflow_x_scroll()
-        // No bar under a row: GPUI reserves a strip for it, which drew as a grey rule across
-        // the page under every shelf (2026-12-05).
-        .scrollbar_width(px(0.))
-        .restrict_scroll_to_axis()
+        // Clipped, not a scroll container: gpui-fast turns a row scrolled a few frames running
+        // into a scroll layer, which clipped hover copies to a strip five rows wide (a lit card
+        // over the sidebar) and moved its last frame over slots this row never built (blank
+        // gaps). The tracked handle still holds the offset, bounds and end.
+        .overflow_x_hidden()
         .track_scroll(scroll)
+        .on_scroll({
+            let (scroll, key) = (scroll.clone(), key.to_owned());
+            move |ev: &ScrollEvent, window, cx| {
+                // Sideways only, as `restrict_scroll_to_axis` was: the page takes the rest.
+                let d = ev.delta.pixel_delta(window.line_height());
+                if d.x.abs() <= d.y.abs() {
+                    return;
+                }
+                // The wheel takes over from an arrow's glide.
+                GLIDES.with_borrow_mut(|g| g.remove(&key));
+                let at = scroll.offset();
+                let x = (at.x + d.x).clamp(-scroll.max_offset().x, px(0.));
+                if x != at.x {
+                    scroll.set_offset(point(x, at.y));
+                    cx.notify(page);
+                }
+            }
+        })
         .pb_2()
         .child(spacer(PAD))
         .when(shown.start > 0, |d| d.child(spacer(shown.start as f32 * slot)))
