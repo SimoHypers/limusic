@@ -2391,7 +2391,7 @@ pub async fn limusic_my_rejection(
 /// Reviewers' notes on my lyrics, newest first.
 #[tauri::command]
 pub async fn limusic_notes(state: St<'_>) -> Result<Vec<crate::limusic::Note>, String> {
-    crate::limusic::notes(state.inner()).await
+    crate::limusic::notes(state.inner(), false).await
 }
 
 /// The notes up to `last` are read.

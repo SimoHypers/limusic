@@ -326,6 +326,23 @@ fn morphs(run: &str) -> Option<Vec<Morph>> {
     Some(morphs)
 }
 
+/// A run written without spaces, cut into the words the lyric editor taps: Japanese (kana in it)
+/// by its morphemes, an inflection or a particle kept on the word before it as `fill` reads them;
+/// anything else, or Japanese without the dictionary, a character each. Punctuation stays with
+/// the word before it.
+pub fn editor_words(run: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let push = |piece: &str, glue: bool, out: &mut Vec<String>| match out.last_mut() {
+        Some(last) if glue || !piece.chars().any(char::is_alphanumeric) => last.push_str(piece),
+        _ => out.push(piece.to_owned()),
+    };
+    match run.chars().any(is_kana).then(|| morphs(run)).flatten() {
+        Some(morphs) => morphs.iter().for_each(|m| push(&m.surface, m.glue, &mut out)),
+        None => run.chars().for_each(|c| push(c.encode_utf8(&mut [0; 4]), false, &mut out)),
+    }
+    out
+}
+
 fn japanese_run(run: &str) -> String {
     let Some(morphs) = morphs(run) else {
         return run.to_owned();
@@ -717,6 +734,14 @@ mod tests {
     fn korean_line_keeps_the_english() {
         assert_eq!(romanize_line("말해 줘 Say it back", false), "malhae jwo Say it back");
         assert_eq!(romanize_line("Walk in this 미로", false), "Walk in this miro");
+    }
+
+    #[test]
+    fn editor_words_keep_endings_and_punctuation_on_the_word() {
+        assert_eq!(editor_words("我爱你。"), ["我", "爱", "你。"]);
+        let w = editor_words("君が好きだよ");
+        assert!(w.len() >= 3, "{w:?}");
+        assert_eq!(w.concat(), "君が好きだよ");
     }
 
     #[test]
