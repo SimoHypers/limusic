@@ -35,6 +35,10 @@ pub(in crate::ui) struct Contributing {
     providers: Vec<String>,
     rename: Entity<InputState>,
     renaming: bool,
+    /// The name field is open: it waits behind a button.
+    naming: bool,
+    /// Which page of "Your lyrics" is shown, `MY_PAGE` rows each.
+    page: usize,
     /// A draft's Delete pressed once: the second press deletes it.
     armed: Option<String>,
     _subs: Vec<gpui::Subscription>,
@@ -64,6 +68,8 @@ impl Contributing {
             providers: Vec::new(),
             rename,
             renaming: false,
+            naming: false,
+            page: 0,
             armed: None,
             _subs: subs,
         };
@@ -104,6 +110,12 @@ impl Contributing {
                     } else {
                         Vec::new()
                     };
+                    // "Next" asked for these: show them; a fresh list starts at its first page.
+                    match before {
+                        Some(_) if !list.is_empty() => this.page += 1,
+                        Some(_) => {}
+                        None => this.page = 0,
+                    }
                     all.extend(list);
                     this.lyrics = Some(all);
                     this.next = next;
@@ -180,6 +192,7 @@ impl Contributing {
             match r {
                 Ok(a) => {
                     this.account = Some(a);
+                    this.naming = false;
                     toast::success(cx, t("limusic.renamed"));
                 }
                 Err(e) => toast::error(
@@ -227,6 +240,9 @@ fn sign_in_error(e: &str) -> &'static str {
 
 /// "1.2k", "34k", "1.2M": a view count at a glance.
 // shortcut: the decimal mark is a point in every language; the app has no number formatting yet.
+/// Rows on one page of "Your lyrics".
+const MY_PAGE: usize = 5;
+
 pub(in crate::ui) fn compact(n: i64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6).replace(".0M", "M"),
@@ -439,6 +455,23 @@ impl Contributing {
                         t("limusic.linked_hint")
                     })),
             )
+            .when(!a.anonymous && !self.naming, |d| {
+                d.child(
+                    widgets::button("limusic-rename-open")
+                        .outline()
+                        .icon(Icon::new(Hi("PencilEdit02Icon")))
+                        .label(t("limusic.rename"))
+                        .h(px(32.))
+                        .px_3()
+                        .flex_none()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.naming = true;
+                            let h = gpui::Focusable::focus_handle(this.rename.read(cx), cx);
+                            window.focus(&h, cx);
+                            cx.notify();
+                        })),
+                )
+            })
             .when(!a.anonymous, |d| {
                 d.child(
                     widgets::button("limusic-sign-out")
@@ -497,7 +530,7 @@ impl Contributing {
             ))
             .child(stat(3, t("limusic.stat_views"), compact(a.views), "EyeIcon"));
         let mut body = card(cx).p_5().flex().flex_col().gap_5().child(head).child(stats);
-        if !a.anonymous {
+        if !a.anonymous && self.naming {
             body = body.child(
                 div()
                     .flex()
@@ -528,6 +561,18 @@ impl Contributing {
                                     .flex_none()
                                     .disabled(self.renaming)
                                     .on_click(cx.listener(|this, _, _, cx| this.save_name(cx))),
+                            )
+                            .child(
+                                widgets::button("limusic-rename-cancel")
+                                    .custom(widgets::ghost(muted, cx))
+                                    .label(t("common.cancel"))
+                                    .h(px(32.))
+                                    .px_3()
+                                    .flex_none()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.naming = false;
+                                        cx.notify();
+                                    })),
                             ),
                     ),
             );
@@ -721,7 +766,8 @@ impl Contributing {
         };
         let hover = theme.accent;
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (i, l) in list.iter().enumerate() {
+        let from = (self.page * MY_PAGE).min(list.len().saturating_sub(1) / MY_PAGE * MY_PAGE);
+        for (i, l) in list.iter().enumerate().skip(from).take(MY_PAGE) {
             let (label, tone) = match l.status.as_str() {
                 "published" if l.live => (t("limusic.status_live"), theme.success),
                 "published" | "superseded" => (t("limusic.status_replaced"), muted),
@@ -745,7 +791,7 @@ impl Contributing {
                 thumbnail: None,
             };
             rows.push(
-                list_row(("my-lyric", i), i == 0, cx)
+                list_row(("my-lyric", i), i == from, cx)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_click(move |_, window, cx| {
@@ -805,22 +851,71 @@ impl Contributing {
                 )
                 .into_any_element()
         } else {
-            let more = self.next.map(|before| {
+            // Pages of a few rows: the list can run to hundreds, and this is a dialog.
+            let page = from / MY_PAGE;
+            let has_next = from + MY_PAGE < list.len() || self.next.is_some();
+            let label = if self.next.is_none() {
+                tf(
+                    "limusic.my_lyrics_page_of",
+                    &[
+                        ("n", &(page + 1).to_string()),
+                        ("total", &list.len().div_ceil(MY_PAGE).to_string()),
+                    ],
+                )
+            } else {
+                tf("limusic.my_lyrics_page", &[("n", &(page + 1).to_string())])
+            };
+            let next_from = self.next;
+            let more = (page > 0 || has_next).then(|| {
                 div()
-                    .p_2()
+                    .px_3()
+                    .py_2()
                     .border_t_1()
                     .border_color(theme.border.opacity(0.6))
                     .flex()
-                    .justify_center()
+                    .items_center()
+                    .gap_2()
                     .child(
-                        widgets::button("my-lyrics-more")
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(label),
+                    )
+                    .child(
+                        widgets::button("my-lyrics-prev")
                             .custom(widgets::ghost(fg, cx))
-                            .label(t("common.show_more"))
+                            .icon(Icon::new(Hi("ArrowLeft01Icon")))
+                            .tooltip(t("limusic.my_lyrics_prev"))
                             .h(px(30.))
-                            .px_3()
-                            .disabled(self.more_loading)
+                            .px_2()
+                            .flex_none()
+                            .disabled(page == 0)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_lyrics(Some(before), cx)
+                                this.page = page.saturating_sub(1);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        widgets::button("my-lyrics-next")
+                            .custom(widgets::ghost(fg, cx))
+                            .icon(Icon::new(Hi("ArrowRight01Icon")))
+                            .tooltip(t("limusic.my_lyrics_next"))
+                            .h(px(30.))
+                            .px_2()
+                            .flex_none()
+                            .disabled(!has_next || self.more_loading)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let len = this.lyrics.as_ref().map_or(0, Vec::len);
+                                match next_from {
+                                    // The rows are fetched already: just turn the page.
+                                    _ if (page + 1) * MY_PAGE < len => this.page = page + 1,
+                                    Some(before) => this.load_lyrics(Some(before), cx),
+                                    None => {}
+                                }
+                                cx.notify();
                             })),
                     )
             });
@@ -860,7 +955,21 @@ impl Contributing {
                 let id = d.song.video_id.clone();
                 let armed = self.armed.as_deref() == Some(id.as_str());
                 let song = d.song.clone();
+                let item = innertube::SongItem {
+                    video_id: d.song.video_id.clone(),
+                    title: d.song.title.clone(),
+                    artists: d.song.artists.clone(),
+                    thumbnail: d.song.thumbnail.clone(),
+                    ..Default::default()
+                };
                 list_row(("draft", i), i == 0, cx)
+                    .child(div().flex_none().child(widgets::cover(
+                        &item,
+                        40.,
+                        theme::radius_md(),
+                        96,
+                        cx,
+                    )))
                     .child(
                         div()
                             .flex_1()
