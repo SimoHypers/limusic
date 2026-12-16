@@ -507,6 +507,29 @@ impl Db {
         Ok(())
     }
 
+    /// Read-modify-write one setting under the connection's one lock, so a writer that has to read
+    /// the row before it can change it cannot land in the middle of another doing the same. `f`
+    /// answers the new value, or `None` to leave the row as it is.
+    pub(crate) fn update_setting(
+        &self,
+        key: &str,
+        f: impl FnOnce(Option<&str>) -> Option<String>,
+    ) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap();
+        let old: Option<String> = conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        let Some(new) = f(old.as_deref()) else {
+            return Ok(());
+        };
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, &new],
+        )?;
+        Ok(())
+    }
+
     /// Every setting whose key starts with `prefix`, as `(key, value)`.
     pub fn settings_with_prefix(&self, prefix: &str) -> Vec<(String, String)> {
         let conn = self.0.lock().unwrap();

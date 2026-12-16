@@ -19,14 +19,20 @@ pub fn list(db: &Db) -> Vec<BrowseItem> {
     db.get_setting(KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-/// Notes that a play started from `item`, an album or a playlist.
+fn parsed(stored: Option<&str>) -> Vec<BrowseItem> {
+    stored.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default()
+}
+
+/// Notes that a play started from `item`, an album or a playlist. Reads and writes the list under
+/// its one lock: a note that read before a delete could otherwise write the deleted card back.
 pub fn note(db: &Db, item: &BrowseItem) {
     if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
         return;
     }
-    match serde_json::to_string(&noted(list(db), item)) {
-        Ok(json) => db.set_setting(KEY, &json),
-        Err(e) => tracing::warn!("recents: could not keep what played: {e}"),
+    let kept =
+        db.update_setting(KEY, |stored| serde_json::to_string(&noted(parsed(stored), item)).ok());
+    if let Err(e) = kept {
+        tracing::warn!("recents: could not keep what played: {e}");
     }
 }
 
@@ -44,8 +50,7 @@ pub(crate) fn forget_in(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     let stored: Option<String> = conn
         .query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| r.get(0))
         .optional()?;
-    let mut all: Vec<BrowseItem> =
-        stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut all = parsed(stored.as_deref());
     let before = all.len();
     all.retain(|i| i.id != id);
     if all.len() == before {
