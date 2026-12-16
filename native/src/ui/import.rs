@@ -259,7 +259,7 @@ fn updated(s: Snapshot, cx: &mut App) {
 }
 
 /// A rejection from the engine in the user's language when it is one of ours
-/// (`import.errors.<code>`, `cooldown:<unix second>`), else as it came.
+/// (`import.errors.<code>`, `cooldown:<unix second>`), else as the app words a failed request.
 fn error_text(raw: &str, cx: &App) -> String {
     if let Some(until) = cooldown_until(raw) {
         return tf("import.errors.cooldown", &[("time", &clock(until, cx))]);
@@ -267,7 +267,8 @@ fn error_text(raw: &str, cx: &App) -> String {
     let key = format!("import.errors.{raw}");
     let text = t(&key);
     if text == key {
-        raw.to_owned()
+        // A dropped connection reads as one, not as the transport's error.
+        toast::friendly(raw, &t("errors.unreachable"))
     } else {
         text
     }
@@ -844,7 +845,12 @@ impl ImportDialog {
             }
             st.it.search_songs(client, &q, false).await.map(|r| r.items).map_err(|e| e.to_string())
         };
-        nav::fetch(cx, job, |this, got: Result<Vec<SongItem>, String>, cx| {
+        let asked = self.open_row;
+        nav::fetch(cx, job, move |this, got: Result<Vec<SongItem>, String>, cx| {
+            // The picker moved to another row meanwhile: this answer is not for it.
+            if this.open_row != asked {
+                return;
+            }
             this.searching = false;
             match got {
                 Ok(songs) => this.found = Some(songs),
@@ -1697,15 +1703,20 @@ impl ImportDialog {
         }
         let change = t(if row.pick.is_some() { "import.change" } else { "import.choose" });
         let toggle = this.clone();
-        let change_button = button(("import-change", ix)).outline().px_3().flex_none().on_click(
-            move |_, window, cx| {
-                let _ = toggle.update(cx, |this, cx| this.toggle_picker(ix, window, cx));
-            },
-        );
+        let on_change = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = toggle.update(cx, |this, cx| this.toggle_picker(ix, window, cx));
+        };
         actions = actions.child(if narrow {
-            change_button.icon(Icon::new(Hi("Search01Icon"))).tooltip(change)
+            icon_button(("import-change", ix), "Search01Icon", 16., change, fg, cx, on_change)
+                .into_any_element()
         } else {
-            change_button.label(change)
+            button(("import-change", ix))
+                .outline()
+                .px_3()
+                .flex_none()
+                .label(change)
+                .on_click(on_change)
+                .into_any_element()
         });
         if row.tier == Tier::Check && mark.is_none() && pick.is_some() {
             let keep = this.clone();
