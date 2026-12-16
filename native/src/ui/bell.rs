@@ -872,7 +872,7 @@ fn picture(src: gpui::ImageSource, cx: &App) -> AnyElement {
 }
 
 /// How long ago, short: "Now", "5m", "3h", "2d", then the date.
-fn ago(at: i64, now: i64, dates: &Dates) -> String {
+pub(super) fn ago(at: i64, now: i64, dates: &Dates) -> String {
     let secs = (now - at).max(0);
     let n = |d: i64| (secs / d).to_string();
     match secs {

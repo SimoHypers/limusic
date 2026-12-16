@@ -395,6 +395,11 @@ impl Shell {
             }
             // A draft is not something to fetch again.
             Page::Editor(_) => {}
+            Page::Team => {
+                if let Some(p) = &self.team {
+                    p.update(cx, |p, cx| p.refresh(cx));
+                }
+            }
         }
     }
 }

@@ -48,6 +48,7 @@ mod sky;
 mod sort;
 mod stats;
 mod suggest;
+mod team;
 mod theater;
 mod toast;
 mod together;
@@ -603,6 +604,8 @@ pub struct Shell {
     grid: Option<Entity<GridPage>>,
     /// The lyric editor while it is the page; dropped (its draft saved) when it is left.
     editor: Option<Entity<editor::Editor>>,
+    /// The lyrics team, made the first time it is opened.
+    team: Option<Entity<team::TeamPage>>,
     /// The editor's word-track playhead, drawn above the page (D23).
     playhead: Entity<editor::Playhead>,
     edit_spot: std::rc::Rc<std::cell::Cell<Option<editor::Spot>>>,
@@ -825,6 +828,7 @@ impl Shell {
             stats,
             grid: None,
             editor: None,
+            team: None,
             playhead,
             edit_spot,
             queue_list,
@@ -940,6 +944,13 @@ impl Shell {
                     self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
                 }
             }
+            Page::Team => match &self.team {
+                Some(p) => p.update(cx, |p, cx| p.refresh(cx)),
+                None => {
+                    let st = self.state.clone();
+                    self.team = Some(cx.new(|cx| team::TeamPage::new(st, window, cx)));
+                }
+            },
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
@@ -1239,6 +1250,9 @@ impl Render for Shell {
             }
             (Page::Editor(_), _) => {
                 self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Team, _) => {
+                self.team.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             _ => AnyView::from(self.home.clone()),
         };

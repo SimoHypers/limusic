@@ -203,8 +203,10 @@ pub(super) struct Editor {
     sent: bool,
     /// The account sending, asked when the send dialog opens.
     account: Option<limusic::Account>,
-    /// How far into a word a move took it, in song ms.
-    grab_ms: f64,
+    /// A word held on the track: the drag runs from what it was when taken.
+    hold: Option<track::Hold>,
+    /// The start screen's paste panel is open.
+    paste_open: bool,
     // Notices.
     restored: bool,
     ready_note: bool,
@@ -359,7 +361,8 @@ impl Editor {
             marking: false,
             sent: false,
             account: None,
-            grab_ms: 0.,
+            hold: None,
+            paste_open: false,
             restored: false,
             ready_note: false,
             was_ready: None,
@@ -1347,19 +1350,19 @@ impl Editor {
         self.reset_take();
     }
 
-    /// A word block dragged on the track: its edge or the whole word to `t`.
-    fn drag_word(&mut self, grip: &track::Grip, t: f64, cx: &mut Context<Self>) {
-        let Some(at) = self.line_index(grip.line) else { return };
-        let max = self.duration_ms(cx).max(1);
-        let words = &self.lines[at].words;
-        let next = match grip.kind {
-            track::GripKind::Start => {
-                model::move_edge(words, grip.word, model::Edge::Start, t, max)
-            }
-            track::GripKind::End => model::move_edge(words, grip.word, model::Edge::End, t, max),
-            track::GripKind::Move => model::move_word(words, grip.word, t - grip.grab_ms, max),
+    /// The held word dragged to song time `t` (the pointer): its edge or the whole word, worked
+    /// out from the words as they were when it was taken, so a neighbour it crossed and left
+    /// comes back as it was.
+    fn drag_word(&mut self, t: f64, cx: &mut Context<Self>) {
+        let Some(h) = self.hold.as_ref() else { return };
+        let Some(at) = self.line_index(h.line) else { return };
+        // A song whose length isn't known yet ends, for the drag, where the track does.
+        let max = match self.duration_ms(cx) {
+            0 => h.range.end,
+            d => d,
         };
-        if next != *words {
+        let next = h.apply(t, max);
+        if next != self.lines[at].words {
             self.lines[at] = model::with_words(&self.lines[at], next);
             self.save_soon(cx);
             cx.notify();

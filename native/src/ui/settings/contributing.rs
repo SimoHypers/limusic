@@ -247,14 +247,18 @@ fn provider_name(p: &str) -> String {
     }
 }
 
+/// A part of the tab: its small heading, the line under it, then what it holds.
 fn section(title: String, hint: Option<String>, body: impl IntoElement, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     div()
+        .w_full()
         .flex()
         .flex_col()
         .gap_2()
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .px_1()
                 .child(
                     div()
@@ -271,23 +275,69 @@ fn section(title: String, hint: Option<String>, body: impl IntoElement, cx: &App
 fn card(cx: &App) -> Div {
     let theme = cx.theme();
     div()
+        .w_full()
         .rounded(theme::radius_xl())
         .border_1()
         .border_color(theme.border)
         .bg(theme::extra(cx).card)
 }
 
+/// One row of a card's list: a hairline above every row but the first, a wash under the pointer
+/// (the dialog is above the page, so a hover style here redraws nothing else).
+fn list_row(id: impl Into<gpui::ElementId>, first: bool, cx: &App) -> gpui::Stateful<Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .when(!first, |d| d.border_t_1().border_color(theme.border.opacity(0.6)))
+}
+
+/// A square with an icon in the primary's wash: what a call to action leads with.
+fn badge_icon(glyph: &'static str, cx: &App) -> Div {
+    let primary = cx.theme().primary;
+    div()
+        .size(px(36.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::radius_lg())
+        .bg(primary.opacity(0.12))
+        .child(widgets::icon(glyph).size(px(18.)).text_color(primary))
+}
+
+/// A status: the strongest ink of its kind on a light wash, never cut.
+fn pill(text: String, tone: gpui::Hsla) -> Div {
+    div()
+        .flex_none()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(tone.opacity(0.12))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tone)
+        .child(text)
+}
+
 impl Render for Contributing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap_6()
             .child(self.profile(cx))
             .children(self.link_card(cx))
+            .child(self.start_card(cx))
+            .children(self.team_card(cx))
             .child(self.my_lyrics(cx))
             .child(self.drafts_card(cx))
-            .child(self.how(cx))
     }
 }
 
@@ -295,7 +345,7 @@ impl Contributing {
     /// Who sends: the name, the standing, and the numbers that say what it added up to.
     fn profile(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
+        let (muted, primary) = (theme.muted_foreground, theme.primary);
         let Some(a) = self.account.clone() else {
             let (title, hint) = if self.unreachable {
                 (t("limusic.unreachable"), None)
@@ -307,8 +357,17 @@ impl Contributing {
                 None,
                 card(cx)
                     .p_5()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .children(hint.map(|h| div().text_sm().text_color(muted).child(h))),
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(badge_icon("UserIcon", cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .children(hint.map(|h| div().text_sm().text_color(muted).child(h))),
+                    ),
                 cx,
             )
             .into_any_element();
@@ -324,7 +383,7 @@ impl Contributing {
             .and_then(|h| h.chars().next())
             .map_or("?".to_string(), |c| c.to_uppercase().collect());
         let avatar = div()
-            .size(px(56.))
+            .size(px(52.))
             .flex_none()
             .rounded_full()
             .overflow_hidden()
@@ -332,7 +391,7 @@ impl Contributing {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(22.))
+            .text_size(px(20.))
             .font_weight(FontWeight::BOLD)
             .text_color(primary)
             .map(|d| match a.avatar_url.clone() {
@@ -340,115 +399,136 @@ impl Contributing {
                 None => d.child(initial),
             });
         let sent = self.lyrics.as_ref().map(|l| l.len());
-        let live = self.lyrics.as_ref().map_or(0, |l| l.iter().filter(|x| x.live).count());
-        let tile = |label: String, value: String, glyph: &'static str| {
+        let live = self.lyrics.as_ref().map(|l| l.iter().filter(|x| x.live).count());
+        let role = match a.role.as_str() {
+            "admin" => Some(t("team.role_admin")),
+            "lead" => Some(t("team.role_lead")),
+            _ if a.can_review => Some(t("limusic.role_reviewer")),
+            _ if a.trusted => Some(t("limusic.stat_live")),
+            _ => None,
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(avatar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_2()
+                            .gap_y_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(name),
+                            )
+                            .children(role.map(|r| pill(r, primary))),
+                    )
+                    .child(div().text_sm().text_color(muted).child(if a.anonymous {
+                        t("limusic.anonymous_hint")
+                    } else {
+                        t("limusic.linked_hint")
+                    })),
+            )
+            .when(!a.anonymous, |d| {
+                d.child(
+                    widgets::button("limusic-sign-out")
+                        .outline()
+                        .label(t("limusic.sign_out"))
+                        .h(px(32.))
+                        .px_3()
+                        .flex_none()
+                        .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))),
+                )
+            });
+        // Four numbers in a row of equal columns, a hairline between them.
+        let stat = |i: usize, label: String, value: String, glyph: &'static str| {
             div()
-                .flex_1()
                 .min_w_0()
-                .p_4()
-                .rounded(theme::radius_xl())
-                .bg(fg.opacity(0.04))
+                .px_4()
+                .py_3()
+                .when(i > 0, |d| d.border_l_1().border_color(theme.border.opacity(0.6)))
+                .child(
+                    div()
+                        .font_family(theme::heading())
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(value),
+                )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1p5()
+                        .min_w_0()
                         .text_xs()
                         .text_color(muted)
-                        .child(widgets::icon(glyph).size(px(13.)).text_color(muted))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .font_family(theme::heading())
-                        .text_size(px(24.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(value),
+                        .child(widgets::icon(glyph).flex_none().size(px(12.)).text_color(muted))
+                        .child(div().min_w_0().truncate().child(label)),
                 )
         };
-        let role = if a.can_review {
-            Some(t("limusic.role_reviewer"))
-        } else if a.trusted {
-            Some(t("limusic.stat_live"))
-        } else {
-            None
-        };
-        let mut head = div().flex().items_center().gap_4().child(avatar).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).child(name))
-                        .children(role.map(|r| {
-                            div()
-                                .px(px(8.))
-                                .py(px(1.))
-                                .rounded_full()
-                                .bg(primary.opacity(0.12))
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(primary)
-                                .child(r)
-                        })),
-                )
-                .child(div().text_sm().text_color(muted).child(if a.anonymous {
-                    t("limusic.anonymous_hint")
-                } else {
-                    t("limusic.linked_hint")
-                })),
-        );
-        if !a.anonymous {
-            head = head.child(
-                widgets::button("limusic-sign-out")
-                    .outline()
-                    .label(t("limusic.sign_out"))
-                    .h(px(30.))
-                    .px_3()
-                    .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx))),
-            );
-        }
+        let dot = || "·".to_string();
         let stats = div()
-            .flex()
-            .gap_3()
-            .child(tile(t("limusic.stat_points"), a.score.to_string(), "StarIcon"))
-            .child(tile(
+            .grid()
+            .grid_cols(4)
+            .rounded(theme::radius_lg())
+            .bg(theme.foreground.opacity(0.03))
+            .child(stat(0, t("limusic.stat_points"), a.score.to_string(), "StarIcon"))
+            .child(stat(
+                1,
                 t("limusic.stat_lyrics"),
-                sent.map_or("·".into(), |n| n.to_string()),
+                sent.map_or_else(dot, |n| n.to_string()),
                 "MicVocalIcon",
             ))
-            .child(tile(t("limusic.stat_live_now"), live.to_string(), "CheckmarkCircle02Icon"))
-            .child(tile(t("limusic.stat_views"), compact(a.views), "EyeIcon"));
+            .child(stat(
+                2,
+                t("limusic.stat_live_now"),
+                live.map_or_else(dot, |n| n.to_string()),
+                "CheckmarkCircle02Icon",
+            ))
+            .child(stat(3, t("limusic.stat_views"), compact(a.views), "EyeIcon"));
         let mut body = card(cx).p_5().flex().flex_col().gap_5().child(head).child(stats);
         if !a.anonymous {
             body = body.child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_3()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div().text_sm().font_weight(FontWeight::MEDIUM).child(t("limusic.rename")),
+                    )
                     .child(
                         div()
-                            .w(px(120.))
-                            .flex_none()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(t("limusic.rename")),
-                    )
-                    .child(
-                        Input::new(&self.rename).h(px(32.)).text_sm().rounded(theme::radius_lg()),
-                    )
-                    .child(
-                        widgets::button("limusic-rename")
-                            .outline()
-                            .label(t("common.save"))
-                            .h(px(32.))
-                            .px_3()
-                            .disabled(self.renaming)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_name(cx))),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.rename)
+                                        .h(px(32.))
+                                        .text_sm()
+                                        .rounded(theme::radius_4xl()),
+                                ),
+                            )
+                            .child(
+                                widgets::button("limusic-rename")
+                                    .outline()
+                                    .label(t("common.save"))
+                                    .h(px(32.))
+                                    .px_3()
+                                    .flex_none()
+                                    .disabled(self.renaming)
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_name(cx))),
+                            ),
                     ),
             );
         }
@@ -487,7 +567,7 @@ impl Contributing {
                             widgets::button("limusic-cancel")
                                 .outline()
                                 .label(t("common.cancel"))
-                                .h(px(30.))
+                                .h(px(32.))
                                 .px_3()
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_sign_in(cx))),
                         ),
@@ -501,11 +581,15 @@ impl Contributing {
                 .gap_2()
                 .text_sm()
                 .child(
-                    widgets::icon("Tick02Icon").size(px(14.)).mt(px(3.)).text_color(theme.primary),
+                    widgets::icon("Tick02Icon")
+                        .flex_none()
+                        .size(px(14.))
+                        .mt(px(3.))
+                        .text_color(theme.primary),
                 )
-                .child(div().flex_1().child(s))
+                .child(div().flex_1().min_w_0().child(s))
         };
-        let mut buttons = div().flex().gap_2();
+        let mut buttons = div().flex().flex_wrap().gap_2();
         for p in &self.providers {
             let id = p.clone();
             let glyph = if p == "discord" { "DiscordIcon" } else { "Link04Icon" };
@@ -516,6 +600,7 @@ impl Contributing {
                     .label(tf("limusic.link_with", &[("provider", &provider_name(p))]))
                     .h(px(32.))
                     .px_3()
+                    .flex_none()
                     .on_click(cx.listener(move |this, _, _, cx| this.link(id.clone(), cx))),
             );
         }
@@ -528,17 +613,101 @@ impl Contributing {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(
                             div().font_weight(FontWeight::SEMIBOLD).child(t("limusic.link_title")),
                         )
-                        .child(div().text_xs().text_color(muted).child(t("limusic.optional"))),
+                        .child(pill(t("limusic.optional"), muted)),
                 )
                 .child(point(t("limusic.link_name")))
                 .child(point(t("limusic.link_trust")))
                 .child(div().text_xs().text_color(muted).child(t("limusic.link_shares")))
                 .child(buttons)
+                .into_any_element(),
+        )
+    }
+
+    /// The way into the editor: for the song playing, or how to get there without one.
+    fn start_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let playing = editor::Song::playing(cx.global::<nav::Ui>().playback.read(cx));
+        let (title, hint) = match &playing {
+            Some(s) => (t("limusic.open_editor"), format!("{} · {}", s.title, s.artists)),
+            None => (t("limusic.how_open"), t("limusic.how_open_hint")),
+        };
+        card(cx)
+            .p_4()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_4()
+            .gap_y_3()
+            .child(badge_icon("Tap01Icon", cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.))
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().truncate().text_xs().text_color(muted).child(hint)),
+            )
+            .children(playing.map(|song| {
+                widgets::button("open-editor")
+                    .primary()
+                    .label(t("lyrics_editor.start_kicker"))
+                    .h(px(32.))
+                    .px_4()
+                    .flex_none()
+                    .tooltip(t("limusic.open_editor_hint"))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        editor::open(song.clone(), cx);
+                    })
+            }))
+            .into_any_element()
+    }
+
+    /// For admins and review leads: the team, who reviews and who is banned.
+    fn team_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.account.as_ref()?;
+        if a.anonymous || !matches!(a.role.as_str(), "admin" | "lead") {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        Some(
+            card(cx)
+                .p_4()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_4()
+                .gap_y_3()
+                .child(badge_icon("UserGroupIcon", cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(180.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t("team.settings_open")),
+                        )
+                        .child(div().text_xs().text_color(muted).child(t("team.settings_hint"))),
+                )
+                .child(
+                    widgets::button("open-team")
+                        .outline()
+                        .label(t("team.settings_manage"))
+                        .h(px(32.))
+                        .px_4()
+                        .flex_none()
+                        .on_click(|_, window, cx| {
+                            window.close_dialog(cx);
+                            nav::go(nav::Page::Team, cx);
+                        }),
+                )
                 .into_any_element(),
         )
     }
@@ -550,6 +719,7 @@ impl Contributing {
         let Some(list) = self.lyrics.clone() else {
             return div().into_any_element();
         };
+        let hover = theme.accent;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (i, l) in list.iter().enumerate() {
             let (label, tone) = match l.status.as_str() {
@@ -575,14 +745,9 @@ impl Contributing {
                 thumbnail: None,
             };
             rows.push(
-                div()
-                    .id(("my-lyric", i))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
+                list_row(("my-lyric", i), i == 0, cx)
                     .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         editor::open(song.clone(), cx);
@@ -611,6 +776,7 @@ impl Contributing {
                     .child(
                         div()
                             .flex()
+                            .flex_none()
                             .items_center()
                             .gap_1()
                             .text_sm()
@@ -618,50 +784,47 @@ impl Contributing {
                             .child(widgets::icon("EyeIcon").size(px(14.)).text_color(muted))
                             .child(compact(l.views)),
                     )
-                    .child(
-                        div().w(px(110.)).flex().justify_end().child(
-                            div()
-                                .px_2()
-                                .py(px(1.))
-                                .rounded_full()
-                                .bg(tone.opacity(0.12))
-                                .text_xs()
-                                .text_color(tone)
-                                .child(label),
-                        ),
-                    )
+                    .child(pill(label, tone))
                     .into_any_element(),
             );
         }
         let body = if rows.is_empty() {
             card(cx)
                 .p_5()
-                .child(div().text_sm().text_color(muted).child(t("limusic.my_lyrics_empty")))
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(badge_icon("MicVocalIcon", cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(t("limusic.my_lyrics_empty")),
+                )
                 .into_any_element()
         } else {
             let more = self.next.map(|before| {
-                div().p_2().flex().justify_center().child(
-                    widgets::button("my-lyrics-more")
-                        .ghost()
-                        .label(t("common.show_more"))
-                        .h(px(30.))
-                        .px_3()
-                        .disabled(self.more_loading)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.load_lyrics(Some(before), cx)),
-                        ),
-                )
+                div()
+                    .p_2()
+                    .border_t_1()
+                    .border_color(theme.border.opacity(0.6))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        widgets::button("my-lyrics-more")
+                            .custom(widgets::ghost(fg, cx))
+                            .label(t("common.show_more"))
+                            .h(px(30.))
+                            .px_3()
+                            .disabled(self.more_loading)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.load_lyrics(Some(before), cx)
+                            })),
+                    )
             });
-            let n = rows.len();
-            card(cx)
-                .overflow_hidden()
-                .children(rows.into_iter().enumerate().map(|(i, r)| {
-                    div()
-                        .when(i + 1 < n, |d| d.border_b_1().border_color(theme.border.opacity(0.6)))
-                        .child(r)
-                }))
-                .children(more)
-                .into_any_element()
+            card(cx).overflow_hidden().children(rows).children(more).into_any_element()
         };
         section(t("limusic.my_lyrics_title"), Some(t("limusic.my_lyrics_hint")), body, cx)
             .into_any_element()
@@ -673,27 +836,31 @@ impl Contributing {
         let body = if self.drafts.is_empty() {
             card(cx)
                 .p_5()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(badge_icon("PencilEdit02Icon", cx))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t("limusic.drafts.empty")),
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(t("limusic.drafts.empty")),
+                        )
+                        .child(
+                            div().text_xs().text_color(muted).child(t("limusic.drafts.empty_hint")),
+                        ),
                 )
-                .child(div().text_xs().text_color(muted).child(t("limusic.drafts.empty_hint")))
                 .into_any_element()
         } else {
-            let n = self.drafts.len();
             let rows = self.drafts.clone().into_iter().enumerate().map(|(i, d)| {
                 let id = d.song.video_id.clone();
                 let armed = self.armed.as_deref() == Some(id.as_str());
                 let song = d.song.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .when(i + 1 < n, |r| r.border_b_1().border_color(theme.border.opacity(0.6)))
+                list_row(("draft", i), i == 0, cx)
                     .child(
                         div()
                             .flex_1()
@@ -721,8 +888,9 @@ impl Contributing {
                         widgets::button(("draft-open", i))
                             .outline()
                             .label(t("limusic.drafts.open"))
-                            .h(px(28.))
+                            .h(px(30.))
                             .px_3()
+                            .flex_none()
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 editor::open(song.clone(), cx);
@@ -733,8 +901,10 @@ impl Contributing {
                             .custom(widgets::ghost(if armed { theme.danger } else { muted }, cx))
                             .icon(Icon::new(Hi("Delete02Icon")))
                             .when(armed, |b| b.label(t("limusic.drafts.delete_confirm")))
-                            .h(px(28.))
+                            .when(!armed, |b| b.tooltip(t("limusic.drafts.delete_title")))
+                            .h(px(30.))
                             .px_2()
+                            .flex_none()
                             .on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     this.delete_draft(id.clone(), cx)
@@ -746,53 +916,5 @@ impl Contributing {
         };
         section(t("limusic.drafts.title"), Some(t("limusic.drafts.hint")), body, cx)
             .into_any_element()
-    }
-
-    /// How to add lyrics, and the editor for the song playing.
-    fn how(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let playing = editor::Song::playing(cx.global::<nav::Ui>().playback.read(cx));
-        section(
-            t("limusic.how_title"),
-            None,
-            card(cx)
-                .p_5()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(t("limusic.how_open")),
-                        )
-                        .child(div().text_xs().text_color(muted).child(t("limusic.how_open_hint"))),
-                )
-                .child(
-                    widgets::button("open-editor")
-                        .primary()
-                        .icon(Icon::new(Hi("Tap01Icon")))
-                        .label(t("limusic.open_editor"))
-                        .h(px(32.))
-                        .px_3()
-                        .disabled(playing.is_none())
-                        .when(playing.is_none(), |b| {
-                            b.cursor_default().tooltip(t("lyrics_editor.no_song_hint"))
-                        })
-                        .when_some(playing, |b, song| {
-                            b.tooltip(t("limusic.open_editor_hint")).on_click(
-                                move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    editor::open(song.clone(), cx);
-                                },
-                            )
-                        }),
-                ),
-            cx,
-        )
-        .into_any_element()
     }
 }

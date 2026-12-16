@@ -783,34 +783,45 @@ pub fn move_edge(words: &[Word], k: usize, side: Edge, t: f64, max: Ms) -> Vec<W
     out
 }
 
-/// Move word `k` whole so it starts at `to` (#959), its length kept. It stays between its
-/// neighbours in its voice; a neighbour it was touching follows, one it pushes into gives way.
+/// Move word `k` whole so it starts at `to` (#959), its length kept. It comes away from its
+/// neighbours: one it leaves keeps its time, and one it runs into is pushed along ahead of it,
+/// its own length kept, and so on down the line, never off the song's ends. Words keep their
+/// order in their voice.
 pub fn move_word(words: &[Word], k: usize, to: f64, max: Ms) -> Vec<Word> {
     let mut out = words.to_vec();
     let Some((s, e)) = words.get(k).and_then(|w| Some((w.start?, w.end?))) else { return out };
     let len = e - s;
     let voice = voice_of(words, words[k].bg);
     let Some(at) = voice.iter().position(|&v| v == k) else { return out };
-    let prev = at.checked_sub(1).map(|a| voice[a]).filter(|&p| words[p].timed());
-    let next = voice.get(at + 1).copied().filter(|&n| words[n].timed());
-    let lo = prev.map_or(0, |p| words[p].start.unwrap() + MIN_WORD_MS);
-    let hi = match next {
-        Some(n) => words[n].end.unwrap().saturating_sub(MIN_WORD_MS + len),
-        None => max.max(e).saturating_sub(len),
-    };
-    if lo > hi {
-        return out;
-    }
+    let span = |w: &Word| Some((w.start?, w.end?));
+    let before: Vec<usize> = voice[..at].iter().copied().filter(|&p| words[p].timed()).collect();
+    let after: Vec<usize> = voice[at + 1..].iter().copied().filter(|&n| words[n].timed()).collect();
+    let lens = |ix: &[usize]| ix.iter().filter_map(|&i| span(&words[i])).map(|(a, b)| b - a).sum();
+    // As far as the words it pushes leave room for: packed against the song's start or end.
+    let lo: Ms = lens(&before);
+    let hi = max.max(e).saturating_sub(len + lens(&after)).max(lo);
     let v = (to.round().max(0.) as Ms).clamp(lo, hi);
     out[k].start = Some(v);
     out[k].end = Some(v + len);
-    if let Some(p) = prev {
-        let pe = words[p].end.unwrap();
-        out[p].end = Some(if pe == s { v } else { pe.min(v) });
+    let mut edge = v + len;
+    for &n in &after {
+        let Some((ns, ne)) = span(&out[n]) else { continue };
+        if ns >= edge {
+            break;
+        }
+        out[n].start = Some(edge);
+        out[n].end = Some(edge + (ne - ns));
+        edge += ne - ns;
     }
-    if let Some(n) = next {
-        let ns = words[n].start.unwrap();
-        out[n].start = Some(if ns == e { v + len } else { ns.max(v + len) });
+    let mut edge = v;
+    for &p in before.iter().rev() {
+        let Some((ps, pe)) = span(&out[p]) else { continue };
+        if pe <= edge {
+            break;
+        }
+        out[p].end = Some(edge);
+        out[p].start = Some(edge - (pe - ps));
+        edge -= pe - ps;
     }
     out
 }
@@ -1156,10 +1167,10 @@ pub fn unpack(v: &Value, video_id: &str) -> Option<Draft> {
     })
 }
 
-/// How far a draft is: sung lines, and how many of those are timed.
+/// How far a draft is: how many sung lines are timed, and how many lines are sung.
 pub fn progress(lines: &[Line]) -> (usize, usize) {
     let sung: Vec<&Line> = lines.iter().filter(|l| !l.words.is_empty()).collect();
-    (sung.len(), sung.iter().filter(|l| words_timed(l)).count())
+    (sung.iter().filter(|l| words_timed(l)).count(), sung.len())
 }
 
 #[cfg(test)]
@@ -1233,14 +1244,27 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_word_takes_its_touching_neighbours_along() {
-        let w = vec![timed("a ", 0, 500), timed("b ", 500, 900), timed("c", 1000, 1300)];
+    fn a_moved_word_comes_away_and_pushes_what_it_runs_into() {
+        let w = vec![timed("a ", 200, 500), timed("b ", 500, 900), timed("c", 1000, 1300)];
+        // Away from the word before: that one keeps its time.
         let out = move_word(&w, 1, 600., 5000);
-        assert_eq!(out, [timed("a ", 0, 600), timed("b ", 600, 1000), timed("c", 1000, 1300)]);
-        // Pushed into the next word, it stops where that one keeps its minimum.
-        let far = move_word(&w, 1, 2000., 5000);
-        assert_eq!(far[1], timed("b ", 870, 1270));
-        assert_eq!(far[2], timed("c", 1270, 1300));
+        assert_eq!(out, [timed("a ", 200, 500), timed("b ", 600, 1000), timed("c", 1000, 1300)]);
+        // Into it: it is pushed back, its length kept.
+        assert_eq!(
+            move_word(&w, 1, 400., 5000)[..2],
+            [timed("a ", 100, 400), timed("b ", 400, 800)]
+        );
+        // Past the next one: that one goes ahead of it.
+        assert_eq!(
+            move_word(&w, 1, 2000., 5000)[1..],
+            [timed("b ", 2000, 2400), timed("c", 2400, 2700)]
+        );
+        // Never off either end of the song.
+        assert_eq!(move_word(&w, 1, 0., 5000)[..2], [timed("a ", 0, 300), timed("b ", 300, 700)]);
+        assert_eq!(
+            move_word(&w, 1, 9000., 3000)[1..],
+            [timed("b ", 2300, 2700), timed("c", 2700, 3000)]
+        );
     }
 
     #[test]

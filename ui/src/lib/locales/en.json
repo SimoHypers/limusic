@@ -1869,7 +1869,17 @@
 		"empty_short": "Empty line",
 		"seconds": "{value} s",
 		"start_none_short": "Nothing found",
-		"start_off": "Off. Click to ask it."
+		"start_off": "Off. Click to ask it.",
+		"start_kicker": "Sync lyrics",
+		"start_from": "Lyrics found for this song",
+		"start_nothing_at": "Nothing at {sources}.",
+		"start_other": "Or start another way",
+		"start_paste_open": "Paste text",
+		"start_use_from": "Start with {source}",
+		"progress_label": "Timed",
+		"timeline": "Timeline",
+		"preview_stopped": "Play the song to see the preview.",
+		"track_hint": "Drag a word to move it, or its edges to change how long it lasts. Click the track to play from there."
 	},
 	"limusic": {
 		"drafts": {
@@ -2091,7 +2101,8 @@
 		"stat_overturned": "Overturned",
 		"stat_overturned_hint": "Approvals that were taken down later",
 		"stat_last": "Last review",
-		"stat_never": "Never"
+		"stat_never": "Never",
+		"settings_manage": "Manage"
 	},
 	"queue": {
 		"title": "Queue"

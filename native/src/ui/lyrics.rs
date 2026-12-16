@@ -160,7 +160,7 @@ pub struct LyricsView {
     /// What was last drawn, so a position tick that moves nothing re-renders nothing.
     drawn: (isize, isize, bool),
     /// The lyric editor's preview: no footer, whose source picker would act on the song's own
-    /// lyrics.
+    /// lyrics, and the enlarged size, as the page it fills is wide.
     bare: bool,
 }
 
@@ -353,8 +353,9 @@ impl Render for LyricsView {
         let dark = theme.is_dark();
         let ink = ink(cx);
         let p = self.panels.read(cx);
-        // Theater shows them at the enlarged size, read from across the room.
-        let (expanded, theater) = (p.big || p.theater, p.theater);
+        // Theater shows them at the enlarged size, read from across the room; the editor's
+        // preview fills a page, so it does too.
+        let (expanded, theater) = (p.big || p.theater || self.bare, p.theater);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let song_secs = pb.song_secs();

@@ -29,6 +29,8 @@ pub enum Page {
     },
     /// The lyric editor (`/lyrics-editor`), for one song by its video id.
     Editor(String),
+    /// The lyrics team (`/team`): admins and review leads choose who reviews.
+    Team,
 }
 
 /// One search on the way back (`/search?q=..&cat=..` in the web UI's URL): the query and the tab
