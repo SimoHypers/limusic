@@ -16,9 +16,9 @@ use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
-use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _};
 use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
-use limusic_core::state::{is_local_playlist, AppState, RepeatMode, ON_REPEAT_ID};
+use limusic_core::state::{is_local_playlist, is_mix, AppState, RepeatMode, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
 use super::columns::{self, Col, Set};
@@ -31,7 +31,7 @@ use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
 use super::{cards, hover, motion, room};
 use crate::i18n::{t, tf};
-use crate::model::Playback;
+use crate::model::{Playback, Queue};
 use crate::theme;
 
 enum Data {
@@ -69,6 +69,14 @@ pub struct DetailPage {
     /// Each shelf's sideways scroll, by its place in the page's shelves.
     shelf_scroll: Vec<ScrollHandle>,
     now: Option<String>,
+    /// The mode the queue plays this page in, for the header's shuffle control: none while it plays
+    /// another page, or autoplay has moved past this page's end (`shuffle_now`).
+    shuffle: Option<Shuffle>,
+    /// The header's shuffle menu is open, so its chevron points back up and the click that closes
+    /// it reads as the same control.
+    shuffle_open: bool,
+    /// The engine's queue as the window sees it, which the shuffle control reads the mode from.
+    queue: Entity<Queue>,
     /// The description shown whole (More) rather than in two lines.
     expanded: bool,
     /// The album header's wash and what it was baked from, and the one it replaced (dropped a bake
@@ -142,6 +150,7 @@ impl DetailPage {
         state: Arc<AppState>,
         page: Page,
         playback: &Entity<Playback>,
+        queue: &Entity<Queue>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(playback, |this, pb, cx| {
@@ -152,6 +161,8 @@ impl DetailPage {
             }
         })
         .detach();
+        // Only a change of shuffle mode redraws the header, not every track start or append.
+        cx.observe(queue, |this, _, cx| this.read_shuffle(cx)).detach();
         // Only a change to this playlist's update redraws the page, not every import event.
         let imports = super::import::model(cx);
         cx.observe(&imports, |this, m, cx| {
@@ -185,6 +196,9 @@ impl DetailPage {
             more_failed: false,
             shelf_scroll: Vec::new(),
             now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
+            shuffle: None,
+            shuffle_open: false,
+            queue: queue.clone(),
             expanded: false,
             wash: None,
             spent: None,
@@ -280,7 +294,10 @@ impl DetailPage {
                         if let Data::Artist(a) = &data {
                             this.subscribed = Some(a.subscribed);
                         }
-                        this.data = Some(data)
+                        this.data = Some(data);
+                        // The queue may already play this page: the header's shuffle control
+                        // needs its mode now, not at the next queue event.
+                        this.read_shuffle(cx);
                     }
                     Err(e) => this.error = Some(e),
                 }
@@ -485,6 +502,43 @@ impl DetailPage {
                 (a.top_songs.clone(), None, a.name.clone().unwrap_or_default(), None)
             }
             None => Default::default(),
+        }
+    }
+
+    /// The YouTube playlist a queue started from this page is seeded with, which is what dynamic
+    /// shuffle draws its suggestions from: an album's audio playlist, or the playlist's own id.
+    /// "On Repeat" is a list kept on this machine, and an artist's page has none of its own.
+    fn queue_source(&self) -> Option<String> {
+        match &self.data {
+            Some(Data::Album(a)) => a.playlist_id.clone(),
+            Some(Data::Playlist(_)) => {
+                let Page::Playlist(id) = &self.page else { return None };
+                (id != ON_REPEAT_ID).then(|| id.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Take the mode the queue plays this page in from the mirror, redrawing only when it moved.
+    fn read_shuffle(&mut self, cx: &mut Context<Self>) {
+        let now = shuffle_now(self.queue.read(cx), self.queue_source().as_deref());
+        if now != self.shuffle {
+            self.shuffle = now;
+            cx.notify();
+        }
+    }
+
+    /// A pick from the header's shuffle menu (`shuffleFrom` in `player.svelte.ts`): the mode
+    /// already on changes nothing, the queue playing this page switches in place so the song
+    /// carries on, and anything else starts the page shuffled that way.
+    fn pick_shuffle(&mut self, mode: Shuffle, cx: &mut Context<Self>) {
+        let now = shuffle_now(self.queue.read(cx), self.queue_source().as_deref());
+        match shuffle_plan(now, mode) {
+            ShufflePlan::Noop => {}
+            ShufflePlan::InPlace(mode) => {
+                nav::run(cx, move |st| Box::pin(async move { st.set_shuffle_mode(mode).await }))
+            }
+            ShufflePlan::Start(mode) => self.play(None, true, Some(mode == Shuffle::Dynamic), cx),
         }
     }
 
@@ -852,8 +906,15 @@ impl DetailPage {
     /// Play the page from the song at `start` (its place in the playlist), or from the top. A
     /// sorted playlist plays in its sort, so it waits for every page first (`ready`): the queue is
     /// a snapshot, and the engine walking the rest in would bring them in YouTube's order. Shuffle
-    /// is not held: the engine shuffles the real order.
-    fn play(&mut self, start: Option<usize>, shuffle: bool, cx: &mut Context<Self>) {
+    /// is not held: the engine shuffles the real order. `dynamic` is the header's menu pick, which
+    /// implies shuffle either way; `None` leaves the mode to the sticky setting.
+    fn play(
+        &mut self,
+        start: Option<usize>,
+        shuffle: bool,
+        dynamic: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         // The rows on screen are the order being replaced: a click there names the wrong list.
         if self.resorting {
             return;
@@ -869,11 +930,11 @@ impl DetailPage {
         }
         // The newest play wins: a Play still waiting on the list must not replace it later.
         self.pending = None;
-        self.start(start, shuffle, cx);
+        self.start(start, shuffle, dynamic, cx);
     }
 
     /// Play now, in the sort on screen, with what is loaded.
-    fn start(&self, start: Option<usize>, shuffle: bool, cx: &mut App) {
+    fn start(&self, start: Option<usize>, shuffle: bool, dynamic: Option<bool>, cx: &mut App) {
         if let Some(item) = self.as_recent() {
             super::home::note_recent(&nav::state(cx), &item);
         }
@@ -886,7 +947,7 @@ impl DetailPage {
             src.3 = None; // walked in already, and the engine would walk YouTube's order
         }
         super::queue::remember_art(&src.2, self.art(), cx);
-        play_source(src, start, shuffle, cx)
+        play_source(src, start, shuffle, dynamic, cx)
     }
 
     /// Whether a play can start in the sort on screen: nothing ordered here, or every page and
@@ -911,7 +972,7 @@ impl DetailPage {
         if failed {
             super::toast::error(cx, t("toasts.partial_playlist_queued"));
         }
-        self.start(start, false, cx);
+        self.start(start, false, None, cx);
     }
 
     /// This device's play counts, read again each time (they change as you listen).
@@ -1178,7 +1239,7 @@ impl DetailPage {
     /// songs shown.
     fn play_artist(&self, shuffle: bool, cx: &mut App) {
         let Some(Data::Artist(a)) = &self.data else { return };
-        let Some(pid) = a.top_songs_id.clone() else { return self.start(None, shuffle, cx) };
+        let Some(pid) = a.top_songs_id.clone() else { return self.start(None, shuffle, None, cx) };
         let (fallback, name) = (a.top_songs.clone(), a.name.clone().unwrap_or_default());
         super::queue::remember_art(&name, self.art(), cx);
         nav::open_player(cx);
@@ -1323,13 +1384,16 @@ impl DetailPage {
                 // The web writes foreground on primary, dark on red in light themes: the theme's pair reads.
                 solid("play", "PlayIcon", t("player.play"), primary, on_primary, 24., cx)
                     .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
             )
-            .child(
-                outline("shuffle", "ShuffleIcon", t("common.shuffle"))
-                    .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, true, cx))),
-            )
+            .child(shuffle_control(
+                self.queue_source(),
+                self.shuffle,
+                self.shuffle_open,
+                none,
+                muted,
+                cx.entity().downgrade(),
+            ))
             .child(
                 select::toggle_button(
                     "album-select",
@@ -1563,13 +1627,16 @@ impl DetailPage {
                 solid("play", "PlayIcon", label, primary, on_primary, 24., cx)
                     .disabled(play_off)
                     .when(play_off, |b| b.cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.play(None, false, None, cx))),
             )
-            .child(
-                outline("shuffle", "ShuffleIcon", t("common.shuffle"))
-                    .disabled(none)
-                    .on_click(cx.listener(|this, _, _, cx| this.play(None, true, cx))),
-            )
+            .child(shuffle_control(
+                self.queue_source(),
+                self.shuffle,
+                self.shuffle_open,
+                none,
+                muted,
+                cx.entity().downgrade(),
+            ))
             .child(
                 select::toggle_button("playlist-select", self.selecting, none, this.clone(), cx)
                     .border_1()
@@ -2099,7 +2166,7 @@ impl DetailPage {
                 tracks::From::List,
                 cx,
                 move |_, cx| {
-                    let _ = this.update(cx, |this, cx| this.play(Some(i), false, cx));
+                    let _ = this.update(cx, |this, cx| this.play(Some(i), false, None, cx));
                 },
             )
         });
@@ -2247,7 +2314,7 @@ impl DetailPage {
                                 let range = ev.modifiers().shift;
                                 this.update(cx, |this, cx| this.pick(i, range, cx));
                             } else {
-                                this.update(cx, |this, cx| this.play(Some(i), false, cx));
+                                this.update(cx, |this, cx| this.play(Some(i), false, None, cx));
                             }
                         },
                     ))
@@ -2732,17 +2799,6 @@ fn solid(
         .font_weight(FontWeight::SEMIBOLD)
 }
 
-/// A header's bordered pill (`rounded-full border px-5 py-2.5 text-sm font-semibold`).
-fn outline(id: &'static str, icon_name: &'static str, label: String) -> Button {
-    button(id)
-        .outline()
-        .icon(Icon::new(Hi(icon_name)))
-        .label(label)
-        .h(px(40.))
-        .px(px(20.))
-        .font_weight(FontWeight::SEMIBOLD)
-}
-
 /// A header's ⋮ (`h-10 w-10 rounded-full border text-muted-foreground`): the page's menu, which
 /// starts from the item's own (`ItemMenu.svelte`) and adds what only the page can act on.
 fn more_button(
@@ -2883,7 +2939,13 @@ fn server_desc(key: Key, desc: bool) -> bool {
     desc && !matches!(key, Key::Plays | Key::Server(innertube::PlaylistSort::Default))
 }
 
-pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: &mut App) {
+pub(super) fn play_source(
+    src: Source,
+    start: Option<usize>,
+    shuffle: bool,
+    dynamic: Option<bool>,
+    cx: &mut App,
+) {
     let (items, source, name, more) = src;
     if items.is_empty() {
         return;
@@ -2891,9 +2953,138 @@ pub(super) fn play_source(src: Source, start: Option<usize>, shuffle: bool, cx: 
     nav::open_player(cx);
     nav::run(cx, move |st| {
         Box::pin(async move {
-            st.play_tracks(items, start, source, Some(name), shuffle, more, None).await
+            st.play_tracks(items, start, source, Some(name), shuffle, more, dynamic).await
         })
     });
+}
+
+/// The mode the queue plays `source` in, or none when it plays another page, or autoplay has moved
+/// past this page's end (`shuffleModeFor` and `playingFrom` in `player.svelte.ts`).
+fn shuffle_now(queue: &Queue, source: Option<&str>) -> Option<Shuffle> {
+    if queue.source_id.as_deref() != Some(source?) {
+        return None;
+    }
+    // The first row autoplay added ends this page: the queue still names it, but plays another.
+    if queue.items.get(queue.current).is_none_or(|row| row.autoplay) {
+        return None;
+    }
+    Some(match (queue.shuffle, queue.dynamic) {
+        (false, _) => Shuffle::Off,
+        (true, false) => Shuffle::On,
+        (true, true) => Shuffle::Dynamic,
+    })
+}
+
+/// Whether a page can offer dynamic shuffle: it needs a YouTube playlist behind it to seed the
+/// radio from. A playlist on this machine, On Repeat, an album on this machine and a mix (`VLRD…`)
+/// have none, the same rule core's `QueueState::dynamic_allowed` applies to the queue.
+fn shuffle_offer(source: Option<&str>) -> bool {
+    source.is_some_and(|id| id != ON_REPEAT_ID && !is_local_playlist(id) && !is_mix(Some(id)))
+}
+
+/// What a pick from a page's shuffle menu does (`shuffleFrom` in `player.svelte.ts`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ShufflePlan {
+    /// The mode is already on for the page that's playing.
+    Noop,
+    /// The queue plays this page: change its mode in place, and the song carries on.
+    InPlace(Shuffle),
+    /// The queue plays something else, or nothing: start this page from the top, shuffled.
+    Start(Shuffle),
+}
+
+fn shuffle_plan(now: Option<Shuffle>, mode: Shuffle) -> ShufflePlan {
+    match now {
+        Some(now) if now == mode => ShufflePlan::Noop,
+        Some(_) => ShufflePlan::InPlace(mode),
+        None => ShufflePlan::Start(mode),
+    }
+}
+
+/// A page header's Shuffle pill (`ShuffleMenu.svelte`): where the page has a radio to draw
+/// suggestions from, it opens the two modes, and where it has none it shuffles straight away as
+/// the button always has. It wears the dynamic mark once that is the mode on, and lights in the
+/// primary colour while the queue plays this page shuffled.
+fn shuffle_control(
+    source: Option<String>,
+    now: Option<Shuffle>,
+    open: bool,
+    disabled: bool,
+    muted: Hsla,
+    page: WeakEntity<DetailPage>,
+) -> AnyElement {
+    let offered = shuffle_offer(source.as_deref());
+    let dynamic = now == Some(Shuffle::Dynamic);
+    let lit = now.is_some_and(|mode| mode != Shuffle::Off);
+    let variant =
+        if lit { button("shuffle").primary().outline() } else { button("shuffle").outline() };
+    let pill = variant
+        .icon(Icon::new(Hi(if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" })))
+        .label(t("common.shuffle"))
+        .h(px(40.))
+        .px(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .tooltip(t(if dynamic { "player.dynamic_shuffle" } else { "common.shuffle" }))
+        .disabled(disabled)
+        // The chevron says the click opens a menu before it is clicked, and points back up while
+        // the menu is out, as the player view's does in the bar.
+        .when(offered, |pill| {
+            let chevron = if open { "ArrowUp01Icon" } else { "ArrowDown01Icon" };
+            pill.child(Icon::new(Hi(chevron)).size(px(14.)).text_color(muted))
+        });
+    if !offered {
+        return pill
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |this, cx| this.play(None, true, None, cx));
+            })
+            .into_any_element();
+    }
+    // Below the pill, left edges aligned, as the header's ⋯ opens its own.
+    let (in_menu, in_open) = (page.clone(), page);
+    pill.dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, cx| {
+        let (primary, muted) = (cx.theme().primary, cx.theme().muted_foreground);
+        let row = |mode: Shuffle, icon: &'static str, label: &'static str, hint: &'static str| {
+            let (on, page) = (now == Some(mode), in_menu.clone());
+            let (label, hint) = (t(label), t(hint));
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .when(on, |d| d.text_color(primary).font_weight(FontWeight::MEDIUM))
+                            .child(label.clone()),
+                    )
+                    .child(div().text_xs().text_color(muted).child(hint.clone()))
+            })
+            .icon(Icon::new(Hi(icon)))
+            .checked(on)
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |this, cx| this.pick_shuffle(mode, cx));
+            })
+        };
+        // The tick goes on the right, so each row keeps its own mark on the left.
+        menu.max_w(px(320.))
+            .check_side(Side::Right)
+            .item(row(Shuffle::On, "ShuffleIcon", "player.shuffle", "player.shuffle_hint"))
+            .item(row(
+                Shuffle::Dynamic,
+                "DynamicShuffleIcon",
+                "player.dynamic_shuffle",
+                "player.dynamic_shuffle_hint",
+            ))
+    })
+    .on_open_change(move |open, _, cx| {
+        let _ = in_open.update(cx, |this, cx| {
+            if this.shuffle_open != *open {
+                this.shuffle_open = *open;
+                cx.notify();
+            }
+        });
+    })
+    .into_any_element()
 }
 
 impl Render for DetailPage {
@@ -3004,6 +3195,88 @@ fn column_picker(page: &Entity<DetailPage>, cx: &mut App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A queue row as the mirror holds it: a video id, and whether autoplay added it.
+    fn row(video_id: &str, autoplay: bool) -> SongItem {
+        SongItem { video_id: video_id.into(), autoplay, ..Default::default() }
+    }
+
+    fn queue(source: Option<&str>, shuffle: bool, dynamic: bool, rows: Vec<SongItem>) -> Queue {
+        Queue {
+            items: rows,
+            shuffle,
+            dynamic,
+            source_id: source.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
+    /// The same queue with the playing row moved: what a page's queue looks like once autoplay has
+    /// taken it past the page's own songs.
+    fn at(mut q: Queue, current: usize) -> Queue {
+        q.current = current;
+        q
+    }
+
+    #[test]
+    fn shuffle_offer_needs_a_youtube_radio() {
+        // An album's audio playlist, or a playlist on YouTube: a radio to seed from.
+        assert!(shuffle_offer(Some("OLAK5uy_kAlbumAudioPlaylist")));
+        assert!(shuffle_offer(Some("PLREmix123")));
+        // A playlist on this machine, On Repeat's id, no page id at all, and a mix, which is all
+        // suggestions already, have none.
+        assert!(!shuffle_offer(Some("LOCALPLAYLIST:7")));
+        assert!(!shuffle_offer(Some(ON_REPEAT_ID)));
+        assert!(!shuffle_offer(None));
+        assert!(!shuffle_offer(Some("VLRDCLAK5uy_mix")));
+    }
+
+    #[test]
+    fn shuffle_snapshot_names_the_mode_playing_the_page() {
+        let rows = || vec![row("a", false), row("b", false)];
+        let playing = |shuffle, dynamic| queue(Some("PL1"), shuffle, dynamic, rows());
+        assert_eq!(shuffle_now(&playing(false, false), Some("PL1")), Some(Shuffle::Off));
+        assert_eq!(shuffle_now(&playing(true, false), Some("PL1")), Some(Shuffle::On));
+        assert_eq!(shuffle_now(&playing(true, true), Some("PL1")), Some(Shuffle::Dynamic));
+        // Another page's queue, or none: nothing to draw.
+        assert_eq!(shuffle_now(&playing(true, false), Some("PL2")), None);
+        assert_eq!(shuffle_now(&playing(true, false), None), None);
+        // Autoplay past this page's end keeps the page's id on the queue but plays something else.
+        let past = queue(Some("PL1"), true, false, vec![row("a", false), row("b", true)]);
+        assert_eq!(shuffle_now(&at(past, 1), Some("PL1")), None);
+        // An empty queue names a page but has no row to stand on.
+        assert_eq!(shuffle_now(&queue(Some("PL1"), true, false, Vec::new()), Some("PL1")), None);
+    }
+
+    #[test]
+    fn picking_the_mode_already_on_changes_nothing() {
+        let shuf = Shuffle::On;
+        let dyn_shuf = Shuffle::Dynamic;
+        assert_eq!(shuffle_plan(Some(shuf), shuf), ShufflePlan::Noop);
+        assert_eq!(shuffle_plan(Some(dyn_shuf), dyn_shuf), ShufflePlan::Noop);
+    }
+
+    #[test]
+    fn picking_another_mode_switches_in_place_while_the_page_plays() {
+        assert_eq!(
+            shuffle_plan(Some(Shuffle::On), Shuffle::Dynamic),
+            ShufflePlan::InPlace(Shuffle::Dynamic)
+        );
+        assert_eq!(
+            shuffle_plan(Some(Shuffle::Off), Shuffle::On),
+            ShufflePlan::InPlace(Shuffle::On)
+        );
+        assert_eq!(
+            shuffle_plan(Some(Shuffle::Dynamic), Shuffle::On),
+            ShufflePlan::InPlace(Shuffle::On)
+        );
+    }
+
+    #[test]
+    fn picking_a_mode_from_another_page_starts_the_page() {
+        assert_eq!(shuffle_plan(None, Shuffle::On), ShufflePlan::Start(Shuffle::On));
+        assert_eq!(shuffle_plan(None, Shuffle::Dynamic), ShufflePlan::Start(Shuffle::Dynamic));
+    }
 
     #[test]
     fn a_title_takes_the_largest_size_that_fits() {

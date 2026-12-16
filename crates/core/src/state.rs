@@ -7405,7 +7405,7 @@ fn append_page(q: &mut QueueState, page: Vec<SongItem>, playing: bool, whole: bo
 /// A mix (`RD…`, reached as the `VLRD…` browseId) is a generated, effectively endless feed rather
 /// than a playlist with an end, and `extend_queue_radio` already tops the queue up from its tail.
 /// Walking its continuations would fetch page after page for no gain.
-fn is_mix(source_id: Option<&str>) -> bool {
+pub fn is_mix(source_id: Option<&str>) -> bool {
     source_id.is_some_and(|id| id.strip_prefix("VL").unwrap_or(id).starts_with("RD"))
 }
 

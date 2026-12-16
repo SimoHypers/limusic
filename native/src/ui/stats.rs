@@ -483,6 +483,7 @@ impl StatsPage {
                         ((*all).clone(), None, t("stats.top_songs"), None),
                         Some(i),
                         false,
+                        None,
                         cx,
                     )
                 },

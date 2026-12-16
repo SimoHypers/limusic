@@ -947,7 +947,8 @@ impl Shell {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 if self.detail.as_ref().is_none_or(|d| *d.read(cx).page() != page) {
                     let (state, pb) = (self.state.clone(), self.models.playback.clone());
-                    self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, cx)));
+                    let queue = self.models.queue.clone();
+                    self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, &queue, cx)));
                 }
             }
             Page::Grid { .. } => {
