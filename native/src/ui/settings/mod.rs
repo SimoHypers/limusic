@@ -59,18 +59,20 @@ pub(super) enum Tab {
     Playback,
     Discord,
     Scrobbling,
+    Devices,
     Contributing,
     Data,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 9] = [
         Tab::General,
         Tab::Themes,
         Tab::Playback,
         Tab::Discord,
         Tab::Scrobbling,
+        Tab::Devices,
         Tab::Contributing,
         Tab::Data,
         Tab::About,
@@ -84,6 +86,7 @@ impl Tab {
             Tab::Playback => "playback",
             Tab::Discord => "discord",
             Tab::Scrobbling => "scrobbling",
+            Tab::Devices => "devices",
             Tab::Contributing => "contributing",
             Tab::Data => "data",
             Tab::About => "about",
@@ -97,6 +100,7 @@ impl Tab {
             Tab::Playback => "PlayCircleIcon",
             Tab::Discord => "DiscordIcon",
             Tab::Scrobbling => "LastFmIcon",
+            Tab::Devices => "ComputerPhoneSyncIcon",
             Tab::Contributing => "MicVocalIcon",
             Tab::Data => "Database02Icon",
             Tab::About => "InformationCircleIcon",
@@ -195,6 +199,8 @@ pub(super) struct Settings {
     scrob: scrobbling::Scrobbling,
     /// Contributing: the account and lists, kept while the dialog is open.
     contrib: Option<Entity<contributing::Contributing>>,
+    /// Devices: the link's page, kept while the dialog is open.
+    devices: Option<Entity<super::devices::DevicesPage>>,
     _subs: Vec<Subscription>,
 }
 
@@ -271,6 +277,7 @@ impl Settings {
             open_select: None,
             scrob,
             contrib: None,
+            devices: None,
             _subs: subs,
         };
         this.subscribe_inputs(cx);
@@ -558,6 +565,13 @@ impl Settings {
                     cx.new(|cx| contributing::Contributing::new(st, window, cx))
                 });
                 vec![Section::bare(gpui::AnyView::from(c.clone()))]
+            }
+            Tab::Devices => {
+                let d = self.devices.get_or_insert_with(|| {
+                    let st = self.state.clone();
+                    cx.new(|cx| super::devices::DevicesPage::new(st, window, cx))
+                });
+                vec![Section::bare(gpui::AnyView::from(d.clone()))]
             }
             Tab::Data => self.data(window, cx),
             Tab::About => self.about(window, cx),

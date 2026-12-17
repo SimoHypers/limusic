@@ -1955,6 +1955,26 @@ of the chrome (pointer, key, click, dock hover, play, leaving the window, window
 theater) passes through `Calm`, and the pointer comes back with it. A GPUI release with a public
 cursor hide replaces `pointer::set_hidden` and this decision's platform half.
 
+### D99. Linked devices are a player-bar button and a Settings tab, and every computer can join a link (2026-12-18, maintainer)
+**Decision:** device link's entry point is a button in the player bar, right of the volume, shown
+before anything is linked (`devices::bar_button`), whose popover opens centred above it and moves
+the music to any device; its home is Settings › Devices (`devices::DevicesPage`, drawn in the tab
+as Contributing is). A page of its own was tried first and the maintainer moved it into Settings. A computer can enter a pairing code as well
+as show one (`LinkSession::join_with_code`, the `pair_claim` a phone already sends), so several
+computers and phones share one link, up to the server's eight devices. One device plays at a time
+across the whole link: starting music anywhere moves it there and every other device becomes its
+remote. A computer that joins another link leaves its old one, and the devices on that one stay
+linked to each other. While the bar shows another device, it hides this computer's volume.
+**Why:** the maintainer asked for a full redesign of the feature and for more than one computer per
+link. The server and the protocol already allowed it (link rooms are keyed by a secret and hold any
+eight devices); only the desktop could not claim a code. A feature that is only in Settings is not
+found unless it has its own tab, and a button that appears only after linking hides how to link.
+**Binds:** nothing on the wire changes in this pass. Telling a phone from a computer (an icon and a
+"Play on phone" label per kind), renaming a device while the others are connected, "Play on..." in
+the song menus and a QR code all need the protocol, the sync server and the phone app, and go on a
+branch of their own. Until then every other device draws the same `MonitorSmartphoneIcon` and is
+named by what it calls itself.
+
 ### D100. Home's Shortcuts are the listener's launchpad under the chips, in their covers' colours (2026-12-18, maintainer's brief)
 
 Refines D57, D61.

@@ -19,6 +19,7 @@ mod columns;
 mod comments;
 mod covers;
 mod detail;
+mod devices;
 mod editor;
 mod effects;
 mod grid;
@@ -145,6 +146,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
     together::init(cx);
+    devices::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
@@ -244,6 +246,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     }
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
+                    devices::on_event(&name, &v, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
@@ -320,6 +323,8 @@ fn main_window(
         let keys = keys::init(shell.downgrade(), cx);
         let shell = Some((shell, keys));
         cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
+        // A device's share question that came while there was no window to ask in.
+        devices::reask(cx);
     }
     Ok(window)
 }
@@ -411,6 +416,16 @@ pub(super) fn open_contributing(cx: &mut App) {
             let _ = w.update(cx, |_, window, cx| {
                 open_settings_at(settings::Tab::Contributing, window, cx)
             });
+        }
+    });
+}
+
+/// Settings on Devices, from the player bar's devices button. Deferred, as above.
+pub(super) fn open_devices(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(w) = cx.active_window() {
+            let _ =
+                w.update(cx, |_, window, cx| open_settings_at(settings::Tab::Devices, window, cx));
         }
     });
 }
@@ -1029,6 +1044,7 @@ impl Shell {
                     self.team = Some(cx.new(|cx| team::TeamPage::new(st, window, cx)));
                 }
             },
+
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
@@ -1354,6 +1370,7 @@ impl Render for Shell {
             (Page::Team, _) => {
                 self.team.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
+
             _ => AnyView::from(self.home.clone()),
         };
 

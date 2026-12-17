@@ -11,6 +11,7 @@
 //! Listen Together session it holds no reference to `AppState`; what it needs done to the player
 //! goes out as a [`LinkCommand`] that a bridge task in `lib.rs` applies.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -99,6 +100,8 @@ struct LinkConfig {
 }
 
 const SETTING: &str = "device_link";
+/// When this desktop last saw each other device online: `{device id: unix ms}`.
+const SEEN: &str = "device_link_seen";
 
 /// How long the server gets to answer `join_link` or `pair_start`. An older server ignores both.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -143,6 +146,14 @@ struct Inner {
     lost_at: Option<i64>,
     host_lost_at: Option<i64>,
     outbound: Option<mpsc::UnboundedSender<ClientMessage>>,
+    /// "Enter a code" is trading a code for a link ([`LinkSession::join_with_code`]).
+    claiming: bool,
+    /// Why the last code entered here did not link: `code_invalid`, `unreachable`, `unsupported`
+    /// or `same_link`, as the UI's status. Cleared on the next try.
+    claim_failed: Option<&'static str>,
+    /// When this desktop last saw each other device online (unix ms), kept in [`SEEN`]: the
+    /// server only says whether a device is online now.
+    seen: HashMap<String, i64>,
 }
 
 impl Inner {
@@ -160,6 +171,19 @@ impl Inner {
     fn others(&self) -> usize {
         self.room.users.iter().filter(|u| u.user_id != self.me()).count()
     }
+    /// Every other device online right now was seen now.
+    fn saw_online(&mut self) {
+        let now = now_ms();
+        let me = self.me().to_string();
+        for u in self.room.users.iter().filter(|u| u.is_connected && u.user_id != me) {
+            self.seen.insert(u.user_id.clone(), now);
+        }
+    }
+    fn saw(&mut self, id: &str) {
+        if id != self.me() {
+            self.seen.insert(id.to_string(), now_ms());
+        }
+    }
 }
 
 pub struct LinkSession {
@@ -169,6 +193,9 @@ pub struct LinkSession {
     cmd_tx: mpsc::UnboundedSender<LinkCommand>,
     /// Bumped to cancel the running connection loop.
     gen: AtomicU64,
+    /// Bumped by each code entered and by every teardown: a claim that answers after either
+    /// changes nothing.
+    claim_gen: AtomicU64,
     name: String,
     /// History, searches and the look shared with the other devices (`sync.rs`). Locked after
     /// `inner` when both are needed, never before.
@@ -183,12 +210,15 @@ impl LinkSession {
             .and_then(|s| serde_json::from_str::<LinkConfig>(&s).ok())
             .map(|c| LinkConfig { server: stored_url(c.server), ..c });
         let name = gethostname::gethostname().to_string_lossy().trim().to_string();
+        let seen =
+            db.get_setting(SEEN).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let s = Arc::new(LinkSession {
             app,
             db,
-            inner: Mutex::new(Inner { config, ..Inner::default() }),
+            inner: Mutex::new(Inner { config, seen, ..Inner::default() }),
             cmd_tx,
             gen: AtomicU64::new(0),
+            claim_gen: AtomicU64::new(0),
             name: if name.is_empty() { "Limusic desktop".into() } else { name },
             sync: Mutex::default(),
         });
@@ -418,6 +448,12 @@ impl LinkSession {
 
     /// Leave the room and delete the link.
     pub fn forget(&self) {
+        self.drop_link();
+        self.emit_state();
+    }
+
+    fn drop_link(&self) {
+        self.claim_gen.fetch_add(1, Ordering::SeqCst);
         {
             let mut inner = self.lock();
             inner.send(ClientMessage::LeaveRoom);
@@ -425,8 +461,68 @@ impl LinkSession {
         }
         self.gen.fetch_add(1, Ordering::SeqCst);
         self.db.delete_setting(SETTING);
+        self.db.delete_setting(SEEN);
         self.sync_forget(None);
+    }
+
+    /// "Enter a code": join the link another device shows a pairing code for (`CODE`, or
+    /// `CODE@host` on a server of its own), so several computers and phones share one link. The
+    /// code is traded for the link's secret on a socket of its own, as a phone does. A link this
+    /// desktop was in is left first, and its other devices stay on it.
+    pub fn join_with_code(self: &Arc<Self>, raw: &str) {
+        let invite = crate::listentogether::invite::parse(raw)
+            .filter(|i| !i.code.is_empty() && i.code.chars().all(|c| c.is_ascii_alphanumeric()));
+        {
+            let mut inner = self.lock();
+            if inner.claiming {
+                return;
+            }
+            inner.claim_failed = None;
+            if invite.is_none() {
+                inner.claim_failed = Some("code_invalid");
+            }
+            inner.claiming = invite.is_some();
+        }
         self.emit_state();
+        let Some(invite) = invite else { return };
+        let attempt = self.claim_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            let server = stored_url(invite.server);
+            let got = claim(&server, &invite.code).await;
+            // The link was left, or another code entered, while this one was out.
+            if me.claim_gen.load(Ordering::SeqCst) != attempt {
+                return;
+            }
+            let secret = match got {
+                Ok(secret) if me.lock().config.as_ref().is_some_and(|c| c.secret == secret) => {
+                    Err("same_link")
+                }
+                other => other,
+            };
+            match secret {
+                Ok(secret) => {
+                    // No state goes out in between: the page would flash "nothing linked".
+                    if me.linked() {
+                        me.drop_link();
+                    }
+                    let config = LinkConfig { secret, server, device_id: new_device_id() };
+                    me.db.set_setting(SETTING, &serde_json::to_string(&config).unwrap_or_default());
+                    {
+                        let mut inner = me.lock();
+                        inner.config = Some(config);
+                        inner.claiming = false;
+                    }
+                    me.connect();
+                }
+                Err(why) => {
+                    let mut inner = me.lock();
+                    inner.claiming = false;
+                    inner.claim_failed = Some(why);
+                }
+            }
+            me.emit_state();
+        });
     }
 
     /// The UI's view (the `link-state` event).
@@ -457,6 +553,7 @@ impl LinkSession {
                     "share": shares.get(&u.user_id).copied().flatten(),
                     // Its last hello's history flag; null until it said hello.
                     "theyShare": theirs.get(&u.user_id).copied(),
+                    "lastSeen": (!u.is_connected).then(|| inner.seen.get(&u.user_id)).flatten(),
                 })
             })
             .collect();
@@ -484,6 +581,9 @@ impl LinkSession {
             // A device waiting on "share history and searches with it?".
             "prompt": prompt.map(|u| serde_json::json!({ "id": u.user_id, "name": u.username })),
             "matchTheme": self.match_theme(),
+            // "Enter a code": under way, or why the last one did not link.
+            "claiming": inner.claiming,
+            "claimFailed": inner.claim_failed,
         })
     }
 
@@ -494,6 +594,10 @@ impl LinkSession {
             tokio::time::sleep(RECONNECT_GRACE + Duration::from_millis(100)).await;
             let _ = tx.send(LinkCommand::Changed);
         });
+    }
+
+    fn keep_seen(&self, inner: &Inner) {
+        self.db.set_setting(SEEN, &serde_json::to_string(&inner.seen).unwrap_or_default());
     }
 
     fn emit_state(&self) {
@@ -615,6 +719,8 @@ impl LinkSession {
                         let mut inner = self.lock();
                         if inner.joined {
                             inner.lost_at = Some(now_ms());
+                            inner.saw_online();
+                            self.keep_seen(&inner);
                             self.recheck_after_grace();
                         }
                         inner.outbound = None;
@@ -654,6 +760,8 @@ impl LinkSession {
         // Sync goes out once the lock is let go: a peer that came online, or a `sync_*` action.
         let mut hello: Option<String> = None;
         let mut sync: Option<(String, serde_json::Value)> = None;
+        // `seen` changed and goes to the database.
+        let mut seen = false;
         {
             let mut inner = self.lock();
             match sm {
@@ -670,6 +778,8 @@ impl LinkSession {
                     inner.joined = true;
                     inner.connecting = false;
                     inner.failed = None;
+                    inner.saw_online();
+                    seen = true;
                     self.sync_rejoined();
                     if inner.want_pair {
                         inner.send(ClientMessage::PairStart);
@@ -696,10 +806,13 @@ impl LinkSession {
                     if user.user_id != inner.me() {
                         hello = Some(user.user_id.clone());
                     }
+                    inner.saw(&user.user_id);
+                    seen = true;
                     inner.room.users.push(user);
                 }
                 ServerMessage::UserLeft { user_id } => {
                     inner.room.users.retain(|u| u.user_id != user_id);
+                    seen = inner.seen.remove(&user_id).is_some();
                     if inner.room.host_id == user_id {
                         inner.room.host_id.clear();
                         inner.room.is_playing = false;
@@ -712,6 +825,8 @@ impl LinkSession {
                         inner.host_lost_at = Some(now_ms());
                         self.recheck_after_grace();
                     }
+                    inner.saw(&user_id);
+                    seen = true;
                     set_online(&mut inner.room.users, &user_id, false)
                 }
                 ServerMessage::UserReconnected { user_id } => {
@@ -719,6 +834,8 @@ impl LinkSession {
                         inner.host_lost_at = None;
                     }
                     set_online(&mut inner.room.users, &user_id, true);
+                    inner.saw(&user_id);
+                    seen = true;
                     if user_id != inner.me() {
                         hello = Some(user_id);
                     }
@@ -775,8 +892,11 @@ impl LinkSession {
                 }
                 ServerMessage::Kicked { .. } => {
                     // Unlinked from another device.
+                    self.claim_gen.fetch_add(1, Ordering::SeqCst);
                     *inner = Inner::default();
                     self.db.delete_setting(SETTING);
+                    self.db.delete_setting(SEEN);
+                    seen = false;
                     self.sync_forget(None);
                     self.gen.fetch_add(1, Ordering::SeqCst);
                     stop = true;
@@ -803,6 +923,9 @@ impl LinkSession {
                 | ServerMessage::GuestControl { .. }
                 | ServerMessage::Paired { .. } => return false,
             }
+            if seen {
+                self.keep_seen(&inner);
+            }
         }
         if alone {
             self.forget();
@@ -817,6 +940,41 @@ impl LinkSession {
         self.emit_state();
         stop
     }
+}
+
+/// Trade a pairing code for its link's secret, on a socket that joins nothing (the server allows
+/// a claim only from one that is in no room).
+async fn claim(server: &str, code: &str) -> Result<String, &'static str> {
+    let url = if server.is_empty() { DEFAULT_SERVER } else { server };
+    // A server of the user's own that never answers may predate linking; the default does not.
+    let silent = if server.is_empty() { "unreachable" } else { "unsupported" };
+    let ws = match tokio::time::timeout(PAIR_DEADLINE, connect_ws(url)).await {
+        Ok(Ok(ws)) => ws,
+        _ => return Err("unreachable"),
+    };
+    let (mut sink, mut read) = ws.split();
+    let line = ClientMessage::PairClaim { code: code.to_string() }.to_json();
+    if sink.send(Message::Text(line.into())).await.is_err() {
+        return Err("unreachable");
+    }
+    let reply = tokio::time::timeout(REPLY_TIMEOUT, async {
+        while let Some(Ok(m)) = read.next().await {
+            let Message::Text(t) = m else { continue };
+            match serde_json::from_str::<ServerMessage>(&t) {
+                Ok(ServerMessage::Paired { secret }) => return Ok(secret),
+                Ok(ServerMessage::Error { code, .. }) if code == "pair_code_invalid" => {
+                    return Err("code_invalid")
+                }
+                Ok(ServerMessage::Error { .. }) => return Err(silent),
+                _ => {}
+            }
+        }
+        Err("unreachable")
+    })
+    .await
+    .unwrap_or(Err(silent));
+    let _ = sink.close().await;
+    reply
 }
 
 fn now_ms() -> i64 {
@@ -903,6 +1061,32 @@ mod tests {
             duration_ms: 0,
             queued_by: None,
         }
+    }
+
+    #[test]
+    fn seen_keeps_the_other_devices_online_now() {
+        let user = |id: &str, on: bool| User {
+            user_id: id.into(),
+            username: id.into(),
+            is_host: false,
+            is_connected: on,
+        };
+        let mut inner = Inner {
+            config: Some(LinkConfig {
+                secret: String::new(),
+                server: String::new(),
+                device_id: "me".into(),
+            }),
+            ..Inner::default()
+        };
+        inner.room.users = vec![user("me", true), user("phone", true), user("pc", false)];
+        inner.seen.insert("pc".into(), 5);
+        inner.saw_online();
+        assert!(inner.seen["phone"] > 5);
+        assert_eq!(inner.seen["pc"], 5, "an offline device keeps when it went");
+        assert!(!inner.seen.contains_key("me"));
+        inner.saw("me");
+        assert!(!inner.seen.contains_key("me"));
     }
 
     #[test]

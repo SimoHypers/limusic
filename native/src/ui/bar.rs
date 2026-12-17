@@ -259,6 +259,8 @@ impl PlayerBar {
         .detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
+        // The devices button names the device the bar controls.
+        cx.observe(&super::devices::model(cx), |_, _, cx| cx.notify()).detach();
         // Karaoke's dot: redrawn only when it changes, not on each progress step.
         cx.observe(&super::karaoke::model(cx), |this, _, cx| {
             let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
@@ -1124,13 +1126,17 @@ impl Render for PlayerBar {
                 cx,
                 self.panels(|p| p.set_player(!p.player)),
             ));
+        // While the bar shows another device, this computer's level is not the one heard there.
+        let remote = super::devices::model(cx).read(cx).remote();
         let right = div()
             .flex_1()
             .flex()
             .items_center()
             .justify_end()
             .gap_3()
-            .child(volume_group)
+            .when(!remote, |d| d.child(volume_group))
+            // Right of the level, which hangs out to the left of the speaker.
+            .child(super::devices::bar_button(cx))
             .child(views);
 
         let mut center = div()
