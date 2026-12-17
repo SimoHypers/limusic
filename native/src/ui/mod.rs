@@ -110,8 +110,15 @@ const PANEL_W: f32 = 320.;
 
 pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) {
     // What happened before the window listened, then only what changes after: drop the events
-    // already queued, since the snapshot is at least as new as each of them.
-    while rx.try_recv().is_ok() {}
+    // already queued, since the snapshot is at least as new as each of them. A link handed in
+    // before the window existed is no snapshot, and is kept until the shell is up: the native
+    // shape of the Tauri app's `LAUNCH_ARGS` (#348).
+    let mut handed: Vec<Vec<String>> = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        if let Msg::OpenLink(args) = msg {
+            handed.push(args);
+        }
+    }
     let (pb, q) =
         rt::block_on(async { (state.playback_snapshot().await, state.queue_snapshot().await) });
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
@@ -157,6 +164,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let main = gpui::AnyWindowHandle::from(window);
     let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
 
+    // A link the app was started with, once there is a shell to open it in.
+    for args in handed {
+        open_link_args(args, cx);
+    }
+
     crate::probe::watch(cx);
     // Closing the main window quits, and quitting saves where the song was. Not when the mini
     // player or the tray stands in for it (`Main::window` is `None` then), nor when the mini player
@@ -179,6 +191,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
                 Msg::Raise => show_main(cx),
+                Msg::OpenLink(args) => open_link_args(args, cx),
                 Msg::Quit => cx.quit(),
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.
@@ -351,6 +364,20 @@ pub(crate) fn show_main(cx: &mut App) {
         // Still in the tray, which can try again.
         Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
     }
+}
+
+/// A link handed in from outside (#348), the window's answer to the Tauri app's `open-link`
+/// (`LinkDialog.svelte`'s `fromArgs`): show the window, then open what the arguments carry the way
+/// the titlebar's field and the palette open a pasted one. Nothing to open, or no link among them,
+/// says so as a paste does.
+fn open_link_args(args: Vec<String>, cx: &mut App) {
+    show_main(cx);
+    let Some(window) = cx.global::<Main>().window else { return };
+    let _ = window.update(cx, |_, window, cx| match palette::launch(&args) {
+        palette::Launch::Open(link) => palette::open_link(link, window, cx),
+        palette::Launch::Invalid => toast::error(cx, t("dialogs.link.invalid_link")),
+        palette::Launch::Nothing => {}
+    });
 }
 
 /// The main window and its shell. The shell is kept while the mini player stands in for the
