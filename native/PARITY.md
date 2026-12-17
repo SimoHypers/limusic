@@ -254,7 +254,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Block artist (68072505)
 - [x] Share
 - [ ] Add shortcut
-- [ ] Dynamic shuffle
+- [x] Dynamic shuffle (789b0818)
 - [ ] Explicit mark
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
