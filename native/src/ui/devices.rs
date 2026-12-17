@@ -142,7 +142,11 @@ pub fn on_event(name: &str, v: &Value, cx: &mut App) {
 /// "Share with <device>?" (`LinkSharePrompt.svelte`), over the main window. Only its two buttons
 /// close it: a close any other way would leave the engine asking again.
 fn ask_share(id: String, name: String, cx: &mut App) {
-    let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) else { return };
+    let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) else {
+        // In the tray or the mini player: asked again when a main window is back (`reask`).
+        model(cx).update(cx, |l, _| l.asking = None);
+        return;
+    };
     // Untyped: a typed handle's update holds the kit root, which the dialog reads.
     let _ = gpui::AnyWindowHandle::from(w).update(cx, |_, window, cx| {
         window.open_dialog(cx, move |dialog, window, cx| {
@@ -197,6 +201,19 @@ fn ask_share(id: String, name: String, cx: &mut App) {
                 )
         });
     });
+}
+
+/// The share question that could not be shown when it came, once a main window is open.
+pub fn reask(cx: &mut App) {
+    let link = model(cx);
+    let l = link.read(cx);
+    let Some(id) = l.snap["prompt"]["id"].as_str().map(str::to_owned) else { return };
+    if l.asking.is_some() {
+        return;
+    }
+    let name = l.snap["prompt"]["name"].as_str().unwrap_or_default().to_owned();
+    link.update(cx, |l, _| l.asking = Some(id.clone()));
+    cx.defer(move |cx| ask_share(id, name, cx));
 }
 
 /// Move the music to `id`, or here when it is empty (`link_play_on`).
@@ -499,7 +516,8 @@ impl DevicesPage {
         let subs = vec![
             cx.observe_in(&link, window, |this, link, window, cx| {
                 let l = link.read(cx);
-                if l.pairing().is_some() || l.failed().is_some() || !l.linked() {
+                let ended = l.snap["error"].is_string();
+                if l.pairing().is_some() || l.failed().is_some() || !l.linked() || ended {
                     this.waiting = false;
                 }
                 // A code that worked has done its job.
@@ -552,6 +570,13 @@ impl DevicesPage {
             }
         })
         .detach();
+    }
+
+    /// Cancel on a code: a linked computer keeps its link, so nothing else says the wait is over.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.waiting = false;
+        self.state.link.cancel_pairing();
+        cx.notify();
     }
 
     fn join(&mut self, cx: &mut Context<Self>) {
@@ -1037,7 +1062,7 @@ impl DevicesPage {
                                         .ghost()
                                         .px_3()
                                         .label(t("common.cancel"))
-                                        .on_click(|_, _, cx| nav::state(cx).link.cancel_pairing()),
+                                        .on_click(cx.listener(|p, _, _, cx| p.cancel(cx))),
                                 ),
                         );
                 }
@@ -1062,7 +1087,7 @@ impl DevicesPage {
                                     .ghost()
                                     .px_3()
                                     .label(t("common.cancel"))
-                                    .on_click(|_, _, cx| nav::state(cx).link.cancel_pairing()),
+                                    .on_click(cx.listener(|p, _, _, cx| p.cancel(cx))),
                             ),
                     );
                 }

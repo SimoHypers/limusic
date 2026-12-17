@@ -318,6 +318,8 @@ fn main_window(
         let keys = keys::init(shell.downgrade(), cx);
         let shell = Some((shell, keys));
         cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
+        // A device's share question that came while there was no window to ask in.
+        devices::reask(cx);
     }
     Ok(window)
 }

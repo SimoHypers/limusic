@@ -193,6 +193,9 @@ pub struct LinkSession {
     cmd_tx: mpsc::UnboundedSender<LinkCommand>,
     /// Bumped to cancel the running connection loop.
     gen: AtomicU64,
+    /// Bumped by each code entered and by every teardown: a claim that answers after either
+    /// changes nothing.
+    claim_gen: AtomicU64,
     name: String,
     /// History, searches and the look shared with the other devices (`sync.rs`). Locked after
     /// `inner` when both are needed, never before.
@@ -215,6 +218,7 @@ impl LinkSession {
             inner: Mutex::new(Inner { config, seen, ..Inner::default() }),
             cmd_tx,
             gen: AtomicU64::new(0),
+            claim_gen: AtomicU64::new(0),
             name: if name.is_empty() { "Limusic desktop".into() } else { name },
             sync: Mutex::default(),
         });
@@ -449,6 +453,7 @@ impl LinkSession {
     }
 
     fn drop_link(&self) {
+        self.claim_gen.fetch_add(1, Ordering::SeqCst);
         {
             let mut inner = self.lock();
             inner.send(ClientMessage::LeaveRoom);
@@ -480,10 +485,15 @@ impl LinkSession {
         }
         self.emit_state();
         let Some(invite) = invite else { return };
+        let attempt = self.claim_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let me = self.clone();
         crate::rt::spawn(async move {
             let server = stored_url(invite.server);
             let got = claim(&server, &invite.code).await;
+            // The link was left, or another code entered, while this one was out.
+            if me.claim_gen.load(Ordering::SeqCst) != attempt {
+                return;
+            }
             let secret = match got {
                 Ok(secret) if me.lock().config.as_ref().is_some_and(|c| c.secret == secret) => {
                     Err("same_link")
@@ -882,6 +892,7 @@ impl LinkSession {
                 }
                 ServerMessage::Kicked { .. } => {
                     // Unlinked from another device.
+                    self.claim_gen.fetch_add(1, Ordering::SeqCst);
                     *inner = Inner::default();
                     self.db.delete_setting(SETTING);
                     self.db.delete_setting(SEEN);
