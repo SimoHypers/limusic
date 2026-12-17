@@ -8,11 +8,11 @@
 //! The box is 16:9 (`aspect-video`) whenever the playing track is a video the user wants shown,
 //! with the cover inside it until the first frame; the frames fade in over it, and a new song's
 //! fade back out over its cover. A video that never comes (`video-failed`) gives the cover its
-//! own layout back. So there is never a black box (D39), where the web shows one until mpv's
-//! first frame.
+//! own layout back for that attempt, and the next one (a replay, or the engine's retry after a
+//! fresh resolve) asks for the picture again. So there is never a black box (D39), where the web
+//! shows one until mpv's first frame.
 
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -46,8 +46,10 @@ pub struct Videos {
     pub want: bool,
     /// The side just picked, held while the other version is fetched (a second or two).
     pub switching: Option<bool>,
-    /// Videos the engine gave up on: their track is drawn as a song.
-    failed: HashSet<String>,
+    /// The video the engine gave up on for the attempt now playing. Its track takes the cover's
+    /// layout back until a `video-ready` starts the next attempt, which is what the web's own
+    /// error handler does by forgetting the URL it just failed.
+    failed: Option<String>,
     /// Theater's cinema: the picture fills the screen, the strip and the dock over it.
     pub cinema: bool,
     pub frames: VideoFrames,
@@ -56,14 +58,45 @@ pub struct Videos {
 impl Videos {
     /// The stage lays out the video's box for `now`.
     pub fn on_stage(&self, now: Option<&SongItem>) -> bool {
-        self.music_videos
-            && self.want
-            && now.is_some_and(|s| s.is_video && !self.failed.contains(&s.video_id))
+        stage_picture(self.music_videos, self.want, now, self.failed.as_deref())
     }
 
     /// Which side of Song/Video is lit: the user's choice, not what is on screen yet.
     pub fn side(&self, now: Option<&SongItem>) -> bool {
         self.switching.unwrap_or_else(|| now.is_some_and(|s| s.is_video) && self.want)
+    }
+}
+
+/// Whether the stage lays out the picture's box for `now`: music videos on, the user asking for
+/// the picture, and this attempt's video not the one the engine gave up on. A refused picture
+/// keeps the cover's own layout and hands the offscreen render path no box, which is what asking
+/// it for a picture on every paint would cost; only a fresh attempt asks again.
+fn stage_picture(
+    music_videos: bool,
+    want: bool,
+    now: Option<&SongItem>,
+    failed: Option<&str>,
+) -> bool {
+    music_videos && want && now.is_some_and(|s| s.is_video && failed != Some(s.video_id.as_str()))
+}
+
+/// The engine's picture events on the one attempt standing: `video-failed` refuses it until the
+/// next, `video-ready` (a replay, or the retry after a fresh resolve) starts that next one. `true`
+/// when the stage's idea of the attempt changed and the window must redraw.
+fn picture_event(failed: &mut Option<String>, name: &str, id: &str, playing: Option<&str>) -> bool {
+    match name {
+        // A resolve that outlived its track fails after a skip: it belongs to no attempt here,
+        // and recording it would lift the refusal of the one that is playing.
+        "video-failed" if playing == Some(id) => {
+            let changed = failed.as_deref() != Some(id);
+            *failed = Some(id.to_owned());
+            changed
+        }
+        "video-ready" if failed.as_deref() == Some(id) => {
+            *failed = None;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -182,7 +215,7 @@ pub fn init(
         music_videos,
         want: true,
         switching: None,
-        failed: HashSet::new(),
+        failed: None,
         cinema: false,
         frames: frames.clone(),
     });
@@ -216,14 +249,14 @@ pub fn init(
 
 /// The engine's video events.
 pub fn on_event(videos: &Entity<Videos>, name: &str, id: Option<&str>, cx: &mut App) {
-    if name == "video-failed" {
-        if let Some(id) = id {
-            videos.update(cx, |v, cx| {
-                v.failed.insert(id.to_owned());
-                cx.notify();
-            });
+    let Some(id) = id else { return };
+    let now = cx.global::<Ui>().playback.read(cx).now.clone();
+    let playing = now.as_ref().map(|s| s.video_id.as_str());
+    videos.update(cx, |v, cx| {
+        if picture_event(&mut v.failed, name, id, playing) {
+            cx.notify();
         }
-    }
+    });
 }
 
 /// A frame as GPUI's picture (GPUI keeps pictures as BGRA, which is what mpv's thread hands over).
@@ -538,4 +571,47 @@ pub fn plate_button(
                 .text_color(gpui::white().opacity(0.7))
                 .group_hover(id, |s| s.text_color(gpui::white())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: &str) -> SongItem {
+        SongItem { video_id: id.into(), is_video: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_failed_picture_is_refused_for_that_attempt_and_tried_again_on_the_next() {
+        let now = track("abc");
+        let mut failed = None;
+        // Nothing has given up yet: the stage leaves the picture its box.
+        assert!(stage_picture(true, true, Some(&now), failed.as_deref()));
+        assert!(picture_event(&mut failed, "video-failed", "abc", Some("abc")));
+        // Refused for as long as this attempt stands, however often the stage asks: the box is
+        // what would ask the offscreen render path for a picture that is not coming, every frame.
+        assert!(!stage_picture(true, true, Some(&now), failed.as_deref()));
+        assert!(!stage_picture(true, true, Some(&now), failed.as_deref()));
+        // A replay, or the engine's retry after a fresh resolve, hands mpv a URL for the same
+        // video: that is the next attempt, and it gets the picture back.
+        assert!(picture_event(&mut failed, "video-ready", "abc", Some("abc")));
+        assert!(stage_picture(true, true, Some(&now), failed.as_deref()));
+    }
+
+    #[test]
+    fn a_failure_on_screen_survives_events_about_other_videos() {
+        let now = track("abc");
+        let mut failed = None;
+        assert!(picture_event(&mut failed, "video-failed", "abc", Some("abc")));
+        assert!(!stage_picture(true, true, Some(&now), failed.as_deref()));
+        // A resolve that outlived its track fails after the skip: no attempt here, so it must not
+        // lift the refusal of the one that is playing.
+        assert!(!picture_event(&mut failed, "video-failed", "xyz", Some("abc")));
+        assert!(!stage_picture(true, true, Some(&now), failed.as_deref()));
+        // Another video's ready never clears this one's failure; its own does.
+        assert!(!picture_event(&mut failed, "video-ready", "def", Some("abc")));
+        assert_eq!(failed.as_deref(), Some("abc"));
+        assert!(picture_event(&mut failed, "video-ready", "abc", Some("abc")));
+        assert!(stage_picture(true, true, Some(&now), failed.as_deref()));
+    }
 }
