@@ -203,11 +203,20 @@ impl WindowsWindowInner {
                 )?);
             }
         }
+        // LIMUSIC: a move inside a drag is reported once, when the drag ends (`move_loop`).
+        if self.state.move_loop.get().is_some() {
+            self.state.move_loop.set(Some(true));
+            return Some(0);
+        }
+        self.report_moved();
+        Some(0)
+    }
+
+    fn report_moved(&self) {
         if let Some(mut callback) = self.state.callbacks.moved.take() {
             callback();
             self.state.callbacks.moved.set(Some(callback));
         }
-        Some(0)
     }
 
     fn handle_get_min_max_info_msg(&self, lparam: LPARAM) -> Option<isize> {
@@ -277,6 +286,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_size_move_loop(&self, handle: HWND) -> Option<isize> {
+        self.state.move_loop.set(Some(false));
         unsafe {
             let ret = SetTimer(
                 Some(handle),
@@ -297,6 +307,9 @@ impl WindowsWindowInner {
     fn handle_size_move_loop_exit(&self, handle: HWND) -> Option<isize> {
         unsafe {
             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
+        }
+        if self.state.move_loop.take() == Some(true) {
+            self.report_moved();
         }
         None
     }

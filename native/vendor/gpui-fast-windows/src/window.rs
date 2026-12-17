@@ -75,6 +75,10 @@ pub struct WindowsWindowState {
     /// and when a forced render was requested while another draw was in
     /// progress and had to be deferred.
     pub force_render_pending: Cell<bool>,
+    /// LIMUSIC: inside a size-move (or menu) loop, whether the window moved during it. GPUI
+    /// redraws the whole window, every view built again, on each move it hears of, and a drag
+    /// sends one per pointer step: the loop holds them back and reports one on exit.
+    pub move_loop: Cell<Option<bool>>,
 
     pub click_state: ClickState,
     pub current_cursor: Cell<Option<HCURSOR>>,
@@ -189,6 +193,7 @@ impl WindowsWindowState {
             last_visibility: Cell::new(None),
             renderer: RefCell::new(renderer),
             force_render_pending: Cell::new(false),
+            move_loop: Cell::new(None),
             click_state,
             current_cursor: Cell::new(current_cursor),
             cursor_visible,
