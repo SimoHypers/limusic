@@ -415,14 +415,15 @@ impl QueueList {
         })
         .detach();
         // Only the end time follows playback, and only when it moved: never a redraw per tick.
-        cx.observe(&playback, |this, pb, cx| {
-            let ends = ends_at(this.left, pb.read(cx));
+        let follow = |this: &mut Self, cx: &mut Context<Self>| {
+            let ends = ends_at(this.left, this.playback.read(cx));
             if moved(this.ends, ends) {
                 this.ends = ends;
                 cx.notify();
             }
-        })
-        .detach();
+        };
+        cx.observe(&playback, move |this, _, cx| follow(this, cx)).detach();
+        crate::model::on_tick(&playback, cx, follow).detach();
         // The panel left: the next time this list draws, it opens on the playing row again.
         cx.observe(&panels, |this, panels, cx| {
             if !panels.read(cx).queue_open() {
