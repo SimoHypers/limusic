@@ -272,16 +272,9 @@
 	let returnToSettings = false;
 
 	function refreshDraftCount() {
-		try {
-			const entries: [string, string | null][] = [];
-			for (let i = 0; i < localStorage.length; i++) {
-				const k = localStorage.key(i);
-				if (k) entries.push([k, localStorage.getItem(k)]);
-			}
-			draftCount = listDrafts(entries).length;
-		} catch {
-			draftCount = 0;
-		}
+		api.lyricDrafts()
+			.then((entries) => (draftCount = listDrafts(entries).length))
+			.catch(() => (draftCount = 0));
 	}
 
 	function openDraftsDialog() {

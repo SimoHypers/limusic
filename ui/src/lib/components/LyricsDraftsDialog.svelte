@@ -13,7 +13,7 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as api from '$lib/api';
-	import { draftKey, listDrafts, type DraftSummary } from '$lib/lyricsedit';
+	import { listDrafts, type DraftSummary } from '$lib/lyricsedit';
 	import { limusic } from '$lib/limusic.svelte';
 	import { playback, toast, ui } from '$lib/player.svelte';
 	import { thumb } from '$lib/thumb';
@@ -50,19 +50,6 @@
 		return parts.length && !parts.some(Number.isNaN) ? parts.reduce((a, b) => a * 60 + b, 0) : 0;
 	}
 
-	function storageEntries(): [string, string | null][] {
-		try {
-			const entries: [string, string | null][] = [];
-			for (let i = 0; i < localStorage.length; i++) {
-				const k = localStorage.key(i);
-				if (k) entries.push([k, localStorage.getItem(k)]);
-			}
-			return entries;
-		} catch {
-			return [];
-		}
-	}
-
 	function hydrateVisiblePage() {
 		const seq = ++loadSeq;
 		const missingMeta = pageDrafts.filter(
@@ -78,8 +65,8 @@
 		}
 	}
 
-	function refreshDrafts() {
-		const list = listDrafts(storageEntries());
+	async function refreshDrafts() {
+		const list = listDrafts(await api.lyricDrafts().catch(() => []));
 		drafts = list;
 		pageIndex = Math.min(pageIndex, Math.max(0, Math.ceil(list.length / PAGE_SIZE) - 1));
 	}
@@ -157,11 +144,11 @@
 		}
 	}
 
-	function deleteConfirmed() {
+	async function deleteConfirmed() {
 		const target = confirmDelete;
 		if (!target) return;
 		try {
-			localStorage.removeItem(draftKey(target.videoId));
+			await api.lyricDraftWrite(target.videoId, null);
 		} catch (e) {
 			confirmDelete = null;
 			toast.error(String(e));
