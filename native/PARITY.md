@@ -466,6 +466,8 @@ Windows and macOS are under [Platforms](#platforms).
       its status and views, the drafts on this device (D90; 99cbae29, 5ca4c572)
 - [x] The bell: a note's click opens Contributing, plain approvals say the lyric is live, a lyric
       passing a view milestone is a notice (D90; 5ca4c572)
+- [x] The bell card clears: Clear all in its header, a dismiss button on each notice's hover, a
+      count of what is new, unread rows washed in primary (e1167cd1)
 - [ ] Contributing lists the reviewers' notes too, and signing in or out asks the bell for its
       notes at once (it asks 90 s after launch and every six hours)
 - [x] Editor: the reviewer's "Fix before approving": the editor opens on the submission, keeps
