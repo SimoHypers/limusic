@@ -103,6 +103,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       offered there (c2538068, c14ab45a, D77). Spotify links: a playlist opens the import, a song plays
       its radio, an album or artist opens its page (7ba7dfec). The collaboration invite prompt waits on
       its own item
+- [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
+      `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
 - [ ] Recap banner
