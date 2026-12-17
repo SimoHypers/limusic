@@ -175,7 +175,9 @@
 		"devices_this_computer_hint": "Burada çalar",
 		"devices_playing_here": "Bu cihazda çalıyor",
 		"dynamic_shuffle": "Dinamik karıştırma",
-		"suggested": "Dinamik karıştırma tarafondan önerildi"
+		"suggested": "Dinamik karıştırma tarafondan önerildi",
+		"shuffle_hint": "Bu şarkılar rastgele sırayla",
+		"dynamic_shuffle_hint": "Hoşunuza gidebilecek şarkılarla birlikte karıştırma"
 	},
 	"home": {
 		"good_morning": "Günaydın",
@@ -493,7 +495,10 @@
 			"theater_clock_right": "Sağ üst",
 			"cover_lyric": "Kapağın altındaki şarkı sözü satırı",
 			"player_album": "Başlık altında albüm ve yıl",
-			"match": "Diğer cihazlarım ile eşleştir"
+			"match": "Diğer cihazlarım ile eşleştir",
+			"cover_lyric_hint": "Sözleri senkronize edilmiş şarkılarda, kapak görseli ile şarkı başlığının arasında söylenen şarkı sözü satırını gösterir. Üzerine tıklandığında şarkı sözleri açılır. Yalnızca yeni düzen için geçerlidir.",
+			"player_album_hint": "Sanatçı adlarının yanında şarkının yer aldığı albümü ve yayınlanma yılını gösterir. Tıklandığında albüm açılır. Yalnızca yeni düzen için geçerlidir.",
+			"match_hint": "Bağlı telefonunuzun temasını seçin ve değişiklikleri takip edin. Telefonunuzda da bu özelliği etkinleştirin; böylece buradaki değişiklikler telefona yansıtılır."
 		},
 		"playback": {
 			"audio_quality": "Ses kalitesi",
@@ -552,7 +557,8 @@
 			"lyrics_prefer_words_hint": "Herhangi bir kaynaktan alınan sözcük sözcük şarkı sözleri, yukarısındaki kaynaktan alınan satır satır şarkı sözlerinden daha iyidir. Bir şarkı ilk kez çalındığında, şarkı sözlerinin görünmesi birkaç saniye daha uzun sürebilir.",
 			"auto_pause_other_audio_hint": "Tarayıcı sekmesi ya da video oynatıcı gibi başka bir uygulamada medya çalarken duraklatır, bitince devam ettirir. Bildirim sesleri ve oyunlar dikkate alınmaz.",
 			"lyrics_whole_line": "Tüm satırları vurgula",
-			"lyrics_whole_line_hint": "Sırayla her kelime yerine, tüm satır çalınırken parlar."
+			"lyrics_whole_line_hint": "Sırayla her kelime yerine, tüm satır çalınırken parlar.",
+			"crossfade_lyrics_paused": "Şarkı sözlerini düzenlerken veya denetlerken duraklatılır; böylece şarkının sonu kesilmez."
 		},
 		"data": {
 			"clear_cache_button": "Önbelleği temizle",
@@ -589,7 +595,10 @@
 			"auto_backup": "Otomatik yedeklemeler",
 			"auto_backup_enable": "Otomatik yedeklemeyi etkinleştir",
 			"auto_backup_interval": "Her",
-			"auto_backup_unit": "Zaman birimi"
+			"auto_backup_unit": "Zaman birimi",
+			"backup_export_hint": "Ayarlarınızı, çalma listelerinizi, dinleme geçmişinizi ve bağlantılarınızı tek bir dosyaya kaydedin. İçine nelerin ekleneceğine siz karar verirsiniz.",
+			"backup_restore_hint": "Bir yedek dosyasını geri yükleyin. Dosyanın hangi kısımlarını geri yüklemek istediğinizi seçersiniz ve seçtikleriniz mevcut içeriğin yerini alır .",
+			"auto_backup_hint": "Limusic çalışırken ayarları, yerel çalma listelerini, dinleme geçmişini ve bağlantıları kaydeder. Kaçırılan yedeklemeler, uygulamayı yeniden açtığınızda gerçekleştirilir. Oturum açma bilgileri hariç tutulur."
 		},
 		"about": {
 			"description": "Tauri ve Svelte ile geliştirilmiş şık, hızlı ve hafif masaüstü müzik çalar.",
@@ -722,7 +731,10 @@
 			"target_playlist": "Hedef çalma listesi",
 			"target_playlist_hint": "Ekle / kaldır kısayolu tarafından kullanılan çalma listesi.",
 			"target_playlist_none": "Hiçbiri",
-			"playlist_notify": "Bildirim göster"
+			"playlist_notify": "Bildirim göster",
+			"hyprland_hint": "Hyprland masaüstünde sadece Limusic penceresi önplandayken çalışır. Kısayolları heryerde kullanmak için satırı hyprland.lua dosyasına kopyalayın.",
+			"action_toggle_playlist_hint": "Çalınan şarkıyı bir çalma listesine ekleyin veya tekrar basarak şarkıyı listeden çıkarın.",
+			"playlist_notify_hint": "Bir şarkı eklendiğinde veya çıkarıldığında masaüstü bildirimi gösterir."
 		},
 		"scrobbling": {
 			"stat_artists": "Sanatçılar",
@@ -844,7 +856,8 @@
 			"share_off_there": "{name} cihazında kapalı. Orada da açın.",
 			"share_title": "{name} ile paylaşılsın mı?",
 			"share_not_now": "Şimdi değil",
-			"share_yes": "Paylaş"
+			"share_yes": "Paylaş",
+			"share_message": "Her iki uygulama da açıkken dinleme geçmişiniz ve son aramalarınız bu bilgisayar ile {name} arasında paylaşılacak, dolayısıyla istatistikler her ikisini de kapsayacaktır. Yalnızca kendi cihazlarınız için evet deyin. Bu ayarı daha sonra “Cihazlar” bölümünden değiştirebilirsiniz."
 		},
 		"search": {
 			"placeholder": "Ayarlarda ara",
@@ -2162,7 +2175,11 @@
 			},
 			"explorer": {
 				"line": "{songs} farklı şarkı. Asla keşfetmekten vazgeçmedin.",
-				"meaning": "Kaşifler her zaman bir sonraki şarkıyı ararlar. Dinlediğin şarkıların çoğunu sadece bir ya da iki kez çaldın."
+				"meaning": "Kaşifler her zaman bir sonraki şarkıyı ararlar. Dinlediğin şarkıların çoğunu sadece bir ya da iki kez çaldın.",
+				"name": "Kaşif"
+			},
+			"replayer": {
+				"line": "Eskisi dururken neden yeni bir şarkı arayayım ki? “{song}”: {plays}"
 			}
 		},
 		"card_minutes": "dakika dinlendi",
@@ -2192,10 +2209,25 @@
 			"afternoon": "Şarkılarınızın {percent} kadarını öğleden sonra dinlediniz.",
 			"evening": "Şarkılarınızın {percent} kadarını akşam dinlediniz.",
 			"night": "Şarkılarınızın {percent} kadarını gece dinlediniz."
-		}
+		},
+		"type_kicker": "Dinleyici türünüz",
+		"weekday_line": "En yoğun gününüz: {day}.",
+		"part_songs": {
+			"morning": "Sabah müzikleriniz",
+			"afternoon": "Öğle müzikleriniz",
+			"evening": "Akşam müzikleriniz",
+			"night": "Gece müzikleriniz"
+		},
+		"persona_line": {
+			"morning": "Bir elinde kahve, bir diğerinde müzik.",
+			"evening": "Harika zaman, harika çalma listesi.",
+			"night": "Dünya sessizliğe büründüğünde oynat tuşuna basarsın."
+		},
+		"album_kicker": "Sıkça dinlenen"
 	},
 	"recovery": {
-		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
+		"unresponsive": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti.",
+		"crashed": "Limusic'in penceresi yanıt vermeyi bıraktı ve yenilendi. Müziğiniz çalmaya devam etti."
 	},
 	"backup": {
 		"warn_replace": "Seçtikleriniz şu anki bilgisayardakileri değiştirir.",
@@ -2206,7 +2238,7 @@
 		"file_made": "{date} tarihinde Limusic {version} sürümü ile yapıldı",
 		"change_file": "Değiştir",
 		"warn_credentials": "Dosya hesabınız için anahtarları içerecek. Bu dosyaya sahip olan herkes siz olarak davranabilir, o yüzden şifrenizi saklarcasına güvenli bir yerde saklayın.",
-		"warn_credentials_restore": "Bu dosya bir hesaba ait anahtarları içeriyor. Bunu geri yüklemek bu bilgisayarı yedeği yapan kişi olarak imzalayacak.",
+		"warn_credentials_restore": "Bu dosya bir hesaba ait anahtarları içeriyor. Dosyanın geri yüklenmesi, yedeklemeyi yapan kişinin kimliği ile oturum açılmasına neden olur.",
 		"restore_done": "Yedek geri yüklendi.",
 		"choose_file": "Bir yedek dosyası seçin",
 		"choose_file_hint": "Limusic tarafından yapılmış, .json ile biten bir dosya.",
@@ -2225,7 +2257,7 @@
 		"restore_action": "Geri yükle ve yeniden başlat",
 		"kind_history_hint": "Tüm oynatmalar, İstatistikler ve Sürekli Çalınanlar bu veriyle oluşturulur.",
 		"kind_connections_hint": "Kurulan hizmetler ve altında yer alan isimler: Last.fm, ListenBrainz, Limusic, Discord ve Birlikte Dinle.",
-		"kind_credentials": "Kimlik bilgileri",
+		"kind_credentials": "Oturum bilgileri",
 		"kind_credentials_hint": "YouTube Music ve yukarıda belirtilen her bir hizmette oturumunuzun açık kalmasını sağlayan anahtarlar ve çerezler.",
 		"group_data": "Verileriniz",
 		"group_sign_in": "Oturumlar",

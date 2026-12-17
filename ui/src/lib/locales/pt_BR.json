@@ -175,9 +175,9 @@
 		"karaoke": "Karaokê: remover vocais",
 		"live": "Ao vivo",
 		"shuffle_hint": "Essas músicas em ordem aleatória",
-		"dynamic_shuffle": "Embaralhamento dinâmico",
+		"dynamic_shuffle": "Ordem aleatória inteligente",
 		"dynamic_shuffle_hint": "Misturado com músicas que você pode gostar",
-		"suggested": "Sugerido pelo embaralhamento dinâmico"
+		"suggested": "Sugerida pela ordem aleatória inteligente"
 	},
 	"home": {
 		"good_morning": "Bom dia",
@@ -496,7 +496,9 @@
 			"cover_lyric": "Letra da música abaixo da capa",
 			"cover_lyric_hint": "Exibe o trecho que está sendo cantado entre a capa e o título da música, para músicas com letras sincronizadas. Ao clicar no trecho exibido, a letra completa será aberta. Disponível apenas no novo layout.",
 			"player_album": "Álbum e ano sob o título",
-			"player_album_hint": "Mostra o álbum da música e seu ano de lançamento após o nome dos artistas. Ao clicar no álbum, ele será aberto. Disponível apenas no novo layout."
+			"player_album_hint": "Mostra o álbum da música e seu ano de lançamento após o nome dos artistas. Ao clicar no álbum, ele será aberto. Disponível apenas no novo layout.",
+			"match": "Combinar com meus outros dispositivos",
+			"match_hint": "Ao ativar, o Limusic pega o tema do seu celular e segue as alterações feitas nele. Ative essa opção no celular e as alterações feitas aqui serão aplicadas no celular."
 		},
 		"playback": {
 			"audio_quality": "Qualidade de áudio",
@@ -554,7 +556,9 @@
 			"lyrics_prefer_words_hint": "Letras palavra por palavra de qualquer fonte têm prioridade sobre as linha por linha de uma fonte acima. Na primeira vez que uma música toca, a letra pode demorar alguns segundos a mais para aparecer.",
 			"auto_pause_other_audio": "Pausar quando outros aplicativos reproduzirem mídia",
 			"auto_pause_other_audio_hint": "Pausa enquanto outro aplicativo, como uma aba do navegador ou um reprodutor de vídeo, reproduz mídia, e retoma quando ele para. Sons de notificação e jogos não contam.",
-			"crossfade_lyrics_paused": "A reprodução é pausada enquanto você edita ou revisa as letras, evitando que o final da música seja cortado."
+			"crossfade_lyrics_paused": "A reprodução é pausada enquanto você edita ou revisa as letras, evitando que o final da música seja cortado.",
+			"lyrics_whole_line": "Destacar linhas inteiras",
+			"lyrics_whole_line_hint": "A frase inteira se ilumina à medida que é cantada, em vez de cada palavra individualmente."
 		},
 		"data": {
 			"clear_cache_button": "Limpar cache",
@@ -571,7 +575,30 @@
 			"web": "Imagens e cache da web",
 			"web_hint": "Capas de álbuns e outros arquivos carregados pela janela do aplicativo, armazenados pelo mecanismo web do seu sistema.",
 			"other": "Outros",
-			"other_hint": "Registros, capas de álbuns dos seus arquivos locais e pequenos arquivos necessários para o Limusic reproduzir músicas."
+			"other_hint": "Registros, capas de álbuns dos seus arquivos locais e pequenos arquivos necessários para o Limusic reproduzir músicas.",
+			"backup_export": "Fazer backup dos seus dados",
+			"backup_export_hint": "Salvar suas configurações, listas de reprodução, histórico de audição e conexões em um arquivo que você mantém. Você escolhe o que vai nele.",
+			"backup_export_action": "Exportar",
+			"backup_restore": "Restaurar a partir de um backup",
+			"backup_restore_hint": "Lê um arquivo de backup. Você escolhe quais partes dele restaurar, e elas substituirão os dados atuais.",
+			"backup_restore_action": "Importar",
+			"auto_backup": "Backups automáticos",
+			"auto_backup_hint": "O Limusic salva configurações, listas de reprodução locais, histórico de audição e conexões enquanto estiver em execução. Os backups não efetuados são executados ao reabrir o aplicativo. As credenciais de login não são incluídas no backup.",
+			"auto_backup_enable": "Ativar backups automáticos",
+			"auto_backup_interval": "Fazer backup a cada",
+			"auto_backup_unit": "Unidade de tempo",
+			"auto_backup_hours": "Horas",
+			"auto_backup_days": "Dias",
+			"auto_backup_weeks": "Semanas",
+			"auto_backup_folder": "Mudar de pasta",
+			"auto_backup_retention": "O Limusic mantém os {count} backups automáticos mais recentes nesta pasta.",
+			"auto_backup_last": "Último backup bem-sucedido: {date}",
+			"auto_backup_pending": "Aguardando o primeiro backup.",
+			"auto_backup_paused": "Os backups automáticos são pausados enquanto as configurações restauradas são aplicadas.",
+			"auto_backup_failed": "O backup automático precisa de atenção. O Limusic tentará novamente: {error}",
+			"auto_backup_load_failed": "Não foi possível carregar as configurações de backup automático.",
+			"auto_backup_save_failed": "Não foi possível salvar as configurações de backup automático: {error}",
+			"auto_backup_invalid_interval": "Escolha um número inteiro entre 1 e {max}."
 		},
 		"about": {
 			"description": "Um player de música desktop bonito, rápido e leve feito com Tauri e Svelte.",
@@ -667,7 +694,7 @@
 			"off": "Desativado",
 			"rebind": "Alterar atalho",
 			"recording": "Segure uma tecla modificadora e pressione uma tecla...",
-			"wayland_hint": "Pode não funcionar no GNOME (Wayland).",
+			"wayland_hint": "No Wayland, esses comandos só funcionam enquanto o Limusic estiver em foco. Para usar um deles em qualquer lugar, copie o comando e associe uma tecla a ele nas configurações da sua área de trabalho.",
 			"clear": "Limpar atalho",
 			"reset": "Redefinir para o padrão",
 			"conflict": "Este atalho já está atribuído a \"{action}\"",
@@ -692,11 +719,22 @@
 			"action_seek_backward": "Retroceder",
 			"action_seek_backward_hint": "Retrocede 10 segundos na faixa.",
 			"action_toggle_shuffle": "Alternar ordem aleatória",
-			"action_toggle_shuffle_hint": "Alterne a fila entre ordem aleatória, embaralhamento dinâmico e desligado.",
+			"action_toggle_shuffle_hint": "Alterne a fila entre ordem aleatória, ordem aleatória inteligente e desligado.",
 			"action_toggle_repeat": "Alternar repetição",
 			"action_toggle_repeat_hint": "Percorre o modo de repetição: desativado, tudo, uma.",
 			"action_show_app": "Mostrar aplicativo",
-			"action_show_app_hint": "Traz a janela do Limusic para o primeiro plano."
+			"action_show_app_hint": "Traz a janela do Limusic para o primeiro plano.",
+			"hyprland_hint": "No Hyprland, esses comandos só funcionam enquanto o Limusic estiver em foco. Para usar um deles em qualquer lugar, copie a linha correspondente para o arquivo hyprland.lua.",
+			"copy_command": "Copiar comando",
+			"copied": "Copiado",
+			"section_library": "Biblioteca",
+			"action_toggle_playlist": "Adicionar / remover da playlist",
+			"action_toggle_playlist_hint": "Adicione a música que está tocando à playlist desejada ou pressione novamente para removê-la.",
+			"target_playlist": "Playlist alvo",
+			"target_playlist_hint": "Playlist usada pelo atalho de adicionar / remover.",
+			"target_playlist_none": "Nenhum",
+			"playlist_notify": "Mostrar notificação",
+			"playlist_notify_hint": "Mostrar uma notificação na área de trabalho quando uma música for adicionada ou removida."
 		},
 		"scrobbling": {
 			"account_disconnected": "Conecte sua conta do Last.fm para registrar o que você ouve.",
@@ -812,7 +850,14 @@
 			"unlink": "Desvincular",
 			"unlink_title": "Desvincular {name}?",
 			"unlink_desc": "Ele não poderá mais controlar este computador. Você pode vinculá-lo novamente com um novo código.",
-			"unreachable": "Não foi possível acessar o servidor. Verifique sua conexão, VPN ou firewall e tente novamente."
+			"unreachable": "Não foi possível acessar o servidor. Verifique sua conexão, VPN ou firewall e tente novamente.",
+			"share": "Compartilhar histórico e pesquisas",
+			"share_hint": "Funciona quando está ativado em ambos os dispositivos. Suas reproduções e pesquisas recentes são sincronizadas enquanto ambos os aplicativos estiverem abertos.",
+			"share_off_there": "Desligado em {name}. Ligue lá também.",
+			"share_title": "Compartilhar com {name}?",
+			"share_message": "Seu histórico de reprodução e pesquisas recentes serão compartilhados entre este computador e {name} enquanto ambos os aplicativos estiverem abertos, portanto, as estatísticas contabilizam ambos. Responda \"sim\" apenas para seus próprios dispositivos. Você poderá alterar isso posteriormente em Dispositivos.",
+			"share_not_now": "Agora não",
+			"share_yes": "Compartilhar"
 		},
 		"search": {
 			"placeholder": "Pesquisar configurações",
@@ -1006,7 +1051,9 @@
 			"copied": "Copiado",
 			"auto_admit": "Permitir entrada com código",
 			"user_joined": "{user} entrou",
-			"allow_guests": "Deixe todos controlar a reprodução"
+			"allow_guests": "Deixe todos controlar a reprodução",
+			"err_already_in_room": "Saia da sua sala atual antes de entrar em outra",
+			"copy_link": "Copiar link"
 		},
 		"new_playlist": {
 			"where": "Onde salvar",
@@ -1137,7 +1184,8 @@
 			"qq": "Catálogo chinês, forte em Mandopop e Cantopop.",
 			"kugou": "Catálogo chinês, para faixas mais raras.",
 			"unison": "Letras da comunidade Better Lyrics, na maioria palavra por palavra, sincronizadas com o vídeo exato.",
-			"limusic": "Letras próprias do Limusic, sempre palavra por palavra, sincronizadas com o vídeo exato."
+			"limusic": "Letras próprias do Limusic, sempre palavra por palavra, sincronizadas com o vídeo exato.",
+			"lrcred": "Letras sincronizadas por faixa, palavra por palavra."
 		},
 		"text_size": "Tamanho do texto",
 		"text_size_hint": "Aumente ou diminua o tamanho do texto",
@@ -1173,7 +1221,8 @@
 		"save_lrc": "Salve como arquivo LRC",
 		"save_lrc_hint": "Salve suas letras em um arquivo LRC, palavra por palavra, para usar em outros reprodutores e editores",
 		"save_lrc_done": "Letras salvas",
-		"save_lrc_failed": "Não foi possível salvar o arquivo."
+		"save_lrc_failed": "Não foi possível salvar o arquivo.",
+		"lrcred_view": "Letra de Lrc.Red"
 	},
 	"queue": {
 		"title": "Fila"
@@ -1265,7 +1314,14 @@
 		"comment_posted": "Publicado. Ele aparecerá na próxima vez que os comentários forem carregados.",
 		"comment_delete_failed": "Não foi possível excluir. Verifique sua conexão e tente novamente.",
 		"comment_gone": "Esse comentário não existe mais.",
-		"playlist_not_editable": "Apenas o dono de {playlist} pode adicionar músicas a ela."
+		"playlist_not_editable": "Apenas o dono de {playlist} pode adicionar músicas a ela.",
+		"collab_disabled": "Colaboração desativada",
+		"collab_refused": "O YouTube Music não forneceu um link de convite para esta playlist.",
+		"collab_left_unlisted": "A colaboração não foi ativada e a playlist agora está como não listada em vez de privada.",
+		"collab_joined": "Entrou na playlist colaborativa",
+		"draft_deleted": "Rascunho deletado",
+		"collab_already_joined": "Você já é um colaborador desta playlist.",
+		"collab_invite_invalid": "Este link de convite não funciona mais. O proprietário pode ter desativado a colaboração."
 	},
 	"history": {
 		"title": "Histórico",
@@ -1538,7 +1594,8 @@
 		"clear_title": "Limpar histórico de reprodução?",
 		"clear_desc": "Isso apaga todas as reproduções contabilizadas neste dispositivo, então suas estatísticas recomeçam e a lista \"Em repetição\" esvazia. Seu histórico do YouTube Music não é afetado.",
 		"clear_confirm": "Limpar histórico",
-		"cleared": "Histórico de reprodução limpo"
+		"cleared": "Histórico de reprodução limpo",
+		"on_linked": "Contabilizado a partir do que você reproduz no Limusic, neste computador e em qualquer dispositivo conectado com o qual você compartilhe o histórico. Ele permanece em seus dispositivos."
 	},
 	"columns": {
 		"label": "Colunas",
@@ -1784,7 +1841,7 @@
 		"edge_end": "Fim de {word}",
 		"edge_at_start": "{word} começa em {time}",
 		"edge_at_end": "{word} termina em {time}",
-		"drag_hint": "Arraste uma alça para mover onde uma palavra começa ou termina. Arraste a faixa para ver a música ao redor dela. Clique em uma palavra para tocar a partir dela.",
+		"drag_hint": "Arraste uma alça para ajustar uma palavra. Clique na guia ou arraste a régua para buscar. Arraste a guia para deslocar a visualização.",
 		"lines": "Linhas",
 		"to_go": "{count} restantes",
 		"all_timed": "Todas as {count} sincronizadas",
@@ -1842,7 +1899,30 @@
 		"rejected_open": "Abrir minha versão",
 		"singer_names": "Nomes",
 		"singer_names_hint": "Mostrado acima da parte de cada cantor na letra.",
-		"start_mark": "Esta música não tem letra"
+		"start_mark": "Esta música não tem letra",
+		"start_mark_hint": "Marque como instrumental e o reprodutor mostrará isso em vez da letra de outra música. Não gera pontos.",
+		"start_mark_go": "Marcar como instrumental",
+		"singer_name_of": "Nome para {singer}",
+		"send_mark_title": "Marcar como instrumental?",
+		"send_mark_lyrics": "Letra da música",
+		"send_mark_lyrics_value": "Nenhum. O reprodutor exibe Instrumental.",
+		"send_mark_then_review": "Um revisor verifica o conteúdo antes de ser exibido.",
+		"send_mark_then_live": "Aparece imediatamente.",
+		"sent_published_mark_title": "Marcado como instrumental",
+		"sent_published_mark": "Agora, todos que tocam a música veem \"Instrumental\" em vez da letra. Obrigado.",
+		"sent_pending_mark": "Aparece como instrumental assim que um revisor a aprova. Obrigado.",
+		"err_signed_out_mark": "Tente novamente marcar sem um nome ou vincule sua conta nas Configurações primeiro.",
+		"err_banned_mark": "A música permanece como está.",
+		"err_invalid_mark_title": "O serviço recusou a marca",
+		"err_invalid_mark": "A música permanece como está.",
+		"err_invalid_detail_mark": "{detail}.",
+		"err_stale_mark_title": "A letra desta música acabou de mudar",
+		"err_stale_mark": "A letra de alguém foi publicada há pouco. Marque como instrumental mesmo assim, ou feche esta página e veja a letra primeiro.",
+		"stale_keep_mark": "Marcar de qualquer forma",
+		"err_unchanged_mark": "Esta música já está marcada como instrumental.",
+		"err_rate_limited_mark": "Tente novamente mais tarde.",
+		"err_unavailable_mark": "Tente novamente daqui a pouco.",
+		"scrub_hint": "Clique ou arraste para procurar"
 	},
 	"limusic": {
 		"none_title": "Sem necessidade de conta",
@@ -1896,7 +1976,25 @@
 		"note_taken_down": "Retirado do ar",
 		"note_quote": "\"{reason}\"",
 		"note_fixed_silent": "Um revisor corrigiu a letra antes de aprová-la.",
-		"note_no_reason": "Nenhum motivo informado."
+		"note_no_reason": "Nenhum motivo informado.",
+		"drafts": {
+			"title": "Rascunhos de letras",
+			"hint": "Edições de letras inacabadas salvas neste dispositivo.",
+			"count": "{count} salvos neste dispositivo",
+			"empty": "Sem rascunhos de letras",
+			"empty_hint": "As letras que você inicia no editor ficam salvas aqui até que você as envie.",
+			"open": "Abrir",
+			"opening": "Abrindo…",
+			"progress": "{timed}/{total} linhas cronometradas",
+			"editing_published": "Edição publicada",
+			"new": "Novo",
+			"delete_title": "Deletar este rascunho?",
+			"delete_desc": "Suas edições de letras incompletas para “{title}” serão removidas deste dispositivo.",
+			"delete_confirm": "Deletar rascunho",
+			"page": "Página {page} de {total}",
+			"prev_page": "Página anterior",
+			"next_page": "Próxima página"
+		}
 	},
 	"review": {
 		"title": "Revisar letras",
@@ -1981,7 +2079,9 @@
 		"note_preset_bg": "Vocais de apoio marcados",
 		"note_preset_spelling": "A grafia segue a letra oficial",
 		"note_preset_split": "Linhas longas divididas",
-		"change_renamed": "renomeado"
+		"change_renamed": "renomeado",
+		"instrumental": "Esta submissão marca a música como instrumental. Ao aprová-la, qualquer letra será substituída por \"Instrumental\".",
+		"sum_renamed": "Os nomes dos cantores foram alterados"
 	},
 	"team": {
 		"title": "Equipe de letras",
@@ -2059,7 +2159,10 @@
 		"weekday_line": "Seu dia mais movimentado da semana: {day}.",
 		"peak_hour": "Sua hora de pico",
 		"part_songs": {
-			"morning": "Sua trilha sonora da manhã"
+			"morning": "Sua trilha sonora da manhã",
+			"afternoon": "As músicas da sua tarde",
+			"evening": "As músicas do início de sua noite",
+			"night": "As músicas da sua noite"
 		},
 		"longest_streak": "Maior sequência",
 		"biggest_day": "Maior dia",
@@ -2074,6 +2177,114 @@
 		"song_fact": "{plays}, {time} com esta única música.",
 		"song_grid": "Dia a dia",
 		"song_days": "Tocado em {days}",
-		"song_streak": "{days} seguidos no seu pico"
+		"song_streak": "{days} seguidos no seu pico",
+		"runners_up": "Também em repetição",
+		"artist_kicker": "Artista mais ouvido",
+		"artist_lead": "Você não se cansava de",
+		"artist_fact": "{time} no total, {percent} de tudo que você ouviu.",
+		"album_kicker": "Em rotação intensa",
+		"album_lead": "Seu álbum do ano",
+		"share_line": {
+			"morning": "{percent} do seu tempo ouvindo música ocorreu pela manhã.",
+			"afternoon": "{percent} do seu tempo ouvindo música ocorreu pela tarde.",
+			"evening": "{percent} do seu tempo ouvindo música ocorreu no início da noite.",
+			"night": "{percent} do seu tempo ouvindo música ocorreu na noite."
+		},
+		"persona_line": {
+			"morning": "Café em uma mão, música na outra.",
+			"afternoon": "Suas músicas atingem o ápice depois do almoço.",
+			"evening": "Hora dourada, playlist dourada.",
+			"night": "O mundo fica em silêncio. Você aperta o play."
+		},
+		"type_kicker": "Seu tipo de ouvinte",
+		"types": {
+			"loyalist": {
+				"name": "O Lealista",
+				"line": "Quando você encontra seu artista, você fica. {artist} teve {percent} do seu ano.",
+				"meaning": "Os Lealistas encontram seus artistas e permanecem fiéis. Um artista ocupou pelo menos um quarto do seu tempo de audição."
+			},
+			"replayer": {
+				"name": "O Repetidor",
+				"line": "Por que procurar um novo favorito quando o antigo ainda faz sucesso? “{song}”: {plays}.",
+				"meaning": "Os Repetidores sabem o que gostam e continuam tocando. Algumas músicas continuaram voltando o ano todo."
+			},
+			"explorer": {
+				"name": "O Explorador",
+				"line": "{songs} músicas diferentes. Você nunca parou de cavar.",
+				"meaning": "Os Exploradores estão sempre em busca da próxima música. A maior parte do que você tocou, você tocou uma ou duas vezes."
+			},
+			"curator": {
+				"name": "O Curador",
+				"line": "{artists} artistas e {songs} músicas, perfeitamente equilibrados.",
+				"meaning": "Os Curadores mantêm o equilíbrio. Nenhum artista ou música em particular dominou o seu ano."
+			}
+		},
+		"type_means": "O que significa",
+		"type_all": "Os quatro tipos",
+		"outro_kicker": "Este é o recap de {year}",
+		"outro_title": "Leve ele com você",
+		"outro_body": "Compartilhe seu cartão ou guarde suas músicas favoritas como uma playlist.",
+		"save_image": "Salvar imagem",
+		"copy_image": "Copiar imagem",
+		"saved": "Imagem do seu recap salva",
+		"copied": "Imagem do seu recap copiada",
+		"save_playlist": "Salve suas músicas favoritas como uma playlist",
+		"play_top": "Tocar suas músicas favoritas",
+		"playlist_name": "Minhas músicas favoritas de {year}",
+		"again": "Ver novamente",
+		"card_alt": "Seu cartão do Recap",
+		"card_song": "Música do ano",
+		"card_minutes": "minutos escutados",
+		"empty_title": "Nada para recordar ainda",
+		"empty": "Toque algumas músicas no Limusic e seu Recap de {year} será preenchido aqui."
+	},
+	"backup": {
+		"export_title": "Exportar um backup",
+		"export_desc": "Escolha o que será incluído no arquivo. Tudo aqui é lido diretamente deste computador.",
+		"export_action": "Salvar backup",
+		"export_done": "Backup salvo.",
+		"restore_title": "Restaurar a partir de um backup",
+		"restore_desc": "Escolha um arquivo de backup e, em seguida, quais partes dele deseja restaurar.",
+		"restore_action": "Restaurar e reiniciar",
+		"restore_done": "Backup restaurado.",
+		"choose_file": "Escolha um arquivo de backup",
+		"choose_file_hint": "Um arquivo criado pelo Limusic, com extensão .json.",
+		"kind_settings": "Configurações",
+		"kind_settings_hint": "Preferências, tema e aparência, seus Atalhos, listas de reprodução fixadas e itens salvos.",
+		"kind_playlists": "Playlists",
+		"kind_playlists_hint": "As playlists estão armazenadas neste computador, com suas músicas, então elas abrem mesmo sem conexão.",
+		"kind_history": "Histórico de músicas",
+		"kind_history_hint": "Tudo tocado, que é o que compõe Estatísticas e o Continue Ouvindo.",
+		"kind_connections": "Conexões",
+		"kind_connections_hint": "Quais serviços estão configurados e sob quais nomes: Last.fm, ListenBrainz, Limusic, Discord e Ouvir Juntos.",
+		"kind_credentials": "Credenciais",
+		"kind_credentials_hint": "As chaves e os cookies que mantêm você conectado ao YouTube Music e a cada um dos serviços acima.",
+		"group_data": "Seus dados",
+		"group_sign_in": "Logins",
+		"unit_settings": "preferências",
+		"unit_settings_one": "preferência",
+		"unit_playlists": "playlists",
+		"unit_playlists_one": "playlist",
+		"unit_history": "reproduções",
+		"unit_history_one": "reprodução",
+		"unit_connections": "entradas",
+		"unit_connections_one": "entrada",
+		"unit_credentials": "chaves",
+		"unit_credentials_one": "chave",
+		"not_in_file": "Não está neste arquivo",
+		"picked": "{n} de {total} selecionados",
+		"file_made": "Feito com Limusic {version} em {date}",
+		"change_file": "Mudar",
+		"warn_credentials": "O arquivo conterá as chaves de acesso às suas contas. Qualquer pessoa que o possua poderá agir em seu nome, portanto, guarde-o em um local seguro.",
+		"warn_credentials_restore": "Este arquivo contém as chaves de uma conta. Ao restaurá-lo, este computador entra com o usuário que fez o backup.",
+		"warn_replace": "A opção que você selecionar substituirá o que está atualmente neste computador.",
+		"restart_note": "Limusic volta a aplicá-lo.",
+		"file_filter": "Limusic backup",
+		"error_bad_file": "Esse arquivo não é um backup do Limusic, ou está corrompido.",
+		"error_too_new": "Esse backup foi feito por uma versão mais recente do Limusic."
+	},
+	"recovery": {
+		"crashed": "A janela do Limusic parou de responder e foi recarregada. Sua música continuou tocando.",
+		"unresponsive": "A janela do Limusic parou de responder e foi recarregada. Sua música continuou tocando."
 	}
 }
