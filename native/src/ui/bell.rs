@@ -8,10 +8,12 @@
 //! again lists one it did not list before. The first read of an artist only learns what is there.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, img, prelude::*, px, Anchor, AnyElement, App, Entity, FontWeight, Global, Hsla, Window,
 };
+use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
@@ -93,6 +95,10 @@ pub(super) struct Bell {
     /// The reviewers' notes cleared from the card. The service keeps them, so they are hidden
     /// here as they arrive; an id the service no longer lists is forgotten.
     hidden: Vec<i64>,
+    /// When the card last opened: its rows fade in one after another from there.
+    opened: Option<Instant>,
+    /// Notices on their way off the card, each with when its fade starts.
+    going: Vec<(String, Instant)>,
     /// A look at the releases is owed (`releases`), and one is out.
     due: bool,
     asking: bool,
@@ -223,6 +229,7 @@ impl Bell {
             self.hidden.push(id);
         }
         self.lit.retain(|k| k != key);
+        self.going.retain(|(k, _)| k != key);
         self.save();
     }
 
@@ -231,6 +238,7 @@ impl Bell {
         self.items.clear();
         self.hidden.extend(self.notes.drain(..).map(|n| n.id));
         self.lit.retain(|k| k.starts_with("a:"));
+        self.going.clear();
         self.save();
     }
 
@@ -281,6 +289,8 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         seen,
         views,
         hidden,
+        opened: None,
+        going: Vec::new(),
         due: false,
         asking: false,
         demo,
@@ -509,6 +519,7 @@ fn set_open(open: bool, cx: &mut App) {
     bell.update(cx, |b, cx| {
         b.open = open;
         if open {
+            b.opened = Some(Instant::now());
             b.lit = b.unread(up.as_ref());
             b.read_at = chrono::Utc::now().timestamp();
             b.update_seen = up.map(|u| u.version);
@@ -529,6 +540,55 @@ fn set_open(open: bool, cx: &mut App) {
             }
         });
     }
+}
+
+/// The rows' cascade: each starts this much after the one above, up to [`STAGGER_MAX`] rows.
+const STAGGER: Duration = Duration::from_millis(30);
+const STAGGER_MAX: u32 = 6;
+
+/// 0..1 eased from `from`, asking for another frame until it lands. A start still ahead is 0.
+fn since(from: Instant, dur: Duration, easing: &Easing, window: &mut Window) -> f32 {
+    let now = Instant::now();
+    let p = now.saturating_duration_since(from).as_secs_f32() / dur.as_secs_f32().max(1e-3);
+    if p >= 1. {
+        return 1.;
+    }
+    window.request_animation_frame();
+    easing.sample(p)
+}
+
+/// Fades `keys` out, top first, and takes them off the card once gone: every notice when `all`
+/// (the update on offer stays either way).
+fn leave(keys: Vec<String>, all: bool, cx: &mut App) {
+    let bell = model(cx);
+    let start = Instant::now();
+    let mut last = start;
+    bell.update(cx, |b, cx| {
+        for (ix, key) in keys.into_iter().enumerate() {
+            if b.going.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            last = start + STAGGER * (ix as u32).min(STAGGER_MAX);
+            b.going.push((key, last));
+        }
+        cx.notify();
+    });
+    let wait = last.saturating_duration_since(start) + motion::fast(cx);
+    let keys: Vec<String> = bell.read(cx).going.iter().map(|(k, _)| k.clone()).collect();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait).await;
+        cx.update(|cx| {
+            bell.update(cx, |b, cx| {
+                if all {
+                    b.clear();
+                } else {
+                    keys.iter().for_each(|k| b.dismiss(k));
+                }
+                cx.notify();
+            })
+        });
+    })
+    .detach();
 }
 
 /// The bell and the card it opens, with the unread count over its corner. The view drawing it
@@ -558,20 +618,18 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
     let badge = (count > 0).then(|| {
         div()
             .absolute()
-            .top(px(-4.))
-            .right(px(-4.))
-            .min_w(px(18.))
-            .h(px(18.))
-            .px(px(5.))
+            .top(px(-3.))
+            .right(px(-3.))
+            .min_w(px(16.))
+            .h(px(16.))
+            .px(px(4.))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .border_2()
-            .border_color(theme.background)
             .bg(theme.primary)
             .text_color(theme.primary_foreground)
-            .text_size(px(10.5))
+            .text_size(px(10.))
             .font_weight(FontWeight::BOLD)
             .opacity(shown)
             .child(if count > 9 { "9+".to_owned() } else { count.to_string() })
@@ -598,6 +656,16 @@ enum Entry {
     Offered(Update),
     Kept(Item),
     Note(Note),
+}
+
+impl Entry {
+    fn key(&self) -> String {
+        match self {
+            Entry::Offered(up) => format!("a:{}", up.version),
+            Entry::Kept(item) => item.key(),
+            Entry::Note(n) => format!("n:{}", n.id),
+        }
+    }
 }
 
 fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -662,11 +730,13 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
                     .px_3()
                     .flex_none()
                     .label(t("notifications.clear_all"))
-                    .on_click(|_, _, cx| {
-                        model(cx).update(cx, |b, cx| {
-                            b.clear();
-                            cx.notify();
-                        })
+                    .on_click({
+                        let keys: Vec<String> = entries
+                            .iter()
+                            .filter(|e| !matches!(e, Entry::Offered(_)))
+                            .map(Entry::key)
+                            .collect();
+                        move |_, _, cx| leave(keys.clone(), true, cx)
                     }),
             )
         });
@@ -720,10 +790,22 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
     let st = nav::state(cx);
     let dates = Dates::new(crate::i18n::current(st.db.get_setting("locale").as_deref()));
     let now = chrono::Utc::now().timestamp();
+    // Rows cascade in as the card opens, and fade out as they are dismissed.
+    let (fast, normal, easing) = (motion::fast(cx), motion::normal(cx), motion::enter(cx));
+    let (opened, going) = (b.opened, b.going.clone());
     let rows: Vec<AnyElement> = entries
         .into_iter()
         .enumerate()
-        .map(|(ix, e)| entry(ix, e, &lit, &dates, now, cx))
+        .map(|(ix, e)| {
+            let delay = STAGGER * (ix as u32).min(STAGGER_MAX);
+            let shown = opened.map_or(1., |at| since(at + delay, normal, &easing, window));
+            let key = e.key();
+            let out = going
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(0., |(_, at)| since(*at, fast, &easing, window));
+            entry(ix, e, shown * (1. - out), &lit, &dates, now, cx)
+        })
         .collect();
     div()
         .flex()
@@ -743,7 +825,16 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn entry(
+    ix: usize,
+    e: Entry,
+    shown: f32,
+    lit: &[String],
+    dates: &Dates,
+    now: i64,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (muted, primary) = (theme.muted_foreground, theme.primary);
     let line =
@@ -777,6 +868,7 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                 lit.contains(&key),
                 None,
                 None,
+                shown,
                 dates,
                 now,
                 cx,
@@ -800,7 +892,19 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                         .child(detail(sub));
                     let go: Click = Box::new(move |cx| cards::open_item(&item, cx));
                     let lit = lit.contains(&key);
-                    row(ix, picture, body, Some(at), lit, Some(go), Some(key), dates, now, cx)
+                    row(
+                        ix,
+                        picture,
+                        body,
+                        Some(at),
+                        lit,
+                        Some(go),
+                        Some(key),
+                        shown,
+                        dates,
+                        now,
+                        cx,
+                    )
                 }
                 Item::Updated { version, .. } => {
                     let body = div()
@@ -810,7 +914,7 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                         Box::new(move |cx| cx.open_url(&update::release_page(&version)));
                     let m = mark("SparklesIcon", primary);
                     let lit = lit.contains(&key);
-                    row(ix, m, body, Some(at), lit, Some(go), Some(key), dates, now, cx)
+                    row(ix, m, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)
                 }
                 Item::Views { video_id, title, milestone, .. } => {
                     let count = super::settings::compact_count(milestone);
@@ -823,7 +927,7 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                     let go: Click = Box::new(super::open_contributing);
                     let p = video_picture(&video_id, cx);
                     let lit = lit.contains(&key);
-                    row(ix, p, body, Some(at), lit, Some(go), Some(key), dates, now, cx)
+                    row(ix, p, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)
                 }
             }
         }
@@ -866,7 +970,7 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
             // Settings ▸ Contributing, where the lyric and its views are, as the web opens it.
             let go: Click = Box::new(super::open_contributing);
             let lit = lit.contains(&key);
-            row(ix, picture, body, Some(n.at), lit, Some(go), Some(key), dates, now, cx)
+            row(ix, picture, body, Some(n.at), lit, Some(go), Some(key), shown, dates, now, cx)
         }
     }
 }
@@ -894,6 +998,7 @@ fn row(
     unread: bool,
     go: Option<Click>,
     dismiss: Option<String>,
+    shown: f32,
     dates: &Dates,
     now: i64,
     cx: &App,
@@ -914,12 +1019,7 @@ fn row(
                 label,
                 muted,
                 cx,
-                move |_, _, cx| {
-                    model(cx).update(cx, |b, cx| {
-                        b.dismiss(&key);
-                        cx.notify();
-                    })
-                },
+                move |_, _, cx| leave(vec![key.clone()], false, cx),
             )
             .size(px(26.))
             .absolute()
@@ -945,6 +1045,7 @@ fn row(
         let rest = if unread { primary.opacity(0.06) } else { accent.opacity(0.) };
         let el = div()
             .id(("home-bell-row-el", ix))
+            .opacity(shown)
             .flex()
             .items_start()
             .gap_3()
@@ -1097,6 +1198,8 @@ mod tests {
             seen: HashMap::new(),
             views: HashMap::new(),
             hidden: Vec::new(),
+            opened: None,
+            going: Vec::new(),
             due: false,
             asking: false,
             demo: true,
