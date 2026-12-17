@@ -447,12 +447,22 @@ impl SeekRow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_in(&playback, window, |this, _, window, cx| {
+        // Notified for a pause, a resume or a new song; the position ticks come as `Tick`, and a
+        // seek made elsewhere while paused moves the fill only through them.
+        let follow = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.steer(window, cx);
             this.coast(window, cx);
             cx.notify();
+        };
+        cx.observe_in(&playback, window, move |this, _, window, cx| follow(this, window, cx))
+            .detach();
+        cx.subscribe_in(&playback, window, move |this, _, _: &crate::model::Tick, window, cx| {
+            follow(this, window, cx)
         })
         .detach();
+        // Built while a song plays (the window rebuilt, back from the mini player): the clock runs
+        // from the start, not from the next pause or song.
+        cx.defer_in(window, move |this, window, cx| follow(this, window, cx));
         cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
             SliderEvent::Change(_) => this.seeking = true,
             SliderEvent::Release(v) => {
