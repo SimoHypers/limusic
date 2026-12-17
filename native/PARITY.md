@@ -9,7 +9,7 @@ same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR
 Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Home rechecked at the
-Shortcuts merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
+Shortcuts merge, 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
 
@@ -509,7 +509,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
-- [ ] Tabs: Hotkeys, Devices
+- [x] Tabs: Devices, the device link's home (D99, 2ec25a80)
+- [ ] Tabs: Hotkeys
 - [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
       from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
       backups by date, a dropped backup file opens its restore, a failing schedule stays in the
