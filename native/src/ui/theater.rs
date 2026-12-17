@@ -8,9 +8,8 @@
 //! Three views the shell draws over a room of its own (room.rs): [`Stage`] (cached; redraws for a
 //! new song, a column switch, the room's glow), [`Chrome`] (the strip, the clock, the dock, Up
 //! next and the calm progress line; redraws with every position tick, as the player bar does), and
-//! [`Calm`], the idle state both read, which notifies only when calm comes or goes.
-// shortcut: the pointer stays on screen in calm: the pinned GPUI hides it only on typing
-// (`hide_cursor_until_mouse_moves` is not public). Upgrade when GPUI exposes a cursor hide.
+//! [`Calm`], the idle state both read, which notifies only when calm comes or goes and takes the
+//! pointer with it (`crate::pointer`).
 // shortcut: no fade in or out of the whole view, the window's switch to fullscreen is the
 // transition; no ambient light, speed picker or 15 s skips for episodes (the bar has none yet).
 
@@ -39,6 +38,7 @@ use super::widgets::*;
 use super::{bar, engine, motion, room, video, LyricsView, Panels, QueueList};
 use crate::i18n::t;
 use crate::model::{NowLyrics, Playback, Queue};
+use crate::pointer::Pointer;
 use crate::theme;
 
 /// The two columns, sticky (`appearance.theaterLyrics` on by default, `theaterQueue` off).
@@ -176,13 +176,12 @@ fn toggle(st: &Arc<AppState>, flash: &Entity<Flash>, pb: &Entity<Playback>, cx: 
     engine(st, |st| Box::pin(async move { st.resume_or_toggle().await }))
 }
 
-/// Calm: after a few still seconds while the music plays, the strip and the dock fade out and the
-/// stage is all that is left. Not while paused (a paused screen with no controls reads as frozen)
-/// and not while the pointer rests on the dock. Any movement or key brings it all back.
+/// Calm: after a few still seconds while the music plays, the strip and the dock fade out, the
+/// pointer goes with them and the stage is all that is left. Not while paused (a paused screen with
+/// no controls reads as frozen), not while the pointer rests on the dock, and not while the window
+/// is in the background. Any wake brings it all back, the pointer first.
 pub struct Calm {
-    playing: bool,
-    idle: bool,
-    over_dock: bool,
+    still: Still,
     last: Instant,
     pointer: Option<Point<Pixels>>,
     timer: Option<Task<()>>,
@@ -193,17 +192,87 @@ pub struct Calm {
     free_timer: Option<Task<()>>,
 }
 
+/// The rule behind calm, apart from the timers and the window: the chrome is hidden only while the
+/// music plays, the pointer is off the dock and the window has the user's attention. The pointer
+/// follows the same answer, so there is one state to ask "is the interface hidden".
+struct Still {
+    theater: bool,
+    playing: bool,
+    over_dock: bool,
+    idle: bool,
+    active: bool,
+    pointer: Pointer,
+}
+
+impl Still {
+    fn new(theater: bool, playing: bool, active: bool) -> Self {
+        Still {
+            theater,
+            playing,
+            over_dock: false,
+            idle: false,
+            active,
+            pointer: Pointer::default(),
+        }
+    }
+
+    /// The interface is hidden: the strip, the dock, the clock and the pointer. Only in theater:
+    /// the idle timer outlives the view, and must hide nothing in the rest of the app.
+    fn hidden(&self) -> bool {
+        self.theater && self.idle && self.playing && !self.over_dock && self.active
+    }
+
+    /// Runs the rule and says what the system has not been told yet, `None` when nothing moved.
+    fn settle(&mut self) -> Option<bool> {
+        self.pointer.follow(self.hidden())
+    }
+
+    /// The system took the call, which is when it is remembered.
+    fn told(&mut self, hidden: bool) {
+        self.pointer.told(hidden);
+    }
+
+    /// The still seconds ran out.
+    fn ticked(&mut self) {
+        self.idle = true;
+    }
+
+    /// A pointer that moved, a key, a click, the window waking: the interface comes back.
+    fn wake(&mut self) {
+        self.idle = false;
+    }
+
+    fn theater(&mut self, theater: bool) {
+        self.theater = theater;
+    }
+
+    fn plays(&mut self, playing: bool) {
+        self.playing = playing;
+    }
+
+    fn over(&mut self, over: bool) {
+        self.over_dock = over;
+    }
+
+    fn active(&mut self, active: bool) {
+        self.active = active;
+    }
+}
+
 impl Calm {
     pub(super) fn new(
         playback: &Entity<Playback>,
         panels: &Entity<Panels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The still seconds start counting when theater opens.
+        // The still seconds start counting when theater opens, and theater closing takes the
+        // pointer back with the view.
         let mut open = panels.read(cx).theater;
         cx.observe(panels, move |this, p, cx| {
             let now = p.read(cx).theater;
-            if now && !open {
+            if now != open {
+                this.still.theater(now);
                 this.wake(cx);
             }
             open = now;
@@ -211,16 +280,21 @@ impl Calm {
         .detach();
         cx.observe(playback, |this, pb, cx| {
             let playing = pb.read(cx).playing;
-            if playing != this.playing {
-                this.playing = playing;
+            if playing != this.still.playing {
+                this.still.plays(playing);
                 this.settle(cx);
             }
         })
         .detach();
+        // Away from the app, the interface comes back: the Windows cursor count is the whole
+        // process's, so a hide that outlived the window would take the pointer from other apps.
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.still.active(window.is_window_active());
+            this.wake(cx);
+        })
+        .detach();
         let mut calm = Calm {
-            playing: playback.read(cx).playing,
-            idle: false,
-            over_dock: false,
+            still: Still::new(open, playback.read(cx).playing, window.is_window_active()),
             last: Instant::now(),
             pointer: None,
             timer: None,
@@ -237,10 +311,8 @@ impl Calm {
 
     pub fn wake(&mut self, cx: &mut Context<Self>) {
         self.last = Instant::now();
-        if self.idle {
-            self.idle = false;
-            self.settle(cx);
-        }
+        self.still.wake();
+        self.settle(cx);
         if self.timer.is_none() {
             self.timer = Some(cx.spawn(async move |this, cx| loop {
                 let Ok(wait) = this.read_with(cx, |c, _| IDLE.saturating_sub(c.last.elapsed()))
@@ -250,7 +322,7 @@ impl Calm {
                 if wait.is_zero() {
                     let _ = this.update(cx, |c, cx| {
                         c.timer = None;
-                        c.idle = true;
+                        c.still.ticked();
                         c.settle(cx);
                     });
                     return;
@@ -270,14 +342,19 @@ impl Calm {
     }
 
     fn over(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on != self.over_dock {
-            self.over_dock = on;
+        if on != self.still.over_dock {
+            self.still.over(on);
             self.settle(cx);
         }
     }
 
     fn settle(&mut self, cx: &mut Context<Self>) {
-        let on = self.idle && self.playing && !self.over_dock;
+        let on = self.still.hidden();
+        if let Some(hidden) = self.still.settle() {
+            if crate::pointer::set_hidden(hidden) {
+                self.still.told(hidden);
+            }
+        }
         if on == self.on {
             return;
         }
@@ -1349,7 +1426,7 @@ impl Render for Chrome {
 
 #[cfg(test)]
 mod tests {
-    use super::switched;
+    use super::{switched, Still};
 
     #[test]
     fn one_column_turns_the_other_off_below_90rem() {
@@ -1362,5 +1439,61 @@ mod tests {
         // On a wide screen the same press turns the lyrics off.
         assert_eq!(switched(true, true, true, true), (false, true));
         assert_eq!(switched(false, false, false, true), (false, false));
+    }
+
+    /// One step of the window: the rule decides, the system takes the call, and it is recorded.
+    fn step(still: &mut Still) -> (bool, Option<bool>) {
+        let hidden = still.hidden();
+        let asked = still.settle();
+        if let Some(taken) = asked {
+            still.told(taken);
+        }
+        (hidden, asked)
+    }
+
+    #[test]
+    fn the_pointer_goes_with_the_chrome_and_any_wake_brings_it_back() {
+        let mut still = Still::new(true, true, true);
+
+        // Playing and still long enough: the chrome goes, and one call hides the pointer with it.
+        still.ticked();
+        assert_eq!(step(&mut still), (true, Some(true)));
+
+        // A pointer that moved, a key, a click, the window waking: both come back, at once.
+        still.wake();
+        assert_eq!(step(&mut still), (false, Some(false)));
+        // Awake and settled again: one show, never one a frame.
+        assert_eq!(step(&mut still), (false, None));
+
+        // Paused, the still seconds change nothing: a screen with no controls reads as frozen.
+        still.plays(false);
+        still.wake();
+        still.ticked();
+        assert_eq!(step(&mut still), (false, None));
+
+        // A pointer resting on the dock keeps the chrome, and the pointer, on screen.
+        still.plays(true);
+        still.over(true);
+        assert_eq!(step(&mut still), (false, None));
+
+        // Playing again with the dock left: calm comes back and hides both.
+        still.over(false);
+        assert_eq!(step(&mut still), (true, Some(true)));
+
+        // Out of theater: the timer that outlives the view hides nothing in the rest of the app.
+        still.theater(false);
+        assert_eq!(step(&mut still), (false, Some(false)));
+        still.ticked();
+        assert_eq!(step(&mut still), (false, None));
+
+        // A window in the background hides nothing either, and hides again once it has the user.
+        still.theater(true);
+        still.wake();
+        assert_eq!(step(&mut still), (false, None));
+        still.ticked();
+        still.active(false);
+        assert_eq!(step(&mut still), (false, None));
+        still.active(true);
+        assert_eq!(step(&mut still), (true, Some(true)));
     }
 }

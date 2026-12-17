@@ -350,7 +350,9 @@ Windows and macOS are under [Platforms](#platforms).
       merged 4ea3e9e7, D48)
 - [x] Lyrics and queue columns, dock, calm after 3.5 s with the hairline, Up next, clock and its
       settings, cinema, Esc and F
-- [ ] Hidden pointer in calm (GPUI has no public way to hide it)
+- [x] Hidden pointer in calm on macOS and Windows, from the same state that hides the chrome; not
+      yet seen on Windows (D98)
+- [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [ ] Ambient light
 - [ ] Episode speed and 15 s skips
 - [ ] The wave scrubber

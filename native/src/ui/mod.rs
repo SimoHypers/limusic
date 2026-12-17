@@ -754,7 +754,7 @@ impl Shell {
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let update_banner = cx.new(updates::Banner::new);
         let autoscroll = cx.new(|_| autoscroll::AutoScroll::default());
-        let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, cx));
+        let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, window, cx));
         let theater_glow = room::Glow::default();
         let theater = cx.new(|cx| {
             let (lv, ql) = (lyrics_view.clone(), queue_list.clone());
@@ -1244,10 +1244,20 @@ impl Render for Shell {
         if theater && playing {
             let cinema = self.video(0., true, window, cx);
             let calm = self.calm.clone();
+            let leaving = calm.clone();
+            let pressed = calm.clone();
             return self
                 .root(bg, fg, cx)
                 .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
                     calm.update(cx, |c, cx| c.moved(ev.position, cx))
+                })
+                // A pointer that left the window is gone from the stage, and takes its hide with it.
+                .on_mouse_exit(move |_: &gpui::MouseExitEvent, _, cx| {
+                    leaving.update(cx, |c, cx| c.wake(cx))
+                })
+                // A click anywhere in theater is input too, whatever it lands on.
+                .on_mouse_down(gpui::MouseButton::Left, move |_: &gpui::MouseDownEvent, _, cx| {
+                    pressed.update(cx, |c, cx| c.wake(cx))
                 })
                 .child(crate::probe::mark())
                 .child(

@@ -1903,3 +1903,25 @@ one that can be rebuilt cheaply. Never notify `Playback` for the position: emit 
 that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
+
+### D98. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
+**Decision:** theater mode's calm (`theater::Still`, the rule behind `Calm`) owns the pointer:
+`pointer::Pointer` remembers what the platform took, and `Calm::settle` is the only place that tells
+it, so "the interface is hidden" has one answer and the strip, the dock and the pointer never
+disagree. Only in theater: the idle timer outlives the view and must hide nothing in the rest of the
+app. macOS hides with Quartz's `CGDisplayHideCursor`/`CGDisplayShowCursor`; Windows with
+`ShowCursor`; Linux keeps GPUI's behaviour (typing only) because neither an X11 nor a Wayland crate
+is one the app depends on. Calm also requires the window to be active: on Windows the cursor count
+is the process's, so a hide that outlived the window would take the pointer from other apps.
+**Why:** the web app puts `cursor-none` on the theater root while calm (`TheaterMode.svelte`), and
+the native app left the pointer on screen over a picture with no controls. GPUI 0.1.15 and 0.1.20
+have no public hide: `CursorStyle` has no hidden variant, `App::set_cursor_hide_mode` hides on
+typing only, and `Platform::hide_cursor_until_mouse_moves` sits behind a `pub(crate)` field. The
+Quartz pair is documented as a balanced count (`CGDirectDisplay.h`: the display argument is
+ignored, and only the foreground app hides), so a quit or a crash puts the cursor back.
+**Binds:** only a change of the interface's state makes the call, never a frame: both systems count
+calls and an unmatched one leaves the pointer invisible. A call the system refuses (Quartz answers
+for the app in front only) is not recorded, so the next wake of the interface asks again. Every wake
+of the chrome (pointer, key, click, dock hover, play, leaving the window, window activation, leaving
+theater) passes through `Calm`, and the pointer comes back with it. A GPUI release with a public
+cursor hide replaces `pointer::set_hidden` and this decision's platform half.
