@@ -688,3 +688,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   nothing (2026-12-17, frame cost pass).
 - **`Playback` is not notified for the position.** Follow the clock with `model::on_tick`; a
   notify there rebuilt the whole window four times a second (D95, 2026-12-17).
+- **Shift turns the wheel into a sideways scroll in GPUI's Windows, X11 and Wayland backends:**
+  the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
+  nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as
+  `bar::wheel_travel` does (2026-12-17, fine volume step).
