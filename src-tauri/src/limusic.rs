@@ -178,7 +178,7 @@ pub struct Live {
 }
 
 /// Whether a video id can go into a path as it is.
-fn plausible_id(id: &str) -> bool {
+pub(crate) fn plausible_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() == 11
         && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))

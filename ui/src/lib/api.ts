@@ -1624,6 +1624,56 @@ export interface LimusicRejection {
 }
 export const limusicMyRejection = (videoId: string) =>
 	invoke<LimusicRejection | null>('limusic_my_rejection', { videoId });
+
+// Lyric editor drafts: one file per song, the same files the native app reads, so a draft started
+// in either app opens in the other. Before that they lived in localStorage under
+// `lyrics_draft:<id>`; the first draft call moves those to files, the newer copy winning.
+const OLD_DRAFT_PREFIX = 'lyrics_draft:';
+let draftQueue: Promise<unknown> | null = null;
+/** Runs after every draft call before it, so a save never lands after the delete that follows. */
+function draftCall<T>(f: () => Promise<T>): Promise<T> {
+	draftQueue ??= moveOldDrafts();
+	const p = draftQueue.then(f);
+	draftQueue = p.catch(() => {});
+	return p;
+}
+async function moveOldDrafts() {
+	const savedAt = (raw: string | null) => {
+		try {
+			return Number(JSON.parse(raw ?? '').savedAt) || 0;
+		} catch {
+			return -1;
+		}
+	};
+	let keys: string[] = [];
+	try {
+		keys = Object.keys(localStorage).filter((k) => k.startsWith(OLD_DRAFT_PREFIX));
+	} catch {
+		return;
+	}
+	for (const key of keys) {
+		const videoId = key.slice(OLD_DRAFT_PREFIX.length);
+		try {
+			const old = localStorage.getItem(key);
+			const file = await invoke<string | null>('lyric_draft_read', { videoId });
+			if (old && (file === null || savedAt(old) > savedAt(file)))
+				await invoke('lyric_draft_write', { videoId, json: old });
+			localStorage.removeItem(key);
+		} catch {
+			// Not a video id, or the disk refused: left where it is for the next launch.
+		}
+	}
+}
+export const lyricDraftRead = (videoId: string) =>
+	draftCall(() => invoke<string | null>('lyric_draft_read', { videoId }));
+/** `null` deletes the draft, and a copy the move left in localStorage, which would come back. */
+export const lyricDraftWrite = (videoId: string, json: string | null) =>
+	draftCall(async () => {
+		if (json === null) localStorage.removeItem(OLD_DRAFT_PREFIX + videoId);
+		await invoke<void>('lyric_draft_write', { videoId, json });
+	});
+/** Every stored draft as `[videoId, json]`, unchecked. */
+export const lyricDrafts = () => draftCall(() => invoke<[string, string][]>('lyric_drafts'));
 /** One linked account on the lyrics team page (admins only). */
 export interface LimusicMember {
 	handle: string;
