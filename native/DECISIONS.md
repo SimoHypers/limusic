@@ -1904,7 +1904,7 @@ that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenev
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
 
-### D96. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
+### D98. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
 **Decision:** theater mode's calm (`theater::Still`, the rule behind `Calm`) owns the pointer:
 `pointer::Pointer` remembers what the platform took, and `Calm::settle` is the only place that tells
 it, so "the interface is hidden" has one answer and the strip, the dock and the pointer never

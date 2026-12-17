@@ -3,7 +3,7 @@
 //! GPUI has no public way to hide the cursor. The pinned release keeps
 //! `Platform::hide_cursor_until_mouse_moves` for itself (`App::platform` is `pub(crate)`), and the
 //! policy it does expose, [`gpui::CursorHideMode`], hides on typing only. So the hide is the
-//! system's own call, gated per system (DECISIONS.md D96). The decision of when belongs to calm,
+//! system's own call, gated per system (DECISIONS.md D98). The decision of when belongs to calm,
 //! the state that fades the chrome out: [`Pointer`] only remembers what the platform was told, so
 //! the pointer can never be left hidden while the chrome is on screen.
 
@@ -50,7 +50,7 @@ pub fn set_hidden(hidden: bool) -> bool {
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         // Linux: GPUI's Wayland and X11 backends hide the pointer for themselves, on typing only,
-        // and neither crate is one the app depends on (DECISIONS.md D96).
+        // and neither crate is one the app depends on (DECISIONS.md D98).
         let _ = hidden;
         true
     }
@@ -87,7 +87,7 @@ mod windows {
 
     pub(super) fn set_hidden(hidden: bool) -> bool {
         // SAFETY: ShowCursor takes and returns a plain integer. Its count is per process, which is
-        // why calm also asks whether the window is active before hiding (DECISIONS.md D96).
+        // why calm also asks whether the window is active before hiding (DECISIONS.md D98).
         unsafe {
             // The count that comes back is how the calling thread sees the pointer: below zero,
             // hidden.
