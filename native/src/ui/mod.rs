@@ -18,6 +18,7 @@ mod columns;
 mod comments;
 mod covers;
 mod detail;
+mod devices;
 mod editor;
 mod effects;
 mod grid;
@@ -143,6 +144,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     cx.set_global(rating::Ratings::load(&state.db));
     let account = account::init(cx);
     together::init(cx);
+    devices::init(cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
@@ -240,6 +242,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     }
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
+                    devices::on_event(&name, &v, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
@@ -640,6 +643,8 @@ pub struct Shell {
     editor: Option<Entity<editor::Editor>>,
     /// The lyrics team, made the first time it is opened.
     team: Option<Entity<team::TeamPage>>,
+    /// The linked devices, made the first time they are opened.
+    devices: Option<Entity<devices::DevicesPage>>,
     /// The review page, made the first time it is opened; it keeps its queue between visits.
     review: Option<Entity<review::ReviewPage>>,
     /// The editor's word-track playhead, drawn above the page (D23).
@@ -865,6 +870,7 @@ impl Shell {
             grid: None,
             editor: None,
             team: None,
+            devices: None,
             review: None,
             playhead,
             edit_spot,
@@ -1009,6 +1015,13 @@ impl Shell {
                     self.team = Some(cx.new(|cx| team::TeamPage::new(st, window, cx)));
                 }
             },
+            // Live from the link's events: nothing to fetch.
+            Page::Devices => {
+                if self.devices.is_none() {
+                    let st = self.state.clone();
+                    self.devices = Some(cx.new(|cx| devices::DevicesPage::new(st, window, cx)));
+                }
+            }
             Page::Library => self.library.update(cx, |l, cx| l.refresh(cx)),
             Page::History => self.history.update(cx, |h, cx| h.refresh(cx)),
             Page::Stats => self.stats.update(cx, |s, cx| s.refresh(cx)),
@@ -1326,6 +1339,9 @@ impl Render for Shell {
             }
             (Page::Team, _) => {
                 self.team.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Devices, _) => {
+                self.devices.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             _ => AnyView::from(self.home.clone()),
         };

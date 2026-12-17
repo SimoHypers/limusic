@@ -33,6 +33,8 @@ pub enum Page {
     Team,
     /// Review lyrics (`/review`): what waits for a reviewer, and one submission at a time.
     Review,
+    /// The linked computers and phones (Settings › Devices in the web UI).
+    Devices,
 }
 
 /// One search on the way back (`/search?q=..&cat=..` in the web UI's URL): the query and the tab
