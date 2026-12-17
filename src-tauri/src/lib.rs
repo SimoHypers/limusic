@@ -2,7 +2,6 @@
 
 mod appicon;
 mod auto_backup;
-mod backup;
 mod commands;
 mod diagnostics;
 mod hotkeys;
@@ -25,8 +24,8 @@ mod windowtitle;
 
 // The engine (crates/core), under the paths it had when it lived here.
 use limusic_core::{
-    blocked, boot, cipher, db, host, http, import, karaoke_ctl, karaoke_model, lastfm, limusic,
-    listenbrainz, local, lyrics, pages, romanize, rt, state, stats, videoproxy, writes,
+    backup, blocked, boot, cipher, db, host, http, import, karaoke_ctl, karaoke_model, lastfm,
+    limusic, listenbrainz, local, lyrics, pages, romanize, rt, state, stats, videoproxy, writes,
 };
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1114,9 +1113,10 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             taskbar::init(&handle);
 
-            let automatic_backup = Arc::new(auto_backup::AutoBackup::new(&db));
+            // The webview hands its preferences in, and a backup waits for them.
+            let automatic_backup = Arc::new(limusic_core::auto_backup::AutoBackup::new(&db, true));
             app.manage(automatic_backup.clone());
-            auto_backup::start(handle.clone(), automatic_backup, db.clone());
+            limusic_core::auto_backup::start(app_state.app.clone(), automatic_backup, db.clone());
 
             // The login entry runs whichever binary last wrote it. A dev build that wrote it leaves
             // the login launch loading the vite server, which isn't running then: tray icon, no

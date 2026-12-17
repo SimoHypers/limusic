@@ -345,6 +345,15 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         ],
     ),
     (
+        Tab::Data,
+        Some("settings.sections.backup"),
+        &[
+            ("settings.data.backup_export", Some("settings.data.backup_export_hint"), None),
+            ("settings.data.backup_restore", Some("settings.data.backup_restore_hint"), None),
+            ("settings.data.auto_backup", Some("settings.data.auto_backup_hint"), None),
+        ],
+    ),
+    (
         Tab::About,
         Some("settings.sections.support"),
         &[

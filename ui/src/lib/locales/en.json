@@ -801,6 +801,7 @@
 			"share_yes": "Share"
 		},
 		"sections": {
+			"backup": "Backups",
 			"language": "Language",
 			"activity": "Activity",
 			"system": "System",
@@ -1089,6 +1090,8 @@
 			"auto_backup_load_failed": "Could not load automatic backup settings.",
 			"auto_backup_save_failed": "Could not save automatic backup settings: {error}",
 			"auto_backup_invalid_interval": "Choose a whole number between 1 and {max}.",
+			"auto_backup_open": "Open folder",
+			"auto_backup_next": "Next backup around {date}",
 			"clear_cache_button": "Clear cache",
 			"used": "Space used",
 			"used_hint": "Everything Limusic keeps on this computer.",
@@ -2429,6 +2432,7 @@
 		"restore_done": "Backup restored.",
 		"choose_file": "Choose a backup file",
 		"choose_file_hint": "A file made by Limusic, ending in .json.",
+		"drop_hint": "You can also drop it on this window.",
 		"kind_settings": "Settings",
 		"kind_settings_hint": "Preferences, the theme and appearance, your Shortcuts, pinned playlists and saved items.",
 		"kind_playlists": "Playlists",

@@ -11,6 +11,7 @@
 mod account;
 mod artists;
 mod autoscroll;
+mod backup;
 mod bar;
 mod bell;
 mod cards;
@@ -139,6 +140,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
+    backup::init(&state, cx);
     bell::init(&state, &library, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
@@ -230,6 +232,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
+                    backup::on_event(&name, &v, cx);
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -378,6 +381,19 @@ pub(super) fn open_contributing(cx: &mut App) {
         if let Some(w) = cx.active_window() {
             let _ = w.update(cx, |_, window, cx| {
                 open_settings_at(settings::Tab::Contributing, window, cx)
+            });
+        }
+    });
+}
+
+/// Settings on Data and storage at the automatic backups, from the bell's failing-backup notice.
+/// Deferred, as `open_contributing`.
+pub(super) fn open_backup_settings(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(w) = cx.active_window() {
+            let _ = w.update(cx, |_, window, cx| {
+                let land = Some("settings.data.auto_backup".into());
+                open_settings_on(settings::Tab::Data, land, window, cx)
             });
         }
     });
@@ -1090,8 +1106,13 @@ impl Shell {
             .bg(bg)
             .text_color(fg)
             .track_focus(&self.focus)
-            // The Spotify export, one of its files or a CSV, dropped anywhere (`handleImportDrop`).
-            .on_drop(|paths: &gpui::ExternalPaths, window, cx| import::dropped(paths, window, cx))
+            // A Limusic backup dropped anywhere opens its restore; the Spotify export, one of its
+            // files or a CSV opens the import (`handleImportDrop`).
+            .on_drop(|paths: &gpui::ExternalPaths, window, cx| {
+                if !backup::dropped(paths, window, cx) {
+                    import::dropped(paths, window, cx)
+                }
+            })
             // The editor's tap keys tap again only once let go: a held key is one tap.
             .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| {
                 if let Some(e) = &this.editor {
