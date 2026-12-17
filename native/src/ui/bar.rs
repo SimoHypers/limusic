@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, size, Anchor, ClickEvent, Context, ElementId, Entity,
+    div, prelude::*, px, relative, size, Anchor, AnyView, ClickEvent, Context, ElementId, Entity,
     FontWeight, Hsla, Keystroke, MouseButton, Pixels, ScrollEvent, ScrollSource, Task,
     Transformation, Window,
 };
@@ -35,19 +35,18 @@ pub struct PlayerBar {
     queue: Entity<Queue>,
     panels: Entity<Panels>,
     pub(super) seek: Entity<SliderState>,
+    /// The seek and its times, a view of their own: their clock redraws them up to 30 times a
+    /// second, and only them.
+    pub(super) seek_row: Entity<SeekRow>,
     pub(super) volume: Entity<SliderState>,
-    /// A thumb is held: position ticks leave it alone until it is let go, or they would pull it
-    /// back to where the song or the saved volume was, four times a second.
-    pub(super) seeking: bool,
+    /// The volume's thumb is held: changes leave it alone until it is let go, or they would pull
+    /// it back to the saved volume.
     pub(super) volume_held: bool,
     /// Wheel travel over the volume not yet turned into a step.
     wheel: Pixels,
     /// The title and artist lines' scrolls, each keeping its own box width and place in a pass.
     title: Scroll,
     artist: Scroll,
-    /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
-    /// second, and a fill that waited for it moved in visible hops.
-    coast: Option<Task<()>>,
     /// Karaoke's dot on the lyrics button, as last drawn.
     karaoke_dot: super::karaoke::Dot,
 }
@@ -226,8 +225,6 @@ impl PlayerBar {
         let volume = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(vol));
 
         cx.observe_in(&playback, window, |this, pb, window, cx| {
-            this.steer(window, cx);
-            this.coast(window, cx);
             let vol = pb.read(cx).volume as f32;
             if !this.volume_held {
                 this.volume.update(cx, |s, cx| {
@@ -251,25 +248,6 @@ impl PlayerBar {
             }
         })
         .detach();
-        cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
-            SliderEvent::Change(_) => this.seeking = true,
-            SliderEvent::Release(v) => {
-                this.seeking = false;
-                cx.notify();
-                let to = v.start() as f64 * this.playback.read(cx).duration;
-                // Where it was let go, until mpv's next tick confirms it.
-                this.playback.update(cx, |p, _| {
-                    p.position = to;
-                    p.position_at = std::time::Instant::now();
-                });
-                engine(&this.state, move |st| {
-                    Box::pin(async move {
-                        let _ = st.user_seek(to).await;
-                    })
-                });
-            }
-        })
-        .detach();
         cx.subscribe(&volume, |this, _, ev: &SliderEvent, cx| match ev {
             // Heard while dragging, saved and announced on release (`change_volume`).
             SliderEvent::Change(v) => {
@@ -288,57 +266,22 @@ impl PlayerBar {
             }
         })
         .detach();
+        let seek_row =
+            cx.new(|cx| SeekRow::new(state.clone(), playback.clone(), seek.clone(), window, cx));
         PlayerBar {
             state,
             playback,
             queue,
             panels,
             seek,
+            seek_row,
             volume,
-            seeking: false,
             volume_held: false,
             wheel: px(0.),
             title: Scroll::default(),
             artist: Scroll::default(),
-            coast: None,
             karaoke_dot: super::karaoke::Dot::Off,
         }
-    }
-
-    /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
-    /// paused bar asks for no frames.
-    fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pb = self.playback.read(cx);
-        if !(pb.playing && pb.duration > 0. && !pb.live) {
-            self.coast = None;
-        } else if self.coast.is_none() {
-            self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
-                let Ok(wait) = this.update_in(cx, |this, window, cx| this.coast(window, cx)) else {
-                    break;
-                };
-                cx.background_executor().timer(wait).await;
-            }));
-        }
-    }
-
-    /// Puts the seek where the song is now (not while its thumb is held), and says how soon the
-    /// fill moves by a quarter of a pixel (the range paints part pixels), and at least ten times a
-    /// second: on a long song in the narrow bar a quarter pixel took 0.2 s, and the part pixel
-    /// visibly stepped. Never more than 30 times a second.
-    fn coast(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::time::Duration {
-        let pb = self.playback.read(cx);
-        let (secs, dur, speed) = (coasted(pb), pb.duration, pb.speed.max(0.01));
-        if !self.seeking {
-            let frac = if dur > 0. { (secs / dur).clamp(0., 1.) as f32 } else { 0. };
-            self.seek.update(cx, |s, cx| {
-                if s.value().start() != frac {
-                    s.set_value(frac, window, cx)
-                }
-            });
-        }
-        let quarters =
-            f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
-        std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.1))
     }
 
     /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
@@ -476,6 +419,151 @@ fn view_chip(
     hint(id, label, keys, chip)
 }
 
+/// The seek row's height, fixed: a cached view takes its size from the style it is given.
+const SEEK_ROW_H: gpui::Rems = gpui::Rems(1.25);
+
+/// The seek row: the time played, the seek and the length. Its own view, so the fill's clock
+/// redraws this and nothing around it (gpui-fast splices a nested view into the last frame of the
+/// views around it while its layout holds: the thumb, placed by layout, is drawn only while the row
+/// is hovered or held).
+pub struct SeekRow {
+    state: Arc<AppState>,
+    playback: Entity<Playback>,
+    seek: Entity<SliderState>,
+    /// A thumb is held: the clock leaves it alone until it is let go, or it would pull it back to
+    /// where the song is.
+    pub(super) seeking: bool,
+    hovered: bool,
+    /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
+    /// second, and a fill that waited for it moved in visible hops.
+    coast: Option<Task<()>>,
+}
+
+impl SeekRow {
+    fn new(
+        state: Arc<AppState>,
+        playback: Entity<Playback>,
+        seek: Entity<SliderState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Notified for a pause, a resume or a new song; the position ticks come as `Tick`, and a
+        // seek made elsewhere while paused moves the fill only through them.
+        let follow = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.steer(window, cx);
+            this.coast(window, cx);
+            cx.notify();
+        };
+        cx.observe_in(&playback, window, move |this, _, window, cx| follow(this, window, cx))
+            .detach();
+        cx.subscribe_in(&playback, window, move |this, _, _: &crate::model::Tick, window, cx| {
+            follow(this, window, cx)
+        })
+        .detach();
+        // Built while a song plays (the window rebuilt, back from the mini player): the clock runs
+        // from the start, not from the next pause or song.
+        cx.defer_in(window, move |this, window, cx| follow(this, window, cx));
+        cx.subscribe(&seek, |this, _, ev: &SliderEvent, cx| match ev {
+            SliderEvent::Change(_) => this.seeking = true,
+            SliderEvent::Release(v) => {
+                this.seeking = false;
+                cx.notify();
+                let to = v.start() as f64 * this.playback.read(cx).duration;
+                // Where it was let go, until mpv's next tick confirms it.
+                this.playback.update(cx, |p, _| {
+                    p.position = to;
+                    p.position_at = std::time::Instant::now();
+                });
+                engine(&this.state, move |st| {
+                    Box::pin(async move {
+                        let _ = st.user_seek(to).await;
+                    })
+                });
+            }
+        })
+        .detach();
+        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None }
+    }
+
+    /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
+    /// paused bar asks for no frames.
+    fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pb = self.playback.read(cx);
+        if !(pb.playing && pb.duration > 0. && !pb.live) {
+            self.coast = None;
+        } else if self.coast.is_none() {
+            self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
+                let Ok(wait) = this.update_in(cx, |this, window, cx| this.coast(window, cx)) else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+            }));
+        }
+    }
+
+    /// Puts the seek where the song is now (not while its thumb is held), and says how soon the
+    /// fill moves by a quarter of a pixel (the range paints part pixels), and at least ten times a
+    /// second: on a long song in the narrow bar a quarter pixel took 0.2 s, and the part pixel
+    /// visibly stepped. Never more than 30 times a second.
+    fn coast(&mut self, window: &mut Window, cx: &mut Context<Self>) -> std::time::Duration {
+        let pb = self.playback.read(cx);
+        let (secs, dur, speed) = (coasted(pb), pb.duration, pb.speed.max(0.01));
+        if !self.seeking {
+            let frac = if dur > 0. { (secs / dur).clamp(0., 1.) as f32 } else { 0. };
+            self.seek.update(cx, |s, cx| {
+                if s.value().start() != frac {
+                    s.set_value(frac, window, cx)
+                }
+            });
+        }
+        let quarters =
+            f32::from(self.seek.read(cx).bounds().size.width).max(1.) * window.scale_factor() * 4.;
+        std::time::Duration::from_secs_f64((dur / speed / quarters as f64).clamp(1. / 30., 0.1))
+    }
+}
+
+impl Render for SeekRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pb = self.playback.read(cx);
+        let speed = pb.speed.max(0.01);
+        // Shown at the chosen tempo; mpv still seeks in track seconds.
+        let (position, duration) = (coasted(pb) / speed, pb.duration / speed);
+        let can_seek = pb.duration > 0. && !pb.live;
+        // While the thumb is held, the left time reads where it would land.
+        let shown = if self.seeking {
+            self.seek.read(cx).value().start() as f64 * duration
+        } else {
+            position
+        };
+        let thumb = self.seeking || self.hovered;
+        div()
+            .id("seek-row")
+            .size_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                this.hovered = *on;
+                cx.notify();
+            }))
+            // Fixed slots for the times, or the bar twitches as the position ticks.
+            .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
+            .child(range_in(
+                "seek",
+                &self.seek,
+                !can_seek,
+                self.seeking,
+                thumb,
+                cx.theme().primary,
+                cx.theme().muted,
+                cx,
+            ))
+            .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
+    }
+}
+
 impl Render for PlayerBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The next song's cover, fetched while this one plays, so the change shows it at once.
@@ -495,13 +583,11 @@ impl Render for PlayerBar {
         // `appearance.emptyClickTogglesPlayer`: a click on the bar's empty space opens or closes
         // the player view.
         let empty_click = p.empty_click;
-        let (playing, speed) = (pb.playing, pb.speed.max(0.01));
+        let playing = pb.playing;
         // While the volume is dragged its slider leads: the saved level follows on release.
         let volume =
             if self.volume_held { self.volume.read(cx).value().start() as i64 } else { pb.volume };
-        // Shown at the chosen tempo; mpv still seeks in track seconds.
-        let (position, duration) = (coasted(pb) / speed, pb.duration / speed);
-        let (live, can_seek) = (pb.live, pb.duration > 0. && !pb.live);
+        let live = pb.live;
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
@@ -892,14 +978,8 @@ impl Render for PlayerBar {
                 },
             ));
 
-        // Fixed slots for the times, or the bar twitches as the position ticks; while the thumb is
-        // held, the left one reads where it would land. A broadcast has no length to show and no
-        // seek: the row is the LIVE pill, in the same 16 px (`PlayerBar.svelte`).
-        let shown = if self.seeking {
-            self.seek.read(cx).value().start() as f64 * duration
-        } else {
-            position
-        };
+        // A broadcast has no length to show and no seek: the row is the LIVE pill, in the same
+        // 16 px (`PlayerBar.svelte`).
         let seek_row = if live {
             div()
                 .w_full()
@@ -910,17 +990,12 @@ impl Render for PlayerBar {
                 .justify_center()
                 .child(live_badge(cx, false))
         } else {
-            div()
-                .w_full()
-                .max_w(px(520.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .text_color(muted)
-                .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
-                .child(range("seek", &self.seek, !can_seek, self.seeking, cx))
-                .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
+            // Cached, so its clock redraws the row alone: gpui-fast draws a view around a dirty
+            // nested view from last frame only when that view is cached.
+            div().w_full().max_w(px(520.)).child(
+                AnyView::from(self.seek_row.clone())
+                    .cached(gpui::StyleRefinement::default().w_full().h(SEEK_ROW_H)),
+            )
         };
 
         // The sound: the speaker (its icon follows the level; a click mutes) and the level. Tempo,

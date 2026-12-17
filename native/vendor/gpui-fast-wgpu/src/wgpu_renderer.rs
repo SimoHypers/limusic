@@ -197,6 +197,8 @@ pub(crate) struct WgpuResources {
     pub(crate) path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
     pub(crate) path_msaa_view: Option<wgpu::TextureView>,
+    /// LIMUSIC: frames drawn since the last one with a path, to free the path textures.
+    frames_without_paths: u32,
 }
 
 struct CachedTextureBindGroup {
@@ -1407,6 +1409,7 @@ impl WgpuRendererCore {
                 path_intermediate_view: None,
                 path_msaa_texture: None,
                 path_msaa_view: None,
+                frames_without_paths: 0,
             },
             atlas,
             path_globals_offset,
@@ -1438,7 +1441,21 @@ impl WgpuRendererCore {
 
     /// Path rendering goes through an intermediate texture that must match the frame
     /// target's dimensions, so the textures are keyed by size and rebuilt on mismatch.
-    fn ensure_intermediate_textures(&mut self, size: Size<DevicePixels>) {
+    ///
+    /// LIMUSIC: only while the scene draws paths. Most frames have none (paths are karaoke,
+    /// charts and loaders), and the pair costs a window-sized texture plus a 4x MSAA one, about
+    /// 40 MB of video memory at 1080p. They go after 120 frames without a path, so a path that
+    /// comes and goes does not reallocate them every frame.
+    fn ensure_intermediate_textures(&mut self, size: Size<DevicePixels>, paths: bool) {
+        if !paths {
+            let resources = &mut self.resources;
+            resources.frames_without_paths = resources.frames_without_paths.saturating_add(1);
+            if resources.frames_without_paths > 120 {
+                resources.invalidate_intermediate_textures();
+            }
+            return;
+        }
+        self.resources.frames_without_paths = 0;
         let width = size.width.0 as u32;
         let height = size.height.0 as u32;
         if self
@@ -1492,7 +1509,7 @@ impl WgpuRendererCore {
         );
 
         self.atlas.before_frame();
-        self.ensure_intermediate_textures(size);
+        self.ensure_intermediate_textures(size, !scene.paths.is_empty());
 
         let gamma_params = GammaParams {
             gamma_ratios: self.rendering_params.gamma_ratios,

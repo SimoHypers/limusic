@@ -681,3 +681,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   needs its own `on_drop` (2026-12-16, Spotify import).
 - **An icon-only `button(..)` with `px_3()` squeezes its icon to a sliver.** Use `icon_button` for
   an icon alone, as rows do for Play and Remove (2026-12-16, Spotify import).
+- **A cached view is drawn from last frame around a dirty nested view only if that view is cached
+  too.** An uncached child that animates rebuilds every cached view around it, every frame. Give
+  it a fixed size and draw it with `AnyView::cached`, or draw the views around it uncached (D95).
+  Count renders before trusting a split: a view of its own that still rebuilds its parent saves
+  nothing (2026-12-17, frame cost pass).
+- **`Playback` is not notified for the position.** Follow the clock with `model::on_tick`; a
+  notify there rebuilt the whole window four times a second (D95, 2026-12-17).

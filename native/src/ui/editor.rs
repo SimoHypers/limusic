@@ -306,6 +306,7 @@ impl Editor {
                 }
             }),
             cx.observe(&models.playback, |this, _, cx| this.playback_changed(cx)),
+            crate::model::on_tick(&models.playback, cx, |this, cx| this.playback_changed(cx)),
             // A tap key let go while the window was away never says so: it may tap again.
             cx.observe_window_activation(window, |this, window, _| {
                 if !window.is_window_active() {

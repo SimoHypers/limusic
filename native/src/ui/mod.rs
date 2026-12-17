@@ -187,7 +187,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
                         if p.apply(&name, &v) {
-                            cx.notify()
+                            if name == "position" {
+                                cx.emit(crate::model::Tick)
+                            } else {
+                                cx.notify()
+                            }
                         }
                     });
                     queue.update(cx, |q, cx| {

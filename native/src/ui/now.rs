@@ -268,6 +268,7 @@ pub struct NowPlaying {
     queue: Entity<Queue>,
     panels: Entity<Panels>,
     cover_lyric: Entity<CoverLyric>,
+    lyrics: Entity<crate::model::NowLyrics>,
     flash: Entity<Flash>,
     /// Where the cover is, for the flash. Held here: reading the flash's entity while rendering
     /// would redraw this view on every frame of it.
@@ -320,6 +321,7 @@ impl NowPlaying {
             queue: models.queue.clone(),
             panels,
             cover_lyric,
+            lyrics: models.lyrics.clone(),
             flash,
             flash_at,
             glow,
@@ -700,7 +702,12 @@ impl Render for NowPlaying {
             .flex()
             .flex_col()
             .child(picture)
-            .child(self.cover_lyric.clone())
+            .child(AnyView::from(self.cover_lyric.clone()).cached({
+                let open = super::lyrics::synced(self.lyrics.read(cx), self.playback.read(cx));
+                let p = self.panels.read(cx);
+                let (_, h) = super::lyrics::cover_lyric_size(window, p, open.is_some());
+                StyleRefinement::default().w_full().flex_none().h(h)
+            }))
             .children(info);
         div()
             .size_full()
@@ -930,7 +937,13 @@ impl Render for NpColumn {
             })
             .pb(px(foot))
             .child(head)
-            .child(body.cached(fill()))
+            // The lyrics go uncached: their sung line is a view of its own that redraws every frame,
+            // and gpui-fast draws a cached view around a dirty one from last frame only when that
+            // one is cached too. A line's height comes from its text, so it cannot be.
+            .map(|d| match tab {
+                Tab::Lyrics => d.child(div().flex_1().min_h_0().flex().flex_col().child(body)),
+                _ => d.child(body.cached(fill())),
+            })
     }
 }
 

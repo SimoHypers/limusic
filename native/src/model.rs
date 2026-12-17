@@ -47,6 +47,23 @@ impl Default for Playback {
     }
 }
 
+/// mpv's position, about four times a second. The dispatch emits it instead of notifying: a view
+/// reading `Playback` in render is drawn again for what it notifies (gpui-fast), so a notify per
+/// tick rebuilt every such view, the whole window's root included, four times a second. A view
+/// that follows the clock subscribes to this (`on_tick`).
+pub struct Tick;
+
+impl gpui::EventEmitter<Tick> for Playback {}
+
+/// `f` on each position tick of `pb`, for the life of the view.
+pub fn on_tick<V: 'static>(
+    pb: &gpui::Entity<Playback>,
+    cx: &mut gpui::Context<V>,
+    f: impl Fn(&mut V, &mut gpui::Context<V>) + 'static,
+) -> gpui::Subscription {
+    cx.subscribe(pb, move |this, _, _: &Tick, cx| f(this, cx))
+}
+
 impl Playback {
     /// Fold in a UI event. Whether anything changed.
     pub fn apply(&mut self, event: &str, v: &Value) -> bool {

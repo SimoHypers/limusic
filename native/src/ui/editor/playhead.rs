@@ -45,6 +45,7 @@ impl Playhead {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        crate::model::on_tick(&playback, cx, |_, cx| cx.notify()).detach();
         Playhead { playback, spot }
     }
 }
