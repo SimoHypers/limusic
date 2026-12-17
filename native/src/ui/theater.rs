@@ -637,7 +637,15 @@ impl Render for Stage {
                 .flex_col()
                 .overflow_hidden()
                 .pb(px(col_pb))
-                .child(AnyView::from(self.lyrics_view.clone()).cached(fill()));
+                // Uncached, so its sung line redraws alone (see the player view's column).
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(AnyView::from(self.lyrics_view.clone())),
+                );
             d.style().flex_grow = Some(1.2);
             d.style().flex_shrink = Some(1.);
             d.style().flex_basis = Some(px(0.).into());
@@ -725,6 +733,7 @@ impl Chrome {
             (b.seek.clone(), b.volume.clone())
         };
         cx.observe(&models.playback, |_, _, cx| cx.notify()).detach();
+        crate::model::on_tick(&models.playback, cx, |_, cx| cx.notify()).detach();
         cx.observe(&models.queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         cx.observe(&calm, |_, _, cx| cx.notify()).detach();
@@ -986,7 +995,7 @@ impl Render for Chrome {
         let seek_row = if live {
             div().h(px(16.)).flex().items_center().justify_center().child(live_badge(cx, cinema))
         } else {
-            let held = self.bar.read(cx).seeking;
+            let held = self.bar.read(cx).seek_row.read(cx).seeking;
             div()
                 .flex()
                 .items_center()

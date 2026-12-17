@@ -521,7 +521,11 @@ impl MiniPlayer {
         let (frac, vol) = (fraction(pb), pb.volume as f32);
         let seek = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(frac));
         let volume = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(vol));
-        cx.observe_in(&models.playback, window, |this, pb, window, cx| {
+        // The seek has no clock of its own here: it follows each change and each position tick.
+        let follow = |this: &mut Self,
+                      pb: &Entity<Playback>,
+                      window: &mut Window,
+                      cx: &mut Context<Self>| {
             let p = pb.read(cx);
             let (frac, vol, song) = (fraction(p), p.volume as f32, p.now.clone());
             if !this.seeking {
@@ -536,7 +540,16 @@ impl MiniPlayer {
             }
             this.want_lyrics(song.as_ref(), cx);
             cx.notify();
+        };
+        cx.observe_in(&models.playback, window, move |this, pb, window, cx| {
+            follow(this, &pb, window, cx)
         })
+        .detach();
+        cx.subscribe_in(
+            &models.playback,
+            window,
+            move |this, pb, _: &crate::model::Tick, window, cx| follow(this, pb, window, cx),
+        )
         .detach();
         cx.observe(&models.queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&models.lyrics, |this, _, cx| {
@@ -1163,6 +1176,7 @@ impl Render for MiniPlayer {
                             &self.volume,
                             false,
                             self.volume_held,
+                            true,
                             primary,
                             on_art,
                             cx,
@@ -1231,8 +1245,17 @@ impl Render for MiniPlayer {
                 .child(if live {
                     live_badge(cx).into_any_element()
                 } else {
-                    range_in("mini-seek", &self.seek, !can_seek, self.seeking, primary, on_art, cx)
-                        .into_any_element()
+                    range_in(
+                        "mini-seek",
+                        &self.seek,
+                        !can_seek,
+                        self.seeking,
+                        true,
+                        primary,
+                        on_art,
+                        cx,
+                    )
+                    .into_any_element()
                 })
                 .child(square(
                     "mini-next",

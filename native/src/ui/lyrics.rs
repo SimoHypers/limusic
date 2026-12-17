@@ -9,12 +9,13 @@ mod footer;
 mod sweep;
 mod voices;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, relative, AnyView, App, Context, ElementId, Entity, FontWeight,
-    Global, Hsla, ScrollEvent, ScrollHandle, Window,
+    div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
+    FontWeight, Global, Hsla, ScrollEvent, ScrollHandle, Task, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -68,7 +69,7 @@ impl Prefs {
 impl Global for Prefs {}
 
 /// The lyrics on screen are the playing song's and synced, with something to show.
-fn synced<'a>(l: &'a NowLyrics, pb: &Playback) -> Option<&'a Lyrics> {
+pub(super) fn synced<'a>(l: &'a NowLyrics, pb: &Playback) -> Option<&'a Lyrics> {
     let now = pb.now.as_ref()?;
     l.lyrics.as_deref().filter(|ly| l.id == now.video_id && ly.synced && !ly.instrumental)
 }
@@ -162,6 +163,36 @@ pub struct LyricsView {
     /// The lyric editor's preview: no footer, whose source picker would act on the song's own
     /// lyrics, and the enlarged size, as the page it fills is wide.
     bare: bool,
+    /// The runs of words that can sweep or glow now (the lines sung and just sung), by line and
+    /// part: views of their own, so a sweep's frame redraws them alone, not every line.
+    runs: HashMap<(usize, u8), Entity<Run>>,
+    /// Wakes this view when the next line starts (or a lingering one lets go): between those the
+    /// runs animate themselves, and the ticks come only four times a second.
+    wake: Option<Task<()>>,
+}
+
+/// A run of words on a line being sung or just sung, drawn by [`sweep::run`] at the song's clock.
+/// Its own view: while a word sweeps or a held note glows it asks for frames for itself, and
+/// gpui-fast splices it into the lyrics' last frame instead of building every line again.
+pub(super) struct Run {
+    playback: Entity<Playback>,
+    words: Vec<LyricWord>,
+    offset_ms: i64,
+    sung: bool,
+    glow: bool,
+    weight: FontWeight,
+}
+
+impl Render for Run {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pb = self.playback.read(cx);
+        let ms = pb.song_secs() * 1000. - self.offset_ms as f64;
+        if pb.playing && self.glow && sweep::busy(&self.words, ms) {
+            window.request_animation_frame();
+        }
+        let words: Vec<&LyricWord> = self.words.iter().collect();
+        sweep::run(&words, ms, self.sung, self.glow, self.weight, &ink(cx))
+    }
 }
 
 impl LyricsView {
@@ -187,12 +218,13 @@ impl LyricsView {
                 cx,
             )
         });
-        cx.observe(&models.playback, |this, _, cx| {
+        let follow = |this: &mut Self, cx: &mut Context<Self>| {
             if this.moved(cx) {
                 cx.notify();
             }
-        })
-        .detach();
+        };
+        cx.observe(&models.playback, move |this, _, cx| follow(this, cx)).detach();
+        crate::model::on_tick(&models.playback, cx, follow).detach();
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         LyricsView {
@@ -211,7 +243,67 @@ impl LyricsView {
             hands_off_until: Instant::now(),
             drawn: (-2, -2, false),
             bare: false,
+            runs: HashMap::new(),
+            wake: None,
         }
+    }
+
+    /// `words` drawn by [`sweep::run`]: as a [`Run`] view of their own on a line that sweeps or
+    /// glows (`glow`), inline on any other, which the clock does not move.
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &mut self,
+        key: (usize, u8),
+        words: &[&LyricWord],
+        ms: f64,
+        offset_ms: i64,
+        sung: bool,
+        glow: bool,
+        weight: FontWeight,
+        ink: &Ink,
+        used: &mut Vec<(usize, u8)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !glow {
+            return sweep::run(words, ms, sung, glow, weight, ink).into_any_element();
+        }
+        used.push(key);
+        let playback = self.playback.clone();
+        let words: Vec<LyricWord> = words.iter().map(|w| (*w).clone()).collect();
+        let run = self.runs.entry(key).or_insert_with(|| {
+            cx.new(|_| Run { playback, words: Vec::new(), offset_ms, sung, glow, weight })
+        });
+        run.update(cx, |r, cx| {
+            if (&r.words, r.offset_ms, r.sung, r.glow, r.weight)
+                != (&words, offset_ms, sung, glow, weight)
+            {
+                (r.words, r.offset_ms, r.sung, r.glow, r.weight) =
+                    (words, offset_ms, sung, glow, weight);
+                cx.notify();
+            }
+        });
+        AnyView::from(run.clone()).into_any_element()
+    }
+
+    /// Renders this view again when the next line starts or comes up to be scrolled to, or a
+    /// lingering line lets go: the moments the lines' state changes between ticks.
+    fn wake_at_next(&mut self, ly: &Lyrics, ms: f64, speed: f64, cx: &mut Context<Self>) {
+        let ahead = |t: f64| (t > ms).then_some(t - ms);
+        let next = ly
+            .lines
+            .iter()
+            .filter_map(|l| l.time_ms)
+            .flat_map(|t| [ahead(t as f64), ahead(t as f64 - 500.)])
+            .chain(voices(&ly.lines).into_iter().flatten().map(|v| ahead(v.until as f64)))
+            .flatten()
+            .fold(f64::INFINITY, f64::min);
+        self.wake = next.is_finite().then(|| {
+            let wait = Duration::from_secs_f64((next / speed.max(0.01) + 1.) / 1000.);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
     }
 
     /// Without the footer: the lyric editor's preview.
@@ -358,6 +450,7 @@ impl Render for LyricsView {
         let (expanded, theater) = (p.big || p.theater || self.bare, p.theater);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
+        let speed = pb.speed;
         let song_secs = pb.song_secs();
         let has_song = pb.now.is_some();
         let l = self.lyrics.read(cx);
@@ -482,6 +575,7 @@ impl Render for LyricsView {
                     20.
                 } * prefs.size;
                 let mut lines = Vec::with_capacity(n + 1);
+                let mut used = Vec::new();
                 for (ix, line) in ly.lines.iter().enumerate() {
                     let i = ix as isize;
                     let is_active = i == active || i == lingering;
@@ -495,12 +589,6 @@ impl Render for LyricsView {
                     let backing: Vec<&LyricWord> = all_words.iter().filter(|w| w.bg).collect();
                     let rom_all = line.romanized_words.as_deref().unwrap_or_default();
                     let rom_words: Vec<&LyricWord> = rom_all.iter().collect();
-                    if playing
-                        && glow
-                        && (sweep::busy(all_words, ms) || show_rom && sweep::busy(rom_all, ms))
-                    {
-                        window.request_animation_frame();
-                    }
                     let id = ElementId::from(("line", ix));
                     // The line being sung grows to full size and takes its colour and opacity,
                     // over 500 ms; lit under the pointer the same way. In place: this view is
@@ -547,14 +635,19 @@ impl Render for LyricsView {
                         );
                     }
                     if !words.is_empty() {
-                        col = col.child(block(fs, 1.375).child(sweep::run(
+                        let run = self.run(
+                            (ix, 0),
                             &words,
                             ms,
+                            offset_ms,
                             is_active,
                             glow,
                             FontWeight::BOLD,
                             &ink,
-                        )));
+                            &mut used,
+                            cx,
+                        );
+                        col = col.child(block(fs, 1.375).child(run));
                     } else if backing.is_empty() && (text.is_empty() || text == "♪") {
                         // An instrumental break: a timed line with no words. It pulses while the
                         // break plays.
@@ -577,19 +670,24 @@ impl Render for LyricsView {
                         // Background vocals: a quieter line of their own under the lead they
                         // answer, on their own timings.
                         let s = fs * 0.72;
+                        let run = self.run(
+                            (ix, 1),
+                            &backing,
+                            ms,
+                            offset_ms,
+                            is_active,
+                            glow,
+                            FontWeight::SEMIBOLD,
+                            &ink,
+                            &mut used,
+                            cx,
+                        );
                         col = col.child(
                             block(s, 1.375)
                                 .py(px(s * 0.1))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .opacity(0.65)
-                                .child(sweep::run(
-                                    &backing,
-                                    ms,
-                                    is_active,
-                                    glow,
-                                    FontWeight::SEMIBOLD,
-                                    &ink,
-                                )),
+                                .child(run),
                         );
                     }
                     if let Some(r) = line.romanized.as_deref().filter(|_| show_rom) {
@@ -598,13 +696,17 @@ impl Render for LyricsView {
                         col = col.child(if rom_words.is_empty() {
                             reading.child(r.to_owned())
                         } else {
-                            reading.child(sweep::run(
+                            reading.child(self.run(
+                                (ix, 2),
                                 &rom_words,
                                 ms,
+                                offset_ms,
                                 is_active,
                                 glow,
                                 FontWeight::SEMIBOLD,
                                 &ink,
+                                &mut used,
+                                cx,
                             ))
                         });
                     }
@@ -654,6 +756,12 @@ impl Render for LyricsView {
                             .when(expanded, |d| d.max_w(px(768.)).mx_auto())
                             .child(hover.track(moving)),
                     );
+                }
+                self.runs.retain(|k, _| used.contains(k));
+                if playing {
+                    self.wake_at_next(ly, ms, speed, cx);
+                } else {
+                    self.wake = None;
                 }
                 scroller
                     .flex()
@@ -776,7 +884,7 @@ pub struct CoverLyric {
 
 impl CoverLyric {
     pub(super) fn new(models: &Models, panels: Entity<Panels>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&models.playback, |this, _, cx| {
+        let follow = |this: &mut Self, cx: &mut Context<Self>| {
             let pb = this.playback.read(cx);
             let l = this.lyrics.read(cx);
             let at = synced(l, pb)
@@ -784,8 +892,9 @@ impl CoverLyric {
             if (at, pb.playing) != this.drawn {
                 cx.notify();
             }
-        })
-        .detach();
+        };
+        cx.observe(&models.playback, move |this, _, cx| follow(this, cx)).detach();
+        crate::model::on_tick(&models.playback, cx, follow).detach();
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
         // The romanized switch is the footer's, so the cover line follows it.
         cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
@@ -798,11 +907,18 @@ impl CoverLyric {
     }
 }
 
+/// The cover lyric's text size, and its height: open, the padding and two lines; closed, the
+/// padding alone. The player view lays it out at that height as a cached view, so the line's
+/// sweep redraws the line alone and not the view around it.
+pub(super) fn cover_lyric_size(window: &Window, p: &Panels, open: bool) -> (f32, gpui::Pixels) {
+    let size = (super::now::art_side(window, p) * 0.032).clamp(15., 18.);
+    (size, if open { px(size * 2.7 + 12.) } else { px(12.) })
+}
+
 impl Render for CoverLyric {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fg: Hsla = cx.theme().foreground;
         let ink = ink(cx);
-        let size = (super::now::art_side(window, self.panels.read(cx)) * 0.032).clamp(15., 18.);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let l = self.lyrics.read(cx);
@@ -810,8 +926,8 @@ impl Render for CoverLyric {
         let ms = lyric.map_or(0., |ly| pb.song_secs() * 1000. - ly.offset_ms as f64);
         let at = lyric.map_or(-1, |ly| line_at(&ly.lines, ms));
         self.drawn = (at, playing);
-        // Open, the padding and two lines; closed, the padding alone.
         let open = lyric.is_some();
+        let (size, h) = cover_lyric_size(window, self.panels.read(cx), open);
         let line = lyric.and_then(|ly| ly.lines.get(at.max(0) as usize).filter(|_| at >= 0));
         // Background vocals stay in the lyrics tab: here they'd read as part of the lead line.
         // A line that is nothing but them sweeps them, or it would show flat.
@@ -872,7 +988,7 @@ impl Render for CoverLyric {
             .id("cover-lyric")
             .w_full()
             .pt_3()
-            .h(if open { px(size * 2.7 + 12.) } else { px(12.) })
+            .h(h)
             .overflow_hidden()
             .font_family(theme::heading())
             .font_weight(FontWeight::SEMIBOLD)

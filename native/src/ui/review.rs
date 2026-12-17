@@ -221,6 +221,7 @@ impl ReviewPage {
                 }
             }),
             cx.observe(&models.playback, |this, _, cx| this.playback_changed(cx)),
+            crate::model::on_tick(&models.playback, cx, |this, cx| this.playback_changed(cx)),
             cx.observe_global::<Prefs>(|_, cx| cx.notify()),
             cx.on_release(|this, _| this.release()),
             // Back from another window: whatever changed meanwhile shows at once.

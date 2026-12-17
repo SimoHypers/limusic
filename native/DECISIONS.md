@@ -1879,3 +1879,27 @@ D92). GPUI's `on_drag` is mouse-only: a drag that must work by pen or finger cla
 `TouchDragEvent` at `Started` with `window.prevent_default()`, as gpui-base's slider does. Until
 then the queue's reorder, a track dragged to a playlist, the colour square and the lyric editor's
 grips pan instead when dragged by pen or finger.
+
+### D95. What redraws many times a second is a cached view of a fixed size, and position ticks notify nobody (2026-12-17, measured, maintainer's brief)
+**Decision:** mpv's position event (about four a second) emits `model::Tick` on `Playback` instead
+of notifying it; a view that shows the position subscribes with `model::on_tick`. The seek row
+(`bar::SeekRow`) and the lyric under the cover (`CoverLyric`) are views of their own, drawn with
+`AnyView::cached` at a height given by their parent (`SEEK_ROW_H`, `lyrics::cover_lyric_size`).
+The sung lyric line is a view of its own (`lyrics::Run`), and the lyrics view is drawn uncached in
+the player view and theater mode, because a line's height comes from its text. The wgpu renderer
+allocates its path textures only while a frame draws a path and frees them after 120 frames
+without one (`LIMUSIC` in `vendor/gpui-fast-wgpu`).
+**Why:** gpui-fast draws a view around a dirty nested view from last frame (a splice) only when
+nothing the outer view read changed, and a cached view only when every dirty view in it is cached
+too. A notify on `Playback` rebuilt every view that read it, the whole window included, four times
+a second; the seek fill's clock rebuilt the whole player bar up to 30 times a second; the cover
+lyric's sweep rebuilt the whole player view, and the sung line the whole lyrics panel, every frame.
+Measured on the release build, offline, 1080p: playing on Home went from 14.4 to 10.5 frames a
+second and from about 60 to 27 million instructions a second; the lyrics tab from 383 to 224
+million; the window's video memory from 88-152 MiB to 56 MiB.
+**Binds:** a view that changes several times a second (a clock, a sweep, a meter) is its own
+view, cached at a size its parent knows, or every view around it is uncached up to the nearest
+one that can be rebuilt cheaply. Never notify `Playback` for the position: emit `Tick`. A view
+that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
+notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
+A GPUI bump carries the path-texture edit over (as D78).

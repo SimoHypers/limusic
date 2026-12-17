@@ -236,13 +236,21 @@ impl Scrobbling {
             cx.notify();
         }));
         let playback = cx.global::<nav::Ui>().playback.clone();
-        subs.push(cx.observe(&playback, |this, _, cx| {
+        let follow = |this: &mut super::Settings, cx: &mut Context<super::Settings>| {
             if this.tab == Tab::Scrobbling {
                 let drawn = this.scrob_drawn(cx);
                 if drawn != this.scrob.drawn {
                     this.scrob.drawn = drawn;
                     cx.notify();
                 }
+            }
+        };
+        subs.push(cx.observe(&playback, move |this, _, cx| follow(this, cx)));
+        subs.push(crate::model::on_tick(&playback, cx, move |this, cx| {
+            follow(this, cx);
+            // The Discord card's elapsed time.
+            if this.tab == Tab::Discord {
+                cx.notify();
             }
         }));
         let this = Scrobbling {

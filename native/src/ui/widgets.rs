@@ -591,16 +591,19 @@ pub(super) fn range(
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    range_in(id, state, disabled, held, theme.primary, theme.muted, cx)
+    range_in(id, state, disabled, held, true, theme.primary, theme.muted, cx)
 }
 
 /// [`range`] with its own track colours: over a picture (`.range.on-art`), the rest of the track is
-/// white at 35%.
+/// white at 35%. Without `thumb` there is none to place, so a value that moves on its own (the seek
+/// on its clock) changes no layout, only the fill's paint.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn range_in(
     id: &'static str,
     state: &Entity<SliderState>,
     disabled: bool,
     held: bool,
+    thumb: bool,
     fill: Hsla,
     rest: Hsla,
     cx: &App,
@@ -666,7 +669,7 @@ pub(super) fn range_in(
                                     .left_0()
                                     .size_full(),
                                 )
-                                .when(!disabled, |d| {
+                                .when(!disabled && thumb, |d| {
                                     d.child(
                                         SliderThumb::new(state)
                                             .absolute()
