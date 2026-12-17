@@ -1113,11 +1113,13 @@ impl Shell {
                     import::dropped(paths, window, cx)
                 }
             })
-            // The editor's tap keys tap again only once let go: a held key is one tap.
-            .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| {
-                if let Some(e) = &this.editor {
-                    let key = ev.keystroke.key.clone();
-                    e.update(cx, |e, _| e.key_up(&key));
+            // The editor's F/J, armed by the interceptor: tapped here, where `is_held` is known.
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if let Some(e) = this.editor.clone() {
+                    let key = &ev.keystroke.key;
+                    if e.update(cx, |e, cx| e.tap_armed(key, ev.is_held, cx)) {
+                        cx.stop_propagation();
+                    }
                 }
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {

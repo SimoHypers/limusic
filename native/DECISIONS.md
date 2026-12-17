@@ -1754,8 +1754,9 @@ file per song in `lyric-drafts/` beside the database, in the web's `packDraft` s
 400 ms after a change and moved into place whole; leaving the page writes it at once. While the
 editor is the page its keys come first in `keys.rs`'s interceptor (F/J tap, ↑/↓ lines, R, L, B,
 V, E, digits, Ctrl+Z/Y, Ctrl+C/V for timing, Alt+↑/↓ to move a line); the interceptor has no
-`is_held`, so the shell root's key-up and the window losing focus free a tap key, and a held key
-is one tap. The word track's playhead is `editor::Playhead`, a small view the shell draws above
+`is_held`, so it only arms an F/J tap and lets the key on to the shell root's capture key-down,
+which taps unless `is_held`: a held key is one tap. (Until 2026-12-18 a key-up freed the key;
+Windows can drop a `WM_KEYUP`, which left F or J dead for a tester.) The word track's playhead is `editor::Playhead`, a small view the shell draws above
 the page at the bounds the track's canvas writes in prepaint, as `Picture` does for video (D44):
 a playing song redraws that view every frame and the page only when the lit word changes (a 25 ms
 tick looks). The tempo the editor sets and its crossfade hold are given back when the page is
