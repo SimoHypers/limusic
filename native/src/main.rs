@@ -8,6 +8,7 @@
 mod front;
 mod i18n;
 mod model;
+mod pointer;
 mod probe;
 mod signin;
 #[cfg(windows)]
