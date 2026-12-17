@@ -174,7 +174,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
 - [ ] Edit Home (after the design pass, D34)
-- [ ] Shortcuts row
+- [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
+      chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
+      grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
+      artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
@@ -255,7 +258,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Appears on
 - [x] Block artist (68072505)
 - [x] Share
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Dynamic shuffle (789b0818)
 - [ ] Explicit mark
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
@@ -406,7 +409,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
 - [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
       web's `removable`, which also drops it from the queue)

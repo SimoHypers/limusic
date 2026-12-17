@@ -1925,3 +1925,30 @@ for the app in front only) is not recorded, so the next wake of the interface as
 of the chrome (pointer, key, click, dock hover, play, leaving the window, window activation, leaving
 theater) passes through `Calm`, and the pointer comes back with it. A GPUI release with a public
 cursor hide replaces `pointer::set_hidden` and this decision's platform half.
+
+### D100. Home's Shortcuts are the listener's launchpad under the chips, in their covers' colours (2026-12-18, maintainer's brief)
+
+Refines D57, D61.
+**Decision:** Shortcuts is a row of Home's own between the chips and Top picks, hidden on a mood's
+feed like the others. Each tile has its cover flush at the left (an artist's round and inset) and
+the cover's colour, brought halfway to the page's lightness, running into the tile behind the
+words; the hover layer deepens it, dims the cover under its play mark and fades the ⋯ in. The
+cover plays, the tile opens, the tile of what plays carries the speaker and the primary title. The
+grid is laid out by hand (columns from the page's width, 220 px at least, six at most), so a drag
+parts the tiles where it would land and every change of order glides (`motion::normal`, the
+`moving` curve); something new fades in where it lands. An empty grid offers a row of the
+listener's own music (Liked Music, what played lately, On Repeat, their playlists) as dashed tiles
+that pin with a click, kept for the session once the first is pinned; with nothing to offer it is
+one line that opens the picker. The picker lists playlists, recents, albums and artists, and a row
+pins or unpins at once. Every card, page and track menu adds or removes one. The list is the
+engine's (`limusic_core::shortcuts`, setting `native_shortcuts`), 18 at most: a full grid refuses
+with a toast instead of dropping the stalest tile as the web does. A deleted playlist leaves it in
+the same write as its recents card. Jump back in skips what the grid holds.
+**Why:** most listeners have Shortcuts on and empty, so the empty grid is what most see: an
+offer of their own music does the job the web's dashed box only described. Grey tiles were most of
+what made the web's top of Home feel boxed in (#319); the covers' colours are the language of the
+new Home (D68). A drop bar teaches nothing about where tiles go; parting them shows it. Every tile
+is one the listener chose, so none goes without them saying so.
+**Binds:** a new place that can pin something calls `shortcuts::menu_entry`. Home's own rows still
+send nothing to YouTube; the picker asks for the library's albums and artists only as the Library
+page would.
