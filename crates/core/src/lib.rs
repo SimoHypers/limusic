@@ -33,6 +33,7 @@ pub mod media;
 pub mod orchestrator;
 pub mod pages;
 pub mod potoken;
+pub mod recents;
 pub mod romanize;
 pub mod rt;
 pub mod spotify;

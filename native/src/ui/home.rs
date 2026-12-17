@@ -1265,32 +1265,15 @@ async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut
     }
 }
 
-/// Jump back in's list in the settings: the albums and playlists plays started from, newest first.
-/// Native's own key (D5): the Tauri app keeps its list in the webview's storage.
-const RECENTS: &str = "native_recents";
-
-/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61).
+/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61). The list
+/// itself lives in `limusic_core::recents`, where deleting a playlist drops its card.
 pub(super) fn note_recent(st: &AppState, item: &BrowseItem) {
-    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
-        return;
-    }
-    match serde_json::to_string(&noted(recents(st), item)) {
-        Ok(json) => st.db.set_setting(RECENTS, &json),
-        Err(e) => tracing::warn!("home: could not keep what played: {e}"),
-    }
-}
-
-/// `list` with `item` at its front, once, and the twenty newest kept.
-fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
-    list.retain(|i| i.id != item.id);
-    list.insert(0, BrowseItem { play_count: None, ..item.clone() });
-    list.truncate(20);
-    list
+    limusic_core::recents::note(&st.db, item);
 }
 
 /// Jump back in: what plays last started from, newest first. The sidebar's Recently played too.
 pub(super) fn recents(st: &AppState) -> Vec<BrowseItem> {
-    st.db.get_setting(RECENTS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    limusic_core::recents::list(&st.db)
 }
 
 /// A song from this device's history as a card.
@@ -1476,21 +1459,6 @@ mod tests {
             shapes(&feed),
             [Grid, Cards, Large, Cards, Lead, Banner, Tiles, Banner, Cards, Cards]
         );
-    }
-
-    #[test]
-    fn what_played_last_leads_jump_back_in_once_and_the_list_keeps_twenty() {
-        let item = |id: usize| BrowseItem {
-            id: id.to_string(),
-            ..shelf("", None, &["album"]).items[0].clone()
-        };
-        let list = (0..20).fold(Vec::new(), |list, i| noted(list, &item(i)));
-        let list = noted(list, &item(5));
-        let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!((ids.len(), ids[0], ids[1]), (20, "5", "19"));
-        assert_eq!(ids.iter().filter(|&&i| i == "5").count(), 1);
-        let list = noted(list, &item(20));
-        assert_eq!((list.len(), list[0].id.as_str(), list[19].id.as_str()), (20, "20", "1"));
     }
 
     #[test]
