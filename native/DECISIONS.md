@@ -1919,6 +1919,8 @@ other app, must not reset a look it knows nothing about. An allow list keeps a s
 out of a copy by default, as the shared settings already did. The web's failure toast is gone
 before someone back from the tray sees it.
 **Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
-(`every_native_setting_is_sorted_for_backups` fails otherwise). A change to the file's shape keeps
-`backup::VERSION` at 1 unless an older build would misread it. A restore restarts the app: most of
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A file is written at version 1
+whenever an older build reads it right; one whose Settings lack `web` is a 2, which builds from
+before the optional maps refuse instead of wiping the webview's look. A later change to the shape
+does the same: the lowest version that every reader of it understands. A restore restarts the app: most of
 what it lands is read once, at startup.

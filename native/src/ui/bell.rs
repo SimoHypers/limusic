@@ -318,7 +318,17 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
     let b = bell.clone();
     cx.observe_global::<Updates>(move |cx| b.update(cx, |_, cx| cx.notify())).detach();
     let b = bell.clone();
-    cx.observe_global::<Backups>(move |cx| b.update(cx, |_, cx| cx.notify())).detach();
+    cx.observe_global::<Backups>(move |cx| {
+        // Recovered: the next failure is news again, even with the same error.
+        let recovered = failing(cx).is_none();
+        b.update(cx, |b, cx| {
+            if recovered {
+                b.backup_seen = None;
+            }
+            cx.notify()
+        })
+    })
+    .detach();
     if demo {
         return;
     }

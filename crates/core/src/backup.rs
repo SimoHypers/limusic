@@ -26,7 +26,10 @@ use serde::{Deserialize, Serialize};
 use crate::db::{now_secs, Db};
 
 pub const FORMAT: &str = "limusic-backup";
-pub const VERSION: u32 = 1;
+/// The newest file this build reads. A file is written at 1 whenever it can be: only one whose
+/// Settings lack the webview's map is a 2, which a build before optional maps would read as an
+/// empty map and wipe the webview's look with, so it refuses it as too new instead.
+pub const VERSION: u32 = 2;
 pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
 
 /// Settings the Tauri app's webview is allowed to read *and write*. Session/auth material
@@ -414,13 +417,14 @@ pub fn export(
             .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
         let mut b = Backup {
             format: FORMAT.into(),
-            version: VERSION,
+            version: 1,
             app_version: env!("CARGO_PKG_VERSION").into(),
             exported_at: now_secs(),
             ..Default::default()
         };
         if want("settings") {
             let native = settings_of(&all, |k| NATIVE_KEYS.contains(&k));
+            b.version = if web.is_some() { 1 } else { 2 };
             b.settings = Some(SettingsPart {
                 values: settings_of(&all, is_preference),
                 web,
@@ -972,6 +976,9 @@ mod tests {
         let text = serde_json::to_string(&export(&source, &["settings".to_owned()], None).unwrap())
             .unwrap();
         assert!(!text.contains("\"web\""), "{text}");
+        assert!(text.contains("\"version\":2"), "a build that cannot omit it refuses the file");
+        let with_web = export(&source, &["settings".to_owned()], Some(BTreeMap::new())).unwrap();
+        assert_eq!(with_web.version, 1, "older builds still read every file they can");
         assert!(!text.contains("\"native\""), "{text}");
 
         let target = db();

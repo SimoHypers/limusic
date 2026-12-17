@@ -312,25 +312,35 @@ impl BackupDialog {
             let restored = auto.restore(&st.db, &b, &kinds)?;
             // No webview here to apply the Tauri app's preferences: keep them as its copy, which
             // is what it would have written after applying them, so a backup made here carries them.
+            // Past the restore, nothing may stop the restart: that copy only feeds the next backup.
             if let Some(web) = restored.web {
-                auto.sync_web(&st.db, web, true)?;
+                if let Err(error) = auto.sync_web(&st.db, web, true) {
+                    tracing::warn!(%error, "could not keep the restored web preferences");
+                }
             }
             Ok(())
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = this.update_in(cx, |this, window, cx| match got {
-                Ok(()) => {
-                    toast::success(cx, t("backup.restore_done"));
-                    cx.restart();
-                }
-                Err(e) => {
-                    this.set_busy(false, window, cx);
-                    toast::error(cx, error_text(&e));
-                }
-            });
-        })
-        .detach();
+        // On the app, not the window: closed to the tray meanwhile, a landed restore still restarts.
+        let (this, app) = (cx.entity().downgrade(), cx.to_async());
+        cx.foreground_executor()
+            .spawn(async move {
+                let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+                app.update(|cx| match got {
+                    Ok(()) => {
+                        toast::success(cx, t("backup.restore_done"));
+                        cx.restart();
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.busy = false;
+                            cx.notify();
+                        });
+                        cx.refresh_windows();
+                        toast::error(cx, error_text(&e));
+                    }
+                });
+            })
+            .detach();
     }
 
     /// The dialog's closing rules read `busy` in its builder, which runs only on a window draw.
