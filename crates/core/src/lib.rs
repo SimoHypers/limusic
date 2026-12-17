@@ -36,6 +36,7 @@ pub mod potoken;
 pub mod recents;
 pub mod romanize;
 pub mod rt;
+pub mod shortcuts;
 pub mod spotify;
 pub mod state;
 pub mod stats;

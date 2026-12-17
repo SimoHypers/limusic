@@ -47,8 +47,13 @@ fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
 /// `id` no longer opens: the playlist was deleted from this machine or the account. Takes the
 /// connection the delete already holds, so a local playlist's rows and its card land together.
 pub(crate) fn forget_in(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    forget_listed(conn, KEY, id)
+}
+
+/// [`forget_in`] for any list of cards kept under `key` (Home's Shortcuts too).
+pub(crate) fn forget_listed(conn: &Connection, key: &str, id: &str) -> rusqlite::Result<()> {
     let stored: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| r.get(0))
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
         .optional()?;
     let mut all = parsed(stored.as_deref());
     let before = all.len();
@@ -65,7 +70,7 @@ pub(crate) fn forget_in(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO settings(key, value) VALUES(?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [KEY, &json],
+        [key, &json],
     )?;
     Ok(())
 }

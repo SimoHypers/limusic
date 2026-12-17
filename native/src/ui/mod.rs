@@ -44,6 +44,7 @@ mod search;
 mod select;
 mod settings;
 mod share;
+mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sky;
@@ -147,6 +148,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     topbar::init(&state, cx);
     updates::init(&state, cx);
     bell::init(&state, &library, cx);
+    shortcuts::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -685,7 +687,9 @@ impl Shell {
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
-        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), window, cx));
+        let home = cx.new(|cx| {
+            HomePage::new(state.clone(), models.playback.clone(), models.queue.clone(), window, cx)
+        });
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
         // A search typed into Home's header runs on the search page.
         let to_search = search.clone();
