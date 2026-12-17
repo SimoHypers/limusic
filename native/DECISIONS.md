@@ -1903,3 +1903,10 @@ one that can be rebuilt cheaply. Never notify `Playback` for the position: emit 
 that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
+
+### D96. The Recap is not ported (2026-12-17, maintainer)
+**Decision:** the native app has no Recap: no slideshow, no banner over Stats or Home. The Stats
+page stays.
+**Why:** the maintainer does not want it in the native app.
+**Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
+The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
