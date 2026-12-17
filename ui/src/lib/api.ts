@@ -1666,9 +1666,12 @@ async function moveOldDrafts() {
 }
 export const lyricDraftRead = (videoId: string) =>
 	draftCall(() => invoke<string | null>('lyric_draft_read', { videoId }));
-/** `null` deletes the draft. */
+/** `null` deletes the draft, and a copy the move left in localStorage, which would come back. */
 export const lyricDraftWrite = (videoId: string, json: string | null) =>
-	draftCall(() => invoke<void>('lyric_draft_write', { videoId, json }));
+	draftCall(async () => {
+		if (json === null) localStorage.removeItem(OLD_DRAFT_PREFIX + videoId);
+		await invoke<void>('lyric_draft_write', { videoId, json });
+	});
 /** Every stored draft as `[videoId, json]`, unchecked. */
 export const lyricDrafts = () => draftCall(() => invoke<[string, string][]>('lyric_drafts'));
 /** One linked account on the lyrics team page (admins only). */
