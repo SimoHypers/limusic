@@ -2221,7 +2221,10 @@
 		"hours": "{count}h",
 		"days": "{count}d",
 		"views_milestone": "Your lyrics for {title} were seen {count} times",
-		"views_hint": "Listeners sing along with what you timed."
+		"views_hint": "Listeners sing along with what you timed.",
+		"unread": "{count} new",
+		"clear_all": "Clear all",
+		"dismiss": "Dismiss"
 	},
 	"toasts": {
 		"could_not_play": "Could not play — try opening it instead",

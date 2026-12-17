@@ -8,10 +8,12 @@
 //! again lists one it did not list before. The first read of an artist only learns what is there.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, img, prelude::*, px, Anchor, AnyElement, App, Entity, FontWeight, Global, Hsla, Window,
 };
+use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
@@ -90,6 +92,13 @@ pub(super) struct Bell {
     seen: HashMap<String, Vec<String>>,
     /// The view milestone each of the user's lyrics last passed, by video id.
     views: HashMap<String, i64>,
+    /// The reviewers' notes cleared from the card. The service keeps them, so they are hidden
+    /// here as they arrive; an id the service no longer lists is forgotten.
+    hidden: Vec<i64>,
+    /// When the card last opened: its rows fade in one after another from there.
+    opened: Option<Instant>,
+    /// Notices on their way off the card, each with when its fade starts.
+    going: Vec<(String, Instant)>,
     /// A look at the releases is owed (`releases`), and one is out.
     due: bool,
     asking: bool,
@@ -110,7 +119,8 @@ fn path() -> std::path::PathBuf {
     crate::data_dir().join("native-notifications.json")
 }
 
-type Loaded = (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>, HashMap<String, i64>);
+type Loaded =
+    (Vec<Item>, i64, Option<String>, HashMap<String, Vec<String>>, HashMap<String, i64>, Vec<i64>);
 
 fn load() -> Loaded {
     let v: serde_json::Value = std::fs::read(path())
@@ -144,7 +154,8 @@ fn load() -> Loaded {
     let seen = serde_json::from_value(v["seen"].clone()).unwrap_or_default();
     let update_seen = v["update_seen"].as_str().map(str::to_owned);
     let views = serde_json::from_value(v["views"].clone()).unwrap_or_default();
-    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen, views)
+    let hidden = serde_json::from_value(v["hidden"].clone()).unwrap_or_default();
+    (items, v["read_at"].as_i64().unwrap_or(0), update_seen, seen, views, hidden)
 }
 
 impl Bell {
@@ -174,6 +185,7 @@ impl Bell {
             "update_seen": self.update_seen,
             "seen": self.seen,
             "views": self.views,
+            "hidden": self.hidden,
         });
         let tmp = path().with_extension("json.tmp");
         let written = serde_json::to_vec(&json)
@@ -208,6 +220,34 @@ impl Bell {
         changed
     }
 
+    /// Takes one notice off the card, by its `key`. The update on offer has none to take: it is
+    /// an action, and the banner keeps its own ✕.
+    fn dismiss(&mut self, key: &str) {
+        self.items.retain(|i| i.key() != key);
+        if let Some(id) = key.strip_prefix("n:").and_then(|id| id.parse().ok()) {
+            self.notes.retain(|n| n.id != id);
+            self.hidden.push(id);
+        }
+        self.lit.retain(|k| k != key);
+        self.going.retain(|(k, _)| k != key);
+        self.save();
+    }
+
+    /// Takes every notice off the card but the update on offer.
+    fn clear(&mut self) {
+        self.items.clear();
+        self.hidden.extend(self.notes.drain(..).map(|n| n.id));
+        self.lit.retain(|k| k.starts_with("a:"));
+        self.going.clear();
+        self.save();
+    }
+
+    /// The notes the service sent, less those cleared here.
+    fn take_notes(&mut self, notes: Vec<Note>) {
+        self.hidden.retain(|id| notes.iter().any(|n| n.id == *id));
+        self.notes = notes.into_iter().filter(|n| !self.hidden.contains(&n.id)).collect();
+    }
+
     /// The keys of what is unread, the update offered among them.
     fn unread(&self, offered: Option<&Update>) -> Vec<String> {
         let update = offered
@@ -225,7 +265,7 @@ fn offered(cx: &App) -> Option<Update> {
 }
 
 pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
-    let (mut items, read_at, update_seen, seen, views) = load();
+    let (mut items, read_at, update_seen, seen, views, hidden) = load();
     // An update just installed says so once, with its notes a click away. A first launch has
     // nothing to compare with.
     let version = env!("CARGO_PKG_VERSION");
@@ -248,6 +288,9 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         lit: Vec::new(),
         seen,
         views,
+        hidden,
+        opened: None,
+        going: Vec::new(),
         due: false,
         asking: false,
         demo,
@@ -341,7 +384,8 @@ fn look(library: &Entity<crate::model::Library>, cx: &mut App) {
         let signed_in = got.is_ok();
         b.update(cx, |b, cx| match got {
             Ok(notes) => {
-                b.notes = notes;
+                b.take_notes(notes);
+                b.save();
                 cx.notify();
             }
             Err(e) if e == "unauthorized" && !b.notes.is_empty() => {
@@ -475,6 +519,7 @@ fn set_open(open: bool, cx: &mut App) {
     bell.update(cx, |b, cx| {
         b.open = open;
         if open {
+            b.opened = Some(Instant::now());
             b.lit = b.unread(up.as_ref());
             b.read_at = chrono::Utc::now().timestamp();
             b.update_seen = up.map(|u| u.version);
@@ -495,6 +540,55 @@ fn set_open(open: bool, cx: &mut App) {
             }
         });
     }
+}
+
+/// The rows' cascade: each starts this much after the one above, up to [`STAGGER_MAX`] rows.
+const STAGGER: Duration = Duration::from_millis(30);
+const STAGGER_MAX: u32 = 6;
+
+/// 0..1 eased from `from`, asking for another frame until it lands. A start still ahead is 0.
+fn since(from: Instant, dur: Duration, easing: &Easing, window: &mut Window) -> f32 {
+    let now = Instant::now();
+    let p = now.saturating_duration_since(from).as_secs_f32() / dur.as_secs_f32().max(1e-3);
+    if p >= 1. {
+        return 1.;
+    }
+    window.request_animation_frame();
+    easing.sample(p)
+}
+
+/// Fades `keys` out, top first, and takes them off the card once gone: every notice when `all`
+/// (the update on offer stays either way).
+fn leave(keys: Vec<String>, all: bool, cx: &mut App) {
+    let bell = model(cx);
+    let start = Instant::now();
+    let mut last = start;
+    bell.update(cx, |b, cx| {
+        for (ix, key) in keys.into_iter().enumerate() {
+            if b.going.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            last = start + STAGGER * (ix as u32).min(STAGGER_MAX);
+            b.going.push((key, last));
+        }
+        cx.notify();
+    });
+    let wait = last.saturating_duration_since(start) + motion::fast(cx);
+    let keys: Vec<String> = bell.read(cx).going.iter().map(|(k, _)| k.clone()).collect();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(wait).await;
+        cx.update(|cx| {
+            bell.update(cx, |b, cx| {
+                if all {
+                    b.clear();
+                } else {
+                    keys.iter().for_each(|k| b.dismiss(k));
+                }
+                cx.notify();
+            })
+        });
+    })
+    .detach();
 }
 
 /// The bell and the card it opens, with the unread count over its corner. The view drawing it
@@ -524,20 +618,18 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
     let badge = (count > 0).then(|| {
         div()
             .absolute()
-            .top(px(-4.))
-            .right(px(-4.))
-            .min_w(px(18.))
-            .h(px(18.))
-            .px(px(5.))
+            .top(px(-3.))
+            .right(px(-3.))
+            .min_w(px(16.))
+            .h(px(16.))
+            .px(px(4.))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .border_2()
-            .border_color(theme.background)
             .bg(theme.primary)
             .text_color(theme.primary_foreground)
-            .text_size(px(10.5))
+            .text_size(px(10.))
             .font_weight(FontWeight::BOLD)
             .opacity(shown)
             .child(if count > 9 { "9+".to_owned() } else { count.to_string() })
@@ -554,7 +646,7 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
                 .w(px(PANEL_W))
                 .p_0()
                 .rounded(theme::radius_xl())
-                .content(move |_, _, cx| card(&bell, cx)),
+                .content(move |_, window, cx| card(&bell, window, cx)),
         )
         .children(badge)
 }
@@ -566,7 +658,28 @@ enum Entry {
     Note(Note),
 }
 
-fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
+impl Entry {
+    fn key(&self) -> String {
+        match self {
+            Entry::Offered(up) => format!("a:{}", up.version),
+            Entry::Kept(item) => item.key(),
+            Entry::Note(n) => format!("n:{}", n.id),
+        }
+    }
+}
+
+fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
+    // Cleared to nothing: the empty card fades in where the rows were.
+    let empty = bell.read(cx).items.is_empty() && bell.read(cx).notes.is_empty();
+    let empty = empty && offered(cx).is_none();
+    let fade = motion::arrive(
+        "home-bell-empty",
+        empty,
+        motion::normal(cx),
+        &motion::enter(cx),
+        window,
+        cx,
+    );
     let b = bell.read(cx);
     let mut dated: Vec<(i64, Entry)> =
         b.items.iter().map(|i| (i.at(), Entry::Kept(i.clone()))).collect();
@@ -579,13 +692,54 @@ fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
         .collect();
     let lit = b.lit.clone();
     let theme = cx.theme();
+    let clearable = entries.iter().any(|e| !matches!(e, Entry::Offered(_)));
+    let fresh = (!lit.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .px_2()
+            .rounded(theme::radius_4xl())
+            .bg(theme.primary.opacity(0.14))
+            .text_color(theme.primary)
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(tf("notifications.unread", &[("count", &lit.len().to_string())]))
+    });
     let head = div()
-        .px_4()
-        .pt_3()
-        .pb_2()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(t("notifications.title"));
+        .h(px(48.))
+        .pl_4()
+        .pr_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("notifications.title")),
+        )
+        .children(fresh)
+        .child(div().flex_1())
+        .when(clearable, |d| {
+            d.child(
+                button("home-bell-clear")
+                    .ghost()
+                    .px_3()
+                    .flex_none()
+                    .label(t("notifications.clear_all"))
+                    .on_click({
+                        let keys: Vec<String> = entries
+                            .iter()
+                            .filter(|e| !matches!(e, Entry::Offered(_)))
+                            .map(Entry::key)
+                            .collect();
+                        move |_, _, cx| leave(keys.clone(), true, cx)
+                    }),
+            )
+        });
     if entries.is_empty() {
         return div()
             .flex()
@@ -593,6 +747,7 @@ fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
             .child(head)
             .child(
                 div()
+                    .opacity(fade)
                     .flex()
                     .flex_col()
                     .items_center()
@@ -635,10 +790,22 @@ fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
     let st = nav::state(cx);
     let dates = Dates::new(crate::i18n::current(st.db.get_setting("locale").as_deref()));
     let now = chrono::Utc::now().timestamp();
+    // Rows cascade in as the card opens, and fade out as they are dismissed.
+    let (fast, normal, easing) = (motion::fast(cx), motion::normal(cx), motion::enter(cx));
+    let (opened, going) = (b.opened, b.going.clone());
     let rows: Vec<AnyElement> = entries
         .into_iter()
         .enumerate()
-        .map(|(ix, e)| entry(ix, e, &lit, &dates, now, cx))
+        .map(|(ix, e)| {
+            let delay = STAGGER * (ix as u32).min(STAGGER_MAX);
+            let shown = opened.map_or(1., |at| since(at + delay, normal, &easing, window));
+            let key = e.key();
+            let out = going
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(0., |(_, at)| since(*at, fast, &easing, window));
+            entry(ix, e, shown * (1. - out), &lit, &dates, now, cx)
+        })
         .collect();
     div()
         .flex()
@@ -649,16 +816,25 @@ fn card(bell: &Entity<Bell>, cx: &App) -> AnyElement {
                 .id("home-bell-list")
                 .max_h(px(440.))
                 .overflow_y_scroll()
-                .px_1p5()
-                .pb_1p5()
+                .p_1p5()
                 .flex()
                 .flex_col()
+                .gap_0p5()
                 .children(rows),
         )
         .into_any_element()
 }
 
-fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn entry(
+    ix: usize,
+    e: Entry,
+    shown: f32,
+    lit: &[String],
+    dates: &Dates,
+    now: i64,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (muted, primary) = (theme.muted_foreground, theme.primary);
     let line =
@@ -691,6 +867,8 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                 None,
                 lit.contains(&key),
                 None,
+                None,
+                shown,
                 dates,
                 now,
                 cx,
@@ -713,7 +891,20 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                         .child(line(tf("notifications.new_release", &[("artist", &artist)])))
                         .child(detail(sub));
                     let go: Click = Box::new(move |cx| cards::open_item(&item, cx));
-                    row(ix, picture, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                    let lit = lit.contains(&key);
+                    row(
+                        ix,
+                        picture,
+                        body,
+                        Some(at),
+                        lit,
+                        Some(go),
+                        Some(key),
+                        shown,
+                        dates,
+                        now,
+                        cx,
+                    )
                 }
                 Item::Updated { version, .. } => {
                     let body = div()
@@ -722,7 +913,8 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                     let go: Click =
                         Box::new(move |cx| cx.open_url(&update::release_page(&version)));
                     let m = mark("SparklesIcon", primary);
-                    row(ix, m, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                    let lit = lit.contains(&key);
+                    row(ix, m, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)
                 }
                 Item::Views { video_id, title, milestone, .. } => {
                     let count = super::settings::compact_count(milestone);
@@ -734,7 +926,8 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                         .child(detail(t("notifications.views_hint")));
                     let go: Click = Box::new(super::open_contributing);
                     let p = video_picture(&video_id, cx);
-                    row(ix, p, body, Some(at), lit.contains(&key), Some(go), dates, now, cx)
+                    let lit = lit.contains(&key);
+                    row(ix, p, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)
                 }
             }
         }
@@ -776,7 +969,8 @@ fn entry(ix: usize, e: Entry, lit: &[String], dates: &Dates, now: i64, cx: &App)
                 .child(detail(said));
             // Settings ▸ Contributing, where the lyric and its views are, as the web opens it.
             let go: Click = Box::new(super::open_contributing);
-            row(ix, picture, body, Some(n.at), lit.contains(&key), Some(go), dates, now, cx)
+            let lit = lit.contains(&key);
+            row(ix, picture, body, Some(n.at), lit, Some(go), Some(key), shown, dates, now, cx)
         }
     }
 }
@@ -792,8 +986,9 @@ fn video_picture(video_id: &str, cx: &App) -> AnyElement {
     }
 }
 
-/// One row: the picture, the words, and on the right how long ago and the unread dot. A row that
-/// goes somewhere washes in on hover and closes the card on its click.
+/// One row: the picture, the words, and on the right how long ago and the unread dot. An unread
+/// row keeps a faint primary wash. A row that goes somewhere washes in on hover and closes the
+/// card on its click; one that can be `dismiss`ed trades its time for a ✕ while hovered.
 #[allow(clippy::too_many_arguments)]
 fn row(
     ix: usize,
@@ -802,34 +997,63 @@ fn row(
     at: Option<i64>,
     unread: bool,
     go: Option<Click>,
+    dismiss: Option<String>,
+    shown: f32,
     dates: &Dates,
     now: i64,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let side = div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap_1p5()
-        .pt(px(2.))
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .children(at.map(|at| ago(at, now, dates)))
-        .when(unread, |d| d.child(div().size(px(8.)).rounded_full().bg(theme.primary)));
-    let accent = theme.accent;
+    let (muted, primary, accent) = (theme.muted_foreground, theme.primary, theme.accent);
     let radius = theme::radius_lg();
-    motion::hovered(("home-bell-row", ix), move |h, _, _| {
+    let stamp = at.map(|at| ago(at, now, dates));
+    motion::hovered(("home-bell-row", ix), move |h, _, cx| {
         let lit = if go.is_some() { h.t } else { 0. };
+        // Faded by opacity, never hidden: the ✕ keeps its listeners (rule 6).
+        let close = dismiss.map(|key| {
+            let label = t("notifications.dismiss");
+            super::widgets::icon_button(
+                ("home-bell-dismiss", ix),
+                "Cancel01Icon",
+                14.,
+                label,
+                muted,
+                cx,
+                move |_, _, cx| leave(vec![key.clone()], false, cx),
+            )
+            .size(px(26.))
+            .absolute()
+            .top(px(-5.))
+            .right(px(-5.))
+            .opacity(h.t)
+        });
+        let away = if close.is_some() { 1. - h.t } else { 1. };
+        let side = div()
+            .relative()
+            .flex_none()
+            .min_w(px(16.))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1p5()
+            .pt(px(2.))
+            .text_xs()
+            .text_color(muted)
+            .children(stamp.map(|s| div().opacity(away).child(s)))
+            .when(unread, |d| d.child(div().size(px(8.)).rounded_full().bg(primary)))
+            .children(close);
+        let rest = if unread { primary.opacity(0.06) } else { accent.opacity(0.) };
         let el = div()
             .id(("home-bell-row-el", ix))
+            .opacity(shown)
             .flex()
             .items_start()
             .gap_3()
             .p_2p5()
             .rounded(radius)
-            .bg(accent.opacity(lit))
+            .bg(rest)
+            .child(div().absolute().inset_0().rounded(radius).bg(accent.opacity(lit)))
+            .relative()
             .child(picture)
             .child(body.flex_1().min_w_0())
             .child(side)
@@ -945,5 +1169,55 @@ mod tests {
         // Unsubscribed from B: forgotten.
         assert!(compare(&mut seen, &mut items, &subs[..1], &known, 50));
         assert!(!seen.contains_key("UCb"));
+    }
+
+    #[test]
+    fn cleared_notices_stay_cleared() {
+        let note = |id| Note {
+            id,
+            revision: 0,
+            video_id: String::new(),
+            title: String::new(),
+            artist: String::new(),
+            verdict: "approve".into(),
+            fixed: false,
+            reason: None,
+            at: 0,
+            unread: true,
+        };
+        let mut b = Bell {
+            open: true,
+            items: vec![
+                Item::Updated { version: "2.0.0".into(), at: 2 },
+                Item::Release { artist: "A".into(), item: release("r1"), at: 1 },
+            ],
+            notes: Vec::new(),
+            read_at: 0,
+            update_seen: None,
+            lit: vec!["a:2.1.0".into(), "u:2.0.0".into(), "n:7".into()],
+            seen: HashMap::new(),
+            views: HashMap::new(),
+            hidden: Vec::new(),
+            opened: None,
+            going: Vec::new(),
+            due: false,
+            asking: false,
+            demo: true,
+        };
+        b.take_notes(vec![note(7), note(8)]);
+        b.dismiss("u:2.0.0");
+        b.dismiss("n:7");
+        assert_eq!(b.items.len(), 1);
+        assert_eq!(b.notes.iter().map(|n| n.id).collect::<Vec<_>>(), [8]);
+        assert_eq!(b.lit, ["a:2.1.0"]);
+        // The service sends 7 again: it stays off the card.
+        b.take_notes(vec![note(7), note(8)]);
+        assert_eq!(b.notes.len(), 1);
+        b.clear();
+        assert!(b.items.is_empty() && b.notes.is_empty());
+        assert_eq!(b.lit, ["a:2.1.0"]);
+        // A note the service no longer lists is forgotten.
+        b.take_notes(vec![note(8)]);
+        assert_eq!(b.hidden, [8]);
     }
 }
