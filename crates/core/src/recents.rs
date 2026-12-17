@@ -52,7 +52,11 @@ pub(crate) fn forget_in(conn: &Connection, id: &str) -> rusqlite::Result<()> {
         .optional()?;
     let mut all = parsed(stored.as_deref());
     let before = all.len();
-    all.retain(|i| i.id != id);
+    // A playlist opened from an import is `PL…`, the library deletes it as `VLPL…`.
+    fn bare(id: &str) -> &str {
+        id.strip_prefix("VL").unwrap_or(id)
+    }
+    all.retain(|i| bare(&i.id) != bare(id));
     if all.len() == before {
         return Ok(());
     }
@@ -127,8 +131,8 @@ mod tests {
         assert!(list(&db).is_empty());
     }
 
-    /// Daniel's path: a local playlist played from, so it is in the recents, then deleted. The row
-    /// must go with it or the sidebar keeps a card that opens the GONE page.
+    /// A local playlist played from, so it is in the recents, then deleted. The row must go with it
+    /// or the sidebar keeps a card that opens the GONE page.
     #[test]
     fn a_deleted_local_playlist_leaves_the_recent_list() {
         let db = db();
@@ -146,6 +150,15 @@ mod tests {
         note(&db, &card("playlist", "VLgone"));
         note(&db, &card("playlist", "VLkeep"));
         db.forget_playlist("VLgone");
+        assert_eq!(ids(&list(&db)), ["VLkeep"]);
+    }
+
+    #[test]
+    fn a_playlist_played_without_its_vl_prefix_still_leaves() {
+        let db = db();
+        note(&db, &card("playlist", "PLgone"));
+        note(&db, &card("playlist", "VLkeep"));
+        db.forget_playlist("VLPLgone");
         assert_eq!(ids(&list(&db)), ["VLkeep"]);
     }
 
