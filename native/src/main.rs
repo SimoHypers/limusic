@@ -84,8 +84,15 @@ fn main() {
     i18n::init(db.get_setting("locale").as_deref());
 
     let front = host::App::new(front::NativeFront(tx.clone()));
+    // Windows' media session (SMTC) hangs on a window, and the main one is not up yet and goes
+    // with close-to-tray and the mini player. The guard's hidden window lasts as long as the app;
+    // without it (`LIMUSIC_MULTI`) there is no media session.
+    #[cfg(windows)]
+    let hwnd = single_instance::window();
+    #[cfg(not(windows))]
+    let hwnd = None;
     // No webview here, so V8 is the only cipher engine.
-    let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), None)
+    let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), hwnd)
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
@@ -225,6 +232,12 @@ mod single_instance {
     const TAG: usize = 1542;
 
     static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
+    static WINDOW: OnceLock<usize> = OnceLock::new();
+
+    /// The hidden window, once `claim` made it.
+    pub fn window() -> Option<usize> {
+        WINDOW.get().copied()
+    }
 
     /// Another copy holds the mutex: it was told to show itself, and this one should exit.
     pub struct Taken;
@@ -264,7 +277,8 @@ mod single_instance {
         let _ = TX.set(tx);
         let (ready, created) = std::sync::mpsc::channel();
         // Its own thread and message loop, so a handoff never waits on GPUI's. A top-level window,
-        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those.
+        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those. The
+        // media session (SMTC) hangs on it too (`main`).
         std::thread::spawn(move || unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let mut wc: WNDCLASSEXW = std::mem::zeroed();
@@ -287,6 +301,9 @@ mod single_instance {
                 instance,
                 std::ptr::null(),
             );
+            if !hwnd.is_null() {
+                let _ = WINDOW.set(hwnd as usize);
+            }
             let _ = ready.send(());
             if hwnd.is_null() {
                 eprintln!("single-instance window failed: error {}", GetLastError());
