@@ -1910,3 +1910,24 @@ page stays.
 **Why:** the maintainer does not want it in the native app.
 **Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
 The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
+
+### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
+**Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
+`auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
+files. A backup's Settings section carries, beside the shared preferences, `web` (the Tauri app's
+localStorage, handed in by its webview) and `native` (the native app's `native_` rows), each
+absent from a file made where that front-end never ran. An absent map leaves that front-end's
+preferences alone on restore. The native app backs up without waiting for a webview and carries
+the webview's last copy (`AutoBackup::web`). Which `native_` rows a backup carries is an allow list
+in core: `NATIVE_KEYS` (preferences) and `NATIVE_INTERNAL_KEYS` (where the app got to, caches).
+A failing schedule is a bell notice (D88) until a backup succeeds.
+**Why:** a copy made in one app has to restore in the other, and an older file, or one from the
+other app, must not reset a look it knows nothing about. An allow list keeps a secret or a cache
+out of a copy by default, as the shared settings already did. The web's failure toast is gone
+before someone back from the tray sees it.
+**Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A file is written at version 1
+whenever an older build reads it right; one whose Settings lack `web` is a 2, which builds from
+before the optional maps refuse instead of wiping the webview's look. A later change to the shape
+does the same: the lowest version that every reader of it understands. A restore restarts the app: most of
+what it lands is read once, at startup.

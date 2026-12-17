@@ -267,47 +267,9 @@ pub async fn get_queue(state: St<'_>) -> Result<serde_json::Value, String> {
     Ok(state.queue_snapshot().await)
 }
 
-/// Settings the UI is allowed to read *and write*. Session/auth material (`session_cookie`,
-/// `selected_identity_json`, `data_sync_id`, `account_json`, `account_selection_pending`,
-/// `visitor_data`) and internal blobs (`queue_json`, `queue_index`, `queue_position`) never cross
-/// into the webview: they'd otherwise ship the login credential to the renderer on every open, and
-/// the webview can't overwrite them either.
-pub(crate) const UI_SETTINGS: [&str; 34] = [
-    "volume",
-    "proxy",
-    "quality",
-    "normalize_volume",
-    "enable_history",
-    "disabled_stream_clients",
-    "discord_rpc",
-    "discord_rpc_config",
-    "close_to_tray",
-    "track_notifications",
-    "track_notifications_focused",
-    "play_on_start",
-    "autostart",
-    "start_minimized",
-    "autoplay",
-    "hide_videos",
-    "prevent_duplicates",
-    "auto_pause_other_audio",
-    "update_banner",
-    "update_channel",
-    "lyrics_providers",
-    "lyrics_prefer_words",
-    "music_videos",
-    "videos_first",
-    "ambient_light",
-    "sticky_shuffle",
-    "shuffle_whole_queue",
-    "system_titlebar",
-    "lastfm_primary_artist",
-    "lastfm_primary_strict",
-    "lastfm_config",
-    "crossfade",
-    "crossfade_secs",
-    "locale",
-];
+/// Settings the UI is allowed to read *and write* (the list lives with the backup, which carries
+/// them).
+pub(crate) use crate::backup::UI_SETTINGS;
 
 /// Resolve the music video for `video_id` and hand back a `limusicvideo://` URL the player view
 /// can put in a `<video src>`. `None` when YouTube has no usable video stream for it, which is the
@@ -2500,7 +2462,7 @@ pub async fn backup_export(
     let path = file.into_path().map_err(|e| e.to_string())?;
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let backup = crate::backup::export(&db, &kinds, web)?;
+        let backup = crate::backup::export(&db, &kinds, Some(web))?;
         crate::backup::write_file(&path, &backup, true)
     })
     .await
@@ -2513,7 +2475,7 @@ pub async fn backup_export(
 pub async fn backup_live(state: St<'_>, web: String) -> Result<crate::backup::Manifest, String> {
     let web: std::collections::BTreeMap<String, String> =
         serde_json::from_str(&web).map_err(|_| "unreadable".to_owned())?;
-    crate::backup::manifest(&state.db, web)
+    crate::backup::manifest(&state.db, Some(web))
 }
 
 /// What a chosen file holds, and nothing else: no write happens until `backup_restore`.
@@ -2531,7 +2493,7 @@ pub async fn backup_manifest(path: String) -> Result<crate::backup::Manifest, St
 #[tauri::command]
 pub async fn backup_restore(
     state: St<'_>,
-    automatic: State<'_, Arc<crate::auto_backup::AutoBackup>>,
+    automatic: State<'_, Arc<limusic_core::auto_backup::AutoBackup>>,
     path: String,
     kinds: Vec<String>,
 ) -> Result<crate::backup::Restored, String> {

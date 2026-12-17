@@ -1,7 +1,8 @@
 //! The bell in Home's header and the card it opens: what came in for this listener. An update to
 //! install, the update that just installed, new releases from the artists the account subscribes
 //! to, and what reviewers decided about their Limusic Lyrics (the web keeps those last ones in
-//! Settings ▸ Contributing only).
+//! Settings ▸ Contributing only). While automatic backups keep failing, that too: the web only
+//! toasts it, and a toast is gone before someone back from the tray sees it.
 //!
 //! Releases cost no request of their own beyond the artists' pages Home already keeps
 //! (`artists::refresh`, at most every three days an artist): a release is new when a page read
@@ -22,6 +23,7 @@ use limusic_core::limusic::Note;
 use limusic_core::state::AppState;
 
 use super::artists::{self, Known};
+use super::backup::Backups;
 use super::stats::Dates;
 use super::tracks::Hi;
 use super::updates::{self, Updates};
@@ -88,6 +90,8 @@ pub(super) struct Bell {
     update_seen: Option<String>,
     /// What was unread when the card opened: their dots stay while it is open.
     lit: Vec<String>,
+    /// The failing backup's error the card was last opened on: a new error is unread again.
+    backup_seen: Option<String>,
     /// The releases already known of each subscribed artist, by channel.
     seen: HashMap<String, Vec<String>>,
     /// The view milestone each of the user's lyrics last passed, by video id.
@@ -264,6 +268,14 @@ fn offered(cx: &App) -> Option<Update> {
     cx.try_global::<Updates>().and_then(|u| u.available.clone())
 }
 
+/// The automatic backups' error while they are on and failing. It goes when one succeeds.
+fn failing(cx: &App) -> Option<String> {
+    let b = cx.try_global::<Backups>()?;
+    b.status.schedule.enabled.then(|| b.status.error.clone()).flatten()
+}
+
+const BACKUP_KEY: &str = "b:backup";
+
 pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx: &mut App) {
     let (mut items, read_at, update_seen, seen, views, hidden) = load();
     // An update just installed says so once, with its notes a click away. A first launch has
@@ -286,6 +298,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
         read_at,
         update_seen,
         lit: Vec::new(),
+        backup_seen: None,
         seen,
         views,
         hidden,
@@ -304,6 +317,18 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
     // An update found, or installing: the count and its row follow.
     let b = bell.clone();
     cx.observe_global::<Updates>(move |cx| b.update(cx, |_, cx| cx.notify())).detach();
+    let b = bell.clone();
+    cx.observe_global::<Backups>(move |cx| {
+        // Recovered: the next failure is news again, even with the same error.
+        let recovered = failing(cx).is_none();
+        b.update(cx, |b, cx| {
+            if recovered {
+                b.backup_seen = None;
+            }
+            cx.notify()
+        })
+    })
+    .detach();
     if demo {
         return;
     }
@@ -511,6 +536,7 @@ fn compare(
 
 fn set_open(open: bool, cx: &mut App) {
     let up = offered(cx);
+    let failed = failing(cx);
     let bell = model(cx);
     if bell.read(cx).open == open {
         return;
@@ -521,6 +547,10 @@ fn set_open(open: bool, cx: &mut App) {
         if open {
             b.opened = Some(Instant::now());
             b.lit = b.unread(up.as_ref());
+            if failed.is_some() && b.backup_seen != failed {
+                b.lit.push(BACKUP_KEY.into());
+            }
+            b.backup_seen = failed;
             b.read_at = chrono::Utc::now().timestamp();
             b.update_seen = up.map(|u| u.version);
             b.save();
@@ -597,7 +627,9 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
     let bell = model(cx);
     let (count, open) = {
         let b = bell.read(cx);
-        (b.unread(offered(cx).as_ref()).len(), b.open)
+        let failed = failing(cx);
+        let unseen = failed.is_some() && b.backup_seen != failed;
+        (b.unread(offered(cx).as_ref()).len() + usize::from(unseen), b.open)
     };
     let shown = motion::follow(
         "bell-count",
@@ -654,6 +686,8 @@ pub(super) fn button_with_card(window: &mut Window, cx: &mut App) -> impl IntoEl
 /// What a row of the card shows, newest first after the update on offer.
 enum Entry {
     Offered(Update),
+    /// Automatic backups failing, with the error: not cleared, it goes once one succeeds.
+    Backup(String),
     Kept(Item),
     Note(Note),
 }
@@ -662,6 +696,7 @@ impl Entry {
     fn key(&self) -> String {
         match self {
             Entry::Offered(up) => format!("a:{}", up.version),
+            Entry::Backup(_) => BACKUP_KEY.into(),
             Entry::Kept(item) => item.key(),
             Entry::Note(n) => format!("n:{}", n.id),
         }
@@ -688,11 +723,12 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
     let entries: Vec<Entry> = offered(cx)
         .map(Entry::Offered)
         .into_iter()
+        .chain(failing(cx).map(Entry::Backup))
         .chain(dated.into_iter().map(|(_, e)| e))
         .collect();
     let lit = b.lit.clone();
     let theme = cx.theme();
-    let clearable = entries.iter().any(|e| !matches!(e, Entry::Offered(_)));
+    let clearable = entries.iter().any(|e| !matches!(e, Entry::Offered(_) | Entry::Backup(_)));
     let fresh = (!lit.is_empty()).then(|| {
         div()
             .flex_none()
@@ -733,7 +769,7 @@ fn card(bell: &Entity<Bell>, window: &mut Window, cx: &mut App) -> AnyElement {
                     .on_click({
                         let keys: Vec<String> = entries
                             .iter()
-                            .filter(|e| !matches!(e, Entry::Offered(_)))
+                            .filter(|e| !matches!(e, Entry::Offered(_) | Entry::Backup(_)))
                             .map(Entry::key)
                             .collect();
                         move |_, _, cx| leave(keys.clone(), true, cx)
@@ -873,6 +909,15 @@ fn entry(
                 now,
                 cx,
             )
+        }
+        Entry::Backup(error) => {
+            let body = div()
+                .child(line(t("settings.data.auto_backup")))
+                .child(detail(tf("settings.data.auto_backup_failed", &[("error", &error)])));
+            let go: Click = Box::new(super::open_backup_settings);
+            let m = mark("Alert02Icon", theme.danger);
+            let lit = lit.iter().any(|k| k == BACKUP_KEY);
+            row(ix, m, body, None, lit, Some(go), None, shown, dates, now, cx)
         }
         Entry::Kept(item) => {
             let key = item.key();
@@ -1195,6 +1240,7 @@ mod tests {
             read_at: 0,
             update_seen: None,
             lit: vec!["a:2.1.0".into(), "u:2.0.0".into(), "n:7".into()],
+            backup_seen: None,
             seen: HashMap::new(),
             views: HashMap::new(),
             hidden: Vec::new(),
