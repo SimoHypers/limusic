@@ -1754,8 +1754,9 @@ file per song in `lyric-drafts/` beside the database, in the web's `packDraft` s
 400 ms after a change and moved into place whole; leaving the page writes it at once. While the
 editor is the page its keys come first in `keys.rs`'s interceptor (F/J tap, ↑/↓ lines, R, L, B,
 V, E, digits, Ctrl+Z/Y, Ctrl+C/V for timing, Alt+↑/↓ to move a line); the interceptor has no
-`is_held`, so the shell root's key-up and the window losing focus free a tap key, and a held key
-is one tap. The word track's playhead is `editor::Playhead`, a small view the shell draws above
+`is_held`, so it only arms an F/J tap and lets the key on to the shell root's capture key-down,
+which taps unless `is_held`: a held key is one tap. (Until 2026-12-18 a key-up freed the key;
+Windows can drop a `WM_KEYUP`, which left F or J dead for a tester.) The word track's playhead is `editor::Playhead`, a small view the shell draws above
 the page at the bounds the track's canvas writes in prepaint, as `Picture` does for video (D44):
 a playing song redraws that view every frame and the page only when the lit word changes (a 25 ms
 tick looks). The tempo the editor sets and its crossfade hold are given back when the page is
@@ -1904,6 +1905,34 @@ that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenev
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
 
+### D96. The Recap is not ported (2026-12-17, maintainer)
+**Decision:** the native app has no Recap: no slideshow, no banner over Stats or Home. The Stats
+page stays.
+**Why:** the maintainer does not want it in the native app.
+**Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
+The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
+
+### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
+**Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
+`auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
+files. A backup's Settings section carries, beside the shared preferences, `web` (the Tauri app's
+localStorage, handed in by its webview) and `native` (the native app's `native_` rows), each
+absent from a file made where that front-end never ran. An absent map leaves that front-end's
+preferences alone on restore. The native app backs up without waiting for a webview and carries
+the webview's last copy (`AutoBackup::web`). Which `native_` rows a backup carries is an allow list
+in core: `NATIVE_KEYS` (preferences) and `NATIVE_INTERNAL_KEYS` (where the app got to, caches).
+A failing schedule is a bell notice (D88) until a backup succeeds.
+**Why:** a copy made in one app has to restore in the other, and an older file, or one from the
+other app, must not reset a look it knows nothing about. An allow list keeps a secret or a cache
+out of a copy by default, as the shared settings already did. The web's failure toast is gone
+before someone back from the tray sees it.
+**Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A file is written at version 1
+whenever an older build reads it right; one whose Settings lack `web` is a 2, which builds from
+before the optional maps refuse instead of wiping the webview's look. A later change to the shape
+does the same: the lowest version that every reader of it understands. A restore restarts the app: most of
+what it lands is read once, at startup.
+
 ### D98. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
 **Decision:** theater mode's calm (`theater::Still`, the rule behind `Calm`) owns the pointer:
 `pointer::Pointer` remembers what the platform took, and `Calm::settle` is the only place that tells
@@ -1945,3 +1974,30 @@ found unless it has its own tab, and a button that appears only after linking hi
 the song menus and a QR code all need the protocol, the sync server and the phone app, and go on a
 branch of their own. Until then every other device draws the same `MonitorSmartphoneIcon` and is
 named by what it calls itself.
+
+### D100. Home's Shortcuts are the listener's launchpad under the chips, in their covers' colours (2026-12-18, maintainer's brief)
+
+Refines D57, D61.
+**Decision:** Shortcuts is a row of Home's own between the chips and Top picks, hidden on a mood's
+feed like the others. Each tile has its cover flush at the left (an artist's round and inset) and
+the cover's colour, brought halfway to the page's lightness, running into the tile behind the
+words; the hover layer deepens it, dims the cover under its play mark and fades the ⋯ in. The
+cover plays, the tile opens, the tile of what plays carries the speaker and the primary title. The
+grid is laid out by hand (columns from the page's width, 220 px at least, six at most), so a drag
+parts the tiles where it would land and every change of order glides (`motion::normal`, the
+`moving` curve); something new fades in where it lands. An empty grid offers a row of the
+listener's own music (Liked Music, what played lately, On Repeat, their playlists) as dashed tiles
+that pin with a click, kept for the session once the first is pinned; with nothing to offer it is
+one line that opens the picker. The picker lists playlists, recents, albums and artists, and a row
+pins or unpins at once. Every card, page and track menu adds or removes one. The list is the
+engine's (`limusic_core::shortcuts`, setting `native_shortcuts`), 18 at most: a full grid refuses
+with a toast instead of dropping the stalest tile as the web does. A deleted playlist leaves it in
+the same write as its recents card. Jump back in skips what the grid holds.
+**Why:** most listeners have Shortcuts on and empty, so the empty grid is what most see: an
+offer of their own music does the job the web's dashed box only described. Grey tiles were most of
+what made the web's top of Home feel boxed in (#319); the covers' colours are the language of the
+new Home (D68). A drop bar teaches nothing about where tiles go; parting them shows it. Every tile
+is one the listener chose, so none goes without them saying so.
+**Binds:** a new place that can pin something calls `shortcuts::menu_entry`. Home's own rows still
+send nothing to YouTube; the picker asks for the library's albums and artists only as the Library
+page would.

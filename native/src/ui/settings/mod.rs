@@ -180,6 +180,9 @@ pub(super) struct Settings {
     proxy: Entity<InputState>,
     usage: Option<data::Usage>,
     clearing: bool,
+    /// Data and storage: the automatic backups' interval field and unit, the interval they were
+    /// filled from, a save on its way, and what the last save or check said.
+    backup: data::BackupForm,
     /// A two-click action armed (karaoke's Delete and Clear cache), and the arming that set it:
     /// it falls back after a few seconds, unless armed again meanwhile.
     confirm: Option<&'static str>,
@@ -231,8 +234,16 @@ impl Settings {
         let look = appearance::Look::new(&state, window, cx);
         let karaoke = super::karaoke::model(cx);
         karaoke.update(cx, |k, cx| k.refresh(cx));
+        let backup = data::BackupForm::new(window, cx);
         let mut subs = vec![
             cx.observe(&fade, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<super::backup::Backups>(
+                window,
+                |this: &mut Self, window, cx| {
+                    this.backup.follow(window, cx);
+                    cx.notify()
+                },
+            ),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
             cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
         ];
@@ -258,6 +269,7 @@ impl Settings {
             proxy,
             usage: None,
             clearing: false,
+            backup,
             look,
             rpc,
             rpc_name,
@@ -269,6 +281,17 @@ impl Settings {
             _subs: subs,
         };
         this.subscribe_inputs(cx);
+        // Its own: the field outlives a change of language, which subscribes the others again.
+        let amount = this.backup.amount.clone();
+        this._subs.push(cx.subscribe_in(
+            &amount,
+            window,
+            |this: &mut Self, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_interval(window, cx);
+                }
+            },
+        ));
         this
     }
 

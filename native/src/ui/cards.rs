@@ -408,6 +408,7 @@ fn item_menu_with(
             Rc::new(move |cx| nav::block_artist(cx, id.clone(), name.clone())),
         ));
     }
+    menu = super::shortcuts::menu_entry(menu, item, cx);
     // An album's artist, where a card or a page names one with a page of its own.
     menu = menu.separator();
     let artist = item.artist_runs.iter().find_map(|r| r.id.clone());
@@ -915,7 +916,7 @@ thread_local! {
 }
 
 /// Whether `item` is what plays: the song, or the album it is from.
-fn playing(item: &BrowseItem) -> bool {
+pub(super) fn playing(item: &BrowseItem) -> bool {
     NOW.with_borrow(|now| {
         now.as_ref().is_some_and(|(song, album)| match item.kind {
             "song" => item.id == *song,
@@ -1449,7 +1450,7 @@ thread_local! {
 
 /// The colour of the panel under `item`'s cover in Top picks; the muted ink, darkened as a cover's
 /// would be, until the cover has loaded or when it has none.
-fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> Hsla {
+pub(super) fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> Hsla {
     let none = shade(cx.theme().muted_foreground);
     let Some(url) = item.thumbnail.clone() else { return none };
     if let Some(c) = TINTS.with_borrow(|t| t.get(&url).copied()) {
@@ -1592,7 +1593,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
 /// A card's ⋯ (`right`, `top` px in): the page's card keeps a bare hit area, the layer's copy the
 /// button itself, faded in by `t`.
 #[allow(clippy::too_many_arguments)]
-fn more_spot(
+pub(super) fn more_spot(
     id: &ElementId,
     live: bool,
     t: f32,

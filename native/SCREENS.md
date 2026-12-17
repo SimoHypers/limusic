@@ -52,6 +52,7 @@ the pinned crate.
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
 | Range input (seek, volume) | `widgets::range` |
+| A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
@@ -113,6 +114,7 @@ the pinned crate.
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
+| Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
@@ -474,6 +476,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
+- **A Settings field that lives as long as the dialog is subscribed in `Settings::new`, never in
+  `subscribe_inputs`.** A change of language runs `subscribe_inputs` again over fresh fields; a
+  field it does not remake would be subscribed twice and commit twice (backup interval, D97).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
@@ -660,8 +665,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the controls on it. The mini player posts `WM_SYSCOMMAND` `SC_MOVE | HTCAPTION` itself
   (`mini::start_move`); anything else that moves a window from a press does the same.
 - **The keystroke interceptor has no `is_held`:** a held key's repeats arrive as presses. A key that
-  must count once per press (the editor's F/J) is freed by the shell root's `on_key_up` and by the
-  window losing focus, which swallows the key-up (D89, 2026-12-16).
+  must count once per press (the editor's F/J) is armed there and acted on in the shell root's
+  `capture_key_down`, which has `is_held`. Never count on a key-up: gpui-fast-windows drops a
+  `WM_KEYUP` that arrives while its input callback is busy (D89, 2026-12-18).
 - **Dragging part of an element:** `on_drag(value, ..)` on the grip, `on_drag_move::<T>` on the
   container, whose `DragMoveEvent::bounds` are the container's own; `occlude()` on the grips keeps
   the container's `on_mouse_down` (a seek) from firing under them (editor word track, 2026-12-16).
@@ -693,3 +699,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
   nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as
   `bar::wheel_travel` does (2026-12-17, fine volume step).
+- **Children that change places glide when the layout is yours: place them `absolute()` from the
+  grid's own sums and keep last frame's positions in a `thread_local`.** On a change, copy them as
+  each child's start and lerp to the new place over `motion::normal` (the web's `animate:flip`);
+  a child with no start fades in. GPUI has no layout transition, and a measured flex grid gives no
+  start to glide from (`shortcuts::glide_now`, D100).

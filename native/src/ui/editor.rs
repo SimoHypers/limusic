@@ -170,8 +170,9 @@ pub(super) struct Editor {
     pass: Option<Vec<usize>>,
     taps: Vec<Option<Ms>>,
     marks: Vec<Ms>,
-    /// A tap key that is down: its repeats are not taps.
-    held: Option<String>,
+    /// The tap key the interceptor took and its press time, until the shell root's key-down says
+    /// whether the OS repeats it (`tap_armed`).
+    pub(super) armed: Option<(String, f64)>,
     /// The word picked on the track or the stage, for its length and its grips.
     picked: Option<usize>,
     // The player.
@@ -307,12 +308,6 @@ impl Editor {
             }),
             cx.observe(&models.playback, |this, _, cx| this.playback_changed(cx)),
             crate::model::on_tick(&models.playback, cx, |this, cx| this.playback_changed(cx)),
-            // A tap key let go while the window was away never says so: it may tap again.
-            cx.observe_window_activation(window, |this, window, _| {
-                if !window.is_window_active() {
-                    this.held = None;
-                }
-            }),
             cx.observe(&panels, |this, _, cx| this.sync_active(cx)),
             // A room ended: the tempo it held is the editor's again.
             cx.observe(&super::together::model(cx), |this, lt, cx| {
@@ -353,7 +348,7 @@ impl Editor {
             pass: None,
             taps: Vec::new(),
             marks: Vec::new(),
-            held: None,
+            armed: None,
             picked: None,
             speed,
             loop_on: true,
@@ -1488,6 +1483,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> bool {
         let wall = wall_ms();
+        // Never left over from a press whose key-down did not reach the shell root.
+        self.armed = None;
         let m = &k.modifiers;
         let key = k.key.as_str();
         let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
@@ -1530,13 +1527,8 @@ impl Editor {
             return false;
         }
         match key {
-            "f" | "j" => {
-                // A held key is one tap: its repeats are let through to nothing.
-                if self.held.as_deref() != Some(key) {
-                    self.held = Some(key.to_string());
-                    self.tap(wall, cx);
-                }
-            }
+            // The interceptor has no `is_held`: the tap waits for the key-down that has it.
+            "f" | "j" => self.armed = Some((key.to_string(), wall)),
             "down" => self.select(self.cur + 1, true, cx),
             "up" if self.cur > 0 => self.select(self.cur - 1, true, cx),
             "up" => {}
@@ -1564,21 +1556,23 @@ impl Editor {
                     self.set_agent(Some(a), cx);
                 }
             }
-            _ => {
-                self.held = None;
-                return false;
-            }
-        }
-        if key != "f" && key != "j" {
-            self.held = None;
+            _ => return false,
         }
         true
     }
 
-    /// A key let go: the tap key may tap again.
-    pub(super) fn key_up(&mut self, key: &str) {
-        if self.held.as_deref() == Some(key) {
-            self.held = None;
+    /// The key-down of a tap key `key` armed: a tap unless the OS repeats it (`held`), so a held
+    /// key is one tap. Read off the press itself, never a key-up: Windows can drop a `WM_KEYUP`,
+    /// which once left F or J dead until the other was pressed. True when it was the editor's.
+    pub(super) fn tap_armed(&mut self, key: &str, held: bool, cx: &mut Context<Self>) -> bool {
+        match self.armed.take() {
+            Some((k, wall)) if k == key => {
+                if !held {
+                    self.tap(wall, cx);
+                }
+                true
+            }
+            _ => false,
         }
     }
 }

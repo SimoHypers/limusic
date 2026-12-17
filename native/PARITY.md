@@ -9,7 +9,7 @@ same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR
 Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Home rechecked at the
-notifications merge; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
+Shortcuts merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
 
@@ -27,7 +27,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
-| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
+| [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -107,7 +107,6 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
-- [ ] Recap banner
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
@@ -174,7 +173,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
 - [ ] Edit Home (after the design pass, D34)
-- [ ] Shortcuts row
+- [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
+      chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
+      grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
+      artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
@@ -255,19 +257,18 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Appears on
 - [x] Block artist (68072505)
 - [x] Share
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Dynamic shuffle (789b0818)
 - [ ] Explicit mark
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
 
-### Stats and Recap
+### Stats
 
 - [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
 - [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
 - [ ] Stats: numbers grouped by the language ("1,234 plays")
-- [ ] Recap slideshow
-- [ ] Stats: the Recap banner over the page (comes with the slideshow)
+- The Recap (slideshow and banner) is not ported (D96)
 
 ## Player
 
@@ -406,7 +407,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
 - [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
       web's `removable`, which also drops it from the queue)
@@ -509,8 +510,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
 - [ ] Tabs: Hotkeys, Devices
-- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
-      from dev 2026-12-12)
+- [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
+      backups by date, a dropped backup file opens its restore, a failing schedule stays in the
+      bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
       diagnostics
