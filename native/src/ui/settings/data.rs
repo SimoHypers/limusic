@@ -1,17 +1,76 @@
-//! Settings ▸ Data and storage: the proxy, and what the app keeps on disk by kind (#705), with the
-//! audio cache's clear button.
+//! Settings ▸ Data and storage: the proxy, what the app keeps on disk by kind (#705) with the
+//! audio cache's clear button, and the backups: export, restore and the automatic ones
+//! (`AutomaticBackupSettings.svelte`). The backup dialog itself is `ui/backup.rs`.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, Hsla, Window};
-use gpui_component::input::Input;
-use gpui_component::ActiveTheme as _;
+use gpui::{
+    div, prelude::*, px, relative, AnyElement, App, Context, Entity, FontWeight, Hsla,
+    PathPromptOptions, Window,
+};
+use gpui_component::input::{Input, InputState};
+use gpui_component::{ActiveTheme as _, Disableable as _};
+use limusic_core::auto_backup::{Schedule, Status};
 
+use super::super::backup::{self, Backups, Mode};
 use super::super::{motion, toast};
 use super::rows::{self, Row, Section};
 use super::Settings;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::theme;
+
+/// The interval's units, as the schedule counts them (`backup-interval.ts`).
+const UNITS: [(&str, u32); 3] = [("hours", 1), ("days", 24), ("weeks", 168)];
+
+/// `backupInterval`: the largest unit that divides `hours`.
+fn split(hours: u32) -> (u32, &'static str) {
+    for (unit, h) in [("weeks", 168), ("days", 24)] {
+        if hours % h == 0 {
+            return (hours / h, unit);
+        }
+    }
+    (hours, "hours")
+}
+
+fn unit_hours(unit: &str) -> u32 {
+    UNITS.iter().find(|(u, _)| *u == unit).map_or(1, |(_, h)| *h)
+}
+
+/// The automatic backups' interval as it is being edited: every change saves at once, like the
+/// rest of Settings, and the fields fall back to the saved schedule when a save fails.
+pub(super) struct BackupForm {
+    pub(super) amount: Entity<InputState>,
+    unit: &'static str,
+    /// The interval the fields were filled from: a schedule changed elsewhere refills them.
+    seen: u32,
+    saving: bool,
+    error: Option<String>,
+}
+
+impl BackupForm {
+    pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
+        let hours = cx.global::<Backups>().status.schedule.interval_hours;
+        let (n, unit) = split(hours);
+        let amount = cx.new(|cx| InputState::new(window, cx).default_value(n.to_string()));
+        BackupForm { amount, unit, seen: hours, saving: false, error: None }
+    }
+
+    /// The schedule changed (a save here, or a status read): show it, unless it is already shown,
+    /// so a field being typed in keeps what is typed.
+    pub(super) fn follow(&mut self, window: &mut Window, cx: &mut App) {
+        let hours = cx.global::<Backups>().status.schedule.interval_hours;
+        if hours != self.seen {
+            self.fill(hours, window, cx);
+        }
+    }
+
+    fn fill(&mut self, hours: u32, window: &mut Window, cx: &mut App) {
+        let (n, unit) = split(hours);
+        self.seen = hours;
+        self.unit = unit;
+        self.amount.update(cx, |s, cx| s.set_value(n.to_string(), window, cx));
+    }
+}
 
 /// Bytes on disk by what they are, as the Tauri app's `StorageUsage` counts them: both apps keep
 /// one profile.
@@ -181,7 +240,264 @@ impl Settings {
                     .below(self.proxy_form(cx))],
             ),
             Section::new("settings.sections.storage", rows),
+            self.backups(window, cx),
         ]
+    }
+
+    fn backups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Section {
+        let status = cx.global::<Backups>().status.clone();
+        let on = status.schedule.enabled;
+        let view = cx.entity().downgrade();
+        let export = rows::outline(
+            "backup-export",
+            t("settings.data.backup_export_action"),
+            |_, window, cx| backup::open(Mode::Export, None, window, cx),
+        );
+        let restore = rows::outline(
+            "backup-restore",
+            t("settings.data.backup_restore_action"),
+            |_, window, cx| backup::open(Mode::Restore, None, window, cx),
+        );
+        let switch = rows::switch("auto-backup", on, move |on, window, cx| {
+            let _ = view.update(cx, |this, cx| this.switch_auto(on, window, cx));
+        })
+        .disabled(self.backup.saving);
+        let mut auto = Row::new("settings.data.auto_backup")
+            .hint("settings.data.auto_backup_hint")
+            .control(switch);
+        if on || self.backup.error.is_some() {
+            auto = auto.below(self.auto_details(&status, window, cx));
+        }
+        Section::new(
+            "settings.sections.backup",
+            vec![
+                Row::new("settings.data.backup_export")
+                    .hint("settings.data.backup_export_hint")
+                    .tall()
+                    .control(export),
+                Row::new("settings.data.backup_restore")
+                    .hint("settings.data.backup_restore_hint")
+                    .tall()
+                    .control(restore),
+                auto,
+            ],
+        )
+    }
+
+    /// Under the switch while backups are on: how often, where, how many are kept, how it went.
+    fn auto_details(
+        &mut self,
+        status: &Status,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui_component::Sizable as _;
+        let saving = self.backup.saving;
+        // The lines under the switch fade in as backups are turned on.
+        let shown = motion::arrive(
+            "auto-backup-details",
+            status.schedule.enabled,
+            motion::normal(cx),
+            &motion::enter(cx),
+            window,
+            cx,
+        );
+        let theme = cx.theme();
+        let (muted, danger, rule) = (theme.muted_foreground, theme.danger, theme.border);
+        let view = cx.entity().downgrade();
+        let units = UNITS
+            .iter()
+            .map(|(u, _)| (*u, t(&format!("settings.data.auto_backup_{u}")), None))
+            .collect();
+        let pick = rows::picker("auto-backup-unit", units, self.backup.unit, {
+            let view = view.clone();
+            move |unit, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.backup.unit = unit;
+                    this.commit_interval(window, cx);
+                });
+            }
+        });
+        let field = div().w(px(48.)).flex_none().border_b_1().border_color(rule).child(
+            Input::new(&self.backup.amount)
+                .appearance(false)
+                .disabled(saving)
+                .h(px(22.))
+                .px_0()
+                .py_0()
+                .text_xs()
+                .line_height(px(22.)),
+        );
+        let every = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(div().flex_none().child(t("settings.data.auto_backup_interval")))
+            .child(field)
+            .child(div().flex_none().child(pick));
+        let small = |id: &'static str, key: &str| {
+            super::super::widgets::button(id)
+                .outline()
+                .xsmall()
+                .h_5()
+                .px_2()
+                .flex_none()
+                .label(t(key))
+                .disabled(saving)
+        };
+        let folder = status.schedule.folder.clone();
+        let open_at = folder.clone();
+        let place = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_color(muted).child(folder))
+            .child(small("auto-backup-folder", "settings.data.auto_backup_folder").on_click({
+                let view = view.clone();
+                move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.change_folder(window, cx));
+                }
+            }))
+            .child(
+                small("auto-backup-open", "settings.data.auto_backup_open")
+                    .on_click(move |_, _, cx| cx.open_with_system(std::path::Path::new(&open_at))),
+            );
+        let line = |text: String, colour: Hsla| div().text_color(colour).child(text);
+        let mut lines = vec![];
+        if let Some(e) = &status.error {
+            lines.push(line(tf("settings.data.auto_backup_failed", &[("error", e)]), danger));
+        }
+        if status.paused_for_restore {
+            lines.push(line(t("settings.data.auto_backup_paused"), muted));
+        } else if let Some(last) = status.last_success {
+            lines.push(line(
+                tf("settings.data.auto_backup_last", &[("date", &backup::when(last, cx))]),
+                muted,
+            ));
+            let next = last + i64::from(status.schedule.interval_hours) * 3_600;
+            lines.push(line(
+                tf("settings.data.auto_backup_next", &[("date", &backup::when(next, cx))]),
+                muted,
+            ));
+        } else if status.error.is_none() {
+            lines.push(line(t("settings.data.auto_backup_pending"), muted));
+        }
+        let retained = status.retained_backups.to_string();
+        div()
+            .mt_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_xs()
+            .when(status.schedule.enabled, |d| {
+                d.opacity(shown)
+                    .child(every)
+                    .child(place)
+                    .child(line(
+                        tf("settings.data.auto_backup_retention", &[("count", &retained)]),
+                        muted,
+                    ))
+                    .children(lines)
+            })
+            .children(self.backup.error.clone().map(|e| line(e, danger)))
+            .into_any_element()
+    }
+
+    /// The switch: turning on with no folder yet starts with the folder.
+    fn switch_auto(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let schedule = cx.global::<Backups>().status.schedule.clone();
+        if on && schedule.folder.is_empty() {
+            self.pick_folder(window, cx, |this, folder, window, cx| {
+                // Read again: the schedule may have moved while the picker was open.
+                let schedule = cx.global::<Backups>().status.schedule.clone();
+                this.save_schedule(Schedule { enabled: true, folder, ..schedule }, window, cx);
+            });
+            return;
+        }
+        self.save_schedule(Schedule { enabled: on, ..schedule }, window, cx);
+    }
+
+    fn change_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_folder(window, cx, |this, folder, window, cx| {
+            let schedule = cx.global::<Backups>().status.schedule.clone();
+            if folder != schedule.folder {
+                this.save_schedule(Schedule { folder, ..schedule }, window, cx);
+            }
+        });
+    }
+
+    /// A folder from the system's picker, then `then` with it. A closed picker draws again, so a
+    /// switch flipped on with no folder shows off.
+    fn pick_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let folder = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let _ = this.update_in(cx, |this, window, cx| match folder {
+                Some(f) => then(this, f.to_string_lossy().into_owned(), window, cx),
+                None => cx.notify(),
+            });
+        })
+        .detach();
+    }
+
+    /// The interval field and unit, saved when they make a whole number of hours in range.
+    pub(super) fn commit_interval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let schedule = cx.global::<Backups>().status.schedule.clone();
+        let per = unit_hours(self.backup.unit);
+        let max = 8_760 / per;
+        let typed = self.backup.amount.read(cx).value().trim().parse::<u32>().ok();
+        let Some(n) = typed.filter(|n| (1..=max).contains(n)) else {
+            self.backup.error = Some(tf(
+                "settings.data.auto_backup_invalid_interval",
+                &[("max", &max.to_string())],
+            ));
+            let saved = schedule.interval_hours;
+            self.backup.fill(saved, window, cx);
+            cx.notify();
+            return;
+        };
+        self.backup.error = None;
+        if n * per != schedule.interval_hours {
+            self.save_schedule(Schedule { interval_hours: n * per, ..schedule }, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn save_schedule(&mut self, schedule: Schedule, window: &mut Window, cx: &mut Context<Self>) {
+        self.backup.saving = true;
+        self.backup.error = None;
+        cx.notify();
+        let (auto, db) = (cx.global::<Backups>().auto.clone(), self.state.db.clone());
+        let job = limusic_core::rt::spawn_blocking(move || auto.configure(&db, schedule));
+        cx.spawn_in(window, async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.backup.saving = false;
+                if let Err(e) = got {
+                    this.backup.error =
+                        Some(tf("settings.data.auto_backup_save_failed", &[("error", &e)]));
+                }
+                backup::refresh(cx);
+                let saved = cx.global::<Backups>().status.schedule.interval_hours;
+                this.backup.fill(saved, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn proxy_form(&self, _: &mut Context<Self>) -> AnyElement {
@@ -290,4 +606,18 @@ fn bar(
                 .children(segments),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interval_shows_in_its_largest_whole_unit() {
+        assert_eq!(split(24), (1, "days"));
+        assert_eq!(split(48), (2, "days"));
+        assert_eq!(split(168), (1, "weeks"));
+        assert_eq!(split(36), (36, "hours"));
+        assert_eq!(split(8_760), (365, "days"));
+    }
 }

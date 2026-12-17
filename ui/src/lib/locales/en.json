@@ -803,6 +803,7 @@
 			"share_yes": "Share"
 		},
 		"sections": {
+			"backup": "Backups",
 			"language": "Language",
 			"activity": "Activity",
 			"system": "System",
@@ -875,7 +876,7 @@
 			"zoom": "Interface scale",
 			"zoom_hint": "Scales everything in the window. The zoom shortcuts change it too, and it is remembered between launches.",
 			"load_font_file_hint": "Load a .ttf, .otf or .woff from anywhere on this computer. It joins both dropdowns above.",
-			"load_font_file_hint_native": "Load a .ttf or .otf from anywhere on this computer. Limusic keeps its own copy, so the file can be moved or deleted afterwards. It joins both dropdowns above.",
+			"load_font_file_hint_native": "Load a .ttf or .otf from anywhere on this computer. Limusic keeps its own copy, so the file can be moved or deleted afterwards. It joins both dropdowns above. Files of one family, such as its Medium and Bold, share one entry: text uses the file closest to its weight.",
 			"open_player": "Open the player when you press play",
 			"open_player_hint": "On, playing a song, album or playlist brings up the full player view. Off, it starts playing and leaves you on the page you were browsing.",
 			"empty_click_player": "Click empty space to open or close the player",
@@ -1091,6 +1092,8 @@
 			"auto_backup_load_failed": "Could not load automatic backup settings.",
 			"auto_backup_save_failed": "Could not save automatic backup settings: {error}",
 			"auto_backup_invalid_interval": "Choose a whole number between 1 and {max}.",
+			"auto_backup_open": "Open folder",
+			"auto_backup_next": "Next backup around {date}",
 			"clear_cache_button": "Clear cache",
 			"used": "Space used",
 			"used_hint": "Everything Limusic keeps on this computer.",
@@ -2433,6 +2436,7 @@
 		"restore_done": "Backup restored.",
 		"choose_file": "Choose a backup file",
 		"choose_file_hint": "A file made by Limusic, ending in .json.",
+		"drop_hint": "You can also drop it on this window.",
 		"kind_settings": "Settings",
 		"kind_settings_hint": "Preferences, the theme and appearance, your Shortcuts, pinned playlists and saved items.",
 		"kind_playlists": "Playlists",

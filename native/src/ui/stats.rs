@@ -420,7 +420,7 @@ impl StatsPage {
             tile("UserMultipleIcon", t("common.artists"), s.artists.to_string(), None, cx),
             tile("FireIcon", t("stats.streak"), s.streak.to_string(), best, cx),
         ]);
-        // shortcut: no Recap banner (December and January); it comes with the Recap slideshow.
+        // No Recap banner: the Recap is not ported (D96).
         col.child(total).child(line).child(tiles).into_any_element()
     }
 

@@ -27,7 +27,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
-| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
+| [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -107,7 +107,6 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
-- [ ] Recap banner
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
@@ -264,13 +263,12 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
 
-### Stats and Recap
+### Stats
 
 - [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
 - [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
 - [ ] Stats: numbers grouped by the language ("1,234 plays")
-- [ ] Recap slideshow
-- [ ] Stats: the Recap banner over the page (comes with the slideshow)
+- The Recap (slideshow and banner) is not ported (D96)
 
 ## Player
 
@@ -512,8 +510,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
 - [ ] Tabs: Hotkeys, Devices
-- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
-      from dev 2026-12-12)
+- [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
+      backups by date, a dropped backup file opens its restore, a failing schedule stays in the
+      bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
       diagnostics

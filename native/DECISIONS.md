@@ -1754,8 +1754,9 @@ file per song in `lyric-drafts/` beside the database, in the web's `packDraft` s
 400 ms after a change and moved into place whole; leaving the page writes it at once. While the
 editor is the page its keys come first in `keys.rs`'s interceptor (F/J tap, ↑/↓ lines, R, L, B,
 V, E, digits, Ctrl+Z/Y, Ctrl+C/V for timing, Alt+↑/↓ to move a line); the interceptor has no
-`is_held`, so the shell root's key-up and the window losing focus free a tap key, and a held key
-is one tap. The word track's playhead is `editor::Playhead`, a small view the shell draws above
+`is_held`, so it only arms an F/J tap and lets the key on to the shell root's capture key-down,
+which taps unless `is_held`: a held key is one tap. (Until 2026-12-18 a key-up freed the key;
+Windows can drop a `WM_KEYUP`, which left F or J dead for a tester.) The word track's playhead is `editor::Playhead`, a small view the shell draws above
 the page at the bounds the track's canvas writes in prepaint, as `Picture` does for video (D44):
 a playing song redraws that view every frame and the page only when the lit word changes (a 25 ms
 tick looks). The tempo the editor sets and its crossfade hold are given back when the page is
@@ -1903,6 +1904,34 @@ one that can be rebuilt cheaply. Never notify `Playback` for the position: emit 
 that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
+
+### D96. The Recap is not ported (2026-12-17, maintainer)
+**Decision:** the native app has no Recap: no slideshow, no banner over Stats or Home. The Stats
+page stays.
+**Why:** the maintainer does not want it in the native app.
+**Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
+The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
+
+### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
+**Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
+`auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
+files. A backup's Settings section carries, beside the shared preferences, `web` (the Tauri app's
+localStorage, handed in by its webview) and `native` (the native app's `native_` rows), each
+absent from a file made where that front-end never ran. An absent map leaves that front-end's
+preferences alone on restore. The native app backs up without waiting for a webview and carries
+the webview's last copy (`AutoBackup::web`). Which `native_` rows a backup carries is an allow list
+in core: `NATIVE_KEYS` (preferences) and `NATIVE_INTERNAL_KEYS` (where the app got to, caches).
+A failing schedule is a bell notice (D88) until a backup succeeds.
+**Why:** a copy made in one app has to restore in the other, and an older file, or one from the
+other app, must not reset a look it knows nothing about. An allow list keeps a secret or a cache
+out of a copy by default, as the shared settings already did. The web's failure toast is gone
+before someone back from the tray sees it.
+**Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A file is written at version 1
+whenever an older build reads it right; one whose Settings lack `web` is a 2, which builds from
+before the optional maps refuse instead of wiping the webview's look. A later change to the shape
+does the same: the lowest version that every reader of it understands. A restore restarts the app: most of
+what it lands is read once, at startup.
 
 ### D98. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
 **Decision:** theater mode's calm (`theater::Still`, the rule behind `Calm`) owns the pointer:
