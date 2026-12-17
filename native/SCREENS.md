@@ -663,8 +663,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the controls on it. The mini player posts `WM_SYSCOMMAND` `SC_MOVE | HTCAPTION` itself
   (`mini::start_move`); anything else that moves a window from a press does the same.
 - **The keystroke interceptor has no `is_held`:** a held key's repeats arrive as presses. A key that
-  must count once per press (the editor's F/J) is freed by the shell root's `on_key_up` and by the
-  window losing focus, which swallows the key-up (D89, 2026-12-16).
+  must count once per press (the editor's F/J) is armed there and acted on in the shell root's
+  `capture_key_down`, which has `is_held`. Never count on a key-up: gpui-fast-windows drops a
+  `WM_KEYUP` that arrives while its input callback is busy (D89, 2026-12-18).
 - **Dragging part of an element:** `on_drag(value, ..)` on the grip, `on_drag_move::<T>` on the
   container, whose `DragMoveEvent::bounds` are the container's own; `occlude()` on the grips keeps
   the container's `on_mouse_down` (a seek) from firing under them (editor word track, 2026-12-16).

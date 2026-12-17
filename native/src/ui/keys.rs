@@ -134,7 +134,10 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
         });
         if let Some(e) = editor.filter(|_| !owned && !window.has_active_dialog(cx)) {
             if e.update(cx, |e, cx| e.key(&ev.keystroke, typing, window, cx)) {
-                cx.stop_propagation();
+                // An armed tap goes on to the shell root's key-down, which taps it.
+                if e.read(cx).armed.is_none() {
+                    cx.stop_propagation();
+                }
                 return;
             }
         }
