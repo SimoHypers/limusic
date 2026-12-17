@@ -1134,8 +1134,9 @@ impl Render for PlayerBar {
             .items_center()
             .justify_end()
             .gap_3()
-            .child(super::devices::bar_button(cx))
             .when(!remote, |d| d.child(volume_group))
+            // Right of the level, which hangs out to the left of the speaker.
+            .child(super::devices::bar_button(cx))
             .child(views);
 
         let mut center = div()

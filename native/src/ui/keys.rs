@@ -405,8 +405,8 @@ impl Shell {
                 self.grid = None;
                 self.show_page(window, cx);
             }
-            // A draft is not something to fetch again, and the devices are live.
-            Page::Editor(_) | Page::Devices => {}
+            // A draft is not something to fetch again.
+            Page::Editor(_) => {}
             Page::Team => {
                 if let Some(p) = &self.team {
                     p.update(cx, |p, cx| p.refresh(cx));

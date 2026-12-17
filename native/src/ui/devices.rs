@@ -5,7 +5,7 @@
 //!
 //! Better than the web's: several computers share a link, since a computer can enter a code as
 //! well as show one; the devices are a button in the player bar and a page of their own instead of
-//! a Settings tab; the button is there before anything is linked, so the feature can be found; an
+//! a Settings tab alone; the button is there before anything is linked, so the feature can be found; an
 //! offline device says when it was last seen; the page reads as one list of devices with the
 //! playing one lit and its song under it, and adding a device offers both ways side by side.
 
@@ -28,18 +28,16 @@ use innertube::SongItem;
 use limusic_core::state::AppState;
 use serde_json::Value;
 
-use super::nav::{self, Page};
+use super::motion;
+use super::nav;
 use super::stats::Dates;
 use super::tracks::Hi;
 use super::widgets::{self, button, ghost, icon, icon_button};
-use super::{motion, sidebar};
 use crate::i18n::{t, tf};
 use crate::theme;
 
 /// A pairing code lives this long on the server (sync-server's `PAIR_TTL`).
 const CODE_SECS: i64 = 120;
-/// Below this page width the two ways to add a device stack.
-const SIDE_BY_SIDE: f32 = 620.;
 
 /// The link as the engine last described it (`LinkSession::snapshot`, the `link-state` event).
 pub struct Link {
@@ -211,7 +209,7 @@ fn open_page(cx: &mut App) {
         l.open = false;
         cx.notify();
     });
-    nav::go(Page::Devices, cx);
+    super::open_devices(cx);
 }
 
 // --- the player bar's button and picker --------------------------------------------------------
@@ -276,7 +274,7 @@ pub fn bar_button(cx: &App) -> impl IntoElement {
             )
     };
     Popover::new("devices-picker")
-        .anchor(Anchor::BottomRight)
+        .anchor(Anchor::BottomCenter)
         .offset(px(10.))
         .open(l.open)
         .on_open_change(|open, _, cx| {
@@ -478,7 +476,7 @@ fn pick_row(
 
 // --- the page ----------------------------------------------------------------------------------
 
-/// The Devices page: every device on the link, and the two ways to add one.
+/// Settings › Devices: every device on the link, and the two ways to add one.
 pub(super) struct DevicesPage {
     state: Arc<AppState>,
     link: Entity<Link>,
@@ -917,7 +915,7 @@ impl DevicesPage {
     }
 
     /// Show a code, or enter one: side by side, stacked when narrow.
-    fn add(&self, l: &Link, wide: bool, cx: &Context<Self>) -> Div {
+    fn add(&self, l: &Link, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let (muted, border, fg) = (theme.muted_foreground, theme.border, theme.foreground);
         let mono = theme.mono_font_family.clone();
@@ -1044,30 +1042,29 @@ impl DevicesPage {
                         );
                 }
                 None if self.waiting => {
-                    // Where the code will land, until it does.
-                    let tile = || {
+                    // The code is on its way: the button says so until it lands.
+                    col = col.child(
                         div()
-                            .w(px(40.))
-                            .h(px(52.))
-                            .flex_none()
-                            .rounded(theme::radius_lg())
-                            .border_1()
-                            .border_color(border)
-                            .bg(theme.muted.opacity(0.4))
-                    };
-                    col = col
-                        .child(
-                            div().flex().flex_wrap().gap(px(6.)).children((0..6).map(|_| tile())),
-                        )
-                        .child(
-                            div().child(
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                button("dev-show-code")
+                                    .primary()
+                                    .px_3()
+                                    .disabled(true)
+                                    .cursor_default()
+                                    .child(Spinner::new().with_size(px(14.)))
+                                    .label(t("settings.devices.connecting")),
+                            )
+                            .child(
                                 button("dev-cancel-wait")
                                     .ghost()
                                     .px_3()
                                     .label(t("common.cancel"))
                                     .on_click(|_, _, cx| nav::state(cx).link.cancel_pairing()),
                             ),
-                        );
+                    );
                 }
                 None => {
                     let page = cx.entity().downgrade();
@@ -1155,73 +1152,33 @@ impl DevicesPage {
             .children(
                 l.claim_failed().map(|key| div().text_xs().text_color(theme.danger).child(t(key))),
             );
-        let parts = div().w_full().grid().grid_cols(if wide { 2 } else { 1 });
-        card(cx).child(
-            parts.child(show).child(
-                div()
-                    .when(wide, |d| d.border_l_1())
-                    .when(!wide, |d| d.border_t_1())
-                    .border_color(border)
-                    .child(enter),
-            ),
-        )
+        card(cx).child(show).child(div().border_t_1().border_color(border).child(enter))
     }
 }
 
 impl Render for DevicesPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let link = self.link.clone();
         let l = link.read(cx);
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let width = window.viewport_size().width.as_f32() - sidebar::width(window);
-        let wide = width >= SIDE_BY_SIDE + 64.;
         let now = now_ms();
         let dates = dates(cx);
         // Another device on the link: a first pairing has none yet.
         let has = !l.devices().is_empty();
         let header = div()
             .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                icon_button(
-                    "dev-back",
-                    "ArrowLeft01Icon",
-                    18.,
-                    t("common.back"),
-                    theme.foreground,
-                    cx,
-                    |_, _, cx| {
-                        nav::back(cx);
-                    },
-                )
-                .flex_none(),
-            )
+            .flex_col()
+            .gap_0p5()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(theme::heading())
-                            .text_size(px(26.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(t("settings.devices.title")),
-                    )
-                    .child(div().text_sm().text_color(muted).child(t("settings.devices.subtitle"))),
-            );
-        let mut col = div()
-            .w_full()
-            .max_w(px(760.))
-            .mx_auto()
-            .px_8()
-            .pt_6()
-            .pb(px(super::BAR_H + 24.))
-            .flex()
-            .flex_col()
-            .gap_6()
-            .child(header);
+                    .font_family(theme::heading())
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("settings.devices.title")),
+            )
+            .child(div().text_sm().text_color(muted).child(t("settings.devices.subtitle")));
+        let mut col = div().w_full().flex().flex_col().gap_6().child(header);
         // The link's trouble, whether or not a device is on it yet.
         let note = l
             .failed()
@@ -1270,7 +1227,7 @@ impl Render for DevicesPage {
                 .flex_col()
                 .gap_2()
                 .child(heading(t("settings.devices.add_device"), cx))
-                .child(self.add(l, wide, cx)),
+                .child(self.add(l, cx)),
         );
         if has {
             let page = cx.entity().downgrade();
@@ -1288,6 +1245,7 @@ impl Render for DevicesPage {
                 ),
             );
         }
-        div().id("devices").size_full().overflow_y_scroll().child(col)
+        // Settings' own pane scrolls it.
+        col
     }
 }

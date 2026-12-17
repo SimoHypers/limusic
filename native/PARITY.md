@@ -532,7 +532,7 @@ Windows and macOS are under [Platforms](#platforms).
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
 - [ ] Song notifications
 - [ ] Global hotkeys
-- [x] Device link: the player bar's devices button and picker, the Devices page, moving the music
+- [x] Device link: the player bar's devices button and picker, Settings › Devices, moving the music
       between devices, the bar as another device's remote, history shared, the share question;
       beyond the web, a computer can enter a code so several computers and phones share one link,
       and an offline device says when it was last seen (D99, 4cde8649)

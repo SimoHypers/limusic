@@ -35,6 +35,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         None,
         &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
     ),
+    (Tab::Devices, None, &[("settings.tabs.devices", Some("settings.tabs.devices_hint"), None)]),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (
         Tab::Contributing,
