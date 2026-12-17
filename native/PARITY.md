@@ -505,8 +505,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
 - [ ] Tabs: Hotkeys, Devices
-- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
-      from dev 2026-12-12)
+- [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
+      backups by date, a dropped backup file opens its restore, a failing schedule stays in the
+      bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
       diagnostics

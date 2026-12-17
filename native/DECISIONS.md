@@ -1903,3 +1903,22 @@ one that can be rebuilt cheaply. Never notify `Playback` for the position: emit 
 that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
+
+### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
+**Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
+`auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
+files. A backup's Settings section carries, beside the shared preferences, `web` (the Tauri app's
+localStorage, handed in by its webview) and `native` (the native app's `native_` rows), each
+absent from a file made where that front-end never ran. An absent map leaves that front-end's
+preferences alone on restore. The native app backs up without waiting for a webview and carries
+the webview's last copy (`AutoBackup::web`). Which `native_` rows a backup carries is an allow list
+in core: `NATIVE_KEYS` (preferences) and `NATIVE_INTERNAL_KEYS` (where the app got to, caches).
+A failing schedule is a bell notice (D88) until a backup succeeds.
+**Why:** a copy made in one app has to restore in the other, and an older file, or one from the
+other app, must not reset a look it knows nothing about. An allow list keeps a secret or a cache
+out of a copy by default, as the shared settings already did. The web's failure toast is gone
+before someone back from the tray sees it.
+**Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A change to the file's shape keeps
+`backup::VERSION` at 1 unless an older build would misread it. A restore restarts the app: most of
+what it lands is read once, at startup.
