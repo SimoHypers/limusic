@@ -910,9 +910,14 @@ impl Render for Picker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let filter = self.input.read(cx).value().trim().to_lowercase();
+        let pins = model(cx).read(cx).items.clone();
         let lib = cx.global::<nav::Ui>().library.read(cx);
         let mut all: Vec<BrowseItem> = Vec::new();
-        for i in lib.playlists.iter().chain(&self.recents).chain(&lib.albums).chain(&lib.artists) {
+        // The shortcuts the library does not hold (a song, an artist pinned from a card) come
+        // last, so each can be taken out here too, and unpinning one moves no row above it.
+        let listed =
+            lib.playlists.iter().chain(&self.recents).chain(&lib.albums).chain(&lib.artists);
+        for i in listed.chain(&pins) {
             if !all.iter().any(|a| a.id == i.id) {
                 all.push(i.clone());
             }
@@ -921,7 +926,7 @@ impl Render for Picker {
         let loading = lib.loading || lib.extras_loading;
         self.shown = all;
         let n = self.shown.len();
-        let pinned: Vec<String> = model(cx).read(cx).items.iter().map(|i| i.id.clone()).collect();
+        let pinned: Vec<String> = pins.into_iter().map(|i| i.id).collect();
         let list = if n == 0 {
             let note = match (loading, filter.is_empty()) {
                 (true, _) => t("common.loading"),
