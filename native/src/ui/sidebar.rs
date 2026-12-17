@@ -282,6 +282,9 @@ impl Sidebar {
             cx.observe(&panels, |_, _, cx| cx.notify()),
             cx.observe(&models.library, |this, _, cx| {
                 this.want_extras(cx);
+                // Deleting a playlist drops it from the recents, where the last read still names
+                // it: the list is read again with the library it changed.
+                this.recents = home::recents(&nav::state(cx));
                 this.layout(cx);
                 cx.notify();
             }),
@@ -1503,7 +1506,7 @@ fn since(at: Option<Instant>, dur: Duration, window: &mut Window, cx: &App) -> f
 }
 
 /// What the queue plays from, unless autoplay has moved on past its end (`playingFrom`).
-fn playing_from(q: &Queue) -> Option<(Option<String>, Option<String>)> {
+pub(super) fn playing_from(q: &Queue) -> Option<(Option<String>, Option<String>)> {
     let now = q.items.get(q.current)?;
     if now.autoplay || (q.source_id.is_none() && q.source_name.is_none()) {
         return None;

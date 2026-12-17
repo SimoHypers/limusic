@@ -348,10 +348,16 @@ pub fn relaunch(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether this process is the one an update started to replace the running copy. That launch
+/// replays the old argv, so what it was started with has been handled already.
+pub fn relaunched() -> bool {
+    std::env::var_os(RELAUNCH).is_some()
+}
+
 /// In a copy `relaunch` started: wait until the old one has exited, so the single-instance name
 /// and the profile are free. At most 20 s; past that, carry on as a plain launch would.
 pub fn wait_for_parent() {
-    if std::env::var_os(RELAUNCH).is_none() {
+    if !relaunched() {
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();

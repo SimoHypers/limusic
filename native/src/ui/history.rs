@@ -217,7 +217,7 @@ impl HistoryPage {
                 .disabled(none)
                 .when(none, |b| b.cursor_default())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    play_source(this.source(), (!shuffle).then_some(0), shuffle, cx)
+                    play_source(this.source(), (!shuffle).then_some(0), shuffle, None, cx)
                 }))
         };
         div()
@@ -325,7 +325,7 @@ impl HistoryPage {
                 move |_, cx| {
                     if let Some(this) = this.upgrade() {
                         let src = this.read(cx).source();
-                        play_source(src, Some(k), false, cx);
+                        play_source(src, Some(k), false, None, cx);
                     }
                 },
             ))

@@ -106,6 +106,35 @@ pub(super) fn link_of(text: &str) -> Option<Link> {
     ytlink::parse(text).map(Link::Yt)
 }
 
+/// What arguments handed in from outside amount to (`LinkDialog`'s `fromArgs`): a link to open,
+/// arguments that carry no link, or nothing to do.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Launch {
+    Open(Link),
+    Invalid,
+    Nothing,
+}
+
+/// A launch from outside (#348): `limusic-native <link>`, a second launch, or a `limusic://` open
+/// on macOS. Flags ride along in argv (`--autostart`, macOS's `-psn_0_…`), a leading word like
+/// `open` is skipped since it is no link, and a room link outranks a Spotify one, which outranks a
+/// YouTube one: the web's order, not simply the first argument.
+pub(super) fn launch(args: &[String]) -> Launch {
+    let given: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if given.is_empty() {
+        return Launch::Nothing;
+    }
+    let rank = |link: &Link| match link {
+        Link::Room(_) => 0,
+        Link::Spotify(..) => 1,
+        Link::Yt(_) => 2,
+    };
+    match given.iter().filter_map(|a| link_of(a)).min_by_key(rank) {
+        Some(link) => Launch::Open(link),
+        None => Launch::Invalid,
+    }
+}
+
 /// Open what a link points at (`LinkDialog`'s `open`): a song plays with its radio behind it, from
 /// the link's start; a page opens; a room link fills in Listen Together's Join form and leaves the
 /// click on Join to the user, since joining hands the host the player.
@@ -557,6 +586,43 @@ mod tests {
             Some(super::Link::Spotify(_, limusic_core::spotify::LinkKind::Playlist))
         ));
         assert_eq!(link_of("daft punk"), None);
+    }
+
+    #[test]
+    fn a_launch_opens_the_link_it_carries() {
+        let argv = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let song = |id: &str, start: Option<f64>| {
+            Launch::Open(super::Link::Yt(LinkTarget {
+                kind: "song",
+                id: id.to_owned(),
+                start,
+                collab_token: None,
+            }))
+        };
+        assert_eq!(
+            launch(&argv(&["https://youtu.be/dQw4w9WgXcQ?si=Ab3_x"])),
+            song("dQw4w9WgXcQ", None)
+        );
+        assert_eq!(
+            launch(&argv(&["https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMx&t=1m30s"])),
+            song("dQw4w9WgXcQ", Some(90.))
+        );
+        assert_eq!(
+            launch(&argv(&["open", "music.youtube.com/playlist?list=PLabc"])),
+            Launch::Open(super::Link::Yt(LinkTarget {
+                kind: "playlist",
+                id: "VLPLabc".to_owned(),
+                start: None,
+                collab_token: None,
+            }))
+        );
+        assert!(matches!(
+            launch(&argv(&["https://limusic.app/listen/#ABC123"])),
+            Launch::Open(super::Link::Room(_))
+        ));
+        assert_eq!(launch(&argv(&["--autostart", "-psn_0_12345"])), Launch::Nothing);
+        assert_eq!(launch(&argv(&[])), Launch::Nothing);
+        assert_eq!(launch(&argv(&["daft punk"])), Launch::Invalid);
     }
 
     #[test]

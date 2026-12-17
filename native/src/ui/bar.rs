@@ -130,8 +130,10 @@ pub(super) fn under_card(x0: f32, x1: f32, window: &Window, cx: &gpui::App) -> f
     }
 }
 
-/// Volume moved by one notch of the wheel over it (`wheelVolume`).
+/// Volume moved by one notch of the wheel over it (`wheelVolume`), or by [`WHEEL_STEP_FINE`] while
+/// Shift is held, so a level the fives step over can be reached from the wheel itself.
 const WHEEL_STEP: i64 = 5;
+const WHEEL_STEP_FINE: i64 = 1;
 /// GPUI's Linux clients report a wheel notch as three lines.
 const NOTCH_LINES: f32 = 3.;
 
@@ -143,13 +145,32 @@ pub(super) fn wheel_volume(
     st: &Arc<AppState>,
     window: &Window,
 ) {
-    let notch = window.line_height() * NOTCH_LINES;
-    let notches = notches(acc, ev.delta.pixel_delta(window.line_height()).y, notch);
-    if notches != 0 {
-        let d = notches * WHEEL_STEP;
+    let line_height = window.line_height();
+    let notch = line_height * NOTCH_LINES;
+    let step = wheel_turn(acc, wheel_travel(ev, line_height), notch, ev.modifiers.shift);
+    if step != 0 {
         let st = st.clone();
-        rt::spawn_blocking(move || st.change_volume(|v| v + d));
+        rt::spawn_blocking(move || st.change_volume(|v| v + step));
     }
+}
+
+/// The travel a wheel event carries: its vertical distance, or the horizontal one when Shift has
+/// made the wheel sideways. GPUI's Windows, X11 and Wayland backends swap the axes while Shift is
+/// held, a trackpad's smooth pan keeps its own, and AppKit leaves the wheel vertical.
+fn wheel_travel(ev: &ScrollEvent, line_height: Pixels) -> Pixels {
+    let d = ev.delta.pixel_delta(line_height);
+    if ev.modifiers.shift && d.y == px(0.) {
+        d.x
+    } else {
+        d.y
+    }
+}
+
+/// How far one wheel event moves the volume, in percent, with the whole notches in `delta` taken
+/// out of `acc`: five a notch, one while Shift is held.
+fn wheel_turn(acc: &mut Pixels, delta: Pixels, notch: Pixels, shift: bool) -> i64 {
+    let step = if shift { WHEEL_STEP_FINE } else { WHEEL_STEP };
+    notches(acc, delta, notch) * step
 }
 
 /// Mute, or back to the level before it (the bar's speaker and Ctrl+M).
@@ -284,8 +305,9 @@ impl PlayerBar {
         }
     }
 
-    /// A notch of the wheel over the volume moves it by five; the window's smooth wheel hands a
-    /// notch over as pixel steps, so they are added up to a notch's worth first.
+    /// A notch of the wheel over the volume moves it by five, or by one with Shift held; the
+    /// window's smooth wheel hands a notch over as pixel steps, so they are added up to a notch's
+    /// worth first.
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         // A pen or finger pan scrolls, as the web's touch never sends a wheel; only the wheel is
         // the volume.
@@ -1168,7 +1190,19 @@ impl Render for PlayerBar {
 
 #[cfg(test)]
 mod tests {
-    use gpui::px;
+    use gpui::{point, px, Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+
+    /// A wheel event as a platform hands it over: `lines` of travel on each axis, Shift held or
+    /// not. One line is a notch's worth here, so a test reads in notches.
+    fn wheel(lines: (f32, f32), shift: bool) -> ScrollEvent {
+        ScrollEvent {
+            position: point(px(0.), px(0.)),
+            delta: ScrollDelta::Lines(point(lines.0, lines.1)),
+            modifiers: Modifiers { shift, ..Default::default() },
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        }
+    }
 
     #[test]
     fn the_card_centres_on_the_window_clear_of_the_sidebar_or_spans_it() {
@@ -1218,6 +1252,27 @@ mod tests {
         assert_eq!(super::coasted(&pb(true, ago(2000))), 10. + 0.75 * 1.25);
         // Paused: where mpv left it.
         assert_eq!(super::coasted(&pb(false, ago(2000))), 10.);
+    }
+
+    #[test]
+    fn shift_turns_a_wheel_notch_into_one_step() {
+        use super::{wheel_travel, wheel_turn};
+        // A notch is a line's worth here, so the numbers read in percent moved.
+        let notch = px(57.);
+        let turn = |lines: (f32, f32), shift: bool| {
+            let mut acc = px(0.);
+            wheel_turn(&mut acc, wheel_travel(&wheel(lines, shift), notch), notch, shift)
+        };
+        // Wheel up: five with nothing held, one with Shift. Down is the same the other way.
+        assert_eq!(turn((0., 1.), false), 5);
+        assert_eq!(turn((0., 1.), true), 1);
+        assert_eq!(turn((0., -1.), false), -5);
+        assert_eq!(turn((0., -1.), true), -1);
+        // Windows and X11 hand a wheel over sideways while Shift is held (the backends swap the
+        // axes), and it is still the volume.
+        assert_eq!(turn((1., 0.), true), 1);
+        // Sideways with nothing held is a pan, not the volume.
+        assert_eq!(turn((1., 0.), false), 0);
     }
 
     #[test]

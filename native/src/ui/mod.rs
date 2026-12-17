@@ -45,6 +45,7 @@ mod search;
 mod select;
 mod settings;
 mod share;
+mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sky;
@@ -111,8 +112,15 @@ const PANEL_W: f32 = 320.;
 
 pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) {
     // What happened before the window listened, then only what changes after: drop the events
-    // already queued, since the snapshot is at least as new as each of them.
-    while rx.try_recv().is_ok() {}
+    // already queued, since the snapshot is at least as new as each of them. A link handed in
+    // before the window existed is no snapshot, and is kept until the shell is up: the native
+    // shape of the Tauri app's `LAUNCH_ARGS` (#348).
+    let mut handed: Vec<Vec<String>> = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        if let Msg::OpenLink(args) = msg {
+            handed.push(args);
+        }
+    }
     let (pb, q) =
         rt::block_on(async { (state.playback_snapshot().await, state.queue_snapshot().await) });
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
@@ -142,6 +150,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     updates::init(&state, cx);
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
+    shortcuts::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -158,6 +167,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     // Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held root.
     let main = gpui::AnyWindowHandle::from(window);
     let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
+
+    // A link the app was started with, once there is a shell to open it in.
+    for args in handed {
+        open_link_args(args, cx);
+    }
 
     crate::probe::watch(cx);
     // Closing the main window quits, and quitting saves where the song was. Not when the mini
@@ -181,6 +195,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         while let Some(msg) = rx.recv().await {
             cx.update(|cx| match msg {
                 Msg::Raise => show_main(cx),
+                Msg::OpenLink(args) => open_link_args(args, cx),
                 Msg::Quit => cx.quit(),
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.
@@ -354,6 +369,20 @@ pub(crate) fn show_main(cx: &mut App) {
         // Still in the tray, which can try again.
         Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
     }
+}
+
+/// A link handed in from outside (#348), the window's answer to the Tauri app's `open-link`
+/// (`LinkDialog.svelte`'s `fromArgs`): show the window, then open what the arguments carry the way
+/// the titlebar's field and the palette open a pasted one. Nothing to open, or no link among them,
+/// says so as a paste does.
+fn open_link_args(args: Vec<String>, cx: &mut App) {
+    show_main(cx);
+    let Some(window) = cx.global::<Main>().window else { return };
+    let _ = window.update(cx, |_, window, cx| match palette::launch(&args) {
+        palette::Launch::Open(link) => palette::open_link(link, window, cx),
+        palette::Launch::Invalid => toast::error(cx, t("dialogs.link.invalid_link")),
+        palette::Launch::Nothing => {}
+    });
 }
 
 /// The main window and its shell. The shell is kept while the mini player stands in for the
@@ -674,7 +703,9 @@ impl Shell {
     fn new(models: Models, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ui = cx.global::<Ui>();
         let (state, nav, panels) = (ui.state.clone(), ui.nav.clone(), ui.panels.clone());
-        let home = cx.new(|cx| HomePage::new(state.clone(), models.playback.clone(), window, cx));
+        let home = cx.new(|cx| {
+            HomePage::new(state.clone(), models.playback.clone(), models.queue.clone(), window, cx)
+        });
         let search = cx.new(|cx| SearchPage::new(state.clone(), window, cx));
         // A search typed into Home's header runs on the search page.
         let to_search = search.clone();
@@ -743,7 +774,7 @@ impl Shell {
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let update_banner = cx.new(updates::Banner::new);
         let autoscroll = cx.new(|_| autoscroll::AutoScroll::default());
-        let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, cx));
+        let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, window, cx));
         let theater_glow = room::Glow::default();
         let theater = cx.new(|cx| {
             let (lv, ql) = (lyrics_view.clone(), queue_list.clone());
@@ -967,7 +998,8 @@ impl Shell {
             Page::Album(_) | Page::Artist(_) | Page::Playlist(_) => {
                 if self.detail.as_ref().is_none_or(|d| *d.read(cx).page() != page) {
                     let (state, pb) = (self.state.clone(), self.models.playback.clone());
-                    self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, cx)));
+                    let queue = self.models.queue.clone();
+                    self.detail = Some(cx.new(|cx| DetailPage::new(state, page, &pb, &queue, cx)));
                 }
             }
             Page::Grid { .. } => {
@@ -1239,10 +1271,20 @@ impl Render for Shell {
         if theater && playing {
             let cinema = self.video(0., true, window, cx);
             let calm = self.calm.clone();
+            let leaving = calm.clone();
+            let pressed = calm.clone();
             return self
                 .root(bg, fg, cx)
                 .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
                     calm.update(cx, |c, cx| c.moved(ev.position, cx))
+                })
+                // A pointer that left the window is gone from the stage, and takes its hide with it.
+                .on_mouse_exit(move |_: &gpui::MouseExitEvent, _, cx| {
+                    leaving.update(cx, |c, cx| c.wake(cx))
+                })
+                // A click anywhere in theater is input too, whatever it lands on.
+                .on_mouse_down(gpui::MouseButton::Left, move |_: &gpui::MouseDownEvent, _, cx| {
+                    pressed.update(cx, |c, cx| c.wake(cx))
                 })
                 .child(crate::probe::mark())
                 .child(

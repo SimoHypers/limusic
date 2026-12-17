@@ -31,7 +31,7 @@ use super::tracks::Hi;
 use super::widgets::{button, error_state, icon, thumb};
 use super::{cards, motion};
 use crate::i18n::{t, tf};
-use crate::model::Playback;
+use crate::model::{Playback, Queue};
 use crate::theme;
 
 enum Status {
@@ -61,8 +61,13 @@ pub struct HomePage {
     picks: Vec<BrowseItem>,
     labels: Vec<String>,
     picks_scroll: ScrollHandle,
-    /// Jump back in: the albums and playlists plays last started from (`note_recent`).
+    /// Jump back in: the albums and playlists plays last started from (`note_recent`), less what
+    /// Shortcuts holds (as the web's: a shortcut is already one click away).
     recents: Vec<BrowseItem>,
+    /// All of them, for what an empty Shortcuts grid suggests.
+    pool: Vec<BrowseItem>,
+    /// The playlist the queue plays from, for the shortcut that holds it.
+    from: Option<String>,
     recents_scroll: ScrollHandle,
     /// Heavy rotation: the albums this device has played most these 30 days.
     rotation: Vec<BrowseItem>,
@@ -104,15 +109,18 @@ pub struct HomePage {
     pub(super) up: Entity<BackToTop>,
 }
 
+/// The listener's Shortcuts, under the chips (`shortcuts`), and Top picks.
+const SHORTCUTS: usize = 2;
+const PICKS: usize = 3;
 /// Home's own rows after Top picks (D61, D68): Jump back in, Your artists, Heavy rotation, Latest
 /// from your artists, Around this hour.
-const JUMP: usize = 3;
-const ARTISTS: usize = 4;
-const ROTATION: usize = 5;
-const LATEST: usize = 6;
-const HOUR: usize = 7;
-/// Rows before the shelves: the header, the chips, Top picks and Home's own rows.
-const HEAD: usize = 8;
+const JUMP: usize = 4;
+const ARTISTS: usize = 5;
+const ROTATION: usize = 6;
+const LATEST: usize = 7;
+const HOUR: usize = 8;
+/// Rows before the shelves: the header, the chips, Shortcuts, Top picks and Home's own rows.
+const HEAD: usize = 9;
 /// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
 /// after the row above it it starts.
 const ARRIVE: Duration = Duration::from_millis(320);
@@ -123,6 +131,7 @@ impl HomePage {
     pub(super) fn new(
         state: Arc<AppState>,
         playback: Entity<Playback>,
+        queue: Entity<Queue>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -184,6 +193,30 @@ impl HomePage {
         .detach();
         // The bell in the header: its count and its card (`bell`).
         cx.observe(&super::bell::model(cx), |_, _, cx| cx.notify()).detach();
+        // Shortcuts: pinned or unpinned from anywhere, dragged, gliding. Jump back in gives up
+        // what the grid now holds, and takes back what it let go.
+        cx.observe(&super::shortcuts::model(cx), |this, _, cx| {
+            this.load_recents();
+            this.list.splice(SHORTCUTS..SHORTCUTS + 1, 1);
+            cx.notify();
+        })
+        .detach();
+        // A playlist renamed, or the library landing: the tiles and the suggestions follow it.
+        cx.observe(&cx.global::<nav::Ui>().library.clone(), |this, _, cx| {
+            this.list.splice(SHORTCUTS..SHORTCUTS + 1, 1);
+            cx.notify();
+        })
+        .detach();
+        let source = |q: &Queue| super::sidebar::playing_from(q).and_then(|(id, _)| id);
+        cx.observe(&queue, move |this, q, cx| {
+            let from = source(q.read(cx));
+            if from != this.from {
+                this.from = from;
+                cx.notify();
+            }
+        })
+        .detach();
+        let from = source(queue.read(cx));
         let now = ids(playback.read(cx));
         let mut page = HomePage {
             state,
@@ -200,6 +233,8 @@ impl HomePage {
             labels: Vec::new(),
             picks_scroll: ScrollHandle::new(),
             recents: Vec::new(),
+            pool: Vec::new(),
+            from,
             recents_scroll: ScrollHandle::new(),
             rotation: Vec::new(),
             rotation_scroll: ScrollHandle::new(),
@@ -265,7 +300,10 @@ impl HomePage {
 
     /// Reads Jump back in, shown from four up; whether it changed.
     fn load_recents(&mut self) -> bool {
-        let list = recents(&self.state);
+        self.pool = recents(&self.state);
+        let pins = limusic_core::shortcuts::list(&self.state.db);
+        let pinned = |i: &&BrowseItem| pins.iter().any(|p| p.id == i.id);
+        let list: Vec<BrowseItem> = self.pool.iter().filter(|i| !pinned(i)).cloned().collect();
         let list = if list.len() >= FEWEST { list } else { Vec::new() };
         if list.iter().map(|i| &i.id).eq(self.recents.iter().map(|i| &i.id)) {
             return false;
@@ -775,7 +813,8 @@ impl HomePage {
         let el = self.row_content(ix, window, cx);
         cards::FILL.set(false);
         cards::NOW.set(None);
-        if ix < 2 || ix >= HEAD + self.sections.len() {
+        // Shortcuts are this device's, there before the feed: they never arrive with it.
+        if ix < 2 || ix == SHORTCUTS || ix >= HEAD + self.sections.len() {
             return el;
         }
         self.arriving(ix, el, window, cx)
@@ -802,7 +841,7 @@ impl HomePage {
         let rise = if motion::still(cx) { 0. } else { RISE * (1. - shown) };
         // The skeleton drew Top picks and two shelves: each fades out over the row that took it.
         let skeleton = match ix {
-            2 => Some(super::skeleton::picks().pt_4()),
+            PICKS => Some(super::skeleton::picks().pt_4()),
             ix if ix == HEAD || ix == HEAD + 1 => Some(super::skeleton::shelves(1)),
             _ => None,
         };
@@ -832,8 +871,15 @@ impl HomePage {
             0 => self.header(window, cx).into_any_element(),
             // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
             1 => div().px_6().py(px(10.)).child(self.chips(cx)).into_any_element(),
-            2 if self.picks.is_empty() => div().into_any_element(),
-            2 => div()
+            // The listener's own, not the feed's: not on a mood's feed (D61).
+            SHORTCUTS if self.selected.is_some() => div().into_any_element(),
+            SHORTCUTS => div()
+                .pt_4()
+                .pb_8()
+                .child(super::shortcuts::section(&self.pool, self.from.as_deref(), window, cx))
+                .into_any_element(),
+            PICKS if self.picks.is_empty() => div().into_any_element(),
+            PICKS => div()
                 .pt_4()
                 .pb_12()
                 .child(cards::shelf(
@@ -1077,7 +1123,7 @@ impl Render for BackToTop {
 /// the shelves, and from Top picks down only when they keep their height (both feeds have some, or
 /// neither has).
 fn swaps_in_place(top: usize, picks_before: bool, picks_now: bool) -> bool {
-    top < 2 || (top < HEAD && picks_before == picks_now)
+    top <= SHORTCUTS || (top < HEAD && picks_before == picks_now)
 }
 
 type HomeFeed = innertube::models::browse::HomePage;
@@ -1265,36 +1311,19 @@ async fn find_mixes(st: &AppState, client: &innertube::YouTubeClient, home: &mut
     }
 }
 
-/// Jump back in's list in the settings: the albums and playlists plays started from, newest first.
-/// Native's own key (D5): the Tauri app keeps its list in the webview's storage.
-const RECENTS: &str = "native_recents";
-
-/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61).
+/// Notes that a play started from `item`, an album or a playlist, for Jump back in (D61). The list
+/// itself lives in `limusic_core::recents`, where deleting a playlist drops its card.
 pub(super) fn note_recent(st: &AppState, item: &BrowseItem) {
-    if !matches!(item.kind, "album" | "playlist") || item.id.is_empty() {
-        return;
-    }
-    match serde_json::to_string(&noted(recents(st), item)) {
-        Ok(json) => st.db.set_setting(RECENTS, &json),
-        Err(e) => tracing::warn!("home: could not keep what played: {e}"),
-    }
-}
-
-/// `list` with `item` at its front, once, and the twenty newest kept.
-fn noted(mut list: Vec<BrowseItem>, item: &BrowseItem) -> Vec<BrowseItem> {
-    list.retain(|i| i.id != item.id);
-    list.insert(0, BrowseItem { play_count: None, ..item.clone() });
-    list.truncate(20);
-    list
+    limusic_core::recents::note(&st.db, item);
 }
 
 /// Jump back in: what plays last started from, newest first. The sidebar's Recently played too.
 pub(super) fn recents(st: &AppState) -> Vec<BrowseItem> {
-    st.db.get_setting(RECENTS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    limusic_core::recents::list(&st.db)
 }
 
 /// A song from this device's history as a card.
-fn song_card(s: innertube::SongItem) -> BrowseItem {
+pub(super) fn song_card(s: innertube::SongItem) -> BrowseItem {
     BrowseItem {
         kind: "song",
         id: s.video_id,
@@ -1479,27 +1508,13 @@ mod tests {
     }
 
     #[test]
-    fn what_played_last_leads_jump_back_in_once_and_the_list_keeps_twenty() {
-        let item = |id: usize| BrowseItem {
-            id: id.to_string(),
-            ..shelf("", None, &["album"]).items[0].clone()
-        };
-        let list = (0..20).fold(Vec::new(), |list, i| noted(list, &item(i)));
-        let list = noted(list, &item(5));
-        let ids: Vec<&str> = list.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!((ids.len(), ids[0], ids[1]), (20, "5", "19"));
-        assert_eq!(ids.iter().filter(|&&i| i == "5").count(), 1);
-        let list = noted(list, &item(20));
-        assert_eq!((list.len(), list[0].id.as_str(), list[19].id.as_str()), (20, "20", "1"));
-    }
-
-    #[test]
     fn a_fresh_feed_replaces_the_saved_one_only_where_nothing_moves() {
         assert!(swaps_in_place(0, true, false));
         assert!(swaps_in_place(1, false, true));
-        assert!(swaps_in_place(2, true, true));
-        assert!(!swaps_in_place(2, true, false));
-        assert!(swaps_in_place(3, false, false));
+        assert!(swaps_in_place(SHORTCUTS, true, false));
+        assert!(swaps_in_place(PICKS, true, true));
+        assert!(!swaps_in_place(PICKS, true, false));
+        assert!(swaps_in_place(JUMP, false, false));
         assert!(!swaps_in_place(HEAD, true, true));
     }
 }

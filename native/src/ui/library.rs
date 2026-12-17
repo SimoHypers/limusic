@@ -1475,20 +1475,19 @@ impl LibraryPage {
         };
         let none = s.items.is_empty();
         // Shuffle all leads (primary), Play all follows.
-        let pill =
-            |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
-                button(id)
-                    .map(|b| if shuffle { b.primary() } else { b.outline() })
-                    .icon(Icon::new(Hi(icon_name)))
-                    .label(label)
-                    .h(px(36.))
-                    .px_3()
-                    .disabled(none)
-                    .when(none, |b| b.cursor_default())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        play_source(this.source(), None, shuffle, cx)
-                    }))
-            };
+        let pill = |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
+            button(id)
+                .map(|b| if shuffle { b.primary() } else { b.outline() })
+                .icon(Icon::new(Hi(icon_name)))
+                .label(label)
+                .h(px(36.))
+                .px_3()
+                .disabled(none)
+                .when(none, |b| b.cursor_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    play_source(this.source(), None, shuffle, None, cx)
+                }))
+        };
         let art = mosaic(&s.items, if uploads { "CloudUploadIcon" } else { "MusicNote01Icon" }, cx);
         let r = theme::radius_2xl();
         let wash = wash.map(wash_canvas);
@@ -1653,19 +1652,18 @@ impl LibraryPage {
             .children(
                 views.into_iter().map(|(_, label)| KitTab::new().cursor_pointer().label(label)),
             );
-        let pill =
-            |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
-                button(id)
-                    .map(|b| if shuffle { b.outline() } else { b.primary() })
-                    .px_3()
-                    .icon(Icon::new(Hi(icon_name)))
-                    .label(label)
-                    .disabled(none)
-                    .when(none, |b| b.cursor_default())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        play_source(this.source(), None, shuffle, cx)
-                    }))
-            };
+        let pill = |id: &'static str, icon_name: &'static str, label: String, shuffle: bool| {
+            button(id)
+                .map(|b| if shuffle { b.outline() } else { b.primary() })
+                .px_3()
+                .icon(Icon::new(Hi(icon_name)))
+                .label(label)
+                .disabled(none)
+                .when(none, |b| b.cursor_default())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    play_source(this.source(), None, shuffle, None, cx)
+                }))
+        };
         div()
             .px_6()
             .child(
@@ -1722,7 +1720,7 @@ impl LibraryPage {
                 move |_, cx| {
                     let Some(this) = this.upgrade() else { return };
                     if let Some((src, start)) = this.read(cx).row_source(k) {
-                        play_source(src, Some(start), false, cx);
+                        play_source(src, Some(start), false, None, cx);
                     }
                 },
             ))

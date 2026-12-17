@@ -103,6 +103,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       offered there (c2538068, c14ab45a, D77). Spotify links: a playlist opens the import, a song plays
       its radio, an album or artist opens its page (7ba7dfec). The collaboration invite prompt waits on
       its own item
+- [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
+      `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
@@ -171,7 +173,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
 - [ ] Edit Home (after the design pass, D34)
-- [ ] Shortcuts row
+- [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
+      chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
+      grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
+      artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
@@ -252,8 +257,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Appears on
 - [x] Block artist (68072505)
 - [x] Share
-- [ ] Add shortcut
-- [ ] Dynamic shuffle
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
+- [x] Dynamic shuffle (789b0818)
 - [ ] Explicit mark
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
@@ -346,7 +351,9 @@ Windows and macOS are under [Platforms](#platforms).
       merged 4ea3e9e7, D48)
 - [x] Lyrics and queue columns, dock, calm after 3.5 s with the hairline, Up next, clock and its
       settings, cinema, Esc and F
-- [ ] Hidden pointer in calm (GPUI has no public way to hide it)
+- [x] Hidden pointer in calm on macOS and Windows, from the same state that hides the chrome; not
+      yet seen on Windows (D98)
+- [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [ ] Ambient light
 - [ ] Episode speed and 15 s skips
 - [ ] The wave scrubber
@@ -400,7 +407,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
 - [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
       web's `removable`, which also drops it from the queue)
