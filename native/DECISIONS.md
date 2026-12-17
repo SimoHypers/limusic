@@ -1904,6 +1904,13 @@ that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenev
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
 
+### D96. The Recap is not ported (2026-12-17, maintainer)
+**Decision:** the native app has no Recap: no slideshow, no banner over Stats or Home. The Stats
+page stays.
+**Why:** the maintainer does not want it in the native app.
+**Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
+The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
+
 ### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
 **Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
 `auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
