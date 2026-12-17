@@ -532,7 +532,12 @@ Windows and macOS are under [Platforms](#platforms).
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
 - [ ] Song notifications
 - [ ] Global hotkeys
-- [ ] Phone device link, with history, recent searches and the theme shared between devices
+- [x] Device link: the player bar's devices button and picker, the Devices page, moving the music
+      between devices, the bar as another device's remote, history shared, the share question;
+      beyond the web, a computer can enter a code so several computers and phones share one link,
+      and an offline device says when it was last seen (D99, 4cde8649)
+- [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
+      `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
