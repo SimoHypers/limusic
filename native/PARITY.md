@@ -9,7 +9,7 @@ same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR
 Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Home rechecked at the
-notifications merge; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
+Shortcuts merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
 
