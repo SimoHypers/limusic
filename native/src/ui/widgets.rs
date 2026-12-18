@@ -506,6 +506,16 @@ pub(super) fn dialog_footer(
     off: bool,
     on_ok: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
 ) -> Div {
+    dialog_footer_icon(ok, None, off, on_ok)
+}
+
+/// `dialog_footer` with an icon on the confirm button.
+pub(super) fn dialog_footer_icon(
+    ok: String,
+    ok_icon: Option<&'static str>,
+    off: bool,
+    on_ok: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> Div {
     use gpui_component::{Disableable as _, WindowExt as _};
     div()
         .flex()
@@ -522,6 +532,7 @@ pub(super) fn dialog_footer(
         .child(
             button("dialog-ok")
                 .primary()
+                .when_some(ok_icon, |b, name| b.icon(Icon::new(Hi(name))))
                 .label(ok)
                 .h(px(36.))
                 .px_3()

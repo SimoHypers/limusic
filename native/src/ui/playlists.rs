@@ -24,7 +24,7 @@ use limusic_core::writes::{self, LIKED_MUSIC_ID};
 use super::detail::DetailPage;
 use super::nav::{self, Page};
 use super::tracks::Hi;
-use super::widgets::{button, cover, dialog_footer, ghost, icon};
+use super::widgets::{button, cover, dialog_footer, dialog_footer_icon, ghost, icon};
 use super::{motion, toast};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -208,7 +208,7 @@ impl Render for NewPlaylist {
                         .items_start()
                         .gap_2()
                         .child(icon("ComputerIcon").size(px(14.)).mt(px(1.)).text_color(muted))
-                        .child(note(t("dialogs.new_playlist.device_only"))),
+                        .child(note(t("dialogs.new_playlist.device_desc")).flex_1().min_w_0()),
                 )
             })
             .child(
@@ -232,8 +232,9 @@ impl Render for NewPlaylist {
                                 pick_file(cx);
                             }),
                     )
-                    .child(div().ml_auto().child(dialog_footer(
+                    .child(div().ml_auto().child(dialog_footer_icon(
                         t(if self.creating { "common.loading" } else { "common.create" }),
+                        Some("PlusSignIcon"),
                         off,
                         cx.listener(|this, _, window, cx| this.create(window, cx)),
                     ))),
