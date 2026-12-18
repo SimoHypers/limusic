@@ -14,7 +14,7 @@ use innertube::{
 };
 use karaoke::cache::PinSlot;
 use listen_protocol::{Playback, PlaybackKind, RemoteAction, Track};
-use player::Player;
+use player::{Player, PlayerEvent};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
@@ -70,6 +70,7 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub app: AppHandle,
     pub orchestrator: Arc<Orchestrator>,
+    pub cast: Arc<crate::castout::CastManager>,
     /// Listen Together session (context/19). Drives host broadcasts + guest gating.
     pub lt: Arc<LtSession>,
     // Serialize effect commands with the room's tempo reset, including requests already pending.
@@ -778,8 +779,9 @@ impl AppState {
             clients,
             player,
             db,
-            app,
+            app: app.clone(),
             orchestrator,
+            cast: Arc::new(crate::castout::CastManager::new(app)),
             lt,
             link,
             cache_dir,
@@ -818,6 +820,310 @@ impl AppState {
             last_queue_fingerprint: AtomicU64::new(0),
             last_persisted_fingerprint: AtomicU64::new(0),
         }
+    }
+
+    // ---- Casting (#399, castout.rs) ----
+    //
+    // While a cast runs, the device is the player. The transport reaches `player` only through
+    // these `out_*` methods, and each one sends it to the device instead.
+
+    fn casting(&self) -> bool {
+        self.cast.is_active()
+    }
+
+    pub(crate) fn out_pause(&self) {
+        if self.casting() {
+            self.cast.set_playing(false);
+        } else {
+            let _ = self.player.pause();
+        }
+    }
+
+    fn out_toggle(&self) {
+        if self.casting() {
+            self.cast.toggle();
+        } else {
+            let _ = self.player.toggle();
+        }
+    }
+
+    fn out_seek(&self, to: f64) -> Result<(), String> {
+        if self.casting() {
+            self.cast.seek(to);
+            Ok(())
+        } else {
+            self.player.seek(to).map_err(|e| e.to_string())
+        }
+    }
+
+    pub(crate) fn out_is_idle(&self) -> bool {
+        if self.casting() {
+            self.cast.is_idle()
+        } else {
+            self.player.is_idle()
+        }
+    }
+
+    /// Drop the queued next track, on the device or in mpv's playlist.
+    fn out_clear_next(&self) {
+        if self.casting() {
+            self.cast.drop_next();
+        } else {
+            let _ = self.player.clear_playlist();
+        }
+    }
+
+    fn out_set_loop(&self, on: bool) {
+        if self.casting() {
+            self.cast.set_repeat_one(on);
+        }
+        // mpv keeps its own loop flag either way, for when the music comes back here.
+        let _ = self.player.set_loop_file(on);
+    }
+
+    /// The playback speed. A device plays at 1x: tempo is this computer's.
+    pub(crate) fn out_speed(&self) -> f64 {
+        if self.casting() {
+            1.0
+        } else {
+            self.player.speed()
+        }
+    }
+
+    /// The volume the slider shows: the speaker's while casting.
+    pub(crate) fn out_volume(&self) -> i64 {
+        self.cast.volume().filter(|_| self.casting()).unwrap_or_else(|| self.player.volume())
+    }
+
+    /// Set the volume of whatever is playing, and tell everything that shows it.
+    pub fn set_output_volume(&self, volume: i64) {
+        if self.casting() {
+            self.cast.set_volume(volume);
+        } else {
+            let _ = self.player.set_volume(volume);
+        }
+        if volume > 0 {
+            crate::hotkeys::LAST_NONZERO_VOLUME.store(volume, Ordering::Relaxed);
+        }
+        // There is one volume and there can be two windows (the mini player).
+        let _ = self.app.emit("volume", volume);
+        self.media_set_volume(volume);
+    }
+
+    /// Tell the windows the playback params, at 1x while a device plays: every clock in the UI
+    /// divides by the speed, and a device plays at its own.
+    fn emit_playback_params(&self) {
+        let (speed, semitones, reverb) = self.player.playback_params();
+        let speed = if self.casting() { 1.0 } else { speed };
+        let _ = self.app.emit(
+            "playback-params",
+            serde_json::json!({ "speed": speed, "semitones": semitones, "reverb": reverb }),
+        );
+    }
+
+    /// A cast message for the windows, as a key they translate (`cast.<key>`).
+    fn cast_notice(&self, key: &str, name: Option<&str>, title: Option<&str>) {
+        tracing::info!(key, name, title, "cast notice");
+        let _ = self
+            .app
+            .emit("cast-notice", serde_json::json!({ "key": key, "name": name, "title": title }));
+    }
+
+    /// Tracks skipped because the cast device can't play them, said once.
+    fn cast_skipped(&self, titles: &[String]) {
+        let name = self.cast.device().map(|d| d.name);
+        match titles {
+            [] => {}
+            [title] => self.cast_notice("skipped", name.as_deref(), Some(title)),
+            _ => {
+                tracing::info!(count = titles.len(), "cast notice key=skipped_many");
+                let _ = self.app.emit(
+                    "cast-notice",
+                    serde_json::json!({ "key": "skipped_many", "name": name, "count": titles.len() }),
+                );
+            }
+        }
+    }
+
+    /// Play on a Cast device, picking the music up where it is now.
+    pub async fn cast_start(self: &Arc<Self>, id: &str) -> Result<(), crate::castout::StartError> {
+        // A room's timeline is this computer's player; a cast would leave two masters.
+        if self.lt.in_room().await {
+            return Err(crate::castout::StartError::LeaveRoom);
+        }
+        if self.showing_remote() {
+            self.link_continue_here().await;
+        }
+        let switching = self.casting();
+        // From another device: where it was. From this computer: read at the load, since mpv
+        // plays on through the connect and the resolve, and starting the device from here would
+        // send the music seconds back.
+        let position =
+            switching.then(|| self.cast.position().unwrap_or_else(|| self.current_position()));
+        let playing = self.is_playing.load(Ordering::Relaxed);
+        self.cast.connect(id).await?;
+        // mpv keeps playing until the device has the music (`Signal::Synced`), but nothing it
+        // primed is on the device.
+        let repeat_one = {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+            q.repeat == RepeatMode::One
+        };
+        if !switching {
+            let _ = self.player.clear_playlist();
+        }
+        self.cast.set_repeat_one(repeat_one);
+        self.cast_handover(position, playing).await;
+        Ok(())
+    }
+
+    /// Hand the device the current track at `position` (`None`: where mpv is), then the next one.
+    async fn cast_handover(self: &Arc<Self>, position: Option<f64>, playing: bool) {
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        // An empty queue: the device waits for the first play.
+        let Some(item) = self.current_item().await else { return };
+        let secs = parse_duration_ms(item.duration.as_deref()) / 1000;
+        let data = match self.resolve(&item.video_id, item.is_upload, secs).await {
+            Ok(d) => d,
+            // Nothing loaded; the next play resolves it again.
+            Err(e) => return tracing::warn!(error = %e, "cast: the handover could not resolve"),
+        };
+        if self.generation.load(Ordering::SeqCst) != gen || !self.casting() {
+            return;
+        }
+        let Some(media) = self.cast.media_for(&item, &data) else {
+            self.cast_notice(
+                "skipped",
+                self.cast.device().map(|d| d.name).as_deref(),
+                Some(&item.title),
+            );
+            if playing {
+                self.next_in_queue_local().await;
+            }
+            return;
+        };
+        // mpv's events stop reaching the pump once the cast is up, so its own clock says where
+        // it is now.
+        let position = position
+            .or_else(|| self.player.clock().filter(|_| !self.player.is_idle()))
+            .unwrap_or_else(|| self.current_position());
+        self.cast.load(media, position, playing);
+        self.latest_position.store(position.to_bits(), Ordering::SeqCst);
+        self.prime_lookahead(gen).await;
+    }
+
+    /// Stop casting: the device stops, and the music comes back here, the way it was there.
+    pub async fn cast_stop(self: &Arc<Self>) {
+        if !self.casting() {
+            return;
+        }
+        let synced = self.cast.synced();
+        let position = self.cast.position().unwrap_or_else(|| self.current_position());
+        let playing = self.is_playing.load(Ordering::Relaxed);
+        self.cast.stop().await;
+        self.resume_here(synced, position, playing).await;
+    }
+
+    /// The cast ended without being asked to (lost, taken over, unreachable): the music comes
+    /// back here paused, at the device's last position, and the user hears why.
+    async fn cast_ended(self: &Arc<Self>, epoch: u64, key: &str, close: bool) {
+        if self.cast.epoch() != epoch || !self.casting() {
+            return;
+        }
+        let name = self.cast.device().map(|d| d.name);
+        let synced = self.cast.synced();
+        let position = self.cast.position().unwrap_or_else(|| self.current_position());
+        if close {
+            self.cast.stop().await;
+        } else if !self.cast.forget(epoch) {
+            return;
+        }
+        self.cast_notice(key, name.as_deref(), None);
+        self.resume_here(synced, position, false).await;
+    }
+
+    /// The music comes back to this computer.
+    async fn resume_here(self: &Arc<Self>, synced: bool, position: f64, playing: bool) {
+        let volume = self.player.volume();
+        let _ = self.app.emit("volume", volume);
+        self.media_set_volume(volume);
+        self.emit_playback_params();
+        if !synced {
+            // The device never took over, so mpv still has the music, as it was.
+            let playing = !self.player.is_paused() && !self.player.is_idle();
+            self.media_set_playing(playing);
+            let _ = self.app.emit("playback-state", if playing { "playing" } else { "paused" });
+            return;
+        }
+        let (index, video_id) = {
+            let mut q = self.queue.lock().await;
+            q.lookahead_loaded = None;
+            (q.current, q.items.get(q.current).map(|i| i.video_id.clone()))
+        };
+        let _ = self.player.stop();
+        self.latest_position.store(position.to_bits(), Ordering::SeqCst);
+        if let Some(video_id) = video_id {
+            *self.pending_seek.lock().unwrap() = Some((video_id, position));
+        }
+        if playing {
+            self.play_index_at(index, None).await;
+        } else {
+            // Loaded on the next play, at this position, like a queue restored at launch.
+            self.media_set_playing(false);
+            let _ = self.app.emit("playback-state", "paused");
+            let _ = self.app.emit("position", serde_json::json!({ "position": position }));
+        }
+    }
+
+    /// One thing the cast session said (castout.rs). A player event comes back for the pump to
+    /// handle exactly as one of mpv's.
+    pub async fn on_cast_signal(
+        self: &Arc<Self>,
+        epoch: u64,
+        signal: crate::castout::Signal,
+    ) -> Option<PlayerEvent> {
+        use crate::castout::Signal;
+        if epoch != self.cast.epoch() {
+            return None; // an earlier cast's
+        }
+        match signal {
+            Signal::Player(event) => return Some(event),
+            Signal::Synced => {
+                // The device has the music: this computer goes quiet.
+                let _ = self.player.stop();
+                self.emit_playback_params();
+                tracing::info!("cast: the device took over");
+            }
+            Signal::Volume(level) => {
+                if level > 0 {
+                    crate::hotkeys::LAST_NONZERO_VOLUME.store(level, Ordering::Relaxed);
+                }
+                let _ = self.app.emit("volume", level);
+                self.media_set_volume(level);
+            }
+            // It fetched the track and still refused it: the track's problem, skip it the way
+            // a dead stream is skipped. Never fetched: the device can't reach this computer,
+            // and every other track would fail the same way.
+            // Two tracks in a row (each retried once) is the device, not the tracks: stop before
+            // the whole queue is skipped.
+            Signal::Refused { fetched: true, count } if count < 3 => {
+                return Some(PlayerEvent::TrackFailed("the cast device refused the track".into()))
+            }
+            Signal::Refused { fetched: true, .. } => self.cast_ended(epoch, "refused", true).await,
+            Signal::Refused { fetched: false, .. } | Signal::Unreachable => {
+                self.cast_ended(epoch, "firewall", true).await
+            }
+            Signal::NoStatus => self.cast_ended(epoch, "unreachable", true).await,
+            Signal::Closed(reason) => {
+                let key = match reason {
+                    cast::Closed::TakenOver => "taken_over",
+                    cast::Closed::Stopped => "stopped",
+                    _ => "lost",
+                };
+                self.cast_ended(epoch, key, false).await;
+            }
+        }
+        None
     }
 
     /// Remember where the loopback video proxy should fetch `id` from.
@@ -1947,7 +2253,7 @@ impl AppState {
         };
         // A shared link's `t=`: only a song radio has a seed track to start partway into.
         let start = start.filter(|s| kind == "song" && s.is_finite() && *s > 0.0);
-        if playing_seed && !self.player.is_idle() {
+        if playing_seed && !self.out_is_idle() {
             self.splice_radio(items, seed, title).await;
             if let Some(pos) = start {
                 self.user_seek(pos).await?;
@@ -2026,7 +2332,7 @@ impl AppState {
             splice_radio_into(&mut q, items, seed, title);
             // Whatever mpv had primed as the gapless next belongs to the old queue.
             if q.lookahead_loaded.take().is_some() {
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
         }
         self.emit_queue().await;
@@ -2105,7 +2411,7 @@ impl AppState {
                     && (q.lookahead_loaded != expected || before != after)
                 {
                     q.lookahead_loaded = None;
-                    let _ = self.player.clear_playlist();
+                    self.out_clear_next();
                 }
             }
             pages += 1;
@@ -2167,7 +2473,7 @@ impl AppState {
             }
             return;
         }
-        if self.player.is_idle() {
+        if self.out_is_idle() {
             let (idx, has_items) = {
                 let q = self.queue.lock().await;
                 (q.current, !q.items.is_empty())
@@ -2177,7 +2483,7 @@ impl AppState {
                 return;
             }
         }
-        let _ = self.player.toggle();
+        self.out_toggle();
     }
 
     /// Jump to a specific queue index.
@@ -2204,6 +2510,19 @@ impl AppState {
             }
             self.emit_guest_hint(); // guest playback is host-driven
             return;
+        }
+        // The next track is already on the device, buffered: jump to it instead of loading it
+        // again. The device's move comes back as a gapless advance (`on_track_ended`).
+        if self.casting() && start.is_none() && self.cast.has_next() {
+            let primed = {
+                let q = self.queue.lock().await;
+                q.lookahead_loaded == Some(index)
+                    && next_index(q.items.len(), q.current, q.repeat) == Some(index)
+            };
+            if primed {
+                self.cast.next();
+                return;
+            }
         }
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let video_id = {
@@ -2316,7 +2635,7 @@ impl AppState {
             let stale = primed.is_some() && primed != primed_id(q);
             if stale {
                 q.lookahead_loaded = None;
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             stale
         };
@@ -2389,7 +2708,7 @@ impl AppState {
             });
             return;
         }
-        if !primed || self.player.is_idle() {
+        if !primed || self.out_is_idle() {
             // No gapless handoff happened. `is_idle` alone is not enough: right at EOF mpv can
             // still report not-idle before it settles, and with nothing primed that would send us
             // into the gapless branch below — a phantom "now playing" over a silent player. If we
@@ -2416,7 +2735,9 @@ impl AppState {
             // is playing at the *previous* one's gain until this lands.
             if let Some(loudness) = q.lookahead_loudness_db.take() {
                 q.current_loudness_db = loudness;
-                if let Err(e) = self.player.set_gain(self.track_gain(loudness)) {
+                if self.casting() {
+                    // A device plays at its own level; nothing to apply.
+                } else if let Err(e) = self.player.set_gain(self.track_gain(loudness)) {
                     tracing::warn!(error = %e, "applying lookahead loudness gain failed");
                 }
             }
@@ -2663,11 +2984,14 @@ impl AppState {
         // if the old track ends during the resolve mpv goes idle instead of starting it, and with
         // crossfade on no fade into it begins (`playlist-clear` keeps the playing file and
         // `drop_preload(false)` leaves a fade already running alone). The load replaces the
-        // playlist anyway.
-        let _ = self.player.clear_playlist();
+        // playlist anyway. A device's queued next goes too, or it would move on into it.
+        self.out_clear_next();
         // Resolve the current track, auto-skipping any that no client can play (dead / region-locked
         // videos — context/06 "no client could resolve") instead of stalling the queue on them.
         // Bounded: each failure advances current by one, so the loop terminates at the queue tail.
+        // Tracks a cast device can't play are skipped in one go: a folder of local files is one
+        // notice, not one per file.
+        let mut uncastable: Vec<String> = Vec::new();
         let (mut item, data) = loop {
             if self.generation.load(Ordering::SeqCst) != gen {
                 return false; // user moved on
@@ -2688,7 +3012,29 @@ impl AppState {
                 return false;
             }
             match resolved {
-                Ok(d) => break (item, d),
+                // A device can't play a broadcast or a file on this disk: skip it, as a track
+                // no client can resolve is skipped, rather than play it on this computer.
+                Ok(d)
+                    if self.casting()
+                        && (d.live || crate::local::is_local_song(&item.video_id)) =>
+                {
+                    uncastable.push(item.title.clone());
+                    let mut q = self.queue.lock().await;
+                    if q.current + 1 >= q.items.len() {
+                        drop(q);
+                        self.cast_skipped(&uncastable);
+                        return false;
+                    }
+                    let next = q.current + 1;
+                    q.seek_to(next);
+                    q.lookahead_loaded = None;
+                    drop(q);
+                    self.emit_queue().await;
+                }
+                Ok(d) => {
+                    self.cast_skipped(&uncastable);
+                    break (item, d);
+                }
                 // A deleted local file is gone for good, so it leaves the queue outright rather
                 // than being skipped over — a row that can only ever fail again is noise. Every
                 // other failure is transient in principle (network, region, a cipher self-heal),
@@ -2789,15 +3135,27 @@ impl AppState {
             && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
         // The reload is the same play: a pause pressed while its link resolved stays a pause.
         let resume = !(in_place && self.player.is_paused());
-        let faded = match if in_place {
-            self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
+        let faded = if self.casting() {
+            // The device gets the track itself: karaoke and the music video are this computer's.
+            // Uncastable tracks were skipped above, so `None` here is a cast that just ended.
+            match self.cast.media_for(&item, &data) {
+                Some(media) => {
+                    self.cast.load(media, seek.unwrap_or(0.0), true);
+                    false
+                }
+                None => return false,
+            }
         } else {
-            self.player.load_fading(&play_u, &data.headers, gain, seek, data.live)
-        } {
-            Ok(faded) => faded,
-            Err(e) => {
-                self.emit_error(&item.video_id, &e.to_string());
-                return false;
+            match if in_place {
+                self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
+            } else {
+                self.player.load_fading(&play_u, &data.headers, gain, seek, data.live)
+            } {
+                Ok(faded) => faded,
+                Err(e) => {
+                    self.emit_error(&item.video_id, &e.to_string());
+                    return false;
+                }
             }
         };
         self.queue.lock().await.loaded(req);
@@ -2812,7 +3170,7 @@ impl AppState {
         // room's Play. Sent after, a skip while paused reaches guests as "play" on the old track
         // first. At the position mpv starts at, so a retry or a restored context isn't sent as 0.
         self.lt_broadcast_current_track((seek.unwrap_or(0.0) * 1000.0) as i64, resume).await;
-        if resume {
+        if resume && !self.casting() {
             let _ = self.player.play();
         }
         // Items played from cards/radio can arrive without a duration; the player response knows
@@ -2826,7 +3184,9 @@ impl AppState {
             data.is_episode,
         );
         // A broadcast's picture is segment bases too (#424), so there is no 720p file to pair.
-        self.attach_video(&item.video_id, item.is_video && !data.live, &play_u);
+        if !self.casting() {
+            self.attach_video(&item.video_id, item.is_video && !data.live, &play_u);
+        }
         {
             let mut q = self.queue.lock().await;
             q.current_client = Some(data.stream_client.clone());
@@ -3102,12 +3462,20 @@ impl AppState {
             return;
         }
         let is_karaoke = url != stream_url;
-        if self.player.current_path().as_deref() == Some(&url) {
-            return;
-        }
-        if let Err(e) = self.player.enqueue(&url) {
-            tracing::warn!(error = %e, "enqueue lookahead failed");
-            return;
+        if self.casting() {
+            // A track the device can't play isn't queued there: the device finishes the current
+            // one, and `start_current` skips this one with a notice.
+            let Some(item) = q.items.get(next_idx).cloned() else { return };
+            let Some(media) = self.cast.media_for(&item, &data) else { return };
+            self.cast.append(media);
+        } else {
+            if self.player.current_path().as_deref() == Some(&url) {
+                return;
+            }
+            if let Err(e) = self.player.enqueue(&url) {
+                tracing::warn!(error = %e, "enqueue lookahead failed");
+                return;
+            }
         }
         q.lookahead_loaded = Some(next_idx);
         q.lookahead_client = Some(data.stream_client.clone());
@@ -3130,7 +3498,9 @@ impl AppState {
                 data.is_episode,
             );
             // Resolved now, minutes early, so the picture is there the moment the track starts.
-            self.attach_video(&qi.video_id, qi.is_video, &url);
+            if !self.casting() {
+                self.attach_video(&qi.video_id, qi.is_video, &url);
+            }
         }
         tracing::debug!(index = next_idx, "gapless lookahead primed");
     }
@@ -3188,7 +3558,11 @@ impl AppState {
     }
 
     fn karaoke_active(&self) -> bool {
-        self.karaoke_engine().map_or(false, |e| e.is_enabled()) && !crate::http::has_proxy()
+        // Not while casting: an instrumental is made and played on this computer, and the device
+        // gets the track itself.
+        self.karaoke_engine().map_or(false, |e| e.is_enabled())
+            && !crate::http::has_proxy()
+            && !self.casting()
     }
 
     /// What mpv is handed for `video_id` in `slot`: the prepared instrumental when karaoke has
@@ -3240,6 +3614,10 @@ impl AppState {
     }
 
     pub async fn reload_current_source(self: &std::sync::Arc<Self>) {
+        // A karaoke switch is a source for mpv; a device keeps playing the track itself.
+        if self.casting() {
+            return;
+        }
         let gen = self.generation.load(Ordering::SeqCst);
         let Some(item) = self.current_item().await else { return };
         let resolved = self
@@ -3400,7 +3778,7 @@ impl AppState {
                 {
                     let mut q = self.queue.lock().await;
                     q.lookahead_loaded = None;
-                    let _ = self.player.clear_playlist();
+                    self.out_clear_next();
                 }
                 self.unpin_karaoke(PinSlot::Next);
                 self.prime_lookahead(gen).await;
@@ -3557,6 +3935,9 @@ impl AppState {
         url: &str,
         rate: f64,
     ) {
+        if self.casting() {
+            return; // the device plays the original
+        }
         /// Seconds the stream must be ahead of playback at the switch. It only grows after.
         const LEAD: f64 = 5.0;
         /// The stream must be made at least this much faster than it plays, or playback would
@@ -3687,7 +4068,7 @@ impl AppState {
                 q.lookahead_loaded = None;
                 q.lookahead_is_karaoke = false;
                 q.lookahead_karaoke_model = None;
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             self.prime_lookahead(gen).await;
         }
@@ -3721,7 +4102,7 @@ impl AppState {
                     q.lookahead_loaded = None;
                     q.lookahead_is_karaoke = false;
                     q.lookahead_karaoke_model = None;
-                    let _ = self.player.clear_playlist();
+                    self.out_clear_next();
                 }
                 self.prime_lookahead(gen).await;
             }
@@ -3786,8 +4167,9 @@ impl AppState {
             "position": self.current_position(),
             // 0 until mpv loads the file, which a restored track waits for until play (#502).
             "duration": if duration > 0.0 { duration } else { item.as_ref().map_or(0.0, row_secs) },
-            "volume": saved_volume(&self.db),
-            "speed": speed,
+            // A speaker's own level while casting, and 1x: tempo is this computer's.
+            "volume": if self.casting() { self.out_volume() } else { saved_volume(&self.db) },
+            "speed": if self.casting() { 1.0 } else { speed },
             "semitones": semitones,
             "reverb": reverb,
         })
@@ -4036,10 +4418,7 @@ impl AppState {
     ) -> Result<(), String> {
         self.player.set_playback_params(speed, semitones, reverb).map_err(|e| e.to_string())?;
         self.media_refresh_timing().await;
-        let _ = self.app.emit(
-            "playback-params",
-            serde_json::json!({ "speed": speed, "semitones": semitones, "reverb": reverb }),
-        );
+        self.emit_playback_params();
         Ok(())
     }
 
@@ -4057,7 +4436,7 @@ impl AppState {
     /// Tempo changes do not emit a new mpv duration; refresh OS and Discord timelines immediately.
     pub async fn media_refresh_timing(&self) {
         let secs = self.queue.lock().await.duration;
-        let speed = self.player.speed();
+        let speed = self.out_speed();
         if let Some(m) = &self.media {
             if secs > 0.0 {
                 m.set_duration(secs, speed);
@@ -4088,12 +4467,14 @@ impl AppState {
             let pos = self.current_position();
             // Record what the controls now hold, or the next tick would repeat this very push.
             *self.last_media_state.lock().unwrap() = Some((playing, pos));
-            m.set_playback(playing, pos, self.player.speed());
+            m.set_playback(playing, pos, self.out_speed());
         }
         #[cfg(target_os = "windows")]
         crate::taskbar::set_playing(&self.app, playing);
         #[cfg(any(target_os = "linux", windows))]
         crate::inhibit::set_playing(playing);
+        #[cfg(not(target_os = "linux"))]
+        crate::keepawake::set(playing && self.casting());
         if let Some(d) = &self.discord {
             d.set_playing(playing);
         }
@@ -4162,7 +4543,8 @@ impl AppState {
     async fn apply_external_audio(self: &Arc<Self>, active: bool) {
         // A host's pause would stop the whole Listen Together room, and while the bar shows another
         // device this desktop's player is not what the user is controlling.
-        if self.lt.in_room().await || self.showing_remote() {
+        // Nor while casting: something playing on this computer says nothing about the speaker.
+        if self.lt.in_room().await || self.showing_remote() || self.casting() {
             return;
         }
         if active {
@@ -4194,14 +4576,14 @@ impl AppState {
             return None;
         }
         let before = std::time::SystemTime::now();
-        let position = self.player.clock()?;
+        let position = if self.casting() { self.cast.position()? } else { self.player.clock()? };
         // The middle of the read, which takes microseconds unless mpv's core is busy.
         let at = before + before.elapsed().unwrap_or_default() / 2;
         let at_ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0;
         Some(serde_json::json!({
             "position": position,
             "atMs": at_ms,
-            "speed": self.player.speed(),
+            "speed": self.out_speed(),
             "paused": !self.is_playing.load(Ordering::Relaxed),
         }))
     }
@@ -4396,7 +4778,7 @@ impl AppState {
     }
 
     /// A transient toast. Same channel as [`Self::emit_skip`], for messages that phrase themselves.
-    fn emit_notice(&self, message: &str) {
+    pub(crate) fn emit_notice(&self, message: &str) {
         tracing::info!(message, "playback notice");
         let _ = self.app.emit("playback-notice", serde_json::json!({ "message": message }));
     }
@@ -4590,7 +4972,7 @@ impl AppState {
     pub async fn on_duration(&self, secs: f64) {
         if secs.is_finite() && secs > 0.0 {
             self.queue.lock().await.duration = secs;
-            let speed = self.player.speed();
+            let speed = self.out_speed();
             if let Some(m) = &self.media {
                 m.set_duration(secs, speed);
             }
@@ -4781,7 +5163,7 @@ impl AppState {
             let (expected, after) = next_id(&q);
             if q.lookahead_loaded.is_some() && (q.lookahead_loaded != expected || before != after) {
                 q.lookahead_loaded = None;
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             added
         };
@@ -5047,7 +5429,7 @@ impl AppState {
             // synchronous on mpv's core lock. `is_playing` is kept current by `PlayerEvent::Playing`,
             // which mpv now pushes (it derives from `idle-active`, not just `pause`).
             let playing = self.is_playing.load(Ordering::Relaxed);
-            let speed = self.player.speed();
+            let speed = self.out_speed();
             if let Some(m) = &self.media {
                 // Push when the play state flipped, or when the position moved further than one
                 // tick of ordinary playback explains (a seek, a track change). Not every second:
@@ -5496,7 +5878,7 @@ impl AppState {
     /// The remote's volume slider starts from what the player last said.
     fn link_publish_volume(&self) {
         let mut v = Playback::new(PlaybackKind::SetVolume);
-        v.volume = self.player.volume() as f64 / 100.0;
+        v.volume = self.out_volume() as f64 / 100.0;
         self.link.publish(v);
     }
 
@@ -5543,7 +5925,7 @@ impl AppState {
                 return false;
             }
             if q.forget_lookahead() {
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             self.generation.load(Ordering::SeqCst)
         };
@@ -5621,7 +6003,7 @@ impl AppState {
             }
             return Ok(());
         }
-        if self.player.is_idle() {
+        if self.out_is_idle() {
             // Nothing loaded to seek, as with a track restored at launch: move where it will
             // start instead, which an exit before play also saves (#502).
             if let Some(item) = self.current_item().await {
@@ -5630,7 +6012,7 @@ impl AppState {
             }
             return Ok(());
         }
-        self.player.seek(position).map_err(|e| e.to_string())?;
+        self.out_seek(position)?;
         let p = Playback::at(PlaybackKind::Seek, (position * 1000.0) as i64);
         self.link.publish(p.clone());
         if self.lt.is_host().await {
@@ -5704,7 +6086,7 @@ impl AppState {
             // behind the primed track.
             let moved = !(from == Shuffle::On && to == Shuffle::Dynamic);
             if moved && q.lookahead_loaded.take().is_some() {
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             q.dynamic
         };
@@ -5773,7 +6155,7 @@ impl AppState {
         {
             let mut q = self.queue.lock().await;
             q.repeat = next(q.repeat);
-            let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
+            self.out_set_loop(q.repeat == RepeatMode::One);
         }
         self.emit_queue().await; // carries the new repeat state to the UI
         self.persist_queue().await;
@@ -5965,7 +6347,7 @@ impl AppState {
                 && (removed || q.lookahead_loaded != expected || before != after)
             {
                 q.lookahead_loaded = None;
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             was_empty
         };
@@ -6022,7 +6404,7 @@ impl AppState {
                 // recorded index, not `current + 1`, so a primed repeat-all wrap target is caught.)
                 Some(i) if i == index => {
                     q.lookahead_loaded = None;
-                    let _ = self.player.clear_playlist();
+                    self.out_clear_next();
                     true
                 }
                 // The primed entry is the same song at a shifted index.
@@ -6069,7 +6451,7 @@ impl AppState {
             self.remove_from_queue_local(*i).await;
         }
         // After the purge, so the skip cannot land on another blocked track.
-        if playing_blocked && !self.player.is_idle() {
+        if playing_blocked && !self.out_is_idle() {
             // A guest's skip would be the whole room's (#603); theirs only stops here.
             if !self.lt.is_guest().await {
                 self.next_in_queue_local().await;
@@ -6082,7 +6464,7 @@ impl AppState {
                 q.items.get(q.current).is_some_and(|i| bl.blocks_song(i))
             };
             if stuck {
-                let _ = self.player.pause();
+                self.out_pause();
             }
         }
         if !upcoming.is_empty() || playing_blocked {
@@ -6142,7 +6524,7 @@ impl AppState {
                     || before != q.items.get(first).map(|i| i.video_id.clone()));
             if stale {
                 q.lookahead_loaded = None;
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
             stale
         };
@@ -6191,7 +6573,7 @@ impl AppState {
             // Indices shifted, so a primed lookahead may point at the wrong slot. Drop it
             // unconditionally (cheap; re-primed below), same as toggle_shuffle.
             if q.lookahead_loaded.take().is_some() {
-                let _ = self.player.clear_playlist();
+                self.out_clear_next();
             }
         }
         self.emit_queue().await;
@@ -6241,9 +6623,7 @@ impl AppState {
                         self.resume_or_toggle().await;
                     }
                 }
-                RemoteAction::Pause => {
-                    let _ = self.player.pause();
-                }
+                RemoteAction::Pause => self.out_pause(),
                 RemoteAction::Next => self.next_in_queue_local().await,
                 RemoteAction::Previous => self.prev_in_queue().await,
                 RemoteAction::Seek { position_ms } => {
@@ -6306,7 +6686,7 @@ impl AppState {
             LinkCommand::Changed => self.link_remote_refresh().await,
             LinkCommand::HostLost => {
                 if self.is_playing.load(Ordering::Relaxed) {
-                    let _ = self.player.pause();
+                    self.out_pause();
                 }
             }
             LinkCommand::Republish => {
@@ -6433,7 +6813,7 @@ impl AppState {
             self.media_show(item);
         }
         if let Some(m) = &self.media {
-            let speed = self.player.speed();
+            let speed = self.out_speed();
             m.set_duration(snap["duration"].as_f64().unwrap_or(0.0), speed);
             m.set_playback(!paused, self.current_position(), speed);
         }
