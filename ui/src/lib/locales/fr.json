@@ -1477,7 +1477,8 @@
 			"model_light_desc": "Le plus rapide, mais peut laisser un peu de voix. Suit la lecture en temps réel sur un processeur.",
 			"model_balanced": "Équilibré",
 			"model_balanced_desc": "Presque aussi net que Meilleur, et plus rapide. Suit la lecture en temps réel sur un processeur rapide.",
-			"model_best": "Meilleur"
+			"model_best": "Meilleur",
+			"model_best_desc": "Bonne qualité, mais lente. Sur un processeur, il ne peut pas tenir en lecture arrière, parce que c'est designé pour une carte graphique."
 		}
 	}
 }
