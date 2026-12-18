@@ -137,6 +137,11 @@ struct Active {
     load_from: Option<i64>,
     /// The newest media session the device reported.
     session: i64,
+    /// The URL the last load handed over, until the device reports it. Until then a status is
+    /// about something else: what the load replaced, or a session left on the device from before
+    /// this connection, which a reconnect joins and which a session number alone can't tell
+    /// apart from the load's (a new connection has seen none).
+    loading: Option<String>,
     duration: Option<f64>,
     volume: Option<i64>,
     /// A level waiting to be sent.
@@ -325,6 +330,7 @@ impl CastManager {
                 clock: Clock { base: 0.0, at: Instant::now(), running: false },
                 load_from: None,
                 session: 0,
+                loading: None,
                 duration: None,
                 volume: None,
                 volume_due: None,
@@ -412,6 +418,7 @@ impl CastManager {
             a.duration = media.duration;
             a.clock.set(start, false);
             a.load_from = Some(a.session);
+            a.loading = Some(url.clone());
             let repeat = if a.repeat_one { Repeat::One } else { Repeat::Off };
             a.tx.send(Command::Load { items: vec![media], start, autoplay, repeat });
             (a.epoch, repeat)
@@ -624,27 +631,40 @@ impl CastManager {
             // it has something.
             return out;
         };
-        if let Some(from) = a.load_from {
-            if s.session <= from {
-                return out; // about what the last load replaced
-            }
-            a.load_from = None;
+        // Idle with the next item loading: the device is moving on to it, not done.
+        let (state, on) = match (s.state, s.loading.as_deref()) {
+            (State::Idle, Some(loading)) => (State::Buffering, Some(loading)),
+            (state, _) => (state, s.content_id.as_deref()),
+        };
+        if a.load_from.is_some_and(|from| s.session <= from) {
+            return out; // about what the last load replaced
         }
+        if let Some(want) = a.loading.as_deref() {
+            if on != Some(want) {
+                // Not the load's item yet. One that names another item is a session the load
+                // replaces: whatever it says next is dropped by its number.
+                if on.is_some() {
+                    a.load_from = Some(a.load_from.unwrap_or(0).max(s.session));
+                }
+                return out;
+            }
+            a.loading = None;
+        }
+        a.load_from = None;
         a.session = s.session;
         // The device has the music once it plays it (or holds it paused): this computer stops
         // then, not on the first "buffering", so the handover has no silence in it.
-        if !a.synced && a.cur.is_some() && matches!(s.state, State::Playing | State::Paused) {
+        if !a.synced && a.cur.is_some() && matches!(state, State::Playing | State::Paused) {
             a.synced = true;
             out.push(Signal::Synced);
         }
-        let on = s.content_id.as_deref();
         if on.is_some() && on == a.next.as_deref() {
             // The device moved on to the queued track by itself: what mpv calls a gapless
             // advance. The one it left is cleared off its queue.
             a.cur = a.next.take();
             a.cur_media = a.next_media.take();
             a.duration = s.duration;
-            a.clock.set(s.position, s.state == State::Playing);
+            a.clock.set(s.position, state == State::Playing);
             a.tx.send(Command::TrimPlayed);
             out.push(Signal::Player(PlayerEvent::TrackEnded));
         } else if on.is_some() && on != a.cur.as_deref() {
@@ -657,8 +677,8 @@ impl CastManager {
             }
             return out;
         }
-        let playing = matches!(s.state, State::Playing | State::Buffering);
-        match s.state {
+        let playing = matches!(state, State::Playing | State::Buffering);
+        match state {
             State::Idle => {
                 a.clock.set(a.clock.now(), false);
                 // Quietly: the queue decides what idle means (the next track, or the end).
@@ -673,6 +693,7 @@ impl CastManager {
                         a.idle = false;
                         a.clock.set(0.0, false);
                         a.load_from = Some(a.session);
+                        a.loading = a.cur.clone();
                         let repeat = Repeat::One;
                         a.tx.send(Command::Load {
                             items: media,
@@ -692,14 +713,14 @@ impl CastManager {
             }
             _ => {
                 a.idle = false;
-                if s.state == State::Playing {
+                if state == State::Playing {
                     a.refusals = 0;
                 }
                 // Repeat-one looping on the device: the position jumps back to the top.
                 if a.repeat_one && a.clock.base > 10.0 && s.position < 3.0 && a.playing {
                     out.push(Signal::Player(PlayerEvent::Looped));
                 }
-                a.clock.set(s.position, s.state == State::Playing);
+                a.clock.set(s.position, state == State::Playing);
                 out.push(Signal::Player(PlayerEvent::Position(s.position)));
             }
         }
@@ -709,7 +730,7 @@ impl CastManager {
                 out.push(Signal::Player(PlayerEvent::Duration(d)));
             }
         }
-        if s.state != State::Idle && a.playing != playing {
+        if state != State::Idle && a.playing != playing {
             a.playing = playing;
             out.push(Signal::Player(PlayerEvent::Playing(playing)));
             out.push(Signal::Player(PlayerEvent::Paused(!playing)));

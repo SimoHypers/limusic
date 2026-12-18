@@ -132,6 +132,10 @@ pub struct MediaStatus {
     pub duration: Option<f64>,
     /// The URL of the item playing. Each URL handed over is unique, so this names the item.
     pub content_id: Option<String>,
+    /// The URL of the item the device is loading while it reports idle. Seeked past the point
+    /// where it preloads, the device finishes the item and only then loads the next one: it
+    /// says `IDLE`/`FINISHED` with the next item here, and is moving on rather than done.
+    pub loading: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -730,6 +734,9 @@ fn media_status(entry: &Value) -> Option<MediaStatus> {
         position: entry.get("currentTime").and_then(Value::as_f64).unwrap_or(0.0),
         duration: entry["media"]["duration"].as_f64(),
         content_id: entry["media"]["contentId"].as_str().map(str::to_owned),
+        loading: (entry["extendedStatus"]["playerState"].as_str() == Some("LOADING"))
+            .then(|| entry["extendedStatus"]["media"]["contentId"].as_str().map(str::to_owned))
+            .flatten(),
     })
 }
 

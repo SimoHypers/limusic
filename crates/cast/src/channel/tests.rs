@@ -300,3 +300,23 @@ async fn a_receiver_stopped_on_the_device_ends_the_cast_as_stopped() {
     let fake = Shared::default();
     assert_eq!(closed_after(&fake, |f| f.running = false).await, Closed::Stopped);
 }
+
+#[test]
+fn a_finished_item_with_the_next_one_loading_names_the_next_one() {
+    // What a Chromecast sends when a seek lands past the point where it preloads: the item it
+    // played is finished, and the next one is loading.
+    let entry = json!({
+        "mediaSessionId": 1, "playerState": "IDLE", "idleReason": "FINISHED", "currentTime": 0,
+        "currentItemId": 1, "loadingItemId": 2,
+        "extendedStatus": {
+            "playerState": "LOADING", "mediaSessionId": 1,
+            "media": { "contentId": "http://lan/next", "contentType": "audio/mp4" },
+        },
+    });
+    let status = super::media_status(&entry).unwrap();
+    assert_eq!(status.state, State::Idle);
+    assert_eq!(status.loading.as_deref(), Some("http://lan/next"));
+
+    let done = json!({ "mediaSessionId": 1, "playerState": "IDLE", "idleReason": "FINISHED" });
+    assert_eq!(super::media_status(&done).unwrap().loading, None);
+}
