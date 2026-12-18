@@ -160,6 +160,8 @@ pub(super) struct Editor {
     names: Option<Singers>,
     /// The names were filled from the artists, or had no need to be: once per start.
     suggested: bool,
+    /// Every singer the Singer menu has offered since the start, used by a line or not (#909).
+    kept: Vec<String>,
     improving: bool,
     cur: usize,
     undo: Vec<Snap>,
@@ -340,6 +342,7 @@ impl Editor {
             base_revision: None,
             names: Some(Singers::new()),
             suggested: false,
+            kept: Vec::new(),
             improving: false,
             cur: 0,
             undo: Vec::new(),
@@ -866,6 +869,7 @@ impl Editor {
         self.next_id = lines.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         self.improving = improving;
         self.suggested = !singers.is_empty();
+        self.kept.clear();
         self.names = Some(singers);
         self.cur = first_todo(&lines);
         self.lines = lines;
@@ -1342,7 +1346,8 @@ impl Editor {
     }
 
     fn agents(&self) -> Vec<String> {
-        model::agents(&self.lines)
+        let named = self.names.iter().flat_map(|n| n.keys());
+        model::agents(&self.lines, self.kept.iter().chain(named))
     }
 
     fn set_agent(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
@@ -1352,6 +1357,7 @@ impl Editor {
             return;
         };
         let singers = model::singers_of(&self.lines);
+        self.kept = self.agents();
         self.change(cx, |this| this.lines[at] = next);
         if singers.len() > 1 {
             self.suggest_names(&singers);

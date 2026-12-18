@@ -706,3 +706,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   each child's start and lerp to the new place over `motion::normal` (the web's `animate:flip`);
   a child with no start fades in. GPUI has no layout transition, and a measured flex grid gives no
   start to glide from (`shortcuts::glide_now`, D100).
+- **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
+  a key for an action's binding; a digit appended to the label read as a doubled number
+  ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the
+  right edge (the editor's `keyed`). From a tester, 2026-12-18.

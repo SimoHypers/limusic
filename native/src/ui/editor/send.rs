@@ -383,7 +383,7 @@ pub(super) fn confirm_discard(editor: WeakEntity<Editor>, window: &mut Window, c
     });
 }
 
-/// The singers' names (#768, #909): one field per singer the lyric has, and the next free one.
+/// The singers' names (#768, #909): one field per singer the Singer menu offers, and Everyone.
 struct NamesBody {
     editor: Entity<Editor>,
     fields: Vec<(String, Entity<InputState>)>,
@@ -429,10 +429,8 @@ impl Render for NamesBody {
 
 pub(super) fn open_names(editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
     let e = editor.read(cx);
-    let mut agents: Vec<String> = e.agents().into_iter().filter(|a| a != "v1000").collect();
-    if agents.is_empty() {
-        agents.push("v1".into());
-    }
+    // Everyone gets a name too: the lyrics show it above the lines they all sing, as on the web.
+    let agents = e.agents().into_iter().chain(["v1000".to_string()]);
     let names = e.names.clone().unwrap_or_default();
     let fields: Vec<(String, Entity<InputState>)> = agents
         .into_iter()

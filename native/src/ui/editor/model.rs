@@ -463,15 +463,12 @@ pub fn singers_of(lines: &[Line]) -> Vec<String> {
     out
 }
 
-/// The singers the Singer menu offers: 1 and 2, any other the lyric names, and one more after
-/// the highest so a third or fourth voice can be added (#909).
-pub fn agents(lines: &[Line]) -> Vec<String> {
+/// The singers the Singer menu offers (#909): 1 and 2, any other the lyric names, and `kept`
+/// (singers already offered or named), so moving a singer's last line away never drops them.
+pub fn agents<'a>(lines: &[Line], kept: impl IntoIterator<Item = &'a String>) -> Vec<String> {
     let mut out = singers_of(lines);
-    for a in ["v1", "v2"] {
-        if !out.iter().any(|x| x == a) {
-            out.push(a.into());
-        }
-    }
+    out.extend(["v1".to_string(), "v2".to_string()]);
+    out.extend(kept.into_iter().filter(|a| valid_agent(a) && *a != "v1000").cloned());
     out.sort_by_key(|a| agent_n(a));
     out.dedup();
     out
@@ -1193,6 +1190,15 @@ mod tests {
         let mut l = Line { id: 1, words, ..Default::default() };
         l.time = start_of(&l);
         l
+    }
+
+    #[test]
+    fn a_singer_with_no_line_left_stays_in_the_menu() {
+        let sung = |a: &str| Line { agent: Some(a.into()), ..Default::default() };
+        let lines = [sung("v4"), sung("v1000")];
+        assert_eq!(agents(&lines, &[]), ["v1", "v2", "v4"]);
+        let kept = ["v3".to_string(), "v1000".into(), "x".into()];
+        assert_eq!(agents(&lines, &kept), ["v1", "v2", "v3", "v4"]);
     }
 
     #[test]
