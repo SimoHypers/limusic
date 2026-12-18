@@ -60,6 +60,9 @@ enum Shortcut {
     Sidebar,
     /// The sidebar's field that finds a name in the library (D73).
     FindLibrary,
+    /// One size up or down (D103).
+    Zoom(i32),
+    ZoomReset,
 }
 
 /// What `k` means. `typing`: a text field has focus. `owned`: a focused control binds the key.
@@ -100,6 +103,11 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         "k" => Palette,
         "b" => Sidebar,
         "f" if m.shift => FindLibrary,
+        // `=` is the key `+` is on in most layouts, so Ctrl+= zooms in as in a browser; `+` is a
+        // layout's own plus (or Shift+=) and the keypad's.
+        "=" | "+" => Zoom(1),
+        "-" => Zoom(-1),
+        "0" => ZoomReset,
         "e" if playing => PlayerView,
         "f" => Next,
         "d" => Prev,
@@ -208,6 +216,8 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         Palette => super::palette::toggle(window, cx),
         Sidebar => shell.sidebar.update(cx, |s, cx| s.toggle_rail(window, cx)),
         FindLibrary => shell.sidebar.update(cx, |s, cx| s.open_find(window, cx)),
+        Zoom(by) => super::zoom::step(by, window, cx),
+        ZoomReset => super::zoom::reset(window, cx),
         Quit => cx.quit(),
     }
 }
@@ -301,10 +311,12 @@ fn playback_rows() -> Vec<(String, String)> {
     ]
 }
 
-// shortcut: no zoom rows, which the web lists; native has no zoom yet. Add them with it.
 fn general_rows() -> Vec<(String, String)> {
     vec![
         (t("dialogs.shortcuts.refresh_page"), "F5".into()),
+        (t("dialogs.shortcuts.zoom_in"), format!("{MOD}+")),
+        (t("dialogs.shortcuts.zoom_out"), format!("{MOD}-")),
+        (t("dialogs.shortcuts.reset_zoom"), format!("{MOD}0")),
         (t("dialogs.shortcuts.search_anywhere"), format!("{MOD}K")),
         (t("dialogs.shortcuts.toggle_now_playing"), format!("{MOD}E")),
         (t("dialogs.shortcuts.toggle_sidebar"), format!("{MOD}B")),
@@ -471,5 +483,15 @@ mod tests {
         let bare = shortcut(&key(&format!("{M}-m")), false, false, true);
         assert_eq!(bare, if MAC { None } else { Some(Mute) });
         assert_eq!(shortcut(&key(&format!("{M}-shift-m")), false, false, true), Some(Mute));
+    }
+
+    #[test]
+    fn zoom_keys_work_from_a_field_too() {
+        assert_eq!(shortcut(&key(&format!("{M}-=")), true, false, false), Some(Zoom(1)));
+        assert_eq!(shortcut(&key(&format!("{M}-shift-=")), false, false, false), Some(Zoom(1)));
+        assert_eq!(shortcut(&key(&format!("{M}-0")), false, false, false), Some(ZoomReset));
+        let mut minus = key(&format!("{M}-a"));
+        minus.key = "-".into();
+        assert_eq!(shortcut(&minus, true, false, false), Some(Zoom(-1)));
     }
 }

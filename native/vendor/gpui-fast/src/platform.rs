@@ -1270,6 +1270,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn resize(&mut self, size: Size<Pixels>);
+    /// LIMUSIC: change the minimum size given at open, in screen pixels (the zoom). Nothing on a
+    /// backend that cannot.
+    fn set_minimum_size(&self, _size: Size<Pixels>) {}
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
@@ -2166,8 +2169,14 @@ impl PlatformInputHandler {
     }
 
     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+        // LIMUSIC: the zoom, here and below.
         self.cx
-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+            .update(|window, cx| {
+                let z = window.zoom;
+                self.handler
+                    .bounds_for_range(range_utf16, window, cx)
+                    .map(|b| zoomed(b, z))
+            })
             .ok()
             .flatten()
     }
@@ -2175,8 +2184,12 @@ impl PlatformInputHandler {
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
         self.cx
             .update(|window, cx| {
+                let z = window.zoom;
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
+                    .into_iter()
+                    .map(|b| zoomed(b, z))
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -2228,9 +2241,11 @@ impl PlatformInputHandler {
     pub fn selected_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
         let marked_range = self.handler.marked_text_range(window, cx);
         let selection = self.handler.selected_text_range(true, window, cx)?;
+        let z = window.zoom;
         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
             self.handler.bounds_for_range(range, window, cx)
         })
+        .map(|b| zoomed(b, z))
     }
 
     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
@@ -2244,7 +2259,10 @@ impl PlatformInputHandler {
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
         self.cx
-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+            .update(|window, cx| {
+                let point = point.map(|d| d * (1. / window.zoom));
+                self.handler.character_index_for_point(point, window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2262,7 +2280,10 @@ impl PlatformInputHandler {
     /// See [`InputHandler::element_bounds`].
     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
         self.cx
-            .update(|window, cx| self.handler.element_bounds(window, cx))
+            .update(|window, cx| {
+                let z = window.zoom;
+                self.handler.element_bounds(window, cx).map(|b| zoomed(b, z))
+            })
             .ok()
             .flatten()
     }
@@ -4032,4 +4053,9 @@ mod tests {
     fn test_window_button_layout_parse_all_invalid() {
         assert!(WindowButtonLayout::parse("asdfghjkl").is_err());
     }
+}
+
+/// LIMUSIC: bounds in a window's zoomed pixels, in the screen's (see `Window::zoom`).
+fn zoomed(b: Bounds<Pixels>, zoom: f32) -> Bounds<Pixels> {
+    Bounds::new(b.origin.map(|d| d * zoom), b.size.map(|d| d * zoom))
 }

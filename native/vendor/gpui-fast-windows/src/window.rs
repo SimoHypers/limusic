@@ -46,7 +46,8 @@ impl std::ops::Deref for WindowsWindow {
 pub struct WindowsWindowState {
     pub origin: Cell<Point<Pixels>>,
     pub logical_size: Cell<Size<Pixels>>,
-    pub min_size: Option<Size<Pixels>>,
+    /// LIMUSIC: a `Cell`, so the zoom can move it (`set_minimum_size`).
+    pub min_size: Cell<Option<Size<Pixels>>>,
     pub fullscreen_restore_bounds: Cell<Bounds<Pixels>>,
     pub border_offset: WindowBorderOffset,
     pub appearance: Cell<WindowAppearance>,
@@ -180,7 +181,7 @@ impl WindowsWindowState {
             background_appearance: Cell::new(WindowBackgroundAppearance::Opaque),
             scale_factor: Cell::new(scale_factor),
             restore_from_minimized: Cell::new(restore_from_minimized),
-            min_size,
+            min_size: Cell::new(min_size),
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
             fast_frame_request,
@@ -693,6 +694,12 @@ impl PlatformWindow for WindowsWindow {
                 }
             })
             .detach();
+    }
+
+    // LIMUSIC: the zoom moves the minimum (`Window::set_zoom`); Windows asks for it again
+    // (`WM_GETMINMAXINFO`) on the next move or resize.
+    fn set_minimum_size(&self, size: Size<Pixels>) {
+        self.state.min_size.set(Some(size));
     }
 
     fn scale_factor(&self) -> f32 {

@@ -903,6 +903,7 @@
 			"roundness_hint": "Corner radius of cards, buttons and artwork.",
 			"zoom": "Interface scale",
 			"zoom_hint": "Scales everything in the window. The zoom shortcuts change it too, and it is remembered between launches.",
+			"zoom_screen_limit": "Larger sizes need a bigger screen",
 			"load_font_file_hint": "Load a .ttf, .otf or .woff from anywhere on this computer. It joins both dropdowns above.",
 			"load_font_file_hint_native": "Load a .ttf or .otf from anywhere on this computer. Limusic keeps its own copy, so the file can be moved or deleted afterwards. It joins both dropdowns above. Files of one family, such as its Medium and Bold, share one entry: text uses the file closest to its weight.",
 			"open_player": "Open the player when you press play",

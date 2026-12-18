@@ -1291,6 +1291,17 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// LIMUSIC: the app's zoom, 1.0 for none. It multiplies the platform's scale factor, so the
+    /// window lays out in its own larger (or smaller) pixels and paints them at the screen's
+    /// resolution. Everything inside the window (`viewport_size`, pointer positions, `resize`,
+    /// `window_min_size`) is in those pixels; `bounds` and displays stay in the screen's.
+    pub(crate) zoom: f32,
+    /// LIMUSIC: `WindowOptions::window_min_size`, in the window's own pixels (zoom 1 at open).
+    min_size: Option<Size<Pixels>>,
+    /// LIMUSIC: where macOS's window buttons go, in the window's own pixels, so the zoom moves them
+    /// with the titlebar they sit in.
+    #[cfg(target_os = "macos")]
+    traffic_lights: Option<Point<Pixels>>,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -1696,6 +1707,11 @@ impl Window {
         let initial_window_title = titlebar
             .as_ref()
             .and_then(|titlebar| titlebar.title.clone());
+        // LIMUSIC: see `traffic_lights`.
+        #[cfg(target_os = "macos")]
+        let traffic_lights = titlebar
+            .as_ref()
+            .and_then(|titlebar| titlebar.traffic_light_position);
 
         let window_bounds = window_bounds.unwrap_or_else(|| default_bounds(display_id, cx));
         let mut platform_window = cx.platform.open_window(
@@ -2266,7 +2282,12 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    // LIMUSIC: screen pixels into the window's zoomed ones, here and only here:
+                    // GPUI dispatches the gestures it recognizes through `dispatch_event` again.
+                    .update(&mut cx, |_, window, cx| {
+                        let event = unzoom(event, window.zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2420,6 +2441,10 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom: 1.0,
+            min_size: window_min_size,
+            #[cfg(target_os = "macos")]
+            traffic_lights,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -2757,7 +2782,15 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        // LIMUSIC: the zoom.
+        let z = self.zoom;
+        let zoomed: Option<Vec<Bounds<Pixels>>> = region.map(|rects| {
+            rects
+                .iter()
+                .map(|b| Bounds::new(b.origin.map(|d| d * z), b.size.map(|d| d * z)))
+                .collect()
+        });
+        self.platform_window.set_input_region(zoomed.as_deref());
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
@@ -3028,9 +3061,11 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
-        self.mouse_position = self.platform_window.mouse_position();
+        // LIMUSIC: the zoom (see `zoom`).
+        let unzoom = 1. / self.zoom;
+        self.scale_factor = self.platform_window.scale_factor() * self.zoom;
+        self.viewport_size = self.platform_window.content_size().map(|d| d * unzoom);
+        self.mouse_position = self.platform_window.mouse_position().map(|d| d * unzoom);
 
         self.refresh();
 
@@ -3146,9 +3181,44 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
-    /// Set the content size of the window.
+    /// Set the content size of the window, in its own (zoomed) pixels.
     pub fn resize(&mut self, size: Size<Pixels>) {
-        self.platform_window.resize(size);
+        // LIMUSIC: the zoom.
+        self.platform_window.resize(size.map(|d| d * self.zoom));
+    }
+
+    /// LIMUSIC: the zoom, 1.0 for none (see the field).
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// LIMUSIC: draw everything in the window `zoom` times larger, at the screen's resolution.
+    /// The window keeps its size on screen and lays out again in fewer (or more) pixels; its
+    /// minimum grows with it, and a window smaller than the new minimum grows to it.
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut App) {
+        let zoom = zoom.clamp(0.25, 4.);
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        if let Some(min) = self.min_size {
+            let min = min.map(|d| d * zoom);
+            self.platform_window.set_minimum_size(min);
+            let now = self.platform_window.content_size();
+            let free = !self.platform_window.is_fullscreen() && !self.platform_window.is_maximized();
+            if free && (now.width < min.width || now.height < min.height) {
+                self.platform_window.resize(now.max(&min));
+            }
+        }
+        if let Some(inset) = self.client_inset {
+            self.platform_window.set_client_inset(inset * zoom);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(at) = self.traffic_lights {
+            self.platform_window
+                .set_traffic_light_position(at.map(|d| d * zoom));
+        }
+        self.bounds_changed(cx);
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -3193,7 +3263,10 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        // LIMUSIC: the zoom.
+        let unzoom = 1. / self.zoom;
+        let b = self.platform_window.visual_viewport_bounds();
+        Bounds::new(b.origin.map(|d| d * unzoom), b.size.map(|d| d * unzoom))
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3254,7 +3327,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        // LIMUSIC: the zoom.
+        self.platform_window.show_window_menu(position.map(|d| d * self.zoom))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -3268,12 +3342,14 @@ impl Window {
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
+        // LIMUSIC: the zoom.
+        self.platform_window.set_client_inset(inset * self.zoom);
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
-        self.platform_window.set_client_corner_radii(radii);
+        // LIMUSIC: the zoom.
+        self.platform_window.set_client_corner_radii(radii.map(|r| *r * self.zoom));
     }
 
     /// Returns the client_inset value by [`Self::set_client_inset`].
@@ -3309,8 +3385,11 @@ impl Window {
 
     /// Sets the position of the macOS traffic light buttons.
     #[cfg(target_os = "macos")]
-    pub fn set_traffic_light_position(&self, position: Point<Pixels>) {
-        self.platform_window.set_traffic_light_position(position);
+    pub fn set_traffic_light_position(&mut self, position: Point<Pixels>) {
+        // LIMUSIC: the zoom (see `traffic_lights`).
+        self.traffic_lights = Some(position);
+        self.platform_window
+            .set_traffic_light_position(position.map(|d| d * self.zoom));
     }
 
     /// Sets the application identifier.
@@ -8985,6 +9064,49 @@ mod tests {
         }
     }
 
+    /// LIMUSIC: the zoom multiplies the scale, divides the window's size and the platform's
+    /// pointer positions, and `resize` asks the platform for the zoomed size.
+    #[test]
+    fn test_zoom_scales_drawing_size_and_input() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| EmptyView);
+        let handle: AnyWindowHandle = window.into();
+        let (scale, size_before) = cx
+            .update_window(handle, |_, window, _| (window.scale_factor(), window.viewport_size()))
+            .unwrap();
+        cx.update_window(handle, |_, window, cx| window.set_zoom(2., cx)).unwrap();
+        let (zoomed_scale, zoomed_size) = cx
+            .update_window(handle, |_, window, _| (window.scale_factor(), window.viewport_size()))
+            .unwrap();
+        assert_eq!(zoomed_scale, scale * 2.);
+        assert_eq!(zoomed_size, size_before.map(|d| d * 0.5));
+
+        // A pointer from the platform lands in the window's zoomed pixels.
+        cx.test_window(handle).simulate_input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(300.), px(200.)),
+            ..Default::default()
+        }));
+        let at = cx.update_window(handle, |_, window, _| window.mouse_position()).unwrap();
+        assert_eq!(at, point(px(150.), px(100.)));
+
+        // `resize` takes the window's own pixels.
+        cx.update_window(handle, |_, window, _| window.resize(size(px(400.), px(300.)))).unwrap();
+        // A real platform reports the new size back; the test one does not.
+        cx.update_window(handle, |_, window, cx| window.bounds_changed(cx)).unwrap();
+        let (screen, own) = cx
+            .update_window(handle, |_, window, _| {
+                (window.platform_window.content_size(), window.viewport_size())
+            })
+            .unwrap();
+        assert_eq!(screen, size(px(800.), px(600.)));
+        assert_eq!(own, size(px(400.), px(300.)));
+
+        // Back to none.
+        cx.update_window(handle, |_, window, cx| window.set_zoom(1., cx)).unwrap();
+        let back = cx.update_window(handle, |_, window, _| window.scale_factor()).unwrap();
+        assert_eq!(back, scale);
+    }
+
     /// Platforms that stop requesting frames for idle windows (currently web)
     /// rely on the frame waker firing whenever frame demand arises; a demand
     /// source that skips the waker shows up there as a window that silently
@@ -10742,5 +10864,76 @@ mod inspector_tests {
             }
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
+    }
+}
+
+/// LIMUSIC: an event from the platform, in screen pixels, in the window's zoomed pixels (see
+/// `Window::zoom`). A line scroll stays in lines; a pixel one moves the page as far on screen.
+fn unzoom(event: PlatformInput, zoom: f32) -> PlatformInput {
+    if zoom == 1. {
+        return event;
+    }
+    let s = 1. / zoom;
+    let p = |at: Point<Pixels>| at.map(|d| d * s);
+    match event {
+        PlatformInput::MouseDown(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::MouseDown(e)
+        }
+        PlatformInput::MouseUp(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::MouseUp(e)
+        }
+        PlatformInput::MousePressure(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::MousePressure(e)
+        }
+        PlatformInput::MouseMove(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::MouseMove(e)
+        }
+        PlatformInput::MouseExited(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::MouseExited(e)
+        }
+        PlatformInput::Scroll(mut e) => {
+            e.position = p(e.position);
+            if let crate::ScrollDelta::Pixels(d) = &mut e.delta {
+                *d = p(*d);
+            }
+            PlatformInput::Scroll(e)
+        }
+        PlatformInput::Pinch(mut e) => {
+            e.position = p(e.position);
+            PlatformInput::Pinch(e)
+        }
+        PlatformInput::LongPress(mut e) => {
+            e.start_position = p(e.start_position);
+            e.position = p(e.position);
+            PlatformInput::LongPress(e)
+        }
+        PlatformInput::TouchDrag(mut e) => {
+            e.start_position = p(e.start_position);
+            e.position = p(e.position);
+            PlatformInput::TouchDrag(e)
+        }
+        PlatformInput::BackGesture(mut e) => {
+            e.start_position = p(e.start_position);
+            PlatformInput::BackGesture(e)
+        }
+        PlatformInput::Touch(mut e) => {
+            e.position = p(e.position);
+            e.predicted_position = e.predicted_position.map(p);
+            PlatformInput::Touch(e)
+        }
+        PlatformInput::FileDrop(e) => PlatformInput::FileDrop(match e {
+            FileDropEvent::Entered { position, paths } => {
+                FileDropEvent::Entered { position: p(position), paths }
+            }
+            FileDropEvent::Pending { position } => FileDropEvent::Pending { position: p(position) },
+            FileDropEvent::Submit { position } => FileDropEvent::Submit { position: p(position) },
+            other => other,
+        }),
+        other => other,
     }
 }
