@@ -780,7 +780,15 @@ impl Shell {
 
         let models = self.models.clone();
         let playing = self.showing.is_some();
-        TitleBar::new().h(px(36.)).on_close_window(|_, window, cx| close_main(window, cx)).child(
+        // Under Windows' own caption (Use system title bar) its buttons are the window's. Linux
+        // needs nothing: the kit reads what the compositor granted, and keeps them where it
+        // refused (GNOME).
+        let own_buttons = !(cfg!(windows) && super::system_frame(&nav::state(cx).db));
+        let bar = TitleBar::new()
+            .h(px(36.))
+            .window_controls(own_buttons)
+            .on_close_window(|_, window, cx| close_main(window, cx));
+        bar.child(
             div()
                 .flex_1()
                 .min_w_0()

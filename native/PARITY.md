@@ -12,7 +12,7 @@ Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
 the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
-2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
+2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Shell, Settings and System integration at the startup and window merge, 2026-12-19; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
@@ -56,6 +56,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Zoom on Windows and macOS: the minimum growing with it, menus and the IME at the right place;
       macOS keeps its first window minimum (D103)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
+- [ ] Tray, launch at login (and into the tray) and the system title bar on Windows and macOS:
+      built (59e7e396), never run (D117, D118)
 
 ## Foundation and shell
 
@@ -121,7 +123,12 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
-- [ ] Tray on Windows and macOS (closing the window quits on Windows; on macOS ✕ closes into the Dock and Cmd+Q quits, #977)
+- [x] Tray on Windows and macOS: left click shows the window, right click the menu; ✕ closes into
+      the tray on Windows, into the Dock on macOS, Cmd+Q quits (#977) (59e7e396, D118; waiting on
+      a Windows and a macOS tester)
+- [x] Past the Tauri app: start at login waits in the tray only when an icon shows up within 10 s
+      (a bar that starts after the app at login), and a single click restores on Windows (D117,
+      D118)
 
 ### Keyboard shortcuts
 
@@ -557,9 +564,14 @@ Windows and macOS are under [Platforms](#platforms).
       from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
       backups by date, a dropped backup file opens its restore, a failing schedule stays in the
       bell (563f54fa, D97)
-- [x] General: close to tray, Linux only like the tray (6a2d1585)
+- [x] General: close to tray, on Linux (6a2d1585) and Windows (59e7e396); macOS closes into the Dock
 - [x] General: song notifications and "Also while using Limusic" (D116, 8bf6de7a)
-- [ ] General: start minimized (with autostart), autostart, system titlebar, diagnostics
+- [x] General: Launch on startup, Launch to tray on startup under it, Use system title bar
+      (59e7e396, D117, D118). Past the Tauri app: one login entry shared with it, the path quoted,
+      the switch greyed out with the reason in a build no installer put there, and set at launch
+      to what the system holds; the title bar switches without a restart, and says so where the
+      desktop draws no frames (GNOME). Windows and macOS waiting on a tester
+- [ ] About: Copy and Save diagnostics (listed under General before)
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)

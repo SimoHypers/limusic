@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Radians, Transformation, Window};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, Disableable as _};
 
 use super::super::{keys, motion, widgets};
 use super::rows::{Row, Section};
@@ -28,8 +28,8 @@ impl Settings {
         let language =
             if self.lang_open { language.below(self.language_list(window, cx)) } else { language };
         let mut system = Vec::new();
-        // Only Linux has a tray here so far (tray.rs).
-        if cfg!(target_os = "linux") {
+        // On macOS ✕ always closes into the Dock (`ui::close_main`): nothing to choose there.
+        if !cfg!(target_os = "macos") {
             system.push(
                 Row::new("settings.general.close_to_tray")
                     .hint("settings.general.close_to_tray_hint")
@@ -54,6 +54,54 @@ impl Settings {
                     .control(self.flag("track_notifications_focused", false, cx, |_, _, _| {})),
             );
         }
+        // The login entry is the system's: written before the switch is believed, and put back
+        // when the system refuses. A build no installer put there cannot have one, and says so
+        // instead of failing on the click.
+        let can_autostart = crate::autostart::available();
+        let autostart = self
+            .flag("autostart", false, cx, |st, on, cx| {
+                if let Err(e) = crate::autostart::set(on) {
+                    st.db.set_setting("autostart", if on { "false" } else { "true" });
+                    super::super::toast::error(
+                        cx,
+                        format!("{}: {e}", t("settings.general.autostart")),
+                    );
+                }
+            })
+            .disabled(!can_autostart);
+        system.push(
+            Row::new("settings.general.autostart")
+                .hint(if can_autostart {
+                    "settings.general.autostart_hint"
+                } else {
+                    "settings.general.autostart_unavailable"
+                })
+                .control(autostart),
+        );
+        if can_autostart && self.on("autostart", false) {
+            system.push(
+                Row::new("settings.general.start_minimized")
+                    .hint("settings.general.start_minimized_hint")
+                    .control(self.flag("start_minimized", false, cx, |_, _, _| {})),
+            );
+        }
+        if !cfg!(target_os = "macos") {
+            // Asked for, but the compositor draws no frames (GNOME): the app keeps its own.
+            let refused = self.on("system_titlebar", false)
+                && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+                && cfg!(target_os = "linux");
+            system.push(
+                Row::new("settings.general.system_titlebar")
+                    .hint(if refused {
+                        "settings.general.system_titlebar_refused"
+                    } else {
+                        "settings.general.system_titlebar_hint"
+                    })
+                    .control(self.flag("system_titlebar", false, cx, |_, _, cx| {
+                        super::super::reframe_main(cx)
+                    })),
+            );
+        }
         vec![
             // The shortcuts list has no other way in from the chrome but its key.
             Section::bare(keys::settings_chip()),
@@ -64,9 +112,6 @@ impl Settings {
                     .hint("settings.playback.play_history_hint")
                     .control(self.flag("enable_history", true, cx, |_, _, _| {}))],
             ),
-            // shortcut: no start at login (and its start in the tray) or system titlebar rows:
-            // native has no installed-build autostart or system frame yet. Add each with its
-            // feature.
             Section::new("settings.sections.system", system),
         ]
     }

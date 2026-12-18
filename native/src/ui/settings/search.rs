@@ -174,6 +174,17 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.general.track_notifications_focused_hint"),
                 Some("settings.general.track_notifications"),
             ),
+            ("settings.general.autostart", Some("settings.general.autostart_hint"), None),
+            (
+                "settings.general.start_minimized",
+                Some("settings.general.start_minimized_hint"),
+                Some("settings.general.autostart"),
+            ),
+            (
+                "settings.general.system_titlebar",
+                Some("settings.general.system_titlebar_hint"),
+                None,
+            ),
         ],
     ),
     (
@@ -513,6 +524,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
 ];
 
+/// Rows General leaves out on macOS.
+const NOT_ON_MAC: [&str; 2] =
+    ["settings.general.close_to_tray", "settings.general.system_titlebar"];
+
 fn entries() -> impl Iterator<Item = Entry> {
     TABLE
         .iter()
@@ -529,8 +544,9 @@ fn entries() -> impl Iterator<Item = Entry> {
         .filter(|e| {
             !(cfg!(target_os = "macos") && e.title == "settings.playback.auto_pause_other_audio")
         })
-        // Nor a tray off Linux (tray.rs).
-        .filter(|e| cfg!(target_os = "linux") || e.title != "settings.general.close_to_tray")
+        // Nor a close-to-tray or frame choice on macOS (✕ closes into the Dock, the traffic
+        // lights are the frame).
+        .filter(|e| !cfg!(target_os = "macos") || !NOT_ON_MAC.contains(&e.title))
         // Karaoke's processor row only where there is a graphics card path to pick.
         .filter(|e| {
             e.title != "karaoke.settings.device"
@@ -779,8 +795,8 @@ mod tests {
         // `Row::new("…")` with a literal key; the rows built from a name are listed by hand above.
         for part in src.split("Row::new(\"").skip(1) {
             let key = part.split('"').next().unwrap();
-            // The tray's row is built on Linux only, and `entries` leaves it out elsewhere to match.
-            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray"
+            // Rows built everywhere but macOS, which `entries` leaves out there to match.
+            if cfg!(target_os = "macos") && NOT_ON_MAC.contains(&key)
                 || key == "karaoke.settings.device"
                     && !limusic_core::karaoke_ctl::DevicePref::gpu_supported()
             {

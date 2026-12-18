@@ -34,6 +34,9 @@ pub enum Msg {
     /// The tray's Quit and Restart.
     Quit,
     Restart,
+    /// The tray's menu wants relabelling on the main thread (Windows and macOS, `tray::sync`).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    TrayMenu,
 }
 
 /// What a launch's arguments ask of the running app: a `--hotkey <action>` a desktop bound runs

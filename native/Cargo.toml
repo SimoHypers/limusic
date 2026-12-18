@@ -55,6 +55,9 @@ global-hotkey = "0.8"
 # Song notifications (notify.rs): the Tauri app's notifier. On Linux GPUI's backend already builds
 # it; Windows and macOS add its toast and NSUserNotification halves, as the Tauri app ships them.
 notify-rust = "4"
+# The login entry (autostart.rs): the crate under the Tauri app's autostart plugin, in a version that
+# quotes the path. Both apps write the one entry, named `limusic`.
+auto-launch = "0.6.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
@@ -100,6 +103,11 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# The tray off Linux (tray.rs): the crate under the Tauri app's Windows and macOS tray. Linux keeps
+# ksni (D55); without default features this pulls no GTK.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
 
 # The exe's icon (build.rs). Already built for GPUI's own manifest, so nothing new.
 [target.'cfg(windows)'.build-dependencies]

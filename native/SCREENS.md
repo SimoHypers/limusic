@@ -761,6 +761,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   out first.** It draws a picture with a bare `img(url)`, around the cover cache (D51), unless given
   an `image_source`; GitHub's editor also leaves raw `<img>` and `<p>` tags (`changelog::prepare`,
   D116).
+- **GPUI on Windows reports server decorations whatever the caption.** A window made with
+  `appears_transparent: false` still gets the kit's window buttons from `TitleBar`; pass
+  `TitleBar::window_controls(false)` there. Linux needs nothing: the kit reads what the compositor
+  granted (D118).
 - **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the

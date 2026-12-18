@@ -232,7 +232,7 @@ fn verify(data: &[u8], signature: &str, pubkey: &str) -> Result<(), String> {
 /// What an update replaces, when this copy came from a release's installer: the AppImage, the
 /// `.app` bundle, or on Windows the folder the setup installed into (it leaves its uninstaller
 /// there). Anything else, a cargo build or a test build's loose folder, has nothing to replace.
-fn installed() -> Option<PathBuf> {
+pub(crate) fn installed() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     #[cfg(windows)]
     {
