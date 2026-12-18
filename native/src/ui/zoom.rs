@@ -378,8 +378,10 @@ impl Render for Bubble {
                                 .h(px(32.))
                                 .px_3()
                                 .flex_none()
-                                .disabled(level == 1.)
-                                .when(level == 1., |b| b.cursor_default())
+                                // The choice, not what this screen draws: a 150% held back to
+                                // 100% here would still come back on a bigger one.
+                                .disabled(chosen(cx) == 1.)
+                                .when(chosen(cx) == 1., |b| b.cursor_default())
                                 .on_click(|_, window, cx| reset(window, cx)),
                         ),
                 )
