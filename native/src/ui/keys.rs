@@ -462,9 +462,11 @@ impl Shell {
                 self.detail = None;
                 self.show_page(window, cx);
             }
+            // Read again under what shows: the filter, the sort and the place on the page stay.
             Page::Grid { .. } => {
-                self.grid = None;
-                self.show_page(window, cx);
+                if let Some(g) = &self.grid {
+                    g.update(cx, |g, cx| g.load(cx));
+                }
             }
             // A draft is not something to fetch again.
             Page::Editor(_) => {}

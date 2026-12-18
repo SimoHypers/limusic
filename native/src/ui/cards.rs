@@ -483,8 +483,8 @@ fn tag_on(tag: Tag, item: &BrowseItem, fade: f32, cx: &App) -> Option<Div> {
 }
 
 /// A card surface whose face, at rest and as the hover layer's lit copy, is one function:
-/// `face(item, id, look, live, on, cx)` (D24). `on` is read here, while the page builds its row:
-/// the copy is drawn later, when `NOW` is unset.
+/// `face(item, id, look, live, on, cx)` (D24). `on` is read here, while the page builds its row,
+/// so the lit copy marks what its card marked.
 fn surface<F>(item: &BrowseItem, id: ElementId, cx: &App, face: F) -> AnyElement
 where
     F: Fn(&BrowseItem, &ElementId, Look, bool, bool, &App) -> Stateful<Div> + 'static,
@@ -906,23 +906,42 @@ fn now_badge(cx: &App) -> Div {
 }
 
 thread_local! {
-    /// What is playing, as Home hands it to the cards it builds: the song's id and its album's.
-    /// Unset elsewhere: a page with its own playing mark (a track row's) draws none on its cards.
-    pub static NOW: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+    /// What plays, as the shell last saw it (`set_now`): every card on every page reads it for
+    /// its mark.
+    static NOW: RefCell<Now> = RefCell::new(Now::default());
     /// Set by Home around its rows: a row that falls short of the page's right edge grows its cards
     /// until it reaches it (D68). Read where the row is built: a lit copy keeps the size it was
     /// given.
     pub static FILL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether `item` is what plays: the song, or the album it is from.
+/// What plays: the song, the album it is from, and the playlist the queue plays from until
+/// autoplay has moved past its end (`sidebar::playing_from`).
+#[derive(Clone, Default, PartialEq)]
+pub struct Now {
+    pub song: Option<String>,
+    pub album: Option<String>,
+    pub from: Option<String>,
+}
+
+/// Keeps what plays for the cards, and redraws every window when it changed: a song change, or a
+/// play started from another playlist (rare enough that one full redraw costs nothing).
+pub(super) fn set_now(now: Now, cx: &mut App) {
+    if NOW.with_borrow(|n| *n != now) {
+        NOW.set(now);
+        cx.refresh_windows();
+    }
+}
+
+/// Whether `item` is what plays: the song, the album it is from, or the playlist the queue
+/// plays from (a playlist card's id may carry YouTube's `VL` where the queue's does not).
 pub(super) fn playing(item: &BrowseItem) -> bool {
-    NOW.with_borrow(|now| {
-        now.as_ref().is_some_and(|(song, album)| match item.kind {
-            "song" => item.id == *song,
-            "album" => album.as_deref() == Some(item.id.as_str()),
-            _ => false,
-        })
+    let bare = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
+    NOW.with_borrow(|now| match item.kind {
+        "song" => now.song.as_deref() == Some(item.id.as_str()),
+        "album" => now.album.as_deref() == Some(item.id.as_str()),
+        "playlist" => now.from.as_deref().is_some_and(|f| bare(f) == bare(&item.id)),
+        _ => false,
     })
 }
 
