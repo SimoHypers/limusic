@@ -232,6 +232,7 @@ icons!(
     FavouriteIcon,
     File01Icon,
     FavouriteIconFill,
+    FileExportIcon,
     FileImportIcon,
     FilterHorizontalIcon,
     FireIcon,

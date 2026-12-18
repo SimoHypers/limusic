@@ -26,7 +26,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Done on Linux |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
-| [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
+| [Library](#library) | Done | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
 | [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
@@ -223,7 +223,14 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       Playlists, Albums, Artists); every list of cards
       sorts (Recently added, Recently played, Most played, Title, Artist or Creator) and shows as
       a grid or a list
-- [ ] Local playlists
+- [x] Local playlists: the Tauri app's playlists on this machine list, open and play here from the
+      same profile; their labels and On Repeat's in the app's language (91236e8b)
+- [x] New in the native app (91236e8b, D108): a playlist on this machine exports as a playlist file
+      (M3U8) and any playlist file imports as one (New playlist, an empty Playlists tab, or a file
+      dropped on the window), offline; Playlists splits into All, YouTube Music and On this device
+      when there are both; an empty Playlists tab offers New playlist and Import a file (signed out
+      it says no account is needed); your own empty playlist says how to fill it, with Search; the
+      hotkey target picker marks playlists on this machine
 
 ### History
 

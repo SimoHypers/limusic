@@ -16,7 +16,7 @@ use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use innertube::{BrowseItem, SongItem};
-use limusic_core::state::{ON_REPEAT_ID, PLAYLIST_INDEX_READONLY};
+use limusic_core::state::{is_local_playlist, ON_REPEAT_ID, PLAYLIST_INDEX_READONLY};
 
 use super::super::hotkeys::{entity, keycaps, Action, Hotkeys, Note, Section as Group};
 use super::super::{keys, motion, nav, toast, widgets};
@@ -491,7 +491,24 @@ impl TargetPicker {
                                 .child(p.title.clone()),
                         )
                         .children(p.subtitle.clone().filter(|s| !s.is_empty()).map(|s| {
-                            div().min_w_0().truncate().text_xs().text_color(muted).child(s)
+                            // A playlist on this machine says so with the sidebar's mark.
+                            let local = is_local_playlist(&p.id);
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(muted)
+                                .when(local, |d| {
+                                    d.child(
+                                        widgets::icon("ComputerIcon")
+                                            .size(px(12.))
+                                            .flex_none()
+                                            .text_color(muted),
+                                    )
+                                })
+                                .child(div().min_w_0().truncate().child(s))
                         })),
                 )
                 .when(on, |d| {

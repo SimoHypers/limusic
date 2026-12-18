@@ -1,6 +1,11 @@
 //! Making and changing your own playlists: New playlist (`NewPlaylistDialog.svelte`), from the
 //! sidebar, the Library page and the picker's first row; and on the playlist page, Edit playlist
 //! (`EditPlaylistDialog.svelte`) and Delete (`routes/playlist`'s confirm).
+//!
+//! Past the web (D39): a playlist on this machine goes out as a playlist file (M3U8) and one comes
+//! back in, from New playlist or dropped on the window, so it is no longer stuck on one computer.
+
+use std::path::PathBuf;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
@@ -19,7 +24,7 @@ use limusic_core::writes::{self, LIKED_MUSIC_ID};
 use super::detail::DetailPage;
 use super::nav::{self, Page};
 use super::tracks::Hi;
-use super::widgets::{button, cover, dialog_footer, icon};
+use super::widgets::{button, cover, dialog_footer, dialog_footer_icon, ghost, icon};
 use super::{motion, toast};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -203,14 +208,37 @@ impl Render for NewPlaylist {
                         .items_start()
                         .gap_2()
                         .child(icon("ComputerIcon").size(px(14.)).mt(px(1.)).text_color(muted))
-                        .child(note(t("dialogs.new_playlist.device_only"))),
+                        .child(note(t("dialogs.new_playlist.device_desc")).flex_1().min_w_0()),
                 )
             })
-            .child(dialog_footer(
-                t(if self.creating { "common.loading" } else { "common.create" }),
-                off,
-                cx.listener(|this, _, window, cx| this.create(window, cx)),
-            ))
+            .child(
+                // The way in for a playlist made elsewhere; it wraps over the buttons when a
+                // language runs long.
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("new-import")
+                            .custom(ghost(muted, cx))
+                            .icon(Icon::new(Hi("FileImportIcon")))
+                            .label(t("library.import_file"))
+                            .h(px(36.))
+                            .px_3()
+                            .tooltip(t("library.import_file_tooltip"))
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                                pick_file(cx);
+                            }),
+                    )
+                    .child(div().ml_auto().child(dialog_footer_icon(
+                        t(if self.creating { "common.loading" } else { "common.create" }),
+                        Some("PlusSignIcon"),
+                        off,
+                        cx.listener(|this, _, window, cx| this.create(window, cx)),
+                    ))),
+            )
     }
 }
 
@@ -221,12 +249,7 @@ fn made(id: String, title: String, local: bool, songs: Vec<SongItem>, partial: b
     let st = nav::state(cx);
     let library = cx.global::<nav::Ui>().library.clone();
     let item = if local {
-        let fresh: Vec<BrowseItem> = st
-            .db
-            .local_playlists()
-            .iter()
-            .map(|p| limusic_core::pages::local_playlist_card(&st, p))
-            .collect();
+        let fresh = crate::model::local_playlists(&st);
         let item = fresh.iter().find(|p| p.id == id).cloned();
         library.update(cx, |l, cx| {
             l.set_local(fresh);
@@ -257,6 +280,120 @@ fn made(id: String, title: String, local: bool, songs: Vec<SongItem>, partial: b
     // Adding says what happened on its own ("Added to ..."), which covers the creation too. A new
     // playlist holds nothing yet, so there is no duplicates step to ask.
     super::picker::add(songs, vec![item], super::picker::Mode::Skip, partial, cx);
+}
+
+/// Save a playlist on this machine as a playlist file, where the user picks.
+fn export_file(id: String, title: String, cx: &mut App) {
+    let dir = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let target = cx.prompt_for_new_path(&dir, Some(&format!("{}.m3u8", file_name(&title))));
+    let st = nav::state(cx);
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = target.await else { return };
+        let got =
+            limusic_core::rt::spawn_blocking(move || limusic_core::m3u::export(&st.db, &id, &path))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+        cx.update(|cx| match got {
+            Ok(()) => toast::success(cx, tf("library.export_file_done", &[("title", &title)])),
+            Err(e) => toast::error(cx, e),
+        });
+    })
+    .detach();
+}
+
+/// A playlist's name as a file name: what no file system takes becomes a space.
+fn file_name(title: &str) -> String {
+    let bad = |c: char| {
+        c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+    };
+    let mut name = String::new();
+    for c in title.chars().map(|c| if bad(c) { ' ' } else { c }).take(120) {
+        // Linux holds 255 bytes a name, `.m3u8` included; 120 characters of CJK are 360.
+        if name.len() + c.len_utf8() > 240 {
+            break;
+        }
+        name.push(c);
+    }
+    let name = name.trim();
+    // Windows keeps device names for itself, whatever follows the first dot.
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    // A name of dots alone is no file name on any system.
+    match name.trim_matches('.') {
+        "" => "playlist".into(),
+        _ if device => format!("{name} playlist"),
+        _ => name.into(),
+    }
+}
+
+/// "Import a file": pick a playlist file and make a playlist on this machine from it.
+pub(super) fn pick_file(cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t("library.import_file_pick").into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else { return };
+        if let Some(path) = paths.into_iter().next() {
+            cx.update(|cx| import_file(path, cx));
+        }
+    })
+    .detach();
+}
+
+/// Whether a dropped or picked file is a playlist file rather than a Spotify export.
+pub(super) fn is_playlist_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u") || e.eq_ignore_ascii_case("m3u8"))
+}
+
+/// Make a playlist on this machine from a playlist file, then open it. Offline: a YouTube entry
+/// keeps its video id, a file plays only when the Local tab knows it.
+pub(super) fn import_file(path: PathBuf, cx: &mut App) {
+    let st = nav::state(cx);
+    let job = limusic_core::rt::spawn_blocking(move || limusic_core::m3u::import(&st.db, &path));
+    cx.spawn(async move |cx| {
+        let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+        cx.update(|cx| match got {
+            Ok(done) => imported(done, cx),
+            Err(e) => toast::error(
+                cx,
+                match e.as_str() {
+                    limusic_core::m3u::EMPTY => t("library.import_file_empty"),
+                    limusic_core::m3u::TOO_BIG => t("library.import_file_too_big"),
+                    _ => e,
+                },
+            ),
+        });
+    })
+    .detach();
+}
+
+fn imported(done: limusic_core::m3u::Imported, cx: &mut App) {
+    let st = nav::state(cx);
+    let library = cx.global::<nav::Ui>().library.clone();
+    library.update(cx, |l, cx| {
+        l.set_local(crate::model::local_playlists(&st));
+        cx.notify();
+    });
+    super::rating::reindex(cx);
+    let title = done.title.as_str();
+    let mut said = match done.added {
+        1 => tf("library.import_file_done_one", &[("title", title)]),
+        n => tf("library.import_file_done", &[("count", &n.to_string()), ("title", title)]),
+    };
+    if done.missing > 0 {
+        said.push(' ');
+        said += &tf("library.import_file_missing", &[("count", &done.missing.to_string())]);
+    }
+    toast::success(cx, said);
+    nav::go(Page::Playlist(done.id), cx);
 }
 
 fn blank() -> BrowseItem {
@@ -301,7 +438,7 @@ pub(super) fn owner_items(
     cx: &App,
 ) -> PopupMenu {
     let danger = cx.theme().danger;
-    menu.item(
+    let menu = menu.item(
         PopupMenuItem::new(t("player.edit_playlist"))
             .icon(Icon::new(Hi("PencilEdit02Icon")))
             .on_click(move |_, window, cx| {
@@ -310,8 +447,19 @@ pub(super) fn owner_items(
                 };
                 open_edit(seed, page.clone(), window, cx);
             }),
-    )
-    .item(
+    );
+    let menu = match is_local_playlist(&id) {
+        true => menu.item(
+            PopupMenuItem::new(t("library.export_file"))
+                .icon(Icon::new(Hi("FileExportIcon")))
+                .on_click({
+                    let (id, title) = (id.clone(), title.clone());
+                    move |_, _, cx| export_file(id.clone(), title.clone(), cx)
+                }),
+        ),
+        false => menu,
+    };
+    menu.item(
         PopupMenuItem::element(move |_, _| {
             div().text_color(danger).child(t("player.delete_playlist"))
         })
@@ -953,7 +1101,18 @@ fn delete(id: String, busy: std::rc::Rc<std::cell::Cell<bool>>, window: &mut Win
 
 #[cfg(test)]
 mod tests {
-    use super::owned_by;
+    use super::{file_name, owned_by};
+
+    #[test]
+    fn a_title_makes_a_file_name_every_system_takes() {
+        assert_eq!(file_name("AC/DC: Best?"), "AC DC  Best");
+        assert_eq!(file_name(" .. "), "playlist");
+        assert_eq!(file_name("Road trip"), "Road trip");
+        assert_eq!(file_name("con"), "con playlist");
+        assert_eq!(file_name("COM1.mix"), "COM1.mix playlist");
+        assert_eq!(file_name("Console"), "Console");
+        assert_eq!(file_name(&"\u{591c}".repeat(100)).len(), 240);
+    }
 
     #[test]
     fn owner_line_matches_whole_names() {
