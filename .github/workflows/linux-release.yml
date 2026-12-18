@@ -294,7 +294,11 @@ jobs:
         run: |
           set -euo pipefail
           APPDIR=target/release/bundle/appimage/limusic.AppDir
-          HOST_BASELINE="ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libresolv.so.2 libgcc_s.so.1
+          # The loader every Linux binary needs is named after the architecture, so both names are
+          # listed: only one of them can appear on a given build, and the ARM64 leg would otherwise
+          # report a loader it cannot assume as missing from the bundle.
+          HOST_BASELINE="ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 libc.so.6 libm.so.6 libresolv.so.2
+            libgcc_s.so.1
             libstdc++.so.6 libGL.so.1 libEGL.so.1 libGLX.so.0 libGLdispatch.so.0 libOpenGL.so.0
             libdrm.so.2 libgbm.so.1 libwayland-client.so.0 libX11.so.6
             libX11-xcb.so.1 libxcb.so.1 libxcb-dri3.so.0 libexpat.so.1 libfontconfig.so.1

@@ -120,11 +120,17 @@ step "host libraries the app dlopens still load with the AppDir on the path"
 # which must find the host's driver because only the host's kernel and Mesa agree on it.
 # Only host files matter here: anything whose soname we also bundle is resolved to *our* copy at
 # runtime, so the host's version of it is never loaded and a failure on it means nothing.
+# The multiarch directory is named after the architecture (`x86_64-linux-gnu` on Intel,
+# `aarch64-linux-gnu` on ARM), so it is globbed instead of named: on the ARM64 release leg the
+# Intel path does not exist, and a list that only names one of them probes nothing there while
+# still printing "clean". An unmatched glob stays literal and the -d test skips it.
 BROKEN=0
-for d in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib; do
+PROBED=0
+for d in /usr/lib/*-linux-gnu* /usr/lib64 /usr/lib; do
   [ -d "$d" ] || continue
   for f in "$d"/libEGL_*.so.[0-9] "$d"/libGLX_*.so.[0-9] "$d"/libgbm.so.[0-9] "$d"/dri/*.so; do
     [ -f "$f" ] || continue
+    PROBED=$((PROBED + 1))
     [ -e "$APPDIR/usr/lib/$(basename "$f")" ] && continue
     with=$(LD_LIBRARY_PATH="$APPDIR_LD" ldd -r "$f" 2>&1 | grep -E 'undefined symbol|not found' | sort -u)
     [ -n "$with" ] || continue
@@ -138,10 +144,12 @@ for d in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib; do
     done | sort -u
   done
 done
-if [ "$BROKEN" = 1 ]; then
+if [ "$PROBED" = 0 ]; then
+  bad "no host graphics libraries found under /usr/lib/*-linux-gnu*, /usr/lib64 or /usr/lib: this check would pass without looking at anything"
+elif [ "$BROKEN" = 1 ]; then
   bad "the AppDir breaks host libraries the app loads at runtime — drop the shadowing library from the AppDir in scripts/fix-appdir-tls.sh"
 else
-  echo "   clean"
+  echo "   clean ($PROBED host libraries probed)"
 fi
 
 step "the TLS stack can reach this host's trust anchors"
