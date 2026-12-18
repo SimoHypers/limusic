@@ -262,8 +262,12 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         });
                         cx.set_global(rating::Ratings::load(&state.db));
                     }
-                    if name.starts_with("video-") {
-                        video::on_event(&video::videos(cx), &name, v.as_str(), cx);
+                    // No video model until the first window: a start in the tray makes it later.
+                    // shortcut: a video that fails before that window is not marked failed;
+                    // keep such events in `Main` if its stage is ever seen waiting.
+                    let videos = cx.try_global::<video::Handle>().map(|h| h.videos.clone());
+                    if let Some(videos) = videos.filter(|_| name.starts_with("video-")) {
+                        video::on_event(&videos, &name, v.as_str(), cx);
                     }
                     if name == "rating" {
                         if let Some(id) = v["videoId"].as_str() {
@@ -498,10 +502,11 @@ pub(crate) fn show_main(cx: &mut App) {
     }
     let Some(at) = main.tray else { return mini::back(cx) };
     let models = main.models.clone();
-    let first = cx.global_mut::<Main>().first.take();
-    let opening = first.is_some();
-    let init = move |window: &mut Window, cx: &mut App| {
-        if let Some(first) = first {
+    let opening = main.first.is_some();
+    // Taken only once the window is being built, so a window that fails to open leaves it for
+    // the next try.
+    let init = |window: &mut Window, cx: &mut App| {
+        if let Some(first) = cx.global_mut::<Main>().first.take() {
             first(window, cx)
         }
     };
@@ -514,8 +519,6 @@ pub(crate) fn show_main(cx: &mut App) {
             }
         }
         // Still in the tray, which can try again.
-        // shortcut: a first window that fails to open takes the video setup with it, so music
-        // videos play without pictures until a restart; keep it in `Main` if this is ever seen.
         Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
     }
 }

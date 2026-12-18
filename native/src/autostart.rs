@@ -78,11 +78,22 @@ pub fn set(on: bool) -> Result<(), String> {
 /// on with no entry is left alone otherwise: the user may have turned it off there on purpose.
 pub fn sync(db: &limusic_core::db::Db) {
     let Some(entry) = entry() else { return };
-    let on = entry.is_enabled().unwrap_or(false);
+    let on = entry.is_enabled().unwrap_or(false) && !hidden();
     if on {
         if let Err(e) = entry.enable() {
             tracing::warn!("autostart: could not repoint the login entry: {e}");
         }
     }
     db.set_setting("autostart", if on { "true" } else { "false" });
+}
+
+/// A Linux entry the desktop's own settings switched off keeps its file with `Hidden=true`, which
+/// `is_enabled` does not read: it is off, and repointing it would rewrite it on.
+/// shortcut: auto-launch keeps the entry in `~/.config/autostart` even when `XDG_CONFIG_HOME`
+/// points elsewhere, as the Tauri app does; write the Linux entry here if that is ever reported.
+fn hidden() -> bool {
+    cfg!(target_os = "linux")
+        && dirs::home_dir()
+            .and_then(|h| std::fs::read_to_string(h.join(".config/autostart/limusic.desktop")).ok())
+            .is_some_and(|f| f.lines().any(|l| l.trim() == "Hidden=true"))
 }
