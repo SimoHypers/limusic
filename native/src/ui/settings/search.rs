@@ -186,7 +186,10 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::Themes,
         Some("settings.sections.interface"),
-        &[("settings.themes.roundness", Some("settings.themes.roundness_hint"), None)],
+        &[
+            ("settings.themes.roundness", Some("settings.themes.roundness_hint"), None),
+            ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
+        ],
     ),
     (
         Tab::Themes,

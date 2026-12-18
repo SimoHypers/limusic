@@ -2035,6 +2035,36 @@ frames at the rate it moves a pixel or at a fixed tick (Home's light, D58), neve
 hid caps the gap it counts, as here and in `sky`.
 
 
+### D103. Zoom is GPUI's own scale, and a size counts only where the window's floor fits the screen (2026-12-18, the maintainer asked for zoom far beyond the web's)
+**Decision:** the app zooms by multiplying the screen's scale factor inside GPUI. GPUI itself is
+vendored (`vendor/gpui-fast`, marked `LIMUSIC`) with `Window::set_zoom`: the window lays out in its
+own larger or smaller pixels and paints them at the screen's resolution, so text, icons, covers and
+video stay sharp at every size. Everything inside the window is in those pixels:
+`viewport_size`, pointer and touch positions, scroll distances in pixels, `resize`, the minimum size
+given at open, IME boxes, the client inset and input region of a client-drawn frame, macOS's window
+buttons. `bounds`, `window_bounds` and displays stay in the screen's pixels, which is what restoring
+and placing windows needs. The platform's events are converted once, where they enter the window
+(`on_input`), because GPUI sends the gestures it recognizes through `dispatch_event` again. The
+window's minimum moves with the zoom through a new `PlatformWindow::set_minimum_size` (Wayland,
+X11 and Windows; macOS keeps its first minimum until its backend is vendored). `ui/zoom.rs` owns the
+setting (`native_zoom`, carried by backups): thirteen steps, the web's ten plus 200, 250 and 300%. A
+step counts only when the floor (640 by 620, #703) grown by it fits the screen the window is on; a
+smaller screen draws the largest size that fits and the chosen one comes back on a bigger screen.
+Ctrl+plus, minus and 0, Ctrl and the wheel, and a touchpad's pinch zoom; a bubble under the titlebar
+shows the size with a step either way and the reset; Settings › Appearance has the web's stepper,
+its plus greyed out with the reason where the screen has no room. The mini player keeps its card's
+size and grows on screen with the zoom.
+**Why:** the web zooms the page, and GPUI has nothing like it: about 1,560 sizes are `px()` and
+only two are `rems`, so a rem size would scale almost nothing. A scale factor scales everything at
+once and costs nothing per frame. The web's ceiling of 175% was a guess at where the layout broke;
+tying the steps to the floor fitting the screen removes the guess, so a 4K screen left at 100%
+(#243) can go to 300% and a 1366 by 768 laptop stops at 110%.
+**Binds:** layout reads `viewport_size()`, never `window.bounds().size` (the kit's eight reads of it
+are patched); window sizes handed to `resize` are the window's own pixels, while `WindowOptions`
+bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
+`set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that
+must sit on screen (not in the window) converts with `window.zoom()`.
+
 ### D104. Global hotkeys reach the app on every desktop, and a press says what it did (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
 **Decision:** the bindings stay where the Tauri app keeps them (core's `global_hotkeys`, shared, its
 action names frozen); an action only this app has (Like song) keeps its key in `native_hotkeys`. Keys

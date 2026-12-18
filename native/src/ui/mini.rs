@@ -93,9 +93,9 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
     }
     let keep = models.clone();
     let st = nav::state(cx);
-    let (w, h) =
-        if st.db.get_setting(COMPACT_KEY).as_deref() == Some("true") { COMPACT } else { FULL };
-    let sz = size(px(w), px(h));
+    // The card's size on screen grows with the zoom the main window is drawn at.
+    let z = super::zoom::drawn(main, cx);
+    let sz = card_size(cx).map(|d| d * z);
     // The last spot while it is still on a display (one can be unplugged between sessions),
     // otherwise the bottom-right corner of the main window's display, inside its work area.
     let corner = main.display(cx).map(|d| {
@@ -115,7 +115,7 @@ pub fn open(models: Models, main: &mut Window, cx: &mut App) {
     let kind = if cfg!(target_os = "linux") { WindowKind::Normal } else { WindowKind::PopUp };
     // On Wayland not resizable means a fixed size (the vendored backend, D92), which is what makes
     // a tiling compositor float it, as it floats the Tauri widget; it would tile it otherwise.
-    let opened = cx.open_window(options(kind, bounds, display_id), build(models));
+    let opened = cx.open_window(options(kind, bounds, display_id), build(models, z));
     match opened {
         // The main window stays up: a failed widget must not leave the app with no window.
         Err(e) => toast::error(cx, e.to_string()),
@@ -200,8 +200,9 @@ fn start_move(window: &Window) {
     }
 }
 
-fn build(models: Models) -> impl FnOnce(&mut Window, &mut App) -> Entity<MiniPlayer> {
+fn build(models: Models, zoom: f32) -> impl FnOnce(&mut Window, &mut App) -> Entity<MiniPlayer> {
     move |window, cx| {
+        window.set_zoom(zoom, cx);
         // Closed from the desktop (a WM shortcut): back to the app, never an app with no window.
         window.on_window_should_close(cx, |_, cx| {
             cx.defer(back);
@@ -269,9 +270,15 @@ pub fn back(cx: &mut App) {
 /// top-left corner stays put (the bottom-left on macOS), where the Tauri app holds it against the
 /// nearest screen edges.
 fn set_compact(compact: bool, window: &mut Window, cx: &mut App) {
-    let (w, h) = if compact { COMPACT } else { FULL };
-    window.resize(size(px(w), px(h)));
     nav::state(cx).db.set_setting(COMPACT_KEY, if compact { "true" } else { "false" });
+    window.resize(card_size(cx));
+}
+
+/// The card's size, full or compact, in its own pixels (`resize` grows it by the zoom).
+pub(super) fn card_size(cx: &App) -> Size<Pixels> {
+    let compact = nav::state(cx).db.get_setting(COMPACT_KEY).as_deref() == Some("true");
+    let (w, h) = if compact { COMPACT } else { FULL };
+    size(px(w), px(h))
 }
 
 /// Remember where the widget sits. Wayland tells no client where its window is, so not there.

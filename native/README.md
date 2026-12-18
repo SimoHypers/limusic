@@ -206,8 +206,8 @@ Rules that hold for every change:
 - No hardcoded colours, strings or icons (D7). Colours come from the theme, text goes through
   `t("key")` with the English string added to `ui/src/lib/locales/en.json` (only that file; the
   other languages come from Weblate), icons are HugeIcons exported with `native/icons.mjs`.
-- GPUI and GPUI Kit are pinned exactly (D4); GPUI Kit is vendored with a few patches marked
-  `LIMUSIC` (D37). Don't bump either one as part of another change. Their online docs describe
+- GPUI and GPUI Kit are pinned exactly (D4); both are vendored with a few patches marked
+  `LIMUSIC` (D37, D103). Don't bump either one as part of another change. Their online docs describe
   newer versions, so check every API in the pinned source first.
 - Go easy on YouTube while testing: a handful of plays, no scripts looping over many videos. If
   YouTube answers "Sign in to confirm you're not a bot", stop; that flag sits on your IP.
@@ -229,6 +229,7 @@ New feature ideas that the Tauri app doesn't have go to
 | [AGENTS.md](AGENTS.md) | The same rules, written for AI coding tools (Claude Code reads it through `CLAUDE.md`) |
 | `src/` | The app. `ui/` holds the screens, `theme.rs` reads the look from the web UI's CSS |
 | `vendor/gpui-component` | GPUI Kit 0.9.1 with the tab patches (D37) |
+| `vendor/gpui-fast` | GPUI 0.1.15 with the zoom (D103) |
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from the web UI's packages |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |

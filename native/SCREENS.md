@@ -227,6 +227,11 @@ the pinned crate.
     drag: one that must also work by pen or finger listens for `TouchDragEvent` and claims it at
     `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
     is not a scroll (the volume) returns early on `ScrollSource::Touch`.
+21. **The window has a zoom; lay out in its own pixels** (D103). `viewport_size()`, positions and
+    `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
+    window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
+    `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
+    100% too: a fixed `px` height that relied on the window's real size shows it first.
 
 ## 5. Recipe: porting a page
 

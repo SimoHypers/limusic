@@ -181,8 +181,9 @@ impl DeferredMenu {
         deferred(
             anchored().child(
                 div()
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
+                    // LIMUSIC: the window's own size, not its size on screen (the zoom, D103).
+                    .w(window.viewport_size().width)
+                    .h(window.viewport_size().height)
                     .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
