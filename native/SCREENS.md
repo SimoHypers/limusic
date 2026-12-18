@@ -741,6 +741,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A setting several windows draw (the skip lengths in the bar, theater and the mini player) is a
   `Global` set on change, then `cx.refresh_windows()`:** cached views and popovers draw again from
   it, with no observer in each view (`episode::set_length`, D109).
+- **Whether a list row is on screen: ask the list after it lays out, not in its scroll handler.**
+  The handler never runs as the page opens, so a dock waiting on it showed only after the first
+  scroll. A `canvas` drawn after the list calls `bounds_for_item(row)` in prepaint (`None`: never
+  measured, so off screen) and hands the answer over in `cx.defer`; start from "on screen" so
+  nothing flashes (`detail::watch_picks`, D113).
 - **A feature that adds rows to a page's list lives in a child module of the page** (`detail/picks.rs`
   beside `detail.rs`): it reaches the page's private `Row`, data and fields, so the rows, their
   state and the methods that change them sit together, and the page file grows by a match arm
