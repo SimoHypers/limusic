@@ -2001,3 +2001,18 @@ is one the listener chose, so none goes without them saying so.
 **Binds:** a new place that can pin something calls `shortcuts::menu_entry`. Home's own rows still
 send nothing to YouTube; the picker asks for the library's albums and artists only as the Library
 page would.
+
+### D101. No window of the app is held to 30 fps when it loses focus (2026-12-18, tester report)
+**Decision:** the main window and the mini player open with `inactive_frame_interval: None`.
+**Why:** GPUI's `WindowOptions` default caps an unfocused window at 30 fps (D25 found it in the
+probe, but only the probe turned it off). A tester on Windows 11 saw the lyrics and theater mode
+drop frames as soon as another app took focus or the window sat on a second monitor, which is how a
+music player is mostly watched. The mini player is almost never the focused window, so it ran at
+30 fps nearly all the time. The cap only slows frames something already asked for: an idle window
+draws nothing either way, and the sky's drift already stops when the window is inactive. GPUI's
+other two caps stay (30 fps in the system's low power mode, 60 under thermal pressure).
+**Cost:** a window covered by another but not minimized keeps drawing what moves at the display's
+rate on Windows, where GPUI has no occlusion signal (a Wayland compositor stops asking for frames of
+a hidden surface). Before, that was 30 fps.
+**Binds:** every window the app opens sets `inactive_frame_interval: None`. Something that animates
+for no one while the window is inactive stops itself, as the sky does (`is_window_active`).
