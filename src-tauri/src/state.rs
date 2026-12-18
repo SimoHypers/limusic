@@ -705,10 +705,11 @@ impl AppState {
             self.link_continue_here().await;
         }
         let switching = self.casting();
-        let position = match switching {
-            true => self.cast.position().unwrap_or_else(|| self.current_position()),
-            false => self.current_position(),
-        };
+        // From another device: where it was. From this computer: read at the load, since mpv
+        // plays on through the connect and the resolve, and starting the device from here would
+        // send the music seconds back.
+        let position =
+            switching.then(|| self.cast.position().unwrap_or_else(|| self.current_position()));
         let playing = self.is_playing.load(Ordering::Relaxed);
         self.cast.connect(id).await?;
         // mpv keeps playing until the device has the music (`Signal::Synced`), but nothing it
@@ -726,8 +727,8 @@ impl AppState {
         Ok(())
     }
 
-    /// Hand the device the current track at `position`, then the next one.
-    async fn cast_handover(self: &Arc<Self>, position: f64, playing: bool) {
+    /// Hand the device the current track at `position` (`None`: where mpv is), then the next one.
+    async fn cast_handover(self: &Arc<Self>, position: Option<f64>, playing: bool) {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         // An empty queue: the device waits for the first play.
         let Some(item) = self.current_item().await else { return };
@@ -751,6 +752,11 @@ impl AppState {
             }
             return;
         };
+        // mpv's events stop reaching the pump once the cast is up, so its own clock says where
+        // it is now.
+        let position = position
+            .or_else(|| self.player.clock().filter(|_| !self.player.is_idle()))
+            .unwrap_or_else(|| self.current_position());
         self.cast.load(media, position, playing);
         self.latest_position.store(position.to_bits(), Ordering::SeqCst);
         self.prime_lookahead(gen).await;
