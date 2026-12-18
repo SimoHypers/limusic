@@ -2223,3 +2223,21 @@ in order or searched, a grid of songs could not be played, and every reopen show
 again. The mark only showed on Home and Library, and never on a playlist being played.
 **Binds:** a new card face reads `cards::playing` and sets nothing; a page never sets `NOW`. A new
 browse grid opens `Page::Grid` (D45) and gets these tools with it.
+
+### D113. Recent dates read in words, and a suggestion's place passes to the next one (2026-12-18, packet B1: better than the Tauri app)
+**Decision:** a list's Date added reads "Today", "Yesterday", then the weekday for the rest of the
+week, then the date ("Aug 17, 2025"); pointing at it gives the full date and time
+(`tracks::added_label`, `columns.added_at`). The suggestions under a playlist you own
+(`detail/picks.rs`) keep ten rows: a picked row shows Added for 450 ms, then the next suggestion
+already fetched takes its place, and YouTube is asked again only when that supply runs out or on
+Refresh; the song lands in the list above, lit for a moment. A refused pick goes back to its own
+place. The dock for a long playlist is a view the shell draws above the hover layer, gone while
+selecting. An artist's "Appears on" sits with the releases, ahead of the related artists, and is
+kept for the session per artist. Rows' explicit mark says "Explicit" on hover; "Added by" names who.
+**Why:** the web wrote every date the same way, so what went in this week did not stand out; its
+shelf shrank under the pointer with each pick until it refetched; its Appears on came after the
+related artists, and cost a second browse on every visit.
+**Binds:** a new date column in a list follows `added_label` and puts the full date and time in its
+tooltip. A row with a trailing action of its own uses `RowOpts.add` with `tracks::pick_row` (or
+`row_face_with` in a panel drawn in place), and a row on a tinted card sets `RowOpts.card` so its lit
+copy is painted on the card's tint.
