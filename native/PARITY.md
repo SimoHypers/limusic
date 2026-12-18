@@ -368,8 +368,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
       "115%" and commas for now)
 - [ ] LRC save and load
 - [ ] Rate and report
-- [ ] Lyric settings: sources list, enhanced lyrics card, cover-line switches
-- [ ] Whole-line highlighting switch (#825, from dev 2026-12-12)
+- [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches
+      (c6c7a300)
+- [x] Whole-line highlighting switch (#825, from dev 2026-12-12) (c6c7a300)
+- [ ] Lyric styling: a design of its own in place of the Tauri app's Enhanced Lyrics card and its
+      animation, highlight, intensity and glow settings, not a port (D114)
 
 ### Music videos
 
@@ -560,7 +563,7 @@ Windows and macOS are under [Platforms](#platforms).
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
       screen has no room (e560c991)
-- [ ] Appearance: matugen, app icon, header blur, now-playing pill, lyric styling
+- [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
