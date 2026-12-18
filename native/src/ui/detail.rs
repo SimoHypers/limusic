@@ -203,13 +203,9 @@ impl DetailPage {
         let list = ListState::new(1, ListAlignment::Top, px(800.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
-            let end = ev.visible_range.end;
-            let _ = this.update(cx, |this, cx| {
-                this.saw_picks(end, cx);
-                if end + 20 >= ev.count {
-                    this.load_more(cx);
-                }
-            });
+            if ev.visible_range.end + 20 >= ev.count {
+                let _ = this.update(cx, |this, cx| this.load_more(cx));
+            }
         });
         let mut me = DetailPage {
             state,
@@ -3297,6 +3293,7 @@ impl Render for DetailPage {
                 .pb(px(super::BAR_H)),
             )
             .children(pinned)
+            .children(self.watch_picks(cx))
     }
 }
 

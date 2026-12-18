@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
-    KeyDownEvent, SharedString, Subscription, WeakEntity, Window,
+    canvas, div, prelude::*, px, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
+    Hsla, KeyDownEvent, SharedString, Subscription, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::ContextMenuExt as _;
@@ -175,8 +175,9 @@ impl DetailPage {
             return;
         }
         let hidden = self.state.db.get_setting(HIDDEN_KEY).as_deref() == Some("true");
-        let inline = p.continuation.is_none();
-        self.picks = Some(Picks::new(id.clone(), p.suggestions.clone(), hidden, inline));
+        // Taken as on screen until the list has laid out and `watch_picks` says, so the pill never
+        // flashes up over a shelf that is there from the start.
+        self.picks = Some(Picks::new(id.clone(), p.suggestions.clone(), hidden, true));
         self.load_picks(cx);
     }
 
@@ -348,16 +349,38 @@ impl DetailPage {
         }
     }
 
-    /// The list scrolled: whether the shelf is on screen, which sends the dock away.
-    pub(super) fn saw_picks(&mut self, end: usize, cx: &mut Context<Self>) {
-        let head = self.rows.iter().position(|r| matches!(r, Row::PicksHead));
+    /// Whether the shelf is on screen, which sends the dock away (the web's `IntersectionObserver`,
+    /// which answers on mount as well as on scroll).
+    fn saw_picks(&mut self, seen: bool, cx: &mut Context<Self>) {
         let Some(p) = &mut self.picks else { return };
-        let seen = head.is_some_and(|h| end > h);
         if seen != p.in_view {
             p.in_view = seen;
             p.open &= !seen;
             cx.notify();
         }
+    }
+
+    /// Drawn over the page after its list: once the list has laid out (the page opening, a scroll,
+    /// rows changing), whether the shelf's header is on screen above the player bar's card. A row
+    /// never measured is off screen.
+    pub(super) fn watch_picks(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.picks.as_ref()?;
+        let head = self.rows.iter().position(|r| matches!(r, Row::PicksHead));
+        let (list, page) = (self.list.clone(), cx.entity().downgrade());
+        let watch = canvas(
+            move |b, _, cx| {
+                let bottom = b.bottom() - px(crate::ui::foot(cx));
+                let seen = head
+                    .and_then(|h| list.bounds_for_item(h))
+                    .is_some_and(|r| r.top() < bottom && r.bottom() > b.top());
+                // Prepaint draws nothing new (gpui-fast ignores a notify while drawing): after it.
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |p, cx| p.saw_picks(seen, cx));
+                });
+            },
+            |_, _, _, _| {},
+        );
+        Some(watch.absolute().top_0().left_0().size_full().into_any_element())
     }
 
     /// The shelf's rows in the list: its header, a suggestion, its foot.
