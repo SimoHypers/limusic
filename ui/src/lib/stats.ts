@@ -29,7 +29,7 @@ export interface Bar {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /** All time draws days until the history is about three months long, months after that. */
 const DAILY_UP_TO = 92;

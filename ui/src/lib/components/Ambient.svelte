@@ -114,8 +114,10 @@
 			const b = el.getBoundingClientRect();
 			origin = { x: c.left, y: c.top };
 			pic = { x: b.left - c.left, y: b.top - c.top, w: b.width, h: b.height };
-			// rounded-2xl, as NowPlaying draws the picture.
-			radius = parseFloat(getComputedStyle(document.documentElement).fontSize);
+			// The picture's corners as drawn: rounded-2xl follows the Roundness setting, so a fixed
+			// 1rem left the page background showing between glow and picture at high roundness (#411).
+			const round = el.querySelector('.rounded-2xl');
+			radius = round ? parseFloat(getComputedStyle(round).borderTopLeftRadius) || 0 : 0;
 			const w = Math.round(c.width);
 			const h = Math.round(c.height);
 			if (canvas.width !== w || canvas.height !== h) {

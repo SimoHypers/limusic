@@ -41,10 +41,10 @@ export const CELL: Record<Exclude<TrackColumn, 'duration'>, string> = {
 	mine: 'w-16 shrink-0 text-right'
 };
 
-/** The narrowest list, in px, each column still shows in (40, 44 and 52rem). They keep the title
- *  readable with every column on, and give way in the order the columns matter: Date added first,
- *  then Your plays, then Album. */
-const MIN_PX: Partial<Record<TrackColumn, number>> = { album: 640, mine: 704, added: 832 };
+/** The narrowest list, in px, each column still shows in (32, 40, 44 and 52rem). They keep the
+ *  title readable with every column on, and give way in the order the columns matter: Date added
+ *  first, then Your plays, then Album, then Added by. */
+const MIN_PX: Partial<Record<TrackColumn, number>> = { by: 512, album: 640, mine: 704, added: 832 };
 
 /**
  * The columns that fit a list `px` wide.

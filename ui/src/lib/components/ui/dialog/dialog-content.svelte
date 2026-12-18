@@ -16,17 +16,20 @@
 		portalProps,
 		children,
 		showCloseButton = true,
+		stacked = false,
 		onInteractOutside,
 		...restProps
 	}: WithoutChildrenOrChild<DialogPrimitive.ContentProps> & {
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof DialogPortal>>;
 		children: Snippet;
 		showCloseButton?: boolean;
+		/** Opened over another dialog: the backdrop has to dim that one too. */
+		stacked?: boolean;
 	} = $props();
 </script>
 
 <DialogPortal {...portalProps}>
-	<Dialog.Overlay />
+	<Dialog.Overlay {stacked} />
 	<!-- Centred by the flex wrapper, never with translate(-50%, -50%): a half-pixel transform
 	     offset (any dialog with an odd height) is not pixel-snapped, so WebKitGTK's compositor
 	     resamples the whole layer and the text goes soft. See issue #75. Not inset-0 + m-auto +

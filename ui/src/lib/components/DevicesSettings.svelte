@@ -11,6 +11,7 @@
 		SmartPhone01Icon
 	} from '@hugeicons/core-free-icons';
 	import { Button } from '$lib/components/ui/button';
+	import { Switch } from '$lib/components/ui/switch';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as api from '$lib/api';
@@ -36,8 +37,17 @@
 	let confirmOpen = $state(false);
 	let menuFor = $state<string | null>(null);
 
+	/// Why the last pairing attempt stopped (src-tauri/src/devicelink.rs `failed`), as a message key.
+	const failed = $derived(
+		link.status === 'unsupported'
+			? 'settings.devices.unsupported'
+			: link.status === 'unreachable'
+				? 'settings.devices.unreachable'
+				: null
+	);
+
 	$effect(() => {
-		if (link.pairing || link.status === 'unsupported' || link.error) requested = false;
+		if (link.pairing || failed || link.error) requested = false;
 	});
 	$effect(() => {
 		if (!link.pairing) return;
@@ -66,6 +76,10 @@
 
 	function run(p: Promise<void>) {
 		p.catch((e) => toast.error(String(e)));
+	}
+	function share(d: LinkDevice, on: boolean) {
+		d.share = on;
+		run(api.linkSetSharing(d.id, on));
 	}
 	function startPairing() {
 		requested = true;
@@ -290,11 +304,27 @@
 								link.isPlaying ? t('settings.devices.playing') : t('settings.devices.paused')
 							)}
 						{/if}
+						<div class="mt-3 flex items-center justify-between gap-4 border-t pt-3">
+							<div class="min-w-0">
+								<p class="text-sm">{t('settings.devices.share')}</p>
+								<p class="text-xs text-muted-foreground">{t('settings.devices.share_hint')}</p>
+								{#if d.share && d.theyShare === false}
+									<p class="mt-1 text-xs font-medium text-foreground">
+										{t('settings.devices.share_off_there', { name: d.name })}
+									</p>
+								{/if}
+							</div>
+							<Switch
+								checked={d.share === true}
+								aria-label={t('settings.devices.share')}
+								onCheckedChange={(on) => share(d, on)}
+							/>
+						</div>
 					</div>
 				{/each}
 			</div>
-			{#if link.status === 'unsupported'}
-				<p class="mt-3 px-1 text-sm text-destructive">{t('settings.devices.unsupported')}</p>
+			{#if failed}
+				<p class="mt-3 px-1 text-sm text-destructive">{t(failed)}</p>
 			{:else if link.status === 'connecting'}
 				<p class="mt-3 px-1 text-xs text-muted-foreground">{t('settings.devices.connecting')}</p>
 			{/if}
@@ -304,13 +334,13 @@
 		<section class={GROUP}>
 			<div class="{CARD} flex flex-col items-start gap-4 px-6 py-5">
 				<p class="max-w-md text-sm text-muted-foreground">{t('settings.devices.intro')}</p>
-				{#if link.status === 'unsupported'}
-					<p class="text-sm text-destructive">{t('settings.devices.unsupported')}</p>
+				{#if failed}
+					<p class="text-sm text-destructive">{t(failed)}</p>
 				{:else if link.error}
 					<p class="text-sm text-destructive">{link.error}</p>
 				{/if}
 				<Button onclick={startPairing}>
-					{link.status === 'unsupported'
+					{failed
 						? t('settings.devices.try_again')
 						: t('settings.devices.link_phone')}
 				</Button>

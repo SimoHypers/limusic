@@ -54,7 +54,7 @@
 	import ErrorState from '$lib/components/ErrorState.svelte';
 	import LimusicNotice from '$lib/components/LimusicNotice.svelte';
 	import LyricsView, { prefs as lyricsPrefs, toggle as toggleLyricsPref } from '$lib/components/LyricsView.svelte';
-	import { playback, seekTo, toast } from '$lib/player.svelte';
+	import { holdCrossfade, playback, seekTo, toast } from '$lib/player.svelte';
 	import { limusic, refreshAccount } from '$lib/limusic.svelte';
 	import { currentLocale, t } from '$lib/i18n.svelte';
 	import { keyOf, typing } from '$lib/shortcuts';
@@ -64,7 +64,10 @@
 		diffLyrics,
 		isGone,
 		kindKey,
+		leftQueue,
+		renamedSingers,
 		restored,
+		reviewable,
 		reviewErrorKey,
 		waitingLabel,
 		without,
@@ -98,9 +101,10 @@
 	/** The card in Settings shows the same number. */
 	const count = () => (limusic.waiting = { count: items.length, more: next !== null });
 
-	/** The first page again, every few seconds while the page is in front, so another reviewer's
-	 *  claim, verdict or a new submission shows without leaving. Rows from later pages stay as they
-	 *  were. ponytail: polling, a push channel from the service if the team outgrows it. */
+	/** The first page again, every few seconds while the page is in front, when the window comes
+	 *  back to the front and after each verdict, so another reviewer's claim, verdict or a new
+	 *  submission shows without leaving. Rows from later pages stay as they were. ponytail:
+	 *  polling, a push channel from the service if the team outgrows it. */
 	let decided = 0;
 	let polling = false;
 	let left = false;
@@ -108,6 +112,8 @@
 		if (polling || loading || busy || !allowed || document.visibilityState !== 'visible') return;
 		polling = true;
 		const before = decided;
+		// Only what was open when this left: one opened since may be newer than the answer.
+		const was = open;
 		const q = await api.limusicReviewQueue().catch(() => null);
 		polling = false;
 		// A decision made or settled meanwhile: this answer may still list its row.
@@ -116,6 +122,7 @@
 		items = [...q.items, ...rest];
 		if (!rest.length) next = q.next;
 		count();
+		if (open && open === was && leftQueue(q, open.revision)) return gone(open.revision);
 		// The open one was someone else's and they have let go: it is this reviewer's now.
 		const row = taken && open && q.items.find((i) => i.revision === open!.revision);
 		if (row && !row.reviewing) claim(row.revision);
@@ -149,11 +156,14 @@
 		// instead of the app-wide handler taking them for volume.
 		document.addEventListener('keydown', onKey);
 		document.addEventListener('visibilitychange', refresh);
+		// Back from another window (visibilitychange only fires for a hidden one).
+		window.addEventListener('focus', refresh);
 		const poll = setInterval(refresh, 10_000);
 		return () => {
 			left = true;
 			document.removeEventListener('keydown', onKey);
 			document.removeEventListener('visibilitychange', refresh);
+			window.removeEventListener('focus', refresh);
 			clearInterval(poll);
 			// Into the editor to fix it, the submission is still this reviewer's.
 			if (limusic.reviewAt === null) claim(null);
@@ -215,6 +225,10 @@
 	const changes = $derived<Change[] | null>(
 		open?.kind === 'edit' && detail?.lyrics && current ? diffLyrics(current.lines, detail.lyrics.lines) : null
 	);
+	/** The singers' names it sets, changes or clears: an edit can be names alone. */
+	const renames = $derived(
+		open?.kind === 'edit' && detail?.lyrics && current ? renamedSingers(current.singers, detail.lyrics.singers) : []
+	);
 	const summary = $derived.by(() => {
 		if (!changes) return '';
 		const n = (k: Change['kind']) => changes.filter((c) => c.kind === k).length;
@@ -228,6 +242,7 @@
 		)
 			.filter(([k]) => n(k) > 0)
 			.map(([k, key]) => t(key, { count: n(k) }));
+		if (renames.length) parts.push(t('review.sum_renamed'));
 		return parts.length
 			? new Intl.ListFormat(currentLocale.id, { style: 'narrow', type: 'unit' }).format(parts)
 			: t('review.no_changes');
@@ -241,6 +256,10 @@
 		api.startRadio('song', item.video_id, item.title, 0).catch((e) => toast.error(String(e)));
 	}
 	const onSong = $derived(!!open && playback.now?.videoId === open.video_id);
+	// A click on a late line seeks into the crossfade window, which fades to the next song (#694).
+	$effect(() => {
+		if (onSong) return holdCrossfade();
+	});
 
 	async function openItem(item: api.LimusicQueueItem) {
 		open = item;
@@ -263,12 +282,28 @@
 		}
 		try {
 			const r = await api.limusicReviewRevision(id);
-			if (open?.revision === id) detail = r;
+			// Moved on, or a refresh found it gone while this was on its way.
+			if (open?.revision !== id || detailError) return;
+			// The list was a few seconds old and another reviewer got there first.
+			if (!reviewable(item.kind, r.status)) return gone(id);
+			detail = r;
 		} catch (e) {
-			if (open?.revision !== id) return;
+			if (open?.revision !== id || detailError) return;
+			if (isGone(String(e))) return gone(id);
 			detailError = t(reviewErrorKey(String(e)));
-			if (isGone(String(e))) items = without(items, id), count();
 		}
+	}
+
+	/** Decided by another reviewer, or replaced by its author: the row leaves, and if it is the open
+	 *  one it says so in place of the lyric, with nothing left to decide. The song keeps playing. */
+	function gone(id: number) {
+		items = without(items, id);
+		count();
+		if (open?.revision !== id) return;
+		detail = null;
+		rejecting = false;
+		taken = null;
+		detailError = t('review.err_gone');
 	}
 
 	function close() {
@@ -307,6 +342,7 @@
 			decided++;
 			busy = false;
 		}
+		refresh();
 	}
 
 	/** Into the editor with the song that is playing. A pending submission goes with it, and the
@@ -319,7 +355,13 @@
 		limusic.fixing =
 			open.kind === 'reported'
 				? null
-				: { revision: open.revision, videoId: open.video_id, author: open.author, lines: detail.lyrics.lines };
+				: {
+						revision: open.revision,
+						videoId: open.video_id,
+						author: open.author,
+						lines: detail.lyrics.lines,
+						singers: detail.lyrics.singers ?? {}
+					};
 		goto('/lyrics-editor');
 	}
 
@@ -361,8 +403,9 @@
 	});
 	/** Two singers or more: each line says whose it is. */
 	const voices = $derived(new Set(shown?.lines.map((l) => l.agent ?? 'v1')).size > 1);
-	const agentLabel = (a: string) =>
+	const singerN = (a: string) =>
 		a === 'v1000' ? t('lyrics_editor.singer_all') : t('lyrics_editor.singer_n', { n: Number(a.slice(1)) || 1 });
+	const agentLabel = (a: string) => shown?.singers?.[a] || singerN(a);
 	const stamp = (ms?: number) => {
 		if (ms === undefined) return '';
 		const s = ms / 1000;
@@ -704,11 +747,24 @@
 						<div class="space-y-3.5 p-6">
 							{#each [60, 78, 52, 70] as w (w)}<Skeleton class="h-6 rounded" style="width:{w}%" />{/each}
 						</div>
+					{:else if detail.instrumental && view !== 'current'}
+						<p class="p-6 text-sm text-muted-foreground">{t('review.instrumental')}</p>
 					{:else if view === 'changes'}
-						{#if changes?.length}
-							<!-- Only the lines that differ. -->
+						{#if changes?.length || renames.length}
+							<!-- Only the lines that differ, after the singers' names that do. -->
 							<div class="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
-								{#each changes as c (c.kind + c.n)}
+								{#each renames as r (r.agent)}
+									<div class="grid grid-cols-[1.75rem_1fr_auto] items-baseline gap-x-2.5 rounded-lg px-2 py-1.5 odd:bg-muted/40">
+										<span></span>
+										<span class="min-w-0">
+											<span class="text-muted-foreground">{singerN(r.agent)}</span>
+											{#if r.old}<del class="ml-1.5 text-muted-foreground decoration-destructive">{r.old}</del>{/if}
+											{#if r.name}<ins class="ml-1.5 rounded bg-primary/20 px-1 font-semibold no-underline">{r.name}</ins>{/if}
+										</span>
+										<span class="text-xs text-muted-foreground">{t('review.change_renamed')}</span>
+									</div>
+								{/each}
+								{#each changes ?? [] as c (c.kind + c.n)}
 									<div class="grid grid-cols-[1.75rem_1fr_auto] items-baseline gap-x-2.5 rounded-lg px-2 py-1.5 odd:bg-muted/40">
 										<span class="text-right text-xs text-muted-foreground tabular-nums">{c.n}</span>
 										<span class="min-w-0">

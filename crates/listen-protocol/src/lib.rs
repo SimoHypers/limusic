@@ -50,6 +50,17 @@ pub struct RoomState {
     pub last_update_ms: i64,
     pub volume: f64,
     pub queue: Vec<Track>,
+    /// The host lets guests play, pause, skip, seek and edit the queue (#603). Their controls go
+    /// to the host's app as `remote`, which runs them, so the host stays the only clock. Absent
+    /// (false) from a server that predates it, which then never forwards them either.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub guest_control: bool,
+    /// The host's shuffle and repeat, from its last [`Playback`] that carried them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shuffle: bool,
+    /// "off" | "all" | "one"; empty when the host never said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeat: String,
 }
 
 impl RoomState {
@@ -108,6 +119,13 @@ pub struct Playback {
     pub playing: bool,
     #[serde(default)]
     pub volume: f64,
+    /// Listen Together host: its shuffle, on its `change_track` and `sync_queue`, so the guests'
+    /// buttons show it (#603). Absent from an older host and on the device link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shuffle: Option<bool>,
+    /// The same for repeat: "off" | "all" | "one".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<String>,
 }
 
 impl Playback {
@@ -120,6 +138,8 @@ impl Playback {
             queue: None,
             playing: false,
             volume: 0.0,
+            shuffle: None,
+            repeat: None,
         }
     }
     pub fn at(kind: PlaybackKind, position_ms: i64) -> Self {
@@ -217,6 +237,9 @@ pub struct LinkStatus {
     pub current: usize,
     #[serde(default)]
     pub shuffle: bool,
+    /// Dynamic shuffle, with `shuffle`. Absent (false) from a player that predates it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dynamic: bool,
     /// "off" | "all" | "one"
     #[serde(default)]
     pub repeat: String,
@@ -244,6 +267,9 @@ pub struct LinkItem {
     /// Put there by autoplay.
     #[serde(default, skip_serializing_if = "is_false")]
     pub autoplay: bool,
+    /// Lined up by dynamic shuffle.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub suggested: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -315,7 +341,8 @@ pub enum ClientMessage {
         code: String,
     },
     /// Device link: a control for another device, the player unless `to` names one. `action` is
-    /// a [`RemoteAction`]; the server forwards it unread.
+    /// a [`RemoteAction`]; the server forwards it unread. Listen Together: a guest's control for
+    /// the host (`to` unused), forwarded only while the room has `guest_control`.
     Remote {
         action: serde_json::Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,6 +351,11 @@ pub enum ClientMessage {
     /// Device link, from the player: its queue as a [`LinkStatus`], kept and passed on unread.
     LinkStatus {
         status: serde_json::Value,
+    },
+    /// Listen Together host: let guests control playback, or stop. The server drops it on a host
+    /// change, so each host sets it again by their own choice.
+    SetGuestControl {
+        on: bool,
     },
 }
 
@@ -417,6 +449,11 @@ pub enum ServerMessage {
     LinkStatus {
         status: serde_json::Value,
     },
+    /// Listen Together, to the guests: the host turned guest control on or off. A host change
+    /// turns it off without this message.
+    GuestControl {
+        on: bool,
+    },
 }
 
 impl ClientMessage {
@@ -452,6 +489,8 @@ mod tests {
             queue: Some(vec![]),
             playing: true,
             volume: 0.0,
+            shuffle: None,
+            repeat: None,
         };
         let msg = ClientMessage::Playback(p);
         let json = msg.to_json();
@@ -489,6 +528,33 @@ mod tests {
         assert_eq!(s.live_position_ms(15_000), 6000);
         // Never negative.
         assert_eq!(s.live_position_ms(5_000), 1000);
+    }
+
+    /// Guest control (#603) on the wire; Android's codec needs the same lines.
+    #[test]
+    fn guest_control_lines() {
+        client_line(
+            r#"{"type":"set_guest_control","on":true}"#,
+            ClientMessage::SetGuestControl { on: true },
+        );
+        server_line(
+            r#"{"type":"guest_control","on":false}"#,
+            ServerMessage::GuestControl { on: false },
+        );
+        let mut p = Playback::new(PlaybackKind::SyncQueue);
+        p.queue = Some(vec![]);
+        p.shuffle = Some(true);
+        p.repeat = Some("one".into());
+        server_line(
+            r#"{"type":"sync_playback","kind":"sync_queue","position_ms":0,"server_time_ms":0,"queue":[],"playing":false,"volume":0.0,"shuffle":true,"repeat":"one"}"#,
+            ServerMessage::SyncPlayback(p),
+        );
+        // Off stays out of the room state, so the bytes an old client reads don't change.
+        assert!(!serde_json::to_string(&RoomState::default()).unwrap().contains("guest_control"));
+        let on = RoomState { guest_control: true, ..Default::default() };
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.ends_with(r#""guest_control":true}"#));
+        assert!(serde_json::from_str::<RoomState>(&json).unwrap().guest_control);
     }
 
     /// The device-link wire lines, byte for byte. Android's `MessageCodecTest` holds the same
@@ -663,6 +729,7 @@ mod tests {
                     queued_end: false,
                     queued_from: None,
                     autoplay: false,
+                    suggested: false,
                 },
                 LinkItem {
                     track: track(),
@@ -670,11 +737,13 @@ mod tests {
                     queued_end: false,
                     queued_from: Some("Album".into()),
                     autoplay: true,
+                    suggested: false,
                 },
             ],
             offset: 2,
             current: 1,
             shuffle: true,
+            dynamic: false,
             repeat: "all".into(),
             source: Some("Mix".into()),
             autoplay: Some(true),
@@ -686,5 +755,61 @@ mod tests {
             serde_json::to_string(&s.items[0]).unwrap(),
             r#"{"id":"dQw4w9WgXcQ","title":"x","artist":"y","thumbnail":null,"duration_ms":0}"#
         );
+        assert!(!json.contains("dynamic"));
+    }
+
+    /// A dynamic shuffle queue, byte for byte as Android's `MessageCodecTest.linkStatusLines`
+    /// writes it.
+    #[test]
+    fn link_status_dynamic_shuffle_line() {
+        let row = |id: &str, title: &str, artist: &str, thumb: &str| Track {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            thumbnail: Some(thumb.into()),
+            duration_ms: 0,
+            queued_by: None,
+        };
+        let plain = |track| LinkItem {
+            track,
+            queued: false,
+            queued_end: false,
+            queued_from: None,
+            autoplay: false,
+            suggested: false,
+        };
+        let s = LinkStatus {
+            items: vec![
+                plain(row("dQw4w9WgXcQ", "x", "y", "t")),
+                LinkItem {
+                    queued: true,
+                    queued_from: Some("Album".into()),
+                    autoplay: true,
+                    ..plain(row("a-B_c123456", "z", "w", "u"))
+                },
+                LinkItem { suggested: true, ..plain(row("s0", "s", "v", "r")) },
+            ],
+            offset: 2,
+            current: 1,
+            shuffle: true,
+            dynamic: true,
+            repeat: "all".into(),
+            source: Some("Mix".into()),
+            autoplay: Some(true),
+        };
+        let line = concat!(
+            r#"{"items":[{"id":"dQw4w9WgXcQ","title":"x","artist":"y","thumbnail":"t","duration_ms":0},"#,
+            r#"{"id":"a-B_c123456","title":"z","artist":"w","thumbnail":"u","duration_ms":0,"queued":true,"queued_from":"Album","autoplay":true},"#,
+            r#"{"id":"s0","title":"s","artist":"v","thumbnail":"r","duration_ms":0,"suggested":true}],"#,
+            r#""offset":2,"current":1,"shuffle":true,"dynamic":true,"repeat":"all","source":"Mix","autoplay":true}"#,
+        );
+        assert_eq!(serde_json::to_string(&s).unwrap(), line);
+        assert_eq!(serde_json::from_str::<LinkStatus>(line).unwrap(), s);
+        // A player from before dynamic shuffle sends neither: plain rows, plain shuffle.
+        let old: LinkStatus = serde_json::from_str(
+            r#"{"items":[{"id":"a","title":"t","artist":"a"}],"shuffle":true}"#,
+        )
+        .unwrap();
+        assert!(old.shuffle && !old.dynamic && !old.items[0].suggested);
     }
 }

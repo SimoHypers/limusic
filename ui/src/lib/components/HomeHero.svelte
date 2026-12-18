@@ -50,28 +50,33 @@
 		class="art-wash pointer-events-none absolute inset-x-0 top-0 -z-10 h-[30rem] overflow-hidden"
 		aria-hidden="true"
 	>
-		{#if personal.home.backdrop && playback.now?.thumbnail && !artFailed}
-			<!-- 96px, not display size: blur-2xl is a 40px blur, so every detail above a handful of
-			     pixels is thrown away anyway. The old 1200px source decoded to 5.7 MiB for this, and
-			     re-decoded on every track change. -->
-			<img
-				src={thumb(playback.now.thumbnail, 96)}
-				alt=""
-				class="absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl"
-				onerror={() => (artFailed = true)}
-			/>
-		{:else}
-			<!-- Nothing playing, or the artwork switched off in Edit home: an accent wash keeps it a
-			     header rather than a bare greeting. Inline style so it can't be lost to a stale dev
-			     stylesheet, and it rides --primary so every preset theme gets its own. -->
-			<div
-				class="absolute inset-0 opacity-[0.2]"
-				style="background:radial-gradient(90% 75% at 10% 0%, var(--primary) 0%, transparent 70%)"
-			></div>
-		{/if}
-		<!-- Ends on the page's own background exactly at the canvas's bottom edge, so there is no seam. -->
+		<!-- Clipped 4rem short of the canvas, where the fade below is already opaque. Clipped at the
+		     canvas edge itself, a zoom like 90% put that edge on a fractional pixel, and the image and
+		     the fade each half-covered that last row, so a line of the artwork showed through it. -->
+		<div class="absolute inset-x-0 top-0 bottom-16 overflow-hidden">
+			{#if personal.home.backdrop && playback.now?.thumbnail && !artFailed}
+				<!-- 96px, not display size: blur-2xl is a 40px blur, so every detail above a handful of
+				     pixels is thrown away anyway. The old 1200px source decoded to 5.7 MiB for this, and
+				     re-decoded on every track change. -->
+				<img
+					src={thumb(playback.now.thumbnail, 96)}
+					alt=""
+					class="absolute inset-0 h-full w-full scale-110 object-cover opacity-70 blur-2xl"
+					onerror={() => (artFailed = true)}
+				/>
+			{:else}
+				<!-- Nothing playing, or the artwork switched off in Edit home: an accent wash keeps it a
+				     header rather than a bare greeting. Inline style so it can't be lost to a stale dev
+				     stylesheet, and it rides --primary so every preset theme gets its own. -->
+				<div
+					class="absolute inset-0 opacity-[0.2]"
+					style="background:radial-gradient(90% 75% at 10% 0%, var(--primary) 0%, transparent 70%)"
+				></div>
+			{/if}
+		</div>
+		<!-- Opaque page background from 85% down, which covers the clipped image's edge above. -->
 		<div
-			class="absolute inset-0 bg-gradient-to-b from-background/25 via-background/70 to-background"
+			class="absolute inset-0 bg-gradient-to-b from-background/25 via-background/70 to-background to-85%"
 		></div>
 		<div
 			class="absolute inset-0 bg-gradient-to-r from-background/60 via-background/15 to-transparent"

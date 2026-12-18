@@ -206,12 +206,13 @@
 		refresh();
 	}
 
-	/** The lyric editor, for songs the service can file: not a local file or a broadcast, not while
-	 *  the bar controls another device, and not from a typed search, whose lyrics may be another
-	 *  song's. Navigating closes the player view and theater mode by themselves. */
+	/** The lyric editor, for songs the service can file: not a local file or a broadcast, and not
+	 *  while the bar controls another device. Offered during a typed search too: the editor starts
+	 *  from the playing song, never the search, and a song nothing was found for reaches it after
+	 *  the search this picker opens with. Navigating closes the player view and theater mode by
+	 *  themselves. */
 	const canEdit = $derived(
 		limusic.available &&
-			!query &&
 			!api.isLocalId(track.videoId) &&
 			!playback.now?.live &&
 			!link.remote
@@ -663,6 +664,15 @@
 			>
 				<HugeiconsIcon icon={LinkSquare02Icon} class="h-3.5 w-3.5" />
 				{t('lyrics.unison_rate')}
+			</button>
+		{:else if lyrics?.provider === 'lrcred'}
+			<!-- Lrc.Red's terms ask for a link back wherever its lyrics show. -->
+			<button
+				class="flex w-full cursor-pointer items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+				onclick={() => api.openExternal('https://lrc.red')}
+			>
+				<HugeiconsIcon icon={LinkSquare02Icon} class="h-3.5 w-3.5" />
+				{t('lyrics.lrcred_view')}
 			</button>
 		{/if}
 

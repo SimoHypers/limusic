@@ -21,7 +21,8 @@
 		confirmKaraokeModelDownload,
 		cancelKaraokeModelDownload,
 		dismissKaraokeConsent,
-		toggleKaraoke
+		toggleKaraoke,
+		ui
 	} from '$lib/player.svelte';
 	import { KARAOKE_TIERS, tierMB } from '$lib/karaoke-tiers';
 	import ExperimentalBadge from './ExperimentalBadge.svelte';
@@ -63,7 +64,7 @@
 		if (!v) dismissKaraokeConsent();
 	}}
 >
-	<Dialog.Content class="z-[60] flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-md">
+	<Dialog.Content stacked={ui.settingsOpen} class="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-md">
 		<div class="flex items-start gap-3 px-6 pb-4 pr-14 pt-6">
 			<div
 				class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"

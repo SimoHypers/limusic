@@ -22,13 +22,27 @@ pub fn track_changed(app: &AppHandle, title: &str, artists: &str, even_focused: 
         tracing::debug!("notification skipped: a Limusic window has focus");
         return;
     }
+    send(app, title, artists, None);
+}
+
+/// Feedback for an action taken from outside the window (a global hotkey), so it ignores focus and
+/// the track-change setting. Linux daemons honour the 3 s timeout; Windows and macOS keep their own.
+pub fn action(app: &AppHandle, title: &str, body: &str) {
+    send(app, title, body, Some(3000));
+}
+
+fn send(app: &AppHandle, title: &str, body: &str, timeout_ms: Option<u32>) {
+    let _ = (app, timeout_ms); // each one is read on some platforms only
     let mut n = notify_rust::Notification::new();
-    n.summary(title).body(artists).appname("Limusic");
+    n.summary(title).body(body).appname("Limusic");
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         // The binary name is the icon name the .deb/.rpm install. An AppImage has no themed icon,
         // so there the daemon shows its generic one.
         n.auto_icon().hint(notify_rust::Hint::SuppressSound(true));
+        if let Some(ms) = timeout_ms {
+            n.timeout(notify_rust::Timeout::Milliseconds(ms));
+        }
     }
     // A toast is only delivered for an AppUserModelID that a Start menu shortcut registers, and the
     // NSIS installer registers the bundle identifier. A dev build has no shortcut, so it keeps

@@ -114,7 +114,7 @@
 		const before = privacy;
 		privacy = next ? 'PUBLIC' : 'PRIVATE';
 		try {
-			await api.editPlaylistDetails(item.id, { public: next });
+			await api.editPlaylistDetails(item.id, { privacy: next ? 'PUBLIC' : 'PRIVATE' });
 			// ponytail: the playlist page keeps its own copy of `privacy` for the edit dialog, so drop
 			// the cached page rather than plumbing a patch through. Worst case its Public switch reads
 			// stale until the next visit, and a Save that doesn't touch it sends nothing.

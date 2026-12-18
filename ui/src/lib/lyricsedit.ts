@@ -2,7 +2,7 @@
 // rule under Node: splitting a line into words, stamping a tap, the loop, dragging a word's edge,
 // what is still missing, and the lines that get submitted. The page (`routes/lyrics-editor`) only
 // holds state and draws it.
-import type { LyricLine, LyricWord } from './api';
+import type { ArtistRun, LyricLine, LyricWord, Singers } from './api';
 
 /** One word, or one part of a word tapped on its own ("danc" + "ing"). `text` ends in a space when
  *  a space follows it in the line, the way every word-timed provider sends it (`LyricsView` reads
@@ -41,12 +41,31 @@ export interface Draft {
 	baseRevision: number | null;
 	/** Whether the starting lyric was already word by word: "Improve" rather than "Sync". */
 	improving: boolean;
+	/** The singers' names as typed. Absent from a draft saved before names existed. */
+	singers?: Singers;
+	/** Song metadata captured on save so Settings can list drafts without extra lookups. */
+	title?: string;
+	artists?: string;
+	thumbnail?: string;
+	savedAt?: number;
+}
+
+export interface DraftSummary {
+	videoId: string;
+	title?: string;
+	artists?: string;
+	thumbnail?: string;
+	savedAt?: number;
+	totalLines: number;
+	timedLines: number;
+	improving: boolean;
+	sizeBytes: number;
 }
 
 // --- Words ------------------------------------------------------------------------------------
 
 /** Scripts written without spaces between words: kana, Han, Thai, Lao, Myanmar, Khmer. */
-const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
+export const UNSPACED = /[぀-ヿ㐀-䶿一-鿿豈-﫿฀-໿က-႟ក-៿]/;
 
 /** Give every word but the last its trailing space. */
 const spaced = (tokens: string[][]): string[] =>
@@ -265,6 +284,55 @@ export function gapLine(id: number, time?: number): EdLine {
 
 /** Singer ids the server takes: `v` and 1 to 4 digits. */
 export const validAgent = (a: string | undefined): a is string => !!a && /^v\d{1,4}$/.test(a);
+
+/** The most a name may be typed to: 32 UTF-16 units are 96 bytes at most, under the service's
+ *  100. */
+export const NAME_MAX = 32;
+
+/** A typed name as the service keeps it: on one line, single-spaced, trimmed. */
+export const cleanName = (s: string): string =>
+	s
+		.replace(/\p{Cc}/gu, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+/** The song's artists in order: the linked runs of its artist line ("Lady Gaga" and "Bruno Mars"
+ *  of "Lady Gaga & Bruno Mars"), else the line cut at its commas and ampersands. */
+export function artistNames(artists: string, runs?: ArtistRun[]): string[] {
+	const linked = (runs ?? []).filter((r) => r.id).map((r) => cleanName(r.text));
+	const names = linked.some(Boolean) ? linked : artists.split(/,|\s&\s/).map(cleanName);
+	return [...new Set(names.filter(Boolean))];
+}
+
+/** The singers the lines name, by number: `v1000` (everyone) is not one of them. */
+export const singersOf = (lines: EdLine[]): string[] =>
+	[...new Set(lines.map((l) => l.agent).filter((a): a is string => validAgent(a) && a !== 'v1000'))].sort(
+		(a, b) => Number(a.slice(1)) - Number(b.slice(1))
+	);
+
+/** Names for `singers` from the song's artists: Singer 1 is the first artist, Singer 2 the second,
+ *  and so on. None from a song credited to one artist: who would the other singer be? */
+export function namesFromArtists(singers: string[], artists: string[]): Singers {
+	if (artists.length < 2) return {};
+	const out: Singers = {};
+	for (const a of singers) {
+		const name = artists[Number(a.slice(1)) - 1];
+		if (name && bytes(name) <= MAX_NAME_BYTES) out[a] = name;
+	}
+	return out;
+}
+
+/** The names to send with `lines` (`buildLines`' output): one for each singer a line has, none
+ *  for a singer who lost every line or was never named. */
+export function buildSingers(names: Singers, lines: LyricLine[]): Singers {
+	const used = new Set(lines.map((l) => l.agent).filter(validAgent));
+	const out: Singers = {};
+	for (const [agent, name] of Object.entries(names)) {
+		const n = cleanName(name);
+		if (n && used.has(agent)) out[agent] = n;
+	}
+	return out;
+}
 
 export function setAgent(line: EdLine, agent: string | undefined): EdLine {
 	if ((line.agent ?? undefined) === agent) return line;
@@ -489,6 +557,13 @@ export function loopStep(
 	return { wake: Math.min(250, Math.max(10, (range.end - posMs) / (speed || 1))) };
 }
 
+/** Song ms at `fraction` (0..1) across `range`, clamped to the song's length when known. */
+export function timeAtFraction(range: Range, fraction: number, durationMs: number): number {
+	const f = Math.min(1, Math.max(0, fraction));
+	const ms = Math.round(range.start + f * (range.end - range.start));
+	return durationMs > 0 ? Math.min(durationMs, Math.max(0, ms)) : Math.max(0, ms);
+}
+
 // --- Dragging a word's edge -------------------------------------------------------------------
 
 /** The shortest a word may be dragged to. */
@@ -535,6 +610,7 @@ const MAX_LINES = 1000;
 const MAX_LINE_BYTES = 500;
 const MAX_WORDS = 100;
 const MAX_WORD_BYTES = 100;
+const MAX_NAME_BYTES = 100;
 
 export interface Missing {
 	/** No line has any text. */
@@ -648,12 +724,16 @@ export function buildLines(lines: EdLine[]): LyricLine[] {
 
 // --- Drafts -----------------------------------------------------------------------------------
 
-export const draftKey = (videoId: string) => `lyrics_draft:${videoId}`;
+export const DRAFT_PREFIX = 'lyrics_draft:';
+export const draftKey = (videoId: string) => `${DRAFT_PREFIX}${videoId}`;
 
 export const packDraft = (d: Draft): string => JSON.stringify(d);
 
 const isMs = (v: unknown): v is number | undefined =>
 	v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
+
+const optStr = (v: unknown): string | undefined =>
+	typeof v === 'string' && v.trim().length > 0 ? v : undefined;
 
 /** A stored draft, or `null` for anything that is not one for this song: storage is the user's to
  *  edit, and a draft the page cannot draw must not take the page down with it. */
@@ -678,7 +758,7 @@ export function unpackDraft(json: string | null, videoId: string): Draft | null 
 		}
 	}
 	if (!d.lines.length) return null;
-	return {
+	const out: Draft = {
 		v: 1,
 		videoId,
 		lines: d.lines,
@@ -686,4 +766,54 @@ export function unpackDraft(json: string | null, videoId: string): Draft | null 
 		baseRevision: typeof d.baseRevision === 'number' ? d.baseRevision : null,
 		improving: d.improving === true
 	};
+	const title = optStr(d.title);
+	const artists = optStr(d.artists);
+	const thumbnail = optStr(d.thumbnail);
+	if (title) out.title = title;
+	if (artists) out.artists = artists;
+	if (thumbnail) out.thumbnail = thumbnail;
+	if (typeof d.savedAt === 'number' && Number.isFinite(d.savedAt) && d.savedAt > 0) {
+		out.savedAt = d.savedAt;
+	}
+	// Names that are not all strings under singers' ids are no names: the draft still opens.
+	const s: unknown = d.singers;
+	if (
+		s &&
+		typeof s === 'object' &&
+		!Array.isArray(s) &&
+		Object.entries(s).every(([a, n]) => validAgent(a) && typeof n === 'string')
+	)
+		out.singers = s as Singers;
+	return out;
+}
+
+/** Enumerate all valid stored drafts from storage key/value pairs, sorted most recent first. */
+export function listDrafts(entries: Iterable<[string, string | null]>): DraftSummary[] {
+	const enc = new TextEncoder();
+	const drafts: DraftSummary[] = [];
+	for (const [key, raw] of entries) {
+		if (!key.startsWith(DRAFT_PREFIX) || !raw) continue;
+		const videoId = key.slice(DRAFT_PREFIX.length);
+		if (!videoId) continue;
+		const d = unpackDraft(raw, videoId);
+		if (!d) continue;
+		const lyricLines = d.lines.filter((l) => !l.gap && l.words.length > 0);
+		drafts.push({
+			videoId,
+			title: d.title,
+			artists: d.artists,
+			thumbnail: d.thumbnail,
+			savedAt: d.savedAt,
+			totalLines: lyricLines.length,
+			timedLines: lyricLines.filter(wordsTimed).length,
+			improving: d.improving,
+			sizeBytes: enc.encode(raw).length
+		});
+	}
+	drafts.sort(
+		(a, b) =>
+			(b.savedAt ?? -1) - (a.savedAt ?? -1) ||
+			(a.title ?? a.videoId).localeCompare(b.title ?? b.videoId)
+	);
+	return drafts;
 }

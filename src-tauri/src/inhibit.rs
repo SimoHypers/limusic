@@ -1,7 +1,7 @@
 //! Hold off automatic suspend while music plays (#347).
 //!
-//! Linux only. Windows and macOS already keep the machine awake while an audio stream is open (the
-//! audio driver's power request, coreaudiod's idle-sleep assertion); Linux desktops don't, so GNOME
+//! Linux. Windows has its own in `inhibit_windows.rs` (#788): an open audio stream doesn't always
+//! keep it awake. macOS does (coreaudiod's idle-sleep assertion); Linux desktops don't, so GNOME
 //! suspended mid-song. Suspend only: the screen still blanks and locks as usual.
 //!
 //! Two session APIs, tried in order: `org.gnome.SessionManager` (GNOME and its forks) and

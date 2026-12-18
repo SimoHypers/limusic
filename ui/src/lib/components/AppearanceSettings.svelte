@@ -33,6 +33,8 @@
 	import ThemeMock from '$lib/components/ThemeMock.svelte';
 	import { LEVELS as ZOOM_LEVELS, setZoom, zoom } from '$lib/zoom.svelte';
 	import { playback, toast } from '$lib/player.svelte';
+	import { link } from '$lib/link.svelte';
+	import { linkSetMatchTheme } from '$lib/api';
 	import { thumb } from '$lib/thumb';
 	import { appIcon, chooseAppIcon } from '$lib/appicon.svelte';
 	import { t, type TranslationKey } from '$lib/i18n.svelte';
@@ -340,6 +342,13 @@
 					desc: t('settings.themes.mode_hint'),
 					below: modePicker
 				})}
+				{#if link.status !== 'off'}
+					{@render row({
+						title: t('settings.themes.match'),
+						desc: t('settings.themes.match_hint'),
+						control: matchSwitch
+					})}
+				{/if}
 			</div>
 		</section>
 
@@ -444,9 +453,19 @@
 					control: classicPlayerSwitch
 				})}
 				{@render row({
+					title: t('settings.themes.cover_lyric'),
+					desc: t('settings.themes.cover_lyric_hint'),
+					control: coverLyricSwitch
+				})}
+				{@render row({
 					title: t('settings.themes.cover_lyric_romanized'),
 					desc: t('settings.themes.cover_lyric_romanized_hint'),
 					control: coverLyricRomanizedSwitch
+				})}
+				{@render row({
+					title: t('settings.themes.player_album'),
+					desc: t('settings.themes.player_album_hint'),
+					control: playerAlbumSwitch
 				})}
 				{@render row({
 					title: t('settings.themes.open_player'),
@@ -685,6 +704,13 @@
 	</div>
 {/snippet}
 
+{#snippet matchSwitch()}<Switch
+		checked={link.matchTheme}
+		onCheckedChange={(on) => {
+			link.matchTheme = on;
+			linkSetMatchTheme(on).catch((e) => toast.error(String(e)));
+		}}
+	/>{/snippet}
 {#snippet artworkAccentSwitch()}<Switch
 		checked={appearance.artworkAccent}
 		disabled={appearance.matugen}
@@ -760,10 +786,20 @@
 		checked={appearance.classicPlayer}
 		onCheckedChange={(on) => setAppearance({ classicPlayer: on })}
 	/>{/snippet}
+{#snippet coverLyricSwitch()}<Switch
+		checked={appearance.coverLyric}
+		disabled={appearance.classicPlayer}
+		onCheckedChange={(on) => setAppearance({ coverLyric: on })}
+	/>{/snippet}
 {#snippet coverLyricRomanizedSwitch()}<Switch
 		checked={appearance.coverLyricRomanized}
-		disabled={appearance.classicPlayer}
+		disabled={appearance.classicPlayer || !appearance.coverLyric}
 		onCheckedChange={(on) => setAppearance({ coverLyricRomanized: on })}
+	/>{/snippet}
+{#snippet playerAlbumSwitch()}<Switch
+		checked={appearance.playerAlbum}
+		disabled={appearance.classicPlayer}
+		onCheckedChange={(on) => setAppearance({ playerAlbum: on })}
 	/>{/snippet}
 {#snippet openPlayerSwitch()}<Switch
 		checked={appearance.openPlayerOnPlay}

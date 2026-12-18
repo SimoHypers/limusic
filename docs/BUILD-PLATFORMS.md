@@ -168,6 +168,15 @@ cargo tauri build --bundles deb   # → target/release/bundle/deb/limusic_*.deb
    Check the result with `find "$APP" -type f -exec otool -L {} + | grep /opt/homebrew`. Anything
    it prints is a library the app will fail to find on someone else's Mac; CI runs exactly that as
    a build guard.
+
+   **The bundled `libavfilter` is not the one Homebrew ships.** Reverb stretches the song with
+   FFmpeg's `rubberband` filter, and Homebrew's `ffmpeg` bottle is built without `librubberband`
+   (`--enable-librubberband` lives in `ffmpeg-full`, whose libavfilter links tesseract and
+   whisper.cpp). CI therefore rebuilds FFmpeg's `libavfilter` from the same source version with
+   rubberband on and points `libmpv` at it before bundling (see the two steps after "libmpv +
+   dylibbundler"). Without that, the app plays fine and then answers `Reverb isn't available:
+   Raw(-12)` the moment Reverb meets a Speed or Pitch change (#944), and `cargo test -p player`
+   fails the same way on a Mac.
 6. **Drop the duplicate rpaths dylibbundler leaves behind.** It rewrites *every* `LC_RPATH` it
    finds to the `-p` prefix, and Homebrew's libmpv ships two of them (the Xcode Swift toolchain and
    `/usr/lib/swift`). Both come out as `@executable_path/../Frameworks/`, and dyld refuses to load

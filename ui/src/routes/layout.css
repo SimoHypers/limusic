@@ -818,38 +818,44 @@
 	transform: scaleX(1.35) scaleY(1.18);
 }
 
+/* `[data-state='checked']`, not `[data-checked]`: bits-ui marks the root with a data-state, so
+   every rule keyed on the checked attribute went unmatched and an on switch kept the base thumb
+   position, a fifth of the track short of its end. The thumb also carries Tailwind's own
+   `translate`, which composes with the `transform` below rather than replacing it, so the theme
+   clears it and moves the thumb by transform alone. */
 .theme-material [data-slot='switch'][data-size='default'] {
 	width: 44px;
 	height: 26px;
 	border-width: 2px;
 }
-.theme-material [data-slot='switch'][data-unchecked] {
+.theme-material [data-slot='switch'][data-state='unchecked'] {
 	background: var(--muted);
 	border-color: var(--outline);
 }
-.theme-material [data-slot='switch'][data-checked] {
+.theme-material [data-slot='switch'][data-state='checked'] {
 	background: var(--primary);
 	border-color: var(--primary);
 }
 .theme-material [data-slot='switch'][data-size='default'] [data-slot='switch-thumb'] {
 	width: 18px;
 	height: 18px;
+	translate: 0;
 	transition:
 		transform 200ms cubic-bezier(0.2, 0, 0, 1),
 		background-color 150ms ease;
 }
-.theme-material [data-slot='switch'][data-size='default'][data-unchecked] [data-slot='switch-thumb'] {
+.theme-material [data-slot='switch'][data-size='default'][data-state='unchecked'] [data-slot='switch-thumb'] {
 	background: var(--outline);
 	transform: translateX(2px) scale(0.75);
 }
-.theme-material [data-slot='switch'][data-size='default'][data-checked] [data-slot='switch-thumb'] {
+.theme-material [data-slot='switch'][data-size='default'][data-state='checked'] [data-slot='switch-thumb'] {
 	background: var(--primary-foreground);
 	transform: translateX(20px) scale(1);
 }
 .theme-material [data-slot='switch'][data-size='default']:active [data-slot='switch-thumb'] {
 	transform: translateX(2px) scale(0.95);
 }
-.theme-material [data-slot='switch'][data-size='default'][data-checked]:active [data-slot='switch-thumb'] {
+.theme-material [data-slot='switch'][data-size='default'][data-state='checked']:active [data-slot='switch-thumb'] {
 	transform: translateX(20px) scale(1.1);
 }
 
@@ -1118,6 +1124,14 @@ html.art-tint.theme-amoled {
 @layer base {
 	* {
 		@apply border-border outline-ring/50;
+	}
+	/* HugeIcons are drawn with a 1.5 stroke on a 24-unit box. Nearly every icon here is 12 to 20
+	   px, where that is a 1 px line, and in the muted grey most of them wear it reads faint and
+	   soft next to other players. 2 reads cleanly at those sizes and still holds its shape at 40
+	   px (compared rendered at 1x, 14 to 40 px). `color` is the attribute HugeiconsIcon stamps on
+	   its <svg>; matching only the set's own 1.5 leaves alone any icon given its own strokeWidth. */
+	svg[color] [stroke-width='1.5'] {
+		stroke-width: 2;
 	}
 	body {
 		/* Transparent, not bg-background: the window itself is transparent so the root container

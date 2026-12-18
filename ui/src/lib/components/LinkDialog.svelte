@@ -3,27 +3,147 @@
 	// that is shared by link only, so it never turns up in search or the library.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import {
+		Loading03Icon,
+		PlaylistIcon,
+		UserAdd01Icon,
+		UserGroupIcon,
+		ViewIcon
+	} from '@hugeicons/core-free-icons';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { onOpenLink, takeLaunchArgs } from '$lib/api';
+	import {
+		getPlaylist,
+		INVITE_INVALID,
+		joinPlaylistCollaboration,
+		onOpenLink,
+		takeLaunchArgs,
+		type PlaylistPage
+	} from '$lib/api';
 	import { hrefFor } from '$lib/browse';
+	import { makeInvite, parseInviteLink } from '$lib/invite';
+	import { lt } from '$lib/lt.svelte';
 	import { parseYtLink, type LinkTarget } from '$lib/ytlink';
-	import { startRadio, toast, ui } from '$lib/player.svelte';
+	import { invalidateCachedPrefix } from '$lib/pagecache';
+	import { thumb } from '$lib/thumb';
+	import { auth, library, loadLibrary, startRadio, toast, ui } from '$lib/player.svelte';
 	import { t } from '$lib/i18n.svelte';
 	import { isSpotifyLink, openSpotifyLink } from '$lib/import.svelte';
 
 	let url = $state('');
 
+	type CollabInvite = { id: string; token: string };
+	let invite = $state<CollabInvite | null>(null);
+	let preview = $state<PlaylistPage | null>(null);
+	let previewLoading = $state(false);
+	let joining = $state(false);
+	let previewSeq = 0;
+	let joinSeq = 0;
+
+	const previewArtwork = $derived(thumb(preview?.cover ?? preview?.thumbnail, 200));
+
+	function closeInvite() {
+		previewSeq += 1;
+		joinSeq += 1;
+		invite = null;
+		preview = null;
+		previewLoading = false;
+		joining = false;
+	}
+
+	async function openInvite(id: string, token: string) {
+		if (joining) return;
+		const seq = ++previewSeq;
+		joinSeq += 1;
+		invite = { id, token };
+		preview = null;
+		previewLoading = true;
+		joining = false;
+		try {
+			const page = await getPlaylist(id);
+			if (seq !== previewSeq) return;
+			preview = page;
+		} catch {
+			// Still allow joining or opening the playlist with the fallback title.
+		} finally {
+			if (seq === previewSeq) previewLoading = false;
+		}
+	}
+
+	function viewInvitePlaylist() {
+		if (!invite || joining) return;
+		const dest = hrefFor({ kind: 'playlist', id: invite.id, title: preview?.title ?? '' });
+		closeInvite();
+		goto(dest);
+	}
+
+	async function confirmJoin() {
+		if (!invite || joining || !auth.account?.signedIn) return;
+		const { id, token } = invite;
+		const title = preview?.title ?? '';
+		const op = ++joinSeq;
+		joining = true;
+		try {
+			const joined = await joinPlaylistCollaboration(id, token);
+			if (joined) {
+				invalidateCachedPrefix(`playlist:${id}`);
+				void loadLibrary(true);
+			}
+			if (op !== joinSeq) return;
+			if (joined) toast.success(t('toasts.collab_joined'));
+			else {
+				// YouTube refused it the way it refuses a collaborator already in, but also an old
+				// link to a playlist others have joined. Joining saves it to the library, so the
+				// library tells which.
+				const bare = id.replace(/^VL/, '');
+				if (!library.items.some((i) => i.id.replace(/^VL/, '') === bare)) {
+					toast.error(t('toasts.collab_invite_invalid'));
+					return;
+				}
+				toast(t('toasts.collab_already_joined'));
+			}
+			closeInvite();
+			goto(hrefFor({ kind: 'playlist', id, title }));
+		} catch (e) {
+			if (op === joinSeq)
+				toast.error(e === INVITE_INVALID ? t('toasts.collab_invite_invalid') : String(e));
+		} finally {
+			if (op === joinSeq) joining = false;
+		}
+	}
+
 	// A song has no page to open, so it plays, with its radio behind it like every other song
 	// you click. The link carries the id and nothing else, so the title comes from YouTube.
 	function open(target: LinkTarget) {
+		if (target.kind === 'playlist' && target.collabToken) {
+			void openInvite(target.id, target.collabToken);
+			return;
+		}
 		if (target.kind === 'song') startRadio('song', target.id, undefined, target.start);
 		else goto(hrefFor({ ...target, title: '' }));
 	}
 
+	// A room link only fills in the Join form. Joining hands the host your player, and a link to a
+	// self-hosted room points at someone else's server, so the click on Join stays the user's, the
+	// way a playlist invite waits for its own Join.
+	function openRoom(room: { server: string; code: string }) {
+		ui.ltOpen = true;
+		if (lt.role === 'none' && !lt.requesting) ui.ltPendingInvite = makeInvite(room.server, room.code);
+		else if (lt.roomCode?.toUpperCase() !== room.code)
+			toast.error(t('dialogs.listen_together.err_already_in_room'));
+	}
+
 	function submit(e: Event) {
 		e.preventDefault();
+		const room = parseInviteLink(url);
+		if (room) {
+			ui.linkOpen = false;
+			url = '';
+			openRoom(room);
+			return;
+		}
 		// A Spotify link opens its YouTube Music counterpart, or the import for a playlist (#375).
 		if (isSpotifyLink(url)) {
 			ui.linkOpen = false;
@@ -48,6 +168,8 @@
 		const fromArgs = (args: string[]) => {
 			const given = args.filter((a) => !a.startsWith('-'));
 			if (!given.length) return;
+			const room = given.map(parseInviteLink).find((x) => x);
+			if (room) return openRoom(room);
 			const spotify = given.find(isSpotifyLink);
 			if (spotify) return openSpotifyLink(spotify);
 			const target = given.map(parseYtLink).find((x) => x);
@@ -74,5 +196,74 @@
 			<Input bind:value={url} placeholder="https://music.youtube.com/playlist?list=..." />
 			<Button type="submit" disabled={!url.trim()}>{t('dialogs.link.open')}</Button>
 		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root
+	open={invite !== null}
+	onOpenChange={(o) => {
+		if (!o && !joining) closeInvite();
+	}}
+>
+	<Dialog.Content
+		showCloseButton={!joining}
+		onInteractOutside={(e) => {
+			if (joining) e.preventDefault();
+		}}
+		onEscapeKeydown={(e) => {
+			if (joining) e.preventDefault();
+		}}
+	>
+		<div class="flex flex-col items-center gap-4 pt-2 text-center">
+			<!-- The badge says what kind of invite this is, so the title can be the playlist. -->
+			<div class="relative">
+				<div class="flex h-32 w-32 items-center justify-center overflow-hidden rounded-2xl bg-muted">
+					{#if previewArtwork}
+						<img src={previewArtwork} alt="" class="h-full w-full object-cover" />
+					{:else}
+						<HugeiconsIcon icon={PlaylistIcon} class="h-10 w-10 text-muted-foreground" />
+					{/if}
+				</div>
+				<span
+					class="absolute -right-2 -bottom-2 flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground ring-4 ring-background"
+				>
+					<HugeiconsIcon icon={UserGroupIcon} class="h-4.5 w-4.5" />
+				</span>
+			</div>
+			<Dialog.Header class="w-full items-center gap-1.5">
+				<Dialog.Title class="line-clamp-2 text-lg leading-snug">
+					{preview?.title || t('dialogs.collab_invite.fallback_title')}
+				</Dialog.Title>
+				<p class="w-full truncate text-xs text-muted-foreground">
+					{previewLoading ? t('dialogs.collab_invite.loading') : (preview?.subtitle ?? '')}
+				</p>
+				<Dialog.Description class="pt-1.5">{t('dialogs.collab_invite.desc')}</Dialog.Description>
+			</Dialog.Header>
+			{#if !auth.account?.signedIn}
+				<p class="text-xs text-muted-foreground">{t('dialogs.collab_invite.sign_in_required')}</p>
+			{/if}
+		</div>
+
+		<!-- View keeps its own width and Join takes the rest: Join's label is the long one, and in some
+		     languages longer still, so it truncates inside the button rather than spill out of it. -->
+		<div class="flex gap-2">
+			<Button variant="outline" class="gap-1.5" disabled={joining} onclick={viewInvitePlaylist}>
+				<HugeiconsIcon icon={ViewIcon} class="h-4 w-4" />
+				{t('dialogs.collab_invite.view_only')}
+			</Button>
+			<Button
+				class="min-w-0 flex-1 shrink gap-1.5"
+				disabled={joining || !auth.account?.signedIn}
+				onclick={confirmJoin}
+			>
+				<HugeiconsIcon
+					icon={joining ? Loading03Icon : UserAdd01Icon}
+					class="h-4 w-4 {joining ? 'animate-spin' : ''}"
+				/>
+				<span class="truncate">
+					{joining ? t('dialogs.collab_invite.joining') : t('dialogs.collab_invite.join')}
+				</span>
+			</Button>
+		</div>
 	</Dialog.Content>
 </Dialog.Root>

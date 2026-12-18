@@ -36,18 +36,130 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::state::AppState;
 
-/// Last.fm API credentials. Baked in at compile time from the gitignored `src-tauri/lastfm.keys`
-/// (via build.rs) — never from source, the repo is public. Registered at
-/// <https://www.last.fm/api/account/create>. Without them the titlebar button errors out with a
-/// clear message instead of silently doing nothing.
-const API_KEY: &str = match option_env!("LIMUSIC_LASTFM_API_KEY") {
+/// The API key and secret a release build baked in: `build.rs` turns the gitignored
+/// `src-tauri/lastfm.keys` into compile-time env, so they are never in source (the repo is
+/// public). Registered at <https://www.last.fm/api/account/create>. A build without them is what
+/// distro packages get, and [`KEYS`] is how those get credentials at runtime instead.
+const BAKED_KEY: &str = match option_env!("LIMUSIC_LASTFM_API_KEY") {
     Some(v) => v,
     None => "",
 };
-const API_SECRET: &str = match option_env!("LIMUSIC_LASTFM_API_SECRET") {
+const BAKED_SECRET: &str = match option_env!("LIMUSIC_LASTFM_API_SECRET") {
     Some(v) => v,
     None => "",
 };
+
+const ENV_KEY: &str = "LIMUSIC_LASTFM_API_KEY";
+const ENV_SECRET: &str = "LIMUSIC_LASTFM_API_SECRET";
+/// Under the app's config dir, in the same `KEY=value` form `build.rs` reads, so one file works
+/// for both the build and a running install.
+const KEYS_FILE: &str = "lastfm.keys";
+
+/// Where the credentials were found, for the startup log and the error a user sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeysSource {
+    Env,
+    File,
+    Build,
+    None,
+}
+
+struct Keys {
+    key: String,
+    secret: String,
+    source: KeysSource,
+    /// The file that was read (or looked for), so "not configured" can name it.
+    path: std::path::PathBuf,
+}
+
+/// Read once, at startup, by [`init_keys`]: a distro package cannot ship a secret, so the same
+/// generic binary has to find one on the machine it runs on.
+static KEYS: std::sync::OnceLock<Keys> = std::sync::OnceLock::new();
+
+/// Resolve the credentials and keep them for the rest of the process, in this order: the
+/// environment (a wrapper script, `nixpkgs`' `extraEnv`), then `<config dir>/lastfm.keys`, then
+/// whatever the build baked in. The first source with *both* values wins, so a half-filled file
+/// falls through rather than leaving the scrobbler signing with a blank secret.
+pub fn init_keys(config_dir: &std::path::Path) {
+    let path = config_dir.join(KEYS_FILE);
+    let file = std::fs::read_to_string(&path).ok();
+    let (key, secret, source) = resolve_keys(
+        std::env::var(ENV_KEY).ok(),
+        std::env::var(ENV_SECRET).ok(),
+        file.as_deref(),
+        BAKED_KEY,
+        BAKED_SECRET,
+    );
+    match source {
+        KeysSource::None => tracing::info!(path = %path.display(), "last.fm is not configured"),
+        source => tracing::info!(path = %path.display(), ?source, "last.fm credentials found"),
+    }
+    let _ = KEYS.set(Keys { key, secret, source, path });
+}
+
+/// The first complete pair, from the environment, the keys file, or the build. A value counts only
+/// if it is not blank; a `file` that names one key and not the other does not count at all.
+fn resolve_keys(
+    env_key: Option<String>,
+    env_secret: Option<String>,
+    file: Option<&str>,
+    baked_key: &str,
+    baked_secret: &str,
+) -> (String, String, KeysSource) {
+    let pair = |key: Option<String>, secret: Option<String>| {
+        let clean = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        clean(key).zip(clean(secret))
+    };
+    let from_file = file.and_then(|text| {
+        let (key, secret) = parse_keys(text);
+        pair(key, secret)
+    });
+    if let Some((key, secret)) = pair(env_key, env_secret) {
+        return (key, secret, KeysSource::Env);
+    }
+    if let Some((key, secret)) = from_file {
+        return (key, secret, KeysSource::File);
+    }
+    match pair(Some(baked_key.to_owned()), Some(baked_secret.to_owned())) {
+        Some((key, secret)) => (key, secret, KeysSource::Build),
+        None => (String::new(), String::new(), KeysSource::None),
+    }
+}
+
+/// The two values out of a `KEY=value` file. Comments, blank lines and anything that isn't one of
+/// the two names are ignored, so the file a build reads and the one a user edits are the same.
+fn parse_keys(text: &str) -> (Option<String>, Option<String>) {
+    let mut key = None;
+    let mut secret = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match name.trim() {
+            ENV_KEY => key = Some(value.to_owned()),
+            ENV_SECRET => secret = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    (key, secret)
+}
+
+fn keys() -> Option<&'static Keys> {
+    KEYS.get().filter(|k| k.source != KeysSource::None)
+}
+
+/// What to tell someone whose build has no credentials: both ways to give it one, and where the
+/// file goes.
+fn not_configured() -> String {
+    let path =
+        KEYS.get().map(|k| k.path.display().to_string()).unwrap_or_else(|| KEYS_FILE.to_owned());
+    format!(
+        "Last.fm isn't set up: put {ENV_KEY} and {ENV_SECRET} in {path}, or set both in the \
+         environment (get them at https://www.last.fm/api/account/create)."
+    )
+}
 
 const API_ROOT: &str = "https://ws.audioscrobbler.com/2.0/";
 const AUTH_URL: &str = "https://www.last.fm/api/auth/";
@@ -752,9 +864,10 @@ async fn call(
     mut params: Vec<(String, String)>,
     post: bool,
 ) -> Result<serde_json::Value, ApiError> {
-    params.push(("api_key".to_string(), API_KEY.to_string()));
+    let Some(keys) = keys() else { return Err(ApiError { code: None, message: not_configured() }) };
+    params.push(("api_key".to_string(), keys.key.clone()));
     params.push(("method".to_string(), method.to_string()));
-    params.push(("api_sig".to_string(), sign(&params)));
+    params.push(("api_sig".to_string(), sign(&params, &keys.secret)));
     params.push(("format".to_string(), "json".to_string()));
 
     let http = crate::http::client();
@@ -774,7 +887,7 @@ async fn call(
 }
 
 /// The `api_sig`: md5 over the params sorted by name, concatenated as `namevalue`, + the secret.
-fn sign(params: &[(String, String)]) -> String {
+fn sign(params: &[(String, String)], secret: &str) -> String {
     let mut sorted: Vec<_> = params.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut s = String::new();
@@ -782,7 +895,7 @@ fn sign(params: &[(String, String)]) -> String {
         s.push_str(k);
         s.push_str(v);
     }
-    s.push_str(API_SECRET);
+    s.push_str(secret);
     format!("{:x}", Md5::digest(s.as_bytes()))
 }
 
@@ -804,11 +917,7 @@ fn emit_state(
 /// and poll `auth.getSession` in the background until they approve (or the poll times out /
 /// is superseded). Resolution arrives via the `lastfm-state` event, not this command.
 pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
-    if API_KEY.is_empty() || API_SECRET.is_empty() {
-        return Err("Last.fm isn't configured in this build — paste an API key into lastfm.rs \
-                    (see https://www.last.fm/api/account/create)."
-            .into());
-    }
+    let Some(keys) = keys() else { return Err(not_configured()) };
     let gen = state.lastfm.bump_gen();
     let token = call("auth.getToken", vec![], false)
         .await
@@ -818,7 +927,7 @@ pub async fn connect(state: Arc<AppState>) -> Result<(), String> {
         .ok_or("Last.fm returned no token")?
         .to_string();
 
-    open_browser(&format!("{AUTH_URL}?api_key={API_KEY}&token={token}"))?;
+    open_browser(&format!("{AUTH_URL}?api_key={}&token={token}", keys.key))?;
 
     tauri::async_runtime::spawn(async move {
         for _ in 0..AUTH_POLL_TRIES {
@@ -1028,7 +1137,7 @@ mod tests {
     }
 
     /// The signature is the auth-critical path: params sorted by name, `namevalue` concat, secret
-    /// appended, md5 hex. Verified against a hand-computed digest (secret is "" in test builds).
+    /// appended, md5 hex. Verified against a hand-computed digest.
     #[test]
     fn api_sig_is_sorted_concat_md5() {
         let params = vec![
@@ -1039,9 +1148,63 @@ mod tests {
         // Sorted: api_key abc, method auth.getSession, token xyz
         let expected = format!(
             "{:x}",
-            Md5::digest(format!("api_keyabcmethodauth.getSessiontokenxyz{API_SECRET}").as_bytes())
+            Md5::digest("api_keyabcmethodauth.getSessiontokenxyzsecret".as_bytes())
         );
-        assert_eq!(sign(&params), expected);
+        assert_eq!(sign(&params, "secret"), expected);
+    }
+
+    /// The environment is what a wrapper script or a distro package's launcher sets, so it has to
+    /// win over a file left behind by someone else and over whatever the build baked in.
+    #[test]
+    fn the_environment_wins() {
+        let (key, secret, source) = resolve_keys(
+            Some("env-key".into()),
+            Some("env-secret".into()),
+            Some(&format!("{ENV_KEY}=file-key\n{ENV_SECRET}=file-secret\n")),
+            "baked-key",
+            "baked-secret",
+        );
+        assert_eq!((key.as_str(), secret.as_str()), ("env-key", "env-secret"));
+        assert_eq!(source, KeysSource::Env);
+    }
+
+    /// A source file is the whole reason this exists: a generic binary plus one file per machine.
+    #[test]
+    fn the_file_beats_the_build() {
+        let text = format!("# mine\n{ENV_KEY}=file-key\n{ENV_SECRET}=file-secret\n");
+        let (key, secret, source) =
+            resolve_keys(None, None, Some(&text), "baked-key", "baked-secret");
+        assert_eq!((key.as_str(), secret.as_str()), ("file-key", "file-secret"));
+        assert_eq!(source, KeysSource::File);
+    }
+
+    /// A release build keeps working untouched.
+    #[test]
+    fn the_build_is_the_last_resort() {
+        let (key, secret, source) = resolve_keys(None, None, None, "baked-key", "baked-secret");
+        assert_eq!((key.as_str(), secret.as_str()), ("baked-key", "baked-secret"));
+        assert_eq!(source, KeysSource::Build);
+    }
+
+    /// Blanks are absent, and a file holding only half of the pair is not a source at all: taking
+    /// it would sign every call with an empty secret.
+    #[test]
+    fn blank_or_half_a_pair_falls_through() {
+        let (_, _, source) =
+            resolve_keys(Some("  ".into()), Some("env-secret".into()), None, "", "");
+        assert_eq!(source, KeysSource::None);
+        let half = format!("{ENV_KEY}=file-key\n{ENV_SECRET}=\n");
+        let (key, secret, source) = resolve_keys(None, None, Some(&half), "baked-key", "baked");
+        assert_eq!((key.as_str(), secret.as_str()), ("baked-key", "baked"));
+        assert_eq!(source, KeysSource::Build);
+    }
+
+    /// The file a build reads and the file a user edits are parsed the same way.
+    #[test]
+    fn parsing_keeps_the_two_keys_and_ignores_the_rest() {
+        let text =
+            "# comment\n\nOTHER=1\n  LIMUSIC_LASTFM_API_KEY = k \nLIMUSIC_LASTFM_API_SECRET=s\n";
+        assert_eq!(parse_keys(text), (Some("k".into()), Some("s".into())));
     }
 
     /// Issue #50: what the child of `xdg-open` must not inherit.

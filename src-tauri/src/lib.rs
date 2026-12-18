@@ -2,7 +2,9 @@
 
 mod appicon;
 mod audioproxy;
+mod auto_backup;
 mod autopause;
+mod backup;
 mod blocked;
 mod castout;
 mod cipher;
@@ -15,6 +17,9 @@ mod hotkeys;
 mod http;
 mod import;
 #[cfg(target_os = "linux")]
+mod inhibit;
+#[cfg(windows)]
+#[path = "inhibit_windows.rs"]
 mod inhibit;
 mod karaoke;
 mod karaoke_model;
@@ -38,6 +43,7 @@ mod nativevideo;
 mod notify;
 mod orchestrator;
 mod potoken;
+mod preview;
 mod romanize;
 mod session;
 mod spotify;
@@ -47,6 +53,8 @@ mod stats;
 mod taskbar;
 mod tray;
 mod videoproxy;
+mod watchtime;
+mod webhealth;
 mod webview;
 mod windowtitle;
 
@@ -161,12 +169,8 @@ fn tune_webview(win: &tauri::WebviewWindow, media: bool) {
             // lyric sweep, the seek bar) pays the walk every frame. `ui/perf/framecost.py`, player
             // view open with a song playing, 2.52.1: `Document::considerSpeculationRules` in 31%
             // of the web main thread's samples, and 19% of a core with it on against 16% off. Read
-            // live, so unlike the compositor switches below it needs no restart.
+            // live, so it needs no restart.
             features_off(&settings, &[b"SpeculationRulesPrefetch"]);
-
-            if compositor_features_off(&settings) {
-                restart_web_process(&webview);
-            }
         }
         heal_lost_release(&webview);
     });
@@ -176,35 +180,9 @@ fn tune_webview(win: &tauri::WebviewWindow, media: bool) {
         }
         Err(e) => tracing::warn!(label, error = %e, "webkit tuning failed (continuing)"),
     }
-}
-
-/// WebKitGTK 2.54's new compositing, back to what every earlier release did (#433). Returns
-/// whether anything changed.
-///
-/// 2.54 composites with Skia, and Skia draws a layer at its opacity from before an animation on the
-/// frame the animation ends, so every fade blinks: switches, dialogs, the player view. Any GPU,
-/// opaque windows too. `UseSkiaForComposition` off brings back TextureMapper. 2.54 also has the
-/// compositor draw only the damaged rectangles, and on Intel/Mesa (GNOME, niri) a buffer that
-/// holds nothing outside them leaves our transparent window see-through on alternate frames, so
-/// both damage switches go off as well and every frame is drawn whole, as on 2.52.
-/// `ui/perf/flashprobe.py` on 2.54.1: 7-8 one-frame flashes per 6.5 s of fades, 0 with these off,
-/// 0 on 2.52.1.
-///
-/// ponytail: drop this once a WebKitGTK release fixes both; run flashprobe.py on it first.
-#[cfg(target_os = "linux")]
-fn compositor_features_off(settings: &webkit2gtk::Settings) -> bool {
-    // SAFETY: takes nothing.
-    if unsafe { webkit2gtk::ffi::webkit_get_minor_version() } < 54 {
-        return false;
-    }
-    features_off(
-        settings,
-        &[
-            b"UseSkiaForComposition",
-            b"UseDamagingInformationForCompositing",
-            b"PropagateDamagingInformation",
-        ],
-    )
+    // Once per webview, like the tuning: a dead or hung web process is logged and the page given
+    // back (#807).
+    webhealth::watch(win);
 }
 
 /// Turns WebKit runtime features off by identifier. Returns whether any was on.
@@ -271,31 +249,6 @@ fn features_off(settings: &webkit2gtk::Settings, off: &[&[u8]]) -> bool {
     }
 }
 
-/// Builds the page again so [`compositor_features_off`] takes effect. The web process reads those
-/// settings once, when it creates the page, and wry starts that load inside `build()`, before tauri
-/// hands the webview over: flipped afterwards they are ignored (measured). So the process is
-/// killed and the same URL loaded again. `reload()` would not do: the first load has usually not
-/// committed yet, and a reload of nothing paints nothing. Costs one extra web-process start per
-/// window, only on 2.54+. A later crash is not ours to answer, hence the reason check.
-#[cfg(target_os = "linux")]
-fn restart_web_process(webview: &webkit2gtk::WebView) {
-    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
-
-    let Some(uri) = webview.uri() else {
-        tracing::warn!(
-            "webkit 2.54+: no URI to rebuild the page with, compositing unchanged (#433)"
-        );
-        return;
-    };
-    webview.connect_web_process_terminated(move |view, reason| {
-        if reason == WebProcessTerminationReason::TerminatedByApi {
-            view.load_uri(&uri);
-        }
-    });
-    webview.terminate_web_process();
-    tracing::info!("webkit 2.54+: Skia compositing and damage tracking off, page rebuilt (#433)");
-}
-
 /// Hands WebKit a left-button release it never got. A titlebar drag starts a compositor move grab
 /// (tauri's `start_dragging`, run later on the GTK loop), and the grab eats the release of whichever
 /// press it caught. WebKit then still counts the button as down and turns the next press into a
@@ -355,44 +308,127 @@ pub(crate) fn set_webgl(app: &tauri::AppHandle, on: bool) {
     }
 }
 
-/// The main webview's background: see-through, which is how wry builds it for a transparent
-/// window, or opaque.
-///
-/// The page only needs see-through pixels where it leaves some empty: the corners it rounds on a
-/// window that is not maximized, and the box mpv draws a music video under. Everywhere else the
-/// transparency buys nothing and costs a frame of work per frame: WebKit hands GTK a texture with
-/// an alpha channel, and GTK3 then uploads its own drawing of the whole window as a second texture
-/// to blend the first one over (`gdk_cairo_draw_from_gl` -> `gdk_gl_texture_from_surface`), on the
-/// main thread, for every frame the page presents. `ui/perf/framecost.py`, WebKitGTK 2.52.1 on
-/// Wayland, a 60px animation that costs the web process 0.4 ms a frame: the UI process spends
-/// 3.2 ms a frame at 1300x720 and 5.4 ms at 1900x1000 with the alpha, 1.1 and 1.4 ms without. On
-/// the real page, scrolling Home, 20% of a core against 8%.
-///
-/// Wayland only. On X11 GTK paints the buffer with cairo either way and it measured the same
-/// (1.7 ms a frame both ways), so that path is left exactly as it was.
-#[cfg(target_os = "linux")]
-pub(crate) fn set_webview_opaque(win: &tauri::WebviewWindow, opaque: bool) {
-    use gtk::prelude::*;
-    use webkit2gtk::WebViewExt;
-
-    let _ = win.with_webview(move |wv| {
-        let view = wv.inner();
-        if view.display().type_().name() != "GdkWaylandDisplay" {
-            return;
-        }
-        // Black, not a theme colour: the page paints over all of it, and the one place it shows is
-        // the video box for the frame or two before the page's hole and this call line up.
-        let alpha = if opaque { 1.0 } else { 0.0 };
-        view.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, alpha));
-    });
-}
-
 /// [`tune_webview`] for a window looked up by label. No-op if it isn't up.
 #[cfg(target_os = "linux")]
 pub(crate) fn tune_webview_labelled(app: &tauri::AppHandle, label: &str, media: bool) {
     if let Some(win) = app.get_webview_window(label) {
         tune_webview(&win, media);
     }
+}
+
+/// Gives a transparent webview an opaque background where WebKitGTK 2.54 would leave it invisible
+/// (#728). Runs for every webview, from the plugin hook in [`run`].
+///
+/// When GTK cannot make a GL context, WebKit turns hardware acceleration off ("Disabled hardware
+/// acceleration because GTK failed to initialize GL", in the log), and 2.54 then draws a
+/// transparent view with only what changed: the window is see-through except whatever just
+/// repainted. With `ui/perf/damageprobe.py` and `GDK_GL=disable`, 2.54.2 paints 0.3% of the
+/// window, and 99.7% once the background is opaque and the page rebuilt; 2.52.1 paints 99.7% either
+/// way. A colour set after the page exists changes nothing, hence the restart. The window loses its
+/// rounded corners (black there instead), and native video, which needs GL anyway, falls back to
+/// `<video>`. [`relaunch_on_x11`] usually gets GL back first; this is for where it cannot (no
+/// XWayland, a backend chosen by hand, no GL on X11 either).
+///
+/// ponytail: delete once a WebKitGTK release passes `damageprobe.py` under `GDK_GL=disable`.
+#[cfg(target_os = "linux")]
+fn opaque_without_gl(webview: &tauri::Webview) {
+    use webkit2gtk::WebViewExt;
+
+    // SAFETY: takes nothing.
+    if unsafe { webkit2gtk::ffi::webkit_get_minor_version() } < 54 {
+        return;
+    }
+    let _ = webview.with_webview(|wv| {
+        let view = wv.inner();
+        if view.background_color().alpha() >= 1.0 {
+            return;
+        }
+        if gtk_has_gl() {
+            return;
+        }
+        view.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0));
+        restart_web_process(&view);
+    });
+}
+
+/// Whether GTK can make a GL context, asked the way WebKit asks before it decides to paint on the
+/// CPU (AcceleratedBackingStore.cpp, `gtkCanUseHardwareAcceleration`). Once per process, on the main
+/// thread, with GTK initialized.
+#[cfg(target_os = "linux")]
+fn gtk_has_gl() -> bool {
+    use gtk::prelude::{WidgetExt, WidgetExtManual};
+
+    static GL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GL.get_or_init(|| {
+        let probe = gtk::Window::new(gtk::WindowType::Popup);
+        probe.realize();
+        let ok = probe.window().is_some_and(|w| w.create_gl_context().is_ok());
+        // SAFETY: ours, never shown, and nothing else holds it.
+        unsafe { probe.destroy() };
+        ok
+    })
+}
+
+/// Starts this process again on XWayland, where GTK makes its GL context with GLX instead of EGL
+/// (#728). Mesa 26.3.1 gives GTK no EGL config on Wayland (mesa#16934), and without GL in GTK,
+/// WebKit paints every frame on the CPU: hovers and animations crawl at full HD. A reporter on that
+/// Mesa: laggy on Wayland, smooth with `LIMUSIC_GDK_BACKEND=x11`. The price is XWayland's: a blurry
+/// window at a fractional scale, and a little more per frame to present.
+///
+/// `exec`, so it stays one process: an AppImage keeps its mount, and nothing holds the
+/// single-instance name yet. It gets the environment it was launched with plus that one variable,
+/// so `run` reads argv and LIMUSIC_RESTARTED afresh and sets the NVIDIA switches for X11, and the
+/// diagnostics show `LIMUSIC_GDK_BACKEND=x11`. Returns only if the exec fails, which leaves the app
+/// on Wayland and [`opaque_without_gl`] keeping the window visible.
+///
+/// ponytail: drop it once Mesa fixes #16934 and its fix has been out a while.
+#[cfg(target_os = "linux")]
+fn relaunch_on_x11(env: Vec<(std::ffi::OsString, std::ffi::OsString)>) {
+    use std::os::unix::process::CommandExt;
+
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut args = std::env::args_os();
+    eprintln!("limusic: GTK has no GL on Wayland, starting again on XWayland (#728)");
+    let err = std::process::Command::new(exe)
+        .arg0(args.next().unwrap_or_default())
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .env("LIMUSIC_GDK_BACKEND", "x11")
+        .exec();
+    eprintln!("limusic: could not start again ({err}), staying on Wayland");
+}
+
+/// Builds the page again so a setting the web process reads once, when it creates the page, takes
+/// effect. wry starts that load inside `build()`, before tauri hands the webview over, so the
+/// process is killed and the same URL loaded again. `reload()` would not do: the first load has
+/// usually not committed yet, and a reload of nothing paints nothing. A later crash is not ours to
+/// answer, hence the reason check, and the handler goes after its one load: a later kill is
+/// `webhealth`'s (#807), which reloads by itself, and two loads would race.
+#[cfg(target_os = "linux")]
+fn restart_web_process(view: &webkit2gtk::WebView) {
+    use gtk::glib::{prelude::ObjectExt, SignalHandlerId};
+    use std::{cell::RefCell, rc::Rc};
+    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
+
+    let Some(uri) = view.uri() else {
+        tracing::warn!("webkit: no GL in GTK and no URI to rebuild the page with (#728)");
+        return;
+    };
+    let handler: Rc<RefCell<Option<SignalHandlerId>>> = Rc::default();
+    let own = handler.clone();
+    let id = view.connect_web_process_terminated(move |view, reason| {
+        if reason == WebProcessTerminationReason::TerminatedByApi {
+            view.load_uri(&uri);
+            let id = own.borrow_mut().take();
+            if let Some(id) = id {
+                view.disconnect(id);
+            }
+        }
+    });
+    *handler.borrow_mut() = Some(id);
+    view.terminate_web_process();
+    tracing::info!("webkit: no GL in GTK, opaque background, page rebuilt (#728)");
 }
 
 /// Let a destroyed webview's web process exit (#572). Runs for every webview, from the plugin hook
@@ -449,20 +485,50 @@ fn release_on_destroy(webview: &tauri::Webview) {
 /// places the window there, so the bug cannot happen.
 fn keep_on_screen(w: &tauri::WebviewWindow) {
     let (Ok(p), Ok(size)) = (w.outer_position(), w.outer_size()) else { return };
-    if mini::on_a_display(w, p, size) {
+    if !mini::on_a_display(w, p, size) {
+        tracing::info!(x = p.x, y = p.y, "main window restored off-screen, centering it");
+        // A maximized window has to come back to its normal size to move: maximizing again then
+        // fills the display it was centered on.
+        let maximized = w.is_maximized().unwrap_or(false);
+        if maximized {
+            let _ = w.unmaximize();
+        }
+        let _ = w.center();
+        if maximized {
+            let _ = w.maximize();
+        }
+    }
+    fit_on_display(w);
+}
+
+/// Shrink the main window onto its display if the window-state plugin restored it bigger than
+/// that display (#984). The plugin puts the saved size back without checking it against any
+/// monitor, and the middle-of-the-window test above passes a window stretched across two
+/// displays, so it opened that way on every launch until the user snapped it. A maximized window
+/// is left alone: maximizing already fits it to one display.
+fn fit_on_display(w: &tauri::WebviewWindow) {
+    if w.is_maximized().unwrap_or(false) {
         return;
     }
-    tracing::info!(x = p.x, y = p.y, "main window restored off-screen, centering it");
-    // A maximized window has to come back to its normal size to move: maximizing again then fills
-    // the display it was centered on.
-    let maximized = w.is_maximized().unwrap_or(false);
-    if maximized {
-        let _ = w.unmaximize();
-    }
-    let _ = w.center();
-    if maximized {
-        let _ = w.maximize();
-    }
+    let (Ok(outer), Ok(inner), Ok(Some(m))) = (w.outer_size(), w.inner_size(), w.current_monitor())
+    else {
+        return;
+    };
+    let area = m.work_area();
+    let Some((at, fit)) = mini::fit_into(outer, *m.size(), area.position, area.size) else {
+        return;
+    };
+    tracing::info!(
+        width = outer.width,
+        height = outer.height,
+        "main window restored bigger than its display, shrinking it"
+    );
+    // set_size takes the inner size; the outer one can carry a frame or shadow on top.
+    let _ = w.set_size(tauri::PhysicalSize::new(
+        fit.width.saturating_sub(outer.width.saturating_sub(inner.width)),
+        fit.height.saturating_sub(outer.height.saturating_sub(inner.height)),
+    ));
+    let _ = w.set_position(at);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -606,6 +672,38 @@ fn x11_egl_vendor() -> Option<String> {
     }
 }
 
+/// Whether an X server answers on DISPLAY, by opening it the way GDK's X11 backend will
+/// (`XOpenDisplay`, authentication included) and closing it again.
+#[cfg(target_os = "linux")]
+fn x11_reachable() -> bool {
+    use std::ffi::{c_char, c_void};
+    type Open = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    type Close = unsafe extern "C" fn(*mut c_void) -> i32;
+
+    // SAFETY: dlopen/dlsym by name, each symbol cast to its Xlib signature; a null name is DISPLAY.
+    // Not dlclosed, GTK has libX11 loaded already.
+    unsafe {
+        let lib = libc::dlopen(c"libX11.so.6".as_ptr(), libc::RTLD_LAZY);
+        if lib.is_null() {
+            return false;
+        }
+        let (open, close) = (
+            libc::dlsym(lib, c"XOpenDisplay".as_ptr()),
+            libc::dlsym(lib, c"XCloseDisplay".as_ptr()),
+        );
+        if open.is_null() || close.is_null() {
+            return false;
+        }
+        let (open, close): (Open, Close) = (std::mem::transmute(open), std::mem::transmute(close));
+        let dpy = open(std::ptr::null());
+        if dpy.is_null() {
+            return false;
+        }
+        close(dpy);
+        true
+    }
+}
+
 /// Log a startup failure and stop, instead of panicking.
 ///
 /// Everything this is called for happens inside Tauri's `setup`, before any window exists.
@@ -625,6 +723,26 @@ fn fatal(what: &str, detail: &str) -> ! {
     std::process::exit(1)
 }
 
+/// The main window's WebView2 did not start (#933: a Windows reset can leave the runtime
+/// registered with its files gone, and creating it fails with 0x80070002). Tauri only logs that
+/// and `build` still returns Ok, so without this the process lives on with no window, holds the
+/// single-instance name, and every later launch hands off to it and does nothing.
+/// `MessageBoxW` runs its own modal loop, so it is the dialog path `fatal` says is missing.
+/// English only: the translations live in the webview that just failed.
+#[cfg(windows)]
+fn webview2_failed() -> ! {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text = HSTRING::from(
+        "Limusic could not open its window because Microsoft Edge WebView2 failed to start. \
+         Its install may be damaged, which can happen after a Windows reset.\n\n\
+         To repair it: open Settings > Apps > Installed apps, find \"Microsoft Edge WebView2 \
+         Runtime\", choose Modify, then Repair. Then start Limusic again.",
+    );
+    unsafe { MessageBoxW(None, &text, &HSTRING::from("Limusic"), MB_OK | MB_ICONERROR) };
+    fatal("the main window's WebView2 did not start", "see the WebView2 error above")
+}
+
 /// Whether the OS launched us at login, through the autostart entry's `--autostart`.
 ///
 /// Not the argument alone: Tauri restarts (the update banner's relaunch, the tray's Restart) hand
@@ -635,16 +753,49 @@ fn fatal(what: &str, detail: &str) -> ! {
 static AUTOSTARTED: AtomicBool = AtomicBool::new(false);
 const RESTARTED_ENV: &str = "LIMUSIC_RESTARTED";
 
-/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` opens the
-/// link once the SPA has mounted (#348). Taken once by `take_launch_args`. A launch while we are
-/// already running reaches the single-instance callback instead, which emits `open-link`. Raw
-/// strings either way: `parseYtLink` in the UI decides what is a link, so there is one parser.
-pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What a cold launch was given, so `limusic-app 'https://music.youtube.com/watch?v=…'` or a
+/// `limusic://…` deep link opens once the SPA has mounted (#348). Taken once by
+/// `take_launch_args`, which flips this to `None`; any link arriving after that is emitted
+/// directly as `open-link`. Raw strings either way: the UI decides what is a link, so there is
+/// one parser.
+pub(crate) static LAUNCH_ARGS: std::sync::Mutex<Option<Vec<String>>> =
+    std::sync::Mutex::new(Some(Vec::new()));
+
+/// Hand external launch or deep-link arguments to the UI: queued in [`LAUNCH_ARGS`] until the SPA
+/// has taken its launch args, emitted as `open-link` after. Only the second case shows the window:
+/// before the SPA mounts, `show_main` would show it blank.
+fn dispatch_open_links(app: &tauri::AppHandle, args: Vec<String>) {
+    if args.is_empty() {
+        return;
+    }
+    let emit = {
+        let mut pending = LAUNCH_ARGS.lock().unwrap();
+        if let Some(buf) = pending.as_mut() {
+            buf.extend(args);
+            None
+        } else {
+            Some(args)
+        }
+    };
+    if let Some(args) = emit {
+        tray::show_main(app);
+        let _ = app.emit_to("main", "open-link", &args);
+    }
+}
 
 /// Raised by `show_main` once the SPA has mounted, whether it shows the window or stays in the
 /// tray. `play_on_start` waits for it: started off the setup timeline, the music began while the
 /// window was still coming up.
 pub(crate) static UI_MOUNTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// When `run` started, for the uptime in `webhealth`'s lines and for whether a diagnostics report
+/// should carry the previous run's log too (#807).
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// How long this process has run. `None` before `run` (in tests).
+pub(crate) fn uptime() -> Option<Duration> {
+    STARTED.get().map(|t| t.elapsed())
+}
 
 /// Stay in the tray instead of showing the window: launched at login with "Start minimized to
 /// tray" on, and a tray icon to come back from. Asked by the startup safety net and by
@@ -655,14 +806,38 @@ fn should_start_minimized(db: &Db) -> bool {
         && tray::available()
 }
 
+/// Whether the login entry is gone although nobody turned it off (#789). Running a new setup.exe
+/// over an installed copy first runs the old uninstaller (the setup's default, "Uninstall before
+/// installing"), and that deletes our `Run` value but keeps the app data, so the switch still reads
+/// on. The in-app update passes `/UPDATE`, which skips the uninstaller. A Task Manager disable
+/// keeps the `Run` value and marks the name in `StartupApproved\Run` instead, and that mark
+/// survives the uninstaller, so a disabled entry is never counted as lost. The disabled test is
+/// the one `auto-launch` uses for `is_enabled`: the last eight bytes are not all zero.
+#[cfg(windows)]
+fn autostart_entry_lost(name: &str) -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let value = |key: &str| hkcu.open_subkey(key).and_then(|k| k.get_raw_value(name)).ok();
+    if value(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run").is_some() {
+        return false;
+    }
+    let disabled = value(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run")
+        .is_some_and(|v| v.bytes.len() >= 8 && v.bytes.iter().rev().take(8).any(|b| *b != 0));
+    !disabled
+}
+
 /// Tauri entry point. Applies the platform boot fixes (open-fd limit, NVIDIA/WebKit env), restores
 /// the persisted session, wires every command and plugin, and runs the event loop. context/01
 /// §startup.
 pub fn run() {
+    let _ = STARTED.set(std::time::Instant::now());
     // Must happen before any webview exists: the limit is inherited by the web processes WebKit
     // forks, and cannot be raised for them afterwards.
     #[cfg(target_os = "linux")]
     raise_fd_limit();
+    // As launched, before the writes below, for `relaunch_on_x11`.
+    #[cfg(target_os = "linux")]
+    let launch_env: Vec<_> = std::env::vars_os().collect();
 
     // See `AUTOSTARTED`. Up here with the other env writes, before any thread exists to read it.
     AUTOSTARTED.store(
@@ -673,8 +848,12 @@ pub fn run() {
     // Not on a restart either: the relaunch replays argv, so the linked song would start over after
     // every update. `args_os`, because `args` panics on an argument that is not UTF-8.
     if std::env::var_os(RESTARTED_ENV).is_none() {
-        *LAUNCH_ARGS.lock().unwrap() =
+        let args: Vec<String> =
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // A desktop-bound hotkey that found Limusic closed just opens it: its action is no link.
+        if hotkeys::action_from_args(&args).is_none() {
+            *LAUNCH_ARGS.lock().unwrap() = Some(args);
+        }
     }
     std::env::set_var(RESTARTED_ENV, "1");
 
@@ -702,9 +881,9 @@ pub fn run() {
         }
         // On XWayland the proprietary driver cannot back the DMABUF renderer at all: "Failed to
         // create GBM buffer of size WxH: Invalid argument", zero frames, the window never paints.
-        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`, except where
-        // WebKit has switched acceleration off by itself (the AppImage's does on X11, see
-        // WEBKIT_FORCE_DMABUF_RENDERER below), which makes this a no-op.
+        // Any build lands there on an X11 session or with `LIMUSIC_GDK_BACKEND=x11`. It was a
+        // no-op there at first, because the AppImage's WebKitGTK switched acceleration off by
+        // itself; WEBKIT_FORCE_DMABUF_RENDERER below turns it back on there too (#936).
         // `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` keeps the renderer, and the GPU, while
         // bypassing GBM. It costs about half the CPU of software rendering: 10% vs 18% on one
         // composited animation in `ui/perf/renderprobe.py`. A/B under `GDK_BACKEND=x11` on
@@ -764,12 +943,21 @@ pub fn run() {
         // 20 ms, the lyrics sweep 6% -> 2%, all within 2 points and 3 ms of `cargo tauri dev`
         // (docs/UI-PERF-COMPLAINTS.md, 2026-11-15).
         //
-        // Not on X11, where forcing it lands on the SHM path above: that fixes the transitions
-        // too, but every steady animation then costs 25 points of a core more than the software
-        // path it replaces (hovering a shelf 31% -> 57%). On Wayland it is the DMABUF path that
-        // Fedora and Arch users on NVIDIA already run. With Intel drawing on a hybrid laptop the
-        // patch sees Mesa and stands down by itself, so this changes nothing there.
-        if !on_x11 && nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
+        // X11 gets it too (#936). Painted in software there, the music video flickers wherever the
+        // page repaints over its hole (the command palette, a hover, any overlay): the mpv surface
+        // under the webview (nativevideo.rs) and the page are no longer presented together. Why
+        // exactly is not pinned down; forced, the flicker is gone (RTX 4090, 595.112.07, Zorin
+        // X11, 1.5.0). It lands on the SHM path above, which Fedora and Arch users on X11 and
+        // NVIDIA already run. The price is every steady animation: 25 points of a core more than
+        // software painting (hovering a shelf 31% -> 57%), measured through XWayland, where 12-15
+        // of those points are Xwayland's own; on Xorg it is unmeasured. Transitions get the
+        // Wayland gain in the same move (navigation p95 40 -> 38 ms, opening the player 14% -> 6%
+        // of frames over 20 ms). On Wayland it is the DMABUF path that Fedora and Arch users on
+        // NVIDIA already run. With Intel drawing on a hybrid laptop the patch sees Mesa and stands
+        // down by itself, so this changes nothing there.
+        //
+        // ponytail: buy back the X11 points the day the driver backs GBM there.
+        if nvidia_draws && std::env::var_os("WEBKIT_FORCE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_FORCE_DMABUF_RENDERER", "1");
         }
 
@@ -795,6 +983,20 @@ pub fn run() {
         if nvidia_draws && std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none() {
             std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
         }
+
+        // No GL in GTK on Wayland: start again on XWayland (see `relaunch_on_x11`). Only when GDK
+        // picked Wayland by itself and an X server answers, asked last so GNOME does not start
+        // Xwayland for everyone: a stale DISPLAY would leave the new process no display at all.
+        // After every env write, because initializing GTK may start threads; tao's own
+        // `gtk::init` is then a no-op.
+        if !on_x11
+            && std::env::var_os("GDK_BACKEND").is_none()
+            && gtk::init().is_ok()
+            && !gtk_has_gl()
+            && x11_reachable()
+        {
+            relaunch_on_x11(launch_env);
+        }
     }
 
     let mut builder = tauri::Builder::default();
@@ -811,20 +1013,29 @@ pub fn run() {
     //     LIMUSIC_MULTI=1 XDG_DATA_HOME=/tmp/limusic-b ./target/debug/limusic-app
     if std::env::var_os("LIMUSIC_MULTI").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A hotkey bound in the desktop's own settings: run it, leave the window where it is.
+            if let Some(action) = hotkeys::action_from_args(&args) {
+                hotkeys::execute_action(app, action);
+                return;
+            }
             tray::show_main(app);
             // `limusic-app <link>` against this instance (#348). argv[0] leads on every platform.
             if args.len() > 1 {
-                let _ = app.emit_to("main", "open-link", &args[1..]);
+                dispatch_open_links(app, args[1..].to_vec());
             }
         }));
     }
 
-    // Every webview, so a destroyed one gives its web process back on WebKitGTK 2.54 (#572).
+    // Every webview, so a destroyed one gives its web process back on WebKitGTK 2.54 (#572), and
+    // a transparent one stays visible without GL (#728).
     #[cfg(target_os = "linux")]
     {
         builder = builder.plugin(
             tauri::plugin::Builder::<_, ()>::new("webview-release")
-                .on_webview_ready(|webview| release_on_destroy(&webview))
+                .on_webview_ready(|webview| {
+                    opaque_without_gl(&webview);
+                    release_on_destroy(&webview);
+                })
                 .build(),
         );
     }
@@ -889,12 +1100,22 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
             std::fs::create_dir_all(&data_dir).ok();
             init_logging(&data_dir);
+            // Last.fm's API key and secret, read once here: the environment, then
+            // `<config dir>/lastfm.keys`, then whatever this build baked in. A distro package
+            // cannot ship a secret, so the same binary has to find one on the machine (see
+            // `lastfm::init_keys`, and `LIMUSIC_PROXY` below for the same env-first shape).
+            lastfm::init_keys(&app.path().app_config_dir().unwrap_or_else(|_| data_dir.clone()));
             // Which display GDK actually opened: a Wayland connection that fails falls back to X11
             // without a word, and a report's log tail should say which one it was.
             #[cfg(target_os = "linux")]
             if let Some(d) = gtk::gdk::Display::default() {
                 tracing::info!(display = %gtk::glib::prelude::ObjectExt::type_(&d).name(), "gdk");
             }
+            #[cfg(target_os = "linux")]
+            webhealth::log_fd_limit();
+            // Every platform, so `take_web_recovery` always has its state; only Linux fills it.
+            app.manage(webhealth::RecoverySlot::default());
+            app.manage(preview::Preview::default());
             let cache_dir = data_dir.join("audio-cache");
             std::fs::create_dir_all(&cache_dir).ok();
 
@@ -945,7 +1166,26 @@ pub fn run() {
             if let Some(config) = app.config().app.windows.first() {
                 let w =
                     http::proxied(tauri::WebviewWindowBuilder::from_config(&handle, config)?)
+                        // A full reload (devtools, a Vite full reload) runs none of the old
+                        // page's Svelte cleanup, so a lyrics page's crossfade hold (#694) would
+                        // never be released. Started fires once a new document commits (WebKitGTK
+                        // `Committed`, WebView2 `ContentLoading`, WKWebView
+                        // `didCommitNavigation`), never on pushState, so SPA navigation doesn't
+                        // trip it. On the first load AppState doesn't exist yet.
+                        .on_page_load(|w, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                                if let Some(state) = w.try_state::<Arc<AppState>>() {
+                                    state.drop_crossfade_hold();
+                                }
+                            }
+                        })
                         .build()?;
+                // On the main thread a failed window is handled synchronously and only logged,
+                // so a getter on a window the runtime never kept errors right away.
+                #[cfg(windows)]
+                if w.hwnd().is_err() {
+                    webview2_failed();
+                }
                 keep_on_screen(&w);
             }
             let cookie = db.get_setting("session_cookie").filter(|s| !s.is_empty());
@@ -960,7 +1200,13 @@ pub fn run() {
             }
 
             let visitor_for_prewarm = visitor_data.clone();
-            let session = Session { locale: Locale::default(), visitor_data, data_sync_id, cookie };
+            let session = Session {
+                locale: Locale::default(),
+                visitor_data,
+                data_sync_id,
+                cookie,
+                page_id: state::persisted_page_id(&db),
+            };
             let it = match InnerTube::new(session, proxy.as_deref()) {
                 Ok(it) => it,
                 Err(e) => fatal("Limusic could not start its network client", &e.to_string()),
@@ -1056,7 +1302,14 @@ pub fn run() {
             // Empty means the built-in default, which `LtSession` resolves when it connects. The
             // URL does not live here so that nothing ever has to hand it to the UI.
             let lt_url = db.get_setting("lt_server_url").unwrap_or_default();
-            let (lt, lt_sync_rx) = listentogether::LtSession::new(handle.clone(), lt_url);
+            let lt_auto_admit = db.get_setting("lt_auto_admit").as_deref() == Some("1");
+            let lt_allow_guests = db.get_setting("lt_guest_control").as_deref() == Some("1");
+            let (lt, lt_sync_rx) = listentogether::LtSession::new(
+                handle.clone(),
+                lt_url,
+                lt_auto_admit,
+                lt_allow_guests,
+            );
             // Device link: opens a socket only once the user has linked a device.
             let (link, link_rx) = devicelink::LinkSession::new(handle.clone(), db.clone());
 
@@ -1075,6 +1328,9 @@ pub fn run() {
                 lastfm,
             ));
             app.manage(app_state.clone());
+            let automatic_backup = Arc::new(auto_backup::AutoBackup::new(&db));
+            app.manage(automatic_backup.clone());
+            auto_backup::start(handle.clone(), automatic_backup, db.clone());
 
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
@@ -1101,11 +1357,20 @@ pub fn run() {
             // window, "Could not connect to localhost". An AppImage moved after enabling leaves it
             // pointing at nothing. So an installed build repoints an existing entry at itself.
             // Only an existing one: `is_enabled` is false after a Task Manager disable on Windows,
-            // and that choice is the user's.
+            // and that choice is the user's. The one exception is an entry the installer deleted
+            // while the switch stayed on (`autostart_entry_lost`).
             if !tauri::is_dev() {
                 use tauri_plugin_autostart::ManagerExt;
                 let al = app.autolaunch();
-                if al.is_enabled().unwrap_or(false) {
+                #[cfg(windows)]
+                let lost = app_state.db.get_setting("autostart").as_deref() == Some("true")
+                    && autostart_entry_lost(&app.package_info().name);
+                #[cfg(not(windows))]
+                let lost = false;
+                if lost {
+                    tracing::info!("autostart is on but its login entry was gone, registering it again");
+                }
+                if lost || al.is_enabled().unwrap_or(false) {
                     if let Err(e) = al.enable() {
                         tracing::warn!(error = %e, "could not repoint the autostart entry");
                     }
@@ -1332,6 +1597,7 @@ pub fn run() {
                     nativevideo::install(&w, video_state);
                 }
                 spawn_heap_trimmer();
+                webhealth::spawn(app.handle().clone());
             }
             #[cfg(windows)]
             {
@@ -1342,7 +1608,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(only_ui(tauri::generate_handler![
-            commands::set_webview_opaque,
             commands::search,
             commands::search_all,
             commands::search_suggestions,
@@ -1362,6 +1627,7 @@ pub fn run() {
             commands::prev_track,
             commands::back_to_previous,
             commands::toggle_shuffle,
+            commands::set_shuffle,
             commands::set_repeat,
             commands::toggle_pause,
             commands::seek,
@@ -1372,6 +1638,7 @@ pub fn run() {
             commands::cast_stop,
             commands::cast_state,
             commands::set_playback_params,
+            commands::set_crossfade_hold,
             commands::set_karaoke,
             commands::get_queue,
             commands::get_playback,
@@ -1419,6 +1686,7 @@ pub fn run() {
             commands::karaoke_cache_limit_mb,
             commands::karaoke_set_cache_limit_mb,
             commands::take_launch_args,
+            commands::take_web_recovery,
             commands::get_home,
             commands::network_reachable,
             commands::get_home_more,
@@ -1443,6 +1711,13 @@ pub fn run() {
             commands::sync_playlist_index,
             commands::play_counts,
             commands::listening_stats,
+            commands::recap_hour_songs,
+            commands::recap_song_days,
+            commands::save_recap_card,
+            commands::copy_recap_card,
+            preview::preview_play,
+            preview::preview_stop,
+            preview::preview_volume,
             commands::top_artists,
             commands::clear_listening_history,
             commands::get_album,
@@ -1472,6 +1747,9 @@ pub fn run() {
             commands::move_in_playlist,
             commands::create_playlist,
             commands::edit_playlist_details,
+            commands::set_playlist_collaboration,
+            commands::playlist_invite_link,
+            commands::join_playlist_collaboration,
             commands::set_playlist_cover,
             commands::set_playlist_sort,
             commands::delete_playlist,
@@ -1490,6 +1768,8 @@ pub fn run() {
             commands::import_resolve,
             commands::lt_get_state,
             commands::lt_set_server_url,
+            commands::lt_set_auto_admit,
+            commands::lt_set_allow_guests,
             commands::lt_create_room,
             commands::lt_join_room,
             commands::lt_leave,
@@ -1506,6 +1786,10 @@ pub fn run() {
             commands::link_cancel_pairing,
             commands::link_unlink,
             commands::link_forget,
+            commands::link_set_sharing,
+            commands::link_set_match_theme,
+            commands::link_sync_searches,
+            commands::link_sync_look,
             commands::link_continue_here,
             commands::link_play_on,
             commands::get_lyrics,
@@ -1536,8 +1820,18 @@ pub fn run() {
             commands::limusic_my_rejection,
             commands::limusic_admin_accounts,
             commands::limusic_admin_update,
+            commands::limusic_notes,
+            commands::limusic_notes_seen,
             commands::limusic_revert,
             commands::lyrics_parse,
+            commands::save_synced_lyrics,
+            commands::backup_export,
+            commands::backup_live,
+            commands::backup_manifest,
+            commands::backup_restore,
+            auto_backup::auto_backup_status,
+            auto_backup::set_auto_backup,
+            auto_backup::sync_auto_backup_web_prefs,
             commands::lastfm_connect,
             commands::lastfm_disconnect,
             commands::lastfm_status,
@@ -1559,6 +1853,14 @@ pub fn run() {
             commands::log_ui,
         ]))
         .on_window_event(|window, event| {
+            // Windows/Linux do not tell the page about minimize/restore.
+            match event {
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                    tray::sync_main_visible(window);
+                }
+                _ => {}
+            }
+
             // Close-to-tray: ✕ hides the main window and playback keeps running; real quit is
             // the tray's Quit item (or the "close_to_tray=false" setting). Label-gated: the
             // hidden cipher/PoToken webviews are windows too and must close normally.
@@ -1595,6 +1897,12 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = &event {
                 tray::show_main(handle);
+            }
+
+            // macOS: custom-scheme links (`limusic://...`) arrive via Apple Events rather than argv.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                dispatch_open_links(handle, urls.iter().map(ToString::to_string).collect());
             }
 
             // The hidden cipher/PoToken webviews are windows too, so closing the main window no
@@ -1770,6 +2078,7 @@ fn spawn_event_pump(
                     state.on_lookahead_failed().await;
                 }
                 PlayerEvent::VideoFailed(audio) => state.on_video_failed(&audio).await,
+                PlayerEvent::Starving(path) => state.on_starving(&path).await,
                 PlayerEvent::Error(msg) => {
                     tracing::error!(error = %msg, "player error");
                     let _ = app.emit("playback-error", serde_json::json!({ "message": msg }));
@@ -1871,6 +2180,16 @@ mod tests {
             mac["app"]["windows"][0].clone(),
         )
         .expect("macOS window config is not a valid WindowConfig");
+    }
+
+    #[test]
+    fn deep_link_registers_limusic_scheme() {
+        let base: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let schemes = base["plugins"]["deep-link"]["desktop"]["schemes"].as_array().unwrap();
+        assert!(schemes.contains(&serde_json::json!("limusic")));
+        // GIO and kde-open pass a URL only to a `%u`, and the bundler's own template has none.
+        assert!(include_str!("../limusic.desktop").contains("Exec={{exec}} %u"));
     }
 
     #[test]

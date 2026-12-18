@@ -65,6 +65,10 @@ echo "==> Preflight…"
 
 [ -f "$KEY" ] || die "signing key not found at $KEY"
 command -v gh >/dev/null || die "gh is not installed"
+# The rpm is built in a Fedora container, after the release is public: a missing podman found then
+# leaves a release with no rpm.
+[ "$RC" = 1 ] || command -v podman >/dev/null || die "podman is not installed (the rpm builds in it)"
+[ "$RC" = 1 ] || [ -f src-tauri/lastfm.keys ] || die "no src-tauri/lastfm.keys, the rpm would ship without Last.fm"
 gh auth status >/dev/null 2>&1 || die "gh is not authenticated. Run: gh auth login"
 
 # The two version files must agree. tauri.conf.json is what the updater compares, but a Cargo.toml
@@ -205,28 +209,29 @@ echo "    linux run ${RUN_LINUX:-?}, windows run ${RUN_WIN:-?}, macos run ${RUN_
 if [ "$RC" = 1 ]; then
   echo "==> Release candidate: no rpm"
 else
-  echo "==> Building the rpm locally while CI runs…"
-  if ! cargo tauri build --bundles rpm; then
+  # In a Fedora container, not on this machine: see the header of scripts/rpm-fedora.sh.
+  echo "==> Building the rpm in Fedora while CI runs…"
+  if ! scripts/rpm-fedora.sh "$VERSION"; then
     echo >&2
     echo "ERROR: the rpm build failed, but $TAG is already published and CI is building the rest." >&2
     echo "       Fix it, then attach the rpm by hand:" >&2
-    echo "         cargo tauri build --bundles rpm" >&2
-    echo "         gh release upload $TAG target/release/bundle/rpm/limusic-$VERSION-*.rpm --clobber --repo $REPO" >&2
+    echo "         scripts/rpm-fedora.sh $VERSION" >&2
+    echo "         gh release upload $TAG target/fedora/release/bundle/rpm/limusic-$VERSION-*.rpm --clobber --repo $REPO" >&2
     exit 1
   fi
 
   # Pin to $VERSION — a stale bundle from a previous build otherwise sorts first and gets shipped
   # (e.g. an old 0.1.1 rpm uploaded to the 0.1.2 release).
-  RPM="$(ls target/release/bundle/rpm/limusic-${VERSION}-*.rpm 2>/dev/null | head -1)"
-  [ -n "$RPM" ] || die "no rpm for $VERSION in target/release/bundle/rpm"
+  RPM="$(ls target/fedora/release/bundle/rpm/limusic-${VERSION}-*.rpm 2>/dev/null | head -1)"
+  [ -n "$RPM" ] || die "no rpm for $VERSION in target/fedora/release/bundle/rpm"
   # The rpm requires only what tauri.conf.json lists, and the binary links OpenSSL by soname (reqwest's
   # native-tls, switched on by rustypipe-botguard). Fedora 45 moved libssl.so.3 out of the default
   # install, so an rpm that doesn't ask for it installs and then can't start (#707). A build host on
   # OpenSSL 4 links .so.4 and makes the list in tauri.conf.json wrong: stop before that ships.
-  for so in $(readelf -d target/release/limusic-app | sed -n 's/.*\[\(lib\(ssl\|crypto\)\.so\.[0-9]*\)\]/\1/p'); do
-    rpm -qpR "$RPM" | grep -qxF "$so()(64bit)" || die "the binary links $so but $(basename "$RPM") \
+  for so in $(readelf -d target/fedora/release/limusic-app | sed -n 's/.*\[\(lib\(ssl\|crypto\)\.so\.[0-9]*\)\]/\1/p'); do
+    grep -qxF "$so()(64bit)" target/fedora/rpm-requires.txt || die "the binary links $so but $(basename "$RPM") \
 doesn't require it. Fix bundle.linux.rpm.depends in src-tauri/tauri.conf.json, rebuild with
-  cargo tauri build --bundles rpm
+  scripts/rpm-fedora.sh $VERSION
 and attach it by hand: gh release upload $TAG $RPM --clobber --repo $REPO"
   done
   gh release upload "$TAG" "$RPM" --clobber --repo "$REPO"

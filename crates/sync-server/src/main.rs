@@ -94,6 +94,12 @@ struct Room {
     pair: Option<(String, Instant)>,
     /// Link rooms: the player's last `link_status` (its queue), kept unread for devices that join.
     status: Option<serde_json::Value>,
+    /// Listen Together: the host forwards guests' controls to itself (#603). Off on every host
+    /// change: the new host's app may predate it, and would ignore what reached it.
+    guest_control: bool,
+    /// Listen Together: the host's shuffle and repeat, for guests let in later.
+    shuffle: bool,
+    repeat: String,
 }
 
 impl Room {
@@ -113,6 +119,9 @@ impl Room {
             idle_since: None,
             pair: None,
             status: None,
+            guest_control: false,
+            shuffle: false,
+            repeat: String::new(),
         }
     }
 
@@ -140,6 +149,9 @@ impl Room {
             last_update_ms: self.last_update_ms,
             volume: self.volume,
             queue: self.queue.clone(),
+            guest_control: self.guest_control,
+            shuffle: self.shuffle,
+            repeat: self.repeat.clone(),
         }
     }
 
@@ -178,6 +190,8 @@ impl Room {
             self.status = None;
         }
         self.host_id = id.clone();
+        // Clients drop it on `host_changed` too, and a new host that wants it sets it again.
+        self.guest_control = false;
         self.broadcast(&ServerMessage::HostChanged { host_id: id }, None);
         self.brief_host();
     }
@@ -456,6 +470,14 @@ impl Server {
                 if let Some(q) = p.queue.as_mut() {
                     q.truncate(MAX_QUEUE);
                 }
+                if let Some(shuffle) = p.shuffle {
+                    room.shuffle = shuffle;
+                }
+                // Kept for joiners, so only a mode name: anything longer is dropped, not stored.
+                p.repeat = p.repeat.take().filter(|r| r.len() <= 3);
+                if let Some(repeat) = &p.repeat {
+                    room.repeat = repeat.clone();
+                }
                 let now = now_ms();
                 match p.kind {
                     PlaybackKind::Play => {
@@ -710,7 +732,20 @@ impl Server {
                 let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
                 let rooms = self.rooms.lock().await;
                 let Some(room) = rooms.get(&code) else { return };
-                if !room.link || !room.peers.contains_key(&me) {
+                if !room.peers.contains_key(&me) {
+                    return;
+                }
+                if !room.link {
+                    // Listen Together: a guest's control, for the host's app to run and broadcast
+                    // like its own, so the host stays the only clock (#603).
+                    if room.is_host(&me) {
+                        return;
+                    }
+                    if !room.guest_control {
+                        let _ = tx.send(err("not_host", "Only the host controls playback."));
+                    } else if room.host_is_reachable() {
+                        room.send_to(&room.host_id, ServerMessage::Remote { from: me, action });
+                    }
                     return;
                 }
                 // Forwarded, not applied (nor read): the device runs it and publishes the result.
@@ -725,6 +760,17 @@ impl Server {
                     return;
                 }
                 room.send_to(&target, ServerMessage::Remote { from: me, action });
+            }
+
+            ClientMessage::SetGuestControl { on } => {
+                let (Some(me), Some(code)) = (uid.clone(), room_code.clone()) else { return };
+                let mut rooms = self.rooms.lock().await;
+                let Some(room) = rooms.get_mut(&code) else { return };
+                if room.link || !room.is_host(&me) || room.guest_control == on {
+                    return;
+                }
+                room.guest_control = on;
+                room.broadcast(&ServerMessage::GuestControl { on }, Some(&me));
             }
 
             ClientMessage::LinkStatus { status } => {
@@ -1067,6 +1113,91 @@ mod tests {
             .expect("guest approved");
         host.drain();
         (host, guest, token)
+    }
+
+    /// #603: a guest's control reaches the host only while the host allows it, and a host change
+    /// takes that away until the new host allows it again.
+    #[tokio::test]
+    async fn guest_control_goes_to_the_host_while_allowed() {
+        let server = Server::default();
+        let (mut host, mut guest, _) = room_with_guest(&server).await;
+        let code = host.code.clone().unwrap();
+        let next =
+            || ClientMessage::Remote { action: serde_json::json!({"kind": "next"}), to: None };
+
+        guest.send(&server, next()).await;
+        assert_eq!(error_code(&guest.drain()), Some("not_host"));
+        assert!(host.drain().is_empty());
+
+        // Only the host can allow it.
+        guest.send(&server, ClientMessage::SetGuestControl { on: true }).await;
+        assert!(!server.rooms.lock().await[&code].guest_control);
+
+        host.send(&server, ClientMessage::SetGuestControl { on: true }).await;
+        let got = guest.drain();
+        assert!(
+            got.iter().any(|m| matches!(m, ServerMessage::GuestControl { on: true })),
+            "{got:?}"
+        );
+        guest.send(&server, next()).await;
+        let got = host.drain();
+        assert!(
+            got.iter()
+                .any(|m| matches!(m, ServerMessage::Remote { from, .. } if *from == guest.id())),
+            "{got:?}"
+        );
+
+        // Someone let in later reads it from the room state.
+        let mut late = Conn::new();
+        late.send(&server, ClientMessage::JoinRoom { room_code: code, username: "late".into() })
+            .await;
+        host.send(&server, ClientMessage::ApproveJoin { user_id: late.id() }).await;
+        let got = late.drain();
+        assert!(
+            got.iter().any(
+                |m| matches!(m, ServerMessage::JoinApproved { state, .. } if state.guest_control)
+            ),
+            "{got:?}"
+        );
+
+        // The host's own is not sent back to it.
+        host.drain();
+        host.send(&server, next()).await;
+        assert!(host.drain().is_empty());
+
+        host.send(&server, ClientMessage::TransferHost { user_id: guest.id() }).await;
+        host.drain();
+        guest.drain();
+        host.send(&server, next()).await;
+        assert_eq!(error_code(&host.drain()), Some("not_host"));
+        assert!(guest.drain().is_empty());
+    }
+
+    /// #603: the host's shuffle and repeat reach the guests, and are kept for whoever joins later.
+    #[tokio::test]
+    async fn the_hosts_modes_reach_the_guests() {
+        let server = Server::default();
+        let (mut host, mut guest, _) = room_with_guest(&server).await;
+        let mut p = Playback::new(PlaybackKind::SyncQueue);
+        p.queue = Some(vec![]);
+        p.shuffle = Some(true);
+        p.repeat = Some("one".into());
+        host.send(&server, ClientMessage::Playback(p)).await;
+        let got = guest.drain();
+        assert!(
+            got.iter().any(|m| matches!(m, ServerMessage::SyncPlayback(p)
+                if p.shuffle == Some(true) && p.repeat.as_deref() == Some("one"))),
+            "{got:?}"
+        );
+        let state = server.rooms.lock().await[&host.code.clone().unwrap()].wire_state("");
+        assert!(state.shuffle);
+        assert_eq!(state.repeat, "one");
+
+        // A playback without them leaves them as they were.
+        host.send(&server, play("x")).await;
+        let state = server.rooms.lock().await[&host.code.clone().unwrap()].wire_state("");
+        assert!(state.shuffle);
+        assert_eq!(state.repeat, "one");
     }
 
     /// A join request and a guest add are sent to the host at the time. When the role moves, the

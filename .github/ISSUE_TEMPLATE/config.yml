@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
+  - name: Idea or feature request
+    url: https://github.com/SimoHypers/limusic/discussions/categories/ideas
+    about: Post it in Ideas, where others can upvote it. Issues are for bugs.
   - name: Question, or not sure it is a bug
     url: https://github.com/SimoHypers/limusic/discussions
     about: Ask here, no form to fill in.

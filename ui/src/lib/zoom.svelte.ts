@@ -1,3 +1,4 @@
+import { setWebPref } from './webprefs';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 // Tauri's `zoomHotkeysEnabled` polyfill caps zoom-in at 1000%, which shreds the layout long before
@@ -19,7 +20,7 @@ export const zoom = $state({ level: 1 });
 /** `level` must come from `LEVELS`. */
 export function setZoom(level: number) {
 	zoom.level = level;
-	localStorage.setItem(KEY, String(level));
+	setWebPref(KEY, String(level));
 	getCurrentWebview()
 		.setZoom(level)
 		.catch(() => {});
