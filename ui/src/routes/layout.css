@@ -1437,15 +1437,25 @@ html.art-tint.theme-amoled {
 @keyframes marquee {
 	to { transform: translateX(calc(var(--marquee-dx) * -1)); }
 }
-/* Three passes, not `infinite`: an overflowing title kept a transform animation running for the
-   whole session, so the compositor never reached an idle frame and every other repaint in the app
-   was re-incurred at refresh rate. Three passes is enough to read a long title; hovering still
-   holds it still, and `{#key text}` in Marquee.svelte restarts it on every track change. */
+/* The same pass under a second name: switching `animation-name` to it is what restarts the scroll
+   at the line's start when the pointer lands, where changing only the iteration count would
+   continue mid-line (or resume at whatever phase the elapsed time lands on). */
+@keyframes marquee-loop {
+	to { transform: translateX(calc(var(--marquee-dx) * -1)); }
+}
+/* Three passes on a track change, not `infinite`: an overflowing line kept a transform animation
+   running for the whole session, so the compositor never reached an idle frame and every other
+   repaint in the app was re-incurred at refresh rate. Three passes is enough to read a long line,
+   and `{#key text}` in Marquee.svelte restarts it on every track change. */
 .marquee { animation: marquee linear 3; }
-/* Hovering holds it still: the artist line's names are links, and hitting a moving target is not.
-   Triggered from the clipping box, not the scrolling track: the trailing copy is inert, so it is
-   not hit-testable and hovering it would never reach the track itself. */
-.marquee-box:hover .marquee { animation-play-state: paused; }
+/* Holding the pointer on the line loops it for as long as it is held, so the whole line can be
+   read instead of only its start; `.marquee-idle` (Marquee.svelte adds it once the pointer leaves,
+   and throughout for a hover-only line) parks it at the start rather than replaying the three
+   passes. Both classes are toggled from
+   Marquee.svelte: the trailing copy is inert, so a CSS `:hover` on the track itself would never
+   be reached while it is the copy under the pointer. */
+.marquee-loop { animation-name: marquee-loop; animation-iteration-count: infinite; }
+.marquee-idle { animation: none; }
 
 /* A small "pop" for the like button when a track is favourited. */
 @keyframes heart-pop {
