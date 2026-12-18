@@ -124,8 +124,8 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
             Ok(core) => core,
             Err(e) => return tracing::warn!(label, error = %e, "webview2: no core view to proxy"),
         };
-        // Before this interface (runtime 1.0.1108) there is no event to answer, and the native
-        // dialog remains the only way through.
+        // Before this interface (runtime 1.0.1150.38, the release that first shipped it) there is
+        // no event to answer, and the native dialog remains the only way through.
         let Ok(core) = core.cast::<ICoreWebView2_10>() else {
             return tracing::warn!(label, "webview2: runtime has no proxy auth event");
         };
@@ -134,7 +134,18 @@ pub fn answer_proxy_auth(win: &tauri::WebviewWindow) {
         let handler_label = label.clone();
         let handler = BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
-            if !challenge_from_proxy(&args, &host, port) {
+            let Some(asked) = challenge_uri(&args) else { return Ok(()) };
+            if !is_proxy_challenge(&asked, &host, port) {
+                // Left to the webview. Logged because a wrong discriminator here looks exactly
+                // like the bug this handler exists to fix: broken artwork, and no line saying
+                // the handler saw the challenge and chose not to answer it.
+                tracing::debug!(
+                    label = %handler_label,
+                    challenged = %asked,
+                    host = %host,
+                    port = ?port,
+                    "webview2: a challenge that is not the proxy's is left to the webview"
+                );
                 return Ok(());
             }
             if !allow_answer() {
@@ -206,22 +217,25 @@ fn allow_answer() -> bool {
     answers.spent <= ANSWERS_PER_BURST
 }
 
-/// Whether a WebView2 challenge came from the proxy itself: the event is the same one a site's
-/// `401` raises, and the proxy's password is not that site's business.
+/// The URI a challenge names: the site's own address for the site's `401`, the proxy's for a proxy
+/// challenge (CoreWebView2 docs). Allocated with CoTaskMemAlloc, so `take_pwstr` copies and frees it.
 #[cfg(windows)]
-fn challenge_from_proxy(
+fn challenge_uri(
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BasicAuthenticationRequestedEventArgs,
-    host: &str,
-    port: Option<u16>,
-) -> bool {
-    // For a proxy challenge this is the proxy's own URI (CoreWebView2 docs), and it is allocated
-    // with CoTaskMemAlloc, so `take_pwstr` copies and frees it.
+) -> Option<tauri::Url> {
     let mut uri = windows::core::PWSTR::null();
     if unsafe { args.Uri(&mut uri) }.is_err() {
-        return false;
+        return None;
     }
-    tauri::Url::parse(&webview2_com::take_pwstr(uri))
-        .is_ok_and(|u| u.host_str() == Some(host) && u.port() == port)
+    tauri::Url::parse(&webview2_com::take_pwstr(uri)).ok()
+}
+
+/// Whether a challenge came from the proxy itself: the event is the same one a site's `401` raises,
+/// and the proxy's password is not that site's business. Host and port are compared rather than the
+/// whole URI, since the challenge carries the proxy's address without the setting's userinfo.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_proxy_challenge(asked: &tauri::Url, host: &str, port: Option<u16>) -> bool {
+    asked.host_str() == Some(host) && asked.port() == port
 }
 
 /// The user and password in the proxy setting's userinfo, percent-decoded. `None` when the setting
@@ -289,7 +303,9 @@ pub async fn wait_for_network() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_answer, credentials, webview_url, ANSWERS, ANSWERS_PER_BURST};
+    use super::{
+        allow_answer, credentials, is_proxy_challenge, webview_url, ANSWERS, ANSWERS_PER_BURST,
+    };
 
     #[test]
     fn webview_url_takes_only_what_wry_can_build() {
@@ -340,5 +356,20 @@ mod tests {
         quiet();
         assert!(allow_answer());
         assert_eq!(spent(), 1);
+    }
+
+    #[test]
+    fn a_challenge_is_the_proxy_only_when_host_and_port_both_match() {
+        let proxy = tauri::Url::parse("http://proxy.lan:8080/").expect("the proxy URI parses");
+        assert!(is_proxy_challenge(&proxy, "proxy.lan", Some(8080)));
+        // A site's own 401 names the site, and must never be handed the proxy's password.
+        let site = tauri::Url::parse("https://music.youtube.com/").expect("a site URI parses");
+        assert!(!is_proxy_challenge(&site, "proxy.lan", Some(8080)));
+        // Same host, another port: a second proxy, not this one.
+        assert!(!is_proxy_challenge(&proxy, "proxy.lan", Some(9090)));
+        assert!(!is_proxy_challenge(&proxy, "proxy.lan", None));
+        // A default port is no port in both shapes, so an 80-proxy still matches itself.
+        let plain = tauri::Url::parse("http://proxy.lan/").expect("the proxy URI parses");
+        assert!(is_proxy_challenge(&plain, "proxy.lan", None));
     }
 }
