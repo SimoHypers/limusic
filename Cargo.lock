@@ -3581,6 +3581,7 @@ dependencies = [
  "urlencoding",
  "wana_kana",
  "webkit2gtk",
+ "webview2-com",
  "windows 0.61.3",
  "winreg 0.10.1",
  "zbus 5.18.0",

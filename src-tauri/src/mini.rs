@@ -64,6 +64,9 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
         let win = crate::http::proxied(win)
             .build()
             .map_err(|e| format!("couldn't open the mini player: {e}"))?;
+        // The widget draws artwork too, so it needs the proxy's password as much as the main
+        // window does (#901).
+        crate::http::answer_proxy_auth(&win);
 
         // WebKitGTK's view keeps a 200px minimum height and GTK sizes the window to fit it, so on
         // Linux the 180px widget came out 200 and the compact one couldn't shrink at all. Without
