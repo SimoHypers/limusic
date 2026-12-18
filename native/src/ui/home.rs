@@ -540,18 +540,28 @@ impl HomePage {
                 let client = limusic_core::pages::metadata_client(&st)?;
                 let mut home =
                     st.it.home(client, params.as_deref()).await.map_err(|e| e.to_string())?;
+                let mut kept = None;
                 if params.is_none() {
                     find_mixes(&st, client, &mut home).await;
                     save_feed(&key, &home);
                     keep_shelves(&key, &home.sections, 0);
+                    // Read again each load: the account or the language may have changed since
+                    // Home opened, and shelves kept since then stand in too.
+                    kept = Some(kept_shelves(&key));
                 }
-                Ok(home)
+                Ok((home, kept))
             },
-            move |this, got: Result<HomeFeed, String>, cx| {
+            move |this, got: Result<(HomeFeed, Option<Vec<(String, Section)>>), String>, cx| {
                 // A newer load started while this one ran.
                 if this.gen != gen {
                     return;
                 }
+                let got = got.map(|(home, kept)| {
+                    if let Some(kept) = kept {
+                        this.kept = kept;
+                    }
+                    home
+                });
                 match got {
                     Ok(home) if behind => {
                         this.refresh_behind(home);
@@ -589,7 +599,11 @@ impl HomePage {
         let old = self.rows.len();
         let mut sections = home.sections;
         dedupe(&mut sections);
-        (self.picks, self.labels) = take_picks(&mut sections, &self.recents);
+        // A mood's feed has no Top picks row (`layout_rows`): its shelves keep every card.
+        (self.picks, self.labels) = match self.selected {
+            None => take_picks(&mut sections, &self.recents),
+            Some(_) => Default::default(),
+        };
         self.sections = sections;
         self.picks_scroll = ScrollHandle::new();
         self.shelf_scroll.clear();
@@ -835,7 +849,8 @@ impl HomePage {
     /// next page is read at once, a few at most each load, instead of when the reader scrolls to
     /// wherever YouTube put it. The web's Home showed nothing in its place until then; here its
     /// kept copy holds the place meanwhile (`layout_rows`). Shelves ranked below everything that
-    /// has come wait for the scroll, where they land at the end anyway.
+    /// has come wait for the scroll, where they land at the end anyway; a shelf never ranked comes
+    /// after every ranked one (`Layout::arrange`), so one that has come counts as the deepest.
     fn walk_ahead(&mut self, cx: &mut Context<Self>) {
         const MOST: u8 = 3;
         if self.selected.is_some()
@@ -847,7 +862,10 @@ impl HomePage {
             return;
         }
         let sent = |key: &str| self.sections.iter().any(|s| shelf_key(s) == key);
-        let deepest = self.sections.iter().filter_map(|s| self.layout.rank(&shelf_key(s))).max();
+        let deepest = (self.sections.iter().map(shelf_key))
+            .filter(|k| self.layout.shows(k))
+            .map(|k| self.layout.rank(&k).unwrap_or(usize::MAX))
+            .max();
         let waiting = self.layout.order.iter().enumerate().any(|(rank, key)| {
             Own::of(key).is_none()
                 && self.layout.shows(key)
@@ -861,7 +879,8 @@ impl HomePage {
     }
 
     /// The header (`HomeHero.svelte`): the avatar and the greeting, the bell, Edit Home and the
-    /// search box at the right. History lives in Library's header. Refresh is in the titlebar, beside back and forward (D65).
+    /// search box at the right. History lives in Library's header. Refresh is in the titlebar,
+    /// beside back and forward (D65).
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let avatar = self.avatar.clone().map(|url| {
@@ -980,7 +999,9 @@ impl HomePage {
         });
         match &self.status {
             // Everything switched off: the way back, not an empty page.
-            Status::Ready if self.selected.is_none() && !draws_any && !self.layout.is_default() => {
+            // Shelves always draw, so shelves sent with none drawn are all switched off; an empty
+            // feed is the next arm's, with its Try again or Sign in.
+            Status::Ready if self.selected.is_none() && !draws_any && !self.sections.is_empty() => {
                 div()
                     .w_full()
                     .px_6()
@@ -1507,12 +1528,17 @@ const KEPT_DAYS: i64 = 7;
 /// One kept shelf: its key, when a feed last sent it, where in that feed, and the shelf.
 type Kept = (String, i64, usize, Section);
 
+/// Every account's and language's kept shelves (`feed_key`): switching keeps the other's for when
+/// the listener switches back.
+fn read_kept() -> HashMap<String, Vec<Kept>> {
+    let read = std::fs::read(kept_path()).ok();
+    read.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// The kept shelves of `who` (`feed_key`), in the order the feed sends them: a week at most since
 /// a feed last sent each.
 fn kept_shelves(who: &str) -> Vec<(String, Section)> {
-    let read = std::fs::read(kept_path()).ok();
-    let saved: Option<(String, Vec<Kept>)> = read.and_then(|b| serde_json::from_slice(&b).ok());
-    let Some((_, mut list)) = saved.filter(|(k, _)| k == who) else { return Vec::new() };
+    let mut list = read_kept().remove(who).unwrap_or_default();
     let now = chrono::Local::now().timestamp();
     list.retain(|k| now - k.1 < KEPT_DAYS * 86_400);
     list.sort_by_key(|k| k.2);
@@ -1526,17 +1552,19 @@ fn keep_shelves(who: &str, sections: &[Section], at: usize) {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _held = LOCK.lock();
     let now = chrono::Local::now().timestamp();
-    let read = std::fs::read(kept_path()).ok();
-    let saved: Option<(String, Vec<Kept>)> = read.and_then(|b| serde_json::from_slice(&b).ok());
-    let mut list = saved.filter(|(k, _)| k == who).map(|(_, l)| l).unwrap_or_default();
-    list.retain(|k| now - k.1 < KEPT_DAYS * 86_400);
+    let mut all = read_kept();
+    for list in all.values_mut() {
+        list.retain(|k| now - k.1 < KEPT_DAYS * 86_400);
+    }
+    all.retain(|_, list| !list.is_empty());
+    let list = all.entry(who.to_owned()).or_default();
     for (i, s) in sections.iter().enumerate().filter(|(_, s)| s.items.len() >= FEWEST) {
         let key = shelf_key(s);
         list.retain(|k| k.0 != key);
         list.push((key, now, at + i, s.clone()));
     }
     let tmp = kept_path().with_extension("json.tmp");
-    let written = serde_json::to_vec(&(who, &list))
+    let written = serde_json::to_vec(&all)
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::fs::write(&tmp, bytes))
         .and_then(|_| std::fs::rename(&tmp, kept_path()));

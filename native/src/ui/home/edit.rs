@@ -67,7 +67,7 @@ pub(super) struct Edit {
 }
 
 impl Edit {
-    /// The keys in the order the strips draw them: a drag's strip already in the slot it would take.
+    /// The keys in the order the strips draw them: a drag's strip already in the slot it takes.
     fn order(&self) -> Vec<String> {
         let mut keys = self.keys.clone();
         if let Some((key, slot)) = &self.drag {
