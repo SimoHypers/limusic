@@ -38,7 +38,7 @@
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Select from '$lib/components/ui/select';
 	import { HELP_COMBO, IS_MAC } from '$lib/shortcuts';
-	import { titlebarHidden, titlebarSetting, type TitlebarButton } from '$lib/titlebar';
+	import { setTitlebarHiddenId, titlebarHidden, type TitlebarButton } from '$lib/titlebar';
 	import { copyText } from '$lib/clipboard';
 	import { appearance, setAppearance } from '$lib/theme.svelte';
 	import * as api from '$lib/api';
@@ -492,8 +492,9 @@
 	// `native_chrome` is read-only and platform-derived (commands.rs). `overlay` is macOS, where the
 	// traffic lights are fixed at window creation and there is nothing to offer the user (#65).
 	const systemTitlebarOn = $derived(settings.native_chrome !== 'off');
-	// `titlebar_hidden`: the titlebar buttons switched off. The bar reads the same value through
-	// `prefs`, so a switch here moves it without a reload.
+	// `titlebar_hidden`: the titlebar buttons switched off. These switches read `settings`, the
+	// opening value; the bar itself reads `prefs`, which a switch writes too, so it moves without a
+	// reload. Nothing else writes this setting, so the two have no third reader to keep in step.
 	const hiddenButtons = $derived(titlebarHidden(settings.titlebar_hidden));
 	const titlebarShown = (id: TitlebarButton) => !hiddenButtons.has(id);
 	const systemTitlebarFixed = $derived(settings.native_chrome === 'overlay');
@@ -734,10 +735,7 @@
 	}
 
 	async function setTitlebar(id: TitlebarButton, on: boolean) {
-		const hidden = new Set(hiddenButtons);
-		if (on) hidden.delete(id);
-		else hidden.add(id);
-		const value = titlebarSetting(hidden);
+		const value = setTitlebarHiddenId(settings.titlebar_hidden, id, on);
 		settings.titlebar_hidden = value;
 		prefs.titlebarHidden = value;
 		try {

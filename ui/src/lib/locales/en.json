@@ -786,7 +786,7 @@
 			"titlebar_title": "Centred name",
 			"titlebar_title_hint": "The Limusic text in the middle of the bar. The window still names itself in the dock and in the task switcher.",
 			"titlebar_account": "Account button",
-			"titlebar_account_hint": "Your picture and its menu.",
+			"titlebar_account_hint": "Your picture and its menu. Hiding it leaves no other way to sign in, out or add an account.",
 			"titlebar_link": "Link button",
 			"titlebar_link_hint": "Paste a YouTube Music link to jump to it. Hiding it leaves no other way into that dialog.",
 			"titlebar_listen_together": "Listen Together button",
