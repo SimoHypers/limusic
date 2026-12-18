@@ -7,16 +7,29 @@
 //! every song's notification up (no close, no replace), and on Windows it sets the process's
 //! AppUserModelID, which splits a running window from its pinned taskbar button.
 
-#[cfg(all(unix, not(target_os = "macos")))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use gpui::App;
 
-/// The last song's notification, closed before the next is shown so a run of skips leaves one up.
-/// Not `replaces_id`: Plasma updates an expired one in place in its history and never pops it up
-/// again.
-#[cfg(all(unix, not(target_os = "macos")))]
-static PREV: Mutex<Option<notify_rust::NotificationHandle>> = Mutex::new(None);
+/// Each song's place in line, so a worker thread that runs late never shows an older song over a
+/// newer one.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// The newest song shown, and on Linux its notification, closed before the next is shown so a run
+/// of skips leaves one up. Not `replaces_id`: Plasma updates an expired one in place in its history
+/// and never pops it up again.
+struct Shown {
+    seq: u64,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    handle: Option<notify_rust::NotificationHandle>,
+}
+
+static SHOWN: Mutex<Shown> = Mutex::new(Shown {
+    seq: 0,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    handle: None,
+});
 
 /// The AppUserModelID toasts are filed under, registered in the user's registry on first use.
 #[cfg(windows)]
@@ -36,6 +49,7 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
     n.icon("limusic-native").hint(notify_rust::Hint::SuppressSound(true));
     #[cfg(windows)]
     n.app_id(APP_ID);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed) + 1;
     // A blocking D-Bus / WinRT / AppKit call: off the main thread.
     std::thread::spawn(move || {
         #[cfg(windows)]
@@ -56,15 +70,18 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
             });
         }
         // Held across close and show, so two quick skips cannot both close the same one.
+        let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if shown.seq > seq {
+            return;
+        }
+        shown.seq = seq;
         #[cfg(all(unix, not(target_os = "macos")))]
-        let mut prev = PREV.lock().unwrap_or_else(|e| e.into_inner());
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(h) = prev.take() {
+        if let Some(h) = shown.handle.take() {
             h.close();
         }
         match n.show() {
             #[cfg(all(unix, not(target_os = "macos")))]
-            Ok(h) => *prev = Some(h),
+            Ok(h) => shown.handle = Some(h),
             #[cfg(not(all(unix, not(target_os = "macos"))))]
             Ok(_) => {}
             Err(e) => tracing::debug!("notification: {e}"),

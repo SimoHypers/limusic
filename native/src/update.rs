@@ -101,15 +101,19 @@ pub struct Notes {
 
 /// Every native release's notes, newest first, read from GitHub's releases API so the release
 /// description stays the changelog's only source. Kept for the process once read: they change only
-/// when a release is cut, and GitHub allows 60 requests an hour without a token.
-pub async fn release_notes() -> Result<Vec<Notes>, String> {
-    static KEPT: std::sync::OnceLock<Vec<Notes>> = std::sync::OnceLock::new();
-    if let Some(kept) = KEPT.get() {
-        return Ok(kept.clone());
+/// when a release is cut, and GitHub allows 60 requests an hour without a token. Read again when
+/// `need` names a version the kept list lacks (an update published since).
+pub async fn release_notes(need: Option<String>) -> Result<Vec<Notes>, String> {
+    static KEPT: std::sync::Mutex<Option<Vec<Notes>>> = std::sync::Mutex::new(None);
+    if let Some(kept) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if need.as_ref().is_none_or(|v| kept.iter().any(|n| &n.version == v)) {
+            return Ok(kept.clone());
+        }
     }
-    // 50: the native previews share the list with the Tauri app's releases and its RCs.
+    // shortcut: one page, GitHub's largest (100), shared with the Tauri app's releases and RCs; the
+    // oldest previews drop off it in time. Page through if older notes are ever missed.
     let body = limusic_core::http::client()
-        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=50")
+        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=100")
         .header("User-Agent", user_agent())
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(20))
@@ -122,7 +126,9 @@ pub async fn release_notes() -> Result<Vec<Notes>, String> {
         .map_err(|e| e.to_string())?;
     let list: serde_json::Value =
         serde_json::from_slice(&body).map_err(|e| format!("the releases: {e}"))?;
-    Ok(KEPT.get_or_init(|| native_notes(&list)).clone())
+    let notes = native_notes(&list);
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(notes.clone());
+    Ok(notes)
 }
 
 /// The `native-v` releases in GitHub's list, drafts left out. The permanent `native` prerelease

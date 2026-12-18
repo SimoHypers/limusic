@@ -57,7 +57,11 @@ pub(super) fn show(focus: Option<String>, cx: &mut App) {
 /// Nothing when they cannot be (offline, a dev build ahead of the channel): the bell still says so.
 pub(super) fn after_update(version: String, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let Ok(Ok(notes)) = limusic_core::rt::spawn(update::release_notes()).await else { return };
+        let Ok(Ok(notes)) =
+            limusic_core::rt::spawn(update::release_notes(Some(version.clone()))).await
+        else {
+            return;
+        };
         if notes.iter().any(|n| n.version == version) {
             cx.update(|cx| show(Some(version), cx));
         }
@@ -68,8 +72,9 @@ pub(super) fn after_update(version: String, cx: &mut App) {
 impl Changelog {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.notes = None;
+        let focus = self.focus.clone();
         cx.spawn(async move |this, cx| {
-            let got = limusic_core::rt::spawn(update::release_notes())
+            let got = limusic_core::rt::spawn(update::release_notes(focus))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
@@ -238,13 +243,24 @@ fn prepare(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut fenced = false;
     for line in body.replace('\r', "").lines() {
-        if line.trim_start().starts_with("```") {
+        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        if fence {
             fenced = !fenced;
         }
-        if fenced || line.trim_start().starts_with("```") {
+        if fenced || fence {
             out.push_str(line);
         } else {
-            out.push_str(&mentions(&strip_tags(&strip_images(line))));
+            // Between backticks is code: every other piece stays as written.
+            for (i, piece) in line.split('`').enumerate() {
+                if i > 0 {
+                    out.push('`');
+                }
+                if i % 2 == 0 {
+                    out.push_str(&mentions(&strip_tags(&strip_images(piece))));
+                } else {
+                    out.push_str(piece);
+                }
+            }
         }
         out.push('\n');
     }
@@ -266,13 +282,17 @@ fn strip_images(line: &str) -> String {
     out
 }
 
-/// `<tag ...>` and `</tag>` out, `<img>` with them; a `<` not opening a tag (`<3`) stays.
+/// `<tag ...>` and `</tag>` out, `<img>` with them. A `<` not opening a tag stays: `<3`, and an
+/// autolink (`<https://..>`, `<a@b.c>`), whose name runs into a `:` or `@`.
 fn strip_tags(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(at) = rest.find('<') {
         let after = &rest[at + 1..];
-        let tag = after.trim_start_matches('/').starts_with(|c: char| c.is_ascii_alphabetic());
+        let name = after.trim_start_matches('/');
+        let len = name.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(name.len());
+        let tag = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name[len..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/');
         match after.find('>') {
             Some(end) if tag => {
                 out.push_str(&rest[..at]);
@@ -288,17 +308,13 @@ fn strip_tags(line: &str) -> String {
     out
 }
 
-/// `@name` to `[@name](https://github.com/name)`, outside `code` and not inside a word (an email).
+/// `@name` to `[@name](https://github.com/name)`, not inside a word (an email).
 fn mentions(line: &str) -> String {
     let mut out = String::new();
-    let mut code = false;
     let mut prev = ' ';
     let mut chars = line.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
-        if c == '`' {
-            code = !code;
-        }
-        if c == '@' && !code && !prev.is_alphanumeric() && prev != '[' {
+        if c == '@' && !prev.is_alphanumeric() && prev != '[' {
             let name: String = line[i + 1..]
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -328,13 +344,13 @@ mod tests {
                     **New**\r\n\
                     - Zoom ![shot](https://x/z.png) works\r\n\
                     Thanks to @ifritov-dev for five, mail me@host.com <3\r\n\
-                    Run `xattr @not-a-mention`\r\n\
+                    Run `xattr @not-a-mention <path>` or ``a ` @b``, see <https://x/g> <a@b.cc>\r\n\
                     ```\r\n<keep> @raw\r\n```";
         assert_eq!(
             prepare(body),
             "\n**New**\n- Zoom  works\n\
              Thanks to [@ifritov-dev](https://github.com/ifritov-dev) for five, mail me@host.com <3\n\
-             Run `xattr @not-a-mention`\n```\n<keep> @raw\n```\n"
+             Run `xattr @not-a-mention <path>` or ``a ` @b``, see <https://x/g> <a@b.cc>\n```\n<keep> @raw\n```\n"
         );
     }
 }
