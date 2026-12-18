@@ -57,6 +57,9 @@ pub(super) struct Edit {
     /// the page was scrolled then. The slot is read from them again as the page scrolls under a
     /// pointer held still at its edge.
     held: Option<(f32, f32, f32)>,
+    /// A pen or a finger holds the strip (D107), this far below the strip's top: the strip is
+    /// drawn under it, as GPUI draws a dragged view for the mouse only.
+    touch: Option<f32>,
     /// The arrangement before each change, newest last (Undo).
     undo: Vec<Layout>,
     /// The section changed last: the page opens on it when editing ends.
@@ -163,7 +166,8 @@ impl HomePage {
             self.load(None, cx);
         }
         let keys = self.edit_keys();
-        self.edit = Some(Edit { keys, drag: None, held: None, undo: Vec::new(), last: None });
+        self.edit =
+            Some(Edit { keys, drag: None, held: None, touch: None, undo: Vec::new(), last: None });
         self.landed = Some(Instant::now());
         self.over_skeleton = false;
         GLIDE.with_borrow_mut(|g| *g = Glide::default());
@@ -334,6 +338,21 @@ impl HomePage {
         }
     }
 
+    /// A pen or a finger took the strip in slot `at`, `grab` below its top, at height `y` in the
+    /// window over strips whose top is `top`.
+    fn touch_grab(&mut self, at: usize, grab: f32, y: f32, top: f32, cx: &mut Context<Self>) {
+        let Some(key) = self.edit.as_ref().and_then(|e| e.keys.get(at).cloned()) else { return };
+        self.grab(key, at, cx);
+        if let Some(edit) = self.edit.as_mut() {
+            edit.touch = Some(grab);
+        }
+        self.held_at(y, top, cx);
+    }
+
+    fn touching(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.touch.is_some())
+    }
+
     /// The held strip moved: the pointer's height in the window and the strips' top.
     fn held_at(&mut self, y: f32, top: f32, cx: &mut Context<Self>) {
         let scrolled = self.scrolled();
@@ -361,6 +380,7 @@ impl HomePage {
         let order = edit.order();
         edit.drag = None;
         edit.held = None;
+        edit.touch = None;
         let moved = order != edit.keys;
         if !moved {
             cx.notify();
@@ -379,6 +399,7 @@ impl HomePage {
         if let Some(edit) = self.edit.as_mut() {
             if edit.drag.take().is_some() {
                 edit.held = None;
+                edit.touch = None;
                 glide_now();
                 cx.notify();
             }
@@ -649,6 +670,14 @@ impl HomePage {
             );
         }
         GLIDE.with_borrow_mut(|g| g.drawn = drawn);
+        // Held by a pen or a finger: the strip follows it, lifted, over the others.
+        let lifted = edit.touch.zip(edit.held).zip(dragged.as_ref()).map(|((grab, held), key)| {
+            let (y, top, at) = held;
+            let top_now = top - (self.scrolled() - at);
+            let strip = self.strip(key, cx);
+            div().absolute().left_0().top(px(y - top_now - grab)).child(lifted_face(&strip, w, cx))
+        });
+        let touch = touch_layer(page.clone(), n);
         let (over, dropped, out) = (page.clone(), page.clone(), page);
         div()
             .px_6()
@@ -669,7 +698,9 @@ impl HomePage {
                     .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                         let _ = out.update(cx, |p, cx| p.cancel_drag(cx));
                     })
-                    .children(cells),
+                    .children(cells)
+                    .children(lifted)
+                    .child(touch),
             )
             .into_any_element()
     }
@@ -991,14 +1022,67 @@ struct Ghost {
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let primary = cx.theme().primary;
-        div().child(
-            face(&self.strip, self.w, cx)
-                .border_color(primary.opacity(0.5))
-                .shadow_lg()
-                .cursor(CursorStyle::ClosedHand),
-        )
+        div().child(lifted_face(&self.strip, self.w, cx))
     }
+}
+
+/// A held strip: its face, lifted off the page.
+fn lifted_face(strip: &Strip, w: f32, cx: &App) -> Div {
+    let primary = cx.theme().primary;
+    face(strip, w, cx)
+        .border_color(primary.opacity(0.5))
+        .shadow_lg()
+        .cursor(CursorStyle::ClosedHand)
+}
+
+/// Takes a pen's or a finger's drag that starts on the strips (D107): GPUI sends those to
+/// `TouchDragEvent` or to the page's scroll, never to `on_drag`. Claimed as the slider claims
+/// them, through a hitbox, so a layer over the strips (the bar) keeps its own touches.
+fn touch_layer(page: gpui::WeakEntity<HomePage>, n: usize) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |bounds, hitbox, window, _| {
+            let page = page.clone();
+            let top = f32::from(bounds.top());
+            window.on_mouse_event(move |ev: &gpui::TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let y = f32::from(ev.position.y);
+                let ours = page.upgrade().is_some_and(|p| p.read(cx).touching());
+                match ev.phase {
+                    gpui::TouchPhase::Started => {
+                        if window.default_prevented() || !hitbox.is_hovered(window) {
+                            return;
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        let from = f32::from(ev.start_position.y) - top;
+                        let at = slot_at(from, n);
+                        let grab = from - at as f32 * (STRIP_H + GAP);
+                        let _ = page.update(cx, |p, cx| p.touch_grab(at, grab, y, top, cx));
+                    }
+                    _ if !ours => {}
+                    gpui::TouchPhase::Moved => {
+                        cx.stop_propagation();
+                        let _ = page.update(cx, |p, cx| p.held_at(y, top, cx));
+                    }
+                    gpui::TouchPhase::Ended => {
+                        cx.stop_propagation();
+                        let _ = page.update(cx, |p, cx| p.drop_here(cx));
+                    }
+                    gpui::TouchPhase::Cancelled => {
+                        cx.stop_propagation();
+                        let _ = page.update(cx, |p, cx| p.cancel_drag(cx));
+                    }
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Edit Home's bar at the page's foot: how many sections show, all on or off, Undo, Reset and
@@ -1128,7 +1212,8 @@ mod tests {
     #[test]
     fn the_strips_show_a_drag_where_it_would_land() {
         let keys = ["a", "b", "c", "d"].map(String::from).to_vec();
-        let mut edit = Edit { keys, drag: None, held: None, undo: Vec::new(), last: None };
+        let mut edit =
+            Edit { keys, drag: None, held: None, touch: None, undo: Vec::new(), last: None };
         edit.drag = Some(("a".into(), 2));
         assert_eq!(edit.order(), ["b", "c", "a", "d"]);
         edit.drag = Some(("d".into(), 0));
