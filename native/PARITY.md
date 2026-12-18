@@ -11,7 +11,8 @@ Ticked items carry the commit that built them; a bare tick predates the list.
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard shortcuts,
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
-the Edit Home merge, 2026-12-18; Player bar and Theater mode at the output device merge,
+the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
+2026-12-18; Player bar and Theater mode at the output device merge,
 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
