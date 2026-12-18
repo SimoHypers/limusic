@@ -61,16 +61,20 @@ cargo tauri build --bundles deb   # → target/release/bundle/deb/limusic_*.deb
 - **Karaoke loads ONNX Runtime dynamically.** It is downloaded on first use together
   with the WebGPU plugin (about 7 MB) and the model (only when the user agrees), so source builds need NO network access
   and the bundle ships nothing extra.
-- **Karaoke GPU on Linux x86_64:** uses the ONNX Runtime WebGPU plugin over Vulkan (Intel, AMD, NVIDIA), opt-in through Settings > Karaoke > Processor > Graphics card. It needs `libvulkan.so.1`, a Vulkan driver (Mesa or the NVIDIA proprietary one) and glibc 2.28 or newer; on any failure karaoke falls back to the CPU.
+- **Karaoke GPU on Linux (x86_64 and aarch64):** uses the ONNX Runtime WebGPU plugin over Vulkan (Intel, AMD, NVIDIA), opt-in through Settings > Karaoke > Processor > Graphics card. It needs `libvulkan.so.1`, a Vulkan driver (Mesa or the NVIDIA proprietary one) and glibc 2.28 or newer; on any failure karaoke falls back to the CPU. Both architectures download their own pinned runtime (the `linux-x64` / `linux-arm64` entry of the same ONNX Runtime NuGet package, plus the matching `manylinux_2_28` WebGPU wheel — 0.5.0 ships both).
+- **Linux ARM64 builds** run on the same Ubuntu 24.04 pin as x86_64, just on the `ubuntu-24.04-arm` runner (glibc 2.39 floor unchanged); `scripts/fix-appdir-tls.sh` searches the `aarch64-linux-gnu` library dirs alongside the x86_64 ones. The release `.rpm` is still built only by `scripts/release.sh` on the (x86_64) Fedora host — ARM64 Linux ships as AppImage + `.deb` from CI.
 
 ---
 
 ## Windows
 
 > **You normally don't need to do any of this.** Windows installers are built in CI —
-> `.github/workflows/windows-release.yml` runs these exact steps on a `windows-latest` runner when a
-> release is published (and can be re-run by hand against any tag). This section is for debugging a
-> Windows-specific problem locally.
+> `.github/workflows/windows-release.yml` runs these exact steps on a `windows-latest` runner
+> (x86_64) and a `windows-11-arm` runner (ARM64) when a release is published (and can be re-run
+> by hand against any tag). This section is for debugging a Windows-specific problem locally.
+> For an ARM64 build, take the shinchiro `mpv-dev-aarch64-*.7z` package instead, `/machine:ARM64`
+> in step 3, the `ARM64` folder of the VC++ redistributable for the bundled runtime in the
+> installer, and the `aarch64-pc-windows-msvc` Rust target throughout.
 
 1. **Toolchain:** Rust with the **MSVC** toolchain (`rustup default stable-msvc`), the VS Build
    Tools (C++), Node/pnpm. WebView2 ships with Windows 10/11 (else install the Evergreen runtime).
@@ -238,12 +242,13 @@ cargo tauri build --bundles deb   # → target/release/bundle/deb/limusic_*.deb
 
 ## Karaoke GPU support
 
-- **Windows:** uses DirectML. Auto picks a graphics card with enough dedicated memory (DXGI
-  reports it), the processor otherwise. Auto exists only here: nothing else says which card beats
-  the processor, so on macOS and Linux the card is opt-in.
+- **Windows (x86_64 and ARM64):** uses DirectML. Auto picks a graphics card with enough dedicated
+  memory (DXGI reports it), the processor otherwise. Auto exists only here: nothing else says which
+  card beats the processor, so on macOS and Linux the card is opt-in. ARM64 downloads the
+  `win-arm64` ONNX Runtime and the `arm64-win` DirectML.dll from the same packages x86_64 uses.
 - **Apple Silicon Macs:** uses CoreML (ML Program, CPU+GPU), opt-in through Settings > Karaoke > Processor > Graphics card (default is CPU). CoreML requires the model's batch axis to stay dynamic (see `COREML_STATIC_SHAPES` in `crates/karaoke/src/mdx.rs`).
 - **Intel Macs:** no GPU support.
-- **Linux x86_64:** the ONNX Runtime WebGPU plugin over Vulkan, opt-in (see the Linux section).
+- **Linux (x86_64 and aarch64):** the ONNX Runtime WebGPU plugin over Vulkan, opt-in (see the Linux section).
   A GTX 1060 ran the Light model 8x faster than an i5-8400 with the same output.
 
 ---

@@ -17,8 +17,15 @@ permissions:
 
 jobs:
   linux-karaoke-gpu:
-    runs-on: ubuntu-24.04
+    name: linux-karaoke-gpu (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The arm leg exercises the Linux aarch64 runtime package (including its WebGPU plugin
+        # wheel) that the x86_64-only cfg gates used to compile out entirely.
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

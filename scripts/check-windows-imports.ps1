@@ -29,11 +29,22 @@ function Find-Dumpbin {
     if ($cmd) { return $cmd.Source }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere)) { throw 'dumpbin.exe not on PATH and vswhere.exe not found' }
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (-not $vs) { throw 'no Visual Studio with the C++ x64 tools found' }
+    # Any host-arch dumpbin reads any target-arch PE, so do not pin the x86.x64 tools component:
+    # on a Windows ARM64 runner the tools are HostArm64\arm64 (or Hostx64\arm64), and requiring
+    # VC.Tools.x86.x64 there finds an installation that may not have its x64-bin tools at all.
+    $vs = & $vswhere -latest -products * -property installationPath
+    if (-not $vs) { throw 'no Visual Studio found' }
     $found = Get-ChildItem -LiteralPath (Join-Path $vs 'VC\Tools\MSVC') -Directory |
         Sort-Object { [version]$_.Name } -Descending |
-        ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' } |
+        ForEach-Object {
+            # bin\Host<arch>\<target-arch>\dumpbin.exe — walk both levels so x64 and ARM64
+            # toolsets are found alike.
+            Get-ChildItem -LiteralPath (Join-Path $_.FullName 'bin') -Directory -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                    Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue |
+                        ForEach-Object { Join-Path $_.FullName 'dumpbin.exe' }
+                }
+        } |
         Where-Object { Test-Path -LiteralPath $_ } |
         Select-Object -First 1
     if (-not $found) { throw 'dumpbin.exe not found under the Visual Studio C++ tools' }

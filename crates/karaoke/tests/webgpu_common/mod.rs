@@ -181,13 +181,19 @@ pub async fn install_runtime() -> (PathBuf, Option<karaoke::runtime::RuntimeRead
         #[cfg(not(windows))]
         {
             let rt = {
-                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                #[cfg(all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ))]
                 {
                     let plugin_path = dest.join(karaoke::runtime_pkg::WEBGPU_PLUGIN);
                     let plugin = if plugin_path.exists() { Some(plugin_path) } else { None };
                     karaoke::runtime::init_from_with_plugin(&lib_path, false, plugin)
                 }
-                #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+                #[cfg(not(all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )))]
                 {
                     karaoke::runtime::init_from(&lib_path, false)
                 }
