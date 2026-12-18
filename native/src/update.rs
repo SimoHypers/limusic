@@ -89,6 +89,60 @@ fn pick(
     }
 }
 
+/// One native release's notes: its GitHub description, verbatim markdown (the Tauri app's
+/// `ReleaseNote`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notes {
+    pub version: String,
+    /// `YYYY-MM-DD`, empty when GitHub gives none.
+    pub date: String,
+    pub body: String,
+}
+
+/// Every native release's notes, newest first, read from GitHub's releases API so the release
+/// description stays the changelog's only source. Kept for the process once read: they change only
+/// when a release is cut, and GitHub allows 60 requests an hour without a token.
+pub async fn release_notes() -> Result<Vec<Notes>, String> {
+    static KEPT: std::sync::OnceLock<Vec<Notes>> = std::sync::OnceLock::new();
+    if let Some(kept) = KEPT.get() {
+        return Ok(kept.clone());
+    }
+    // 50: the native previews share the list with the Tauri app's releases and its RCs.
+    let body = limusic_core::http::client()
+        .get("https://api.github.com/repos/SimoHypers/limusic/releases?per_page=50")
+        .header("User-Agent", user_agent())
+        .header("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    let list: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|e| format!("the releases: {e}"))?;
+    Ok(KEPT.get_or_init(|| native_notes(&list)).clone())
+}
+
+/// The `native-v` releases in GitHub's list, drafts left out. The permanent `native` prerelease
+/// (the manifest's home) has no version and drops out with the Tauri app's `v` tags.
+fn native_notes(list: &serde_json::Value) -> Vec<Notes> {
+    let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    list.iter()
+        .filter(|r| !r["draft"].as_bool().unwrap_or(false))
+        .filter_map(|r| {
+            let version = r["tag_name"].as_str()?.strip_prefix("native-v")?;
+            let date = r["published_at"].as_str().and_then(|d| d.split('T').next());
+            Some(Notes {
+                version: version.to_owned(),
+                date: date.unwrap_or_default().to_owned(),
+                body: r["body"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect()
+}
+
 fn user_agent() -> String {
     format!("Limusic/{} (https://github.com/SimoHypers/limusic)", env!("CARGO_PKG_VERSION"))
 }
@@ -371,6 +425,30 @@ pub fn wait_for_parent() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_keep_only_native_releases() {
+        let list = serde_json::json!([
+            { "tag_name": "native-v2.0.0-alpha.6", "draft": false,
+              "published_at": "2026-12-17T10:00:00Z", "body": "New" },
+            { "tag_name": "native", "draft": false, "body": "manifest" },
+            { "tag_name": "v1.6.0-rc.4", "draft": false, "body": "Tauri" },
+            { "tag_name": "native-v2.0.0-alpha.7", "draft": true, "body": "unpublished" },
+            { "tag_name": "native-v2.0.0-alpha.5", "draft": false, "body": null },
+        ]);
+        let notes = native_notes(&list);
+        assert_eq!(
+            notes,
+            vec![
+                Notes {
+                    version: "2.0.0-alpha.6".into(),
+                    date: "2026-12-17".into(),
+                    body: "New".into()
+                },
+                Notes { version: "2.0.0-alpha.5".into(), date: String::new(), body: String::new() },
+            ]
+        );
+    }
 
     // A throwaway key made with `cargo tauri signer generate`, and its signature of `PAYLOAD`.
     const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk3RUI1QzBENjhCQTE0MjAKUldRZ0ZMcG9EVnpybHdpc3ByZlEyMlp1cGYyTGZqRmZIaGIwS3VrUDV4Y0pJQlJJV1k1eTlUM2oK";

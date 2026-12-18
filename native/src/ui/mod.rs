@@ -15,6 +15,7 @@ mod backup;
 mod bar;
 mod bell;
 mod cards;
+mod changelog;
 mod columns;
 mod comments;
 mod covers;
@@ -207,6 +208,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                 Msg::Raise => show_main(cx),
                 Msg::OpenLink(args) => open_link_args(args, cx),
                 Msg::Hotkey(news) => hotkeys::on_news(news, cx),
+                Msg::Notify { title, artists, even_focused } => {
+                    crate::notify::track_changed(&title, &artists, even_focused, cx)
+                }
                 Msg::Quit => cx.quit(),
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.

@@ -1226,6 +1226,8 @@
 			"install_update": "Install and Restart",
 			"download_page": "Open download page",
 			"changelog": "Changelog & Release Notes",
+			"changelog_hint": "What changed in each version, newest first.",
+			"changelog_open": "Open",
 			"copy": "Copy",
 			"diagnostics": "Copy diagnostics",
 			"diagnostics_hint": "Your version, this system and the last part of the app log, ready to paste into a bug report. Cookies, tokens, signed links, file paths and IP addresses are removed first.",

@@ -239,7 +239,7 @@ impl Render for Banner {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let installing = cx.global::<Updates>().installing.is_some();
-        let page = up.page();
+        let notes_of = up.version.clone();
         // The web's `fly y: 16`.
         let rise = if motion::still(cx) { 0. } else { 16. * (1. - shown) };
         row.flex().justify_center().child(
@@ -274,7 +274,9 @@ impl Render for Banner {
                         .ghost()
                         .px_3()
                         .label(t("settings.sections.whats_new"))
-                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                        .on_click(move |_, window, cx| {
+                            super::changelog::open(Some(notes_of.clone()), window, cx)
+                        }),
                 )
                 .child(action("update-install", &up, cx))
                 .when(!installing, |d| {

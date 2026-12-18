@@ -25,6 +25,12 @@ pub enum Msg {
     OpenLink(Vec<String>),
     /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
     Hotkey(crate::hotkeys::News),
+    /// A song started and `track_notifications` is on: the window decides whether it notifies.
+    Notify {
+        title: String,
+        artists: String,
+        even_focused: bool,
+    },
     /// The tray's Quit and Restart.
     Quit,
     Restart,
@@ -65,6 +71,11 @@ impl Frontend for NativeFront {
     #[cfg(windows)]
     fn now_playing(&self, item: Option<&innertube::SongItem>) {
         crate::taskbar::set_loaded(item.is_some());
+    }
+
+    fn notify_track(&self, title: &str, artists: &str, even_focused: bool) {
+        let (title, artists) = (title.to_owned(), artists.to_owned());
+        let _ = self.0.send(Msg::Notify { title, artists, even_focused });
     }
 
     fn tray_playing(&self, playing: bool) {

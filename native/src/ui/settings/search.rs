@@ -164,6 +164,16 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.general.close_to_tray", Some("settings.general.close_to_tray_hint"), None),
             ("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None),
+            (
+                "settings.general.track_notifications",
+                Some("settings.general.track_notifications_hint"),
+                None,
+            ),
+            (
+                "settings.general.track_notifications_focused",
+                Some("settings.general.track_notifications_focused_hint"),
+                Some("settings.general.track_notifications"),
+            ),
         ],
     ),
     (
@@ -482,6 +492,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             ("settings.about.discord", Some("settings.about.discord_hint"), None),
             ("settings.about.kofi", Some("settings.about.kofi_hint"), None),
         ],
+    ),
+    (
+        Tab::About,
+        Some("settings.sections.whats_new"),
+        &[("settings.about.changelog", Some("settings.about.changelog_hint"), None)],
     ),
     (
         Tab::About,
