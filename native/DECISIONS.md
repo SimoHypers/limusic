@@ -2135,8 +2135,10 @@ strip stays in its place, dimmed. Every change is kept at once; the bar at the p
 what shows, turns all on or off, undoes one step at a time, resets, and Done unfolds the page on the
 section last touched. The look switches are the mood chips and the cover's light behind the
 greeting; the web's card size is dropped, since Home picks each shelf's shape itself (D60 to D63).
-On the page, a right-click on a section (not on a card) moves it up or down, switches it off with a
-toast, or opens Edit Home. Home's own rows are sections like YouTube's (`@shortcuts`, `@picks`,
+Edit Home opens from an icon in Home's header beside the bell (filled while editing, a click there
+finishes too); History moved out of that spot to Library's header, a labelled button beside Import
+(maintainer's call). On the page, a right-click on a section (not on a card) moves it up or down,
+switches it off with a toast, or opens Edit Home. Home's own rows are sections like YouTube's (`@shortcuts`, `@picks`,
 `@recent`, `@familiar`, `@rotation`, `@latest`, `@hour`); a YouTube shelf is keyed by its kind,
 else its title. The arrangement is `limusic_core::home_layout` (setting `native_home`, carried by
 backups). Every shelf a feed sends is kept for seven days, per account and language: a shelf the

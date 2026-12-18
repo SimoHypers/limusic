@@ -860,8 +860,8 @@ impl HomePage {
         }
     }
 
-    /// The header (`HomeHero.svelte`): the avatar and the greeting, the bell, History and the
-    /// search box at the right. Refresh is in the titlebar, beside back and forward (D65).
+    /// The header (`HomeHero.svelte`): the avatar and the greeting, the bell, Edit Home and the
+    /// search box at the right. History lives in Library's header. Refresh is in the titlebar, beside back and forward (D65).
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let avatar = self.avatar.clone().map(|url| {
@@ -900,15 +900,7 @@ impl HomePage {
                     .items_center()
                     .gap_2()
                     .child(super::bell::button_with_card(window, cx))
-                    .child(
-                        button("home-history")
-                            .outline()
-                            .icon(Icon::new(Hi("HistoryIcon")))
-                            .with_size(px(20. / 0.75))
-                            .size(px(36.))
-                            .tooltip(t("nav.history"))
-                            .on_click(|_, _, cx| nav::go(Page::History, cx)),
-                    )
+                    .child(self.edit_button(cx))
                     .child(
                         // The panel is wider than the field and hangs off its right edge: its rows
                         // carry artwork and two lines, which 320px can't hold (`HomeHero.svelte`).
@@ -931,18 +923,12 @@ impl HomePage {
     /// The mood chips, tinted at rest and the primary when on (`chipClass`), or their skeletons
     /// while the first feed loads.
     fn chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        // Edit Home leads them, and stays alone when they are switched off.
-        let edit = self.edit_button(cx);
-        if !self.layout.chips {
-            return div().flex().child(edit).into_any_element();
-        }
         if self.chips.is_empty() {
             let loading = matches!(self.status, Status::Loading);
             return div()
                 .flex()
                 .gap_2()
                 .overflow_hidden()
-                .child(edit)
                 .when(loading, |d| {
                     d.children([40., 64., 80., 56., 96., 64.].map(|w| {
                         Skeleton::new().h_8().w(px(w)).flex_none().rounded(theme::radius_4xl())
@@ -964,7 +950,6 @@ impl HomePage {
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.chip_scroll)
-            .child(edit)
             .child(chip("chip-all".into(), t("common.all"), self.selected.is_none(), None))
             .children(self.chips.iter().enumerate().map(|(i, c)| {
                 let on = self.selected.as_deref() == Some(c.params.as_str());
@@ -997,6 +982,7 @@ impl HomePage {
             // Everything switched off: the way back, not an empty page.
             Status::Ready if self.selected.is_none() && !draws_any && !self.layout.is_default() => {
                 div()
+                    .w_full()
                     .px_6()
                     .py_20()
                     .flex()
@@ -1170,6 +1156,8 @@ impl HomePage {
         match row {
             Row::Header => self.header(window, cx).into_any_element(),
             // Scrolls away with the page (D57): pinned, it was a band of chrome over every shelf.
+            // Switched off in Edit Home: the row stays in the list, drawing nothing.
+            Row::Chips if !self.layout.chips => div().into_any_element(),
             Row::Chips => div().px_6().py(px(10.)).child(self.chips(cx)).into_any_element(),
             Row::Own(own) if !self.shows_own(own) => div().into_any_element(),
             Row::Own(own) => {

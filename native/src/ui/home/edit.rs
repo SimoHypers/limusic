@@ -21,10 +21,10 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, Context, CursorStyle, Div, DragMoveEvent, Entity,
     FontWeight, Hsla, MouseButton, SharedString, Window,
 };
-use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
+use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use innertube::SongItem;
 
 use super::super::tracks::Hi;
@@ -804,25 +804,19 @@ impl HomePage {
 
     /// Edit Home's button, leading the chips: a round icon beside them, a labelled pill alone
     /// when the chips are switched off (`chipRow` in the web).
+    /// Edit Home in the header, beside the bell: filled while editing, when a click finishes.
     pub(super) fn edit_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let fg = cx.theme().foreground;
-        let tint = ButtonCustomVariant::new(cx)
-            .color(cx.theme().transparent)
-            .foreground(fg.opacity(0.75))
-            .hover(fg.opacity(0.1))
-            .active(fg.opacity(0.1));
-        let alone = !self.layout.chips;
+        let editing = self.edit.is_some();
         button("home-edit")
-            .custom(tint)
-            .bg(fg.opacity(0.05))
+            .map(|b| if editing { b.primary() } else { b.outline() })
             .icon(Icon::new(Hi("DashboardSquareEditIcon")))
-            .h_8()
-            .flex_none()
-            .map(|b| match alone {
-                true => b.label(t("home.edit_home")).px(px(14.)).font_weight(FontWeight::MEDIUM),
-                false => b.w_8().tooltip(t("home.edit_home")),
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.start_edit(cx)))
+            .with_size(px(20. / 0.75))
+            .size(px(36.))
+            .tooltip(t(if editing { "common.done" } else { "home.edit_home" }))
+            .on_click(cx.listener(move |this, _, _, cx| match editing {
+                true => this.end_edit(cx),
+                false => this.start_edit(cx),
+            }))
             .into_any_element()
     }
 }

@@ -1133,6 +1133,14 @@ impl LibraryPage {
                             .items_center()
                             .gap_2()
                             .child(
+                                button("lib-history")
+                                    .outline()
+                                    .icon(Icon::new(Hi("HistoryIcon")))
+                                    .label(t("nav.history"))
+                                    .px_3()
+                                    .on_click(|_, _, cx| nav::go(nav::Page::History, cx)),
+                            )
+                            .child(
                                 button("lib-import")
                                     .outline()
                                     .icon(Icon::new(Hi("SpotifyIcon")))

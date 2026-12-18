@@ -179,7 +179,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       play mark without the accent disc
 - [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
-- [x] Notifications, new in the native app (D88, 95497522): a bell beside History with the unread
+- [x] Notifications, new in the native app (D88, 95497522): a bell in Home's header with the unread
       count, its card listing the update on offer, the update that installed, new releases from
       subscribed artists and reviewers' notes on the listener's Limusic Lyrics
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
@@ -233,7 +233,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 
 - [x] Day buckets with pinned headings, sleeves over a wash (d4c076f1, 4677365e; merged 41cf2645)
 - [x] Shuffle, Play all, filter
-- [x] Button in Home's header (the Tauri app has no sidebar entry either)
+- [x] Button in Library's header, beside Import (D110; the Tauri app has it in Home's header)
 
 ### Album, playlist and artist pages
 
