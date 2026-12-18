@@ -298,6 +298,9 @@ fn main_window(
         app_id: Some("limusic-native".into()),
         // The app's hard floor (#703).
         window_min_size: Some(size(px(640.), px(620.))),
+        // GPUI caps an unfocused window at 30 fps; lyrics and video watched beside another app
+        // (or on a second monitor) must keep the display's rate (D101).
+        inactive_frame_interval: None,
         ..TitleBar::window_options()
     };
     let mut made = None;

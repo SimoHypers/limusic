@@ -277,8 +277,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   builds into `../target`, the same folder as the Tauri app. Start it early.
 - **Probe frame times: skip the first 3-4 frames after the pointer rests.** They run 2-3x slower
   while the CPU clocks up from idle; judge steady frames or a continuous sweep (D26).
-- **A probe window that judges pacing sets `inactive_frame_interval: None`.** GPUI caps unfocused
-  windows at 30 fps, which reads as dropped frames (D25).
+- **Every window sets `inactive_frame_interval: None`.** GPUI caps unfocused windows at 30 fps,
+  which reads as dropped frames in the lyrics, the video and the mini player (D25, D101).
 - **Resource numbers run with `LIMUSIC_FRAME_PROBE` unset.** Its watchdog costs about 2.4% of a
   core at all times (D35). Any new timer loop gets the same look: idle CPU is where it shows.
 - **To attribute draw cost, use GPUI's `profiler` feature, not ablation.** Run-to-run noise

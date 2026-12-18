@@ -160,6 +160,8 @@ fn options(
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("limusic-native".into()),
+        // The widget is almost never the focused window: no 30 fps cap (D101).
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }
