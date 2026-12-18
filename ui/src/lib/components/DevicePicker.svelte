@@ -286,6 +286,11 @@
 							</button>
 						{/each}
 					</div>
+					{#if audioOutput && audioOutput.preferred !== SYSTEM_DEFAULT && audioOutput.preferred !== audioOutput.active}
+						<p class="border-t px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+							{t('settings.general.audio_output_missing')}
+						</p>
+					{/if}
 				</div>
 			{/if}
 		</div>

@@ -2033,10 +2033,11 @@ fn spawn_event_pump(
                 PlayerEvent::AudioDeviceLost => {
                     tracing::warn!("audio device unavailable, holding the queue where it is");
                     state.on_audio_device_lost().await;
+                    state.fall_back_audio_device();
                     // A saved output that went away has the system default to land on, and the
-                    // picker already says so once it moves. The toast is for the machine that has
-                    // no output at all: there is nothing to fall back to and nothing else to say.
-                    if !state.fall_back_audio_device() {
+                    // picker says so once it moves. The toast is for the machine with no output
+                    // left at all: nothing to fall back to, and nothing else to say.
+                    if !state.has_audio_output() {
                         let _ = app.emit(
                             "playback-error",
                             serde_json::json!({
