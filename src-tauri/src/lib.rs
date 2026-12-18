@@ -1,6 +1,7 @@
 //! Limusic Tauri app. Wires transport + player + db + orchestrator behind the command boundary.
 
 mod appicon;
+mod audiodefault;
 mod audioproxy;
 mod auto_backup;
 mod autopause;
@@ -1329,6 +1330,9 @@ pub fn run() {
             app.manage(automatic_backup.clone());
             auto_backup::start(handle.clone(), automatic_backup, db.clone());
 
+            // Before the first track can load: the saved output, not the system default.
+            app_state.init_audio_device();
+
             app_state.set_auto_pause_enabled(
                 app_state.db.get_setting("auto_pause_other_audio").as_deref() == Some("true"),
             );
@@ -1644,6 +1648,7 @@ pub fn run() {
             commands::stop_matugen_watcher,
             commands::get_settings,
             commands::set_setting,
+            commands::get_audio_devices,
             commands::get_global_hotkeys,
             commands::global_hotkeys_on_wayland,
             commands::set_global_hotkeys,
@@ -2050,15 +2055,26 @@ fn spawn_event_pump(
                         let _ = app.emit("playback-error", serde_json::json!({ "message": msg }));
                     }
                 }
+                PlayerEvent::AudioDevicesChanged(devices) => {
+                    // A device arrived or left. Switching the player is the whole job, and the
+                    // window hears about it only when the list or the output actually moved.
+                    state.on_audio_devices_changed(devices).await;
+                }
                 PlayerEvent::AudioDeviceLost => {
                     tracing::warn!("audio device unavailable, holding the queue where it is");
                     state.on_audio_device_lost().await;
-                    let _ = app.emit(
-                        "playback-error",
-                        serde_json::json!({
-                            "message": "Your audio device is unavailable. Press play once it's back."
-                        }),
-                    );
+                    state.fall_back_audio_device();
+                    // A saved output that went away has the system default to land on, and the
+                    // picker says so once it moves. The toast is for the machine with no output
+                    // left at all: nothing to fall back to, and nothing else to say.
+                    if !state.has_audio_output() {
+                        let _ = app.emit(
+                            "playback-error",
+                            serde_json::json!({
+                                "message": "Your audio device is unavailable. Press play once it's back."
+                            }),
+                        );
+                    }
                 }
                 PlayerEvent::LookaheadFailed(msg) => {
                     // No toast: the user is still hearing the current track and nothing they can
