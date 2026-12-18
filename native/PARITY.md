@@ -371,8 +371,10 @@ Theater mode opens from the titlebar, as in the Tauri app.
 - [x] Lyric settings: sources list (by mouse, pen or finger, or a row's menu), cover-line switches
       (c6c7a300)
 - [x] Whole-line highlighting switch (#825, from dev 2026-12-12) (c6c7a300)
-- [ ] Lyric styling: a design of its own in place of the Tauri app's Enhanced Lyrics card and its
-      animation, highlight, intensity and glow settings, not a port (D114)
+- [x] Lyric styling, past the Tauri app's Enhanced Lyrics card (D114, D115): the footer's display
+      popover with text size, Highlight (Sweep, Word, Line), accent colour and guessed word timing
+      for line-synced lyrics (db3b8302)
+- [ ] Changing the Highlight cross-fades the line being sung (it changes at once)
 
 ### Music videos
 

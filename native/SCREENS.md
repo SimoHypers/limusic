@@ -53,7 +53,7 @@ the pinned crate.
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
 | Range input (seek, volume) | `widgets::range` |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
-| A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow; the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
+| A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
@@ -751,6 +751,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   beside `detail.rs`): it reaches the page's private `Row`, data and fields, so the rows, their
   state and the methods that change them sit together, and the page file grows by a match arm
   (suggestions, D113).
+- **Fade a colour toward an accent in Oklab (`lyrics::sweep::oklab_mix`), never `motion::mix`.**
+  `motion::mix` takes the short way round the HSL hue, and white or grey has a hue of 0 with no
+  saturation: a fade from the foreground to a blue primary goes through magenta (lyrics accent,
+  D115). `motion::mix` stays right between two greys or two shades of one colour.
 - **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the

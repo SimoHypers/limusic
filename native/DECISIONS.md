@@ -2258,3 +2258,25 @@ cover line at once.
 **Binds:** do not port `EnhancedLyricsSettings.svelte` or its keys (`lyrics_anim*`,
 `lyrics_style*`, `lyrics_glow*`, `enhanced_lyrics*`); the redesign is its own PARITY item. A new
 switch for how lyrics draw goes in `Prefs`; one that changes the player's layout goes in `Panels`.
+
+### D115. Lyric styling is the footer's display popover: a Highlight of three, the accent, guessed timing (2026-12-19, maintainer's pick of three directions, packet E3)
+**Decision:** How the line being sung looks is set in the lyrics footer's display popover (the text
+size popover grown), not in Settings. Text size; Highlight, one of Sweep (the sweep, held notes
+cresting and glowing), Word (each word lights whole over `fast` from when it is reached, no crest
+or halo) and Line (the whole line at once: #825's switch, which leaves Settings › Playback); Accent
+color (the line being sung and its lit words take the theme's primary a fifth of the way to the
+foreground, fading over `normal` when switched); Guess word timing (a lyric timed only by line
+lights word by word, about 80 ms a letter from the cue, never past 7/8 of the gap to the next line,
+kana and Han a character at a time, always as whole words over `slow`, never swept). No word moves
+per frame, no glow or intensity slider. Keys `native_lyrics_fill` (`sweep`, `word`, `line`),
+`native_lyrics_accent`, `native_lyrics_guess`, all in `lyrics::Prefs`.
+**Why:** the Tauri card's flaws, listed before building: its Enhanced switch dropped the held
+notes; it brought back the per-word lift and glow the web had measured and cut (UI-PERFORMANCE.md);
+its six animations differed by a few pixels; its highlight styles overlapped the whole-line switch
+on another card; its glow ignored light themes; it was tuned blind in Settings; and its guessed
+timing sat behind its look and swept as if it were real. The lyrics behind the popover are the
+preview. The maintainer chose this over three named looks and over two switches in Settings.
+**Binds:** a new way for lyrics to draw is a field of `Prefs` with its control in the display
+popover, never a Settings row; a guessed timing always draws as whole words; a word that moves per
+frame is measured under the frame probe before it ships. Overturns D114's whole-line switch in
+Settings.
