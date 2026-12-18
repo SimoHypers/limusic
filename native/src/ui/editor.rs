@@ -1014,6 +1014,12 @@ impl Editor {
         self.taps.len()
     }
 
+    /// A take is under way and its words are not all tapped: the line's old timings stay saved
+    /// until the take ends, but showing them would compete with the taps.
+    fn retaking(&self) -> bool {
+        self.tap_count() > 0 && self.tap_count() < self.pass.as_ref().map_or(0, Vec::len)
+    }
+
     /// The loop around the current line, when it has a start.
     fn range(&self, cx: &App) -> Option<model::Range> {
         let line = self.lines.get(self.cur)?;
@@ -1140,6 +1146,9 @@ impl Editor {
 
     /// The word sung now on the current line, to light it.
     fn lit_word(&self, cx: &App) -> Option<usize> {
+        if self.retaking() {
+            return None;
+        }
         let line = self.lines.get(self.cur)?;
         let pos = self.position_ms(cx) as Ms;
         line.words
