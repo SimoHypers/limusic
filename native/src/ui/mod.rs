@@ -116,7 +116,9 @@ pub(super) fn foot(cx: &App) -> f32 {
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 
-pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) {
+/// Open the app over the engine: its models, then the main window, or only the tray when the
+/// system started it at login with Start minimized on (`start_hidden`). Whether a window opened.
+pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) -> bool {
     // What happened before the window listened, then only what changes after: drop the events
     // already queued, since the snapshot is at least as new as each of them. A link handed in
     // before the window existed is no snapshot, and is kept until the shell is up: the native
@@ -171,13 +173,23 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         library: library.clone(),
     };
     let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
-    let video = move |window: &mut Window, cx: &mut App| video::init(&st, &pb, &q, window, cx);
-    let window = main_window(models, WindowBounds::Windowed(bounds), video, cx)
-        .expect("could not open the window");
-    // A sign-in left waiting for its channel when the app last closed.
-    // Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held root.
-    let main = gpui::AnyWindowHandle::from(window);
-    let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
+    let video: First = Box::new(move |window, cx| video::init(&st, &pb, &q, window, cx));
+    let bounds = WindowBounds::Windowed(bounds);
+    let hidden = start_hidden(&state);
+    if hidden {
+        // As if ✕ had closed it into the tray: the first `show_main` makes it, there.
+        cx.set_global(Main {
+            window: None,
+            models,
+            tray: Some(bounds),
+            first: Some(video),
+            _shell: None,
+        });
+        wait_for_tray(cx);
+    } else {
+        let window = main_window(models, bounds, video, cx).expect("could not open the window");
+        first_shown(window, cx);
+    }
 
     // A link the app was started with, once there is a shell to open it in.
     for args in handed {
@@ -215,6 +227,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.
                 Msg::Restart => cx.restart(),
+                Msg::TrayMenu => crate::tray::sync(),
                 Msg::Event(name, json) => {
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
@@ -277,6 +290,52 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         }
     })
     .detach();
+    !hidden
+}
+
+/// What the main window's first opening does before its views are made (the video output, which
+/// needs a window), kept in [`Main`] while the app starts in the tray.
+type First = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// After the first main window opened: a sign-in left waiting for its channel when the app last
+/// closed. Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held
+/// root.
+fn first_shown(window: WindowHandle<Root>, cx: &mut App) {
+    let main = gpui::AnyWindowHandle::from(window);
+    let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
+}
+
+/// Stay in the tray: the system started the app at login and Settings ▸ General ▸ Launch to tray
+/// on startup is on (D117). Opening the app any other way always shows the window.
+fn start_hidden(state: &AppState) -> bool {
+    crate::autostart::at_login()
+        && state.db.get_setting("start_minimized").as_deref() == Some("true")
+}
+
+/// Started in the tray, which needs an icon to come back from. On macOS the Dock is always one. A
+/// Linux bar that starts after the app at login registers the icon a moment later, so this waits
+/// for it a while; with no icon by then, the window opens, rather than leave the app running with
+/// no way back but a second launch (#232).
+fn wait_for_tray(cx: &mut App) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        for _ in 0..50 {
+            if crate::tray::available() {
+                return;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+        }
+        tracing::warn!("tray: no icon 10 s after a hidden start; showing the window");
+        // Unless it came back meanwhile (a second launch, the Dock): no need to pull it forward.
+        cx.update(|cx| {
+            if cx.global::<Main>().tray.is_some() {
+                show_main(cx)
+            }
+        });
+    })
+    .detach();
 }
 
 /// Run an engine call on its runtime; the result comes back as an event.
@@ -300,15 +359,24 @@ fn main_window(
     init: impl FnOnce(&mut Window, &mut App),
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Root>> {
+    let system = system_frame(&nav::state(cx).db);
     let options = WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
             title: Some("Limusic".into()),
+            // Windows draws its own caption only when this is off (Use system title bar).
+            appears_transparent: !system,
             ..TitleBar::title_bar_options()
         }),
-        // The app draws its own titlebar, as the Tauri app does (`decorations: false`). A
-        // compositor that insists on drawing one gets the kit's bar without window buttons.
-        window_decorations: Some(gpui::WindowDecorations::Client),
+        // The app draws its own titlebar, as the Tauri app does (`decorations: false`), unless
+        // Settings hands the frame to the desktop. A compositor that insists on drawing one, or
+        // grants it, gets the kit's bar without window buttons; one that refuses it (GNOME) keeps
+        // the app's.
+        window_decorations: Some(if system {
+            gpui::WindowDecorations::Server
+        } else {
+            gpui::WindowDecorations::Client
+        }),
         app_id: Some("limusic-native".into()),
         // The app's hard floor (#703), in the window's own pixels: the zoom grows it on screen.
         window_min_size: Some(zoom::FLOOR),
@@ -341,7 +409,9 @@ fn main_window(
     if let Some(shell) = made {
         let keys = keys::init(shell.downgrade(), cx);
         let shell = Some((shell, keys));
-        cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
+        let main =
+            Main { window: Some(window), models: keep, tray: None, first: None, _shell: shell };
+        cx.set_global(main);
         // A device's share question that came while there was no window to ask in.
         devices::reask(cx);
     }
@@ -362,6 +432,11 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
         cx.quit();
         return;
     }
+    stash_main(window, cx);
+}
+
+/// Close the main window and keep where it was, for [`show_main`] to open it again there.
+fn stash_main(window: &mut Window, cx: &mut App) {
     // A fullscreen window comes back as a window: theater mode, its reason, is gone.
     let at = match window.window_bounds() {
         WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
@@ -375,6 +450,43 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
     window.remove_window();
 }
 
+/// Settings ▸ General ▸ Use system title bar. Never on macOS, where the traffic lights are the
+/// frame and there is nothing to choose, as in the Tauri app.
+pub(crate) fn system_frame(db: &limusic_core::db::Db) -> bool {
+    !cfg!(target_os = "macos") && db.get_setting("system_titlebar").as_deref() == Some("true")
+}
+
+/// The main window takes the frame Settings now asks for (D118). Linux asks the compositor in
+/// place; Windows sets it only when a window is made, so there the window closes and opens again
+/// where it was, with Settings back on General. Deferred: the switch that asks is inside the
+/// window's own update.
+pub(crate) fn reframe_main(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(main) = cx.global::<Main>().window else { return };
+        let system = system_frame(&nav::state(cx).db);
+        let _ = main.update(cx, |_, window, cx| {
+            if cfg!(windows) {
+                stash_main(window, cx);
+            } else {
+                window.request_decorations(if system {
+                    gpui::WindowDecorations::Server
+                } else {
+                    gpui::WindowDecorations::Client
+                });
+                // The bar and Settings read what was granted.
+                window.refresh();
+            }
+        });
+        if cfg!(windows) {
+            show_main(cx);
+            // Untyped, as in `first_shown`: the dialog reads the root a typed update holds.
+            if let Some(main) = cx.global::<Main>().window.map(gpui::AnyWindowHandle::from) {
+                let _ = main.update(cx, |_, window, cx| open_settings(window, cx));
+            }
+        }
+    });
+}
+
 /// Bring the main window back from the tray, the Dock or the mini player, or forward when it is
 /// open: the tray, the Dock icon on macOS, a second launch, an MPRIS Raise
 /// (`tray::show_main` in the Tauri app).
@@ -385,12 +497,25 @@ pub(crate) fn show_main(cx: &mut App) {
         return;
     }
     let Some(at) = main.tray else { return mini::back(cx) };
-    match main_window(main.models.clone(), at, |_, _| {}, cx) {
+    let models = main.models.clone();
+    let first = cx.global_mut::<Main>().first.take();
+    let opening = first.is_some();
+    let init = move |window: &mut Window, cx: &mut App| {
+        if let Some(first) = first {
+            first(window, cx)
+        }
+    };
+    match main_window(models, at, init, cx) {
         Ok(window) => {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
+            if opening {
+                first_shown(window, cx);
+            }
         }
         // Still in the tray, which can try again.
+        // shortcut: a first window that fails to open takes the video setup with it, so music
+        // videos play without pictures until a restart; keep it in `Main` if this is ever seen.
         Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
     }
 }
@@ -417,6 +542,8 @@ pub(crate) struct Main {
     models: Models,
     /// Where the window was when ✕ closed it into the tray, while it is there.
     tray: Option<WindowBounds>,
+    /// The first window's setup, while the app started in the tray has not opened one yet.
+    first: Option<First>,
     _shell: Option<(Entity<Shell>, Subscription)>,
 }
 

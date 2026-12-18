@@ -5,6 +5,7 @@
 // No console window behind the app in a Windows release build, as the Tauri app and limusic-login.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod front;
 mod hotkeys;
 mod i18n;
@@ -80,9 +81,12 @@ fn main() {
     // `limusic-native <link>` opens it once the window is up (#348), through the same channel a
     // second launch and a `limusic://` open use. Skipped in the copy an update starts: that one
     // replays the old argv, and the link it was opened with has already played.
+    let mut args: Vec<String> =
+        std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    autostart::note_launch(&args);
+    // The login entry's flag is no link either: handed on, it would bring the window up.
+    args.retain(|a| a != autostart::ARG);
     if !update::relaunched() {
-        let args: Vec<String> =
-            std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
         // A `--hotkey` that found the app closed only starts it: its action is no link.
         if limusic_core::hotkeys::hotkey_arg(&args).is_none() && !args.is_empty() {
             let _ = tx.send(Msg::OpenLink(args));
@@ -113,7 +117,10 @@ fn main() {
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
-    tray::init(state.clone(), tx.clone());
+    {
+        let st = state.clone();
+        std::thread::spawn(move || autostart::sync(&st.db));
+    }
 
     let app = gpui_platform::application().with_assets(front::Assets);
     // macOS: ✕ closes the window only and the app stays in the Dock; its icon then reopens
@@ -137,10 +144,16 @@ fn main() {
         theme::load_user_fonts(cx);
         #[cfg(target_os = "macos")]
         macos_quit_menu(cx);
-        ui::open(state, rx, cx);
-        // The window is up: a restored queue may start now (Settings ▸ Resume playback on open).
+        // Inside the running app: Windows and macOS make the icon on the main thread, whose event
+        // loop must already be turning.
+        tray::init(state.clone(), tx.clone());
+        let shown = ui::open(state, rx, cx);
+        // The window is up, or the app is in the tray: a restored queue may start now (Settings ▸
+        // Resume playback on open), as the Tauri app does when it starts hidden.
         limusic_core::state::UI_MOUNTED.notify_one();
-        cx.activate(true);
+        if shown {
+            cx.activate(true);
+        }
     });
 }
 
