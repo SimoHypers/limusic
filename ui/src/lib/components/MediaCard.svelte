@@ -5,7 +5,7 @@
 	import LimusicLoader from './LimusicLoader.svelte';
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem } from '$lib/api';
-	import { thumb } from '$lib/thumb';
+	import { frameCover, isMissingThumb, nextRung, thumb } from '$lib/thumb';
 	import { setDragItem } from '$lib/dnd';
 	import { openItem, playItem } from '$lib/browse';
 	import ItemMenu from './ItemMenu.svelte';
@@ -21,11 +21,15 @@
 	const onRepeat = $derived(item.id === ON_REPEAT_ID);
 
 	// Google's CDN doesn't serve every rewritten size — asking for one it doesn't have 404s, and the
-	// browser then paints its broken-image glyph. So: try the sized URL, retry the original once, and
-	// only then fall back to a neutral icon tile.
+	// browser then paints its broken-image glyph. So: try the sized URL, retry the original once, then
+	// the video's own picture (#729, the art host being what fails), and only then a neutral tile.
 	let attempt = $state(0);
 	$effect(() => {
-		item.thumbnail; // re-arm when the card is reused for a different item
+		// Re-arm when the card is reused for a different item. The id is read beside the art
+		// because two tracks can share one cover (an album's do), and the second must not open on
+		// the rung the first one failed at.
+		item.id;
+		item.thumbnail;
 		attempt = 0;
 	});
 	const sized = $derived(thumb(item.thumbnail, 400));
@@ -40,9 +44,13 @@
 	const srcset = $derived(
 		attempt === 0 && small && sized && small !== sized ? `${small} 1x, ${sized} 2x` : undefined
 	);
-	const src = $derived(attempt === 0 ? sized : item.thumbnail);
-	// Skip the retry when `thumb` left the URL untouched — it would refetch the same dead URL.
-	const imgFailed = () => (attempt = attempt === 0 && sized !== item.thumbnail ? 1 : 2);
+	// Only a song card has a video id to fall back to; an album, playlist or artist id is a browseId.
+	const frame = $derived(
+		attempt === 2 && item.kind === 'song' ? frameCover(item.id, 400) : undefined
+	);
+	const src = $derived(attempt === 0 ? sized : attempt === 1 ? item.thumbnail : frame);
+	// Step past the retry when `thumb` left the URL untouched, so a dead URL is not fetched twice.
+	const imgFailed = () => (attempt = nextRung(attempt, sized === item.thumbnail));
 
 	let playing = $state(false); // in-flight guard for the fetch-then-play path
 
@@ -109,7 +117,7 @@
 					<!-- The logo sits under the cover: it shows while the cover loads, and stays when
 					     there is none. ponytail: a cover with transparency shows it through. -->
 					<LogoMark class="absolute inset-0 m-auto size-3/4 text-muted-foreground/20" />
-					{#if item.thumbnail && attempt < 2}
+					{#if src}
 						<!-- No hover zoom (#341). On Chromium (WebView2) a transform transition is a
 						     composited animation, and each one starting or ending re-layerizes the whole
 						     page, so sweeping the pointer across a shelf did it on every card. Home top,
@@ -124,6 +132,7 @@
 							loading="lazy"
 							draggable="false"
 							onerror={imgFailed}
+							onload={(e) => isMissingThumb(e) && imgFailed()}
 						/>
 					{/if}
 				{/if}
