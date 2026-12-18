@@ -538,12 +538,20 @@ impl Editor {
             cx,
             async move { st.set_playback_params(speed, semitones, reverb).await },
             move |this, r, cx| {
-                if r.is_err() && !quiet {
+                let Err(e) = r else { return };
+                if quiet {
+                    return;
+                }
+                if super::together::model(cx).read(cx).in_room() {
                     // A room keeps everyone on one clock: the editor waits for it to end.
                     this.blocked = Some(Blocked::Room);
                     this.engaged = false;
                     this.home_speed = None;
                     cx.notify();
+                } else {
+                    // Any other refusal is the engine's to word; blaming a room locked the
+                    // editor for good when the saved tempo was the one refused.
+                    toast::error(cx, e);
                 }
             },
         );
