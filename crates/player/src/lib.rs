@@ -19,6 +19,8 @@ pub use video::{GlDisplay, Thumbnail, VideoRenderer};
 mod decode;
 pub use decode::decode_to_wav;
 
+mod starve;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]
@@ -75,6 +77,11 @@ pub enum PlayerEvent {
     /// worth trying. The open is a network round trip, so a skip or a crossfade can land first,
     /// and the file named is then no longer the one playing.
     VideoFailed(String),
+    /// The file named (exactly as mpv was handed it) keeps running dry mid-song: it downloads
+    /// slower than it plays (#956). Sent once per stretch of playback, never for the buffering a
+    /// load or a seek causes (`starve.rs`). Whether another copy of the stream is worth asking for
+    /// is the app's call.
+    Starving(String),
     Error(String),
 }
 
@@ -360,12 +367,16 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
     // turns into a skip). Seeking in a long stream is where that bites, because a seek past
     // the cached range opens a *fresh* request and gets no second chance. Issue #188.
     //
-    // The retries are deliberately bounded. `reconnect_delay_max=5` alone means the loop is
-    // infinite (ffmpeg's `reconnect_max_retries` defaults to -1 = unlimited), and a connection
-    // that keeps dying at the same byte offset then hangs the demuxer forever: the app's log
-    // shows "Will reconnect at ..." with repeated audio underruns and never a track-failed
-    // event, so its retry-with-a-fresh-URL recovery never runs and playback is silently dead.
-    // A handful of attempts surfaces the error and lets the app re-resolve (issue #188 followup).
+    // The retries are bounded by `reconnect_delay_max=2`: ffmpeg waits 0 s, 1 s, 3 s... between
+    // attempts and gives up once the next wait would pass the max, so a connection that dies at
+    // the same byte gets two reconnects and then an error instead of "Will reconnect at ..."
+    // forever (issue #188 followup). `reconnect_max_retries` and `reconnect_delay_total_max` only
+    // matter if that max is ever raised. They are FFmpeg 7.1+, so the AppImage's 6.1 logs "Could
+    // not set AVOption" for both (and for `tls_verify`, which mpv adds itself and which goes
+    // unused on the proxy's plain HTTP) and is bounded all the same. An mpv built with libcurl
+    // (0.42+) reads HTTP itself, ignores all of these, and gives up after five quick retries.
+    // Either way mpv ends the file as a normal EOF, so the app gets TrackEnded, not TrackFailed.
+    // `a_connection_dying_at_the_same_byte_ends_the_track` checks this.
     //
     // `short_seek_size=1` disables ffmpeg's "soft-seek" optimization. When a seek lands within
     // `short_seek` bytes of the end of the current response range, the HTTP reader drains the
@@ -426,6 +437,7 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     ev.observe_property("pause", Format::Flag, 2)?;
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
+    ev.observe_property("paused-for-cache", Format::Flag, 5)?;
     std::thread::Builder::new()
         .name(format!("mpv-events-{deck}"))
         .spawn(move || event_loop(ev, deck, decks))
@@ -881,6 +893,11 @@ impl Player {
     /// lookahead" apart from "stalled — load the next track explicitly".
     pub fn is_idle(&self) -> bool {
         self.mpv().get_property::<bool>("idle-active").unwrap_or(true)
+    }
+
+    /// The file the deck being heard is playing, exactly as it was handed to mpv.
+    pub fn path(&self) -> Option<String> {
+        self.mpv().get_property::<String>("path").ok()
     }
 
     /// Whether two decks are overlapping right now, automatic or manual.
@@ -1411,6 +1428,9 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
     // The file playing is a broadcast (#424). mpv's `duration` for one is the DVR window, which
     // grows a segment at a time, so it is neither a length for the app nor an end to fade at.
     let mut on_air = false;
+    // The file playing, for a `Starving` report to name.
+    let mut path = String::new();
+    let mut starve = starve::Starve::default();
     // Playback state is derived from two properties, never polled: mpv answers `mpv_get_property`
     // synchronously on its core lock, so asking it from the app's async event pump can stall that
     // pump exactly when mpv is busiest (a gapless transition opening the next stream) — and a
@@ -1462,7 +1482,20 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         name: "path", change: PropertyData::Str(p), ..
                     } => {
                         on_air = decks.live_url.lock().unwrap().as_deref() == Some(p);
+                        p.clone_into(&mut path);
                         None
+                    }
+                    // A load, a seek, or a gapless start: the buffering that follows is expected.
+                    Event::PlaybackRestart => {
+                        starve.restart(std::time::Instant::now());
+                        None
+                    }
+                    Event::PropertyChange {
+                        name: "paused-for-cache",
+                        change: PropertyData::Flag(true),
+                        ..
+                    } if starve.dry(std::time::Instant::now()) && !on_air => {
+                        Some(PlayerEvent::Starving(path.clone()))
                     }
                     Event::PropertyChange {
                         name: "pause", change: PropertyData::Flag(p), ..
@@ -2194,16 +2227,9 @@ mod tests {
         // Without this ffmpeg soft-seeks (drains the response body) instead of opening a new
         // connection, which stalls a deep seek in a long stream (issue #188).
         assert!(lavf.contains("short_seek_size=1"), "soft-seek guard missing: {lavf}");
-        // The retries have to be *bounded*. `reconnect_delay_max=5` alone is an infinite loop
-        // (ffmpeg's `reconnect_max_retries` defaults to -1): a connection that dies at the same
-        // byte offset hangs the demuxer forever and the app's track-failed recovery never runs
-        // (issue #188: "Will reconnect at ..." with audio underruns and no error). A cap is what
-        // turns that into an error the app can recover from instead of a silent stall.
-        assert!(lavf.contains("reconnect_max_retries"), "retry cap missing: {lavf}");
-        assert!(
-            !lavf.contains("reconnect_max_retries=-1"),
-            "retry cap must not be unlimited: {lavf}"
-        );
+        // What bounds the retries on every FFmpeg, the AppImage's 6.1 included (issue #188):
+        // see `new_mpv` and `a_connection_dying_at_the_same_byte_ends_the_track`.
+        assert!(lavf.contains("reconnect_delay_max=2"), "retry bound missing: {lavf}");
 
         // The proxy has to reach the audio bytes, not just the API calls (#241), and a proxy mpv
         // takes but ffmpeg ignores is worse than none: it looks applied and streams direct.
@@ -2918,6 +2944,90 @@ mod tests {
 
         p.pause().unwrap();
         until(|e| matches!(e, PlayerEvent::Paused(true)));
+    }
+
+    /// A connection that dies at the same byte every time must end the track, not reconnect
+    /// forever (#188). The AppImage's FFmpeg 6.1 has no `reconnect_max_retries`, so run this
+    /// against its libs too: `LD_LIBRARY_PATH=<extracted AppImage>/usr/lib cargo test -p player
+    /// a_connection_dying`.
+    #[test]
+    fn a_connection_dying_at_the_same_byte_ends_the_track() {
+        use super::{Player, PlayerEvent};
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        // Ten seconds of 8 kHz silence, cut after about one. Like the audio proxy: a length, byte
+        // ranges, and every connection (the first and each reconnect) closed at `DROP`.
+        const DROP: usize = 16_000;
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::new(&mut wav, spec).unwrap();
+        (0..80_000).for_each(|_| w.write_sample(0i16).unwrap());
+        w.finalize().unwrap();
+        let wav = Arc::new(wav.into_inner());
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.wav", server.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        std::thread::spawn(move || {
+            for mut conn in server.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut head = Vec::new();
+                let mut byte = [0u8];
+                while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let start = head
+                    .split("range: bytes=")
+                    .nth(1)
+                    .and_then(|r| r.split('-').next()?.parse::<usize>().ok());
+                let from = start.unwrap_or(0);
+                let total = wav.len();
+                let status = if start.is_some() { "206 Partial Content" } else { "200 OK" };
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n\
+                     Content-Length: {}\r\nContent-Range: bytes {from}-{}/{total}\r\n\r\n",
+                    total - from,
+                    total - 1,
+                );
+                let _ = conn.write_all(wav.get(from..DROP).unwrap_or_default());
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Player::new(dir.path().to_str().unwrap()).expect("libmpv");
+        p.mpv().set_property("ao", "null").unwrap();
+        let mut rx = p.take_events().unwrap();
+        p.load(&url, &Default::default(), None, None, false).unwrap();
+        let _ = p.play();
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            match rx.try_recv() {
+                Ok(e @ (PlayerEvent::TrackEnded | PlayerEvent::TrackFailed(_))) => break e,
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "still reconnecting after 20 s, {} requests",
+                requests.load(Ordering::SeqCst)
+            );
+        };
+        // Three through ffmpeg's reader (the first, then reconnects after 0 and 1 s; the next wait,
+        // 3 s, is past `reconnect_delay_max=2`), six through an mpv built with libcurl.
+        let n = requests.load(Ordering::SeqCst);
+        assert!(n <= 8, "{n} requests before {ended:?}");
     }
 
     /// A resume rides `loadfile`'s `start=`, whose position in the argument list moved in mpv
