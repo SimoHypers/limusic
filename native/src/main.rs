@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod front;
+mod hotkeys;
 mod i18n;
 mod model;
 mod pointer;
@@ -81,10 +82,12 @@ fn main() {
     if !update::relaunched() {
         let args: Vec<String> =
             std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-        if !args.is_empty() {
+        // A `--hotkey` that found the app closed only starts it: its action is no link.
+        if limusic_core::hotkeys::hotkey_arg(&args).is_none() && !args.is_empty() {
             let _ = tx.send(Msg::OpenLink(args));
         }
     }
+    hotkeys::init(tx.clone());
     // Before anything can start an update, so it never deletes what a running swap would restore.
     update::clean();
     // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
@@ -196,10 +199,8 @@ mod single_instance {
     #[zbus::interface(name = "org.SingleInstance.DBus")]
     impl Handoff {
         fn execute_callback(&mut self, argv: Vec<String>, _cwd: String) {
-            let _ = self.0.send(Msg::Raise);
-            let args: Vec<String> = argv.into_iter().skip(1).collect();
-            if !args.is_empty() {
-                let _ = self.0.send(Msg::OpenLink(args));
+            for msg in crate::front::handed(argv.into_iter().skip(1).collect()) {
+                let _ = self.0.send(msg);
             }
         }
     }
@@ -362,15 +363,14 @@ mod single_instance {
             let data = &*(lp as *const COPYDATASTRUCT);
             if data.dwData == TAG {
                 if let Some(tx) = TX.get() {
-                    let _ = tx.send(Msg::Raise);
                     let payload = if data.lpData.is_null() || data.cbData == 0 {
                         &[][..]
                     } else {
                         std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
                     };
                     let args = handoff_args(&String::from_utf8_lossy(payload), '|');
-                    if !args.is_empty() {
-                        let _ = tx.send(Msg::OpenLink(args));
+                    for msg in crate::front::handed(args) {
+                        let _ = tx.send(msg);
                     }
                 }
                 return 1;
@@ -427,10 +427,9 @@ mod single_instance {
             for mut stream in listener.incoming().flatten() {
                 let mut payload = Vec::new();
                 let _ = stream.read_to_end(&mut payload);
-                let _ = tx.send(Msg::Raise);
                 let args = handoff_args(&String::from_utf8_lossy(&payload), '\0');
-                if !args.is_empty() {
-                    let _ = tx.send(Msg::OpenLink(args));
+                for msg in crate::front::handed(args) {
+                    let _ = tx.send(msg);
                 }
             }
         });

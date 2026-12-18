@@ -23,9 +23,9 @@ use crate::theme;
 
 const MAC: bool = cfg!(target_os = "macos");
 /// Seconds per ← / → press, the same jump as the global seek hotkeys.
-const SEEK_SECS: f64 = 10.;
+pub(super) const SEEK_SECS: f64 = 10.;
 /// Percent per press, a notch of the wheel over the volume.
-const VOLUME_STEP: i64 = 5;
+pub(super) const VOLUME_STEP: i64 = 5;
 
 /// How this machine writes the modifier the shortcuts hang off.
 const MOD: &str = if MAC { "⌘" } else { "Ctrl+" };
@@ -118,6 +118,13 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
 pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(move |ev, window, cx| {
         let Some(shell) = shell.upgrade() else { return };
+        // Settings › Hotkeys is recording a combination: every key is for it.
+        let hk = super::hotkeys::entity(cx);
+        if hk.read(cx).recording.is_some() {
+            cx.stop_propagation();
+            hk.update(cx, |h, cx| h.recorded(&ev.keystroke, cx));
+            return;
+        }
         let typing = ev.context_stack.iter().any(|c| c.contains("Input"));
         let owned = !cx
             .key_bindings()
@@ -178,6 +185,42 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
     })
 }
 
+/// The in-app shortcut a stored global combination (`Ctrl+F`) would also be, by its name in the
+/// shortcuts list: a global key takes it before the window sees it.
+pub(super) fn in_app(combo: &str) -> Option<String> {
+    let mut k = Keystroke { modifiers: Default::default(), key: String::new(), key_char: None };
+    for t in combo.split('+').map(str::trim) {
+        match t {
+            "Ctrl" | "Control" => k.modifiers.control = true,
+            "Alt" | "Option" => k.modifiers.alt = true,
+            "Shift" => k.modifiers.shift = true,
+            "Super" | "Cmd" | "Command" => k.modifiers.platform = true,
+            key => k.key = key.to_lowercase(),
+        }
+    }
+    use Shortcut::*;
+    let key = match shortcut(&k, false, false, true)? {
+        PlayPause => "dialogs.shortcuts.play_pause",
+        Next => "dialogs.shortcuts.next_song",
+        Prev => "dialogs.shortcuts.previous_song",
+        Shuffle => "dialogs.shortcuts.shuffle_queue",
+        Repeat => "dialogs.shortcuts.toggle_repeat",
+        Like => "dialogs.shortcuts.like_song",
+        Mute => "dialogs.shortcuts.mute_unmute",
+        Volume(v) if v > 0 => "dialogs.shortcuts.volume_up",
+        Volume(_) => "dialogs.shortcuts.volume_down",
+        Seek(_) => return None,
+        PlayerView => "dialogs.shortcuts.toggle_now_playing",
+        Refresh => "dialogs.shortcuts.refresh_page",
+        Palette => "dialogs.shortcuts.search_anywhere",
+        Quit => "dialogs.shortcuts.quit_app",
+        List => "dialogs.shortcuts.show_this_list",
+        Sidebar => "dialogs.shortcuts.toggle_sidebar",
+        FindLibrary => "sidebar.find",
+    };
+    Some(t(key))
+}
+
 fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Context<Shell>) {
     use Shortcut::*;
     let st = shell.state.clone();
@@ -214,7 +257,7 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
 
 /// Seek by `by` seconds from where the song is, clamped to its length, the bar moving at once
 /// (`skipBy`). A broadcast has nothing to seek.
-fn seek(st: &Arc<AppState>, pb: &Entity<crate::model::Playback>, by: f64, cx: &mut App) {
+pub(super) fn seek(st: &Arc<AppState>, pb: &Entity<crate::model::Playback>, by: f64, cx: &mut App) {
     let p = pb.read(cx);
     if p.live {
         return;
@@ -464,6 +507,14 @@ mod tests {
         assert_eq!(shortcut(&key(&format!("{M}-b")), false, false, false), Some(Sidebar));
         assert_eq!(shortcut(&key(&format!("{M}-shift-f")), true, false, true), Some(FindLibrary));
         assert_eq!(shortcut(&key(&format!("{M}-f")), false, false, true), Some(Next));
+    }
+
+    #[test]
+    fn a_global_combination_names_the_app_shortcut_it_shadows() {
+        let cmd = if MAC { "Super" } else { "Ctrl" };
+        assert_eq!(in_app(&format!("{cmd}+F")), Some(t("dialogs.shortcuts.next_song")));
+        assert_eq!(in_app("Ctrl+Alt+Space"), None);
+        assert_eq!(in_app("F5"), Some(t("dialogs.shortcuts.refresh_page")));
     }
 
     #[test]

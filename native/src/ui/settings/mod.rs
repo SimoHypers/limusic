@@ -11,6 +11,7 @@ pub(super) use contributing::compact as compact_count;
 mod data;
 mod discord;
 mod general;
+mod hotkeys;
 mod playback;
 pub(super) mod rows;
 mod scrobbling;
@@ -50,8 +51,7 @@ use rows::{Lit, Places, Section};
 /// Makes every view again, for a change in language (stored strings, and YouTube answers in it).
 type Redraw = Rc<dyn Fn(&mut App)>;
 
-/// The tabs native has, in the web's order. The web's Contributing, Hotkeys and Devices wait on
-/// features native lacks (the lyrics editor, global hotkeys, the phone link).
+/// The tabs, in the web's order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Tab {
     General,
@@ -59,6 +59,7 @@ pub(super) enum Tab {
     Playback,
     Discord,
     Scrobbling,
+    Hotkeys,
     Devices,
     Contributing,
     Data,
@@ -66,12 +67,13 @@ pub(super) enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 9] = [
+    const ALL: [Tab; 10] = [
         Tab::General,
         Tab::Themes,
         Tab::Playback,
         Tab::Discord,
         Tab::Scrobbling,
+        Tab::Hotkeys,
         Tab::Devices,
         Tab::Contributing,
         Tab::Data,
@@ -86,6 +88,7 @@ impl Tab {
             Tab::Playback => "playback",
             Tab::Discord => "discord",
             Tab::Scrobbling => "scrobbling",
+            Tab::Hotkeys => "hotkeys",
             Tab::Devices => "devices",
             Tab::Contributing => "contributing",
             Tab::Data => "data",
@@ -100,6 +103,7 @@ impl Tab {
             Tab::Playback => "PlayCircleIcon",
             Tab::Discord => "DiscordIcon",
             Tab::Scrobbling => "LastFmIcon",
+            Tab::Hotkeys => "KeyboardIcon",
             Tab::Devices => "ComputerPhoneSyncIcon",
             Tab::Contributing => "MicVocalIcon",
             Tab::Data => "Database02Icon",
@@ -246,6 +250,12 @@ impl Settings {
             ),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
             cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
+            // A hotkey's status, a press lighting its row, a recording.
+            cx.observe(&super::hotkeys::entity(cx), |_, _, cx| cx.notify()),
+            // A recording left running when the dialog goes keeps the keys let go: give them back.
+            cx.on_release(|_, cx| {
+                super::hotkeys::entity(cx).update(cx, |h, cx| h.stop_recording(cx));
+            }),
         ];
         subs.extend(look.subscriptions(window, cx));
         let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);
@@ -559,6 +569,7 @@ impl Settings {
             Tab::Playback => self.playback(window, cx),
             Tab::Discord => self.discord(window, cx),
             Tab::Scrobbling => self.scrobbling(window, cx),
+            Tab::Hotkeys => self.hotkeys(window, cx),
             Tab::Contributing => {
                 let c = self.contrib.get_or_insert_with(|| {
                     let st = self.state.clone();

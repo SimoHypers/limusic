@@ -25,6 +25,7 @@ mod effects;
 mod grid;
 mod history;
 mod home;
+mod hotkeys;
 mod hover;
 mod import;
 mod karaoke;
@@ -35,6 +36,7 @@ mod mini;
 pub mod motion;
 pub mod nav;
 mod now;
+mod osd;
 mod palette;
 mod picker;
 mod playlists;
@@ -153,6 +155,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
     shortcuts::init(&state, cx);
+    hotkeys::init(&state, cx);
 
     let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
     let models = Models {
@@ -198,6 +201,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
             cx.update(|cx| match msg {
                 Msg::Raise => show_main(cx),
                 Msg::OpenLink(args) => open_link_args(args, cx),
+                Msg::Hotkey(news) => hotkeys::on_news(news, cx),
                 Msg::Quit => cx.quit(),
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.
