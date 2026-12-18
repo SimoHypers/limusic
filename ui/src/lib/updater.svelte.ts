@@ -75,11 +75,11 @@ async function look(): Promise<boolean> {
 		// Any difference counts, like the main path above: `isNewer` here would refuse a rollback on
 		// exactly the platforms whose manifest is broken. Note the releases API lists by creation
 		// date, not by the Latest flag, so this only follows a rollback when the pulled release is
-		// also demoted to a prerelease (which `release_notes` filters out). It lists no prereleases
-		// either, so an RC build only hears about a release that has passed it, the same rule as
-		// `allowDowngrades` above.
+		// also demoted to a prerelease. The releases it returns now include prereleases (the
+		// changelog needs them), so only the newest stable one counts as Latest here: an RC build
+		// still only hears about a release that has passed it, the same rule as `allowDowngrades`.
 		console.error('update manifest unusable, falling back to the releases API', e);
-		const latest = (await releaseNotes())[0]?.version;
+		const latest = (await releaseNotes()).find((r) => !r.prerelease)?.version;
 		if (!latest || latest === current) return false;
 		if (isPrerelease(current) && !isNewer(latest, current)) return false;
 		updateState.canInstall = false;

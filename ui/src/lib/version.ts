@@ -22,3 +22,18 @@ export function isNewer(a: string, b: string): boolean {
 	// ponytail: numeric collation, not semver's full identifier rules; right for rc.N / beta.N
 	return sa.localeCompare(sb, 'en', { numeric: true }) > 0;
 }
+
+/** The changelog rows for a build, newest first. Every stable release, plus the prereleases of a
+ *  prerelease build's own line up to the build itself: an RC on `1.6.0-rc.3` sees rc.1, rc.2 and
+ *  rc.3 above 1.5.0, while older rc lines stay folded away. A stable build sees stable releases
+ *  only, so an unreleased candidate never reads as what's new. */
+export function visibleReleases<T extends { version: string; prerelease: boolean }>(
+	releases: T[],
+	current: string
+): T[] {
+	if (!current || !isPrerelease(current)) return releases.filter((r) => !r.prerelease);
+	const line = current.split('-')[0];
+	return releases.filter(
+		(r) => !r.prerelease || (r.version.split('-')[0] === line && !isNewer(r.version, current))
+	);
+}
