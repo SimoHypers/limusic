@@ -658,7 +658,7 @@
 							>
 								{playback.now?.title ?? t('player.not_playing')}
 							</h1>
-							<p
+							<div
 								class="mt-2 flex min-w-0 items-baseline gap-2 {columns
 									? 'text-base'
 									: 'justify-center text-lg'}"
@@ -697,7 +697,7 @@
 										<span class="shrink-0 text-muted-foreground">{year}</span>
 									{/if}
 								{/if}
-							</p>
+							</div>
 						</div>
 					{/key}
 				</div>

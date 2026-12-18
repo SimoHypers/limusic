@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { MARQUEE_AT_REST, MARQUEE_DWELL_MS, marqueeNext } from '$lib/marquee';
 
 	let {
 		text,
@@ -22,19 +23,51 @@
 	let box = $state<HTMLElement>();
 	/** Full text width in px once it is wider than the box; 0 when it fits and nothing scrolls. */
 	let width = $state(0);
-	/** The pointer is resting on the line: it loops for as long as it stays there. */
-	let hovering = $state(false);
-	/** It has been hovered for this line already, so leaving the pointer parks it at the start
-	    instead of replaying the track-change passes. Reset whenever the line changes. */
-	let hoverDone = $state(false);
+	/** Whether the line is scrolling, and whether it has been rested on already. The rules live in
+	    `$lib/marquee` so the one that matters has a check: the pointer arriving must not move the
+	    line, because the title and the artist line are links. */
+	let scroll = $state(MARQUEE_AT_REST);
+	/** The pending dwell, if the pointer is on the line and has not started it scrolling yet. */
+	let dwell: ReturnType<typeof setTimeout> | undefined;
+	let focused = $state(false);
+
+	const stopDwell = () => {
+		clearTimeout(dwell);
+		dwell = undefined;
+	};
+	const enter = () => {
+		scroll = marqueeNext(scroll, 'pointerEnter');
+		stopDwell();
+		dwell = setTimeout(() => {
+			dwell = undefined;
+			scroll = marqueeNext(scroll, 'dwell');
+		}, MARQUEE_DWELL_MS);
+	};
+	const leave = () => {
+		stopDwell();
+		scroll = marqueeNext(scroll, 'leave');
+	};
+	// Focus is deliberate, so it starts the scroll without the dwell; the guard keeps a focus inside
+	// the line from being undone when it moves between two links in it.
+	const focusIn = () => {
+		focused = true;
+		scroll = marqueeNext(scroll, 'focusIn');
+	};
+	const focusOut = (e: FocusEvent) => {
+		if (e.currentTarget && (e.currentTarget as Node).contains(e.relatedTarget as Node)) return;
+		focused = false;
+		leave();
+	};
+	$effect(() => () => stopDwell());
 
 	$effect(() => {
 		text; // remeasure whenever the line changes
-		hoverDone = false;
+		stopDwell();
+		scroll = marqueeNext(scroll, 'lineChanged');
 		const el = box;
 		// A pointer already parked here when the track changes never fires pointerenter for the new
-		// line, so take the hover state from the box itself.
-		if (el) hovering = el.matches(':hover');
+		// line, so take the scroll state from the box itself. It has been resting long enough.
+		if (el && (el.matches(':hover') || focused)) scroll = marqueeNext(scroll, 'focusIn');
 		if (!el) return;
 		const measure = () => {
 			const span = el.querySelector('[data-mq]');
@@ -60,11 +93,10 @@
 <div
 	bind:this={box}
 	class="marquee-box overflow-hidden {cls}"
-	onpointerenter={() => (hovering = true)}
-	onpointerleave={() => {
-		hovering = false;
-		hoverDone = true;
-	}}
+	onpointerenter={enter}
+	onpointerleave={leave}
+	onfocusin={focusIn}
+	onfocusout={focusOut}
 >
 	{#key text}
 		{#if width}
@@ -80,8 +112,8 @@
 			     flow, scrolling and truncating measure exactly the same. -->
 			<div
 				class="marquee relative w-max"
-				class:marquee-loop={hovering}
-				class:marquee-idle={!hovering && (hoverDone || !autoScroll)}
+				class:marquee-loop={scroll.looping}
+				class:marquee-idle={!scroll.looping && (scroll.rested || !autoScroll)}
 				style="--marquee-dx:{width + GAP}px;animation-duration:{((width + GAP) / 30).toFixed(1)}s"
 			>
 				<span class="block whitespace-nowrap" data-mq>{@render body()}</span>

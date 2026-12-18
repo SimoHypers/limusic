@@ -677,7 +677,7 @@
 							</div>
 						</div>
 						<!-- Artists, then the album and its year (#664, `playerAlbum`), as theater shows them. -->
-						<p class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
+						<div class="mt-0.5 flex min-w-0 items-baseline gap-2 text-base">
 							<ArtistLine
 								runs={playback.now?.artistRuns}
 								text={playback.now?.artists ?? ''}
@@ -711,7 +711,7 @@
 									<span class="shrink-0 text-muted-foreground">{year}</span>
 								{/if}
 							{/if}
-						</p>
+						</div>
 					</div>
 				</div>
 			</section>
