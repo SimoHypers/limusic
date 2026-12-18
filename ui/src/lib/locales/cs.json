@@ -1383,5 +1383,15 @@
 		"panel": {
 			"title": "Karaoke"
 		}
+	},
+	"recap": {
+		"banner_title": "Tvoje shrnutí za rok {year} je zde",
+		"open": "Otevřít shrnutí",
+		"close": "Zavřít shrnutí",
+		"previous": "Minulé",
+		"next": "Další",
+		"go_to": "Strana {n}",
+		"sound_on": "Přehrát skladbu",
+		"sound_off": "Ztlumit skladbu"
 	}
 }

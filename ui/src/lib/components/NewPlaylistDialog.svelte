@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setWebPref } from '$lib/webprefs';
 	// "New playlist", from the sidebar, the Library page and the picker's first row. One dialog for
 	// all three, so where a playlist ends up is decided the same way wherever it is made: on the
 	// YouTube Music account, or on this machine (#251), which is the only choice signed out.
@@ -70,7 +71,7 @@
 	function choose(v: string) {
 		where = v === 'device' ? 'device' : 'account';
 		try {
-			localStorage.setItem(WHERE_KEY, where);
+			setWebPref(WHERE_KEY, where);
 		} catch {
 			/* a blocked store just means the choice isn't remembered */
 		}

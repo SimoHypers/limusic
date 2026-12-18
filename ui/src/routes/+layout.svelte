@@ -14,6 +14,7 @@
 	import { cancelRestore, restoreTo } from '$lib/scrollrestore';
 	import { onMount, untrack } from 'svelte';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
+	import { listen } from '@tauri-apps/api/event';
 	import { fly } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import {
@@ -27,7 +28,7 @@
 	import { watchLimusic } from '$lib/limusic.svelte';
 	import { thumb } from '$lib/thumb';
 	import { t } from '$lib/i18n.svelte';
-	import { blockForeignDrag, dragScroll } from '$lib/dnd';
+	import { blockForeignDrag, blockStrayDrag, dragScroll } from '$lib/dnd';
 	import { notePress, skipSelectClick, suppressNative } from '$lib/menu';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import Titlebar from '$lib/components/Titlebar.svelte';
@@ -44,6 +45,7 @@
 	import ChannelPicker from '$lib/components/ChannelPicker.svelte';
 	import ListenTogether from '$lib/components/ListenTogether.svelte';
 	import LinkDialog from '$lib/components/LinkDialog.svelte';
+	import LinkSharePrompt from '$lib/components/LinkSharePrompt.svelte';
 	import ImportDialog from '$lib/components/ImportDialog.svelte';
 	import BackupDialog from '$lib/components/BackupDialog.svelte';
 	import KaraokeSetupDialog from '$lib/components/KaraokeSetupDialog.svelte';
@@ -57,7 +59,9 @@
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { diagnostics, isLocalId } from '$lib/api';
+	import { autoBackupStatus, diagnostics, isLocalId } from '$lib/api';
+	import { syncBackupWebPrefs } from '$lib/automatic-backup';
+	import { watchWebPrefs } from '$lib/webprefs';
 	import { copyText } from '$lib/clipboard';
 	import { video } from '$lib/video.svelte';
 	import { initWin, windowCorners } from '$lib/win.svelte';
@@ -232,7 +236,48 @@
 		const teardownZoom = initZoom();
 		const teardownShortcuts = initShortcuts();
 		initImport();
+		let syncing = false;
+		let changed = false;
+		let mounted = true;
+		const syncPrefs = async () => {
+			changed = true;
+			if (syncing) return;
+			syncing = true;
+			while (mounted && changed) {
+				changed = false;
+				try {
+					await syncBackupWebPrefs();
+				} catch (error) {
+					console.error('Could not cache web preferences for automatic backup', error);
+				}
+			}
+			syncing = false;
+		};
+		const stopWatchingPrefs = watchWebPrefs(syncPrefs);
+		window.addEventListener('storage', syncPrefs);
+		let reportedBackupFailure = false;
+		const showBackupFailure = (error: string) => {
+			reportedBackupFailure = true;
+			toast.error(t('settings.data.auto_backup_failed', { error }));
+		};
+		const backupListener = listen<string>('auto-backup-failed', ({ payload: error }) => {
+			showBackupFailure(error);
+		}).catch((error) => {
+			console.error('Automatic backup listener failed', error);
+		});
+		void backupListener.then(async () => {
+			// A persisted schedule can fail before the webview has mounted.
+			const status = await autoBackupStatus();
+			if (mounted && !reportedBackupFailure && status.schedule.enabled && status.error) {
+				showBackupFailure(status.error);
+			}
+		}).catch((error) => console.error('Could not read automatic backup status', error));
+		void syncPrefs();
 		return () => {
+			mounted = false;
+			stopWatchingPrefs();
+			window.removeEventListener('storage', syncPrefs);
+			void backupListener.then((unlisten) => unlisten?.());
 			clearInterval(updateTimer);
 			teardownApp();
 			teardownLimusic();
@@ -250,6 +295,7 @@
 <!-- A Spotify export, CSV or link dropped anywhere opens the import (#375); anything else foreign is
      refused as before. -->
 <svelte:window
+	ondragstartcapture={blockStrayDrag}
 	ondragover={blockForeignDrag}
 	ondrop={(e) => handleImportDrop(e) || blockForeignDrag(e)}
 	oncontextmenu={suppressNative}
@@ -374,6 +420,7 @@
 	<ChannelPicker />
 	<ListenTogether />
 	<LinkDialog />
+	<LinkSharePrompt />
 	<ImportDialog />
 	<BackupDialog />
 	<KaraokeSetupDialog />

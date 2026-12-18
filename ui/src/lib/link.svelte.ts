@@ -12,7 +12,9 @@ export const link = $state<LinkState>({
 	player: null,
 	track: null,
 	isPlaying: false,
-	remote: false
+	remote: false,
+	prompt: null,
+	matchTheme: false
 });
 
 export function applyLinkState(s: LinkState) {

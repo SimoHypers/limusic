@@ -29,6 +29,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::db::Db;
 use crate::listentogether::{backoff_delay, connect_ws, shareable, stored_url, DEFAULT_SERVER};
 
+mod sync;
+
 /// What the player has to do for the link. Drained by the bridge task in `lib.rs`.
 #[derive(Debug, Clone)]
 pub enum LinkCommand {
@@ -168,6 +170,9 @@ pub struct LinkSession {
     /// Bumped to cancel the running connection loop.
     gen: AtomicU64,
     name: String,
+    /// History, searches and the look shared with the other devices (`sync.rs`). Locked after
+    /// `inner` when both are needed, never before.
+    sync: Mutex<sync::SyncState>,
 }
 
 impl LinkSession {
@@ -185,6 +190,7 @@ impl LinkSession {
             cmd_tx,
             gen: AtomicU64::new(0),
             name: if name.is_empty() { "Limusic desktop".into() } else { name },
+            sync: Mutex::default(),
         });
         if s.linked() {
             s.connect();
@@ -402,6 +408,7 @@ impl LinkSession {
             inner.room.users.retain(|u| u.user_id != device_id);
             inner.others() == 0
         };
+        self.sync_forget(Some(device_id));
         if nobody {
             self.forget();
         } else {
@@ -418,6 +425,7 @@ impl LinkSession {
         }
         self.gen.fetch_add(1, Ordering::SeqCst);
         self.db.delete_setting(SETTING);
+        self.sync_forget(None);
         self.emit_state();
     }
 
@@ -434,6 +442,7 @@ impl LinkSession {
         } else {
             "connecting"
         };
+        let (shares, theirs, prompt) = self.sync_view();
         let devices: Vec<_> = inner
             .room
             .users
@@ -445,9 +454,13 @@ impl LinkSession {
                     "name": u.username,
                     "online": u.is_connected,
                     "playing": u.user_id == inner.room.host_id && inner.room.is_playing,
+                    "share": shares.get(&u.user_id).copied().flatten(),
+                    // Its last hello's history flag; null until it said hello.
+                    "theyShare": theirs.get(&u.user_id).copied(),
                 })
             })
             .collect();
+        let prompt = prompt.and_then(|id| inner.room.users.iter().find(|u| u.user_id == id));
         let player = inner.room.users.iter().find(|u| u.user_id == inner.room.host_id);
         serde_json::json!({
             "status": status,
@@ -468,6 +481,9 @@ impl LinkSession {
             "track": inner.room.current_track,
             "isPlaying": inner.room.is_playing,
             "remote": inner.showing_remote,
+            // A device waiting on "share history and searches with it?".
+            "prompt": prompt.map(|u| serde_json::json!({ "id": u.user_id, "name": u.username })),
+            "matchTheme": self.match_theme(),
         })
     }
 
@@ -635,6 +651,9 @@ impl LinkSession {
     fn handle(&self, sm: ServerMessage) -> bool {
         let mut stop = false;
         let mut alone = false;
+        // Sync goes out once the lock is let go: a peer that came online, or a `sync_*` action.
+        let mut hello: Option<String> = None;
+        let mut sync: Option<(String, serde_json::Value)> = None;
         {
             let mut inner = self.lock();
             match sm {
@@ -651,6 +670,7 @@ impl LinkSession {
                     inner.joined = true;
                     inner.connecting = false;
                     inner.failed = None;
+                    self.sync_rejoined();
                     if inner.want_pair {
                         inner.send(ClientMessage::PairStart);
                         inner.pair_sent = Some(std::time::Instant::now());
@@ -673,6 +693,9 @@ impl LinkSession {
                     inner.want_pair = false;
                     inner.pair_made_link = false;
                     inner.room.users.retain(|u| u.user_id != user.user_id);
+                    if user.user_id != inner.me() {
+                        hello = Some(user.user_id.clone());
+                    }
                     inner.room.users.push(user);
                 }
                 ServerMessage::UserLeft { user_id } => {
@@ -695,7 +718,10 @@ impl LinkSession {
                     if user_id == inner.room.host_id {
                         inner.host_lost_at = None;
                     }
-                    set_online(&mut inner.room.users, &user_id, true)
+                    set_online(&mut inner.room.users, &user_id, true);
+                    if user_id != inner.me() {
+                        hello = Some(user_id);
+                    }
                 }
                 ServerMessage::HostChanged { host_id } => {
                     for u in &mut inner.room.users {
@@ -722,6 +748,15 @@ impl LinkSession {
                 ServerMessage::LinkStatus { status } => {
                     inner.status = serde_json::from_value(status).ok();
                 }
+                // Before the player check: history and the rest move whoever plays.
+                ServerMessage::Remote { from, action }
+                    if action
+                        .get("kind")
+                        .and_then(|k| k.as_str())
+                        .is_some_and(|k| k.starts_with("sync_")) =>
+                {
+                    sync = Some((from, action));
+                }
                 ServerMessage::Remote { action, .. } => {
                     match serde_json::from_value::<RemoteAction>(action) {
                         // Only a device that isn't playing can take over; everything else is for
@@ -742,6 +777,7 @@ impl LinkSession {
                     // Unlinked from another device.
                     *inner = Inner::default();
                     self.db.delete_setting(SETTING);
+                    self.sync_forget(None);
                     self.gen.fetch_add(1, Ordering::SeqCst);
                     stop = true;
                 }
@@ -771,6 +807,12 @@ impl LinkSession {
         if alone {
             self.forget();
             return true;
+        }
+        if let Some(id) = hello {
+            self.sync_hello(&id, true);
+        }
+        if let Some((from, action)) = sync {
+            self.on_sync(&from, &action);
         }
         self.emit_state();
         stop

@@ -496,7 +496,9 @@
 			"theater_clock_format_12": "12 ore",
 			"theater_clock_format_24": "24 ore",
 			"matugen": "Tavolozza dello sfondo",
-			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento."
+			"matugen_hint": "Prendi ogni colore, accento incluso, dalla tavolozza che Matugen, wallust o pywal creano dallo sfondo. Prima configura il modello di Limusic in quello strumento.",
+			"match": "Allinea ai miei altri dispositivi",
+			"match_hint": "Usa il tema del telefono collegato e ne segue le modifiche. Attivalo anche lì e le modifiche fatte qui passeranno al telefono."
 		},
 		"playback": {
 			"audio_quality": "Qualità audio",
@@ -554,7 +556,9 @@
 			"videos_first_hint": "I brani di album e playlist che hanno un video musicale partono dal video. Disattiva per partire dal brano. L'interruttore Brano/Video nella schermata del player permette di passare dall'uno all'altro in ogni caso.",
 			"lyrics_prefer_words": "Preferisci i testi parola per parola",
 			"lyrics_prefer_words_hint": "I testi parola per parola di qualsiasi fonte hanno la precedenza su quelli riga per riga di una fonte sopra di essa. La prima volta che un brano viene riprodotto, i suoi testi possono comparire con qualche secondo di ritardo.",
-			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata."
+			"crossfade_lyrics_paused": "In pausa mentre modifichi o revisioni i testi, così la fine di un brano non viene tagliata.",
+			"lyrics_whole_line": "Evidenzia intere righe",
+			"lyrics_whole_line_hint": "Si illumina l'intera riga mentre viene cantata, invece di una parola alla volta."
 		},
 		"data": {
 			"clear_cache_button": "Cancella cache",
@@ -571,7 +575,30 @@
 			"web": "Immagini e cache web",
 			"web_hint": "Copertine e altri file caricati dalla finestra dell'app, conservati dal motore web del sistema.",
 			"other": "Altro",
-			"other_hint": "Log, copertine dei file locali e piccoli file necessari a Limusic per riprodurre i brani."
+			"other_hint": "Log, copertine dei file locali e piccoli file necessari a Limusic per riprodurre i brani.",
+			"backup_export": "Esegui il backup dei dati",
+			"backup_export_hint": "Scrive impostazioni, playlist, cronologia di ascolto e connessioni in un unico file da conservare. Scegli tu cosa includere.",
+			"backup_export_action": "Esporta",
+			"backup_restore": "Ripristina da un backup",
+			"backup_restore_hint": "Rilegge un file di backup. Scegli tu quali parti ripristinare; sostituiranno quelle attuali.",
+			"backup_restore_action": "Importa",
+			"auto_backup": "Backup automatici",
+			"auto_backup_enable": "Abilita backup automatici",
+			"auto_backup_hours": "Ore",
+			"auto_backup_days": "Giorni",
+			"auto_backup_weeks": "Settimane",
+			"auto_backup_folder": "Cambia cartella",
+			"auto_backup_retention": "Limusic mantiene i {count} backup automatici più recenti in questa cartella.",
+			"auto_backup_last": "Ultimo backup riuscito: {date}",
+			"auto_backup_pending": "Aspettando il primo backup.",
+			"auto_backup_load_failed": "Impossibile caricare le impostazioni dei backup automatici.",
+			"auto_backup_save_failed": "Impossibile salvare le impostazioni dei backup automatici: {error}",
+			"auto_backup_invalid_interval": "Scegli un numero intero tra 1 e {max}.",
+			"auto_backup_hint": "Salva le impostazioni, le playlist locali, la cronologia di ascolto e le connessioni mentre Limusic è in esecuzione. I backup non eseguiti vengono avviati quando riapri l’app. Le credenziali di accesso sono escluse.",
+			"auto_backup_interval": "Esegui il backup ogni",
+			"auto_backup_unit": "Unità di tempo",
+			"auto_backup_paused": "I backup automatici sono sospesi mentre vengono applicate le impostazioni ripristinate.",
+			"auto_backup_failed": "Il backup automatico richiede attenzione. Limusic riproverà: {error}"
 		},
 		"about": {
 			"description": "Un riproduttore musicale desktop leggero, veloce e moderno basato su Tauri e Svelte.",
@@ -830,7 +857,14 @@
 			"more": "Altro",
 			"unlink": "Scollega",
 			"unlink_title": "Scollegare {name}?",
-			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice."
+			"unlink_desc": "Non può più controllare questo desktop. Puoi collegarlo di nuovo con un nuovo codice.",
+			"share": "Condividi cronologia e ricerche",
+			"share_hint": "Funziona quando è attivo su entrambi i dispositivi. Ascolti e ricerche recenti vengono poi scambiati nei due sensi finché entrambe le app sono aperte.",
+			"share_off_there": "Disattivato su {name}. Attivalo anche lì.",
+			"share_title": "Condividere con {name}?",
+			"share_message": "La cronologia di ascolto e le ricerche recenti verranno condivise tra questo computer e {name} finché entrambe le app sono aperte, così le statistiche contano entrambi. Rispondi di sì solo per i tuoi dispositivi. Potrai cambiare questa scelta più tardi in Dispositivi.",
+			"share_not_now": "Non ora",
+			"share_yes": "Condividi"
 		}
 	},
 	"dialogs": {
@@ -1674,7 +1708,8 @@
 		"clear_title": "Cancellare la cronologia di ascolto?",
 		"clear_desc": "Vengono dimenticate tutte le riproduzioni conteggiate su questo dispositivo: le statistiche ripartono da zero e Ascolti frequenti si svuota. La cronologia di YouTube Music non viene modificata.",
 		"clear_confirm": "Cancella cronologia",
-		"cleared": "Cronologia di ascolto cancellata"
+		"cleared": "Cronologia di ascolto cancellata",
+		"on_linked": "Conteggiato in base a ciò che riproduci in Limusic, su questo computer e su ogni dispositivo collegato con cui condividi la cronologia. Resta sui tuoi dispositivi."
 	},
 	"lyrics_editor": {
 		"step_text": "Testo",
@@ -1801,7 +1836,7 @@
 		"edge_end": "Fine di {word}",
 		"edge_at_start": "{word} inizia alle {time}",
 		"edge_at_end": "{word} finisce alle {time}",
-		"drag_hint": "Trascina una maniglia per spostare l'inizio o la fine di una parola. Trascina il brano per vedere il contesto. Clicca una parola per riprodurre da lì.",
+		"drag_hint": "Trascina una maniglia per regolare una parola. Clicca sulla traccia o trascina il righello per spostarti nel brano. Trascina la traccia per scorrerla.",
 		"lines": "Righe",
 		"to_go": "{count} da fare",
 		"all_timed": "Tutte le {count} sincronizzate",
@@ -1875,7 +1910,8 @@
 		"rejected_title": "Un revisore ha respinto la tua ultima versione",
 		"rejected_reason": "Il motivo: \"{reason}\". Puoi correggerla e inviarla di nuovo.",
 		"rejected_no_reason": "Non hanno indicato un motivo. Puoi correggerla e inviarla di nuovo.",
-		"rejected_open": "Apri la mia versione"
+		"rejected_open": "Apri la mia versione",
+		"scrub_hint": "Clicca o trascina per spostarti nel brano"
 	},
 	"limusic": {
 		"none_title": "Non serve un account",
@@ -2205,5 +2241,50 @@
 	"recovery": {
 		"crashed": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare.",
 		"unresponsive": "La finestra di Limusic non rispondeva più ed è stata ricaricata. La musica ha continuato a suonare."
+	},
+	"backup": {
+		"export_title": "Esporta un backup",
+		"export_desc": "Scegli cosa includere nel file. Tutto viene letto in tempo reale da questo computer.",
+		"export_action": "Salva backup",
+		"export_done": "Backup salvato.",
+		"restore_title": "Ripristina da un backup",
+		"restore_desc": "Scegli un file di backup, poi quali parti ripristinare.",
+		"restore_action": "Ripristina e riavvia",
+		"restore_done": "Backup ripristinato.",
+		"choose_file": "Scegli un file di backup",
+		"choose_file_hint": "Un file creato da Limusic, con estensione .json.",
+		"kind_settings": "Impostazioni",
+		"kind_settings_hint": "Preferenze, tema e aspetto, le tue Scorciatoie, playlist fissate ed elementi salvati.",
+		"kind_playlists": "Playlist",
+		"kind_playlists_hint": "Le playlist conservate su questo computer, con i loro brani, così si aprono anche senza connessione.",
+		"kind_history": "Cronologia di ascolto",
+		"kind_history_hint": "Ogni riproduzione: è ciò di cui sono fatte Statistiche e Ascolti frequenti.",
+		"kind_connections": "Connessioni",
+		"kind_connections_hint": "Quali servizi sono configurati e con quale nome: Last.fm, ListenBrainz, Limusic, Discord e Ascolta insieme.",
+		"kind_credentials": "Credenziali",
+		"kind_credentials_hint": "Le chiavi e i cookie che mantengono l'accesso a YouTube Music e a ciascuno dei servizi sopra.",
+		"group_data": "I tuoi dati",
+		"group_sign_in": "Accessi",
+		"unit_settings": "preferenze",
+		"unit_settings_one": "preferenza",
+		"unit_playlists": "playlist",
+		"unit_playlists_one": "playlist",
+		"unit_history": "riproduzioni",
+		"unit_history_one": "riproduzione",
+		"unit_connections": "voci",
+		"unit_connections_one": "voce",
+		"unit_credentials": "chiavi",
+		"unit_credentials_one": "chiave",
+		"not_in_file": "Non presente in questo file",
+		"picked": "{n} di {total} selezionati",
+		"file_made": "Creato con Limusic {version} il {date}",
+		"change_file": "Cambia",
+		"warn_credentials": "Il file conterrà le chiavi dei tuoi account. Chiunque lo possieda può agire a tuo nome: conservalo dove terresti una password.",
+		"warn_credentials_restore": "Questo file contiene le chiavi di un account. Ripristinarlo fa accedere questo computer come chi ha creato il backup.",
+		"warn_replace": "Ciò che selezioni sostituisce quanto presente ora su questo computer.",
+		"restart_note": "Limusic si riavvia per applicare le modifiche.",
+		"file_filter": "Backup di Limusic",
+		"error_bad_file": "Questo file non è un backup di Limusic oppure è danneggiato.",
+		"error_too_new": "Questo backup è stato creato da una versione più recente di Limusic."
 	}
 }

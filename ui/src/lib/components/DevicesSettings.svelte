@@ -11,6 +11,7 @@
 		SmartPhone01Icon
 	} from '@hugeicons/core-free-icons';
 	import { Button } from '$lib/components/ui/button';
+	import { Switch } from '$lib/components/ui/switch';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as api from '$lib/api';
@@ -75,6 +76,10 @@
 
 	function run(p: Promise<void>) {
 		p.catch((e) => toast.error(String(e)));
+	}
+	function share(d: LinkDevice, on: boolean) {
+		d.share = on;
+		run(api.linkSetSharing(d.id, on));
 	}
 	function startPairing() {
 		requested = true;
@@ -299,6 +304,22 @@
 								link.isPlaying ? t('settings.devices.playing') : t('settings.devices.paused')
 							)}
 						{/if}
+						<div class="mt-3 flex items-center justify-between gap-4 border-t pt-3">
+							<div class="min-w-0">
+								<p class="text-sm">{t('settings.devices.share')}</p>
+								<p class="text-xs text-muted-foreground">{t('settings.devices.share_hint')}</p>
+								{#if d.share && d.theyShare === false}
+									<p class="mt-1 text-xs font-medium text-foreground">
+										{t('settings.devices.share_off_there', { name: d.name })}
+									</p>
+								{/if}
+							</div>
+							<Switch
+								checked={d.share === true}
+								aria-label={t('settings.devices.share')}
+								onCheckedChange={(on) => share(d, on)}
+							/>
+						</div>
 					</div>
 				{/each}
 			</div>

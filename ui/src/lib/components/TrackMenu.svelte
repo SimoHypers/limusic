@@ -107,6 +107,7 @@
 
 	let menuOpen = $state(false);
 	let anchor = $state(NO_ANCHOR);
+	let menuTrigger: HTMLButtonElement;
 
 	// Click on the ⋯ opens under the button; right-click on the host row opens at the pointer.
 	function openMenu(e: MouseEvent) {
@@ -121,8 +122,13 @@
 	// play target), so its click must not reach the row's onplay (e.g. replacing the queue with the
 	// playlist). The popup itself now lives at <body> and no longer bubbles into the row, but these
 	// stay: they cost nothing and the trigger still needs them.
-	function run(e: MouseEvent, action?: () => void) {
+	function run(e: MouseEvent, action?: () => void, refocus = true) {
 		e.stopPropagation();
+		// Refocus the ⋯ trigger before the menu comes down: focus leaves the menu item as it's
+		// removed, and TempoPitchDialog captures `document.activeElement` on open so Escape/Done
+		// can send focus back here rather than to document.body. Share hands focus to its own
+		// dialog instead, so it opts out (pass `refocus: false`).
+		if (refocus) menuTrigger?.focus({ preventScroll: true });
 		menuOpen = false;
 		action?.();
 	}
@@ -211,6 +217,7 @@
 <!-- type="button": SearchSuggest keeps a hidden trigger inside the search <form>, and a default
      submit button there is what Enter clicks, opening this menu at the top left (#334). -->
 <button
+	bind:this={menuTrigger}
 	type="button"
 	class="{triggerClass} {menuOpen ? 'shown!' : ''}"
 	onclick={openMenu}
@@ -379,7 +386,8 @@
 							title: song.title,
 							subtitle: song.artists,
 							thumbnail: song.thumbnail
-						})
+						}),
+						false
 					)}
 			>
 				<HugeiconsIcon icon={Share08Icon} class="h-4 w-4" /> {t('player.share')}

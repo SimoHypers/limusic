@@ -151,6 +151,12 @@ machine it felt clearly smoother. CPU painting stays on, so page changes keep th
 dev has now rather than the 21-23 ms it had before. An X11 session keeps the software path: forcing
 acceleration there would cost every steady animation 25 points of a core.
 
+**Revisited 2026-12 (#936):** X11 is forced too now. Painted in software, a music video flickers
+wherever the page repaints over it (the command palette, a hover), and forcing acceleration made it
+stop on the reporter's machine (RTX 4090, Zorin on X11). Why software painting breaks the mpv surface
+under the webview was not pinned down. The 25 points were measured through XWayland, where 12-15 of
+them are Xwayland's own; on Xorg the price is unmeasured.
+
 **What wasted time:**
 
 - The renderer had been assumed, not checked, since August. One look at `webkit://gpu` inside the
