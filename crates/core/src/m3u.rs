@@ -57,7 +57,8 @@ pub fn write(title: &str, songs: &[SongItem]) -> String {
             Some(path) => path.to_owned(),
             None => format!("https://music.youtube.com/watch?v={}", s.video_id),
         };
-        let secs = s.duration.as_deref().and_then(secs_of).map_or(-1, |n| n as i64);
+        let secs = s.duration.as_deref().and_then(secs_of).and_then(|n| i64::try_from(n).ok());
+        let secs = secs.unwrap_or(-1);
         let name = match one_line(&s.artists) {
             a if a.is_empty() => one_line(&s.title),
             a => format!("{a} - {}", one_line(&s.title)),
@@ -80,7 +81,8 @@ pub fn write(title: &str, songs: &[SongItem]) -> String {
 pub fn read(text: &str, dir: Option<&Path>, local: &HashMap<PathBuf, SongItem>) -> Parsed {
     let mut out = Parsed::default();
     let (mut inf, mut row): (Option<(Option<u64>, String)>, Option<SongItem>) = (None, None);
-    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+    for raw in text.trim_start_matches('\u{feff}').lines() {
+        let line = raw.trim();
         if let Some(t) = line.strip_prefix(TITLE) {
             out.title = Some(t.trim().to_owned()).filter(|t| !t.is_empty());
         } else if let Some(rest) = line.strip_prefix(INF) {
@@ -95,7 +97,8 @@ pub fn read(text: &str, dir: Option<&Path>, local: &HashMap<PathBuf, SongItem>) 
             continue;
         } else {
             let (inf, row) = (inf.take(), row.take());
-            match entry(line, dir, local, inf, row) {
+            // The line as written: a file's name may end in a space.
+            match entry(raw, dir, local, inf, row) {
                 Some(song) => out.songs.push(song),
                 None => out.missing += 1,
             }
@@ -136,6 +139,15 @@ fn entry(
             ..Default::default()
         });
     }
+    file_entry(line, dir, local).or_else(|| file_entry(line.trim(), dir, local))
+}
+
+/// A file the scan knows, by its path or `file://` URL, relative to `dir` when it is.
+fn file_entry(
+    line: &str,
+    dir: Option<&Path>,
+    local: &HashMap<PathBuf, SongItem>,
+) -> Option<SongItem> {
     let path = match line.strip_prefix("file://") {
         // `file:///C:/x` on Windows: the slash before the drive letter is the URL's, not the path's.
         Some(url) => {
@@ -204,7 +216,7 @@ fn one_line(s: &str) -> String {
 
 /// "3:45" or "1:02:03" in seconds.
 fn secs_of(d: &str) -> Option<u64> {
-    d.trim().split(':').try_fold(0u64, |acc, p| Some(acc * 60 + p.parse::<u64>().ok()?))
+    d.trim().split(':').try_fold(0u64, |acc, p| acc.checked_mul(60)?.checked_add(p.parse().ok()?))
 }
 
 fn fmt_secs(secs: u64) -> String {
@@ -363,11 +375,18 @@ mod tests {
     #[test]
     fn a_file_entry_plays_only_when_the_scan_knows_it() {
         let known = SongItem { video_id: "LOCAL:/m/x/b.mp3".into(), ..Default::default() };
-        let local = HashMap::from([(PathBuf::from("/m/x/b.mp3"), known.clone())]);
-        let text = "b.mp3\nfile:///m/x/b.mp3\nfile:///m/x/c.mp3\n";
+        let spaced = SongItem { video_id: "LOCAL:/m/x/d.mp3 ".into(), ..Default::default() };
+        let local = HashMap::from([
+            (PathBuf::from("/m/x/b.mp3"), known.clone()),
+            (PathBuf::from("/m/x/d.mp3 "), spaced.clone()),
+        ]);
+        let text = "b.mp3\nfile:///m/x/b.mp3\nfile:///m/x/c.mp3\n  b.mp3\nd.mp3 \n";
         let got = read(text, Some(Path::new("/m/x")), &local);
-        assert_eq!(got.songs, vec![known.clone(), known]);
+        assert_eq!(got.songs, vec![known.clone(), known.clone(), known, spaced]);
         assert_eq!(got.missing, 1);
+        // A length no song has does not wrap into a negative one on the way out.
+        let long = SongItem { duration: Some(format!("{}:00", u64::MAX)), ..Default::default() };
+        assert!(write("T", &[long]).contains("#EXTINF:-1,"));
     }
 
     #[test]
