@@ -1092,6 +1092,8 @@
 			"target_playlist": "Target playlist",
 			"target_playlist_hint": "Playlist used by the add / remove shortcut.",
 			"target_playlist_none": "None",
+			"choose_playlist": "Choose a playlist",
+			"clear_playlist": "No target playlist",
 			"playlist_notify": "Show notification",
 			"playlist_notify_hint": "Show a desktop notification when a song is added or removed.",
 			"action_show_app": "Show application",

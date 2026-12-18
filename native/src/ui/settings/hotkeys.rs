@@ -4,13 +4,18 @@
 //! Ctrl+Alt letter AltGr types with, and a combination already on another action moves here with a
 //! word instead of failing. Recording goes through the one key listener (`keys.rs`).
 
-use std::collections::HashSet;
-use std::sync::Mutex;
+use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, FontWeight, Hsla, Window};
+use gpui::{
+    div, prelude::*, px, uniform_list, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
+    Hsla, Subscription, UniformListScrollHandle, Window,
+};
+use gpui_base::actions::Confirm;
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::ActiveTheme as _;
+use gpui_component::input::{Enter, Input, InputEvent, InputState};
+use gpui_component::{ActiveTheme as _, WindowExt as _};
+use innertube::{BrowseItem, SongItem};
 use limusic_core::state::{ON_REPEAT_ID, PLAYLIST_INDEX_READONLY};
 
 use super::super::hotkeys::{entity, keycaps, Action, Hotkeys, Note, Section as Group};
@@ -23,22 +28,6 @@ use crate::theme;
 
 /// How long a row stays lit after its key fires.
 const LIT: Duration = Duration::from_millis(1200);
-/// The target playlist select's "none".
-const NONE: &str = "";
-
-/// `Settings::select` takes `'static` values; a playlist id is interned once (a library holds a
-/// few hundred at most).
-fn intern(s: &str) -> &'static str {
-    static SEEN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    let set = seen.get_or_insert_with(HashSet::new);
-    if let Some(&s) = set.get(s) {
-        return s;
-    }
-    let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
-    set.insert(leaked);
-    leaked
-}
 
 impl Settings {
     pub(super) fn hotkeys(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
@@ -93,7 +82,7 @@ impl Settings {
                 .map(|a| self.hotkey_row(a, &hk, window, cx))
                 .collect();
             if group == Group::Library {
-                rows_.push(self.target_row(&hk, window, cx));
+                rows_.push(self.target_row(&hk, cx));
             }
             out.push(Section::new(label, rows_));
         }
@@ -321,58 +310,272 @@ impl Settings {
         row
     }
 
-    /// The playlist the add-or-remove key works on: the library's playlists one can add to, and
-    /// Liked Music, as the web lists them.
-    fn target_row(
-        &mut self,
-        hk: &gpui::Entity<Hotkeys>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Row {
-        let read_only: Vec<String> = self
-            .state
-            .db
-            .get_setting(PLAYLIST_INDEX_READONLY)
-            .and_then(|ids| serde_json::from_str(&ids).ok())
-            .unwrap_or_default();
-        let mut items: Vec<(&'static str, String)> =
-            vec![(NONE, t("settings.hotkeys.target_playlist_none"))];
-        let playlists = cx.global::<nav::Ui>().library.read(cx).playlists.clone();
-        items.extend(
-            playlists
-                .iter()
-                .filter(|p| p.id != ON_REPEAT_ID && !read_only.contains(&p.id))
-                .map(|p| (intern(&p.id), p.title.clone())),
-        );
+    /// The playlist the add-or-remove key works on: its cover and name, which open a picker that
+    /// searches the library's playlists. The web's dropdown of a long library was a wall of names.
+    fn target_row(&mut self, hk: &gpui::Entity<Hotkeys>, cx: &mut Context<Self>) -> Row {
         let h = hk.read(cx);
-        let current = h.cfg.target_playlist_id.clone().unwrap_or_default();
-        // A target the library no longer lists still shows its name.
-        if !current.is_empty() && !items.iter().any(|(v, _)| *v == current) {
-            let name = h.cfg.target_playlist_name.clone().unwrap_or_else(|| current.clone());
-            items.push((intern(&current), name));
-        }
-        let names = items.clone();
-        let hk = hk.clone();
-        let select = self.select(
-            "hk-target",
-            items,
-            &current,
-            move |_, id, cx| {
-                let name = names.iter().find(|(v, _)| *v == id).map(|(_, n)| n.clone());
-                hk.update(cx, |h, cx| {
-                    if id.is_empty() {
-                        h.set_target(None, None, cx)
-                    } else {
-                        h.set_target(Some(id.to_owned()), name, cx)
-                    }
-                });
-            },
-            window,
-            cx,
-        );
+        let control: AnyElement = match h.cfg.target_playlist_id.clone() {
+            None => {
+                rows::outline("hk-target", t("settings.hotkeys.choose_playlist"), |_, w, cx| {
+                    open_target(w, cx)
+                })
+                .into_any_element()
+            }
+            Some(id) => {
+                let lib = cx.global::<nav::Ui>().library.read(cx);
+                let known = lib.playlists.iter().find(|p| p.id == id);
+                // A target the library no longer lists still shows the name it was saved under.
+                let name = known
+                    .map(|p| p.title.clone())
+                    .or_else(|| h.cfg.target_playlist_name.clone())
+                    .unwrap_or(id);
+                let art = SongItem {
+                    thumbnail: known.and_then(|p| p.thumbnail.clone()),
+                    ..Default::default()
+                };
+                let muted = cx.theme().muted_foreground;
+                let clear = hk.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        widgets::button("hk-target")
+                            .outline()
+                            .pl_1()
+                            .pr_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(widgets::cover(&art, 22., theme::radius_sm(), 64, cx))
+                                    .child(div().min_w_0().max_w(px(180.)).truncate().child(name))
+                                    .child(
+                                        widgets::icon("ArrowDown01Icon")
+                                            .size(px(14.))
+                                            .text_color(muted),
+                                    ),
+                            )
+                            .on_click(|_, w, cx| open_target(w, cx)),
+                    )
+                    .child(widgets::icon_button(
+                        "hk-target-clear",
+                        "Cancel01Icon",
+                        14.,
+                        t("settings.hotkeys.clear_playlist"),
+                        muted,
+                        cx,
+                        move |_: &ClickEvent, _, cx| {
+                            clear.update(cx, |h, cx| h.set_target(None, None, cx))
+                        },
+                    ))
+                    .into_any_element()
+            }
+        };
         Row::new("settings.hotkeys.target_playlist")
             .hint("settings.hotkeys.target_playlist_hint")
-            .control(select)
+            .control(control)
+            .wraps()
+    }
+}
+
+/// What the add-or-remove key can work on: the library's playlists bar On Repeat and the ones the
+/// account cannot edit (Liked Music stays: the key likes and unlikes there).
+fn targets(cx: &App) -> Vec<BrowseItem> {
+    let read_only: Vec<String> = nav::state(cx)
+        .db
+        .get_setting(PLAYLIST_INDEX_READONLY)
+        .and_then(|ids| serde_json::from_str(&ids).ok())
+        .unwrap_or_default();
+    let lib = cx.global::<nav::Ui>().library.read(cx);
+    lib.playlists
+        .iter()
+        .filter(|p| p.id != ON_REPEAT_ID && !read_only.contains(&p.id))
+        .cloned()
+        .collect()
+}
+
+/// A row of the target picker.
+const PICK_ROW: f32 = 56.;
+
+/// The target picker, over Settings: a field that filters as you type (Enter takes the first
+/// match), every playlist with its cover and count, the current one ticked. Only the rows on
+/// screen are built, so a library of hundreds scrolls like one of ten.
+fn open_target(window: &mut Window, cx: &mut App) {
+    let picker = cx.new(|cx| TargetPicker::new(window, cx));
+    window.open_dialog(cx, move |dialog, window, cx| {
+        widgets::dialog(dialog, window, cx)
+            .title(
+                div()
+                    .font_family(theme::heading())
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t("settings.hotkeys.target_playlist")),
+            )
+            .w(px(420.))
+            .child(picker.clone())
+    });
+}
+
+struct TargetPicker {
+    input: Entity<InputState>,
+    /// What the filter lets through, as last drawn.
+    shown: Vec<BrowseItem>,
+    scroll: UniformListScrollHandle,
+    /// Brought into view once, on the first draw that lists it: a big library opens on the
+    /// current target, not at its top.
+    landed: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl TargetPicker {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("library.search_playlists")));
+        let library = cx.global::<nav::Ui>().library.clone();
+        // The playlists load with the Library page; a picker opened first asks for them.
+        let st = nav::state(cx);
+        library.update(cx, |l, cx| {
+            if !l.loaded && !l.loading {
+                l.load(&st, cx);
+            }
+        });
+        let _subs = vec![
+            cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+        ];
+        // The dialog takes the focus as it opens: the field takes it back after (lessons).
+        cx.defer_in(window, |this, window, cx| {
+            this.input.update(cx, |i, cx| i.focus(window, cx));
+        });
+        TargetPicker {
+            input,
+            shown: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            landed: false,
+            _subs,
+        }
+    }
+
+    fn row(i: usize, p: BrowseItem, on: bool) -> AnyElement {
+        motion::hovered(("hk-pick", i), move |h, _, cx| {
+            let theme = cx.theme();
+            let (fg, muted, primary) = (theme.foreground, theme.muted_foreground, theme.primary);
+            let art = SongItem { thumbnail: p.thumbnail.clone(), ..Default::default() };
+            let row = div()
+                .id(("hk-pick", i))
+                .w_full()
+                .h(px(PICK_ROW))
+                .p_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(theme::radius_lg())
+                .cursor_pointer()
+                .when(h.t > 0., |d| d.bg(theme.accent.opacity(h.t)))
+                .child(widgets::cover(&art, 40., theme::radius_md(), 96, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if on { primary } else { fg })
+                                .child(p.title.clone()),
+                        )
+                        .children(p.subtitle.clone().filter(|s| !s.is_empty()).map(|s| {
+                            div().min_w_0().truncate().text_xs().text_color(muted).child(s)
+                        })),
+                )
+                .when(on, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .pr_1()
+                            .child(widgets::icon("Tick02Icon").size(px(16.)).text_color(primary)),
+                    )
+                })
+                .on_click(move |_, window, cx| pick(&p, window, cx));
+            h.track(row).into_any_element()
+        })
+        .into_any_element()
+    }
+}
+
+/// The key's playlist is `p`, and the picker closes on Settings.
+fn pick(p: &BrowseItem, window: &mut Window, cx: &mut App) {
+    let (id, name) = (p.id.clone(), p.title.clone());
+    entity(cx).update(cx, |h, cx| h.set_target(Some(id), Some(name), cx));
+    window.close_dialog(cx);
+}
+
+impl Render for TargetPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let filter = self.input.read(cx).value().trim().to_lowercase();
+        let mut all = targets(cx);
+        all.retain(|p| p.title.to_lowercase().contains(&filter));
+        self.shown = all;
+        let n = self.shown.len();
+        let current = entity(cx).read(cx).cfg.target_playlist_id.clone();
+        if !self.landed {
+            if let Some(i) = self.shown.iter().position(|p| Some(&p.id) == current.as_ref()) {
+                self.landed = true;
+                self.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
+            }
+        }
+        let list = if n == 0 {
+            let note = match (cx.global::<nav::Ui>().library.read(cx).loading, filter.is_empty()) {
+                (true, _) => t("common.loading"),
+                (false, false) => t("common.nothing_matches"),
+                (false, true) => t("library.no_playlists_hint"),
+            };
+            div().py_6().px_2().text_sm().text_color(muted).child(note).into_any_element()
+        } else {
+            uniform_list(
+                "hk-picks",
+                n,
+                cx.processor(move |this, range: Range<usize>, _, _| {
+                    range
+                        .map(|i| {
+                            let p = this.shown[i].clone();
+                            let on = current.as_deref() == Some(p.id.as_str());
+                            Self::row(i, p, on)
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .h(px((n as f32 * PICK_ROW).min(400.)))
+            .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            // Ahead of the field's own Enter and the dialog's Confirm (which would close Settings
+            // under it): the first match is the pick, as in the save-to-playlist picker.
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                cx.stop_propagation();
+                if let Some(p) = this.shown.first().cloned() {
+                    pick(&p, window, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Confirm, window, cx| {
+                cx.stop_propagation();
+                if let Some(p) = this.shown.first().cloned() {
+                    pick(&p, window, cx);
+                }
+            }))
+            .child(Input::new(&self.input).rounded(theme::radius_4xl()))
+            .child(list)
     }
 }
 
@@ -480,12 +683,5 @@ mod tests {
         assert!(!altgr_letter("Ctrl+Alt+Shift+S"));
         assert!(!altgr_letter("Ctrl+Alt+Space"));
         assert!(!altgr_letter("Ctrl+Shift+S"));
-    }
-
-    #[test]
-    fn interned_ids_are_one_copy() {
-        let a = intern("VLPL1");
-        let b = intern(&String::from("VLPL1"));
-        assert!(std::ptr::eq(a, b));
     }
 }

@@ -123,7 +123,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
       through the desktop's portal (KDE, GNOME, Hyprland's `global` binds, copied from Settings), a
       card that says what a press did while the app is in the background, Like song as a new action,
-      rows that light on a press and say where each key stands
+      rows that light on a press and say where each key stands, the target playlist chosen in a
+      searchable picker with covers (the web's dropdown of a long library was a wall of names)
 - [ ] Global hotkeys checked on Windows, macOS, X11, KDE and GNOME (built on Hyprland only)
 
 ## Pages
