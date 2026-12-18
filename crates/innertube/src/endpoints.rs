@@ -1907,6 +1907,18 @@ fn edit_rejection(v: &serde_json::Value) -> Option<Error> {
     })
 }
 
+/// Did `/player` refuse outright, so that the client's [`stand_in`](crate::stand_in) should be
+/// asked? A 4xx (VISIONOS 0.1's `400 Precondition check failed` since 2026-12-11, #960) or an
+/// answer that is not OK. A network failure says nothing about the client, and a 429 would only
+/// add a request to an IP already being throttled.
+pub fn player_refused(answer: &Result<PlayerResponse, Error>) -> bool {
+    match answer {
+        Ok(r) => !r.playability_status.is_ok(),
+        Err(Error::Http(e)) => e.status().is_some_and(|s| s.is_client_error() && s != 429),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2878,5 +2890,40 @@ mod tests {
             let browse: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
             assert_eq!(browse["browseId"], "VLPL123");
         }
+    }
+
+    // --- VISIONOS 1.02 stands in only for a 0.1 that refused (#960) ---
+
+    /// VISIONOS 0.1's `/player`, answered by a server that replies `status` with `body`.
+    async fn visionos_answer(status: u16, body: &'static str) -> Result<PlayerResponse, Error> {
+        let server = MockServer::start(move |_| (status, body.to_owned()));
+        let visionos = Clients::bundled().get("VISIONOS").unwrap().clone();
+        assert_eq!(visionos.client_version, "0.1");
+        it_against(&server, false).player(&visionos, "vid", None, None, None).await
+    }
+
+    #[tokio::test]
+    async fn a_refused_visionos_0_1_hands_over_to_1_02() {
+        // What 0.1 answers some visitor IDs since 2026-12-11.
+        let precondition = include_str!("../tests/fixtures/player_visionos_precondition_400.json");
+        let bot_check = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
+        for (status, body) in [(400, precondition), (200, bot_check)] {
+            assert!(player_refused(&visionos_answer(status, body).await), "{status} {body}");
+        }
+        let clients = Clients::bundled();
+        let to = crate::stand_in("VISIONOS").and_then(|k| clients.get(k)).expect("in clients.json");
+        assert_eq!((to.client_name.as_str(), to.client_version.as_str()), ("VISIONOS", "1.02"));
+        assert_eq!(crate::stand_in("TVHTML5_SIMPLY"), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_a_rate_limit_or_a_dead_network_keeps_visionos_0_1() {
+        let ok =
+            r#"{"playabilityStatus":{"status":"OK"},"streamingData":{"expiresInSeconds":"21540"}}"#;
+        assert!(!player_refused(&visionos_answer(200, ok).await), "an OK answer");
+        assert!(!player_refused(&visionos_answer(429, "{}").await), "a rate limit");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let down = reqwest::get(format!("http://{closed}/")).await.unwrap_err();
+        assert!(!player_refused(&Err(Error::Http(down))), "a network failure");
     }
 }

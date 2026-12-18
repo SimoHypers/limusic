@@ -13,6 +13,7 @@
 // and survives switching presets. Anything the user hasn't touched stays null and the preset shows
 // through — the customization is a set of overrides, not a rival theme to maintain.
 
+import { setWebPref } from './webprefs';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { logUi } from './errlog';
 import { hexToHsv, hexToOklch, isLight } from './color';
@@ -183,7 +184,7 @@ export const LYRICS_STYLES: LyricsStyle[] = ['feather', 'accent', 'crisp', 'word
 
 export function setAppearance(patch: Partial<typeof appearance>): void {
 	Object.assign(appearance, patch);
-	localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+	setWebPref(APPEARANCE_KEY, JSON.stringify(appearance));
 }
 
 /**
@@ -297,11 +298,11 @@ function apply(): void {
 export function applyTheme(id: ThemeId): void {
 	theme.id = THEMES.some((t) => t.id === id) ? id : THEMES[0].id;
 	apply();
-	localStorage.setItem(KEY, theme.id);
+	setWebPref(KEY, theme.id);
 	pushLook(true);
 }
 
-const persist = () => localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+const persist = () => setWebPref(CUSTOM_KEY, JSON.stringify(custom));
 
 export function setCustom(patch: Partial<Custom>): void {
 	Object.assign(custom, patch);
@@ -358,7 +359,7 @@ export function applyLinkedLook(look: Partial<LinkLook>): void {
 		fontHeading: font(look.font_heading, custom.fontHeading)
 	});
 	apply();
-	localStorage.setItem(KEY, theme.id);
+	setWebPref(KEY, theme.id);
 	persist();
 	pushLook();
 }
@@ -645,7 +646,7 @@ export function initTheme(): void {
 			custom.accent = hex;
 			persist();
 		}
-		localStorage.setItem(KEY, theme.id); // migrated once, not on every launch
+		setWebPref(KEY, theme.id); // migrated once, not on every launch
 	}
 	try {
 		const saved = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? '{}');

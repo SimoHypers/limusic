@@ -399,6 +399,13 @@ const range = (n: number, prefix: string) => Array.from({ length: n }, (_, i) =>
 	p.home.order = ['quick_picks', 'Quick picks'];
 	adoptKinds(p, feed);
 	ok(p.home.order.join() === 'quick_picks', 'a rename never leaves the same key twice');
+	// #941: YouTube renamed Quick picks to a localized "Song mixes", so a home arranged while the
+	// title table did not know a language saved the shelf under that title instead. The feed names
+	// it now, and the arrangement follows.
+	p.home = { ...p.home, order: ['@shortcuts', 'Миксы из треков'], hidden: ['Миксы из треков'] };
+	ok(adoptKinds(p, [{ title: 'Миксы из треков', kind: 'quick_picks' }]), 'a localized title is renamed too');
+	ok(p.home.order.join() === '@shortcuts,quick_picks', 'to the kind home knows');
+	ok(p.home.hidden.join() === 'quick_picks', 'and a hidden localized shelf stays hidden');
 }
 
 // --- recent searches ------------------------------------------------------------------------------
