@@ -539,6 +539,7 @@ the probe on. A new timer loop in native gets the same scrutiny: idle CPU is whe
 
 ### D36. No beta yet: feature parity first, then a second comparison, then the beta (2026-12-03, maintainer)
 Its ban on release, updater and packaging work is superseded by D86 (2026-12-15).
+Its gate (full parity, then a second comparison) is superseded by D105 (2026-12-18).
 Settles the Phase 4 exit question.
 **Decision:** the maintainer read the Phase 4 numbers (2026-12-03: native about half the memory,
 a third of the CPU on scroll and hover at a steady 70 fps, a third while playing; only idle is
@@ -1518,6 +1519,7 @@ kit (D34). Measure memory with resident and anonymous memory both, swap off, and
 number is: btop shows resident memory, Mission Center leaves file pages out.
 
 ### D79. Comments are a tab of the player view, and nowhere else (2026-12-13, from the maintainer)
+Its open question (comments with the player's tabs turned off) is settled by D106 (2026-12-18).
 **Decision:** the playing track's comments are the player view's third tab, after Queue and
 Lyrics, in the new and classic layouts. The player bar has no comments button and there is no
 comments side panel, unlike the Tauri app. The requests and the session that remembers who each
@@ -1861,6 +1863,7 @@ client from the lines alone; the service still decides.
   rows tall before it scrolls.
 
 ### D94. A pen or a finger on Windows is a GPUI touch, through a vendored GPUI Windows backend (2026-12-16, tester report)
+Its "until then" (drags that pan by pen or finger) is closed by D107 (2026-12-18).
 **Decision:** GPUI's Windows backend is vendored (`vendor/gpui-fast-windows`, edits marked
 `LIMUSIC`) so that a pen tip or a finger on a resizable window reaches GPUI as
 `PlatformInput::Touch`, the events the web platform sends for a finger. GPUI's recognizer does the
@@ -2089,3 +2092,35 @@ every binding, so the shared key cannot grow.
 action is a `ui::hotkeys::Action` with its key in `native_hotkeys`. A new action runs through the
 in-app shortcut's code, and says what it did on the card. Anything that must not steal the keyboard
 from another app opens with `focus: false` and, on Wayland, `KeyboardInteractivity::None`.
+
+### D105. The beta ships once the beta work and the platform checks are done, not at full parity (2026-12-18, maintainer)
+Supersedes D36's gate.
+**Decision:** what was left of the parity list on 2026-12-18 was split into a beta part and a later
+part. The beta part: Home's own sections, See all and Edit Home; the detail pages' Suggestions,
+Appears on and explicit mark; local playlists; the output device picker and skips; the lyric
+settings; the changelog and song notifications; autostart, start minimized, the system titlebar and
+the tray on Windows and macOS; memory that comes back down after videos and long lists. The beta
+ships once all of it has merged and the app passes a full check on Windows and on macOS. Everything
+else in `PARITY.md` keeps landing during the beta.
+**Why:** the maintainer wants beta users on the native app soon. The later part is polish most
+users never reach (theater and mini player extras, row actions, keyboard focus, imports), and the
+beta's testers find more than a checklist does.
+**Binds:** a newly found gap goes into the beta part only if a user who moves over from the Tauri
+app would lose something they had (data, a setting they rely on, a screen they use daily). Keyboard
+focus is not needed for the beta but is for the stable release.
+
+### D106. With the player's tabs turned off, comments show nowhere (2026-12-18, maintainer)
+Settles D79's open question.
+**Decision:** turning the player's tabs off (Settings, Appearance) also hides comments. No side
+panel, no other way in.
+**Why:** the maintainer: someone who turns the panels off does not need comments.
+**Binds:** do not add a comments entry point outside the player view's tab.
+
+### D107. Drags work by pen and by finger (2026-12-18, maintainer)
+Closes D94's "until then".
+**Decision:** every drag in the app works by pen and by finger, as on the web: the queue's reorder,
+a track dragged onto a playlist, the colour square, the lyric editor's grips, and any reorder built
+later.
+**Why:** the maintainer wants it; a tablet user who can scroll but not reorder is left halfway.
+**Binds:** as D94 says: a drag claims `TouchDragEvent` at `Started` with `window.prevent_default()`,
+as gpui-base's slider does. A new drag is not done until it works by pen or finger as well.

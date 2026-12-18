@@ -226,7 +226,8 @@ the pinned crate.
     whatever is under it, and a tap clicks. GPUI's `on_drag` and `on_mouse_move` never see that
     drag: one that must also work by pen or finger listens for `TouchDragEvent` and claims it at
     `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
-    is not a scroll (the volume) returns early on `ScrollSource::Touch`.
+    is not a scroll (the volume) returns early on `ScrollSource::Touch`. Every drag must work by pen
+    or finger too (D107): a new drag is not done until it does.
 21. **The window has a zoom; lay out in its own pixels** (D103). `viewport_size()`, positions and
     `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls

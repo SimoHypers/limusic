@@ -99,7 +99,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       press opens the menu, sliders and text fields keep their drags (e22dc2bb, D94; not yet
       checked on Windows)
 - [ ] Reorder and drag by pen or finger: the queue, a track onto a playlist, the colour square,
-      the lyric editor's grips (GPUI's `on_drag` is mouse-only, D94)
+      the lyric editor's grips (GPUI's `on_drag` is mouse-only, D94; to build, D107)
 - [x] Zoom and scale, drawn by GPUI's own scale so it stays sharp: 50 to 300%, a step counting only
       where the window's floor fits the screen (a smaller screen draws the largest that fits, the
       chosen size coming back on a bigger one), Ctrl and the wheel, a touchpad's pinch, a bubble
@@ -392,7 +392,8 @@ Windows and macOS are under [Platforms](#platforms).
 
 - [x] Tab: sort, paging, replies, like and dislike, post, reply, edit, delete, long comments cut
       to five lines, timecodes that jump the track (71991add, D79)
-- [ ] With the player's tabs turned off, comments show nowhere (the web's side panel; open, D79)
+- [x] With the player's tabs turned off, comments show nowhere: kept that way, the maintainer's
+      call (D106)
 
 ### Karaoke
 
