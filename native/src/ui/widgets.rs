@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::theme;
 use gpui::{
@@ -153,6 +153,9 @@ const MARQUEE_SPEED: f32 = 30.;
 /// Passes before it rests. The web runs three: an endless animation leaves every other repaint
 /// running at the refresh rate (layout.css).
 const MARQUEE_PASSES: f32 = 3.;
+/// The longest gap between two of a scroll's frames that counts toward its passes: a window that
+/// was hidden, or a frame that came late, picks up where it was instead of leaping.
+const MARQUEE_MAX_GAP: Duration = Duration::from_millis(250);
 
 /// A line that scrolls itself while it is wider than its box (`Marquee.svelte`): one way, its
 /// trailing copy landing exactly where the first started, three passes and then rest. A line that
@@ -163,11 +166,13 @@ pub(super) struct Scroll {
     box_w: Rc<Cell<f32>>,
     /// The line's own width, shaped once per text and size.
     shaped: RefCell<(u64, f32)>,
-    /// The track the line was last drawn for, and the line in motion with when its first pass
-    /// started. A new track clears the run: its title scrolls from the start even when it reads
-    /// exactly as the last one did.
+    /// The track the line was last drawn for, and the line in motion with the seconds it has
+    /// moved and when it was last drawn. A new track clears the run: its title scrolls from the
+    /// start even when it reads exactly as the last one did.
     token: Cell<Option<u64>>,
-    run: RefCell<Option<(u64, Instant)>>,
+    run: RefCell<Option<(u64, f32, Instant)>>,
+    /// The next step's frame is already asked for.
+    queued: Rc<Cell<bool>>,
 }
 
 impl Scroll {
@@ -194,7 +199,8 @@ impl Scroll {
         let text_w = self.width(text, size, weight, window, cx);
         let box_w = self.box_w.get();
         let moving = !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
-        let dx = if moving { self.advance(super::motion::hash(text), text_w, window) } else { 0. };
+        let dx =
+            if moving { self.advance(super::motion::hash(text), text_w, window, cx) } else { 0. };
         let measured = self.box_w.clone();
         let clip = div().relative().min_w_0().overflow_hidden().child(
             canvas(
@@ -236,31 +242,42 @@ impl Scroll {
     }
 
     /// How far along its pass the line is, in px. The pass is its own width plus the gap, so the
-    /// copy behind it arrives where it started and the wrap is invisible. A window nobody draws
-    /// runs no clock: nothing advances while it is hidden, and the pass starts over when it shows.
-    fn advance(&self, key: u64, text_w: f32, window: &mut Window) -> f32 {
+    /// copy behind it arrives where it started and the wrap is invisible. Its clock runs only
+    /// while the window draws it and picks up where it was when the window shows again: a long
+    /// title scrolls its passes once a track, not each time the window comes back. Every frame
+    /// repaints the whole window on the GPU (a tester's integrated graphics sat at 70% while a
+    /// title scrolled at the refresh rate), so the line lands on whole screen pixels and asks for
+    /// its next frame when it has moved one.
+    fn advance(&self, key: u64, text_w: f32, window: &mut Window, cx: &App) -> f32 {
         let pass = (text_w + MARQUEE_GAP) / MARQUEE_SPEED;
-        let start = {
+        let now = Instant::now();
+        let played = {
             let mut run = self.run.borrow_mut();
-            if !window.is_visible() {
-                *run = None;
-                return 0.;
-            }
-            match *run {
-                Some((k, at)) if k == key => at,
-                _ => {
-                    let at = Instant::now();
-                    *run = Some((key, at));
-                    at
+            let played = match *run {
+                Some((k, played, at)) if k == key => {
+                    played + now.duration_since(at).min(MARQUEE_MAX_GAP).as_secs_f32()
                 }
-            }
+                _ => 0.,
+            };
+            *run = Some((key, played, now));
+            played
         };
-        let elapsed = start.elapsed().as_secs_f32();
-        if elapsed >= pass * MARQUEE_PASSES {
+        if played >= pass * MARQUEE_PASSES {
             return 0.;
         }
-        window.request_animation_frame();
-        (elapsed % pass) * MARQUEE_SPEED
+        let scale = window.scale_factor();
+        if window.is_visible() && !self.queued.replace(true) {
+            let (view, queued) = (window.current_view(), self.queued.clone());
+            let step = Duration::from_secs_f32(1. / (MARQUEE_SPEED * scale));
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(step).await;
+                    queued.set(false);
+                    let _ = cx.update(|_, cx| cx.notify(view));
+                })
+                .detach();
+        }
+        ((played % pass) * MARQUEE_SPEED * scale).round() / scale
     }
 
     /// The line's width in px, shaped once for each text and size: the drawn text never wraps.

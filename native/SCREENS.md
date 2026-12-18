@@ -125,7 +125,9 @@ the pinned crate.
    the shell draws.
 2. **An animation redraws every view above it** (D23). So nothing in a page animates on the
    pointer, and anything that animates continuously is its own small view the shell draws beside
-   or above the page, never inside it (D30, D44).
+   or above the page, never inside it (D30, D44). Every frame repaints the whole window on the
+   GPU, so a slow, long motion (a marquee, a drift) asks for its next frame when it has moved a
+   screen pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on

@@ -2016,3 +2016,21 @@ rate on Windows, where GPUI has no occlusion signal (a Wayland compositor stops 
 a hidden surface). Before, that was 30 fps.
 **Binds:** every window the app opens sets `inactive_frame_interval: None`. Something that animates
 for no one while the window is inactive stops itself, as the sky does (`is_window_active`).
+
+### D102. A slow motion steps when it has moved a screen pixel, and its clock stands still while hidden (2026-12-18, a tester's report)
+**Decision:** the scrolling title and artist in the player bar (`widgets::Scroll`) ask for their
+next frame with a timer, when the line will have moved one screen pixel (30 px a second: 30 frames
+a second at 1x, 45 at 1.5x), and draw it on whole screen pixels. Their clock counts only the time
+the window draws them (a gap over 250 ms counts as 250 ms), so a hidden window that comes back
+resumes the passes instead of starting them over: a title scrolls its three passes once a track.
+**Why:** every frame repaints the whole window on the GPU; only scroll layers keep tiles. A long
+title asked for a frame at the refresh rate and started its 30 seconds of passes over each time the
+window showed, and a tester's Windows laptop (Intel graphics) sat at about 70% GPU busy while
+looking at the app, playing or paused, and dropped when it hid. The web's CSS marquee runs on the
+wall clock and never restarted on show either. Since D101 an unfocused window draws at the display
+rate too, so a marquee behind another app cost the same.
+**Binds:** a motion slow enough to count in pixels a second (a marquee, a drift, a fill) asks for
+frames at the rate it moves a pixel or at a fixed tick (Home's light, D58), never through
+`request_animation_frame` for as long as it runs. A clock that must not leap after the window
+hid caps the gap it counts, as here and in `sky`.
+
