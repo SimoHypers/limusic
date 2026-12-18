@@ -49,6 +49,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
       waiting on a tester to confirm it
 - [ ] Music videos on Windows (WGL) and macOS (CGL): never run (D44)
+- [ ] Zoom on Windows and macOS: the minimum growing with it, menus and the IME at the right place;
+      macOS keeps its first window minimum (D103)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
 
 ## Foundation and shell
@@ -96,7 +98,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       checked on Windows)
 - [ ] Reorder and drag by pen or finger: the queue, a track onto a playlist, the colour square,
       the lyric editor's grips (GPUI's `on_drag` is mouse-only, D94)
-- [ ] Zoom and scale
+- [x] Zoom and scale, drawn by GPUI's own scale so it stays sharp: 50 to 300%, a step counting only
+      where the window's floor fits the screen (a smaller screen draws the largest that fits, the
+      chosen size coming back on a bigger one), Ctrl and the wheel, a touchpad's pinch, a bubble
+      with the size and its buttons, the mini player growing with it (e560c991, D103)
 - [x] Drag and drop import: a Spotify export zip, one of its JSON files or a CSV, dropped anywhere
       on the window (7ba7dfec)
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
@@ -119,7 +124,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       quit (320d10fa)
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
 - [x] Ctrl+K (18ffbefd)
-- [ ] Zoom keys (need zoom)
+- [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
 - [ ] Global hotkeys and the Hotkeys settings tab
 
 ## Pages
@@ -523,7 +528,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
 - [x] Appearance: font files, copied into the data folder so the original can move, named by
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
-- [ ] Appearance: matugen, zoom and scale, app icon, header blur, now-playing pill, lyric styling
+- [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
+      screen has no room (e560c991)
+- [ ] Appearance: matugen, app icon, header blur, now-playing pill, lyric styling
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
