@@ -210,6 +210,7 @@ icons!(
     Coffee02Icon,
     ComputerIcon,
     ComputerPhoneSyncIcon,
+    ComputerSettingsIcon,
     Copy01Icon,
     CopyIconFlip,
     CrownIcon,

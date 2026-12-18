@@ -142,7 +142,7 @@ pub fn rows(chosen: impl Fn(&mut App) + Clone + 'static, cx: &App) -> Option<Any
     let in_use = o.picked.as_ref().filter(|p| present(&p.name)).map(|p| p.name.clone());
     let mut rows = vec![row(
         "output-default".into(),
-        "VolumeHighIcon",
+        "ComputerSettingsIcon",
         t("player.output_default"),
         None,
         in_use.is_none(),
