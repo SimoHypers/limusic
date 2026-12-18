@@ -1122,7 +1122,7 @@
 			"app_clash": "Inside Limusic this key is also {action}; with hotkeys on, it does this instead.",
 			"altgr_clash": "On some keyboards Ctrl+Alt with a letter types a character. Add Shift, or use another key, if it stops typing in other apps.",
 			"copy_all": "Copy all for hyprland.lua",
-			"cancel_hint": "Esc cancels",
+			"cancel_hint": "Esc cancels, Backspace takes the key off.",
 			"try_it": "Press any hotkey: its row lights up here."
 		},
 		"data": {

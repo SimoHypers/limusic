@@ -50,7 +50,7 @@ the pinned crate.
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
-| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
+| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
 | Range input (seek, volume) | `widgets::range` |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
@@ -716,6 +716,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   on the first call on a connection, and GPUI has long since used the shared one. Open
   `zbus::Connection::session()`, call `ashpd::register_host_app_with_connection` on it, then build
   the portal `with_connection` (`hotkeys::portal`, D104).
+- **`flex_wrap` breaks a line by flex basis, not by minimum width.** A text with `flex_1()` has a
+  basis of 0, so its row never wraps and the text is squeezed to a letter a line beside a wide
+  control (the hotkey rows at 640 px). Give the text a basis (`flex_basis(px(180.))`) and the
+  control `ml_auto()` so it stays right when it drops (`rows::Row::wraps`, D104).
 - **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the

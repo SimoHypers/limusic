@@ -149,7 +149,11 @@ impl Settings {
         let h = hk.read(cx);
         let combo = h.combo(a).map(str::to_owned);
         let recording = h.recording == Some(a);
-        let status = combo.as_ref().and_then(|_| h.status.get(a.name()).cloned());
+        // Hyprland's portal never says which key a bind gave, so "none" there is no news.
+        let status = combo
+            .as_ref()
+            .and_then(|_| h.status.get(a.name()).cloned())
+            .filter(|s| !(h.route == Route::Hyprland && *s == Status::Unassigned));
         let note = h.note.filter(|(n, _)| *n == a).map(|(_, n)| n);
         // Lit while its key's press is recent, fading out.
         let lit =
@@ -294,12 +298,23 @@ impl Settings {
             )
         });
 
+        // The pill under the keys it speaks of: beside the title it squeezed the title to a letter
+        // a line.
+        let control = match status.filter(|_| !recording) {
+            Some(s) => div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_1p5()
+                .child(control)
+                .child(status_pill(&s, cx))
+                .into_any_element(),
+            None => control,
+        };
         let mut row = Row::new(format!("settings.hotkeys.action_{}", a.name()))
             .desc(a.hint())
-            .control(control);
-        if let Some(s) = status.filter(|_| !recording) {
-            row = row.extra(status_pill(&s, cx));
-        }
+            .control(control)
+            .wraps();
         if let Some(b) = below {
             row = row.below(b);
         }

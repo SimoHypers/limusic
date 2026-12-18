@@ -431,6 +431,14 @@ pub(super) fn on_news(news: News, cx: &mut App) {
     match news {
         News::Pressed(name) => {
             if let Some(a) = Action::from_name(&name) {
+                // A press is proof the desktop holds a key for it, even one that never says which
+                // (Hyprland's portal).
+                e.update(cx, |h, cx| {
+                    if matches!(h.status.get(a.name()), Some(Status::Unassigned)) {
+                        h.status.insert(a.name().into(), Status::Live);
+                        cx.notify();
+                    }
+                });
                 fire(a, cx);
             }
         }
