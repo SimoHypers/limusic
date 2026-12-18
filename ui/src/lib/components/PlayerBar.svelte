@@ -40,7 +40,7 @@
 		ui,
 		wheelVolume
 	} from '$lib/player.svelte';
-	import { coverRungs, isMissingThumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb, nextRung } from '$lib/thumb';
 	import { appearance } from '$lib/theme.svelte';
 	import ArtistLine from './ArtistLine.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
@@ -78,7 +78,9 @@
 	// track, and the art host is what fails on the networks in #729. Two rungs, then the logo.
 	let coverStep = $state(0);
 	$effect(() => {
-		playback.now?.thumbnail; // re-arm on the track under the bar
+		// Re-arm on the track under the bar, id as well as art: two tracks can share one cover.
+		playback.now?.videoId;
+		playback.now?.thumbnail;
 		coverStep = 0;
 	});
 	const rungs = $derived(coverRungs(playback.now?.thumbnail, playback.now?.videoId, 120));
@@ -201,8 +203,8 @@
 					data-player-art
 					src={cover}
 					alt=""
-					onerror={() => coverStep++}
-					onload={(e) => isMissingThumb(e) && coverStep++}
+					onerror={() => (coverStep = nextRung(coverStep))}
+					onload={(e) => isMissingThumb(e) && (coverStep = nextRung(coverStep))}
 					style="max-width:none"
 					class="h-12 w-12 shrink-0 rounded-lg object-cover"
 					in:fade={{ duration: 250 }}

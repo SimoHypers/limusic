@@ -44,7 +44,7 @@
 		toggleNowPlayingRating,
 		wheelVolume
 	} from '$lib/player.svelte';
-	import { coverRungs, isMissingThumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb, nextRung } from '$lib/thumb';
 	import LyricsView from './LyricsView.svelte';
 	import M3SeekWave from './M3SeekWave.svelte';
 	import Marquee from './Marquee.svelte';
@@ -62,7 +62,9 @@
 	// both layouts: only one of them is ever painted, and both show the same track.
 	let coverStep = $state(0);
 	$effect(() => {
-		now?.thumbnail; // re-arm on the track under the widget
+		// Re-arm on the track under the widget, id as well as art: two tracks can share one cover.
+		now?.videoId;
+		now?.thumbnail;
 		coverStep = 0;
 	});
 	const rungs = $derived(coverRungs(now?.thumbnail, now?.videoId, 480));
@@ -160,8 +162,8 @@
 				<!-- 480, same as the full layout: switching is a cache hit, not a second download. -->
 				<img
 					src={cover}
-					onerror={() => coverStep++}
-					onload={(e) => isMissingThumb(e) && coverStep++}
+					onerror={() => (coverStep = nextRung(coverStep))}
+					onload={(e) => isMissingThumb(e) && (coverStep = nextRung(coverStep))}
 					alt=""
 					in:fade={{ duration: 300 }}
 					class="pointer-events-none absolute inset-y-0 left-0 h-full w-[88px] object-cover"
@@ -255,8 +257,8 @@
 			{#if cover}
 				<img
 					src={cover}
-					onerror={() => coverStep++}
-					onload={(e) => isMissingThumb(e) && coverStep++}
+					onerror={() => (coverStep = nextRung(coverStep))}
+					onload={(e) => isMissingThumb(e) && (coverStep = nextRung(coverStep))}
 					alt=""
 					in:fade={{ duration: 300 }}
 					class="pointer-events-none absolute inset-y-0 left-0 h-full w-[56%] object-cover"
@@ -453,10 +455,10 @@
 								style="max-width:none"
 								class="h-6 w-6 shrink-0 rounded object-cover"
 								onerror={() =>
-									(rowCover[item.video_id] = (rowCover[item.video_id] ?? 0) + 1)}
+									(rowCover[item.video_id] = nextRung(rowCover[item.video_id] ?? 0))}
 								onload={(e) =>
 									isMissingThumb(e) &&
-									(rowCover[item.video_id] = (rowCover[item.video_id] ?? 0) + 1)}
+									(rowCover[item.video_id] = nextRung(rowCover[item.video_id] ?? 0))}
 							/>
 						{:else}
 							<div

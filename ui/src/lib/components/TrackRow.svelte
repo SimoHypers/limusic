@@ -12,7 +12,7 @@
 	import LogoMark from './LogoMark.svelte';
 	import * as api from '$lib/api';
 	import type { SongItem } from '$lib/api';
-	import { coverRungs, isMissingThumb } from '$lib/thumb';
+	import { coverRungs, isMissingThumb, nextRung } from '$lib/thumb';
 	import { SuggestedIcon } from '$lib/shuffleIcons';
 	import { lt } from '$lib/lt.svelte';
 	import { goto } from '$app/navigation';
@@ -117,7 +117,10 @@
 	// Two rungs, then the logo: the art the row came with, the frame, nothing.
 	let coverStep = $state(0);
 	$effect(() => {
-		song.thumbnail; // re-arm on the song under this row, which a queue reuses
+		// Re-arm on the song under this row, which a queue reuses. The id is read too, since two
+		// tracks can share one cover and the second must not open where the first failed.
+		song.video_id;
+		song.thumbnail;
 		coverStep = 0;
 	});
 	const rungs = $derived(coverRungs(song.thumbnail, song.video_id, 96));
@@ -326,8 +329,8 @@
 					<img
 						src={cover}
 						alt=""
-						onerror={() => coverStep++}
-						onload={(e) => isMissingThumb(e) && coverStep++}
+						onerror={() => (coverStep = nextRung(coverStep))}
+						onload={(e) => isMissingThumb(e) && (coverStep = nextRung(coverStep))}
 						class="h-10 w-10 shrink-0 rounded-md object-cover"
 						loading="lazy"
 					/>

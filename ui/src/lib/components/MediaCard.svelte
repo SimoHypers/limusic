@@ -5,7 +5,7 @@
 	import LimusicLoader from './LimusicLoader.svelte';
 	import { ON_REPEAT_ID } from '$lib/api';
 	import type { BrowseItem } from '$lib/api';
-	import { frameCover, thumb } from '$lib/thumb';
+	import { frameCover, isMissingThumb, nextRung, thumb } from '$lib/thumb';
 	import { setDragItem } from '$lib/dnd';
 	import { openItem, playItem } from '$lib/browse';
 	import ItemMenu from './ItemMenu.svelte';
@@ -25,7 +25,11 @@
 	// the video's own picture (#729, the art host being what fails), and only then a neutral tile.
 	let attempt = $state(0);
 	$effect(() => {
-		item.thumbnail; // re-arm when the card is reused for a different item
+		// Re-arm when the card is reused for a different item. The id is read beside the art
+		// because two tracks can share one cover (an album's do), and the second must not open on
+		// the rung the first one failed at.
+		item.id;
+		item.thumbnail;
 		attempt = 0;
 	});
 	const sized = $derived(thumb(item.thumbnail, 400));
@@ -40,13 +44,13 @@
 	const srcset = $derived(
 		attempt === 0 && small && sized && small !== sized ? `${small} 1x, ${sized} 2x` : undefined
 	);
-	// Only a song card has a video id to fall back to; an album, playlist or artist card has none.
-	const frame = $derived(attempt === 2 ? frameCover(item.id, 400) : undefined);
+	// Only a song card has a video id to fall back to; an album, playlist or artist id is a browseId.
+	const frame = $derived(
+		attempt === 2 && item.kind === 'song' ? frameCover(item.id, 400) : undefined
+	);
 	const src = $derived(attempt === 0 ? sized : attempt === 1 ? item.thumbnail : frame);
-	// Skip the retry when `thumb` left the URL untouched — it would refetch the same dead URL — but
-	// never skip the video picture behind it.
-	const imgFailed = () =>
-		(attempt = attempt === 0 && sized !== item.thumbnail ? 1 : attempt + 1);
+	// Step past the retry when `thumb` left the URL untouched, so a dead URL is not fetched twice.
+	const imgFailed = () => (attempt = nextRung(attempt, sized === item.thumbnail));
 
 	let playing = $state(false); // in-flight guard for the fetch-then-play path
 
@@ -128,6 +132,7 @@
 							loading="lazy"
 							draggable="false"
 							onerror={imgFailed}
+							onload={(e) => isMissingThumb(e) && imgFailed()}
 						/>
 					{/if}
 				{/if}

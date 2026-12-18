@@ -3,7 +3,7 @@
 //     node --experimental-strip-types ui/src/lib/thumb.check.ts
 //
 // Prints "ok" and exits 0, or throws on the first broken invariant. Not imported by the app.
-import { coverRungs, frameCover, thumb } from './thumb.ts';
+import { coverRungs, frameCover, nextRung, thumb } from './thumb.ts';
 
 function ok(cond: boolean, what: string): void {
 	if (!cond) throw new Error(`FAIL: ${what}`);
@@ -52,5 +52,11 @@ ok(
 		'https://yt3.googleusercontent.com/x=w720-h720-l90-rj,https://i.ytimg.com/vi/sWcLccMuCA8/maxresdefault.jpg,https://i.ytimg.com/vi/sWcLccMuCA8/mqdefault.jpg',
 	'the big player tries 1280 and then the small file'
 );
+
+// How a slot steps between them. A card whose sized URL is the original has nothing to retry:
+// fetching the same dead URL again is the request the ladder exists to save.
+ok(nextRung(0, true) === 2, 'a card whose sized URL is the original skips the repeated retry');
+ok(nextRung(0, false) === 1, 'a card retries its own art once when the sized URL differed');
+ok(nextRung(1, true) === 2 && nextRung(2, false) === 3, 'and climbs one rung at a time after that');
 
 console.log('ok');

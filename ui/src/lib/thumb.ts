@@ -54,3 +54,9 @@ export const coverRungs = (
 	frameCover(videoId, px),
 	px >= 480 ? frameCover(videoId, 120) : undefined
 ];
+
+/** The rung a slot moves to after a cover failed. `skipRetry` is for the one case where step 1 is
+ *  the URL that just failed: when the sized URL is the original (a local file, or a CDN URL with no
+ *  size suffix), retrying it would only fetch the same dead URL again. */
+export const nextRung = (step: number, skipRetry = false): number =>
+	step === 0 && skipRetry ? 2 : step + 1;

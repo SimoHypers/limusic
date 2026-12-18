@@ -131,7 +131,9 @@
 	let attempt = $state(0);
 	let bgFailed = $state(false);
 	$effect(() => {
-		playback.now?.thumbnail; // re-arm on every track change
+		// Re-arm on every track change, id as well as art: two tracks can share one cover.
+		playback.now?.videoId;
+		playback.now?.thumbnail;
 		attempt = 0;
 		bgFailed = false;
 	});
