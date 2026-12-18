@@ -115,7 +115,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
       `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
-- [ ] Changelog
+- [x] Changelog: one dialog, every native release's notes newest first, from Settings › About,
+      the bell's Updated notice, the update banner, and once by itself after an update (D116,
+      8bf6de7a)
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
@@ -556,8 +558,8 @@ Windows and macOS are under [Platforms](#platforms).
       backups by date, a dropped backup file opens its restore, a failing schedule stays in the
       bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
-- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
-      diagnostics
+- [x] General: song notifications and "Also while using Limusic" (D116, 8bf6de7a)
+- [ ] General: start minimized (with autostart), autostart, system titlebar, diagnostics
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
@@ -576,7 +578,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
 - [x] Windows taskbar preview buttons: previous, play or pause, next, with translated tooltips,
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
-- [ ] Song notifications
+- [x] Song notifications: closed before the next so skips leave one up; Windows files them under
+      the app's own id (D116, 8bf6de7a; Windows and macOS waiting on a tester)
 - [x] Global hotkeys (D104, c786e965)
 - [x] Device link: the player bar's devices button and picker, Settings › Devices, moving the music
       between devices, the bar as another device's remote, history shared, the share question;
