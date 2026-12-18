@@ -467,10 +467,11 @@ pub async fn get_settings(state: St<'_>) -> Result<serde_json::Value, String> {
 }
 
 /// The outputs the OS offers, the one the player is on, and the saved choice: what the picker
-/// behind the player bar's "This computer" arrow draws.
+/// behind the player bar's "This computer" arrow draws. The system default is resolved again here,
+/// since the picker opening is the moment it can have moved without a device arriving.
 #[tauri::command]
 pub async fn get_audio_devices(state: St<'_>) -> Result<serde_json::Value, String> {
-    Ok(state.audio_device_state())
+    Ok(state.refresh_audio_device_state())
 }
 
 #[tauri::command]

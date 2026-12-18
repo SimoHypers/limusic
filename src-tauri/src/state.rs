@@ -2503,6 +2503,15 @@ impl AppState {
         self.audio.state(self.preferred_audio_device().as_deref())
     }
 
+    /// The picker opening: the state above, with the system default resolved again. The OS can be
+    /// switched to another device without the list moving, so the cached name would otherwise keep
+    /// naming the one it left. A command handler is off the event pump, so the platform call is
+    /// safe here.
+    pub fn refresh_audio_device_state(&self) -> serde_json::Value {
+        self.refresh_audio_default();
+        self.audio_device_state()
+    }
+
     /// Whether any output is left to play to: mpv always lists its own `auto` entry, so a list with
     /// nothing else in it is a machine with no audio output at all.
     pub fn has_audio_output(&self) -> bool {
