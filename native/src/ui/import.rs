@@ -344,8 +344,15 @@ fn show(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// The window's drop: the export zip, one of its JSON files or a CSV opens the dialog on it.
+/// The window's drop: the export zip, one of its JSON files or a CSV opens the dialog on it. A
+/// playlist file (M3U) is no Spotify export: it becomes a playlist on this machine at once.
 pub(super) fn dropped(paths: &ExternalPaths, window: &mut Window, cx: &mut App) {
+    if let Some(path) = paths.paths().iter().find(|p| super::playlists::is_playlist_file(p)) {
+        if model(cx).read(cx).open {
+            window.close_dialog(cx);
+        }
+        return super::playlists::import_file(path.clone(), cx);
+    }
     let Some(path) = paths.paths().iter().find(|p| readable(p)).cloned() else { return };
     let m = model(cx);
     if m.read(cx).job().is_none() {
@@ -421,6 +428,10 @@ fn read_link(link: String, cx: &mut App) {
 }
 
 fn read_file(path: PathBuf, cx: &mut App) {
+    // Picked here by someone looking for the way in for a playlist file.
+    if super::playlists::is_playlist_file(&path) {
+        return super::playlists::import_file(path, cx);
+    }
     read(
         None,
         async move {

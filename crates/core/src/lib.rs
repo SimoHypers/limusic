@@ -32,6 +32,7 @@ pub mod listenbrainz;
 pub mod listentogether;
 pub mod local;
 pub mod lyrics;
+pub mod m3u;
 pub mod media;
 pub mod orchestrator;
 pub mod pages;

@@ -2363,17 +2363,53 @@ impl DetailPage {
                         }))
                         .into_any_element()
                 }
-                (Some(Data::Album(_) | Data::Playlist(_)), _) if self.songs().is_empty() => div()
-                    .px_6()
-                    .pb_10()
-                    .child(div().p_4().text_sm().text_color(muted).child(t(
-                        if matches!(self.data, Some(Data::Album(_))) {
-                            "library.empty_album"
-                        } else {
-                            "library.empty_playlist"
-                        },
-                    )))
-                    .into_any_element(),
+                (Some(Data::Album(_) | Data::Playlist(_)), _) if self.songs().is_empty() => {
+                    // One of yours, so say how to fill it: the add lives on every song's menu,
+                    // nowhere near this page (a new playlist on this machine always opens here).
+                    let yours = match (&self.data, &self.page) {
+                        (Some(Data::Playlist(p)), Page::Playlist(id)) => {
+                            super::playlists::editable(id, p, cx)
+                        }
+                        _ => false,
+                    };
+                    div()
+                        .px_6()
+                        .pb_10()
+                        .child(div().p_4().text_sm().text_color(muted).child(t(
+                            if matches!(self.data, Some(Data::Album(_))) {
+                                "library.empty_album"
+                            } else {
+                                "library.empty_playlist"
+                            },
+                        )))
+                        .when(yours, |d| {
+                            d.child(
+                                div()
+                                    .px_4()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .text_color(muted)
+                                            .child(t("library.empty_playlist_hint")),
+                                    )
+                                    .child(
+                                        button("empty-search")
+                                            .outline()
+                                            .icon(Icon::new(Hi("Search01Icon")))
+                                            .label(t("nav.search"))
+                                            .px_3()
+                                            .flex_none()
+                                            .on_click(|_, _, cx| nav::go(Page::Search, cx)),
+                                    ),
+                            )
+                        })
+                        .into_any_element()
+                }
                 (None, None) if matches!(self.page, Page::Artist(_)) => {
                     super::skeleton::artist(hero_height(window)).into_any_element()
                 }

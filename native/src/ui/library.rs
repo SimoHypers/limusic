@@ -21,7 +21,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
 use image::RgbaImage;
 use innertube::{BrowseItem, Rating, SongItem};
 use limusic_core::local::LocalLibrary;
-use limusic_core::state::{AppState, ON_REPEAT_ID};
+use limusic_core::state::{is_local_playlist, AppState, ON_REPEAT_ID};
 use limusic_core::stats::Heard;
 use limusic_core::writes::LIKED_MUSIC_ID;
 
@@ -75,6 +75,27 @@ enum Who {
 enum Up {
     Songs,
     Albums,
+}
+
+/// Library ▸ Playlists: all of them, the account's, or the ones kept on this machine. Offered
+/// only while there are both (past the web, D39: it mixed them with a small mark on each).
+#[derive(Clone, Copy, PartialEq)]
+enum Where {
+    All,
+    Account,
+    Device,
+}
+
+impl Where {
+    /// On Repeat is this machine's own count of what plays, so it lives here too.
+    fn holds(self, p: &BrowseItem) -> bool {
+        let device = is_local_playlist(&p.id) || p.id == ON_REPEAT_ID;
+        match self {
+            Where::All => true,
+            Where::Account => !device,
+            Where::Device => device,
+        }
+    }
 }
 
 /// A list of cards with its own filter, sort and view.
@@ -227,7 +248,7 @@ enum Row {
     Head,
     /// All: one shelf of the overview.
     Shelf(Shelf),
-    /// Artists and Uploads: the line tabs under the main ones.
+    /// Artists, Uploads and Playlists: the line tabs under the main ones.
     Sub,
     /// A list of cards: its filter, sort and view.
     Tools,
@@ -340,6 +361,7 @@ pub struct LibraryPage {
     tab: Tab,
     who: Who,
     up: Up,
+    place: Where,
     songs: Songs,
     uploads: Songs,
     upload_albums: UploadAlbums,
@@ -478,6 +500,7 @@ impl LibraryPage {
             tab: Tab::All,
             who: Who::Artists,
             up: Up::Songs,
+            place: Where::All,
             songs,
             uploads,
             upload_albums: UploadAlbums::default(),
@@ -597,6 +620,7 @@ impl LibraryPage {
         match self.tab {
             Tab::Artists => self.who = [Who::Artists, Who::Subscriptions][ix.min(1)],
             Tab::Uploads => self.up = [Up::Songs, Up::Albums][ix.min(1)],
+            Tab::Playlists => self.place = [Where::All, Where::Account, Where::Device][ix.min(2)],
             _ => return,
         }
         self.layout(true, cx);
@@ -651,12 +675,24 @@ impl LibraryPage {
     fn items_of(&self, slot: Slot, cx: &App) -> Vec<BrowseItem> {
         let lib = self.library.read(cx);
         match slot {
-            Slot::Playlists => lib.playlists.clone(),
+            Slot::Playlists => {
+                let place = if self.splits(cx) { self.place } else { Where::All };
+                lib.playlists.iter().filter(|p| place.holds(p)).cloned().collect()
+            }
             Slot::Albums => lib.albums.clone(),
             Slot::Artists => lib.artists.clone(),
             Slot::Subscriptions => lib.subscriptions.clone(),
             Slot::UploadAlbums => self.upload_albums.items.clone(),
         }
+    }
+
+    /// Whether the playlists split into the account's and this machine's: there are both.
+    fn splits(&self, cx: &App) -> bool {
+        let lib = self.library.read(cx);
+        let device = |p: &&BrowseItem| Where::Device.holds(p);
+        self.state.it.is_logged_in()
+            && lib.playlists.iter().any(|p| is_local_playlist(&p.id))
+            && lib.playlists.iter().filter(device).count() < lib.playlists.len()
     }
 
     /// The cards of `slot` its filter lets through, in its sort.
@@ -961,7 +997,9 @@ impl LibraryPage {
                 }
             }
             _ => {
-                if matches!(self.tab, Tab::Artists | Tab::Uploads) && signed_in {
+                if matches!(self.tab, Tab::Artists | Tab::Uploads) && signed_in
+                    || self.tab == Tab::Playlists && self.splits(cx)
+                {
                     rows.push(Row::Sub);
                 }
                 if let Some(slot) = self.slot() {
@@ -1217,14 +1255,25 @@ impl LibraryPage {
     fn sub(&self, cx: &mut Context<Self>) -> AnyElement {
         let (tabs, at) = match self.tab {
             Tab::Artists => (
-                [
+                vec![
                     ("UserSharingIcon", "library.artists_tab"),
                     ("UserCheck01Icon", "library.subscriptions_tab"),
                 ],
                 usize::from(self.who == Who::Subscriptions),
             ),
+            Tab::Playlists => (
+                vec![
+                    ("SquareStackIcon", "common.all"),
+                    ("CloudIcon", "dialogs.new_playlist.account"),
+                    ("ComputerIcon", "library.on_this_device"),
+                ],
+                self.place as usize,
+            ),
             _ => (
-                [("MusicNote01Icon", "common.songs"), ("MusicNoteSquare02Icon", "common.albums")],
+                vec![
+                    ("MusicNote01Icon", "common.songs"),
+                    ("MusicNoteSquare02Icon", "common.albums"),
+                ],
                 usize::from(self.up == Up::Albums),
             ),
         };
@@ -1239,7 +1288,7 @@ impl LibraryPage {
                     .max_w_full()
                     .selected_index(at)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| this.open_sub(*ix, cx)))
-                    .children(tabs.map(|(i, k)| icon_tab(i, t(k), 6.))),
+                    .children(tabs.into_iter().map(|(i, k)| icon_tab(i, t(k), 6.))),
             )
             .into_any_element()
     }
@@ -1400,7 +1449,11 @@ impl LibraryPage {
             let text = match self.slot() {
                 Some(slot) => {
                     typed = self.filter_text(&self.filters[slot as usize], cx);
-                    if typed.is_empty() {
+                    if typed.is_empty() && slot == Slot::Playlists && !self.state.it.is_logged_in()
+                    {
+                        // Saving one to the library needs an account; making one here does not.
+                        t("library.no_playlists_device")
+                    } else if typed.is_empty() {
                         t(slot.empty())
                     } else {
                         tf("library.nothing_matches", &[("query", &typed)])
@@ -1412,8 +1465,11 @@ impl LibraryPage {
             // An empty library is most likely a new one, and a new one is often someone coming
             // from Spotify (#375). Gone once there is anything here, so it never needs dismissing.
             let nudge = typed.is_empty() && matches!(self.tab, Tab::All | Tab::Playlists);
+            // No playlists at all: the two ways to have one, right where they are missed.
+            let make = typed.is_empty() && self.tab == Tab::Playlists;
             div()
                 .child(div().text_sm().text_color(muted).child(text))
+                .when(make, |d| d.child(make_buttons()))
                 .when(nudge, |d| d.child(nudge_card(cx)))
                 .into_any_element()
         };
@@ -2116,6 +2172,10 @@ fn order(items: &mut [BrowseItem], sort: Sort, heard: &Heard, recents: &[BrowseI
 /// Who made a card, lowercased: its first linked artist, else its subtitle's second part ("Album
 /// • Daft Punk • 2013", "Playlist • You • 12 songs"), else its first.
 fn maker(i: &BrowseItem) -> String {
+    // "On this device • 12 songs": the place is who made it, never the count.
+    if is_local_playlist(&i.id) {
+        return t("library.on_this_device").to_lowercase();
+    }
     if let Some(r) = i.artist_runs.first() {
         return r.text.to_lowercase();
     }
@@ -2156,6 +2216,35 @@ impl Render for LibraryPage {
                 .pb(px(super::BAR_H)),
         )
     }
+}
+
+/// New playlist and Import a file, under an empty Playlists tab.
+fn make_buttons() -> AnyElement {
+    div()
+        .mt_3()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .child(
+            button("lib-empty-new")
+                .outline()
+                .icon(Icon::new(Hi("Add01Icon")))
+                .label(t("nav.new_playlist"))
+                .px_3()
+                .on_click(|_, window, cx| {
+                    super::playlists::open_new(Vec::new(), false, window, cx)
+                }),
+        )
+        .child(
+            button("lib-empty-import")
+                .outline()
+                .icon(Icon::new(Hi("FileImportIcon")))
+                .label(t("library.import_file"))
+                .px_3()
+                .tooltip(t("library.import_file_tooltip"))
+                .on_click(|_, _, cx| super::playlists::pick_file(cx)),
+        )
+        .into_any_element()
 }
 
 /// "Coming from Spotify?" under an empty library: opens the import. Its wash is the hover layer's
