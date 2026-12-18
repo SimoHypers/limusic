@@ -542,6 +542,8 @@ pub struct Panels {
     pub theater_queue: bool,
     /// The stage's album and year line (`appearance.playerAlbum`).
     pub album: bool,
+    /// The line being sung under the stage's cover (`appearance.coverLyric`).
+    pub cover: bool,
     /// A click on empty space closes the player view, and one on the bar toggles it
     /// (`appearance.emptyClickTogglesPlayer`).
     pub empty_click: bool,
@@ -568,6 +570,7 @@ impl Default for Panels {
             theater_lyrics: false,
             theater_queue: false,
             album: true,
+            cover: true,
             empty_click: true,
             ambient: false,
             artwork: false,
@@ -584,6 +587,7 @@ impl Panels {
             theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
             theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
             album: db.get_setting(now::ALBUM_KEY).as_deref() != Some("0"),
+            cover: db.get_setting(now::COVER_KEY).as_deref() != Some("0"),
             empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
             // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
             ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
@@ -675,7 +679,9 @@ impl Panels {
     }
     /// Something on screen reads the playing song's lyrics: only then are they fetched.
     pub fn wants_lyrics(&self) -> bool {
-        self.player || self.show_lyrics() || (self.theater && self.theater_lyrics)
+        // The open view reads them in its lyrics tab, or in the line under the stage's cover.
+        let view = self.player && (self.tab == Tab::Lyrics || self.cover && !self.classic);
+        view || self.show_lyrics() || (self.theater && self.theater_lyrics)
     }
 }
 
@@ -1678,6 +1684,20 @@ mod tests {
         assert!(!p.wants_lyrics());
         p.toggle_lyrics();
         assert!(p.show_lyrics() && p.wants_lyrics());
+    }
+
+    #[test]
+    fn the_view_fetches_lyrics_only_where_it_shows_them() {
+        let mut p = Panels { cover: false, ..Default::default() };
+        p.set_player(true);
+        assert!(!p.wants_lyrics(), "the queue tab and no line under the cover");
+        p.set_tab(Tab::Lyrics);
+        assert!(p.wants_lyrics());
+        p.set_tab(Tab::Queue);
+        p.cover = true;
+        assert!(p.wants_lyrics(), "the line under the cover");
+        p.classic = true;
+        assert!(!p.wants_lyrics(), "the classic layout has no line under its cover");
     }
 
     #[test]

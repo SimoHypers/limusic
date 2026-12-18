@@ -16,6 +16,7 @@ mod playback;
 pub(super) mod rows;
 mod scrobbling;
 mod search;
+mod sources;
 mod vocals;
 
 pub(super) use about::DISCORD_URL;
@@ -180,6 +181,8 @@ pub(super) struct Settings {
     lang_query: Entity<InputState>,
     /// Playback: every blocked artist listed, not only the first five.
     all_blocked: bool,
+    /// Playback: the lyrics sources list, a row held and the rows' glide.
+    sources: sources::Sources,
     /// Data and storage: the proxy field, the measured sizes, a clear in progress.
     proxy: Entity<InputState>,
     usage: Option<data::Usage>,
@@ -276,6 +279,7 @@ impl Settings {
             lang_open: false,
             lang_query,
             all_blocked: false,
+            sources: Default::default(),
             proxy,
             usage: None,
             clearing: false,

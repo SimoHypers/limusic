@@ -37,14 +37,21 @@ const ROMANIZED_KEY: &str = "native_lyrics_romanized";
 const TRANSLATED_KEY: &str = "native_lyrics_translated";
 /// The text size, one of [`SIZES`].
 const SIZE_KEY: &str = "native_lyrics_size";
+/// Settings: lines light up whole instead of word by word (#825, `appearance.lyricsWholeLine`).
+pub(super) const WHOLE_KEY: &str = "native_lyrics_whole_line";
+/// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),
+/// apart from the footer's switch, which adds a reading under each line of the lyrics.
+pub(super) const COVER_ROMAN_KEY: &str = "native_cover_lyric_romanized";
 pub const SIZES: [f32; 5] = [0.85, 1., 1.15, 1.3, 1.5];
 
-/// How every lyrics view draws, as the footer's switches left it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// How every lyrics view draws, as the footer's switches and Settings left it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Prefs {
     pub romanized: bool,
     pub translated: bool,
     pub size: f32,
+    pub whole_line: bool,
+    pub cover_romanized: bool,
 }
 
 impl Prefs {
@@ -54,7 +61,14 @@ impl Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
             size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
+            whole_line: db.get_setting(WHOLE_KEY).as_deref() == Some("1"),
+            cover_romanized: db.get_setting(COVER_ROMAN_KEY).as_deref() == Some("1"),
         }
+    }
+
+    /// The set the app draws with, read from the settings when no lyrics view has loaded it yet.
+    pub(super) fn current(db: &limusic_core::db::Db, cx: &App) -> Self {
+        cx.try_global::<Prefs>().copied().unwrap_or_else(|| Prefs::load(db))
     }
 
     pub(super) fn save(self, db: &limusic_core::db::Db) {
@@ -62,6 +76,8 @@ impl Prefs {
         db.set_setting(ROMANIZED_KEY, flag(self.romanized));
         db.set_setting(TRANSLATED_KEY, flag(self.translated));
         db.set_setting(SIZE_KEY, &self.size.to_string());
+        db.set_setting(WHOLE_KEY, flag(self.whole_line));
+        db.set_setting(COVER_ROMAN_KEY, flag(self.cover_romanized));
     }
 }
 
@@ -582,6 +598,10 @@ impl Render for LyricsView {
                     // A held note's halo stays a line longer than the sweep, so the note it ends a
                     // line on lets go of its glow after the next line has started.
                     let glow = is_active || i == active - 1;
+                    // Whole lines (#825): the words keep their markup but take the line's colour,
+                    // nothing sweeps or glows, and no line asks for frames of its own.
+                    let (sweeps, glow) =
+                        (is_active && !prefs.whole_line, glow && !prefs.whole_line);
                     let v = voice.as_ref().and_then(|v| v.get(ix)).copied().unwrap_or_default();
                     let text = line.text.trim();
                     let all_words = line.words.as_deref().unwrap_or_default();
@@ -640,7 +660,7 @@ impl Render for LyricsView {
                             &words,
                             ms,
                             offset_ms,
-                            is_active,
+                            sweeps,
                             glow,
                             FontWeight::BOLD,
                             &ink,
@@ -675,7 +695,7 @@ impl Render for LyricsView {
                             &backing,
                             ms,
                             offset_ms,
-                            is_active,
+                            sweeps,
                             glow,
                             FontWeight::SEMIBOLD,
                             &ink,
@@ -701,7 +721,7 @@ impl Render for LyricsView {
                                 &rom_words,
                                 ms,
                                 offset_ms,
-                                is_active,
+                                sweeps,
                                 glow,
                                 FontWeight::SEMIBOLD,
                                 &ink,
@@ -896,7 +916,7 @@ impl CoverLyric {
         cx.observe(&models.playback, move |this, _, cx| follow(this, cx)).detach();
         crate::model::on_tick(&models.playback, cx, follow).detach();
         cx.observe(&models.lyrics, |_, _, cx| cx.notify()).detach();
-        // The romanized switch is the footer's, so the cover line follows it.
+        // Its romanized and whole-line switches live with the lyrics' own (Settings).
         cx.observe_global::<Prefs>(|_, cx| cx.notify()).detach();
         CoverLyric {
             playback: models.playback.clone(),
@@ -919,6 +939,8 @@ impl Render for CoverLyric {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fg: Hsla = cx.theme().foreground;
         let ink = ink(cx);
+        let prefs = cx.try_global::<Prefs>().copied().unwrap_or_default();
+        let (whole, read_roman) = (prefs.whole_line, prefs.cover_romanized);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let l = self.lyrics.read(cx);
@@ -934,12 +956,12 @@ impl Render for CoverLyric {
         let all = line.and_then(|l| l.words.as_deref()).unwrap_or_default();
         let lead: Vec<&LyricWord> = all.iter().filter(|w| !w.bg).collect();
         let sung: Vec<&LyricWord> = if lead.is_empty() { all.iter().collect() } else { lead };
-        // The reading, under the lyrics footer's own switch and from the same answer's
-        // `romanized` lines, so the two never disagree. The slot holds one script, not both.
+        // The reading, under its own switch in Settings (the footer's adds a reading under each
+        // line instead), from the same answer's `romanized` lines. The slot holds one script.
         let roman = line
             .and_then(|l| l.romanized.as_deref())
             .map(str::trim)
-            .filter(|_| cx.try_global::<Prefs>().is_some_and(|p| p.romanized))
+            .filter(|_| read_roman)
             .filter(|r| !r.is_empty());
         let read: Vec<LyricWord> = match roman {
             Some(r) => {
@@ -956,7 +978,9 @@ impl Render for CoverLyric {
             None => Vec::new(),
         };
         let words: Vec<&LyricWord> = if roman.is_some() { read.iter().collect() } else { sung };
-        if playing && (sweep::busy(all, ms) || roman.is_some() && sweep::busy(&read, ms)) {
+        let sweeps = !whole;
+        if playing && sweeps && (sweep::busy(all, ms) || roman.is_some() && sweep::busy(&read, ms))
+        {
             window.request_animation_frame();
         }
         let text = line.map(|l| l.text.trim()).unwrap_or_default();
@@ -967,7 +991,8 @@ impl Render for CoverLyric {
             Some(_) if !words.is_empty() => Some(
                 div()
                     .line_clamp(2)
-                    .child(sweep::run(&words, ms, true, true, FontWeight::SEMIBOLD, &ink))
+                    .text_color(fg)
+                    .child(sweep::run(&words, ms, sweeps, sweeps, FontWeight::SEMIBOLD, &ink))
                     .into_any_element(),
             ),
             Some(_) if !whole.is_empty() => {

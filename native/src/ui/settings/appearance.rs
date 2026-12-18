@@ -21,7 +21,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::state::AppState;
 
-use super::super::now::{ALBUM_KEY, CLASSIC_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
+use super::super::now::{ALBUM_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
 use super::super::tracks::Hi;
 use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
@@ -368,6 +368,9 @@ impl Settings {
                 |p, on| p.untabbed = !on,
                 cx,
             ),
+        ];
+        player.extend(self.cover_lyric(cx));
+        player.extend([
             self.layout_switch(ALBUM_KEY, "player_album", |p| p.album, |p, on| p.album = on, cx),
             self.layout_switch(
                 EMPTY_CLICK_KEY,
@@ -376,7 +379,7 @@ impl Settings {
                 |p, on| p.empty_click = on,
                 cx,
             ),
-        ];
+        ]);
         player.extend(self.clock(cx));
         // shortcut: no matugen, app icon, header blur or now-playing pill rows: each waits on its
         // feature in native. Add the row with it.
@@ -1178,6 +1181,47 @@ impl Settings {
             .hint(&format!("settings.themes.{name}_hint"))
             .wide_desc()
             .control(switch)
+    }
+
+    /// The line being sung under the stage's cover, and its romanized reading while it is on.
+    /// Both belong to the new layout, so the classic one greys them out (the web leaves the first
+    /// live there, a switch that does nothing).
+    fn cover_lyric(&self, cx: &mut Context<Self>) -> Vec<Row> {
+        use super::super::lyrics::{Prefs, COVER_ROMAN_KEY};
+        let p = cx.global::<Ui>().panels.read(cx);
+        let (on, classic) = (p.cover, p.classic);
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let cover = rows::switch("layout-cover_lyric", on, move |on, _, cx| {
+            st.db.set_setting(COVER_KEY, if on { "1" } else { "0" });
+            cx.global::<Ui>().panels.clone().update(cx, |p, cx| {
+                p.cover = on;
+                cx.notify();
+            });
+            redraw(&view, cx);
+        })
+        .disabled(classic);
+        let mut out = vec![Row::new("settings.themes.cover_lyric")
+            .hint("settings.themes.cover_lyric_hint")
+            .wide_desc()
+            .control(cover)];
+        if on {
+            let roman = Prefs::current(&self.state.db, cx).cover_romanized;
+            let (st, view) = (self.state.clone(), cx.entity().downgrade());
+            let switch = rows::switch("layout-cover_lyric_romanized", roman, move |on, _, cx| {
+                st.db.set_setting(COVER_ROMAN_KEY, if on { "1" } else { "0" });
+                let prefs = Prefs { cover_romanized: on, ..Prefs::current(&st.db, cx) };
+                cx.set_global(prefs);
+                redraw(&view, cx);
+            })
+            .disabled(classic);
+            out.push(
+                Row::new("settings.themes.cover_lyric_romanized")
+                    .hint("settings.themes.cover_lyric_romanized_hint")
+                    .wide_desc()
+                    .control(switch),
+            );
+        }
+        out
     }
 
     /// Theater mode's clock (`theaterClock`), and its corner and format while it is on.
