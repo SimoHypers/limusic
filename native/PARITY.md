@@ -299,11 +299,16 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       a seek fill that glides between ticks; shortcut chips in tooltips (D72)
 - [x] Clear of the right-hand column when the window has room, the column running to the foot;
       the volume slider narrows before it leaves (ae871727, D80)
-- [ ] Speed: the episode's rate chip in place of shuffle (with Skip N seconds)
+- [x] Speed: the episode's rate chip in place of shuffle, its panel showing the time left at each
+      speed and the skip lengths; shuffle stays while another device plays (4519587d, D109)
 - [x] Karaoke: its switch is in the lyrics footer, as on the web; the lyrics button carries a dot
       while it is on, destructive when the song playing could not be prepared (86ec94f2, D83)
-- [ ] Device picker
-- [ ] Skip N seconds
+- [x] Device picker: the device link (D99), and under This computer the sound outputs of the
+      driver playing, a pick kept per computer, an unplugged one played through the default until
+      it is back (4519587d, 2a401fbc, D109)
+- [ ] Sound outputs checked on Windows and macOS, and a real unplug and replug
+- [x] Skip N seconds: 5, 10, 15, 30 or 60 each way, set from the speed panel or a right-click,
+      shared by the bar, theater and the mini player; on a narrow bar prev/next fold first (4519587d)
 
 Theater mode opens from the titlebar, as in the Tauri app.
 
@@ -367,7 +372,7 @@ Windows and macOS are under [Platforms](#platforms).
       yet seen on Windows (D98)
 - [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [ ] Ambient light
-- [ ] Episode speed and 15 s skips
+- [x] Episode speed and skips, the same chip and lengths as the bar (4519587d)
 - [ ] The wave scrubber
 - [x] Karaoke dot, on the lyrics button while the column is closed (86ec94f2)
 

@@ -1,5 +1,5 @@
 //! Where this computer's sound comes out: its outputs, under "This computer" in the player bar's
-//! devices picker (D108). New in the native app: the Tauri app plays through the system's default
+//! devices picker (D109). New in the native app: the Tauri app plays through the system's default
 //! output only, so moving to headphones or a USB DAC meant the system's sound settings.
 //!
 //! The engine's player lists the outputs and plays through the pick (`Player::set_audio_device`);

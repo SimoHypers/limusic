@@ -2124,3 +2124,28 @@ later.
 **Why:** the maintainer wants it; a tablet user who can scroll but not reorder is left halfway.
 **Binds:** as D94 says: a drag claims `TouchDragEvent` at `Started` with `window.prevent_default()`,
 as gpui-base's slider does. A new drag is not done until it works by pen or finger as well.
+
+### D109. This computer's sound outputs live in the devices picker; an episode's controls are shared (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
+**Decision:** the player bar's devices picker (D99) lists this computer's sound outputs under its
+"This computer" row: the system's default first, then each output of the sound system in use, with
+a glyph for its kind (`ui/output.rs`). A pick plays through that output and is remembered; while it
+is unplugged the sound goes to the system's default and comes back when it is plugged in again, and
+the picker lists it greyed as not connected. Picking an output while another device plays brings the
+music here. The engine's player does the listing and the following (`Player::audio_devices`,
+`set_audio_device`): it lists the outputs of the driver mpv plays through, and touches mpv's output
+only once a front-end has picked one, so the Tauri app, which never does, plays as before. A podcast
+episode's speed chip and skips are one module the bar, theater and the mini player draw
+(`ui/episode.rs`): each speed in the chip's panel says how long the rest takes at it, and the skips'
+lengths (5 to 60 seconds, back and forward each on its own) are set in that panel or from a
+right-click on a skip. While the bar controls another device the chip stays shuffle, since tempo
+is this computer's player's.
+**Why:** the Tauri app has no output choice, so moving to headphones or a USB DAC meant the
+system's settings, and a pick that named a missing output would leave mpv with nothing to play
+through. One place for "where it plays" beats a second button in a full bar. Podcast apps let the
+listener set the skips; the icon set draws 5, 10, 15, 30 and 60.
+**Binds:** the output pick is `native_audio_device`, in `NATIVE_INTERNAL_KEYS`: it names this
+computer's hardware, so a backup does not carry it. The skip lengths are `native_skip_back` and
+`native_skip_forward` (backed up). Anything that seeks an episode by a step reads
+`episode::skip_now`; nothing hardcodes 15 seconds. A new player surface that shows an episode draws
+`episode::speed_chip` and the skips from there.
+
