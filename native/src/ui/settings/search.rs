@@ -217,6 +217,12 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Some("settings.sections.player_view"),
         &[
             ("settings.themes.classic_player", Some("settings.themes.classic_player_hint"), None),
+            ("settings.themes.cover_lyric", Some("settings.themes.cover_lyric_hint"), None),
+            (
+                "settings.themes.cover_lyric_romanized",
+                Some("settings.themes.cover_lyric_romanized_hint"),
+                Some("settings.themes.cover_lyric"),
+            ),
             ("settings.themes.player_album", Some("settings.themes.player_album_hint"), None),
             (
                 "settings.themes.empty_click_player",
@@ -298,11 +304,23 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::Playback,
         Some("settings.sections.lyrics"),
-        &[(
-            "settings.playback.lyrics_prefer_words",
-            Some("settings.playback.lyrics_prefer_words_hint"),
-            None,
-        )],
+        &[
+            (
+                "settings.playback.lyrics_sources",
+                Some("settings.playback.lyrics_sources_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lyrics_prefer_words",
+                Some("settings.playback.lyrics_prefer_words_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lyrics_whole_line",
+                Some("settings.playback.lyrics_whole_line_hint"),
+                None,
+            ),
+        ],
     ),
     (
         Tab::Playback,
@@ -579,6 +597,9 @@ impl Settings {
             "settings.playback.music_videos" => self.on("music_videos", false),
             "settings.themes.theater_clock" => {
                 self.state.db.get_setting(CLOCK_KEY).as_deref() == Some("1")
+            }
+            "settings.themes.cover_lyric" => {
+                self.state.db.get_setting(super::super::now::COVER_KEY).as_deref() != Some("0")
             }
             "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
             "settings.playback.lastfm_primary_artist" => self.on("lastfm_primary_artist", false),

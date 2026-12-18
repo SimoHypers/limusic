@@ -79,7 +79,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 48] = [
+pub const NATIVE_KEYS: [&str; 51] = [
     "native_theme",
     "native_mode",
     "native_accent",
@@ -91,10 +91,13 @@ pub const NATIVE_KEYS: [&str; 48] = [
     "native_tabbed_player",
     "native_classic_player",
     "native_player_album",
+    "native_cover_lyric",
+    "native_cover_lyric_romanized",
     "native_empty_click_player",
     "native_lyrics_size",
     "native_lyrics_romanized",
     "native_lyrics_translated",
+    "native_lyrics_whole_line",
     "native_lyrics_editor_speed",
     "native_lyrics_editor_offset",
     "native_lyrics_editor_readings",

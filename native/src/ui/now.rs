@@ -49,6 +49,8 @@ pub(super) const TABBED_KEY: &str = "native_tabbed_player";
 /// this app cannot read, so it keeps its own (D5).
 pub(super) const ALBUM_KEY: &str = "native_player_album";
 pub(super) const EMPTY_CLICK_KEY: &str = "native_empty_click_player";
+/// The line being sung under the stage's cover (`appearance.coverLyric`), on unless turned off.
+pub(super) const COVER_KEY: &str = "native_cover_lyric";
 /// How long the volume level stays on the cover after the wheel stops.
 pub(super) const LEVEL_HOLD: Duration = Duration::from_secs(1);
 
@@ -702,12 +704,19 @@ impl Render for NowPlaying {
             .flex()
             .flex_col()
             .child(picture)
-            .child(AnyView::from(self.cover_lyric.clone()).cached({
-                let open = super::lyrics::synced(self.lyrics.read(cx), self.playback.read(cx));
+            .map(|d| {
                 let p = self.panels.read(cx);
+                if !p.cover {
+                    // Off, the title sits where it did before the line existed (`mt-6`).
+                    return d.child(div().h_6().flex_none());
+                }
+                let open = super::lyrics::synced(self.lyrics.read(cx), self.playback.read(cx));
                 let (_, h) = super::lyrics::cover_lyric_size(window, p, open.is_some());
-                StyleRefinement::default().w_full().flex_none().h(h)
-            }))
+                d.child(
+                    AnyView::from(self.cover_lyric.clone())
+                        .cached(StyleRefinement::default().w_full().flex_none().h(h)),
+                )
+            })
             .children(info);
         div()
             .size_full()

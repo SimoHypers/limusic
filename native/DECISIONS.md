@@ -2241,3 +2241,20 @@ related artists, and cost a second browse on every visit.
 tooltip. A row with a trailing action of its own uses `RowOpts.add` with `tracks::pick_row` (or
 `row_face_with` in a panel drawn in place), and a row on a tinted card sets `RowOpts.card` so its lit
 copy is painted on the card's tint.
+
+### D114. Enhanced Lyrics is redesigned, not ported; the lyric switches live with the lyrics' own (2026-12-18, maintainer's scope call, packet E1)
+**Decision:** The Tauri app's Enhanced Lyrics card (#591: its on/off, Word animation, Highlight
+style, Animation intensity, Glow intensity, Also animate synced lyrics) is not ported. Its switch
+swaps the normal sweep for a different drawing, so even the on/off alone would carry that look
+over. How sung lyrics look, and what a listener can change about it, gets a design of its own
+later, starting from the native sweep. Meanwhile the lyric switches that are ported keep to two
+places: whole-line highlighting and the cover line's romanized reading sit in `lyrics::Prefs`
+beside the footer's switches (`native_lyrics_whole_line`, `native_cover_lyric_romanized`); the
+cover line's own on/off is a player layout switch in `Panels` (`native_cover_lyric`), since the
+stage's layout and the lyrics fetch follow it.
+**Why:** the maintainer's call: the card came from a rushed outside PR. `Prefs` is the one global
+every lyrics view already observes, so a switch there reaches the tab, the panel, theater and the
+cover line at once.
+**Binds:** do not port `EnhancedLyricsSettings.svelte` or its keys (`lyrics_anim*`,
+`lyrics_style*`, `lyrics_glow*`, `enhanced_lyrics*`); the redesign is its own PARITY item. A new
+switch for how lyrics draw goes in `Prefs`; one that changes the player's layout goes in `Panels`.
