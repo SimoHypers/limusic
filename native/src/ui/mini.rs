@@ -44,7 +44,7 @@ use limusic_core::state::AppState;
 
 use super::widgets::{cover, cover_src, icon, placeholder, range_in};
 use super::{bar, engine, motion, nav, rating, toast, BoxFuture, Models};
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use crate::model::Playback;
 use crate::theme;
 
@@ -62,8 +62,6 @@ const POS_KEY: &str = "native_mini_position";
 const MARGIN: f32 = 24.;
 /// The Tauri app's title, untranslated on purpose: a compositor rule matches it (#362).
 const TITLE: &str = "Limusic Mini Player";
-/// A podcast episode's skips (`SKIP_SECS`).
-const SKIP_SECS: f64 = 15.;
 /// How long the lyrics take to glide to the next line.
 const LYRIC_GLIDE: Duration = Duration::from_millis(500);
 
@@ -461,22 +459,6 @@ fn call(st: &Arc<AppState>, f: fn(Arc<AppState>) -> BoxFuture) -> impl Fn(&mut W
 }
 
 /// Seek `by` seconds from where the song is, the slider moving at once (`skipBy`).
-fn skip(pb: &Entity<Playback>, by: f64, cx: &mut App) {
-    let p = pb.read(cx);
-    let end = if p.duration > 0. { p.duration } else { f64::INFINITY };
-    let to = (p.song_secs() + by).clamp(0., end);
-    pb.update(cx, |p, cx| {
-        p.position = to;
-        p.position_at = Instant::now();
-        cx.notify();
-    });
-    engine(&nav::state(cx), move |st| {
-        Box::pin(async move {
-            let _ = st.user_seek(to).await;
-        })
-    });
-}
-
 /// The broadcast badge where the seek bar would be (`LiveBadge onArt`).
 fn live_badge(cx: &App) -> impl IntoElement {
     div().flex_1().min_w_0().h_4().flex().items_center().justify_center().child(
@@ -911,7 +893,7 @@ impl Render for MiniPlayer {
         let row = now
             .as_ref()
             .and_then(|n| q.items.get(q.current).filter(|r| r.video_id == n.video_id).cloned());
-        let episode = row.as_ref().is_some_and(|r| r.is_episode);
+        let episode = super::episode::playing(pb) || row.as_ref().is_some_and(|r| r.is_episode);
         let song = row.or_else(|| now.clone());
         // A file on this machine has no YouTube identity to rate.
         let likeable =
@@ -1287,21 +1269,24 @@ impl Render for MiniPlayer {
                 .child(title_block)
                 .child(seek_row);
 
-            // A podcast episode: shuffle and repeat become the 15-second skips (#500).
-            let secs = (SKIP_SECS as u32).to_string();
+            // A podcast episode: shuffle and repeat become the skips (#500), as far as the bar's
+            // go. Set there: a menu would not fit this window, which has no kit root to open one.
             let pb_entity = self.models.playback.clone();
-            let side_left = if episode {
-                let label = tf("player.skip_back", &[("seconds", &secs)]);
-                let pbe = pb_entity.clone();
+            let skip_square = |back: bool, cx: &App| {
+                let (by, name, label) = super::episode::skip_now(back, cx);
+                let pb = pb_entity.clone();
                 square(
-                    "mini-back15",
-                    icon("GoBackward15SecIcon").size(px(16.)),
+                    if back { "mini-back" } else { "mini-forward" },
+                    icon(name).size(px(16.)),
                     28.,
                     Tint::card(fg, cx),
                     Some(label),
-                    move |_, cx| skip(&pbe, -SKIP_SECS, cx),
+                    move |_, cx| super::episode::skip(&pb, by, cx),
                 )
                 .into_any_element()
+            };
+            let side_left = if episode {
+                skip_square(true, cx)
             } else {
                 let label = t(if dynamic { "player.dynamic_shuffle" } else { "player.shuffle" });
                 square(
@@ -1315,16 +1300,7 @@ impl Render for MiniPlayer {
                 .into_any_element()
             };
             let side_right = if episode {
-                let label = tf("player.skip_forward", &[("seconds", &secs)]);
-                square(
-                    "mini-fwd15",
-                    icon("GoForward15SecIcon").size(px(16.)),
-                    28.,
-                    Tint::card(fg, cx),
-                    Some(label),
-                    move |_, cx| skip(&pb_entity, SKIP_SECS, cx),
-                )
-                .into_any_element()
+                skip_square(false, cx)
             } else {
                 let off = repeat == "off" || repeat.is_empty();
                 square(

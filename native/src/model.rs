@@ -143,6 +143,8 @@ fn now_playing(v: &Value) -> Option<SongItem> {
         duration: text("duration"),
         rating: serde_json::from_value(v["rating"].clone()).ok(),
         is_video: v["isVideo"].as_bool() == Some(true),
+        // The player trades shuffle for the speed and adds the skips round play (`episode.rs`).
+        is_episode: v["isEpisode"].as_bool() == Some(true),
         ..Default::default()
     })
 }

@@ -167,6 +167,16 @@ impl Default for Reverb {
     }
 }
 
+/// One way out of this computer for the sound, as mpv lists it (`audio-device-list`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// mpv's name for it (`pipewire/alsa_output.pci-0000_00_1f.3.analog-stereo`,
+    /// `wasapi/{0.0.0.00000000}.{guid}`): what [`Player::set_audio_device`] takes.
+    pub name: String,
+    /// What the system calls it ("Built-in Audio Analog Stereo").
+    pub description: String,
+}
+
 const REVERB_DECAYS: [f64; 6] = [0.4, 0.7, 1.1, 1.8, 3.2, 1.8];
 
 const REVERB_PRESETS: [(&str, &[u8]); 6] = [
@@ -253,6 +263,16 @@ struct Decks {
     /// The native window mpv draws the picture into, 0 for none (the render API). See
     /// [`Player::set_video_window`].
     wid: AtomicI64,
+    /// The output the listener picked (`auto` for the system's default), `None` until a front-end
+    /// picks one: until then nothing here touches mpv's `audio-device`. See
+    /// [`Player::set_audio_device`].
+    audio_device: Mutex<Option<String>>,
+    /// Deck a watches `audio-device-list` from the first pick on, so an output plugged in or out
+    /// is followed ([`follow_audio_device`]). Not before: the watch opens a connection to the
+    /// sound server of its own.
+    devices_watched: std::sync::Once,
+    /// Told when the outputs change or the sound moves to another one.
+    on_devices: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Decks {
@@ -508,6 +528,9 @@ impl Player {
             video_visible: AtomicBool::new(false),
             on_new_deck: OnceLock::new(),
             wid: AtomicI64::new(0),
+            audio_device: Mutex::new(None),
+            devices_watched: std::sync::Once::new(),
+            on_devices: OnceLock::new(),
         });
         spawn_deck_events(&a, 0, decks.clone())?;
         Ok(Player { decks, events: Some(rx) })
@@ -532,6 +555,12 @@ impl Player {
             // has no context here and so shows nothing, rather than a window of mpv's own.
             if let Err(e) = video::embed(&m, wid) {
                 tracing::warn!(error = %e, "video: the crossfade deck refused the video window");
+            }
+        }
+        // The output deck a plays through, when one was picked: a deck is born on `auto`.
+        if self.decks.audio_device.lock().unwrap().is_some() {
+            if let Ok(d) = self.decks.a.get_property::<String>("audio-device") {
+                let _ = m.set_property("audio-device", d.as_str());
             }
         }
         spawn_deck_events(&m, deck, self.decks.clone())?;
@@ -1021,6 +1050,51 @@ impl Player {
     /// Current volume level (0-100).
     pub fn volume(&self) -> i64 {
         self.decks.volume.load(Ordering::Relaxed)
+    }
+
+    /// The outputs of the sound system in use (PipeWire, WASAPI, Core Audio), without mpv's
+    /// `auto`, which is the system's default. Empty when mpv cannot list them.
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        let mpv = self.mpv();
+        let driver = mpv.get_property::<String>("current-ao").ok();
+        device_list(mpv).map_or_else(Vec::new, |all| outputs(&all, driver.as_deref()))
+    }
+
+    /// Play through `name` (one of [`Self::audio_devices`]), or the system's default with `None`.
+    /// The pick holds while its output is unplugged: the sound goes to the system's default
+    /// meanwhile and comes back when it is plugged in again, where an mpv told to use a missing
+    /// output would have nothing to play through. Only a pick changes the output, so a front-end
+    /// that never calls this plays exactly as before.
+    pub fn set_audio_device(&self, name: Option<&str>) {
+        *self.decks.audio_device.lock().unwrap() = Some(name.unwrap_or("auto").to_owned());
+        let a = &self.decks.a;
+        self.decks.devices_watched.call_once(|| {
+            // Raw: the deck's `EventContext` lives on its event thread. mpv allows this from any
+            // thread, and the change arrives there as an event ([`event_loop`]).
+            let rc = unsafe {
+                libmpv2_sys::mpv_observe_property(
+                    a.ctx.as_ptr(),
+                    DEVICES_REPLY,
+                    c"audio-device-list".as_ptr(),
+                    libmpv2::mpv_format::String,
+                )
+            };
+            if rc < 0 {
+                tracing::warn!(rc, "mpv will not report outputs plugged in or out");
+            }
+        });
+        follow_audio_device(&self.decks);
+    }
+
+    /// The output picked with [`Self::set_audio_device`], `None` for the system's default.
+    pub fn audio_device(&self) -> Option<String> {
+        self.decks.audio_device.lock().unwrap().clone().filter(|d| d != "auto")
+    }
+
+    /// `f` runs, on a thread of its own, whenever the outputs change or the sound moves to another
+    /// one. Once; a second call is ignored.
+    pub fn on_audio_devices(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.decks.on_devices.set(Box::new(f));
     }
 
     /// Route the audio bytes through a proxy (the app's `proxy` setting). Call before the first
@@ -1526,6 +1600,15 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         idle = i;
                         None
                     }
+                    // An output plugged in or out (watched once a front-end picked one). Off this
+                    // thread: following it sets properties on both decks.
+                    Event::PropertyChange { name: "audio-device-list", .. } => {
+                        let decks = decks.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("mpv-outputs".into())
+                            .spawn(move || follow_audio_device(&decks));
+                        None
+                    }
                     // mpv's own log, at whatever level `request_mpv_log` asked for. Its `prefix`
                     // is the subsystem ("mkv", "ffmpeg/demuxer", "cplayer"), which is the part
                     // that says where a stall is.
@@ -1663,6 +1746,80 @@ const MIN_MANUAL_FADE: f64 = 0.2;
 /// Properties a fresh deck has to inherit from the one playing. mpv keeps these per instance, so
 /// a preload that skipped them would stream past the user's proxy, without their headers, at 1x,
 /// with no loudness gain and no pitch shift.
+/// The observer id of deck a's `audio-device-list` (the deck's own are 0 to 5).
+const DEVICES_REPLY: u64 = 6;
+
+/// mpv's `audio-device-list`, every driver's outputs; `None` when it could not be read.
+fn device_list(mpv: &Mpv) -> Option<Vec<AudioDevice>> {
+    let list = mpv.get_property::<MpvNode>("audio-device-list").ok()?.array()?;
+    Some(
+        list.filter_map(|entry| {
+            let (mut name, mut description) = (None, None);
+            for (k, v) in entry.map()? {
+                match k.as_str() {
+                    "name" => name = v.str().map(str::to_owned),
+                    "description" => description = v.str().map(str::to_owned),
+                    _ => {}
+                }
+            }
+            let name = name?;
+            let description = description.filter(|d| !d.is_empty()).unwrap_or(name.clone());
+            Some(AudioDevice { name, description })
+        })
+        .collect(),
+    )
+}
+
+/// The outputs worth offering out of mpv's list: those of the driver playing (`current-ao`), or
+/// of the first driver that lists any while nothing has played. mpv lists every driver it was
+/// built with, so PipeWire's two outputs came with the same two again through PulseAudio and 30
+/// ALSA plugins; `auto` and a driver's bare "Default" entry are the system's default, which the
+/// front-end offers itself.
+// shortcut: on a system with ALSA alone its plugins (rate converters, upmix) are listed too;
+// filter them when someone runs without PipeWire or PulseAudio.
+fn outputs(all: &[AudioDevice], driver: Option<&str>) -> Vec<AudioDevice> {
+    let prefix = |d: &AudioDevice| d.name.split_once('/').map(|(p, _)| p.to_owned());
+    let listed = |p: &str| all.iter().any(|d| prefix(d).as_deref() == Some(p));
+    let Some(driver) =
+        driver.filter(|d| listed(d)).map(str::to_owned).or_else(|| all.iter().find_map(prefix))
+    else {
+        return Vec::new();
+    };
+    all.iter().filter(|d| prefix(d).as_deref() == Some(driver.as_str())).cloned().collect()
+}
+
+/// The output to play through for the pick `wanted`: itself while it is there, else the system's
+/// default.
+fn device_target<'a>(wanted: &'a str, present: &[AudioDevice]) -> &'a str {
+    if present.iter().any(|d| d.name == wanted) {
+        wanted
+    } else {
+        "auto"
+    }
+}
+
+/// Put every deck on the output the pick asks for now, and tell the front-end. Nothing without a
+/// pick, and nothing when the list cannot be read (a pick is never dropped on a failed read).
+fn follow_audio_device(decks: &Decks) {
+    let Some(wanted) = decks.audio_device.lock().unwrap().clone() else { return };
+    let mpv = decks.active_mpv();
+    let driver = mpv.get_property::<String>("current-ao").ok();
+    let Some(all) = device_list(mpv) else { return };
+    let to = device_target(&wanted, &outputs(&all, driver.as_deref()));
+    for deck in [Some(&decks.a), decks.b.get()].into_iter().flatten() {
+        // Setting it reopens the output (mpv's `reload_audio_output`), a short gap: only on a
+        // change.
+        if deck.get_property::<String>("audio-device").ok().as_deref() != Some(to) {
+            if let Err(e) = deck.set_property("audio-device", to) {
+                tracing::warn!(error = %e, "mpv refused the output");
+            }
+        }
+    }
+    if let Some(f) = decks.on_devices.get() {
+        f();
+    }
+}
+
 const INHERITED: [&str; 5] = ["user-agent", "http-header-fields", "http-proxy", "speed", "af"];
 
 /// The per-track headers, on `mpv`. A manual change sets them on the deck it is fading into.
@@ -2911,6 +3068,48 @@ mod tests {
         // Monotonic, and finer steps at the loud end than the quiet one.
         assert!((1..=100).all(|s| perceptual_to_mpv(s) > perceptual_to_mpv(s - 1)));
         assert!(db(100) - db(99) < db(2) - db(1));
+    }
+
+    /// mpv's list as this desktop gives it (PipeWire, mpv 0.42), trimmed.
+    fn listed() -> Vec<super::AudioDevice> {
+        [
+            ("auto", "Autoselect device"),
+            ("pipewire", "Default (pipewire)"),
+            ("pipewire/alsa_output.analog-stereo", "Built-in Audio Analog Stereo"),
+            ("pipewire/alsa_output.hdmi-stereo", "GP106 Digital Stereo (HDMI)"),
+            ("pulse/alsa_output.analog-stereo", "Built-in Audio Analog Stereo"),
+            ("alsa", "Default (alsa)"),
+            ("alsa/lavrate", "Rate Converter Plugin"),
+            ("jack", "Default (jack)"),
+        ]
+        .into_iter()
+        .map(|(n, d)| super::AudioDevice { name: n.into(), description: d.into() })
+        .collect()
+    }
+
+    #[test]
+    fn only_the_driver_playing_offers_its_outputs() {
+        let names = |driver| {
+            super::outputs(&listed(), driver).into_iter().map(|d| d.name).collect::<Vec<_>>()
+        };
+        let pw = ["pipewire/alsa_output.analog-stereo", "pipewire/alsa_output.hdmi-stereo"];
+        // Nothing played yet: the first driver with outputs, without `auto` or its bare default.
+        assert_eq!(names(None), pw);
+        assert_eq!(names(Some("pipewire")), pw);
+        // mpv fell back to PulseAudio: its outputs, not PipeWire's.
+        assert_eq!(names(Some("pulse")), ["pulse/alsa_output.analog-stereo"]);
+        // A null output (the crossfade deck before its fade) lists nothing of its own.
+        assert_eq!(names(Some("null")), pw);
+        assert!(super::outputs(&[], None).is_empty());
+    }
+
+    #[test]
+    fn an_unplugged_pick_plays_through_the_default_until_it_is_back() {
+        let present = super::outputs(&listed(), None);
+        let hdmi = "pipewire/alsa_output.hdmi-stereo";
+        assert_eq!(super::device_target(hdmi, &present), hdmi);
+        assert_eq!(super::device_target("pipewire/bluez_output.headphones", &present), "auto");
+        assert_eq!(super::device_target("auto", &present), "auto");
     }
 
     #[test]
