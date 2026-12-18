@@ -34,7 +34,8 @@ impl Settings {
                     .hint("settings.playback.blocked_artists_hint")
                     .below(self.blocked_list(cx))],
             ),
-            // No Enhanced Lyrics card: it is being redesigned for this app, not ported (D114).
+            // No Enhanced Lyrics card and no whole-line switch: how the sung line lights up is the
+            // lyrics footer's display popover, where the lyrics behind it show each pick (D115).
             Section::new(
                 "settings.sections.lyrics",
                 vec![
@@ -46,7 +47,6 @@ impl Settings {
                             // Cached lyrics outlive the order that produced them.
                             st.db.clear_lyrics_cache()
                         })),
-                    self.whole_line(cx),
                 ],
             ),
             self.karaoke(window, cx),
@@ -55,23 +55,6 @@ impl Settings {
                 vec![Row::new("settings.general.stream_clients").below(self.clients(cx))],
             ),
         ]
-    }
-
-    /// Whole lines light up as they are sung, not word by word (#825). One switch for every lyrics
-    /// view and the line under the cover, kept with the lyrics' own switches.
-    fn whole_line(&self, cx: &mut Context<Self>) -> Row {
-        use super::super::lyrics::{Prefs, WHOLE_KEY};
-        let on = Prefs::current(&self.state.db, cx).whole_line;
-        let (st, view) = (self.state.clone(), cx.entity().downgrade());
-        let switch = rows::switch("lyrics_whole_line", on, move |on, _, cx| {
-            st.db.set_setting(WHOLE_KEY, if on { "1" } else { "0" });
-            cx.set_global(Prefs { whole_line: on, ..Prefs::current(&st.db, cx) });
-            redraw(&view, cx);
-        });
-        Row::new("settings.playback.lyrics_whole_line")
-            .hint("settings.playback.lyrics_whole_line_hint")
-            .tall()
-            .control(switch)
     }
 
     // shortcut: no "paused in a Listen Together room" or "while you edit lyrics" crossfade hints:

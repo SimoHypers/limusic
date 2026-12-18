@@ -315,11 +315,6 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.playback.lyrics_prefer_words_hint"),
                 None,
             ),
-            (
-                "settings.playback.lyrics_whole_line",
-                Some("settings.playback.lyrics_whole_line_hint"),
-                None,
-            ),
         ],
     ),
     (
