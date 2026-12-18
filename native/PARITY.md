@@ -10,8 +10,9 @@ Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard shortcuts,
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
-shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home rechecked at the
-Shortcuts merge, 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
+shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
+the Edit Home merge, 2026-12-18; Player bar and Theater mode at the output device merge,
+2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
 
@@ -26,7 +27,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Done on Linux |
 | [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
-| [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
+| [Library](#library) | Done | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
 | [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
@@ -179,12 +180,16 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       play mark without the accent disc
 - [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
-- [x] Notifications, new in the native app (D88, 95497522): a bell beside History with the unread
+- [x] Notifications, new in the native app (D88, 95497522): a bell in Home's header with the unread
       count, its card listing the update on offer, the update that installed, new releases from
       subscribed artists and reviewers' notes on the listener's Limusic Lyrics
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
-- [ ] Edit Home (after the design pass, D34)
+- [x] Edit Home, new in the native app (D110, 4cedf494): Home folds into a strip per section
+      with its own covers, dragged into order (parting, gliding, scrolling at the edges, by pen
+      and finger too) and switched off in place; undo, reset, all on or off from a bar at the
+      foot; mood chips and the cover's light; a right-click on a section moves or hides it; a
+      shelf moved up shows in its place at once from a copy kept from earlier feeds
 - [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
       chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
       grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
@@ -223,13 +228,20 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       Playlists, Albums, Artists); every list of cards
       sorts (Recently added, Recently played, Most played, Title, Artist or Creator) and shows as
       a grid or a list
-- [ ] Local playlists
+- [x] Local playlists: the Tauri app's playlists on this machine list, open and play here from the
+      same profile; their labels and On Repeat's in the app's language (91236e8b)
+- [x] New in the native app (91236e8b, D108): a playlist on this machine exports as a playlist file
+      (M3U8) and any playlist file imports as one (New playlist, an empty Playlists tab, or a file
+      dropped on the window), offline; Playlists splits into All, YouTube Music and On this device
+      when there are both; an empty Playlists tab offers New playlist and Import a file (signed out
+      it says no account is needed); your own empty playlist says how to fill it, with Search; the
+      hotkey target picker marks playlists on this machine
 
 ### History
 
 - [x] Day buckets with pinned headings, sleeves over a wash (d4c076f1, 4677365e; merged 41cf2645)
 - [x] Shuffle, Play all, filter
-- [x] Button in Home's header (the Tauri app has no sidebar entry either)
+- [x] Button in Library's header, beside Import (D110; the Tauri app has it in Home's header)
 
 ### Album, playlist and artist pages
 

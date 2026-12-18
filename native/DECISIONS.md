@@ -2125,6 +2125,26 @@ later.
 **Binds:** as D94 says: a drag claims `TouchDragEvent` at `Started` with `window.prevent_default()`,
 as gpui-base's slider does. A new drag is not done until it works by pen or finger as well.
 
+### D108. A playlist on this machine travels as a playlist file, read without the network (2026-12-18, packet C1: local playlists past the Tauri app)
+**Decision:** a playlist kept on this machine exports as M3U8 (its ⋮, Export as file) and any
+playlist file imports as a new one here (New playlist's Import a file, an empty Playlists tab, or a
+file dropped on the window). Each entry carries `#EXTINF` (length, "Artists - Title"), so any
+player lists it; a YouTube entry is `https://music.youtube.com/watch?v=<id>` with a
+`#EXTLIMUSIC:<row JSON>` line before it, so another Limusic gets the cover, album and artist links
+back; a file on this disk is its path. The engine half is `limusic_core::m3u`. The engine's own
+English labels for these playlists and On Repeat ("12 songs") are reworded in `model::relabel` as
+they enter the library, as the web's `api.ts` does.
+**Why:** the Tauri app left export and import out (#251), so a playlist made on one computer stayed
+there unless the whole profile moved with a backup. M3U is what every player reads, and the
+`#EXTLIMUSIC` line costs other players nothing.
+**Binds:** an import sends nothing to YouTube: an entry is a video id, a row, or a file the Local
+tab's scan already knows (its title and cover come from the scan, never the file). A row from a
+file is trusted only as far as it must be: it is taken only when it names the same video as its
+link, only the song's own fields are kept (never a place in a playlist, a queue mark, a rating, a
+library token or a collaborator), and a picture only from Google's image hosts, so a passed-around
+file cannot make the app fetch from anywhere else. Anything that later writes or reads playlist
+files (a YouTube playlist's export, the phone app) keeps this format.
+
 ### D109. This computer's sound outputs live in the devices picker; an episode's controls are shared (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
 **Decision:** the player bar's devices picker (D99) lists this computer's sound outputs under its
 "This computer" row: the system's default first, then each output of the sound system in use, with
@@ -2149,3 +2169,32 @@ computer's hardware, so a backup does not carry it. The skip lengths are `native
 `episode::skip_now`; nothing hardcodes 15 seconds. A new player surface that shows an episode draws
 `episode::speed_chip` and the skips from there.
 
+### D110. Edit Home folds Home into its sections, and a moved shelf holds its place from a kept copy (2026-12-18, maintainer's brief: far beyond the Tauri app)
+Settles D34's Edit home.
+**Decision:** Edit Home is a mode of the page, not a side panel. Home folds into one strip per
+section (a fan of its own covers, its name, where it comes from, a switch), about one screen for
+all of it. A drag parts the strips and every change of order glides (D100's mechanics), a held
+strip near the page's edge scrolls the page, and a pen or a finger drags too (D107). A switched-off
+strip stays in its place, dimmed. Every change is kept at once; the bar at the page's foot counts
+what shows, turns all on or off, undoes one step at a time, resets, and Done unfolds the page on the
+section last touched. The look switches are the mood chips and the cover's light behind the
+greeting; the web's card size is dropped, since Home picks each shelf's shape itself (D60 to D63).
+Edit Home opens from an icon in Home's header beside the bell (filled while editing, a click there
+finishes too); History moved out of that spot to Library's header, a labelled button beside Import
+(maintainer's call). On the page, a right-click on a section (not on a card) moves it up or down,
+switches it off with a toast, or opens Edit Home. Home's own rows are sections like YouTube's (`@shortcuts`, `@picks`,
+`@recent`, `@familiar`, `@rotation`, `@latest`, `@hour`); a YouTube shelf is keyed by its kind,
+else its title. The arrangement is `limusic_core::home_layout` (setting `native_home`, carried by
+backups). Every shelf a feed sends is kept for seven days, per account and language: a shelf the
+listener ranked that today's feed has not sent yet stands in from its kept copy, and while one
+ranked above the shelves that came is missing, the feed is read up to three pages ahead. A shelf
+only kept from an earlier feed is ranked once the listener moves it, never because a strip moved
+past it. A mood's feed keeps YouTube's order and none of Home's own rows.
+**Why:** the web's panel listed names beside a page too long to see, so each name had to be matched
+to a shelf somewhere below. And a section moved up showed nothing in its new place until the reader
+had scrolled to wherever YouTube sent it, which read as a move that failed; the maintainer asked
+for that never to happen.
+**Binds:** a new Home row is an `Own` with its key, and a strip (title, about line, mark) in
+`home/edit.rs`; empty, it draws nothing but stays in the list. Home's rows change through
+`relayout`, which measures again only the rows that differ, never a list reset unless the page
+starts over. Keyboard reordering waits for the keyboard focus work (packet I1).

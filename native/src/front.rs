@@ -233,6 +233,7 @@ icons!(
     FavouriteIcon,
     File01Icon,
     FavouriteIconFill,
+    FileExportIcon,
     FileImportIcon,
     FilterHorizontalIcon,
     FireIcon,
@@ -381,6 +382,12 @@ icons!(
     VolumeMute02Icon,
     Vynil02Icon,
     Vynil03Icon,
+    ArrowDownDoubleIcon,
+    ArrowUpDoubleIcon,
+    DashboardSquareEditIcon,
+    DragDropVerticalIcon,
+    ViewOffSlashIcon,
+    YoutubeIcon,
 );
 
 pub struct Assets;

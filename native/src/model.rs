@@ -10,6 +10,8 @@ use limusic_core::lyrics::Lyrics;
 use limusic_core::state::{is_local_playlist as is_local, ON_REPEAT_ID};
 use serde_json::Value;
 
+use crate::i18n::{t, tf};
+
 pub struct Playback {
     pub now: Option<SongItem>,
     /// A broadcast on air: no length, nothing to seek.
@@ -415,7 +417,7 @@ impl Library {
             .and_then(|n| n.parse::<i64>().ok())
         {
             if let Some(p) = state.db.local_playlist(n) {
-                *item = limusic_core::pages::local_playlist_card(state, &p);
+                *item = relabel(limusic_core::pages::local_playlist_card(state, &p));
             }
             return true;
         }
@@ -467,7 +469,7 @@ impl Library {
     pub fn set_local(&mut self, fresh: Vec<innertube::BrowseItem>) {
         self.playlists.retain(|p| !is_local(&p.id));
         let at = usize::from(self.playlists.first().is_some_and(|p| p.id == ON_REPEAT_ID));
-        self.playlists.splice(at..at, fresh);
+        self.playlists.splice(at..at, fresh.into_iter().map(relabel));
     }
     /// Saved albums and artists, a load of their own so a failure here leaves the playlists (and
     /// the other way round) alone (`loadLibraryExtras`).
@@ -518,11 +520,12 @@ impl Library {
     ) {
         match got {
             Ok(playlists) => {
-                self.playlists = playlists;
+                self.playlists = playlists.into_iter().map(relabel).collect();
                 self.loaded = true;
                 self.error = None;
             }
             Err((e, local)) => {
+                let local = local.into_iter().map(relabel).collect();
                 self.playlists = with_local(local, std::mem::take(&mut self.playlists));
                 self.error = Some(e);
             }
@@ -551,13 +554,39 @@ impl Library {
 
 /// The playlists kept on this machine, straight from SQLite: no network, so a library load that
 /// failed still has something real to show (`refreshLocalPlaylists`).
-fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innertube::BrowseItem> {
+pub fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innertube::BrowseItem> {
     state
         .db
         .local_playlists()
         .iter()
         .map(|p| limusic_core::pages::local_playlist_card(state, p))
         .collect()
+}
+
+/// On Repeat and this machine's playlists in the UI's words. The engine never learns the language,
+/// so it names them in English ("On Repeat", "12 songs"); reworded as they come in (`api.ts`'s
+/// `relabelLocal`), every list that draws them (sidebar, Library, the pickers) reads them right.
+/// Only the engine's own "<n> songs" is reworded, so a card already in the UI's words stays.
+pub fn relabel(mut item: innertube::BrowseItem) -> innertube::BrowseItem {
+    let local = is_local(&item.id);
+    if !local && item.id != ON_REPEAT_ID {
+        return item;
+    }
+    if !local {
+        item.title = t("library.on_repeat");
+    }
+    let count =
+        item.subtitle.as_deref().and_then(|s| s.strip_suffix(" songs")?.parse::<u64>().ok());
+    if let Some(n) = count {
+        let n = n.to_string();
+        item.subtitle = Some(match (local, n.as_str()) {
+            (true, "1") => t("library.local_playlist_subtitle_one"),
+            (true, _) => tf("library.local_playlist_subtitle", &[("count", &n)]),
+            (false, "1") => t("library.songs_count_one"),
+            (false, _) => tf("library.songs_count", &[("count", &n)]),
+        });
+    }
+    item
 }
 
 /// A failed refresh's playlists: the ones on this machine where they belong (after On Repeat,
@@ -676,6 +705,39 @@ mod tests {
         let mut l = Library::default();
         l.set_local(vec![item("LOCALPLAYLIST:1")]);
         assert_eq!(ids(&l), ["LOCALPLAYLIST:1"]);
+    }
+
+    #[test]
+    fn the_engines_english_labels_read_in_the_ui_words() {
+        let card = |id: &str, title: &str, sub: &str| innertube::BrowseItem {
+            kind: "playlist",
+            id: id.into(),
+            title: title.into(),
+            subtitle: Some(sub.into()),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            explicit: false,
+            is_upload: false,
+            avatar: None,
+        };
+        let sub = |i: innertube::BrowseItem| (i.title, i.subtitle.unwrap_or_default());
+        let local = format!("{}3", limusic_core::state::LOCAL_PLAYLIST_PREFIX);
+        assert_eq!(sub(relabel(card(&local, "Mine", "12 songs"))).1, "On this device • 12 songs");
+        assert_eq!(sub(relabel(card(&local, "Mine", "1 songs"))).1, "On this device • 1 song");
+        assert_eq!(
+            sub(relabel(card(ON_REPEAT_ID, "x", "1 songs"))),
+            ("On Repeat".into(), "1 song".into())
+        );
+        // A YouTube card and a label already reworded are left as they are.
+        assert_eq!(sub(relabel(card("VLx", "Mix", "5 songs"))).1, "5 songs");
+        assert_eq!(
+            sub(relabel(card(&local, "Mine", "On this device • 2 songs"))).1,
+            "On this device • 2 songs"
+        );
     }
 
     #[test]

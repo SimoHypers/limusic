@@ -1110,6 +1110,14 @@ impl Shell {
         let focus = self.focus.clone();
         *self = Shell::new(self.models.clone(), window, cx);
         self.focus = focus;
+        // The library's cards outlive the Shell: read again, they come back in the new words,
+        // YouTube's and ours (On Repeat, this machine's playlists).
+        let (library, st) = (cx.global::<nav::Ui>().library.clone(), self.state.clone());
+        library.update(cx, |l, cx| {
+            if l.loaded {
+                l.load(&st, cx);
+            }
+        });
         cx.notify();
     }
 

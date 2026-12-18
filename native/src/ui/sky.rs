@@ -69,12 +69,15 @@ pub struct Sky {
     queued: bool,
     /// Pictures let go of, dropped a frame later: the hover layer may still draw them this frame.
     spent: Vec<Arc<RenderImage>>,
+    /// The light takes the playing cover's colours (Edit Home); off, the theme's own light.
+    cover: bool,
 }
 
 impl Sky {
     pub(super) fn new(
         list: ListState,
         playback: &Entity<Playback>,
+        cover: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(playback, |this, pb, cx| {
@@ -101,6 +104,15 @@ impl Sky {
             at: Instant::now(),
             queued: false,
             spent: Vec::new(),
+            cover,
+        }
+    }
+
+    /// The cover's colours on or off: the light crossfades to the other.
+    pub(super) fn set_cover_light(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.cover != on {
+            self.cover = on;
+            cx.notify();
         }
     }
 
@@ -108,12 +120,13 @@ impl Sky {
     /// the last ones stay); a new set crossfades in over the old.
     fn update_light(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let primary = cx.theme().primary.to_rgb();
-        let id = cover_key(&self.song);
+        let song = if self.cover { &self.song } else { &None };
+        let id = cover_key(song);
         let key = motion::hash((&id, [primary.r, primary.g, primary.b].map(f32::to_bits)));
         if self.light.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
-        let cover = match &self.song {
+        let cover = match song {
             Some(s) => motion::resolve(&cover_src(s, 120), window, cx),
             None => Some(None),
         };
@@ -187,7 +200,8 @@ impl Render for Sky {
         // never under reduced motion. Its clock stands still otherwise, so it picks up where it was.
         let off = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
         let shown = off * PARALLAX < HERO_H;
-        let drifting = self.playing && shown && window.is_window_active() && !motion::still(cx);
+        let drifting =
+            self.cover && self.playing && shown && window.is_window_active() && !motion::still(cx);
         let now = Instant::now();
         if drifting {
             // At most two ticks' worth: a window that slept does not leap.
