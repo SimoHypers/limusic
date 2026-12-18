@@ -196,7 +196,6 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
-- [ ] The app's own sections: From your library, Forgotten favourites and the rest
 - [ ] See all list pages
 
 ### Search

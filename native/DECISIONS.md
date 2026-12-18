@@ -2198,3 +2198,10 @@ for that never to happen.
 `home/edit.rs`; empty, it draws nothing but stays in the list. Home's rows change through
 `relayout`, which measures again only the rows that differ, never a list reset unless the page
 starts over. Keyboard reordering waits for the keyboard focus work (packet I1).
+
+### D111. The web's remaining Home sections are not ported (2026-12-18, maintainer's scope call)
+**Decision:** From your library, Forgotten favourites and the web's other Home sections not already
+rebuilt (D110's own rows) are not ported to the native app.
+**Why:** the maintainer's scope call; no further reason recorded.
+**Binds:** do not add them back to PARITY or build them without a new decision. See all list pages
+and the playing mark on cards stay.
