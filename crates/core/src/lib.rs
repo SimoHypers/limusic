@@ -13,6 +13,7 @@ pub mod comments;
 pub mod db;
 pub mod devicelink;
 pub mod discord;
+pub mod home_layout;
 pub mod host;
 pub mod hotkeys;
 pub mod http;

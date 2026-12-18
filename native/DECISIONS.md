@@ -2144,3 +2144,33 @@ link, only the song's own fields are kept (never a place in a playlist, a queue 
 library token or a collaborator), and a picture only from Google's image hosts, so a passed-around
 file cannot make the app fetch from anywhere else. Anything that later writes or reads playlist
 files (a YouTube playlist's export, the phone app) keeps this format.
+
+### D110. Edit Home folds Home into its sections, and a moved shelf holds its place from a kept copy (2026-12-18, maintainer's brief: far beyond the Tauri app)
+Settles D34's Edit home.
+**Decision:** Edit Home is a mode of the page, not a side panel. Home folds into one strip per
+section (a fan of its own covers, its name, where it comes from, a switch), about one screen for
+all of it. A drag parts the strips and every change of order glides (D100's mechanics), a held
+strip near the page's edge scrolls the page, and a pen or a finger drags too (D107). A switched-off
+strip stays in its place, dimmed. Every change is kept at once; the bar at the page's foot counts
+what shows, turns all on or off, undoes one step at a time, resets, and Done unfolds the page on the
+section last touched. The look switches are the mood chips and the cover's light behind the
+greeting; the web's card size is dropped, since Home picks each shelf's shape itself (D60 to D63).
+Edit Home opens from an icon in Home's header beside the bell (filled while editing, a click there
+finishes too); History moved out of that spot to Library's header, a labelled button beside Import
+(maintainer's call). On the page, a right-click on a section (not on a card) moves it up or down,
+switches it off with a toast, or opens Edit Home. Home's own rows are sections like YouTube's (`@shortcuts`, `@picks`,
+`@recent`, `@familiar`, `@rotation`, `@latest`, `@hour`); a YouTube shelf is keyed by its kind,
+else its title. The arrangement is `limusic_core::home_layout` (setting `native_home`, carried by
+backups). Every shelf a feed sends is kept for seven days, per account and language: a shelf the
+listener ranked that today's feed has not sent yet stands in from its kept copy, and while one
+ranked above the shelves that came is missing, the feed is read up to three pages ahead. A shelf
+only kept from an earlier feed is ranked once the listener moves it, never because a strip moved
+past it. A mood's feed keeps YouTube's order and none of Home's own rows.
+**Why:** the web's panel listed names beside a page too long to see, so each name had to be matched
+to a shelf somewhere below. And a section moved up showed nothing in its new place until the reader
+had scrolled to wherever YouTube sent it, which read as a move that failed; the maintainer asked
+for that never to happen.
+**Binds:** a new Home row is an `Own` with its key, and a strip (title, about line, mark) in
+`home/edit.rs`; empty, it draws nothing but stays in the list. Home's rows change through
+`relayout`, which measures again only the rows that differ, never a list reset unless the page
+starts over. Keyboard reordering waits for the keyboard focus work (packet I1).

@@ -76,6 +76,7 @@ the pinned crate.
 | `Titlebar.svelte`, `LinkDialog.svelte` | `topbar.rs`: a button in the bar is `plain`, a status with a menu `status_button` + `status_menu`, shown only while its feature is on (`topbar::Status`). The middle field is `topbar::TopSearch`, a `suggest::Host`. A pasted link opens through `palette::link_of` / `open_link` (core's `ytlink::parse`), never a dialog of its own. A badge on a kit `Button`'s child sits inside the child's box: the button clips to it (D77) |
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
+| Edit Home (`HomeLayoutDialog`), a new Home row | `home::Own` with its key and its strip in `home/edit.rs`; the page's rows come from `layout_rows` in the listener's order (`limusic_core::home_layout`) and change through `relayout` (D110). Its switches for the cover's light reach `sky::Sky::set_cover_light` |
 | The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
 | An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero` for `page_width`: the cover at `art_side` in `art_frame` (a shadow all round and a foreground hairline over its edge), the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
 | An artist's header (`routes/artist`) | `DetailPage::artist_header`: the banner over `hero_height`, cropped by `cover_at` under a content mask, the name at `name_size`, D66's `badge`s, round Play, heart, ⋯ (D71) |
@@ -284,6 +285,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 
 ### Lessons
 
+- **A list whose rows can reorder or arrive mid-page diffs its rows, never resets.** Keep the rows
+  as an enum with an identity (`home::Row`), build the new list, and splice only the run between
+  the first and the last row that differ: the rest keep their measured heights, and gpui-fast's
+  splice keeps the reader's row in place when rows land above it (D110, Home).
 - **The first native build is cold: about 30 minutes and 7 GB.** `native/.cargo/config.toml`
   builds into `../target`, the same folder as the Tauri app. Start it early.
 - **Probe frame times: skip the first 3-4 frames after the pointer rests.** They run 2-3x slower

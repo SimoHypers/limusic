@@ -179,12 +179,16 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       play mark without the accent disc
 - [x] From the community (d08e8cb6): the playlist owner's face before their name in the byline, not on the
       cover (D69)
-- [x] Notifications, new in the native app (D88, 95497522): a bell beside History with the unread
+- [x] Notifications, new in the native app (D88, 95497522): a bell in Home's header with the unread
       count, its card listing the update on offer, the update that installed, new releases from
       subscribed artists and reviewers' notes on the listener's Limusic Lyrics
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
-- [ ] Edit Home (after the design pass, D34)
+- [x] Edit Home, new in the native app (D110, 4cedf494): Home folds into a strip per section
+      with its own covers, dragged into order (parting, gliding, scrolling at the edges, by pen
+      and finger too) and switched off in place; undo, reset, all on or off from a bar at the
+      foot; mood chips and the cover's light; a right-click on a section moves or hides it; a
+      shelf moved up shows in its place at once from a copy kept from earlier feeds
 - [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
       chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
       grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
@@ -236,7 +240,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 
 - [x] Day buckets with pinned headings, sleeves over a wash (d4c076f1, 4677365e; merged 41cf2645)
 - [x] Shuffle, Play all, filter
-- [x] Button in Home's header (the Tauri app has no sidebar entry either)
+- [x] Button in Library's header, beside Import (D110; the Tauri app has it in Home's header)
 
 ### Album, playlist and artist pages
 
