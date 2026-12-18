@@ -557,14 +557,18 @@ impl Player {
                 tracing::warn!(error = %e, "video: the crossfade deck refused the video window");
             }
         }
-        // The output deck a plays through, when one was picked: a deck is born on `auto`.
-        if self.decks.audio_device.lock().unwrap().is_some() {
+        // The output deck a plays through, when one was picked: a deck is born on `auto`. Copied
+        // and published under the pick's lock, which [`follow_audio_device`] holds while it moves
+        // the decks, so a pick made meanwhile reaches this deck too.
+        let pick = self.decks.audio_device.lock().unwrap();
+        if pick.is_some() {
             if let Ok(d) = self.decks.a.get_property::<String>("audio-device") {
                 let _ = m.set_property("audio-device", d.as_str());
             }
         }
         spawn_deck_events(&m, deck, self.decks.clone())?;
         let _ = self.decks.b.set(m);
+        drop(pick);
         if let Some(wake) = self.decks.on_new_deck.get() {
             wake();
         }
@@ -1064,7 +1068,8 @@ impl Player {
     /// The pick holds while its output is unplugged: the sound goes to the system's default
     /// meanwhile and comes back when it is plugged in again, where an mpv told to use a missing
     /// output would have nothing to play through. Only a pick changes the output, so a front-end
-    /// that never calls this plays exactly as before.
+    /// that never calls this plays exactly as before. Returns at once, so a window can call it:
+    /// the decks move on a thread of their own, to the latest pick whatever order those run in.
     pub fn set_audio_device(&self, name: Option<&str>) {
         *self.decks.audio_device.lock().unwrap() = Some(name.unwrap_or("auto").to_owned());
         let a = &self.decks.a;
@@ -1083,7 +1088,7 @@ impl Player {
                 tracing::warn!(rc, "mpv will not report outputs plugged in or out");
             }
         });
-        follow_audio_device(&self.decks);
+        follow_soon(&self.decks);
     }
 
     /// The output picked with [`Self::set_audio_device`], `None` for the system's default.
@@ -1603,10 +1608,7 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                     // An output plugged in or out (watched once a front-end picked one). Off this
                     // thread: following it sets properties on both decks.
                     Event::PropertyChange { name: "audio-device-list", .. } => {
-                        let decks = decks.clone();
-                        let _ = std::thread::Builder::new()
-                            .name("mpv-outputs".into())
-                            .spawn(move || follow_audio_device(&decks));
+                        follow_soon(&decks);
                         None
                     }
                     // mpv's own log, at whatever level `request_mpv_log` asked for. Its `prefix`
@@ -1798,14 +1800,26 @@ fn device_target<'a>(wanted: &'a str, present: &[AudioDevice]) -> &'a str {
     }
 }
 
+/// [`follow_audio_device`] on a thread of its own: it sets properties on both decks.
+fn follow_soon(decks: &Arc<Decks>) {
+    let decks = decks.clone();
+    let _ = std::thread::Builder::new()
+        .name("mpv-outputs".into())
+        .spawn(move || follow_audio_device(&decks));
+}
+
 /// Put every deck on the output the pick asks for now, and tell the front-end. Nothing without a
-/// pick, and nothing when the list cannot be read (a pick is never dropped on a failed read).
+/// pick, and nothing when the list cannot be read (a pick is never dropped on a failed read). The
+/// pick stays locked until the decks are moved, so two of these in flight cannot leave them on the
+/// older pick.
 fn follow_audio_device(decks: &Decks) {
-    let Some(wanted) = decks.audio_device.lock().unwrap().clone() else { return };
+    let pick = decks.audio_device.lock().unwrap();
+    let Some(wanted) = pick.as_deref() else { return };
     let mpv = decks.active_mpv();
-    let driver = mpv.get_property::<String>("current-ao").ok();
     let Some(all) = device_list(mpv) else { return };
-    let to = device_target(&wanted, &outputs(&all, driver.as_deref()));
+    // Against every driver's list, not the one playing: a pick that comes back after the sound
+    // fell back to another driver is still found.
+    let to = device_target(wanted, &all);
     for deck in [Some(&decks.a), decks.b.get()].into_iter().flatten() {
         // Setting it reopens the output (mpv's `reload_audio_output`), a short gap: only on a
         // change.
@@ -1815,6 +1829,7 @@ fn follow_audio_device(decks: &Decks) {
             }
         }
     }
+    drop(pick);
     if let Some(f) = decks.on_devices.get() {
         f();
     }
@@ -3105,11 +3120,14 @@ mod tests {
 
     #[test]
     fn an_unplugged_pick_plays_through_the_default_until_it_is_back() {
-        let present = super::outputs(&listed(), None);
+        let all = listed();
         let hdmi = "pipewire/alsa_output.hdmi-stereo";
-        assert_eq!(super::device_target(hdmi, &present), hdmi);
-        assert_eq!(super::device_target("pipewire/bluez_output.headphones", &present), "auto");
-        assert_eq!(super::device_target("auto", &present), "auto");
+        assert_eq!(super::device_target(hdmi, &all), hdmi);
+        assert_eq!(super::device_target("pipewire/bluez_output.headphones", &all), "auto");
+        assert_eq!(super::device_target("auto", &all), "auto");
+        // Found through any driver, so a pick returns even when the sound fell back to another.
+        let pulse = "pulse/alsa_output.analog-stereo";
+        assert_eq!(super::device_target(pulse, &all), pulse);
     }
 
     #[test]

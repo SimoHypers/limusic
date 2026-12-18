@@ -31,6 +31,8 @@ pub struct Outputs {
     /// What the listener picked, kept with the name the system gave it so it can be named while
     /// unplugged. `None` is the system's default.
     picked: Option<AudioDevice>,
+    /// The latest listing asked for: an older one finishing after it is dropped.
+    asked: u64,
 }
 
 struct OutputsModel(Entity<Outputs>);
@@ -51,7 +53,7 @@ fn read(raw: Option<String>) -> Option<AudioDevice> {
 /// Read the pick and hand it to the player, before anything plays. After the `Ui` global.
 pub fn init(state: &Arc<AppState>, cx: &mut App) {
     let picked = read(state.db.get_setting(KEY));
-    let entity = cx.new(|_| Outputs { list: Vec::new(), picked: picked.clone() });
+    let entity = cx.new(|_| Outputs { list: Vec::new(), picked: picked.clone(), asked: 0 });
     cx.set_global(OutputsModel(entity));
     // From the player's own thread; the window hears it as an event (`on_event`).
     let app = state.app.clone();
@@ -59,8 +61,7 @@ pub fn init(state: &Arc<AppState>, cx: &mut App) {
         let _ = app.emit("audio-devices", ());
     });
     if let Some(p) = picked {
-        let st = state.clone();
-        rt::spawn_blocking(move || st.player.set_audio_device(Some(&p.name)));
+        state.player.set_audio_device(Some(&p.name));
     }
 }
 
@@ -75,12 +76,16 @@ pub fn on_event(name: &str, cx: &mut App) {
 pub fn refresh(cx: &mut App) {
     let st = nav::state(cx);
     let entity = model(cx);
+    let asked = entity.update(cx, |o, _| {
+        o.asked += 1;
+        o.asked
+    });
     let job = rt::spawn_blocking(move || st.player.audio_devices());
     cx.spawn(async move |cx| {
         let Ok(list) = job.await else { return };
         cx.update(|cx| {
             let changed = entity.update(cx, |o, cx| {
-                let changed = o.list != list;
+                let changed = o.asked == asked && o.list != list;
                 if changed {
                     o.list = list;
                     cx.notify();
@@ -105,12 +110,11 @@ fn pick(pick: Option<AudioDevice>, cx: &mut App) {
             .set_setting(KEY, &json!({ "name": d.name, "description": d.description }).to_string()),
         None => st.db.delete_setting(KEY),
     }
-    let name = pick.as_ref().map(|d| d.name.clone());
+    st.player.set_audio_device(pick.as_ref().map(|d| d.name.as_str()));
     model(cx).update(cx, |o, cx| {
         o.picked = pick;
         cx.notify();
     });
-    rt::spawn_blocking(move || st.player.set_audio_device(name.as_deref()));
 }
 
 /// The glyph for an output, from what the system calls it.
