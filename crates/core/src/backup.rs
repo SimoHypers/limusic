@@ -79,7 +79,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 47] = [
+pub const NATIVE_KEYS: [&str; 48] = [
     "native_theme",
     "native_mode",
     "native_accent",
@@ -127,6 +127,7 @@ pub const NATIVE_KEYS: [&str; 47] = [
     "native_home",
     "native_skip_back",
     "native_skip_forward",
+    "native_playlist_suggestions_hidden",
 ];
 
 /// The native app's rows that are where it got to or a cache, never carried: recent searches and

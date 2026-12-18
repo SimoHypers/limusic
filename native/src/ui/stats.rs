@@ -1647,7 +1647,7 @@ impl Dates {
     }
 
     /// "Listened since November 22, 2026".
-    fn full(&self, d: NaiveDate) -> String {
+    pub(super) fn full(&self, d: NaiveDate) -> String {
         self.fmt(
             d,
             [
@@ -1675,6 +1675,11 @@ impl Dates {
         } else {
             self.fmt(d, ["%b", "%b", "%b", "%b", "%b", "%-m月", "%-m월"])
         }
+    }
+
+    /// The weekday `d` falls on, in full: "Tuesday".
+    pub(super) fn weekday_of(&self, d: NaiveDate) -> String {
+        render(d, "%A", self.loc)
     }
 
     /// Weekday `d` (0 = Sunday), short or long.

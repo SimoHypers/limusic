@@ -2304,7 +2304,10 @@
 		"by": "Added by",
 		"plays": "Plays",
 		"mine": "Your plays",
-		"duration": "Duration"
+		"duration": "Duration",
+		"added_today": "Today",
+		"added_yesterday": "Yesterday",
+		"added_at": "Added {date} at {time}"
 	},
 	"changelog": {
 		"version": "Version {version}",

@@ -34,6 +34,14 @@ use crate::i18n::{t, tf};
 use crate::model::{Playback, Queue};
 use crate::theme;
 
+pub(super) mod picks;
+
+thread_local! {
+    /// Each artist's "Appears on" shelf, kept for the session: it costs a second browse, and an
+    /// artist page opened again draws it at once.
+    static APPEARS: std::cell::RefCell<HashMap<String, Vec<BrowseItem>>> = Default::default();
+}
+
 enum Data {
     Album(AlbumPage),
     Playlist(PlaylistPage),
@@ -52,6 +60,12 @@ enum Row {
     Shelf(usize),
     /// An artist's description, after their shelves.
     About,
+    /// Other artists' releases the artist is on, with their own releases' shelves.
+    Appears,
+    /// The suggestions under a playlist of yours: the card's header, a suggestion, its foot.
+    PicksHead,
+    Pick(usize),
+    PicksFoot,
     Footer,
 }
 
@@ -143,6 +157,14 @@ pub struct DetailPage {
     spotify: Option<bool>,
     /// An "Update from Spotify" of this playlist is running.
     spotify_busy: bool,
+    /// The suggestions under a playlist of yours, and the dock the shell draws for them.
+    picks: Option<picks::Picks>,
+    pub(super) dock: Entity<picks::Dock>,
+    /// The row a suggestion just landed in, lit for a moment, and how far that has faded.
+    landed: Option<usize>,
+    land_t: f32,
+    /// The artist's "Appears on" shelf, once fetched.
+    appears: Vec<BrowseItem>,
 }
 
 impl DetailPage {
@@ -181,9 +203,13 @@ impl DetailPage {
         let list = ListState::new(1, ListAlignment::Top, px(800.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
-            if ev.visible_range.end + 20 >= ev.count {
-                let _ = this.update(cx, |this, cx| this.load_more(cx));
-            }
+            let end = ev.visible_range.end;
+            let _ = this.update(cx, |this, cx| {
+                this.saw_picks(end, cx);
+                if end + 20 >= ev.count {
+                    this.load_more(cx);
+                }
+            });
         });
         let mut me = DetailPage {
             state,
@@ -237,6 +263,14 @@ impl DetailPage {
             },
             spotify,
             spotify_busy: false,
+            picks: None,
+            dock: {
+                let page = cx.entity();
+                cx.new(|cx| picks::Dock::new(&page, cx))
+            },
+            landed: None,
+            land_t: 1.,
+            appears: Vec::new(),
         };
         me.load(cx);
         me
@@ -298,10 +332,12 @@ impl DetailPage {
                         // The queue may already play this page: the header's shuffle control
                         // needs its mode now, not at the next queue event.
                         this.read_shuffle(cx);
+                        this.load_appears(cx);
                     }
                     Err(e) => this.error = Some(e),
                 }
                 this.layout();
+                this.start_picks(cx);
                 // A sort kept here (Most played, a reversed own order) covers the whole list, as
                 // picking it does.
                 if this.sorting() {
@@ -336,7 +372,16 @@ impl DetailPage {
         let mut rows = vec![Row::Header];
         if let Some(Data::Artist(a)) = &self.data {
             rows.push(Row::Songs);
-            rows.extend((0..a.sections.len()).map(Row::Shelf));
+            // With the releases, ahead of the related artists.
+            let n = a.sections.len();
+            let artists =
+                a.sections.iter().position(|s| s.items.iter().all(|i| i.kind == "artist"));
+            let at = artists.unwrap_or(n);
+            rows.extend((0..at).map(Row::Shelf));
+            if !self.appears.is_empty() {
+                rows.push(Row::Appears);
+            }
+            rows.extend((at..n).map(Row::Shelf));
             if a.description.as_deref().is_some_and(|d| !d.trim().is_empty()) {
                 rows.push(Row::About);
             }
@@ -353,6 +398,13 @@ impl DetailPage {
         rows.extend(order.filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
         if rows.len() > at {
             rows.insert(at, Row::Columns);
+        }
+        if let Some(p) = self.picks.as_ref().filter(|_| self.picks_inline()) {
+            rows.push(Row::PicksHead);
+            if !p.hidden {
+                rows.extend((0..p.items.len()).map(Row::Pick));
+                rows.push(Row::PicksFoot);
+            }
         }
         rows.extend((0..shelves).map(Row::Shelf));
         rows.push(Row::Footer);
@@ -459,6 +511,38 @@ impl DetailPage {
                 cx.notify();
             },
         );
+    }
+
+    /// The artist's "Appears on" shelf (#456), fetched after the page paints: it costs a second
+    /// browse, once a session per artist. Releases already on the artist's own shelves (a single
+    /// they co-lead) are dropped. A failure leaves the shelf off.
+    fn load_appears(&mut self, cx: &mut Context<Self>) {
+        let (Some(Data::Artist(a)), Page::Artist(id)) = (&self.data, &self.page) else { return };
+        if let Some(hit) = APPEARS.with_borrow(|m| m.get(id).cloned()) {
+            self.appears = hit;
+            return;
+        }
+        let Some(songs) = a.top_songs_id.clone() else { return };
+        let own: std::collections::HashSet<String> =
+            a.sections.iter().flat_map(|s| s.items.iter().map(|i| i.id.clone())).collect();
+        let (st, id) = (self.state.clone(), id.clone());
+        let artist = id.clone();
+        let job = async move {
+            let client = limusic_core::pages::metadata_client(&st)?;
+            st.it.artist_appears_on(client, &artist, &songs).await.map_err(|e| e.to_string())
+        };
+        fetch(cx, job, move |this, got, cx| {
+            let items: Vec<BrowseItem> = match got {
+                Ok(items) => items.into_iter().filter(|i| !own.contains(&i.id)).collect(),
+                Err(e) => return tracing::warn!("appears on: {e}"),
+            };
+            APPEARS.with_borrow_mut(|m| m.insert(id, items.clone()));
+            if !items.is_empty() {
+                this.appears = items;
+                this.relayout();
+                cx.notify();
+            }
+        });
     }
 
     fn songs(&self) -> &[SongItem] {
@@ -645,7 +729,10 @@ impl DetailPage {
             let ix = self
                 .rows
                 .iter()
-                .position(|r| matches!(r, Row::Track(i) if *i > at) || matches!(r, Row::Footer))
+                .position(|r| {
+                    matches!(r, Row::Track(i) if *i > at)
+                        || matches!(r, Row::PicksHead | Row::Footer)
+                })
                 .unwrap_or(self.rows.len());
             self.rows.insert(ix, Row::Track(at));
             self.list.splice(ix..ix, 1);
@@ -2294,11 +2381,16 @@ impl DetailPage {
                     mine: self.plays.as_ref().and_then(|p| p.get(&song.video_id).copied()),
                     dates: self.dates,
                 });
+                // A suggestion that just went in: lit, fading out (`primary/15`).
+                let glow = (self.landed == Some(i) && self.land_t < 1.).then(|| {
+                    let tint = cx.theme().primary.opacity(0.15 * (1. - self.land_t));
+                    div().absolute().inset_0().rounded(theme::radius_lg()).bg(tint)
+                });
                 div()
                     .map(|d| if album { d.px_6() } else { d.px_4() })
                     // A YouTube sort is in the air: these are the old order (`opacity-50`).
                     .when(self.resorting, |d| d.opacity(0.5))
-                    .child(tracks::track_row(
+                    .child(div().relative().children(glow).child(tracks::track_row(
                         SharedString::from(format!("track-{i}")),
                         song,
                         RowOpts {
@@ -2321,6 +2413,24 @@ impl DetailPage {
                                 this.update(cx, |this, cx| this.play(Some(i), false, None, cx));
                             }
                         },
+                    )))
+                    .into_any_element()
+            }
+            r @ (Row::PicksHead | Row::Pick(_) | Row::PicksFoot) => self.picks_row(r, window, cx),
+            Row::Appears => {
+                let n = self.shelves().len();
+                let scroll = cards::shelf_scroll(&mut self.shelf_scroll, n);
+                div()
+                    .pt_8()
+                    .child(cards::shelf(
+                        "detail-appears",
+                        &t("artist.appears_on"),
+                        &self.appears,
+                        cards::Shape::Cards,
+                        None,
+                        &scroll,
+                        window,
+                        cx,
                     ))
                     .into_any_element()
             }
@@ -3131,6 +3241,9 @@ impl Render for DetailPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Hover copies follow their rows as the list scrolls (D85).
         super::hover::follow_list(&self.list);
+        let id = SharedString::from(format!("landed-{}", cx.entity_id()));
+        self.land_t =
+            motion::arrive(id, self.landed, motion::CARD_ZOOM, &motion::enter(cx), window, cx);
         // The pinned column header says what it covers of the list.
         hover::uncover();
         let album = matches!(self.data, Some(Data::Album(_)));

@@ -265,6 +265,7 @@ icons!(
     Key01Icon,
     KeyboardIcon,
     LastFmIcon,
+    LayerAddIcon,
     LibraryIcon,
     Link01Icon,
     Link04Icon,
