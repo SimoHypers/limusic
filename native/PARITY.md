@@ -272,7 +272,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       cells centred (09d95a77)
 - [ ] Rows' like and dislike buttons (the web reveals them on hover; ours shows the liked mark and
       leaves rating to the menu)
-- [ ] Date added's full date and time on hover
+- [x] Date added's full date and time on hover; past the Tauri app (D113): recent ones read Today,
+      Yesterday or the weekday, and Added by names who (746e54a6)
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
@@ -280,13 +281,14 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Now playing pill on the playlist page (build it as D47 says)
 - [x] Edit and delete playlist (8aa6a7cc)
 - [ ] Drag to reorder
-- [ ] Suggestions
-- [ ] Appears on
+- [x] Suggestions: the shelf at the list's foot and the corner dock with its tray; past the Tauri
+      app (D113), a pick's place goes to the next suggestion, the song lands lit (746e54a6)
+- [x] Appears on, with the releases ahead of the related artists, kept for the session (746e54a6)
 - [x] Block artist (68072505)
 - [x] Share
 - [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Dynamic shuffle (789b0818)
-- [ ] Explicit mark
+- [x] Explicit mark on rows (1a359b46), saying Explicit on hover (746e54a6)
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
 

@@ -1400,6 +1400,11 @@ impl Render for Shell {
             (Page::Album(_) | Page::Playlist(_), Some(d)) => Some(d.read(cx).select_bar.clone()),
             _ => None,
         };
+        // A playlist's suggestions dock, above the hover layer as well.
+        let dock = match (&page, &self.detail) {
+            (Page::Playlist(_), Some(d)) => Some(d.read(cx).dock.clone()),
+            _ => None,
+        };
         let page_view = match (&page, &self.detail) {
             (Page::Search, _) => AnyView::from(self.search.clone()),
             (Page::Library, _) => AnyView::from(self.library.clone()),
@@ -1550,6 +1555,7 @@ impl Render for Shell {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
             .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
+            .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
             .when(np > 0., |d| {
                 d.child(
                     div()

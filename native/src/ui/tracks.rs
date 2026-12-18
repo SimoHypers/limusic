@@ -372,7 +372,19 @@ pub struct RowOpts {
     /// An artist's own page: a song by them alone names its album under the title, where their
     /// name would only repeat the page's.
     pub album: bool,
+    /// A suggestion's Add pill after the ⋯ (`PlaylistSuggestions`), and whether the song just went
+    /// in. Its click is the row's `on_add`.
+    pub add: Option<bool>,
+    /// Drawn in place by a panel of its own (`motion::hovered`), not through the hover layer: the
+    /// pill lights from its own hover.
+    pub in_place: bool,
+    /// On the suggestions' card (`bg-muted/40`): its lit copy is painted on the card's tint, not
+    /// the page's.
+    pub card: bool,
 }
+
+/// What a suggestion's Add pill runs.
+pub type OnAdd = Rc<dyn Fn(&mut App)>;
 
 /// What a row under a column header shows beyond the song itself.
 #[derive(Clone, Copy)]
@@ -408,6 +420,19 @@ pub fn track_row(
     cx: &App,
     on_play: impl Fn(&ClickEvent, &mut App) + 'static,
 ) -> AnyElement {
+    pick_row(id, song, opts, from, None, cx, on_play)
+}
+
+/// [`track_row`] with a suggestion's Add pill (`opts.add`) running `on_add`.
+pub fn pick_row(
+    id: impl Into<ElementId>,
+    song: &SongItem,
+    opts: RowOpts,
+    from: From,
+    on_add: Option<OnAdd>,
+    cx: &App,
+    on_play: impl Fn(&ClickEvent, &mut App) + 'static,
+) -> AnyElement {
     let id: ElementId = id.into();
     let (copy, key) = (song.clone(), id.clone());
     let draw: Draw = Rc::new(move |look, _, cx| {
@@ -418,7 +443,7 @@ pub fn track_row(
     let menu_song = song.clone();
     // Dropped on a playlist in the sidebar, it goes in (D73).
     let dragged = super::sidebar::Dragged { songs: vec![song.clone()] };
-    let row = row_face(&id, song, opts, Look::REST, true, None, cx)
+    let row = row_face_with(&id, song, opts, Look::REST, true, None, on_add, cx)
         .on_click(move |ev, _, cx| on_play(ev, cx))
         .on_drag(dragged, |d, grab, _, cx| {
             let song = d.songs.first().cloned().unwrap_or_default();
@@ -443,7 +468,23 @@ pub(super) fn row_face(
     base: Option<Hsla>,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
+    row_face_with(id, song, opts, look, live, base, None, cx)
+}
+
+/// [`row_face`] with the Add pill's click.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn row_face_with(
+    id: &ElementId,
+    song: &SongItem,
+    opts: RowOpts,
+    look: Look,
+    live: bool,
+    base: Option<Hsla>,
+    on_add: Option<OnAdd>,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
+    let base = base.map(|b| if opts.card { b.blend(theme.muted.opacity(0.4)) } else { b });
     let (muted, primary, wash, fg) =
         (theme.muted_foreground, theme.primary, theme.accent, theme.foreground);
     let t = look.t;
@@ -566,7 +607,7 @@ pub(super) fn row_face(
                 // track came from, and the title keeps its whole width to truncate in.
                 // The narrow queue panel drops it (`hideRating`): the queue is not where you
                 // decide what to listen to.
-                .when(song.explicit && !opts.queue, |d| d.child(explicit_mark(14., muted)))
+                .when(song.explicit && !opts.queue, |d| d.child(explicit(id, live, muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
@@ -619,6 +660,102 @@ pub(super) fn row_face(
             ),
             None => d.children(length).child(more),
         })
+        .children(opts.add.map(|added| add_pill(id, added, live, opts.in_place, on_add, cx)))
+}
+
+/// The explicit mark before the artist, saying what it is on hover (the page's row; its copy and
+/// the web's draw it bare).
+fn explicit(id: &ElementId, live: bool, colour: Hsla) -> AnyElement {
+    let mark = explicit_mark(14., colour);
+    if !live {
+        return mark.into_any_element();
+    }
+    div()
+        .id(SharedString::from(format!("{id}-explicit")))
+        .flex_none()
+        .flex()
+        .child(mark)
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new(t("a11y.explicit")).build(window, cx)
+        })
+        .into_any_element()
+}
+
+/// A suggestion's Add pill (`PlaylistSuggestions`' trailing button): always shown, as adding is
+/// what the shelf is for; filled once the song is in. On a page the row's lit copy draws it lit
+/// when the pointer is on it (as a link, D24); in a panel of its own it fades in place.
+fn add_pill(
+    id: &ElementId,
+    added: bool,
+    live: bool,
+    in_place: bool,
+    on_add: Option<OnAdd>,
+    cx: &App,
+) -> AnyElement {
+    let key = SharedString::from(format!("{id}-add"));
+    let theme = cx.theme();
+    let (fg, border, primary, on_primary) =
+        (theme.foreground, theme.border, theme.primary, theme.primary_foreground);
+    let look = move |lit: f32| {
+        let lit = if added { 1. } else { lit };
+        let ink = fg.blend(on_primary.opacity(lit));
+        div()
+            .flex_none()
+            .ml_1()
+            .h_8()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .rounded(theme::radius_4xl())
+            .border_1()
+            .border_color(border.blend(primary.opacity(lit)))
+            .bg(primary.opacity(lit))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .child(
+                icon(if added { "Tick02Icon" } else { "PlusSignIcon" })
+                    .size(px(14.))
+                    .text_color(ink),
+            )
+            .child(if added { t("library.suggestion_added") } else { t("common.add") })
+    };
+    if !live {
+        let lit = LINK.with_borrow(|l| l.as_ref() == Some(&key));
+        return look(if lit { 1. } else { 0. }).into_any_element();
+    }
+    let click = move |cx: &mut App| {
+        // The page may go on before the pointer leaves: nothing stays lit for its row.
+        LINK.set(None);
+        if let Some(add) = on_add.as_ref().filter(|_| !added) {
+            add(cx)
+        }
+    };
+    let quiet = |el: gpui::Stateful<Div>| {
+        el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    };
+    if in_place {
+        let el = key.clone();
+        return motion::hovered(key, move |h, _, _| {
+            h.track(quiet(look(h.t).id(el)))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    click(cx)
+                })
+                .into_any_element()
+        })
+        .into_any_element();
+    }
+    quiet(look(0.).id(key.clone()))
+        .cursor_pointer()
+        .on_hover(link_hover(key))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            click(cx)
+        })
+        .into_any_element()
 }
 
 /// A row's cells under the column header, one per column whether it has a value or not, so none
@@ -651,15 +788,35 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
                 })
                 .into_any_element()
             }
+            // The day it went in, in words while it is recent; the full date and time on hover.
             Col::Added => {
-                let day = song.added_at.and_then(|at| {
-                    use chrono::TimeZone as _;
-                    chrono::Local.timestamp_opt(at, 0).single().map(|d| d.date_naive())
-                });
-                text(col, day.map(|d| c.dates.medium(d)).unwrap_or_default()).into_any_element()
+                use chrono::TimeZone as _;
+                let at = song.added_at.and_then(|at| chrono::Local.timestamp_opt(at, 0).single());
+                let Some(at) = at else { return text(col, String::new()).into_any_element() };
+                let day = at.date_naive();
+                let cell = text(col, added_label(day, chrono::Local::now().date_naive(), &c.dates));
+                if !live {
+                    return cell.into_any_element();
+                }
+                let full = tf(
+                    "columns.added_at",
+                    &[("date", &c.dates.full(day)), ("time", &c.dates.clock(at.timestamp()))],
+                );
+                cell.id(SharedString::from(format!("{id}-added")))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    })
+                    .into_any_element()
             }
-            // Several members' avatars overlap on a Taste Match row, three at most.
+            // Several members' avatars overlap on a Taste Match row, three at most; who on hover.
             Col::By => div()
+                .id(SharedString::from(format!("{id}-by")))
+                .when_some(song.added_by.clone().filter(|_| live), |d, who| {
+                    let who = tf("library.added_by", &[("user", &who)]);
+                    d.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(who.clone()).build(window, cx)
+                    })
+                })
                 .flex_none()
                 .w(px(col.width()))
                 .flex()
@@ -680,6 +837,21 @@ fn cells(id: &ElementId, song: &SongItem, c: Cells, live: bool, cx: &App) -> Vec
             }
         })
         .collect()
+}
+
+/// Date added as a row shows it: "Today", "Yesterday", the weekday for the rest of the week, then
+/// the date ("Aug 17, 2025"). A day ahead of this clock reads as a date.
+fn added_label(
+    day: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+    dates: &super::stats::Dates,
+) -> String {
+    match (today - day).num_days() {
+        0 => t("columns.added_today"),
+        1 => t("columns.added_yesterday"),
+        2..=6 => dates.weekday_of(day),
+        _ => dates.medium(day),
+    }
 }
 
 thread_local! {
@@ -703,19 +875,8 @@ fn link(
         let lit = LINK.with_borrow(|l| l.as_ref() == Some(&key));
         return el.when(lit, |d| d.text_color(fg).underline()).into_any_element();
     }
-    let hovered = key.clone();
-    el.id(key)
-        .on_hover(move |on, _, cx| {
-            let changed = LINK.with_borrow_mut(|l| match on {
-                true => l.replace(hovered.clone()).as_ref() != Some(&hovered),
-                // Only its own: the next link may have taken it in the same move.
-                false => l.take_if(|k| *k == hovered).is_some(),
-            });
-            if changed {
-                let layer = cx.global::<nav::Ui>().hover.entity_id();
-                cx.notify(layer);
-            }
-        })
+    el.id(key.clone())
+        .on_hover(link_hover(key))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -724,6 +885,22 @@ fn link(
             go(cx)
         })
         .into_any_element()
+}
+
+/// Tells the hover layer the pointer came onto or left the link `key`, so the row's copy draws it
+/// lit.
+fn link_hover(key: SharedString) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    move |on, _, cx| {
+        let changed = LINK.with_borrow_mut(|l| match on {
+            true => l.replace(key.clone()).as_ref() != Some(&key),
+            // Only its own: the next link may have taken it in the same move.
+            false => l.take_if(|k| *k == key).is_some(),
+        });
+        if changed {
+            let layer = cx.global::<nav::Ui>().hover.entity_id();
+            cx.notify(layer);
+        }
+    }
 }
 
 /// The artist line under a table row's title (`ArtistLine.svelte`): each artist with a channel
@@ -895,13 +1072,25 @@ pub(super) fn suggested_mark(id: &ElementId, cx: &App) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{clip, square};
+    use super::{added_label, clip, square};
 
     #[test]
     fn a_banner_is_asked_for_square() {
         let banner = "https://lh3.googleusercontent.com/abc=w1440-h600-p-l90-rj";
         assert_eq!(square(banner), "https://lh3.googleusercontent.com/abc=w48-h48-p-l90-rj");
         assert_eq!(square("/home/me/art.jpg"), "/home/me/art.jpg");
+    }
+
+    #[test]
+    fn date_added_reads_in_words_for_a_week() {
+        let dates = crate::ui::stats::Dates::new("en");
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let today = day(18);
+        assert_eq!(added_label(day(18), today, &dates), crate::i18n::t("columns.added_today"));
+        assert_eq!(added_label(day(17), today, &dates), crate::i18n::t("columns.added_yesterday"));
+        assert_eq!(added_label(day(15), today, &dates), "Tuesday");
+        assert_eq!(added_label(day(11), today, &dates), "Dec 11, 2026");
+        assert_eq!(added_label(day(19), today, &dates), "Dec 19, 2026");
     }
 
     #[test]
