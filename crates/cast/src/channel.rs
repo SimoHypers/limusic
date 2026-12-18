@@ -298,7 +298,8 @@ async fn run<S>(
     let mut last_heard = Instant::now();
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
     let mut tick = tokio::time::interval(Duration::from_millis(200));
-    let mut poll = tokio::time::interval(STATUS_POLL);
+    // A backstop: the handshake asks for the status itself, so the first poll waits a period.
+    let mut poll = tokio::time::interval_at(tokio::time::Instant::now() + STATUS_POLL, STATUS_POLL);
 
     let opened = async {
         link.write(NS_CONNECTION, PLATFORM, connect_payload()).await?;
