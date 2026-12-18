@@ -1301,6 +1301,8 @@ impl Editor {
         let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
         let next = self.next_word();
         let readings = self.readings_of(line).cloned();
+        // Mid-take, the words still to tap read as untimed: their old timings are about to go.
+        let redo = self.pass.as_deref().filter(|_| self.retaking()).map(|p| &p[self.tap_count()..]);
         let mut row = div()
             .w_full()
             .flex()
@@ -1315,7 +1317,7 @@ impl Editor {
             let up_next = next == Some(k) && self.active(cx);
             let color = if lit {
                 primary
-            } else if w.timed() {
+            } else if w.timed() && !redo.is_some_and(|r| r.contains(&k)) {
                 fg
             } else {
                 muted.opacity(0.75)
