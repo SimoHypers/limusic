@@ -31,6 +31,8 @@ import {
 	MAX_SEARCHES,
 	orderLibrary,
 	placePick,
+	railLibrary,
+	railPlaylists,
 	recentItems,
 	removePick,
 	resetHome,
@@ -461,6 +463,35 @@ const qs = (x: { searches: { q: string }[] }) => x.searches.map((s) => s.q).join
 	ok(dirty.hiddenPlaylists.length === 0, 'and a non-array stays empty');
 	// An id this build never rendered is kept: a newer build may have written it.
 	ok(hydrate({ hiddenParts: ['from_the_future'] }).hiddenParts.length === 1, 'unknown ids are kept');
+}
+
+// --- the rail's list: what it can draw a row for, and anything kept out of it ---------------------
+{
+	const p = empty();
+	const lib = [item('L1'), item('L2'), item('L3')];
+	togglePin(p, 'L2');
+	toggleSaved(p, item('S1')); // saved on this machine, never in the library feed
+	ok(
+		ids(railLibrary(p, lib)).join() === 'L2,S1,L1,L3',
+		'the rail list is the pinned one, this machine saves, then the library'
+	);
+	ok(ids(railPlaylists(p, lib)).join() === 'L2,S1,L1,L3', 'with nothing hidden it draws all of it');
+
+	// A pinned playlist: out of the rail while hidden, still in the list the ⋯ menu asks about, and
+	// back in the same place once it is switched on again.
+	toggleHiddenPlaylist(p, 'L2');
+	ok(ids(railPlaylists(p, lib)).join() === 'S1,L1,L3', 'a hidden playlist is out of the rail');
+	ok(ids(railLibrary(p, lib)).join() === 'L2,S1,L1,L3', 'but the menu still has the row to show again');
+	toggleHiddenPlaylist(p, 'L2');
+	ok(ids(railPlaylists(p, lib)).join() === 'L2,S1,L1,L3', 'switched back on, it returns to its place');
+
+	// A playlist browsed from a search result and never saved is owned and nowhere in the rail, so
+	// the menu must not offer a toggle that writes an id nothing hides.
+	ok(!ids(railLibrary(p, lib)).includes('UNSAVED'), 'a playlist the rail has no row for is not in it');
+
+	// Un-saving takes it out of the rail too: the list is read, not remembered.
+	toggleSaved(p, item('S1'));
+	ok(!ids(railPlaylists(p, lib)).includes('S1'), 'an unsaved local playlist leaves the rail');
 }
 
 // --- recent searches from a linked device (the phone's SearchState.merge) ---------------------------

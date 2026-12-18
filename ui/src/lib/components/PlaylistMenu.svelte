@@ -38,6 +38,7 @@
 		ownedByUser,
 		removeFromLibrary,
 		isSynced,
+		library,
 		loadLibraryExtras,
 		openShare,
 		personal,
@@ -48,7 +49,7 @@
 		togglePlaylistInSidebar,
 		toggleSaved
 	} from '$lib/player.svelte';
-	import { hiddenPlaylistIds } from '$lib/personal';
+	import { railLibrary } from '$lib/personal';
 
 	let {
 		item,
@@ -69,7 +70,12 @@
 	const pinned = $derived(personal.pins.includes(item.id));
 	// Out of the rail's list but still in the library: the menu's way back in, since a hidden row
 	// offers no ⋯ of its own.
-	const hiddenInRail = $derived(hiddenPlaylistIds(personal).has(item.id));
+	const hiddenInRail = $derived(personal.hiddenPlaylists.includes(item.id));
+	// The rail can only draw a row for a playlist it has: what was saved on this machine and what the
+	// library holds. Asked of that list rather than of `owned`, since an owned playlist browsed from
+	// a search result and never saved has no row to hide, and a toggle that writes an id nothing
+	// hides is a control that lies. Hidden one is still in it, so this is also the way back.
+	const inRail = $derived(railLibrary(personal, library.items).some((pl) => pl.id === item.id));
 	// Already on the home grid: the menu offers the way out rather than a second copy.
 	const isPick = $derived(personal.picks.some((p) => p.id === item.id));
 	// A synced row is on the account too, and dropping only the local copy would leave the card on
@@ -261,7 +267,7 @@
 		<!-- Off the rail, never out of the library: the playlist keeps its page, its pins and its
 		     place in Library, and this row is how it comes back. Only for a playlist the rail can
 		     show at all — one from a search result that was never saved has no row to hide. -->
-		{#if item.kind === 'playlist' && (inLib || owned)}
+		{#if item.kind === 'playlist' && inRail}
 			<button
 				class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent/10"
 				onclick={(e) => run(e, () => togglePlaylistInSidebar(item.id))}

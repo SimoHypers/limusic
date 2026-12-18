@@ -45,10 +45,10 @@ export type Personal = {
 	/** Pinned sidebar playlists, at most MAX_PINS; array order is display order. */
 	pins: string[];
 	/**
-	 * Sidebar chrome switched off, by id: `title` (the app's name), `theme` (the light/dark switch)
-	 * and `discord` (the invite button), tested in `Sidebar.svelte` and switched in Settings ▸ General
-	 * ▸ Sidebar. The rail itself is never one of these: collapsing it is the toggle button's job, and
-	 * hiding that button would strand anyone who did.
+	 * Sidebar chrome switched off, by id: `theme` (the light/dark switch, drawn by `Sidebar.svelte`)
+	 * and `discord` (the invite button, same). Both are switched in Settings ▸ General ▸ Sidebar.
+	 * Neither the rail itself nor the app's name is one of these: collapsing the rail is the toggle
+	 * button's job, and hiding that button would strand anyone who did.
 	 */
 	hiddenParts: string[];
 	/**
@@ -141,8 +141,9 @@ export function hydrate(raw: unknown): Personal {
 	if (Array.isArray(o.pins)) {
 		base.pins = o.pins.filter((p) => typeof p === 'string').slice(0, MAX_PINS);
 	}
-	// Not checked against `SIDEBAR_PARTS`: an id this build doesn't know hides nothing, and dropping
-	// it would forget a part added by a newer build the moment an older one wrote the blob.
+	// Not checked against the two ids `Sidebar.svelte` tests: an id this build doesn't know hides
+	// nothing, and dropping it would forget a part added by a newer build the moment an older one
+	// wrote the blob.
 	if (Array.isArray(o.hiddenParts)) {
 		base.hiddenParts = o.hiddenParts.filter((k) => typeof k === 'string');
 	}
@@ -403,6 +404,24 @@ export function orderLibrary(items: BrowseItem[], p: Personal): BrowseItem[] {
 		)
 		.map(({ item }) => item);
 	return [...pinned, ...rest];
+}
+
+/**
+ * The rail's list before the playlists switched off in Settings are dropped: what was saved on this
+ * machine and what the library holds, pinned first. A hidden playlist is still in this one, which
+ * is why the ⋯ menu asks about it: the hidden row is exactly the one that needs its way back.
+ */
+export function railLibrary(p: Personal, items: BrowseItem[]): BrowseItem[] {
+	return orderLibrary(mergeSaved(p, items, 'playlist'), p);
+}
+
+/**
+ * What the rail draws: [`railLibrary`] with the hidden playlists out. Filtered after the ordering,
+ * so one that is switched back on returns to the place it left.
+ */
+export function railPlaylists(p: Personal, items: BrowseItem[]): BrowseItem[] {
+	const hidden = hiddenPlaylistIds(p);
+	return railLibrary(p, items).filter((pl) => !hidden.has(pl.id));
 }
 
 // --- Home arrangement ---------------------------------------------------------------------------
