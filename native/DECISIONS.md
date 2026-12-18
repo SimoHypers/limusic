@@ -2125,6 +2125,26 @@ later.
 **Binds:** as D94 says: a drag claims `TouchDragEvent` at `Started` with `window.prevent_default()`,
 as gpui-base's slider does. A new drag is not done until it works by pen or finger as well.
 
+### D108. A playlist on this machine travels as a playlist file, read without the network (2026-12-18, packet C1: local playlists past the Tauri app)
+**Decision:** a playlist kept on this machine exports as M3U8 (its ⋮, Export as file) and any
+playlist file imports as a new one here (New playlist's Import a file, an empty Playlists tab, or a
+file dropped on the window). Each entry carries `#EXTINF` (length, "Artists - Title"), so any
+player lists it; a YouTube entry is `https://music.youtube.com/watch?v=<id>` with a
+`#EXTLIMUSIC:<row JSON>` line before it, so another Limusic gets the cover, album and artist links
+back; a file on this disk is its path. The engine half is `limusic_core::m3u`. The engine's own
+English labels for these playlists and On Repeat ("12 songs") are reworded in `model::relabel` as
+they enter the library, as the web's `api.ts` does.
+**Why:** the Tauri app left export and import out (#251), so a playlist made on one computer stayed
+there unless the whole profile moved with a backup. M3U is what every player reads, and the
+`#EXTLIMUSIC` line costs other players nothing.
+**Binds:** an import sends nothing to YouTube: an entry is a video id, a row, or a file the Local
+tab's scan already knows (its title and cover come from the scan, never the file). A row from a
+file is trusted only as far as it must be: it is taken only when it names the same video as its
+link, only the song's own fields are kept (never a place in a playlist, a queue mark, a rating, a
+library token or a collaborator), and a picture only from Google's image hosts, so a passed-around
+file cannot make the app fetch from anywhere else. Anything that later writes or reads playlist
+files (a YouTube playlist's export, the phone app) keeps this format.
+
 ### D110. Edit Home folds Home into its sections, and a moved shelf holds its place from a kept copy (2026-12-18, maintainer's brief: far beyond the Tauri app)
 Settles D34's Edit home.
 **Decision:** Edit Home is a mode of the page, not a side panel. Home folds into one strip per
