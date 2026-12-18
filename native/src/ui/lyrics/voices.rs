@@ -207,7 +207,8 @@ pub fn guess_line(lines: &[LyricLine], i: usize) -> Vec<LyricWord> {
         }
     }
     let total: u32 = pieces.iter().map(|(_, w)| w).sum();
-    let gap = end.saturating_sub(start).max(100) as f64;
+    // `end` is always past `start`; cues a few ms apart give the words that little.
+    let gap = (end - start) as f64;
     let sung = (total as f64 * 80.).max(1000.).min(gap * 0.875);
     let mut at = start as f64;
     let n = pieces.len();
@@ -324,5 +325,11 @@ mod tests {
         assert!(g[1][3].start_ms < 5000 + 875, "never past 7/8 of a one-second gap");
         assert!(g[2].is_empty() && g[3].is_empty() && g[5].is_empty());
         assert_eq!(g[4].last().unwrap().end_ms, 9000 + 3500, "the last line gets a few seconds");
+        let tight = guess(&[at(Some(1000), "a b c d"), at(Some(1010), "next")]);
+        assert!(
+            tight[0].iter().all(|w| w.start_ms <= w.end_ms && w.end_ms <= 1010),
+            "cues 10 ms apart keep every word inside them: {:?}",
+            tight[0]
+        );
     }
 }
