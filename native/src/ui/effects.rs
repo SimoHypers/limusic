@@ -141,6 +141,33 @@ fn here(s: Sound, room: bool) -> Sound {
     Sound { speed: if room { 1. } else { s.speed }, ..s }
 }
 
+/// Apply `next` now: shown at once, sent to the engine, and on a refusal put back to what the
+/// engine actually plays. The dialog and the episode's speed chip (`episode.rs`) both set it here.
+pub(super) fn apply(playback: &Entity<Playback>, next: Sound, cx: &mut App) {
+    let next = here(next, Effects::in_room(cx));
+    playback.update(cx, |p, cx| {
+        (p.speed, p.semitones, p.reverb) = (next.speed, next.semitones, next.reverb);
+        cx.notify();
+    });
+    let st = nav::state(cx);
+    let job = rt::spawn(async move {
+        let got = st.set_playback_params(next.speed, next.semitones, next.reverb).await;
+        got.map_err(|e| (e, st.player.playback_params()))
+    });
+    let playback = playback.clone();
+    cx.spawn(async move |cx| {
+        let Ok(Err((e, (speed, semitones, reverb)))) = job.await else { return };
+        let _ = cx.update(|cx| {
+            playback.update(cx, |p, cx| {
+                (p.speed, p.semitones, p.reverb) = (speed, semitones, reverb);
+                cx.notify();
+            });
+            toast::error(cx, e);
+        });
+    })
+    .detach();
+}
+
 /// The saved presets, or `Err` when what is stored cannot be read: saving is then off, so it can
 /// never overwrite them (`readEffectPresets`).
 fn read_presets(raw: Option<&str>) -> Result<Vec<Preset>, ()> {
@@ -485,31 +512,8 @@ impl Effects {
         together::model(cx).read(cx).in_room()
     }
 
-    /// Apply `next` now: shown at once, sent to the engine, and on a refusal put back to what the
-    /// engine actually plays.
     fn commit(&mut self, next: Sound, cx: &mut Context<Self>) {
-        let next = here(next, Self::in_room(cx));
-        self.playback.update(cx, |p, cx| {
-            (p.speed, p.semitones, p.reverb) = (next.speed, next.semitones, next.reverb);
-            cx.notify();
-        });
-        let st = nav::state(cx);
-        let job = rt::spawn(async move {
-            let got = st.set_playback_params(next.speed, next.semitones, next.reverb).await;
-            got.map_err(|e| (e, st.player.playback_params()))
-        });
-        let playback = self.playback.clone();
-        cx.spawn(async move |_, cx| {
-            let Ok(Err((e, (speed, semitones, reverb)))) = job.await else { return };
-            let _ = cx.update(|cx| {
-                playback.update(cx, |p, cx| {
-                    (p.speed, p.semitones, p.reverb) = (speed, semitones, reverb);
-                    cx.notify();
-                });
-                toast::error(cx, e);
-            });
-        })
-        .detach();
+        apply(&self.playback, next, cx);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {

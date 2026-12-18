@@ -11,7 +11,7 @@
 //! [`Calm`], the idle state both read, which notifies only when calm comes or goes and takes the
 //! pointer with it (`crate::pointer`).
 // shortcut: no fade in or out of the whole view, the window's switch to fullscreen is the
-// transition; no ambient light, speed picker or 15 s skips for episodes (the bar has none yet).
+// transition; no ambient light yet.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,7 +25,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_component::button::ButtonVariants as _;
-use gpui_component::menu::DropdownMenu as _;
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _};
 use gpui_component::slider::SliderState;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use innertube::{Rating, SongItem};
@@ -930,6 +930,8 @@ impl Render for Chrome {
         let (position, duration) = (pb.position / speed, pb.duration / speed);
         let pct = if duration > 0. { (position / duration).clamp(0., 1.) as f32 } else { 0. };
         let (playing, volume, live) = (pb.playing, pb.volume, pb.live);
+        let episode = super::episode::playing(pb);
+        let speed_chip = super::episode::speed_here(pb, cx);
         let can_seek = pb.duration > 0. && !live;
         let song = now.as_ref().map(|s| {
             q.items
@@ -1142,12 +1144,11 @@ impl Render for Chrome {
         let (repeat_icon, next_mode, repeat_label) = bar::repeat_step(&repeat);
         let (step, step_icon) = if g.short { (40., 20.) } else { (48., 24.) };
         let st = self.state.clone();
-        let transport = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(if g.xl { 12. } else { 8. }))
-            .child(round(
+        // A podcast episode: its speed in shuffle's place, the skips round play (#500).
+        let first = if speed_chip {
+            super::episode::speed_chip("theater-speed", 40., 14., muted, window, cx)
+        } else {
+            round(
                 "theater-shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
                 18.,
@@ -1156,7 +1157,28 @@ impl Render for Chrome {
                 if shuffle { primary } else { muted },
                 cx,
                 call(|st| Box::pin(async move { st.toggle_shuffle().await })),
-            ))
+            )
+            .into_any_element()
+        };
+        let skip = |back: bool, cx: &App| {
+            let (by, name, label) = super::episode::skip_now(back, cx);
+            let id = if back { "theater-skip-back" } else { "theater-skip-forward" };
+            let pb = self.playback.clone();
+            div()
+                .id(id)
+                .flex_none()
+                .child(round(id, name, 20., 40., label, fg.opacity(0.9), cx, move |_, _, cx| {
+                    super::episode::skip(&pb, by, cx)
+                }))
+                .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
+        };
+        let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        let transport = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(if g.xl { 12. } else { 8. }))
+            .child(first)
             .child(round(
                 "theater-prev",
                 "PreviousIcon",
@@ -1167,6 +1189,7 @@ impl Render for Chrome {
                 cx,
                 call(|st| Box::pin(async move { st.prev_in_queue().await })),
             ))
+            .children(back)
             .child(
                 round(
                     "theater-toggle",
@@ -1181,6 +1204,7 @@ impl Render for Chrome {
                 .primary()
                 .mx_1(),
             )
+            .children(forward)
             .child(round(
                 "theater-next",
                 "NextIcon",

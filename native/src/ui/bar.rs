@@ -118,6 +118,15 @@ fn slider_w(card_w: f32) -> Option<f32> {
     (w >= 48.).then_some(w)
 }
 
+/// What an episode's transport keeps in a card `card_w` wide: repeat, then previous and next. The
+/// transport gets its share of the card (the web's `flex-[1.5]`, [`slider_w`]'s sums); the whole
+/// row (the speed chip, play and six buttons) takes 280 px of it, without repeat 240. The speed
+/// and the skips either side of play stay, a podcast app's row.
+fn episode_keeps(card_w: f32) -> (bool, bool) {
+    let room = (card_w - 24. - 32.) * 1.25 / 3.25;
+    (room >= 280., room >= 240.)
+}
+
 /// The room a panel or column from `x0` to `x1` leaves at its foot so nothing in it ends under
 /// the card: [`super::BAR_H`] where the card is over it, else none. Its background still runs to
 /// the window's foot, under the card.
@@ -612,6 +621,8 @@ impl Render for PlayerBar {
         let volume =
             if self.volume_held { self.volume.read(cx).value().start() as i64 } else { pb.volume };
         let live = pb.live;
+        let episode = super::episode::playing(pb);
+        let speed_chip = super::episode::speed_here(pb, cx);
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
@@ -920,12 +931,11 @@ impl Render for PlayerBar {
                 .opacity(o)
                 .child(icon(name).size(px(20.)).text_color(on_primary))
         };
-        let transport = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .child(mode(
+        // A podcast episode trades shuffle for its speed and gets the skips round play (#500).
+        let first = if speed_chip {
+            super::episode::speed_chip("speed", 32., 12., muted, window, cx)
+        } else {
+            mode(
                 "shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
                 18.,
@@ -936,71 +946,99 @@ impl Render for PlayerBar {
                 window,
                 cx,
                 call(|st| Box::pin(async move { st.toggle_shuffle().await })),
-            ))
-            .child(hint(
+            )
+            .into_any_element()
+        };
+        let (keep_repeat, keep_steps) = if episode { episode_keeps(card_w) } else { (true, true) };
+        let skip = |back: bool, cx: &gpui::App| {
+            let (by, name, label) = super::episode::skip_now(back, cx);
+            let id = if back { "skip-back" } else { "skip-forward" };
+            let pb = self.playback.clone();
+            hint(
+                id,
+                label,
+                None,
+                bare(id, name, 20., fg, cx, move |_, _, cx| super::episode::skip(&pb, by, cx)),
+            )
+            .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
+        };
+        let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        let prev = hint(
+            "prev",
+            t("player.previous"),
+            Some("secondary-d"),
+            bare(
                 "prev",
-                t("player.previous"),
-                Some("secondary-d"),
-                bare(
-                    "prev",
-                    "PreviousIcon",
-                    20.,
-                    fg,
-                    cx,
-                    call(|st| Box::pin(async move { st.prev_in_queue().await })),
-                ),
-            ))
-            .child(hint(
-                "toggle",
-                t(if playing { "player.pause" } else { "player.play" }),
-                Some("space"),
-                button("toggle")
-                    .primary()
-                    .size(px(PLAY))
-                    // The kit pads a button with children as a labelled one (10 px a side), which
-                    // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
-                    .p_0()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |ev, window, cx| {
-                        cx.stop_propagation();
-                        play(ev, window, cx)
-                    })
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .size(px(20.))
-                            .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
-                            .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
-                    ),
-            ))
-            .child(hint(
-                "next",
-                t("player.next"),
-                Some("secondary-f"),
-                bare(
-                    "next",
-                    "NextIcon",
-                    20.,
-                    fg,
-                    cx,
-                    call(|st| Box::pin(async move { st.next_in_queue().await })),
-                ),
-            ))
-            .child(mode(
-                "repeat",
-                repeat_icon,
-                18.,
-                repeat_label,
-                Some("secondary-r"),
-                !(repeat == "off" || repeat.is_empty()),
-                muted,
-                window,
+                "PreviousIcon",
+                20.,
+                fg,
                 cx,
-                move |_, _, _| {
-                    engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-                },
-            ));
+                call(|st| Box::pin(async move { st.prev_in_queue().await })),
+            ),
+        );
+        let toggle = hint(
+            "toggle",
+            t(if playing { "player.pause" } else { "player.play" }),
+            Some("space"),
+            button("toggle")
+                .primary()
+                .size(px(PLAY))
+                // The kit pads a button with children as a labelled one (10 px a side), which
+                // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
+                .p_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |ev, window, cx| {
+                    cx.stop_propagation();
+                    play(ev, window, cx)
+                })
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(px(20.))
+                        .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
+                        .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
+                ),
+        );
+        let next = hint(
+            "next",
+            t("player.next"),
+            Some("secondary-f"),
+            bare(
+                "next",
+                "NextIcon",
+                20.,
+                fg,
+                cx,
+                call(|st| Box::pin(async move { st.next_in_queue().await })),
+            ),
+        );
+        let repeat = mode(
+            "repeat",
+            repeat_icon,
+            18.,
+            repeat_label,
+            Some("secondary-r"),
+            !(repeat == "off" || repeat.is_empty()),
+            muted,
+            window,
+            cx,
+            move |_, _, _| {
+                engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
+            },
+        );
+        let transport = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(first)
+            .when(keep_steps, |d| d.child(prev))
+            .children(back)
+            .child(toggle)
+            .children(forward)
+            .when(keep_steps, |d| d.child(next))
+            .when(keep_repeat, |d| d.child(repeat));
 
         // A broadcast has no length to show and no seek: the row is the LIVE pill, in the same
         // 16 px (`PlayerBar.svelte`).
@@ -1231,6 +1269,17 @@ mod tests {
         // No room for its least: over the column, as with none.
         assert_eq!(card_box(1280., 416.), card_box(1280., 0.));
         assert_eq!(card_box(913., 352.), card_box(913., 0.));
+    }
+
+    #[test]
+    fn an_episode_keeps_its_speed_and_skips_as_the_card_narrows() {
+        use super::episode_keeps;
+        // The widest card: everything.
+        assert_eq!(episode_keeps(1120.), (true, true));
+        // A middling card: repeat goes first.
+        assert_eq!(episode_keeps(760.), (false, true));
+        // The 640 px window's card: previous and next go too.
+        assert_eq!(episode_keeps(616.), (false, false));
     }
 
     #[test]

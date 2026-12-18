@@ -181,7 +181,7 @@ impl Render for Ghost {
 
 /// "48 min", "1 hr 5 min": how long the rest of the queue plays (`formatLeft`); empty under a
 /// minute.
-fn format_left(secs: f64) -> String {
+pub(super) fn format_left(secs: f64) -> String {
     let mins = (secs / 60.).round() as u64;
     let (h, m) = (mins / 60, mins % 60);
     let unit = |key, n: u64| (n > 0).then(|| tf(key, &[("count", &n.to_string())]));

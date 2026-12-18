@@ -221,11 +221,15 @@ fn play_on(id: String, cx: &App) {
     nav::run(cx, move |st| Box::pin(async move { st.link_play_on(id).await }));
 }
 
-fn open_page(cx: &mut App) {
+fn close(cx: &mut App) {
     model(cx).update(cx, |l, cx| {
         l.open = false;
         cx.notify();
     });
+}
+
+fn open_page(cx: &mut App) {
+    close(cx);
     super::open_devices(cx);
 }
 
@@ -270,7 +274,7 @@ pub fn bar_button(cx: &App) -> impl IntoElement {
             .custom(ghost(muted, cx))
             .size(px(32.))
             .p_0()
-            .tooltip(t("player.devices"))
+            .tooltip(t("player.devices_output"))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -300,6 +304,10 @@ pub fn bar_button(cx: &App) -> impl IntoElement {
                 l.open = open;
                 cx.notify();
             });
+            // This computer's outputs, as they are now.
+            if open {
+                super::output::refresh(cx);
+            }
         })
         .trigger(trigger)
         .w(px(320.))
@@ -308,7 +316,8 @@ pub fn bar_button(cx: &App) -> impl IntoElement {
         .content(|_, window, cx| picker(window, cx))
 }
 
-/// The picker: this computer and every linked device, each a row that moves the music there.
+/// The picker: this computer with its outputs (`output.rs`), and every linked device, each a row
+/// that moves the music there.
 fn picker(_: &mut Window, cx: &mut App) -> AnyElement {
     let link = model(cx);
     let l = link.read(cx);
@@ -337,6 +346,16 @@ fn picker(_: &mut Window, cx: &mut App) -> AnyElement {
         },
         cx,
     )];
+    // An output picked while another device plays brings the music here to it.
+    rows.extend(super::output::rows(
+        move |cx| {
+            close(cx);
+            if !here {
+                play_on(String::new(), cx);
+            }
+        },
+        cx,
+    ));
     for d in l.devices() {
         let id = d["id"].as_str().unwrap_or_default().to_owned();
         let active = !here && l.player_id() == id;
@@ -447,10 +466,7 @@ fn pick_row(
             .when(!enabled, |d| d.opacity(0.5))
             .when(enabled, |d| {
                 d.cursor_pointer().on_click(move |_, _, cx| {
-                    model(cx).update(cx, |l, cx| {
-                        l.open = false;
-                        cx.notify();
-                    });
+                    close(cx);
                     on(cx)
                 })
             })
