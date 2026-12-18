@@ -381,7 +381,8 @@ impl GridPage {
                     play_source((songs, None, title.clone(), None), None, shuffle, None, cx)
                 }))
         };
-        let tools = (total > 1).then(|| {
+        // Still there while it filters: a refresh down to one card must not trap the query.
+        let tools = (total > 1 || !query(&self.filter, cx).is_empty()).then(|| {
             let sort = self.sort_now();
             let years = self.items.as_deref().is_some_and(has_years);
             let page = cx.entity().downgrade();
