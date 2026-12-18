@@ -93,7 +93,7 @@ the pinned crate.
 | `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
-| A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D103) |
+| A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
@@ -710,12 +710,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A typed `WindowHandle<V>`'s `update` holds its root view `V` for the whole closure**, not only
   the kit `Root`: updating that view's entity inside it panics with "already being updated". Ask
   whether the window is alive through `AnyWindowHandle::from(h).update(..)`, then update the entity
-  outside (`osd::show`, a second hotkey press while the card was up, D103).
+  outside (`osd::show`, a second hotkey press while the card was up, D104).
 - **A portal call from outside a sandbox needs its own zbus connection when the portal must know
   the app.** GlobalShortcuts answered "An app id is required": the host registry names the app only
   on the first call on a connection, and GPUI has long since used the shared one. Open
   `zbus::Connection::session()`, call `ashpd::register_host_app_with_connection` on it, then build
-  the portal `with_connection` (`hotkeys::portal`, D103).
+  the portal `with_connection` (`hotkeys::portal`, D104).
 - **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the

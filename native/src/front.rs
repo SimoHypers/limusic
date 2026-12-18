@@ -23,7 +23,7 @@ pub enum Msg {
     /// through the single-instance guard, or a `limusic://` open on macOS. Raw strings, as from
     /// the Tauri app's `LAUNCH_ARGS`: the window decides what a link means, once.
     OpenLink(Vec<String>),
-    /// A global hotkey pressed, or what the system or desktop made of the bindings (D103).
+    /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
     Hotkey(crate::hotkeys::News),
     /// The tray's Quit and Restart.
     Quit,

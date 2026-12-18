@@ -2035,7 +2035,7 @@ frames at the rate it moves a pixel or at a fixed tick (Home's light, D58), neve
 hid caps the gap it counts, as here and in `sky`.
 
 
-### D103. Global hotkeys reach the app on every desktop, and a press says what it did (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
+### D104. Global hotkeys reach the app on every desktop, and a press says what it did (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
 **Decision:** the bindings stay where the Tauri app keeps them (core's `global_hotkeys`, shared, its
 action names frozen); an action only this app has (Like song) keeps its key in `native_hotkeys`. Keys
 reach the app two ways (`hotkeys.rs`): Windows, macOS and X11 register each combination with the

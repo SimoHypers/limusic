@@ -1,4 +1,4 @@
-//! Global hotkeys, the window's half (D103): the actions, the bindings (core's `global_hotkeys`,
+//! Global hotkeys, the window's half (D104): the actions, the bindings (core's `global_hotkeys`,
 //! shared with the Tauri app, plus `native_hotkeys` for the actions only this app has), where each
 //! stands with the system, and what a press does. The platform half is `crate::hotkeys`; the
 //! settings are `settings/hotkeys.rs`; what a press shows while no Limusic window has focus is

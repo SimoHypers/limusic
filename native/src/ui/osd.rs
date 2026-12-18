@@ -1,4 +1,4 @@
-//! The card a global hotkey shows while no Limusic window has focus (D103): what changed, said once,
+//! The card a global hotkey shows while no Limusic window has focus (D104): what changed, said once,
 //! where the eye already is. The Tauri app answered a press with nothing, except a desktop
 //! notification for the playlist toggle; volume, skips and likes landed blind.
 //!

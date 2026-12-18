@@ -1,4 +1,4 @@
-//! Settings ▸ Global Hotkeys (`GlobalHotkeysSettings.svelte`), past the web's (D103): each row says
+//! Settings ▸ Global Hotkeys (`GlobalHotkeysSettings.svelte`), past the web's (D104): each row says
 //! where its key stands (ready, taken by another app, waiting on the desktop, the desktop's own
 //! key), lights when its key is pressed anywhere, warns of a clash with an in-app shortcut or a
 //! Ctrl+Alt letter AltGr types with, and a combination already on another action moves here with a

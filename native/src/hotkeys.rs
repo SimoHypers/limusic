@@ -1,5 +1,5 @@
 //! Global hotkeys, the platform half: getting a key combination to the app while another app has
-//! the keyboard (D103). What each action does is `ui::hotkeys`; the bindings themselves are kept by
+//! the keyboard (D104). What each action does is `ui::hotkeys`; the bindings themselves are kept by
 //! core (`limusic_core::hotkeys`), shared with the Tauri app.
 //!
 //! Two routes. Windows, macOS and an X11 session register each combination with the system
