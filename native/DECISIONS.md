@@ -2064,3 +2064,28 @@ are patched); window sizes handed to `resize` are the window's own pixels, while
 bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
 `set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that
 must sit on screen (not in the window) converts with `window.zoom()`.
+
+### D104. Global hotkeys reach the app on every desktop, and a press says what it did (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
+**Decision:** the bindings stay where the Tauri app keeps them (core's `global_hotkeys`, shared, its
+action names frozen); an action only this app has (Like song) keeps its key in `native_hotkeys`. Keys
+reach the app two ways (`hotkeys.rs`): Windows, macOS and X11 register each combination with the
+system through `global-hotkey`, the crate under the Tauri app's plugin, so both read a combination
+the same way; a Wayland session goes through the desktop's GlobalShortcuts portal (ashpd on its own
+zbus connection, registered as `com.limusic.desktop` through the host registry), where KDE and GNOME
+assign the keys in their own dialog and Hyprland lists them for a `global` bind, which Settings
+copies as hyprland.lua lines. A desktop with no portal falls back to `--hotkey <action>`, which a
+second launch hands to the running app without raising it. Every press runs through the same code as
+the in-app shortcut (`ui/hotkeys.rs`); while no Limusic window has focus a card at the bottom of the
+screen says what changed (`ui/osd.rs`: a layer surface on Wayland, a popup that never takes focus
+elsewhere), and while Settings is open the row of the key lights. Recording goes through the one key
+listener (`keys.rs`) with every key let go meanwhile; a combination on another action moves with a
+word under the row, and a clash with an in-app shortcut or a Ctrl+Alt letter (AltGr on Windows) is
+named under it.
+**Why:** the Tauri app's X11 grab fired on Wayland only while its own window had focus, which is
+when nobody needs a global key, and a press answered with nothing (a volume step, a skip, a like
+landed blind). One unknown action name in `global_hotkeys` makes the released Tauri app throw away
+every binding, so the shared key cannot grow.
+**Binds:** never add an action to core's `HotkeyAction` or a name to `global_hotkeys`; a new
+action is a `ui::hotkeys::Action` with its key in `native_hotkeys`. A new action runs through the
+in-app shortcut's code, and says what it did on the card. Anything that must not steal the keyboard
+from another app opens with `focus: false` and, on Wayland, `KeyboardInteractivity::None`.

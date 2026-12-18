@@ -35,6 +35,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         None,
         &[("settings.tabs.scrobbling", Some("settings.tabs.scrobbling_hint"), None)],
     ),
+    (Tab::Hotkeys, None, &[("settings.tabs.hotkeys", Some("settings.tabs.hotkeys_hint"), None)]),
     (Tab::Devices, None, &[("settings.tabs.devices", Some("settings.tabs.devices_hint"), None)]),
     (Tab::Data, None, &[("settings.tabs.data", Some("settings.tabs.data_hint"), None)]),
     (
@@ -43,6 +44,110 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[("settings.tabs.contributing", Some("settings.tabs.contributing_hint"), None)],
     ),
     (Tab::About, None, &[("settings.tabs.about", Some("settings.tabs.about_hint"), None)]),
+    (
+        Tab::Hotkeys,
+        None,
+        &[
+            ("settings.hotkeys.enable", Some("settings.hotkeys.description"), None),
+            (
+                "settings.hotkeys.osd",
+                Some("settings.hotkeys.osd_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+        ],
+    ),
+    (
+        Tab::Hotkeys,
+        Some("settings.hotkeys.section_playback"),
+        &[
+            (
+                "settings.hotkeys.action_play_pause",
+                Some("settings.hotkeys.action_play_pause_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_next_track",
+                Some("settings.hotkeys.action_next_track_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_prev_track",
+                Some("settings.hotkeys.action_prev_track_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_seek_forward",
+                Some("settings.hotkeys.action_seek_forward_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_seek_backward",
+                Some("settings.hotkeys.action_seek_backward_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_toggle_shuffle",
+                Some("settings.hotkeys.action_toggle_shuffle_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_toggle_repeat",
+                Some("settings.hotkeys.action_toggle_repeat_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+        ],
+    ),
+    (
+        Tab::Hotkeys,
+        Some("settings.hotkeys.section_audio"),
+        &[
+            (
+                "settings.hotkeys.action_volume_up",
+                Some("settings.hotkeys.action_volume_up_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_volume_down",
+                Some("settings.hotkeys.action_volume_down_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_mute_toggle",
+                Some("settings.hotkeys.action_mute_toggle_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+        ],
+    ),
+    (
+        Tab::Hotkeys,
+        Some("settings.hotkeys.section_library"),
+        &[
+            (
+                "settings.hotkeys.action_like_song",
+                Some("settings.hotkeys.action_like_song_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.action_toggle_playlist",
+                Some("settings.hotkeys.action_toggle_playlist_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+            (
+                "settings.hotkeys.target_playlist",
+                Some("settings.hotkeys.target_playlist_hint"),
+                Some("settings.hotkeys.enable"),
+            ),
+        ],
+    ),
+    (
+        Tab::Hotkeys,
+        Some("settings.hotkeys.section_window"),
+        &[(
+            "settings.hotkeys.action_show_app",
+            Some("settings.hotkeys.action_show_app_hint"),
+            Some("settings.hotkeys.enable"),
+        )],
+    ),
     (
         Tab::General,
         Some("settings.sections.language"),
@@ -477,6 +582,7 @@ impl Settings {
             }
             "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
             "settings.playback.lastfm_primary_artist" => self.on("lastfm_primary_artist", false),
+            "settings.hotkeys.enable" => limusic_core::hotkeys::load_config(&self.state.db).enabled,
             _ => true,
         }
     }
@@ -635,6 +741,7 @@ mod tests {
             include_str!("data.rs"),
             include_str!("discord.rs"),
             include_str!("scrobbling.rs"),
+            include_str!("hotkeys.rs"),
             include_str!("about.rs"),
         ]
         .concat();

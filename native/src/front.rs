@@ -23,9 +23,25 @@ pub enum Msg {
     /// through the single-instance guard, or a `limusic://` open on macOS. Raw strings, as from
     /// the Tauri app's `LAUNCH_ARGS`: the window decides what a link means, once.
     OpenLink(Vec<String>),
+    /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
+    Hotkey(crate::hotkeys::News),
     /// The tray's Quit and Restart.
     Quit,
     Restart,
+}
+
+/// What a launch's arguments ask of the running app: a `--hotkey <action>` a desktop bound runs
+/// that action and leaves the window where it is; anything else shows the window and opens the
+/// arguments as a link.
+pub fn handed(args: Vec<String>) -> Vec<Msg> {
+    if let Some(action) = limusic_core::hotkeys::hotkey_arg(&args) {
+        return vec![Msg::Hotkey(crate::hotkeys::News::Pressed(action.to_owned()))];
+    }
+    let mut out = vec![Msg::Raise];
+    if !args.is_empty() {
+        out.push(Msg::OpenLink(args));
+    }
+    out
 }
 
 pub struct NativeFront(pub UnboundedSender<Msg>);
@@ -222,7 +238,9 @@ icons!(
     Flag02Icon,
     FolderOpenIcon,
     FullScreenIcon,
+    GoBackward10SecIcon,
     GoBackward15SecIcon,
+    GoForward10SecIcon,
     GoForward15SecIcon,
     Globe02Icon,
     GridViewIcon,

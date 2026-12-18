@@ -126,7 +126,12 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
 - [x] Ctrl+K (18ffbefd)
 - [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
-- [ ] Global hotkeys and the Hotkeys settings tab
+- [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
+      through the desktop's portal (KDE, GNOME, Hyprland's `global` binds, copied from Settings), a
+      card that says what a press did while the app is in the background, Like song as a new action,
+      rows that light on a press and say where each key stands, the target playlist chosen in a
+      searchable picker with covers (the web's dropdown of a long library was a wall of names)
+- [ ] Global hotkeys checked on Windows, macOS, X11, KDE and GNOME (built on Hyprland only)
 
 ## Pages
 
@@ -516,7 +521,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
 - [x] Tabs: Devices, the device link's home (D99, 2ec25a80)
-- [ ] Tabs: Hotkeys
+- [x] Tabs: Hotkeys (D104, c786e965)
 - [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
       from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
       backups by date, a dropped backup file opens its restore, a failing schedule stays in the
@@ -543,7 +548,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Windows taskbar preview buttons: previous, play or pause, next, with translated tooltips,
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
 - [ ] Song notifications
-- [ ] Global hotkeys
+- [x] Global hotkeys (D104, c786e965)
 - [x] Device link: the player bar's devices button and picker, Settings › Devices, moving the music
       between devices, the bar as another device's remote, history shared, the share question;
       beyond the web, a computer can enter a code so several computers and phones share one link,

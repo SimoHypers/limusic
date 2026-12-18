@@ -14,6 +14,7 @@ pub mod db;
 pub mod devicelink;
 pub mod discord;
 pub mod host;
+pub mod hotkeys;
 pub mod http;
 pub mod import;
 #[cfg(target_os = "linux")]
