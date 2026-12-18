@@ -140,6 +140,9 @@ pub struct Fired {
     pub action: Action,
     pub at: Instant,
     pub outcome: Option<Result<String, String>>,
+    /// The song the playlist toggle worked on: the card names it even if the next one has started
+    /// by the time the answer comes. Other presses show what plays.
+    pub song: Option<innertube::SongItem>,
 }
 
 /// The bindings and where each stands. One entity, which Settings and the card observe.
@@ -284,6 +287,8 @@ impl Hotkeys {
 
     pub fn set_enabled(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
         self.cfg.enabled = on;
+        // Off hides the rows, the recorder among them.
+        self.recording = None;
         self.save_and_register(cx);
     }
 
@@ -489,15 +494,17 @@ pub fn fire(a: Action, cx: &mut App) {
             // A file on this machine has no YouTube identity to rate, as in the bar (#621).
             match song.filter(|s| !limusic_core::local::is_local_song(&s.video_id)) {
                 Some(song) => rating::toggle_like(&song, cx),
-                None => return shown(a, Some(Err(t("settings.hotkeys.nothing_to_like"))), cx),
+                None => {
+                    return shown(a, Some(Err(t("settings.hotkeys.nothing_to_like"))), None, cx)
+                }
             }
         }
         Action::TogglePlaylist => {
             let cfg = e.read(cx).cfg.clone();
             let job = rt::spawn(async move { core::toggle_playlist(&st, &cfg).await });
             cx.spawn(async move |cx| {
-                if let Ok((_, res)) = job.await {
-                    let _ = cx.update(|cx| shown(a, Some(toggled(res)), cx));
+                if let Ok((song, res)) = job.await {
+                    let _ = cx.update(|cx| shown(a, Some(toggled(res)), song, cx));
                 }
             })
             .detach();
@@ -505,7 +512,7 @@ pub fn fire(a: Action, cx: &mut App) {
         }
         Action::ShowApp => super::show_main(cx),
     }
-    shown(a, None, cx);
+    shown(a, None, None, cx);
 }
 
 /// The playlist toggle's outcome, worded in the app's language.
@@ -535,7 +542,12 @@ fn toggled(res: Result<core::Toggled, ToggleError>) -> Result<String, String> {
 
 /// Record the press for the views that show it. The playlist toggle also toasts in the window when
 /// one has focus: the card is for when none has.
-fn shown(a: Action, outcome: Option<Result<String, String>>, cx: &mut App) {
+fn shown(
+    a: Action,
+    outcome: Option<Result<String, String>>,
+    song: Option<innertube::SongItem>,
+    cx: &mut App,
+) {
     let focused = cx.active_window().is_some();
     if focused {
         match &outcome {
@@ -544,7 +556,7 @@ fn shown(a: Action, outcome: Option<Result<String, String>>, cx: &mut App) {
             None => {}
         }
     }
-    let fired = Fired { action: a, at: Instant::now(), outcome };
+    let fired = Fired { action: a, at: Instant::now(), outcome, song };
     let e = entity(cx);
     let osd = e.read(cx).osd && !focused;
     e.update(cx, |h, cx| {

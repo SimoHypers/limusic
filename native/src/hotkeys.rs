@@ -15,6 +15,11 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::front::Msg;
 
+/// Who the app is to the desktop's shortcuts portal: the profile's identifier, which Hyprland
+/// shows as the prefix of each shortcut (`com.limusic.desktop:play_pause`) and KDE and GNOME file
+/// the keys under.
+pub const APP_ID: &str = "com.limusic.desktop";
+
 /// How keys reach the app on this desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -229,10 +234,15 @@ mod direct {
                 }
             }
             let Some((manager, held)) = slot.as_mut() else { return };
-            if let Err(e) = manager.unregister_all(held) {
-                tracing::warn!("global hotkeys: unregistering: {e}");
-            }
-            held.clear();
+            // One at a time: Windows' `unregister_all` stops at the first failure and leaves the
+            // rest grabbed. A key that stays grabbed stays held, and the next apply tries again.
+            held.retain(|k| match manager.unregister(*k) {
+                Ok(()) => false,
+                Err(e) => {
+                    tracing::warn!("global hotkeys: unregistering: {e}");
+                    true
+                }
+            });
             let mut map = HashMap::new();
             for b in bindings {
                 let status = match b.combo.parse::<HotKey>() {
@@ -269,41 +279,69 @@ mod portal {
     use tokio::sync::mpsc::UnboundedSender;
     use tokio::sync::oneshot;
 
-    use super::{Binding, News, Status};
+    use super::{Binding, News, Status, APP_ID};
     use crate::front::Msg;
 
-    /// Who the app is to the portal: the profile's identifier, which Hyprland shows as the prefix of
-    /// each shortcut (`com.limusic.desktop:play_pause`) and KDE and GNOME file the keys under.
-    const APP_ID: &str = "com.limusic.desktop";
-
-    /// Ends the running session: it closes itself on the portal before the next one opens.
-    static STOP: Mutex<Option<oneshot::Sender<()>>> = Mutex::new(None);
+    /// The running session: the sender that stops it, and a receiver that resolves once its task
+    /// has ended (its sender is dropped then, whatever way the task ended).
+    type Running = (oneshot::Sender<()>, oneshot::Receiver<()>);
+    static STOP: Mutex<Option<Running>> = Mutex::new(None);
 
     pub fn apply(bindings: Vec<Binding>, tx: &UnboundedSender<Msg>) -> HashMap<String, Status> {
-        let previous = STOP.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let (closed_tx, closed) = oneshot::channel::<()>();
-        // The old session says when it has closed, so the desktop never sees two at once.
-        if let Some(stop) = previous {
+        let mut slot = STOP.lock().unwrap_or_else(|e| e.into_inner());
+        // The next session opens once the last has closed, so the desktop never sees two at once.
+        let before = slot.take().map(|(stop, ended)| {
             let _ = stop.send(());
-        } else {
-            let _ = closed_tx.send(());
-        }
+            ended
+        });
         let out: HashMap<String, Status> =
             bindings.iter().map(|b| (b.id.to_owned(), Status::Waiting)).collect();
         if bindings.is_empty() {
+            // Nothing runs now, but a session may still be closing: the next apply waits on it.
+            *slot = before.map(|ended| (oneshot::channel().0, ended));
             return out;
         }
         let (stop_tx, stop) = oneshot::channel();
-        *STOP.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
+        let (ended_tx, ended) = oneshot::channel::<()>();
+        *slot = Some((stop_tx, ended));
+        drop(slot);
         let tx = tx.clone();
         limusic_core::rt::spawn(async move {
-            let _ = closed.await;
+            let _ended = ended_tx;
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            let wanted: Vec<String> = bindings.iter().map(|b| b.id.to_owned()).collect();
             if let Err(e) = session(bindings, &tx, stop).await {
                 tracing::warn!("global shortcuts portal: {e}");
-                let _ = tx.send(Msg::Hotkey(News::NoPortal));
+                // No portal, or one that will not serve this app: the desktop's own command is
+                // the way. Anything else (the session bus away a moment) waits for the next apply.
+                let news = if absent(&e) {
+                    News::NoPortal
+                } else {
+                    News::Statuses(wanted.into_iter().map(|id| (id, Status::Refused)).collect())
+                };
+                let _ = tx.send(Msg::Hotkey(news));
             }
         });
         out
+    }
+
+    /// The desktop has no shortcuts portal, or its portal turns this app away.
+    fn absent(e: &ashpd::Error) -> bool {
+        match e {
+            ashpd::Error::PortalNotFound(_)
+            | ashpd::Error::RequiresVersion(..)
+            | ashpd::Error::Portal(_) => true,
+            ashpd::Error::Zbus(zbus::Error::MethodError(name, ..)) => matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.ServiceUnknown"
+                    | "org.freedesktop.DBus.Error.UnknownInterface"
+                    | "org.freedesktop.DBus.Error.UnknownMethod"
+                    | "org.freedesktop.DBus.Error.UnknownObject"
+            ),
+            _ => false,
+        }
     }
 
     fn statuses(bound: &[Shortcut], wanted: &[String]) -> Vec<(String, Status)> {
@@ -349,7 +387,15 @@ mod portal {
         // Listen first: a key pressed right after the desktop's dialog closes is not lost.
         let mut pressed = portal.receive_activated().await?;
         let mut changed = portal.receive_shortcuts_changed().await?;
-        let answer = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()).await?;
+        // The desktop may ask the listener first, and they may turn hotkeys off or change a key
+        // meanwhile: then the question goes with the session, and nothing it answers is told.
+        let answer = tokio::select! {
+            _ = &mut stop => {
+                let _ = session.close().await;
+                return Ok(());
+            }
+            answer = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => answer?,
+        };
         match answer.response() {
             Ok(bound) => {
                 let _ = tx.send(Msg::Hotkey(News::Statuses(statuses(bound.shortcuts(), &wanted))));

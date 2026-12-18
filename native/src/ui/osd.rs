@@ -206,7 +206,7 @@ struct Said {
 fn said(f: &Fired, cx: &App) -> Said {
     let ui = cx.global::<nav::Ui>();
     let p = ui.playback.read(cx);
-    let song = p.now.clone();
+    let song = f.song.clone().or_else(|| p.now.clone());
     let title_of = || song.as_ref().map_or_else(|| t("player.not_playing"), |s| s.title.clone());
     let artists = || song.as_ref().map(|s| SharedString::from(s.artists.clone()));
     let mut s = Said {
@@ -306,7 +306,8 @@ impl Render for Card {
         window.set_rem_size(cx.theme().font_size);
         let alpha = self.opacity(window);
         let s = said(&self.fired, cx);
-        let song = cx.global::<nav::Ui>().playback.read(cx).now.clone();
+        let song = (self.fired.song.clone())
+            .or_else(|| cx.global::<nav::Ui>().playback.read(cx).now.clone());
         let theme = cx.theme();
         let (fg, muted, primary, border, danger) =
             (theme.foreground, theme.muted_foreground, theme.primary, theme.border, theme.danger);

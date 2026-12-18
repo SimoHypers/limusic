@@ -509,6 +509,23 @@ impl TargetPicker {
     }
 }
 
+impl TargetPicker {
+    /// The playlists the field's text lets through, read at the moment: Enter right after a
+    /// keystroke comes before the list is drawn again.
+    fn matches(&self, cx: &App) -> Vec<BrowseItem> {
+        let filter = self.input.read(cx).value().trim().to_lowercase();
+        let mut all = targets(cx);
+        all.retain(|p| p.title.to_lowercase().contains(&filter));
+        all
+    }
+
+    fn pick_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.matches(cx).into_iter().next() {
+            pick(&p, window, cx);
+        }
+    }
+}
+
 /// The key's playlist is `p`, and the picker closes on Settings.
 fn pick(p: &BrowseItem, window: &mut Window, cx: &mut App) {
     let (id, name) = (p.id.clone(), p.title.clone());
@@ -520,9 +537,7 @@ impl Render for TargetPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let filter = self.input.read(cx).value().trim().to_lowercase();
-        let mut all = targets(cx);
-        all.retain(|p| p.title.to_lowercase().contains(&filter));
-        self.shown = all;
+        self.shown = self.matches(cx);
         let n = self.shown.len();
         let current = entity(cx).read(cx).cfg.target_playlist_id.clone();
         if !self.landed {
@@ -564,15 +579,11 @@ impl Render for TargetPicker {
             // under it): the first match is the pick, as in the save-to-playlist picker.
             .capture_action(cx.listener(|this, _: &Enter, window, cx| {
                 cx.stop_propagation();
-                if let Some(p) = this.shown.first().cloned() {
-                    pick(&p, window, cx);
-                }
+                this.pick_first(window, cx);
             }))
             .capture_action(cx.listener(|this, _: &Confirm, window, cx| {
                 cx.stop_propagation();
-                if let Some(p) = this.shown.first().cloned() {
-                    pick(&p, window, cx);
-                }
+                this.pick_first(window, cx);
             }))
             .child(Input::new(&self.input).rounded(theme::radius_4xl()))
             .child(list)
@@ -625,12 +636,14 @@ fn program() -> String {
         .unwrap_or_else(|| "limusic-native".into())
 }
 
+/// Quoted, so a path with a space in it stays one argument to the desktop's command runner.
 fn command_for(name: &str) -> String {
-    format!("{} --hotkey {name}", program())
+    format!("\"{}\" --hotkey {name}", program())
 }
 
 /// The hyprland.lua lines that bind every set key to the shortcut the portal registered. The
-/// portal names it `<app id>:<id>`, and the app id is the desktop's to pick, so it is read back.
+/// portal names it `<app id>:<id>`: ours, or an empty app id from a portal with no host registry,
+/// read back from Hyprland; another app's shortcut of the same id is never taken.
 fn hyprland_lines(cx: &gpui::App) -> String {
     let registered = std::process::Command::new("hyprctl")
         .args(["-j", "globalshortcuts"])
@@ -644,11 +657,14 @@ fn hyprland_lines(cx: &gpui::App) -> String {
         .into_iter()
         .filter_map(|a| {
             let combo = h.combo(a)?;
-            let name = registered
-                .iter()
-                .filter_map(|s| s["name"].as_str())
-                .find(|n| n.rsplit_once(':').is_some_and(|(_, id)| id == a.name()))
-                .map_or_else(|| format!(":{}", a.name()), str::to_owned);
+            let ours = format!("{}:{}", crate::hotkeys::APP_ID, a.name());
+            let bare = format!(":{}", a.name());
+            let listed: Vec<&str> = registered.iter().filter_map(|s| s["name"].as_str()).collect();
+            let name = if !listed.contains(&ours.as_str()) && listed.contains(&bare.as_str()) {
+                bare
+            } else {
+                ours
+            };
             let keys = combo
                 .split('+')
                 .map(|t| match t.trim() {

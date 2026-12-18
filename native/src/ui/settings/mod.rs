@@ -356,6 +356,8 @@ impl Settings {
     fn go(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
+            // A key pressed on another tab is not a new combination.
+            super::hotkeys::entity(cx).update(cx, |h, cx| h.stop_recording(cx));
             self.scroll.set_offset(gpui::Point::default());
             self.on_tab(window, cx);
         }
