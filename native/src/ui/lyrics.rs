@@ -10,12 +10,13 @@ mod sweep;
 mod voices;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, AnyView, App, Context, ElementId, Entity,
-    FontWeight, Global, Hsla, ScrollEvent, ScrollHandle, Task, Window,
+    FontWeight, Global, ScrollEvent, ScrollHandle, Task, Window,
 };
 use gpui_base::Easing;
 use gpui_component::ActiveTheme as _;
@@ -29,7 +30,7 @@ use crate::i18n::t;
 use crate::model::{NowLyrics, Playback};
 use crate::theme;
 use sweep::Ink;
-use voices::{scroll_ms, turns, voices};
+use voices::{guess, guess_line, scroll_ms, turns, voices};
 
 /// Romanization and translations: one switch each, on across every song until turned off
 /// (`prefs` in LyricsView.svelte). Translations start on, the way they always showed.
@@ -37,12 +38,56 @@ const ROMANIZED_KEY: &str = "native_lyrics_romanized";
 const TRANSLATED_KEY: &str = "native_lyrics_translated";
 /// The text size, one of [`SIZES`].
 const SIZE_KEY: &str = "native_lyrics_size";
-/// Settings: lines light up whole instead of word by word (#825, `appearance.lyricsWholeLine`).
-pub(super) const WHOLE_KEY: &str = "native_lyrics_whole_line";
+/// The footer's display popover: how the line being sung lights up ([`Fill`]), whether it takes
+/// the accent colour, and whether lyrics timed only by line light word by word at a guessed pace.
+const FILL_KEY: &str = "native_lyrics_fill";
+const ACCENT_KEY: &str = "native_lyrics_accent";
+const GUESS_KEY: &str = "native_lyrics_guess";
 /// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),
 /// apart from the footer's switch, which adds a reading under each line of the lyrics.
 pub(super) const COVER_ROMAN_KEY: &str = "native_cover_lyric_romanized";
 pub const SIZES: [f32; 5] = [0.85, 1., 1.15, 1.3, 1.5];
+
+/// How the line being sung lights up: the Highlight picker (D115), in place of the Tauri app's
+/// Enhanced Lyrics styles and its whole-line switch (#825).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fill {
+    /// Each word fills in as it is sung, a held note letter by letter, cresting and glowing.
+    #[default]
+    Sweep,
+    /// Each word lights up whole as it is reached, in a short fade.
+    Word,
+    /// The whole line lights up at once: nothing sweeps, glows or asks for frames.
+    Line,
+}
+
+impl Fill {
+    pub const ALL: [Fill; 3] = [Fill::Sweep, Fill::Word, Fill::Line];
+
+    fn key(self) -> &'static str {
+        match self {
+            Fill::Sweep => "sweep",
+            Fill::Word => "word",
+            Fill::Line => "line",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Fill::Sweep => "lyrics.highlight_sweep",
+            Fill::Word => "lyrics.highlight_word",
+            Fill::Line => "lyrics.highlight_line",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Fill::Sweep => "lyrics.highlight_sweep_hint",
+            Fill::Word => "lyrics.highlight_word_hint",
+            Fill::Line => "lyrics.highlight_line_hint",
+        }
+    }
+}
 
 /// How every lyrics view draws, as the footer's switches and Settings left it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -50,7 +95,9 @@ pub struct Prefs {
     pub romanized: bool,
     pub translated: bool,
     pub size: f32,
-    pub whole_line: bool,
+    pub fill: Fill,
+    pub accent: bool,
+    pub guess: bool,
     pub cover_romanized: bool,
 }
 
@@ -61,7 +108,12 @@ impl Prefs {
             romanized: db.get_setting(ROMANIZED_KEY).as_deref() == Some("1"),
             translated: db.get_setting(TRANSLATED_KEY).as_deref() != Some("0"),
             size: size.filter(|s| SIZES.contains(s)).unwrap_or(1.),
-            whole_line: db.get_setting(WHOLE_KEY).as_deref() == Some("1"),
+            fill: db
+                .get_setting(FILL_KEY)
+                .and_then(|v| Fill::ALL.into_iter().find(|f| f.key() == v))
+                .unwrap_or_default(),
+            accent: db.get_setting(ACCENT_KEY).as_deref() == Some("1"),
+            guess: db.get_setting(GUESS_KEY).as_deref() == Some("1"),
             cover_romanized: db.get_setting(COVER_ROMAN_KEY).as_deref() == Some("1"),
         }
     }
@@ -76,7 +128,9 @@ impl Prefs {
         db.set_setting(ROMANIZED_KEY, flag(self.romanized));
         db.set_setting(TRANSLATED_KEY, flag(self.translated));
         db.set_setting(SIZE_KEY, &self.size.to_string());
-        db.set_setting(WHOLE_KEY, flag(self.whole_line));
+        db.set_setting(FILL_KEY, self.fill.key());
+        db.set_setting(ACCENT_KEY, flag(self.accent));
+        db.set_setting(GUESS_KEY, flag(self.guess));
         db.set_setting(COVER_ROMAN_KEY, flag(self.cover_romanized));
     }
 }
@@ -109,11 +163,41 @@ fn is_rtl(s: &str) -> bool {
 }
 
 /// How the words are drawn: lit in the foreground, unsung in the foreground 55% of the way to the
-/// background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque.
-fn ink(cx: &App) -> Ink {
+/// background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque. With the accent colour on,
+/// lit is the theme's primary a fifth of the way to the foreground, so it reads on any theme and
+/// follows the cover when the theme does; switching it fades every view over `normal`.
+fn ink(window: &mut Window, cx: &mut App) -> Ink {
+    let accent = cx.try_global::<Prefs>().is_some_and(|p| p.accent);
+    let a = motion::follow(
+        "lyrics-accent",
+        accent,
+        motion::normal(cx),
+        motion::enter(cx),
+        false,
+        window,
+        cx,
+    );
     let theme = cx.theme();
     let dim = sweep::oklab_mix(theme.foreground, theme.background, 0.45);
-    Ink::new(dim, theme.foreground, theme.is_dark(), motion::still(cx))
+    let lit = if a > 0. {
+        let target = sweep::oklab_mix(theme.primary, theme.foreground, 0.2);
+        sweep::oklab_mix(theme.foreground, target, a)
+    } else {
+        theme.foreground
+    };
+    Ink::new(dim, lit, theme.is_dark(), motion::still(cx))
+}
+
+/// How long a whole word takes to light: a real word quickly, so fast lines stay word by word; a
+/// guessed one slowly, so a guess a little off the singer reads as soft, not wrong.
+fn fade_for(fill: Fill, guessed: bool, cx: &App) -> Option<f64> {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.;
+    match (fill, guessed) {
+        (Fill::Line, _) => None,
+        (_, true) => Some(ms(motion::slow(cx))),
+        (Fill::Word, false) => Some(ms(motion::fast(cx))),
+        (Fill::Sweep, false) => None,
+    }
 }
 
 /// Every line easing from where it was to where the scroll put it, each on its own time
@@ -152,10 +236,10 @@ impl Glide {
     }
 }
 
-/// What the lines were laid out for: song, enlarged, theater, romanized, translated, size, width,
-/// height.
+/// What the lines were laid out for: song, enlarged, theater, romanized, translated, guessed words,
+/// size, width, height.
 /// Another layout places the line again with a jump.
-type Placed = (String, bool, bool, bool, bool, u32, u32, u32);
+type Placed = (String, bool, bool, bool, bool, bool, u32, u32, u32);
 
 pub struct LyricsView {
     state: Arc<AppState>,
@@ -185,6 +269,9 @@ pub struct LyricsView {
     /// Wakes this view when the next line starts (or a lingering one lets go): between those the
     /// runs animate themselves, and the ticks come only four times a second.
     wake: Option<Task<()>>,
+    /// Guessed word timings for the lyric on screen, worked out once per lyric: the view draws
+    /// every frame of a glide.
+    guessed: Option<(Arc<Lyrics>, Rc<Vec<Vec<LyricWord>>>)>,
 }
 
 /// A run of words on a line being sung or just sung, drawn by [`sweep::run`] at the song's clock.
@@ -197,17 +284,22 @@ pub(super) struct Run {
     sung: bool,
     glow: bool,
     weight: FontWeight,
+    /// Whole words, lighting over this many ms ([`Ink::fade`]).
+    fade: Option<f64>,
+    /// The accent switch, so a flip while paused still redraws the run.
+    accent: bool,
 }
 
 impl Render for Run {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = Ink { fade: self.fade, ..ink(window, cx) };
         let pb = self.playback.read(cx);
         let ms = pb.song_secs() * 1000. - self.offset_ms as f64;
-        if pb.playing && self.glow && sweep::busy(&self.words, ms) {
+        if pb.playing && self.glow && sweep::busy(&self.words, ms, &ink) {
             window.request_animation_frame();
         }
         let words: Vec<&LyricWord> = self.words.iter().collect();
-        sweep::run(&words, ms, self.sung, self.glow, self.weight, &ink(cx))
+        sweep::run(&words, ms, self.sung, self.glow, self.weight, &ink)
     }
 }
 
@@ -261,6 +353,7 @@ impl LyricsView {
             bare: false,
             runs: HashMap::new(),
             wake: None,
+            guessed: None,
         }
     }
 
@@ -276,25 +369,37 @@ impl LyricsView {
         sung: bool,
         glow: bool,
         weight: FontWeight,
+        fade: Option<f64>,
         ink: &Ink,
         used: &mut Vec<(usize, u8)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !glow {
+            // Not sung and not letting go of a glow: plain text in the line's colour.
             return sweep::run(words, ms, sung, glow, weight, ink).into_any_element();
         }
         used.push(key);
         let playback = self.playback.clone();
+        let accent = cx.global::<Prefs>().accent;
         let words: Vec<LyricWord> = words.iter().map(|w| (*w).clone()).collect();
         let run = self.runs.entry(key).or_insert_with(|| {
-            cx.new(|_| Run { playback, words: Vec::new(), offset_ms, sung, glow, weight })
+            cx.new(|_| Run {
+                playback,
+                words: Vec::new(),
+                offset_ms,
+                sung,
+                glow,
+                weight,
+                fade,
+                accent,
+            })
         });
         run.update(cx, |r, cx| {
-            if (&r.words, r.offset_ms, r.sung, r.glow, r.weight)
-                != (&words, offset_ms, sung, glow, weight)
+            if (&r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.accent)
+                != (&words, offset_ms, sung, glow, weight, fade, accent)
             {
-                (r.words, r.offset_ms, r.sung, r.glow, r.weight) =
-                    (words, offset_ms, sung, glow, weight);
+                (r.words, r.offset_ms, r.sung, r.glow, r.weight, r.fade, r.accent) =
+                    (words, offset_ms, sung, glow, weight, fade, accent);
                 cx.notify();
             }
         });
@@ -459,7 +564,7 @@ impl Render for LyricsView {
         let (fg, muted) = (theme.foreground, theme.muted_foreground);
         let skeleton = theme.muted;
         let dark = theme.is_dark();
-        let ink = ink(cx);
+        let ink = ink(window, cx);
         let p = self.panels.read(cx);
         // Theater shows them at the enlarged size, read from across the room; the editor's
         // preview fills a page, so it does too.
@@ -476,6 +581,9 @@ impl Render for LyricsView {
         let show_rom = prefs.romanized
             && lyrics.as_ref().is_some_and(|ly| ly.lines.iter().any(|l| l.romanized.is_some()));
         let show_tr = prefs.translated;
+        let fill = prefs.fill;
+        // A guess only matters where words light one by one.
+        let guessing = prefs.guess && fill != Fill::Line;
 
         let note = |text: String, size: f32| {
             div().py_8().text_center().text_size(px(size)).text_color(muted).child(text)
@@ -550,8 +658,28 @@ impl Render for LyricsView {
                 // The height too: the line lands at 37% of it.
                 let height = f32::from(view.height).round() as u32;
                 let size_key = (prefs.size * 100.).round() as u32;
-                let key =
-                    (id.clone(), expanded, theater, show_rom, show_tr, size_key, width, height);
+                // Guessed words lay a wordless line out as a run of words: place it again.
+                let key = (
+                    id.clone(),
+                    expanded,
+                    theater,
+                    show_rom,
+                    show_tr,
+                    guessing,
+                    size_key,
+                    width,
+                    height,
+                );
+                let guessed = match &self.guessed {
+                    _ if !guessing => Rc::default(),
+                    Some((of, g)) if Arc::ptr_eq(of, ly) => g.clone(),
+                    _ => {
+                        let g = Rc::new(guess(&ly.lines));
+                        self.guessed = Some((ly.clone(), g.clone()));
+                        g
+                    }
+                };
+                let (fade_word, fade_guess) = (fade_for(fill, false, cx), fade_for(fill, true, cx));
                 let geom = self.geometry(n).filter(|_| self.laid_out.as_ref() == Some(&key));
                 self.follow(key.clone(), scroll_to, geom.as_deref(), window, cx);
                 self.laid_out = Some(key);
@@ -600,11 +728,15 @@ impl Render for LyricsView {
                     let glow = is_active || i == active - 1;
                     // Whole lines (#825): the words keep their markup but take the line's colour,
                     // nothing sweeps or glows, and no line asks for frames of its own.
-                    let (sweeps, glow) =
-                        (is_active && !prefs.whole_line, glow && !prefs.whole_line);
+                    let whole = fill == Fill::Line;
+                    let (sweeps, glow) = (is_active && !whole, glow && !whole);
                     let v = voice.as_ref().and_then(|v| v.get(ix)).copied().unwrap_or_default();
                     let text = line.text.trim();
-                    let all_words = line.words.as_deref().unwrap_or_default();
+                    let own = line.words.as_deref().filter(|w| !w.is_empty());
+                    // A line timed only as a whole lights word by word at a guessed pace, always
+                    // whole words: a sweep would claim a timing nobody gave it.
+                    let all_words = own.or(guessed.get(ix).map(Vec::as_slice)).unwrap_or_default();
+                    let fade = if own.is_none() { fade_guess } else { fade_word };
                     let words: Vec<&LyricWord> = all_words.iter().filter(|w| !w.bg).collect();
                     let backing: Vec<&LyricWord> = all_words.iter().filter(|w| w.bg).collect();
                     let rom_all = line.romanized_words.as_deref().unwrap_or_default();
@@ -633,7 +765,13 @@ impl Render for LyricsView {
                     let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
                     let far = v.far;
                     let right = far || is_rtl(text);
-                    let color = motion::mix(muted, fg, lit_t);
+                    // The line being sung takes the accent; a line lit by the pointer stays plain.
+                    let plain = motion::mix(muted, fg, lit_t);
+                    let color = if on > 0. && ink.lit != fg {
+                        sweep::oklab_mix(plain, ink.lit, on)
+                    } else {
+                        plain
+                    };
                     let block = |full: f32, leading: f32| {
                         let font = sweep::quantize(full * k);
                         div()
@@ -663,6 +801,7 @@ impl Render for LyricsView {
                             sweeps,
                             glow,
                             FontWeight::BOLD,
+                            fade,
                             &ink,
                             &mut used,
                             cx,
@@ -698,6 +837,7 @@ impl Render for LyricsView {
                             sweeps,
                             glow,
                             FontWeight::SEMIBOLD,
+                            fade_word,
                             &ink,
                             &mut used,
                             cx,
@@ -724,6 +864,7 @@ impl Render for LyricsView {
                                 sweeps,
                                 glow,
                                 FontWeight::SEMIBOLD,
+                                fade_word,
                                 &ink,
                                 &mut used,
                                 cx,
@@ -937,10 +1078,9 @@ pub(super) fn cover_lyric_size(window: &Window, p: &Panels, open: bool) -> (f32,
 
 impl Render for CoverLyric {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let fg: Hsla = cx.theme().foreground;
-        let ink = ink(cx);
+        let mut ink = ink(window, cx);
         let prefs = cx.try_global::<Prefs>().copied().unwrap_or_default();
-        let (whole, read_roman) = (prefs.whole_line, prefs.cover_romanized);
+        let (fill, read_roman) = (prefs.fill, prefs.cover_romanized);
         let pb = self.playback.read(cx);
         let playing = pb.playing;
         let l = self.lyrics.read(cx);
@@ -953,7 +1093,16 @@ impl Render for CoverLyric {
         let line = lyric.and_then(|ly| ly.lines.get(at.max(0) as usize).filter(|_| at >= 0));
         // Background vocals stay in the lyrics tab: here they'd read as part of the lead line.
         // A line that is nothing but them sweeps them, or it would show flat.
-        let all = line.and_then(|l| l.words.as_deref()).unwrap_or_default();
+        let own = line.and_then(|l| l.words.as_deref()).filter(|w| !w.is_empty());
+        // A line timed only as a whole lights word by word at a guessed pace, as in the lyrics.
+        let guessed: Vec<LyricWord> = match lyric {
+            Some(ly) if own.is_none() && prefs.guess && fill != Fill::Line && at >= 0 => {
+                guess_line(&ly.lines, at as usize)
+            }
+            _ => Vec::new(),
+        };
+        ink.fade = fade_for(fill, own.is_none(), cx);
+        let all = own.unwrap_or(&guessed);
         let lead: Vec<&LyricWord> = all.iter().filter(|w| !w.bg).collect();
         let sung: Vec<&LyricWord> = if lead.is_empty() { all.iter().collect() } else { lead };
         // The reading, under its own switch in Settings (the footer's adds a reading under each
@@ -978,8 +1127,10 @@ impl Render for CoverLyric {
             None => Vec::new(),
         };
         let words: Vec<&LyricWord> = if roman.is_some() { read.iter().collect() } else { sung };
-        let sweeps = !whole;
-        if playing && sweeps && (sweep::busy(all, ms) || roman.is_some() && sweep::busy(&read, ms))
+        let sweeps = fill != Fill::Line;
+        if playing
+            && sweeps
+            && (sweep::busy(all, ms, &ink) || roman.is_some() && sweep::busy(&read, ms, &ink))
         {
             window.request_animation_frame();
         }
@@ -991,13 +1142,13 @@ impl Render for CoverLyric {
             Some(_) if !words.is_empty() => Some(
                 div()
                     .line_clamp(2)
-                    .text_color(fg)
+                    .text_color(ink.lit)
                     .child(sweep::run(&words, ms, sweeps, sweeps, FontWeight::SEMIBOLD, &ink))
                     .into_any_element(),
             ),
-            Some(_) if !whole.is_empty() => {
-                Some(div().line_clamp(2).text_color(fg).child(whole.to_owned()).into_any_element())
-            }
+            Some(_) if !whole.is_empty() => Some(
+                div().line_clamp(2).text_color(ink.lit).child(whole.to_owned()).into_any_element(),
+            ),
             // Before the first line and in a break, a pulsing note, so an intro reads as neither
             // a song without lyrics nor lyrics still loading.
             Some(_) => {
@@ -1005,7 +1156,7 @@ impl Render for CoverLyric {
                     window.request_animation_frame();
                 }
                 let since = ms - line.and_then(|l| l.time_ms).unwrap_or(0) as f64;
-                Some(sweep::note(size * 1.1, fg, 1., Some(since), &ink).into_any_element())
+                Some(sweep::note(size * 1.1, ink.lit, 1., Some(since), &ink).into_any_element())
             }
         };
         let panels = self.panels.clone();
@@ -1062,7 +1213,8 @@ mod tests {
         let w = LyricWord { text: "a ".into(), start_ms: 1000, end_ms: 2000, bg: false };
         assert_eq!(sweep::progress(&w, 1500.), 0.5);
         assert_eq!(sweep::progress(&w, 0.), 0.);
-        assert!(sweep::busy(&[w.clone()], 1999.) && !sweep::busy(&[w], 2100.));
+        let ink = Ink::new(gpui::black(), gpui::white(), true, false);
+        assert!(sweep::busy(&[w.clone()], 1999., &ink) && !sweep::busy(&[w], 2100., &ink));
         assert!(is_rtl("نمشي معًا") && !is_rtl("Morning light"));
     }
 

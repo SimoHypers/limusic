@@ -158,6 +158,72 @@ pub fn letters(w: &LyricWord) -> Option<Vec<LyricWord>> {
     )
 }
 
+/// Kana and Han: written without spaces, sung about a syllable a character.
+fn syllabic(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}')
+}
+
+/// Word timings guessed for each line of a lyric timed only by line ("Guess word timing"), empty
+/// for a line that has its own words or nothing to sing. Sung from the line's cue at about 80 ms a
+/// letter (a word of four letters in a third of a second, eight words in under three seconds),
+/// never past seven eighths of the time to the next line, nor quicker than a second for a short
+/// line. Kana and Han light a character at a time, the way their lines are sung.
+pub fn guess(lines: &[LyricLine]) -> Vec<Vec<LyricWord>> {
+    (0..lines.len()).map(|i| guess_line(lines, i)).collect()
+}
+
+/// [`guess`] for line `i` alone.
+pub fn guess_line(lines: &[LyricLine], i: usize) -> Vec<LyricWord> {
+    let line = &lines[i];
+    let text = line.text.trim();
+    let has_words = line.words.as_ref().is_some_and(|w| !w.is_empty());
+    let Some(start) = line.time_ms.filter(|_| !has_words && !text.is_empty() && text != "♪")
+    else {
+        return Vec::new();
+    };
+    let next = lines[i + 1..].iter().filter_map(|l| l.time_ms).find(|&t| t > start);
+    let end = match (line.end_time_ms.filter(|&e| e > start), next) {
+        (Some(e), Some(n)) => e.min(n),
+        (Some(e), None) => e,
+        (None, Some(n)) => n,
+        (None, None) => start + 3500,
+    };
+    // Each piece's text (with the space after it, if any) and its weight in letters.
+    let mut pieces: Vec<(String, u32)> = Vec::new();
+    for token in text.split_whitespace() {
+        if let Some((last, _)) = pieces.last_mut() {
+            last.push(' ');
+        }
+        if token.chars().any(syllabic) {
+            for c in token.chars() {
+                match pieces.last_mut() {
+                    // Punctuation and marks ride on the character before them.
+                    Some((p, _)) if !syllabic(c) && !p.ends_with(' ') => p.push(c),
+                    _ => pieces.push((c.to_string(), 2)),
+                }
+            }
+        } else {
+            pieces.push((token.to_owned(), token.chars().count().max(2) as u32));
+        }
+    }
+    let total: u32 = pieces.iter().map(|(_, w)| w).sum();
+    let gap = end.saturating_sub(start).max(100) as f64;
+    let sung = (total as f64 * 80.).max(1000.).min(gap * 0.875);
+    let mut at = start as f64;
+    let n = pieces.len();
+    pieces
+        .into_iter()
+        .enumerate()
+        .map(|(k, (text, w))| {
+            let from = at;
+            at += sung * w as f64 / total as f64;
+            // The last word holds until the next line.
+            let to = if k + 1 == n { end as f64 } else { at };
+            LyricWord { text, start_ms: from.round() as u64, end_ms: to.round() as u64, bg: false }
+        })
+        .collect()
+}
+
 /// How long a line `rel` lines from the one scrolled to takes to get there (`scrollMs`): the lines
 /// ahead of the motion arrive first, the ones trailing it later the further back they are, so the
 /// column moves with some give instead of as one block.
@@ -227,5 +293,36 @@ mod tests {
 
         assert!(scroll_ms(-2, true) < scroll_ms(2, false));
         assert_eq!(scroll_ms(9, true), 870.);
+    }
+
+    #[test]
+    fn guessed_timings() {
+        let at = |t: Option<u64>, text: &str| LyricLine {
+            time_ms: t,
+            text: text.into(),
+            ..Default::default()
+        };
+        let lines = [
+            at(Some(1000), "  I  love you "),
+            at(Some(5000), "夜空に、星"),
+            at(Some(6000), "♪"),
+            at(None, "untimed"),
+            at(Some(9000), "Hold on"),
+            line(None, &[("timed ", false, 10)]),
+        ];
+        let g = guess(&lines);
+        let words: Vec<&LyricWord> = g[0].iter().collect();
+        assert_eq!(join(&words).0, "I love you", "the line's own text, spaces evened");
+        assert_eq!(g[0][0].start_ms, 1000, "sung from the cue");
+        assert!(g[0].windows(2).all(|w| w[0].end_ms == w[1].start_ms), "one after another");
+        assert!(g[0][1].end_ms - g[0][1].start_ms > g[0][0].end_ms - g[0][0].start_ms);
+        // Ten letters: under a second, so a second; the last word holds to the next line.
+        assert_eq!((g[0][2].start_ms, g[0][2].end_ms), (1667, 5000));
+
+        let kana: Vec<&str> = g[1].iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(kana, ["夜", "空", "に、", "星"], "a character at a time, the comma riding");
+        assert!(g[1][3].start_ms < 5000 + 875, "never past 7/8 of a one-second gap");
+        assert!(g[2].is_empty() && g[3].is_empty() && g[5].is_empty());
+        assert_eq!(g[4].last().unwrap().end_ms, 9000 + 3500, "the last line gets a few seconds");
     }
 }

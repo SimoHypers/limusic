@@ -255,6 +255,7 @@ icons!(
     GuitarIcon,
     HardDriveIcon,
     HeadphonesIcon,
+    HighlighterIcon,
     HistoryIcon,
     Home01Icon,
     HourglassIcon,
