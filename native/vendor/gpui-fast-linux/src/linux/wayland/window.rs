@@ -1842,6 +1842,19 @@ impl PlatformWindow for WaylandWindow {
             .detach();
     }
 
+    // LIMUSIC: the zoom moves the minimum (`Window::set_zoom`). Double-buffered: the next frame's
+    // commit applies it. A fixed-size window keeps its own (`fix_size`).
+    fn set_minimum_size(&self, size: Size<Pixels>) {
+        let state = self.borrow();
+        if !state.is_resizable {
+            return;
+        }
+        if let Some(toplevel) = state.surface_state.toplevel() {
+            let size = size.map(|d| f32::from(d).ceil() as i32);
+            toplevel.set_min_size(size.width, size.height);
+        }
+    }
+
     fn scale_factor(&self) -> f32 {
         self.borrow().scale
     }

@@ -160,6 +160,8 @@ pub(super) struct Editor {
     names: Option<Singers>,
     /// The names were filled from the artists, or had no need to be: once per start.
     suggested: bool,
+    /// Every singer the Singer menu has offered since the start, used by a line or not (#909).
+    kept: Vec<String>,
     improving: bool,
     cur: usize,
     undo: Vec<Snap>,
@@ -170,8 +172,9 @@ pub(super) struct Editor {
     pass: Option<Vec<usize>>,
     taps: Vec<Option<Ms>>,
     marks: Vec<Ms>,
-    /// A tap key that is down: its repeats are not taps.
-    held: Option<String>,
+    /// The tap key the interceptor took and its press time, until the shell root's key-down says
+    /// whether the OS repeats it (`tap_armed`).
+    pub(super) armed: Option<(String, f64)>,
     /// The word picked on the track or the stage, for its length and its grips.
     picked: Option<usize>,
     // The player.
@@ -307,12 +310,6 @@ impl Editor {
             }),
             cx.observe(&models.playback, |this, _, cx| this.playback_changed(cx)),
             crate::model::on_tick(&models.playback, cx, |this, cx| this.playback_changed(cx)),
-            // A tap key let go while the window was away never says so: it may tap again.
-            cx.observe_window_activation(window, |this, window, _| {
-                if !window.is_window_active() {
-                    this.held = None;
-                }
-            }),
             cx.observe(&panels, |this, _, cx| this.sync_active(cx)),
             // A room ended: the tempo it held is the editor's again.
             cx.observe(&super::together::model(cx), |this, lt, cx| {
@@ -345,6 +342,7 @@ impl Editor {
             base_revision: None,
             names: Some(Singers::new()),
             suggested: false,
+            kept: Vec::new(),
             improving: false,
             cur: 0,
             undo: Vec::new(),
@@ -353,7 +351,7 @@ impl Editor {
             pass: None,
             taps: Vec::new(),
             marks: Vec::new(),
-            held: None,
+            armed: None,
             picked: None,
             speed,
             loop_on: true,
@@ -543,12 +541,20 @@ impl Editor {
             cx,
             async move { st.set_playback_params(speed, semitones, reverb).await },
             move |this, r, cx| {
-                if r.is_err() && !quiet {
+                let Err(e) = r else { return };
+                if quiet {
+                    return;
+                }
+                if super::together::model(cx).read(cx).in_room() {
                     // A room keeps everyone on one clock: the editor waits for it to end.
                     this.blocked = Some(Blocked::Room);
                     this.engaged = false;
                     this.home_speed = None;
                     cx.notify();
+                } else {
+                    // Any other refusal is the engine's to word; blaming a room locked the
+                    // editor for good when the saved tempo was the one refused.
+                    toast::error(cx, e);
                 }
             },
         );
@@ -863,6 +869,7 @@ impl Editor {
         self.next_id = lines.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         self.improving = improving;
         self.suggested = !singers.is_empty();
+        self.kept.clear();
         self.names = Some(singers);
         self.cur = first_todo(&lines);
         self.lines = lines;
@@ -1339,7 +1346,8 @@ impl Editor {
     }
 
     fn agents(&self) -> Vec<String> {
-        model::agents(&self.lines)
+        let named = self.names.iter().flat_map(|n| n.keys());
+        model::agents(&self.lines, self.kept.iter().chain(named))
     }
 
     fn set_agent(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
@@ -1349,6 +1357,7 @@ impl Editor {
             return;
         };
         let singers = model::singers_of(&self.lines);
+        self.kept = self.agents();
         self.change(cx, |this| this.lines[at] = next);
         if singers.len() > 1 {
             self.suggest_names(&singers);
@@ -1488,6 +1497,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> bool {
         let wall = wall_ms();
+        // Never left over from a press whose key-down did not reach the shell root.
+        self.armed = None;
         let m = &k.modifiers;
         let key = k.key.as_str();
         let cmd = if cfg!(target_os = "macos") { m.platform } else { m.control };
@@ -1530,13 +1541,8 @@ impl Editor {
             return false;
         }
         match key {
-            "f" | "j" => {
-                // A held key is one tap: its repeats are let through to nothing.
-                if self.held.as_deref() != Some(key) {
-                    self.held = Some(key.to_string());
-                    self.tap(wall, cx);
-                }
-            }
+            // The interceptor has no `is_held`: the tap waits for the key-down that has it.
+            "f" | "j" => self.armed = Some((key.to_string(), wall)),
             "down" => self.select(self.cur + 1, true, cx),
             "up" if self.cur > 0 => self.select(self.cur - 1, true, cx),
             "up" => {}
@@ -1564,21 +1570,23 @@ impl Editor {
                     self.set_agent(Some(a), cx);
                 }
             }
-            _ => {
-                self.held = None;
-                return false;
-            }
-        }
-        if key != "f" && key != "j" {
-            self.held = None;
+            _ => return false,
         }
         true
     }
 
-    /// A key let go: the tap key may tap again.
-    pub(super) fn key_up(&mut self, key: &str) {
-        if self.held.as_deref() == Some(key) {
-            self.held = None;
+    /// The key-down of a tap key `key` armed: a tap unless the OS repeats it (`held`), so a held
+    /// key is one tap. Read off the press itself, never a key-up: Windows can drop a `WM_KEYUP`,
+    /// which once left F or J dead until the other was pressed. True when it was the editor's.
+    pub(super) fn tap_armed(&mut self, key: &str, held: bool, cx: &mut Context<Self>) -> bool {
+        match self.armed.take() {
+            Some((k, wall)) if k == key => {
+                if !held {
+                    self.tap(wall, cx);
+                }
+                true
+            }
+            _ => false,
         }
     }
 }

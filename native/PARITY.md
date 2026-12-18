@@ -8,8 +8,10 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Home rechecked at the
-notifications merge; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard shortcuts,
+Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
+shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home rechecked at the
+Shortcuts merge, 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
 
@@ -27,7 +29,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Library](#library) | Partial | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
 | [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
-| [Stats and Recap](#stats-and-recap) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
+| [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
 | [Queue](#queue) | Partial | [System integration](#system-integration) | Partial |
@@ -49,6 +51,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
       waiting on a tester to confirm it
 - [ ] Music videos on Windows (WGL) and macOS (CGL): never run (D44)
+- [ ] Zoom on Windows and macOS: the minimum growing with it, menus and the IME at the right place;
+      macOS keeps its first window minimum (D103)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
 
 ## Foundation and shell
@@ -96,16 +100,20 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       checked on Windows)
 - [ ] Reorder and drag by pen or finger: the queue, a track onto a playlist, the colour square,
       the lyric editor's grips (GPUI's `on_drag` is mouse-only, D94)
-- [ ] Zoom and scale
+- [x] Zoom and scale, drawn by GPUI's own scale so it stays sharp: 50 to 300%, a step counting only
+      where the window's floor fits the screen (a smaller screen draws the largest that fits, the
+      chosen size coming back on a bigger one), Ctrl and the wheel, a touchpad's pinch, a bubble
+      with the size and its buttons, the mini player growing with it (e560c991, D103)
 - [x] Drag and drop import: a Spotify export zip, one of its JSON files or a CSV, dropped anywhere
       on the window (7ba7dfec)
 - [x] Open link: a pasted link in the titlebar's field or the Ctrl+K palette, and the copied one
       offered there (c2538068, c14ab45a, D77). Spotify links: a playlist opens the import, a song plays
       its radio, an album or artist opens its page (7ba7dfec). The collaboration invite prompt waits on
       its own item
+- [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
+      `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
 - [ ] Changelog
-- [ ] Recap banner
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
@@ -118,8 +126,13 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       quit (320d10fa)
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
 - [x] Ctrl+K (18ffbefd)
-- [ ] Zoom keys (need zoom)
-- [ ] Global hotkeys and the Hotkeys settings tab
+- [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
+- [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
+      through the desktop's portal (KDE, GNOME, Hyprland's `global` binds, copied from Settings), a
+      card that says what a press did while the app is in the background, Like song as a new action,
+      rows that light on a press and say where each key stands, the target playlist chosen in a
+      searchable picker with covers (the web's dropdown of a long library was a wall of names)
+- [ ] Global hotkeys checked on Windows, macOS, X11, KDE and GNOME (built on Hyprland only)
 
 ## Pages
 
@@ -172,7 +185,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
       in the native app
 - [ ] Edit Home (after the design pass, D34)
-- [ ] Shortcuts row
+- [x] Shortcuts, redrawn for the new Home (D100, a98ffa48): tiles in their covers' colour under the
+      chips, the playing one marked, drag to reorder with the tiles parting and gliding, an empty
+      grid's row of suggestions pinned with one click, the picker (playlists, recents, albums,
+      artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
 - [ ] The app's own sections: From your library, Forgotten favourites and the rest
@@ -253,19 +269,18 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Appears on
 - [x] Block artist (68072505)
 - [x] Share
-- [ ] Add shortcut
-- [ ] Dynamic shuffle
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
+- [x] Dynamic shuffle (789b0818)
 - [ ] Explicit mark
 - [x] Spotify playlist update: the "From Spotify" badge updates it, the menu turns "Keep up to date"
       on and off (7ba7dfec)
 
-### Stats and Recap
+### Stats
 
 - [x] Stats page: ranges, tops, charts, clear history (91f702d7, D53)
 - [ ] Stats: the donut's own hover tooltip and its tween (the legend's tooltips stand in)
 - [ ] Stats: numbers grouped by the language ("1,234 plays")
-- [ ] Recap slideshow
-- [ ] Stats: the Recap banner over the page (comes with the slideshow)
+- The Recap (slideshow and banner) is not ported (D96)
 
 ## Player
 
@@ -348,7 +363,9 @@ Windows and macOS are under [Platforms](#platforms).
       merged 4ea3e9e7, D48)
 - [x] Lyrics and queue columns, dock, calm after 3.5 s with the hairline, Up next, clock and its
       settings, cinema, Esc and F
-- [ ] Hidden pointer in calm (GPUI has no public way to hide it)
+- [x] Hidden pointer in calm on macOS and Windows, from the same state that hides the chrome; not
+      yet seen on Windows (D98)
+- [ ] Hidden pointer in calm on Linux (GPUI's Linux backends hide it on typing only)
 - [ ] Ambient light
 - [ ] Episode speed and 15 s skips
 - [ ] The wave scrubber
@@ -402,7 +419,7 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Block artist (68072505)
 - [ ] Edit scrobble
 - [x] Share (track, card and page menus, one dialog)
-- [ ] Add shortcut
+- [x] Add shortcut (every card, page and track menu, D100, a98ffa48)
 - [x] Remove from playlist or queue (573fa035; the queue's was already there)
 - [ ] Remove from this playlist on a queue, bar or theater row playing from your playlist (the
       web's `removable`, which also drops it from the queue)
@@ -504,9 +521,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Data and storage (proxy, usage), About, Discord (b9cfa090; merged 2715719e)
 - [x] Scrobbling (319ac7e0)
 - [x] Contributing (5ca4c572)
-- [ ] Tabs: Hotkeys, Devices
-- [ ] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
-      from dev 2026-12-12)
+- [x] Tabs: Devices, the device link's home (D99, 2ec25a80)
+- [x] Tabs: Hotkeys (D104, c786e965)
+- [x] Back up and restore this install's data, and automatic backups on an interval (#820, #946,
+      from dev 2026-12-12), on the engine the Tauri app now shares; a restore lists the automatic
+      backups by date, a dropped backup file opens its restore, a failing schedule stays in the
+      bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
 - [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
       diagnostics
@@ -515,7 +535,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
 - [x] Appearance: font files, copied into the data folder so the original can move, named by
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
-- [ ] Appearance: matugen, zoom and scale, app icon, header blur, now-playing pill, lyric styling
+- [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
+      screen has no room (e560c991)
+- [ ] Appearance: matugen, app icon, header blur, now-playing pill, lyric styling
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
@@ -527,8 +549,13 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Windows taskbar preview buttons: previous, play or pause, next, with translated tooltips,
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
 - [ ] Song notifications
-- [ ] Global hotkeys
-- [ ] Phone device link, with history, recent searches and the theme shared between devices
+- [x] Global hotkeys (D104, c786e965)
+- [x] Device link: the player bar's devices button and picker, Settings › Devices, moving the music
+      between devices, the bar as another device's remote, history shared, the share question;
+      beyond the web, a computer can enter a code so several computers and phones share one link,
+      and an offline device says when it was last seen (D99, 4cde8649)
+- [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
+      `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux

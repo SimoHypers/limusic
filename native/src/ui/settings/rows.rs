@@ -34,6 +34,8 @@ pub(super) struct Row {
     wide_desc: bool,
     /// No title line: the block alone, in the row's padding (the theme chips).
     untitled: bool,
+    /// A control too wide to share a narrow row drops under the text (rule 18).
+    wraps: bool,
 }
 
 impl Row {
@@ -51,6 +53,7 @@ impl Row {
             tall: false,
             wide_desc: false,
             untitled: false,
+            wraps: false,
         }
     }
     pub fn desc(mut self, desc: impl Into<String>) -> Self {
@@ -94,6 +97,12 @@ impl Row {
         self.untitled = true;
         self
     }
+    /// For a wide control (the hotkey rows' keys and buttons): under the text, kept to the right,
+    /// once the text would get less than its basis beside it.
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
+        self
+    }
 
     fn render(self, lit: Option<(u64, f32)>, cx: &App) -> AnyElement {
         let theme = cx.theme();
@@ -116,8 +125,14 @@ impl Row {
             .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(self.title))
             .when_some(self.badge, |d, b| d.child(badge(b, cx)))
             .children(self.extra);
-        let (wide, tall) = (self.wide_desc, self.tall);
-        let text = div().min_w_0().flex_1().child(head).children(beside);
+        let (wide, tall, wraps) = (self.wide_desc, self.tall, self.wraps);
+        // `flex_basis`: where a wrapping row breaks; a plain row's text shrinks to anything.
+        let text = div()
+            .min_w_0()
+            .flex_1()
+            .when(wraps, |d| d.flex_basis(px(180.)))
+            .child(head)
+            .children(beside);
         let top = div()
             .flex()
             .when(tall && !wide, |d| d.items_start())
@@ -125,8 +140,11 @@ impl Row {
             .when(wide, |d| d.min_h_8())
             .justify_between()
             .gap_6()
+            .when(wraps, |d| d.flex_wrap().gap_y_3())
             .child(text)
-            .children(self.control.map(|c| div().flex_none().child(c)));
+            .children(
+                self.control.map(|c| div().flex_none().when(wraps, |d| d.ml_auto()).child(c)),
+            );
         let row = div().id(ElementId::Name(self.key.clone())).relative();
         let row = if self.untitled {
             row.p_4().children(self.below)

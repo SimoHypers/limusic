@@ -11,6 +11,7 @@ pub(super) use contributing::compact as compact_count;
 mod data;
 mod discord;
 mod general;
+mod hotkeys;
 mod playback;
 pub(super) mod rows;
 mod scrobbling;
@@ -50,8 +51,7 @@ use rows::{Lit, Places, Section};
 /// Makes every view again, for a change in language (stored strings, and YouTube answers in it).
 type Redraw = Rc<dyn Fn(&mut App)>;
 
-/// The tabs native has, in the web's order. The web's Contributing, Hotkeys and Devices wait on
-/// features native lacks (the lyrics editor, global hotkeys, the phone link).
+/// The tabs, in the web's order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Tab {
     General,
@@ -59,18 +59,22 @@ pub(super) enum Tab {
     Playback,
     Discord,
     Scrobbling,
+    Hotkeys,
+    Devices,
     Contributing,
     Data,
     About,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 10] = [
         Tab::General,
         Tab::Themes,
         Tab::Playback,
         Tab::Discord,
         Tab::Scrobbling,
+        Tab::Hotkeys,
+        Tab::Devices,
         Tab::Contributing,
         Tab::Data,
         Tab::About,
@@ -84,6 +88,8 @@ impl Tab {
             Tab::Playback => "playback",
             Tab::Discord => "discord",
             Tab::Scrobbling => "scrobbling",
+            Tab::Hotkeys => "hotkeys",
+            Tab::Devices => "devices",
             Tab::Contributing => "contributing",
             Tab::Data => "data",
             Tab::About => "about",
@@ -97,6 +103,8 @@ impl Tab {
             Tab::Playback => "PlayCircleIcon",
             Tab::Discord => "DiscordIcon",
             Tab::Scrobbling => "LastFmIcon",
+            Tab::Hotkeys => "KeyboardIcon",
+            Tab::Devices => "ComputerPhoneSyncIcon",
             Tab::Contributing => "MicVocalIcon",
             Tab::Data => "Database02Icon",
             Tab::About => "InformationCircleIcon",
@@ -176,6 +184,9 @@ pub(super) struct Settings {
     proxy: Entity<InputState>,
     usage: Option<data::Usage>,
     clearing: bool,
+    /// Data and storage: the automatic backups' interval field and unit, the interval they were
+    /// filled from, a save on its way, and what the last save or check said.
+    backup: data::BackupForm,
     /// A two-click action armed (karaoke's Delete and Clear cache), and the arming that set it:
     /// it falls back after a few seconds, unless armed again meanwhile.
     confirm: Option<&'static str>,
@@ -192,6 +203,8 @@ pub(super) struct Settings {
     scrob: scrobbling::Scrobbling,
     /// Contributing: the account and lists, kept while the dialog is open.
     contrib: Option<Entity<contributing::Contributing>>,
+    /// Devices: the link's page, kept while the dialog is open.
+    devices: Option<Entity<super::devices::DevicesPage>>,
     _subs: Vec<Subscription>,
 }
 
@@ -225,10 +238,24 @@ impl Settings {
         let look = appearance::Look::new(&state, window, cx);
         let karaoke = super::karaoke::model(cx);
         karaoke.update(cx, |k, cx| k.refresh(cx));
+        let backup = data::BackupForm::new(window, cx);
         let mut subs = vec![
             cx.observe(&fade, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<super::backup::Backups>(
+                window,
+                |this: &mut Self, window, cx| {
+                    this.backup.follow(window, cx);
+                    cx.notify()
+                },
+            ),
             cx.observe(&karaoke, |_, _, cx| cx.notify()),
             cx.observe_global::<super::updates::Updates>(|_, cx| cx.notify()),
+            // A hotkey's status, a press lighting its row, a recording.
+            cx.observe(&super::hotkeys::entity(cx), |_, _, cx| cx.notify()),
+            // A recording left running when the dialog goes keeps the keys let go: give them back.
+            cx.on_release(|_, cx| {
+                super::hotkeys::entity(cx).update(cx, |h, cx| h.stop_recording(cx));
+            }),
         ];
         subs.extend(look.subscriptions(window, cx));
         let (scrob, scrob_subs) = scrobbling::Scrobbling::new(&state, window, cx);
@@ -252,6 +279,7 @@ impl Settings {
             proxy,
             usage: None,
             clearing: false,
+            backup,
             look,
             rpc,
             rpc_name,
@@ -259,9 +287,21 @@ impl Settings {
             open_select: None,
             scrob,
             contrib: None,
+            devices: None,
             _subs: subs,
         };
         this.subscribe_inputs(cx);
+        // Its own: the field outlives a change of language, which subscribes the others again.
+        let amount = this.backup.amount.clone();
+        this._subs.push(cx.subscribe_in(
+            &amount,
+            window,
+            |this: &mut Self, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.commit_interval(window, cx);
+                }
+            },
+        ));
         this
     }
 
@@ -316,6 +356,8 @@ impl Settings {
     fn go(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
+            // A key pressed on another tab is not a new combination.
+            super::hotkeys::entity(cx).update(cx, |h, cx| h.stop_recording(cx));
             self.scroll.set_offset(gpui::Point::default());
             self.on_tab(window, cx);
         }
@@ -529,12 +571,20 @@ impl Settings {
             Tab::Playback => self.playback(window, cx),
             Tab::Discord => self.discord(window, cx),
             Tab::Scrobbling => self.scrobbling(window, cx),
+            Tab::Hotkeys => self.hotkeys(window, cx),
             Tab::Contributing => {
                 let c = self.contrib.get_or_insert_with(|| {
                     let st = self.state.clone();
                     cx.new(|cx| contributing::Contributing::new(st, window, cx))
                 });
                 vec![Section::bare(gpui::AnyView::from(c.clone()))]
+            }
+            Tab::Devices => {
+                let d = self.devices.get_or_insert_with(|| {
+                    let st = self.state.clone();
+                    cx.new(|cx| super::devices::DevicesPage::new(st, window, cx))
+                });
+                vec![Section::bare(gpui::AnyView::from(d.clone()))]
             }
             Tab::Data => self.data(window, cx),
             Tab::About => self.about(window, cx),

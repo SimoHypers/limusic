@@ -1754,8 +1754,9 @@ file per song in `lyric-drafts/` beside the database, in the web's `packDraft` s
 400 ms after a change and moved into place whole; leaving the page writes it at once. While the
 editor is the page its keys come first in `keys.rs`'s interceptor (F/J tap, ↑/↓ lines, R, L, B,
 V, E, digits, Ctrl+Z/Y, Ctrl+C/V for timing, Alt+↑/↓ to move a line); the interceptor has no
-`is_held`, so the shell root's key-up and the window losing focus free a tap key, and a held key
-is one tap. The word track's playhead is `editor::Playhead`, a small view the shell draws above
+`is_held`, so it only arms an F/J tap and lets the key on to the shell root's capture key-down,
+which taps unless `is_held`: a held key is one tap. (Until 2026-12-18 a key-up freed the key;
+Windows can drop a `WM_KEYUP`, which left F or J dead for a tester.) The word track's playhead is `editor::Playhead`, a small view the shell draws above
 the page at the bounds the track's canvas writes in prepaint, as `Picture` does for video (D44):
 a playing song redraws that view every frame and the page only when the lit word changes (a 25 ms
 tick looks). The tempo the editor sets and its crossfade hold are given back when the page is
@@ -1903,3 +1904,188 @@ one that can be rebuilt cheaply. Never notify `Playback` for the position: emit 
 that reads another view's entity while rendering (`.read(cx)`) is rebuilt whenever that view is
 notified: share what it needs through an `Rc<Cell<..>>` instead, as the flash and the picture do.
 A GPUI bump carries the path-texture edit over (as D78).
+
+### D96. The Recap is not ported (2026-12-17, maintainer)
+**Decision:** the native app has no Recap: no slideshow, no banner over Stats or Home. The Stats
+page stays.
+**Why:** the maintainer does not want it in the native app.
+**Binds:** do not propose, list or build the Recap for `native/`. PARITY.md carries no Recap item.
+The engine's Recap helpers in `crates/core` stay, since the Tauri app uses them.
+
+### D97. Backups are the engine's, and carry each front-end's own preferences as a map of its own (2026-12-17, maintainer's brief)
+**Decision:** backup, restore and the automatic backups live in `crates/core` (`backup`,
+`auto_backup`) and both apps run them over the one profile: one schedule, one folder, one set of
+files. A backup's Settings section carries, beside the shared preferences, `web` (the Tauri app's
+localStorage, handed in by its webview) and `native` (the native app's `native_` rows), each
+absent from a file made where that front-end never ran. An absent map leaves that front-end's
+preferences alone on restore. The native app backs up without waiting for a webview and carries
+the webview's last copy (`AutoBackup::web`). Which `native_` rows a backup carries is an allow list
+in core: `NATIVE_KEYS` (preferences) and `NATIVE_INTERNAL_KEYS` (where the app got to, caches).
+A failing schedule is a bell notice (D88) until a backup succeeds.
+**Why:** a copy made in one app has to restore in the other, and an older file, or one from the
+other app, must not reset a look it knows nothing about. An allow list keeps a secret or a cache
+out of a copy by default, as the shared settings already did. The web's failure toast is gone
+before someone back from the tray sees it.
+**Binds:** every new `native_` setting is named in `NATIVE_KEYS` or `NATIVE_INTERNAL_KEYS`
+(`every_native_setting_is_sorted_for_backups` fails otherwise). A file is written at version 1
+whenever an older build reads it right; one whose Settings lack `web` is a 2, which builds from
+before the optional maps refuse instead of wiping the webview's look. A later change to the shape
+does the same: the lowest version that every reader of it understands. A restore restarts the app: most of
+what it lands is read once, at startup.
+
+### D98. The pointer is hidden by calm, through the system's own call (2026-12-17, maintainer's brief)
+**Decision:** theater mode's calm (`theater::Still`, the rule behind `Calm`) owns the pointer:
+`pointer::Pointer` remembers what the platform took, and `Calm::settle` is the only place that tells
+it, so "the interface is hidden" has one answer and the strip, the dock and the pointer never
+disagree. Only in theater: the idle timer outlives the view and must hide nothing in the rest of the
+app. macOS hides with Quartz's `CGDisplayHideCursor`/`CGDisplayShowCursor`; Windows with
+`ShowCursor`; Linux keeps GPUI's behaviour (typing only) because neither an X11 nor a Wayland crate
+is one the app depends on. Calm also requires the window to be active: on Windows the cursor count
+is the process's, so a hide that outlived the window would take the pointer from other apps.
+**Why:** the web app puts `cursor-none` on the theater root while calm (`TheaterMode.svelte`), and
+the native app left the pointer on screen over a picture with no controls. GPUI 0.1.15 and 0.1.20
+have no public hide: `CursorStyle` has no hidden variant, `App::set_cursor_hide_mode` hides on
+typing only, and `Platform::hide_cursor_until_mouse_moves` sits behind a `pub(crate)` field. The
+Quartz pair is documented as a balanced count (`CGDirectDisplay.h`: the display argument is
+ignored, and only the foreground app hides), so a quit or a crash puts the cursor back.
+**Binds:** only a change of the interface's state makes the call, never a frame: both systems count
+calls and an unmatched one leaves the pointer invisible. A call the system refuses (Quartz answers
+for the app in front only) is not recorded, so the next wake of the interface asks again. Every wake
+of the chrome (pointer, key, click, dock hover, play, leaving the window, window activation, leaving
+theater) passes through `Calm`, and the pointer comes back with it. A GPUI release with a public
+cursor hide replaces `pointer::set_hidden` and this decision's platform half.
+
+### D99. Linked devices are a player-bar button and a Settings tab, and every computer can join a link (2026-12-18, maintainer)
+**Decision:** device link's entry point is a button in the player bar, right of the volume, shown
+before anything is linked (`devices::bar_button`), whose popover opens centred above it and moves
+the music to any device; its home is Settings › Devices (`devices::DevicesPage`, drawn in the tab
+as Contributing is). A page of its own was tried first and the maintainer moved it into Settings. A computer can enter a pairing code as well
+as show one (`LinkSession::join_with_code`, the `pair_claim` a phone already sends), so several
+computers and phones share one link, up to the server's eight devices. One device plays at a time
+across the whole link: starting music anywhere moves it there and every other device becomes its
+remote. A computer that joins another link leaves its old one, and the devices on that one stay
+linked to each other. While the bar shows another device, it hides this computer's volume.
+**Why:** the maintainer asked for a full redesign of the feature and for more than one computer per
+link. The server and the protocol already allowed it (link rooms are keyed by a secret and hold any
+eight devices); only the desktop could not claim a code. A feature that is only in Settings is not
+found unless it has its own tab, and a button that appears only after linking hides how to link.
+**Binds:** nothing on the wire changes in this pass. Telling a phone from a computer (an icon and a
+"Play on phone" label per kind), renaming a device while the others are connected, "Play on..." in
+the song menus and a QR code all need the protocol, the sync server and the phone app, and go on a
+branch of their own. Until then every other device draws the same `MonitorSmartphoneIcon` and is
+named by what it calls itself.
+
+### D100. Home's Shortcuts are the listener's launchpad under the chips, in their covers' colours (2026-12-18, maintainer's brief)
+
+Refines D57, D61.
+**Decision:** Shortcuts is a row of Home's own between the chips and Top picks, hidden on a mood's
+feed like the others. Each tile has its cover flush at the left (an artist's round and inset) and
+the cover's colour, brought halfway to the page's lightness, running into the tile behind the
+words; the hover layer deepens it, dims the cover under its play mark and fades the ⋯ in. The
+cover plays, the tile opens, the tile of what plays carries the speaker and the primary title. The
+grid is laid out by hand (columns from the page's width, 220 px at least, six at most), so a drag
+parts the tiles where it would land and every change of order glides (`motion::normal`, the
+`moving` curve); something new fades in where it lands. An empty grid offers a row of the
+listener's own music (Liked Music, what played lately, On Repeat, their playlists) as dashed tiles
+that pin with a click, kept for the session once the first is pinned; with nothing to offer it is
+one line that opens the picker. The picker lists playlists, recents, albums and artists, and a row
+pins or unpins at once. Every card, page and track menu adds or removes one. The list is the
+engine's (`limusic_core::shortcuts`, setting `native_shortcuts`), 18 at most: a full grid refuses
+with a toast instead of dropping the stalest tile as the web does. A deleted playlist leaves it in
+the same write as its recents card. Jump back in skips what the grid holds.
+**Why:** most listeners have Shortcuts on and empty, so the empty grid is what most see: an
+offer of their own music does the job the web's dashed box only described. Grey tiles were most of
+what made the web's top of Home feel boxed in (#319); the covers' colours are the language of the
+new Home (D68). A drop bar teaches nothing about where tiles go; parting them shows it. Every tile
+is one the listener chose, so none goes without them saying so.
+**Binds:** a new place that can pin something calls `shortcuts::menu_entry`. Home's own rows still
+send nothing to YouTube; the picker asks for the library's albums and artists only as the Library
+page would.
+
+### D101. No window of the app is held to 30 fps when it loses focus (2026-12-18, tester report)
+**Decision:** the main window and the mini player open with `inactive_frame_interval: None`.
+**Why:** GPUI's `WindowOptions` default caps an unfocused window at 30 fps (D25 found it in the
+probe, but only the probe turned it off). A tester on Windows 11 saw the lyrics and theater mode
+drop frames as soon as another app took focus or the window sat on a second monitor, which is how a
+music player is mostly watched. The mini player is almost never the focused window, so it ran at
+30 fps nearly all the time. The cap only slows frames something already asked for: an idle window
+draws nothing either way, and the sky's drift already stops when the window is inactive. GPUI's
+other two caps stay (30 fps in the system's low power mode, 60 under thermal pressure).
+**Cost:** a window covered by another but not minimized keeps drawing what moves at the display's
+rate on Windows, where GPUI has no occlusion signal (a Wayland compositor stops asking for frames of
+a hidden surface). Before, that was 30 fps.
+**Binds:** every window the app opens sets `inactive_frame_interval: None`. Something that animates
+for no one while the window is inactive stops itself, as the sky does (`is_window_active`).
+
+### D102. A slow motion steps when it has moved a screen pixel, and its clock stands still while hidden (2026-12-18, a tester's report)
+**Decision:** the scrolling title and artist in the player bar (`widgets::Scroll`) ask for their
+next frame with a timer, when the line will have moved one screen pixel (30 px a second: 30 frames
+a second at 1x, 45 at 1.5x), and draw it on whole screen pixels. Their clock counts only the time
+the window draws them (a gap over 250 ms counts as 250 ms), so a hidden window that comes back
+resumes the passes instead of starting them over: a title scrolls its three passes once a track.
+**Why:** every frame repaints the whole window on the GPU; only scroll layers keep tiles. A long
+title asked for a frame at the refresh rate and started its 30 seconds of passes over each time the
+window showed, and a tester's Windows laptop (Intel graphics) sat at about 70% GPU busy while
+looking at the app, playing or paused, and dropped when it hid. The web's CSS marquee runs on the
+wall clock and never restarted on show either. Since D101 an unfocused window draws at the display
+rate too, so a marquee behind another app cost the same.
+**Binds:** a motion slow enough to count in pixels a second (a marquee, a drift, a fill) asks for
+frames at the rate it moves a pixel or at a fixed tick (Home's light, D58), never through
+`request_animation_frame` for as long as it runs. A clock that must not leap after the window
+hid caps the gap it counts, as here and in `sky`.
+
+
+### D103. Zoom is GPUI's own scale, and a size counts only where the window's floor fits the screen (2026-12-18, the maintainer asked for zoom far beyond the web's)
+**Decision:** the app zooms by multiplying the screen's scale factor inside GPUI. GPUI itself is
+vendored (`vendor/gpui-fast`, marked `LIMUSIC`) with `Window::set_zoom`: the window lays out in its
+own larger or smaller pixels and paints them at the screen's resolution, so text, icons, covers and
+video stay sharp at every size. Everything inside the window is in those pixels:
+`viewport_size`, pointer and touch positions, scroll distances in pixels, `resize`, the minimum size
+given at open, IME boxes, the client inset and input region of a client-drawn frame, macOS's window
+buttons. `bounds`, `window_bounds` and displays stay in the screen's pixels, which is what restoring
+and placing windows needs. The platform's events are converted once, where they enter the window
+(`on_input`), because GPUI sends the gestures it recognizes through `dispatch_event` again. The
+window's minimum moves with the zoom through a new `PlatformWindow::set_minimum_size` (Wayland,
+X11 and Windows; macOS keeps its first minimum until its backend is vendored). `ui/zoom.rs` owns the
+setting (`native_zoom`, carried by backups): thirteen steps, the web's ten plus 200, 250 and 300%. A
+step counts only when the floor (640 by 620, #703) grown by it fits the screen the window is on; a
+smaller screen draws the largest size that fits and the chosen one comes back on a bigger screen.
+Ctrl+plus, minus and 0, Ctrl and the wheel, and a touchpad's pinch zoom; a bubble under the titlebar
+shows the size with a step either way and the reset; Settings › Appearance has the web's stepper,
+its plus greyed out with the reason where the screen has no room. The mini player keeps its card's
+size and grows on screen with the zoom.
+**Why:** the web zooms the page, and GPUI has nothing like it: about 1,560 sizes are `px()` and
+only two are `rems`, so a rem size would scale almost nothing. A scale factor scales everything at
+once and costs nothing per frame. The web's ceiling of 175% was a guess at where the layout broke;
+tying the steps to the floor fitting the screen removes the guess, so a 4K screen left at 100%
+(#243) can go to 300% and a 1366 by 768 laptop stops at 110%.
+**Binds:** layout reads `viewport_size()`, never `window.bounds().size` (the kit's eight reads of it
+are patched); window sizes handed to `resize` are the window's own pixels, while `WindowOptions`
+bounds are the screen's, so a new window grows its size by `zoom::drawn` at open and calls
+`set_zoom` in its build callback, as the mini player does. A new app-drawn floating thing that
+must sit on screen (not in the window) converts with `window.zoom()`.
+
+### D104. Global hotkeys reach the app on every desktop, and a press says what it did (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
+**Decision:** the bindings stay where the Tauri app keeps them (core's `global_hotkeys`, shared, its
+action names frozen); an action only this app has (Like song) keeps its key in `native_hotkeys`. Keys
+reach the app two ways (`hotkeys.rs`): Windows, macOS and X11 register each combination with the
+system through `global-hotkey`, the crate under the Tauri app's plugin, so both read a combination
+the same way; a Wayland session goes through the desktop's GlobalShortcuts portal (ashpd on its own
+zbus connection, registered as `com.limusic.desktop` through the host registry), where KDE and GNOME
+assign the keys in their own dialog and Hyprland lists them for a `global` bind, which Settings
+copies as hyprland.lua lines. A desktop with no portal falls back to `--hotkey <action>`, which a
+second launch hands to the running app without raising it. Every press runs through the same code as
+the in-app shortcut (`ui/hotkeys.rs`); while no Limusic window has focus a card at the bottom of the
+screen says what changed (`ui/osd.rs`: a layer surface on Wayland, a popup that never takes focus
+elsewhere), and while Settings is open the row of the key lights. Recording goes through the one key
+listener (`keys.rs`) with every key let go meanwhile; a combination on another action moves with a
+word under the row, and a clash with an in-app shortcut or a Ctrl+Alt letter (AltGr on Windows) is
+named under it.
+**Why:** the Tauri app's X11 grab fired on Wayland only while its own window had focus, which is
+when nobody needs a global key, and a press answered with nothing (a volume step, a skip, a like
+landed blind). One unknown action name in `global_hotkeys` makes the released Tauri app throw away
+every binding, so the shared key cannot grow.
+**Binds:** never add an action to core's `HotkeyAction` or a name to `global_hotkeys`; a new
+action is a `ui::hotkeys::Action` with its key in `native_hotkeys`. A new action runs through the
+in-app shortcut's code, and says what it did on the card. Anything that must not steal the keyboard
+from another app opens with `focus: false` and, on Wayland, `KeyboardInteractivity::None`.

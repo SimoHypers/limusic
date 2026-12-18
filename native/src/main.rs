@@ -6,8 +6,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod front;
+mod hotkeys;
 mod i18n;
 mod model;
+mod pointer;
 mod probe;
 mod signin;
 #[cfg(windows)]
@@ -21,6 +23,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use limusic_core::{boot, cipher, host};
+
+use front::Msg;
 
 /// The version, plus the commit CI built it from, so a tester's report or log names its build.
 pub fn version() -> String {
@@ -72,6 +76,18 @@ fn main() {
 
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
+    // `limusic-native <link>` opens it once the window is up (#348), through the same channel a
+    // second launch and a `limusic://` open use. Skipped in the copy an update starts: that one
+    // replays the old argv, and the link it was opened with has already played.
+    if !update::relaunched() {
+        let args: Vec<String> =
+            std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        // A `--hotkey` that found the app closed only starts it: its action is no link.
+        if limusic_core::hotkeys::hotkey_arg(&args).is_none() && !args.is_empty() {
+            let _ = tx.send(Msg::OpenLink(args));
+        }
+    }
+    hotkeys::init(tx.clone());
     // Before anything can start an update, so it never deletes what a running swap would restore.
     update::clean();
     // Last.fm's keys, read once: the environment, the Tauri app's `<config dir>/lastfm.keys`, then
@@ -84,18 +100,35 @@ fn main() {
     i18n::init(db.get_setting("locale").as_deref());
 
     let front = host::App::new(front::NativeFront(tx.clone()));
+    // Windows' media session (SMTC) hangs on a window, and the main one is not up yet and goes
+    // with close-to-tray and the mini player. The guard's hidden window lasts as long as the app;
+    // without it (`LIMUSIC_MULTI`) there is no media session.
+    #[cfg(windows)]
+    let hwnd = single_instance::window();
+    #[cfg(not(windows))]
+    let hwnd = None;
     // No webview here, so V8 is the only cipher engine.
-    let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), None)
+    let engine = boot::build(front, db, proxy.as_deref(), &data_dir, Arc::new(cipher::V8Js), hwnd)
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
-    tray::init(state.clone(), tx);
+    tray::init(state.clone(), tx.clone());
 
     let app = gpui_platform::application().with_assets(front::Assets);
     // macOS: ✕ closes the window only and the app stays in the Dock; its icon then reopens
     // the window (`applicationShouldHandleReopen`, `ui::close_main`).
     #[cfg(target_os = "macos")]
     app.on_reopen(|cx| ui::show_main(cx));
+    // macOS: a `limusic://` open arrives as an Apple Event rather than in argv (the Tauri app's
+    // `RunEvent::Opened`), and can be there before the window is: the channel holds it, as it
+    // holds a link at launch.
+    #[cfg(target_os = "macos")]
+    {
+        let tx = tx.clone();
+        app.on_open_urls(move |urls| {
+            let _ = tx.send(Msg::OpenLink(urls));
+        });
+    }
     app.run(move |cx| {
         gpui_component::init(cx);
         cx.set_http_client(Arc::new(front::Http));
@@ -140,6 +173,15 @@ fn init_logging(dir: &Path) {
         .init();
 }
 
+/// A second launch's arguments, argv[0] first, from the payload the single-instance guard hands
+/// over: its working folder, then those arguments joined by the guard's own separator (the macOS
+/// socket's NUL, the Windows window's `|`). A launch that brought no arguments gives none.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn handoff_args(payload: &str, sep: char) -> Vec<String> {
+    let (_, args) = payload.trim_end_matches('\0').split_once(sep).unwrap_or((payload, ""));
+    args.trim_start_matches(sep).split(sep).skip(1).map(str::to_owned).collect()
+}
+
 /// The session-bus name `tauri-plugin-single-instance` claims for the Tauri app, served the same
 /// way: whichever app holds it gets the other's launches as `ExecuteCallback`.
 #[cfg(target_os = "linux")]
@@ -156,8 +198,10 @@ mod single_instance {
 
     #[zbus::interface(name = "org.SingleInstance.DBus")]
     impl Handoff {
-        fn execute_callback(&mut self, _argv: Vec<String>, _cwd: String) {
-            let _ = self.0.send(Msg::Raise);
+        fn execute_callback(&mut self, argv: Vec<String>, _cwd: String) {
+            for msg in crate::front::handed(argv.into_iter().skip(1).collect()) {
+                let _ = self.0.send(msg);
+            }
         }
     }
 
@@ -219,12 +263,19 @@ mod single_instance {
     };
 
     use crate::front::Msg;
+    use crate::handoff_args;
 
     const ID: &str = "com.limusic.desktop";
     /// The plugin's tag on its `WM_COPYDATA`.
     const TAG: usize = 1542;
 
     static TX: OnceLock<UnboundedSender<Msg>> = OnceLock::new();
+    static WINDOW: OnceLock<usize> = OnceLock::new();
+
+    /// The hidden window, once `claim` made it.
+    pub fn window() -> Option<usize> {
+        WINDOW.get().copied()
+    }
 
     /// Another copy holds the mutex: it was told to show itself, and this one should exit.
     pub struct Taken;
@@ -264,7 +315,8 @@ mod single_instance {
         let _ = TX.set(tx);
         let (ready, created) = std::sync::mpsc::channel();
         // Its own thread and message loop, so a handoff never waits on GPUI's. A top-level window,
-        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those.
+        // hidden, not a message-only one: FindWindowW, which the Tauri app calls, skips those. The
+        // media session (SMTC) hangs on it too (`main`).
         std::thread::spawn(move || unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
             let mut wc: WNDCLASSEXW = std::mem::zeroed();
@@ -287,6 +339,9 @@ mod single_instance {
                 instance,
                 std::ptr::null(),
             );
+            if !hwnd.is_null() {
+                let _ = WINDOW.set(hwnd as usize);
+            }
             let _ = ready.send(());
             if hwnd.is_null() {
                 eprintln!("single-instance window failed: error {}", GetLastError());
@@ -304,11 +359,22 @@ mod single_instance {
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if msg == WM_COPYDATA && (*(lp as *const COPYDATASTRUCT)).dwData == TAG {
-            if let Some(tx) = TX.get() {
-                let _ = tx.send(Msg::Raise);
+        if msg == WM_COPYDATA {
+            let data = &*(lp as *const COPYDATASTRUCT);
+            if data.dwData == TAG {
+                if let Some(tx) = TX.get() {
+                    let payload = if data.lpData.is_null() || data.cbData == 0 {
+                        &[][..]
+                    } else {
+                        std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
+                    };
+                    let args = handoff_args(&String::from_utf8_lossy(payload), '|');
+                    for msg in crate::front::handed(args) {
+                        let _ = tx.send(msg);
+                    }
+                }
+                return 1;
             }
-            return 1;
         }
         DefWindowProcW(hwnd, msg, wp, lp)
     }
@@ -324,6 +390,7 @@ mod single_instance {
     use tokio::sync::mpsc::UnboundedSender;
 
     use crate::front::Msg;
+    use crate::handoff_args;
 
     const SOCKET: &str = "/tmp/com_limusic_desktop_si.sock";
 
@@ -358,8 +425,12 @@ mod single_instance {
         };
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let _ = stream.read_to_end(&mut Vec::new());
-                let _ = tx.send(Msg::Raise);
+                let mut payload = Vec::new();
+                let _ = stream.read_to_end(&mut payload);
+                let args = handoff_args(&String::from_utf8_lossy(&payload), '\0');
+                for msg in crate::front::handed(args) {
+                    let _ = tx.send(msg);
+                }
             }
         });
         Ok(())
@@ -372,5 +443,32 @@ mod single_instance {
         let args: Vec<String> = std::env::args().collect();
         let _ = write!(stream, "{}\0\0{}", cwd.to_string_lossy(), args.join("\0"));
         Taken
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hand_off_carries_the_arguments_its_launch_was_given() {
+        // The macOS socket: the folder, a NUL of its own, then argv (main.rs's `hand_off`).
+        let socket =
+            "/Users/mac\0\0/Applications/limusic-native\0https://youtu.be/dQw4w9WgXcQ?si=x";
+        assert_eq!(
+            handoff_args(socket, '\0'),
+            vec!["https://youtu.be/dQw4w9WgXcQ?si=x".to_owned()]
+        );
+        // The Windows window: the folder, then argv, joined by `|`, NUL-terminated.
+        let window = "C:\\Users\\mac|C:\\limusic-native.exe|\
+                      https://music.youtube.com/watch?v=dQw4w9WgXcQ\0";
+        assert_eq!(
+            handoff_args(window, '|'),
+            vec!["https://music.youtube.com/watch?v=dQw4w9WgXcQ".to_owned()]
+        );
+        // A launch that brought nothing, and a guard that sent no payload at all.
+        assert!(handoff_args("/Users/mac\0\0", '\0').is_empty());
+        assert!(handoff_args("C:\\Users\\mac|\0", '|').is_empty());
+        assert!(handoff_args("", '\0').is_empty());
     }
 }

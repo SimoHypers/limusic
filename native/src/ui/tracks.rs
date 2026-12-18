@@ -101,6 +101,8 @@ pub fn track_menu(
             }),
         ));
     }
+    let card = super::home::song_card(song.clone());
+    menu = super::shortcuts::menu_entry(menu, &card, cx);
     // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
     // bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {

@@ -9,9 +9,12 @@
 //! rather than half understood. Every section is optional, and a section the file lacks is never
 //! touched on restore, which is what makes restoring one of them safe.
 //!
-//! The webview's own preferences (theme, appearance, the `limusic:personal` grid) live in
-//! localStorage, which only the SPA can read, so the UI hands them in as `web` on export and writes
-//! `Restored::web` back on restore.
+//! Each front-end keeps preferences of its own beside the shared ones. The Tauri app's webview
+//! keeps them in localStorage (theme, appearance, the `limusic:personal` grid), which only the SPA
+//! can read, so it hands them in as `web` on export and writes `Restored::web` back on restore. The
+//! native app keeps its own as `native_` rows in the same database, carried as `native`. Either map
+//! is absent from a file made where that front-end never ran, and an absent map leaves that
+//! front-end's preferences alone on restore.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
@@ -23,8 +26,115 @@ use serde::{Deserialize, Serialize};
 use crate::db::{now_secs, Db};
 
 pub const FORMAT: &str = "limusic-backup";
-pub const VERSION: u32 = 1;
+/// The newest file this build reads. A file is written at 1 whenever it can be: only one whose
+/// Settings lack the webview's map is a 2, which a build before optional maps would read as an
+/// empty map and wipe the webview's look with, so it refuses it as too new instead.
+pub const VERSION: u32 = 2;
 pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
+
+/// Settings the Tauri app's webview is allowed to read *and write*. Session/auth material
+/// (`session_cookie`, `selected_identity_json`, `data_sync_id`, `account_json`,
+/// `account_selection_pending`, `visitor_data`) and internal blobs (`queue_json`, `queue_index`,
+/// `queue_position`) never cross into the webview: they'd otherwise ship the login credential to
+/// the renderer on every open, and the webview can't overwrite them either. Every one of them but
+/// those in `CONNECTION_KEYS` and `LOCAL_ONLY_KEYS` is a preference a backup carries.
+pub const UI_SETTINGS: [&str; 34] = [
+    "volume",
+    "proxy",
+    "quality",
+    "normalize_volume",
+    "enable_history",
+    "disabled_stream_clients",
+    "discord_rpc",
+    "discord_rpc_config",
+    "close_to_tray",
+    "track_notifications",
+    "track_notifications_focused",
+    "play_on_start",
+    "autostart",
+    "start_minimized",
+    "autoplay",
+    "hide_videos",
+    "prevent_duplicates",
+    "auto_pause_other_audio",
+    "update_banner",
+    "update_channel",
+    "lyrics_providers",
+    "lyrics_prefer_words",
+    "music_videos",
+    "videos_first",
+    "ambient_light",
+    "sticky_shuffle",
+    "shuffle_whole_queue",
+    "system_titlebar",
+    "lastfm_primary_artist",
+    "lastfm_primary_strict",
+    "lastfm_config",
+    "crossfade",
+    "crossfade_secs",
+    "locale",
+];
+
+/// The native app's own preferences (`native/`), its counterpart of the webview's localStorage:
+/// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
+/// neither carried nor deleted until it is named here; `native/` has a test that fails on any
+/// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
+pub const NATIVE_KEYS: [&str; 42] = [
+    "native_theme",
+    "native_mode",
+    "native_accent",
+    "native_hue",
+    "native_radius",
+    "native_font_sans",
+    "native_font_heading",
+    "native_artwork_accent",
+    "native_tabbed_player",
+    "native_classic_player",
+    "native_player_album",
+    "native_empty_click_player",
+    "native_lyrics_size",
+    "native_lyrics_romanized",
+    "native_lyrics_translated",
+    "native_lyrics_editor_speed",
+    "native_lyrics_editor_offset",
+    "native_lyrics_editor_readings",
+    "native_track_columns",
+    "native_playlist_sort",
+    "native_new_playlist_where",
+    "native_effect_presets",
+    "native_lt_name",
+    "native_sidebar_folded",
+    "native_sidebar_pins",
+    "native_sidebar_sort",
+    "native_sidebar_shut",
+    "native_theater_lyrics",
+    "native_theater_queue",
+    "native_theater_clock",
+    "native_theater_clock_side",
+    "native_theater_clock_format",
+    "native_library_view",
+    "native_library_sort_albums",
+    "native_library_sort_artists",
+    "native_library_sort_playlists",
+    "native_library_sort_subscriptions",
+    "native_library_sort_uploads",
+    "native_mini_position",
+    "native_hotkeys",
+    "native_hotkey_osd",
+    "native_zoom",
+];
+
+/// The native app's rows that are where it got to or a cache, never carried: recent searches and
+/// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
+/// the version it last ran as.
+pub const NATIVE_INTERNAL_KEYS: [&str; 6] = [
+    "native_recents",
+    "native_recent_searches",
+    "native_last_playlist",
+    "native_queue_art",
+    "native_mood_art",
+    "native_last_version",
+];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
 /// UI ticks exactly these.
@@ -108,7 +218,7 @@ const LOCAL_ONLY_KEYS: [&str; 2] = ["proxy", "autostart"];
 /// not a deny list, so a row a later release adds is neither carried by a copy nor deleted by a
 /// restore, and a secret cannot join one by being written to a new key.
 fn is_preference(key: &str) -> bool {
-    (crate::commands::UI_SETTINGS.contains(&key) || PREFERENCE_KEYS.contains(&key))
+    (UI_SETTINGS.contains(&key) || PREFERENCE_KEYS.contains(&key))
         && !CONNECTION_KEYS.contains(&key)
         && !CREDENTIAL_KEYS.contains(&key)
         && !LOCAL_ONLY_KEYS.contains(&key)
@@ -118,11 +228,7 @@ fn is_preference(key: &str) -> bool {
 /// file's: one the file lacks goes back to its default, as the rest of a restore replaces rather
 /// than merges.
 fn preference_keys() -> impl Iterator<Item = &'static str> {
-    crate::commands::UI_SETTINGS
-        .iter()
-        .chain(PREFERENCE_KEYS.iter())
-        .copied()
-        .filter(|k| is_preference(k))
+    UI_SETTINGS.iter().chain(PREFERENCE_KEYS.iter()).copied().filter(|k| is_preference(k))
 }
 
 /// One file. An absent section is what a tick in the dialog left out.
@@ -145,12 +251,15 @@ pub struct Backup {
     pub credentials: Option<CredentialsPart>,
 }
 
-/// Preferences and the webview's own.
+/// Preferences, and each front-end's own: `None` where that front-end never ran.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SettingsPart {
     pub values: BTreeMap<String, String>,
-    pub web: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -243,7 +352,8 @@ impl Backup {
         let mut c = Counts::default();
         if let Some(s) = &self.settings {
             c.settings = s.values.len();
-            c.web = s.web.len();
+            c.web = s.web.as_ref().map_or(0, BTreeMap::len)
+                + s.native.as_ref().map_or(0, BTreeMap::len);
         }
         if let Some(p) = &self.playlists {
             c.playlists = p.playlists.len();
@@ -289,13 +399,19 @@ pub struct Manifest {
 #[derive(Debug, Default, Serialize)]
 pub struct Restored {
     /// The webview preferences to write back, and `None` when Settings was not among the restored
-    /// sections, which is not the same as a settings section that carries no preferences.
+    /// sections or the file carries none, which is not the same as a settings section that carries
+    /// an empty set.
     pub web: Option<BTreeMap<String, String>>,
     pub counts: Counts,
 }
 
-/// The sections `kinds` names, read out of the live database.
-pub fn export(db: &Db, kinds: &[String], web: BTreeMap<String, String>) -> Result<Backup, String> {
+/// The sections `kinds` names, read out of the live database. `web` is the webview's preferences,
+/// `None` when the caller has no webview and no copy of them.
+pub fn export(
+    db: &Db,
+    kinds: &[String],
+    web: Option<BTreeMap<String, String>>,
+) -> Result<Backup, String> {
     let want = |k: &str| kinds.iter().any(|x| x == k);
     db.in_transaction(|conn| {
         let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
@@ -304,13 +420,19 @@ pub fn export(db: &Db, kinds: &[String], web: BTreeMap<String, String>) -> Resul
             .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
         let mut b = Backup {
             format: FORMAT.into(),
-            version: VERSION,
+            version: 1,
             app_version: env!("CARGO_PKG_VERSION").into(),
             exported_at: now_secs(),
             ..Default::default()
         };
         if want("settings") {
-            b.settings = Some(SettingsPart { values: settings_of(&all, is_preference), web });
+            let native = settings_of(&all, |k| NATIVE_KEYS.contains(&k));
+            b.version = if web.is_some() { 1 } else { 2 };
+            b.settings = Some(SettingsPart {
+                values: settings_of(&all, is_preference),
+                web,
+                native: (!native.is_empty()).then_some(native),
+            });
         }
         if want("playlists") {
             b.playlists = Some(playlists(conn)?);
@@ -358,7 +480,7 @@ pub fn write_file(path: &Path, backup: &Backup, replace: bool) -> Result<(), Str
 }
 
 /// Every section, for the dialog's counts when it opens the export picker.
-pub fn manifest(db: &Db, web: BTreeMap<String, String>) -> Result<Manifest, String> {
+pub fn manifest(db: &Db, web: Option<BTreeMap<String, String>>) -> Result<Manifest, String> {
     let b = export(db, &KINDS.map(str::to_owned), web)?;
     Ok(Manifest {
         app_version: b.app_version.clone(),
@@ -413,8 +535,16 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
                 conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
             }
             write_settings(conn, &only(&s.values, is_preference))?;
-            // Until the webview applies the restore, its previous snapshot is obsolete.
-            conn.execute("DELETE FROM settings WHERE key = ?1", [AUTO_WEB_PREFS_KEY])?;
+            if s.web.is_some() {
+                // Until the webview applies the restore, its previous snapshot is obsolete.
+                conn.execute("DELETE FROM settings WHERE key = ?1", [AUTO_WEB_PREFS_KEY])?;
+            }
+            if let Some(native) = &s.native {
+                for key in NATIVE_KEYS {
+                    conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+                }
+                write_settings(conn, &only(native, |k| NATIVE_KEYS.contains(&k)))?;
+            }
         }
         if let Some(c) = b.connections.as_ref().filter(|_| want("connections")) {
             for key in CONNECTION_KEYS {
@@ -485,7 +615,7 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
     })
     .map_err(|e| e.to_string())?;
     Ok(Restored {
-        web: b.settings.as_ref().filter(|_| want("settings")).map(|s| s.web.clone()),
+        web: b.settings.as_ref().filter(|_| want("settings")).and_then(|s| s.web.clone()),
         counts: b.counts(),
     })
 }
@@ -649,7 +779,8 @@ mod tests {
         let source = db();
         seed(&source);
         let text =
-            serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+            serde_json::to_string(&export(&source, &kinds(), Some(BTreeMap::new())).unwrap())
+                .unwrap();
 
         let target = db();
         let kept = |c: &Connection, lyric: &str| {
@@ -683,7 +814,8 @@ mod tests {
             "a restore leaves this install's lyrics alone"
         );
         let again =
-            serde_json::to_string(&export(&target, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+            serde_json::to_string(&export(&target, &kinds(), Some(BTreeMap::new())).unwrap())
+                .unwrap();
         let a = serde_json::from_str::<serde_json::Value>(&text).unwrap();
         let b = serde_json::from_str::<serde_json::Value>(&again).unwrap();
         assert_eq!(a["history"], b["history"], "the same play comes back");
@@ -696,8 +828,8 @@ mod tests {
         let source = db();
         seed(&source);
         let kinds = vec!["settings".to_owned(), "playlists".to_owned(), "history".to_owned()];
-        let text =
-            serde_json::to_string(&export(&source, &kinds, BTreeMap::new()).unwrap()).unwrap();
+        let text = serde_json::to_string(&export(&source, &kinds, Some(BTreeMap::new())).unwrap())
+            .unwrap();
         assert!(!text.contains("SID=secret"), "the session cookie stays behind");
         assert!(!text.contains("lastfm_session_key"));
         assert!(!text.contains("potoken_session"), "an expiring attestation is not a setting");
@@ -713,7 +845,8 @@ mod tests {
         let source = db();
         seed(&source);
         let text =
-            serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+            serde_json::to_string(&export(&source, &kinds(), Some(BTreeMap::new())).unwrap())
+                .unwrap();
         let target = db();
         target.set_setting("volume", "7");
         let restored = restore(&target, &parse(&text).unwrap(), &["playlists".to_owned()]).unwrap();
@@ -730,7 +863,7 @@ mod tests {
         seed(&source);
         source.set_setting("crossfade", "1");
         let text = serde_json::to_string(
-            &export(&source, &["settings".to_owned()], BTreeMap::new()).unwrap(),
+            &export(&source, &["settings".to_owned()], Some(BTreeMap::new())).unwrap(),
         )
         .unwrap();
 
@@ -756,7 +889,7 @@ mod tests {
 
     #[test]
     fn a_hand_edited_section_cannot_write_another_sections_rows() {
-        let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
+        let mut b = export(&db(), &kinds(), Some(BTreeMap::new())).unwrap();
         let s = b.settings.as_mut().unwrap();
         s.values.insert("session_cookie".into(), "SID=smuggled".into());
         s.values.insert("queue_json".into(), "[1]".into());
@@ -796,7 +929,7 @@ mod tests {
         let source = db();
         seed(&source);
         let text = serde_json::to_string(
-            &export(&source, &["playlists".to_owned()], BTreeMap::new()).unwrap(),
+            &export(&source, &["playlists".to_owned()], Some(BTreeMap::new())).unwrap(),
         )
         .unwrap();
         let err = restore(&db(), &parse(&text).unwrap(), &kinds()).map(|_| ()).unwrap_err();
@@ -805,10 +938,67 @@ mod tests {
 
     #[test]
     fn a_file_from_a_later_release_is_refused() {
-        let mut b = export(&db(), &kinds(), BTreeMap::new()).unwrap();
+        let mut b = export(&db(), &kinds(), Some(BTreeMap::new())).unwrap();
         b.version = VERSION + 1;
         assert_eq!(parse(&serde_json::to_string(&b).unwrap()).map(|_| ()).unwrap_err(), "too_new");
         assert_eq!(parse("{}").map(|_| ()).unwrap_err(), "bad_format");
         assert_eq!(parse("not json").map(|_| ()).unwrap_err(), "unreadable");
+    }
+
+    #[test]
+    fn the_native_apps_preferences_ride_with_settings_and_its_caches_stay_behind() {
+        let source = db();
+        source.set_setting("native_theme", "rose");
+        source.set_setting("native_recent_searches", "[\"private\"]");
+        let b = export(&source, &["settings".to_owned()], None).unwrap();
+        let s = b.settings.as_ref().unwrap();
+        assert_eq!(s.web, None, "no webview copy, no web map");
+        assert_eq!(
+            s.native.as_ref().unwrap().get("native_theme").map(String::as_str),
+            Some("rose")
+        );
+        assert!(!s.values.contains_key("native_theme"), "the native map carries it, once");
+        let text = serde_json::to_string(&b).unwrap();
+        assert!(!text.contains("private"), "recent searches are not a preference");
+
+        let target = db();
+        target.set_setting("native_radius", "4");
+        target.set_setting("native_recent_searches", "[\"mine\"]");
+        restore(&target, &parse(&text).unwrap(), &["settings".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("native_theme").as_deref(), Some("rose"));
+        assert_eq!(target.get_setting("native_radius"), None, "one the file lacks is a default");
+        assert_eq!(target.get_setting("native_recent_searches").as_deref(), Some("[\"mine\"]"));
+    }
+
+    /// A file made where the native app never ran (or before it was carried) says nothing about its
+    /// preferences, and one made where there was no webview says nothing about the webview's.
+    #[test]
+    fn a_file_without_a_front_ends_map_leaves_that_front_end_alone() {
+        let source = db();
+        source.set_setting("volume", "42");
+        let text = serde_json::to_string(&export(&source, &["settings".to_owned()], None).unwrap())
+            .unwrap();
+        assert!(!text.contains("\"web\""), "{text}");
+        assert!(text.contains("\"version\":2"), "a build that cannot omit it refuses the file");
+        let with_web = export(&source, &["settings".to_owned()], Some(BTreeMap::new())).unwrap();
+        assert_eq!(with_web.version, 1, "older builds still read every file they can");
+        assert!(!text.contains("\"native\""), "{text}");
+
+        let target = db();
+        target.set_setting("native_theme", "rose");
+        target.set_setting(AUTO_WEB_PREFS_KEY, "{}");
+        let restored = restore(&target, &parse(&text).unwrap(), &["settings".to_owned()]).unwrap();
+        assert_eq!(target.get_setting("volume").as_deref(), Some("42"));
+        assert_eq!(target.get_setting("native_theme").as_deref(), Some("rose"));
+        assert!(restored.web.is_none(), "the webview is handed nothing to write");
+        assert!(target.get_setting(AUTO_WEB_PREFS_KEY).is_some(), "its snapshot still holds");
+    }
+
+    #[test]
+    fn native_keys_are_neither_shared_preferences_nor_internal() {
+        for key in NATIVE_KEYS {
+            assert!(!is_preference(key), "{key}");
+            assert!(!NATIVE_INTERNAL_KEYS.contains(&key), "{key}");
+        }
     }
 }

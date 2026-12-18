@@ -23,9 +23,9 @@ use crate::theme;
 
 const MAC: bool = cfg!(target_os = "macos");
 /// Seconds per ← / → press, the same jump as the global seek hotkeys.
-const SEEK_SECS: f64 = 10.;
+pub(super) const SEEK_SECS: f64 = 10.;
 /// Percent per press, a notch of the wheel over the volume.
-const VOLUME_STEP: i64 = 5;
+pub(super) const VOLUME_STEP: i64 = 5;
 
 /// How this machine writes the modifier the shortcuts hang off.
 const MOD: &str = if MAC { "⌘" } else { "Ctrl+" };
@@ -60,6 +60,9 @@ enum Shortcut {
     Sidebar,
     /// The sidebar's field that finds a name in the library (D73).
     FindLibrary,
+    /// One size up or down (D103).
+    Zoom(i32),
+    ZoomReset,
 }
 
 /// What `k` means. `typing`: a text field has focus. `owned`: a focused control binds the key.
@@ -100,6 +103,11 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
         "k" => Palette,
         "b" => Sidebar,
         "f" if m.shift => FindLibrary,
+        // `=` is the key `+` is on in most layouts, so Ctrl+= zooms in as in a browser; `+` is a
+        // layout's own plus (or Shift+=) and the keypad's.
+        "=" | "+" => Zoom(1),
+        "-" => Zoom(-1),
+        "0" => ZoomReset,
         "e" if playing => PlayerView,
         "f" => Next,
         "d" => Prev,
@@ -118,6 +126,13 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
 pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(move |ev, window, cx| {
         let Some(shell) = shell.upgrade() else { return };
+        // Settings › Hotkeys is recording a combination: every key is for it.
+        let hk = super::hotkeys::entity(cx);
+        if hk.read(cx).recording.is_some() {
+            cx.stop_propagation();
+            hk.update(cx, |h, cx| h.recorded(&ev.keystroke, cx));
+            return;
+        }
         let typing = ev.context_stack.iter().any(|c| c.contains("Input"));
         let owned = !cx
             .key_bindings()
@@ -134,7 +149,10 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
         });
         if let Some(e) = editor.filter(|_| !owned && !window.has_active_dialog(cx)) {
             if e.update(cx, |e, cx| e.key(&ev.keystroke, typing, window, cx)) {
-                cx.stop_propagation();
+                // An armed tap goes on to the shell root's key-down, which taps it.
+                if e.read(cx).armed.is_none() {
+                    cx.stop_propagation();
+                }
                 return;
             }
         }
@@ -175,6 +193,45 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
     })
 }
 
+/// The in-app shortcut a stored global combination (`Ctrl+F`) would also be, by its name in the
+/// shortcuts list: a global key takes it before the window sees it.
+pub(super) fn in_app(combo: &str) -> Option<String> {
+    let mut k = Keystroke { modifiers: Default::default(), key: String::new(), key_char: None };
+    for t in combo.split('+').map(str::trim) {
+        match t {
+            "Ctrl" | "Control" => k.modifiers.control = true,
+            "Alt" | "Option" => k.modifiers.alt = true,
+            "Shift" => k.modifiers.shift = true,
+            "Super" | "Cmd" | "Command" => k.modifiers.platform = true,
+            key => k.key = key.to_lowercase(),
+        }
+    }
+    use Shortcut::*;
+    let key = match shortcut(&k, false, false, true)? {
+        PlayPause => "dialogs.shortcuts.play_pause",
+        Next => "dialogs.shortcuts.next_song",
+        Prev => "dialogs.shortcuts.previous_song",
+        Shuffle => "dialogs.shortcuts.shuffle_queue",
+        Repeat => "dialogs.shortcuts.toggle_repeat",
+        Like => "dialogs.shortcuts.like_song",
+        Mute => "dialogs.shortcuts.mute_unmute",
+        Volume(v) if v > 0 => "dialogs.shortcuts.volume_up",
+        Volume(_) => "dialogs.shortcuts.volume_down",
+        Seek(_) => return None,
+        PlayerView => "dialogs.shortcuts.toggle_now_playing",
+        Refresh => "dialogs.shortcuts.refresh_page",
+        Palette => "dialogs.shortcuts.search_anywhere",
+        Quit => "dialogs.shortcuts.quit_app",
+        List => "dialogs.shortcuts.show_this_list",
+        Sidebar => "dialogs.shortcuts.toggle_sidebar",
+        FindLibrary => "sidebar.find",
+        Zoom(by) if by > 0 => "dialogs.shortcuts.zoom_in",
+        Zoom(_) => "dialogs.shortcuts.zoom_out",
+        ZoomReset => "dialogs.shortcuts.reset_zoom",
+    };
+    Some(t(key))
+}
+
 fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Context<Shell>) {
     use Shortcut::*;
     let st = shell.state.clone();
@@ -205,13 +262,15 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         Palette => super::palette::toggle(window, cx),
         Sidebar => shell.sidebar.update(cx, |s, cx| s.toggle_rail(window, cx)),
         FindLibrary => shell.sidebar.update(cx, |s, cx| s.open_find(window, cx)),
+        Zoom(by) => super::zoom::step(by, window, cx),
+        ZoomReset => super::zoom::reset(window, cx),
         Quit => cx.quit(),
     }
 }
 
 /// Seek by `by` seconds from where the song is, clamped to its length, the bar moving at once
 /// (`skipBy`). A broadcast has nothing to seek.
-fn seek(st: &Arc<AppState>, pb: &Entity<crate::model::Playback>, by: f64, cx: &mut App) {
+pub(super) fn seek(st: &Arc<AppState>, pb: &Entity<crate::model::Playback>, by: f64, cx: &mut App) {
     let p = pb.read(cx);
     if p.live {
         return;
@@ -298,10 +357,12 @@ fn playback_rows() -> Vec<(String, String)> {
     ]
 }
 
-// shortcut: no zoom rows, which the web lists; native has no zoom yet. Add them with it.
 fn general_rows() -> Vec<(String, String)> {
     vec![
         (t("dialogs.shortcuts.refresh_page"), "F5".into()),
+        (t("dialogs.shortcuts.zoom_in"), format!("{MOD}+")),
+        (t("dialogs.shortcuts.zoom_out"), format!("{MOD}-")),
+        (t("dialogs.shortcuts.reset_zoom"), format!("{MOD}0")),
         (t("dialogs.shortcuts.search_anywhere"), format!("{MOD}K")),
         (t("dialogs.shortcuts.toggle_now_playing"), format!("{MOD}E")),
         (t("dialogs.shortcuts.toggle_sidebar"), format!("{MOD}B")),
@@ -464,9 +525,28 @@ mod tests {
     }
 
     #[test]
+    fn a_global_combination_names_the_app_shortcut_it_shadows() {
+        let cmd = if MAC { "Super" } else { "Ctrl" };
+        assert_eq!(in_app(&format!("{cmd}+F")), Some(t("dialogs.shortcuts.next_song")));
+        assert_eq!(in_app("Ctrl+Alt+Space"), None);
+        assert_eq!(in_app(&format!("{cmd}+0")), Some(t("dialogs.shortcuts.reset_zoom")));
+        assert_eq!(in_app("F5"), Some(t("dialogs.shortcuts.refresh_page")));
+    }
+
+    #[test]
     fn mute_takes_shift_on_mac_only() {
         let bare = shortcut(&key(&format!("{M}-m")), false, false, true);
         assert_eq!(bare, if MAC { None } else { Some(Mute) });
         assert_eq!(shortcut(&key(&format!("{M}-shift-m")), false, false, true), Some(Mute));
+    }
+
+    #[test]
+    fn zoom_keys_work_from_a_field_too() {
+        assert_eq!(shortcut(&key(&format!("{M}-=")), true, false, false), Some(Zoom(1)));
+        assert_eq!(shortcut(&key(&format!("{M}-shift-=")), false, false, false), Some(Zoom(1)));
+        assert_eq!(shortcut(&key(&format!("{M}-0")), false, false, false), Some(ZoomReset));
+        let mut minus = key(&format!("{M}-a"));
+        minus.key = "-".into();
+        assert_eq!(shortcut(&minus, true, false, false), Some(Zoom(-1)));
     }
 }

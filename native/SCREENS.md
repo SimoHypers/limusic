@@ -50,8 +50,9 @@ the pinned crate.
 | Filter chip (`chipClass`) | `widgets::chip` |
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
-| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above` |
+| Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
 | Range input (seek, volume) | `widgets::range` |
+| A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
@@ -71,6 +72,7 @@ the pinned crate.
 | SectionHeading with See all | `cards::heading(title, mark, more, cx)`: with `more`, the title and its chevron are the See all (D57) |
 | A shelf YouTube seeds ("Similar to" + a picture) | `cards::seeded_shelf(.., Some(&cards::Seed { strapline, picture, round }), ..)`: the picture before the title, the strapline over it (D59) |
 | `SearchSuggest` (a search field's typeahead) | The page implements `suggest::Host`, wraps the field's box in `suggest::keys`, calls `suggest::typed` on a change and draws `suggest::panel(s, width, right, cx)` in the box (D65) |
+| `DevicePicker.svelte`, `DevicesSettings.svelte`, `LinkSharePrompt.svelte` (device link) | `ui/devices.rs`: the `Link` model of `link-state`, `bar_button` in the player bar, `DevicesPage` drawn in Settings › Devices (D99) |
 | `Titlebar.svelte`, `LinkDialog.svelte` | `topbar.rs`: a button in the bar is `plain`, a status with a menu `status_button` + `status_menu`, shown only while its feature is on (`topbar::Status`). The middle field is `topbar::TopSearch`, a `suggest::Host`. A pasted link opens through `palette::link_of` / `open_link` (core's `ytlink::parse`), never a dialog of its own. A badge on a kit `Button`'s child sits inside the child's box: the button clips to it (D77) |
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
@@ -91,6 +93,7 @@ the pinned crate.
 | `<SomeIcon />` (HugeIcons) | `widgets::icon("SomeIcon").size(px(16.)).text_color(c)`; always a colour, an svg inherits none (D40). In kit widgets: `Icon::new(Hi("SomeIcon"))`. Missing: `cd ui && node ../native/icons.mjs SomeIcon` (after `pnpm install` in `ui/`), add the name to `icons!` in `front.rs`, commit the svg. A name used but never exported draws an empty box with no error; `cargo test` (`every_named_icon_is_exported`) now fails on it. YouTube's explicit mark is not a HugeIcon: `widgets::explicit_mark(px, colour)` draws `icons/ExplicitIcon.svg`, the web's own `ExplicitIcon.svelte`; `DiscordIcon.svg` is the web's filled `DiscordIcon.svelte` too, never re-exported by `icons.mjs` (D77) |
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
+| A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
@@ -112,6 +115,7 @@ the pinned crate.
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
+| Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen
@@ -122,7 +126,9 @@ the pinned crate.
    the shell draws.
 2. **An animation redraws every view above it** (D23). So nothing in a page animates on the
    pointer, and anything that animates continuously is its own small view the shell draws beside
-   or above the page, never inside it (D30, D44).
+   or above the page, never inside it (D30, D44). Every frame repaints the whole window on the
+   GPU, so a slow, long motion (a marquee, a drift) asks for its next frame when it has moved a
+   screen pixel or at a fixed tick, never `request_animation_frame` for as long as it runs (D102).
 3. **Card and row hovers go through the hover layer** (D24, D25): the surface calls
    `hover::report(el, key, draw)` and draws its face at rest from the same function that draws the
    lit copy. The resting surface holds no kit control and no `.hover()` style. Its margin goes on
@@ -221,6 +227,11 @@ the pinned crate.
     drag: one that must also work by pen or finger listens for `TouchDragEvent` and claims it at
     `Started` with `window.prevent_default()`, as gpui-base's slider does. A wheel handler that
     is not a scroll (the volume) returns early on `ScrollSource::Touch`.
+21. **The window has a zoom; lay out in its own pixels** (D103). `viewport_size()`, positions and
+    `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
+    window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
+    `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
+    100% too: a fixed `px` height that relied on the window's real size shows it first.
 
 ## 5. Recipe: porting a page
 
@@ -274,8 +285,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   builds into `../target`, the same folder as the Tauri app. Start it early.
 - **Probe frame times: skip the first 3-4 frames after the pointer rests.** They run 2-3x slower
   while the CPU clocks up from idle; judge steady frames or a continuous sweep (D26).
-- **A probe window that judges pacing sets `inactive_frame_interval: None`.** GPUI caps unfocused
-  windows at 30 fps, which reads as dropped frames (D25).
+- **Every window sets `inactive_frame_interval: None`.** GPUI caps unfocused windows at 30 fps,
+  which reads as dropped frames in the lyrics, the video and the mini player (D25, D101).
 - **Resource numbers run with `LIMUSIC_FRAME_PROBE` unset.** Its watchdog costs about 2.4% of a
   core at all times (D35). Any new timer loop gets the same look: idle CPU is where it shows.
 - **To attribute draw cost, use GPUI's `profiler` feature, not ablation.** Run-to-run noise
@@ -473,6 +484,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A list row that fills after the list measured it is re-measured with `splice(ix..ix + 1, 1)`.**
   `ListState` keeps the height it measured: Home's Heavy rotation, read from the database after the
   feed's rows were laid out empty, stayed 0 px tall until spliced (D57).
+- **A Settings field that lives as long as the dialog is subscribed in `Settings::new`, never in
+  `subscribe_inputs`.** A change of language runs `subscribe_inputs` again over fresh fields; a
+  field it does not remake would be subscribed twice and commit twice (backup interval, D97).
 - **A field focused in a dialog view's constructor loses the focus to the dialog as it opens.**
   Focus it from `cx.defer_in(window, ..)` instead (Ctrl+K palette, save picker, 2026-12-10).
 - **With nothing focused inside it, a dialog answers `enter` as its own `Confirm`, which closes it.**
@@ -659,8 +673,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   the controls on it. The mini player posts `WM_SYSCOMMAND` `SC_MOVE | HTCAPTION` itself
   (`mini::start_move`); anything else that moves a window from a press does the same.
 - **The keystroke interceptor has no `is_held`:** a held key's repeats arrive as presses. A key that
-  must count once per press (the editor's F/J) is freed by the shell root's `on_key_up` and by the
-  window losing focus, which swallows the key-up (D89, 2026-12-16).
+  must count once per press (the editor's F/J) is armed there and acted on in the shell root's
+  `capture_key_down`, which has `is_held`. Never count on a key-up: gpui-fast-windows drops a
+  `WM_KEYUP` that arrives while its input callback is busy (D89, 2026-12-18).
 - **Dragging part of an element:** `on_drag(value, ..)` on the grip, `on_drag_move::<T>` on the
   container, whose `DragMoveEvent::bounds` are the container's own; `occlude()` on the grips keeps
   the container's `on_mouse_down` (a seek) from firing under them (editor word track, 2026-12-16).
@@ -688,3 +703,29 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   nothing (2026-12-17, frame cost pass).
 - **`Playback` is not notified for the position.** Follow the clock with `model::on_tick`; a
   notify there rebuilt the whole window four times a second (D95, 2026-12-17).
+- **Shift turns the wheel into a sideways scroll in GPUI's Windows, X11 and Wayland backends:**
+  the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
+  nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as
+  `bar::wheel_travel` does (2026-12-17, fine volume step).
+- **Children that change places glide when the layout is yours: place them `absolute()` from the
+  grid's own sums and keep last frame's positions in a `thread_local`.** On a change, copy them as
+  each child's start and lerp to the new place over `motion::normal` (the web's `animate:flip`);
+  a child with no start fades in. GPUI has no layout transition, and a measured flex grid gives no
+  start to glide from (`shortcuts::glide_now`, D100).
+- **A typed `WindowHandle<V>`'s `update` holds its root view `V` for the whole closure**, not only
+  the kit `Root`: updating that view's entity inside it panics with "already being updated". Ask
+  whether the window is alive through `AnyWindowHandle::from(h).update(..)`, then update the entity
+  outside (`osd::show`, a second hotkey press while the card was up, D104).
+- **A portal call from outside a sandbox needs its own zbus connection when the portal must know
+  the app.** GlobalShortcuts answered "An app id is required": the host registry names the app only
+  on the first call on a connection, and GPUI has long since used the shared one. Open
+  `zbus::Connection::session()`, call `ashpd::register_host_app_with_connection` on it, then build
+  the portal `with_connection` (`hotkeys::portal`, D104).
+- **`flex_wrap` breaks a line by flex basis, not by minimum width.** A text with `flex_1()` has a
+  basis of 0, so its row never wraps and the text is squeezed to a letter a line beside a wide
+  control (the hotkey rows at 640 px). Give the text a basis (`flex_basis(px(180.))`) and the
+  control `ml_auto()` so it stays right when it drops (`rows::Row::wraps`, D104).
+- **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
+  a key for an action's binding; a digit appended to the label read as a doubled number
+  ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the
+  right edge (the editor's `keyed`). From a tester, 2026-12-18.

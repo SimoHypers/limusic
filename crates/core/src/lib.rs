@@ -3,7 +3,9 @@
 //! hands the engine an [`host::App`]; everything the engine wants from a window goes through that.
 
 pub mod audioproxy;
+pub mod auto_backup;
 pub mod autopause;
+pub mod backup;
 pub mod blocked;
 pub mod boot;
 pub mod cipher;
@@ -12,6 +14,7 @@ pub mod db;
 pub mod devicelink;
 pub mod discord;
 pub mod host;
+pub mod hotkeys;
 pub mod http;
 pub mod import;
 #[cfg(target_os = "linux")]
@@ -33,8 +36,10 @@ pub mod media;
 pub mod orchestrator;
 pub mod pages;
 pub mod potoken;
+pub mod recents;
 pub mod romanize;
 pub mod rt;
+pub mod shortcuts;
 pub mod spotify;
 pub mod state;
 pub mod stats;

@@ -788,8 +788,10 @@ impl X11WindowState {
             let max_texture_size = renderer.max_texture_size();
             let mut size_hints = WmSizeHints::new();
             if let Some(size) = params.window_min_size {
-                size_hints.min_size =
-                    Some((f32::from(size.width) as i32, f32::from(size.height) as i32));
+                // LIMUSIC: in device pixels, as X11 counts them (logical ones gave a HiDPI
+                // screen half the minimum).
+                let size = size.to_device_pixels(scale_factor);
+                size_hints.min_size = Some((size.width.0, size.height.0));
             }
             size_hints.max_size = Some((max_texture_size as i32, max_texture_size as i32));
             check_reply(
@@ -1464,6 +1466,24 @@ impl PlatformWindow for X11Window {
                     .width(width)
                     .height(height),
             ),
+        )
+        .log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
+    // LIMUSIC: the zoom moves the minimum (`Window::set_zoom`).
+    fn set_minimum_size(&self, size: Size<Pixels>) {
+        let state = self.0.state.borrow();
+        let min = size.to_device_pixels(state.scale_factor);
+        let mut hints = WmSizeHints::new();
+        hints.min_size = Some((min.width.0, min.height.0));
+        if let Some(renderer) = &state.renderer {
+            let max = renderer.max_texture_size() as i32;
+            hints.max_size = Some((max, max));
+        }
+        check_reply(
+            || "X11 change of WM_SIZE_HINTS failed",
+            hints.set_normal_hints(&self.0.xcb, self.0.x_window),
         )
         .log_err();
         xcb_flush(&self.0.xcb);

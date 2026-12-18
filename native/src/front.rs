@@ -19,9 +19,29 @@ pub enum Msg {
     Event(String, String),
     /// Show and focus the window: an MPRIS Raise, a second launch handing off to us, the tray.
     Raise,
+    /// A link handed in from outside (#348): `limusic-native <link>` at launch, a second launch
+    /// through the single-instance guard, or a `limusic://` open on macOS. Raw strings, as from
+    /// the Tauri app's `LAUNCH_ARGS`: the window decides what a link means, once.
+    OpenLink(Vec<String>),
+    /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
+    Hotkey(crate::hotkeys::News),
     /// The tray's Quit and Restart.
     Quit,
     Restart,
+}
+
+/// What a launch's arguments ask of the running app: a `--hotkey <action>` a desktop bound runs
+/// that action and leaves the window where it is; anything else shows the window and opens the
+/// arguments as a link.
+pub fn handed(args: Vec<String>) -> Vec<Msg> {
+    if let Some(action) = limusic_core::hotkeys::hotkey_arg(&args) {
+        return vec![Msg::Hotkey(crate::hotkeys::News::Pressed(action.to_owned()))];
+    }
+    let mut out = vec![Msg::Raise];
+    if !args.is_empty() {
+        out.push(Msg::OpenLink(args));
+    }
+    out
 }
 
 pub struct NativeFront(pub UnboundedSender<Msg>);
@@ -189,11 +209,17 @@ icons!(
     CloudUploadIcon,
     Coffee02Icon,
     ComputerIcon,
+    ComputerPhoneSyncIcon,
     Copy01Icon,
     CopyIconFlip,
     CrownIcon,
     CursorMagicSelection04Icon,
+    DashboardSquare02Icon,
+    DashboardSquareAddIcon,
+    DashboardSquareRemoveIcon,
     Database02Icon,
+    DatabaseExportIcon,
+    DatabaseRestoreIcon,
     Delete02Icon,
     DiscordIcon,
     Download04Icon,
@@ -204,13 +230,17 @@ icons!(
     ExplicitIcon,
     EyeIcon,
     FavouriteIcon,
+    File01Icon,
     FavouriteIconFill,
     FileImportIcon,
     FilterHorizontalIcon,
     FireIcon,
     Flag02Icon,
+    FolderOpenIcon,
     FullScreenIcon,
+    GoBackward10SecIcon,
     GoBackward15SecIcon,
+    GoForward10SecIcon,
     GoForward15SecIcon,
     Globe02Icon,
     GridViewIcon,
@@ -224,6 +254,7 @@ icons!(
     InfinityIcon,
     InformationCircleIcon,
     IterationCcwIcon,
+    Key01Icon,
     KeyboardIcon,
     LastFmIcon,
     LibraryIcon,
@@ -236,6 +267,7 @@ icons!(
     LockIcon,
     LogoMark,
     Logout01Icon,
+    Logout03Icon,
     MagicWand01Icon,
     Maximize01Icon,
     MaximizeScreenIcon,
@@ -245,6 +277,7 @@ icons!(
     MinimizeIcon,
     MinimizeScreenIcon,
     MinusSignIcon,
+    MonitorSmartphoneIcon,
     Moon02Icon,
     MoreHorizontalIcon,
     MoreVerticalIcon,
@@ -266,6 +299,7 @@ icons!(
     PlayListIcon,
     PlayListRemoveIcon,
     Playlist02Icon,
+    PlaylistIcon,
     PlusSignIcon,
     PreferenceVerticalIcon,
     PreviousIcon,
@@ -315,6 +349,7 @@ icons!(
     Timer01Icon,
     TranslateIcon,
     Undo02Icon,
+    Unlink04Icon,
     UserBlock01Icon,
     UserCheck01Icon,
     UserCircleIcon,

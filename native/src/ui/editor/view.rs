@@ -78,6 +78,20 @@ fn kbd(label: impl Into<SharedString>, cx: &App) -> Div {
         .child(label.into())
 }
 
+/// A menu row with its key at the right edge, the way the Singer menu shows its digits.
+fn keyed(label: String, key: Option<String>) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            .children(key.clone().map(|k| kbd(k, cx)))
+    })
+}
+
 /// Keys on a primary button: white on the button's own colour.
 fn kbd_on(label: &'static str, cx: &App) -> Div {
     let ink = cx.theme().primary_foreground;
@@ -1428,18 +1442,15 @@ impl Editor {
                     }
                 };
                 m = m.item(
-                    PopupMenuItem::new(t("lyrics_editor.singer_none"))
+                    keyed(t("lyrics_editor.singer_none"), Some("0".into()))
                         .checked(current.is_none())
                         .on_click(pick(None)),
                 );
-                for (k, (a, l)) in labels.iter().enumerate() {
-                    let key = if k < 9 {
-                        format!("  {}", a.trim_start_matches('v'))
-                    } else {
-                        String::new()
-                    };
+                for (a, l) in &labels {
+                    // The digit keys reach singers 1 to 9.
+                    let key = (a.len() == 2).then(|| a[1..].to_string());
                     m = m.item(
-                        PopupMenuItem::new(format!("{l}{key}"))
+                        keyed(l.clone(), key)
                             .checked(current.as_deref() == Some(a.as_str()))
                             .on_click(pick(Some(a.clone()))),
                     );

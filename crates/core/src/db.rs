@@ -507,6 +507,29 @@ impl Db {
         Ok(())
     }
 
+    /// Read-modify-write one setting under the connection's one lock, so a writer that has to read
+    /// the row before it can change it cannot land in the middle of another doing the same. `f`
+    /// answers the new value, or `None` to leave the row as it is.
+    pub(crate) fn update_setting(
+        &self,
+        key: &str,
+        f: impl FnOnce(Option<&str>) -> Option<String>,
+    ) -> rusqlite::Result<()> {
+        let conn = self.0.lock().unwrap();
+        let old: Option<String> = conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        let Some(new) = f(old.as_deref()) else {
+            return Ok(());
+        };
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, &new],
+        )?;
+        Ok(())
+    }
+
     /// Every setting whose key starts with `prefix`, as `(key, value)`.
     pub fn settings_with_prefix(&self, prefix: &str) -> Vec<(String, String)> {
         let conn = self.0.lock().unwrap();
@@ -1317,9 +1340,14 @@ impl Db {
         .is_ok()
     }
 
+    /// The playlist is gone from this machine or the account: its membership index rows go, and so
+    /// do its cards in the recents and Home's Shortcuts, which would otherwise open the GONE page. Best effort like the
+    /// index rows, since the account side is already deleted and cannot come back.
     pub fn forget_playlist(&self, playlist_id: &str) {
         let conn = self.0.lock().unwrap();
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
+        let _ = crate::recents::forget_in(&conn, playlist_id);
+        let _ = crate::shortcuts::forget_in(&conn, playlist_id);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An
@@ -1596,11 +1624,16 @@ impl Db {
         Ok(())
     }
 
+    /// The playlist and its cards in the recents and Shortcuts go in one transaction: a stop between the two would
+    /// leave the row opening the GONE page.
     pub fn delete_local_playlist(&self, id: i64) -> rusqlite::Result<()> {
         let mut conn = self.0.lock().unwrap();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM local_playlist_tracks WHERE playlist_id = ?1", [id])?;
         tx.execute("DELETE FROM local_playlists WHERE id = ?1", [id])?;
+        let gone = format!("{}{id}", crate::state::LOCAL_PLAYLIST_PREFIX);
+        crate::recents::forget_in(&tx, &gone)?;
+        crate::shortcuts::forget_in(&tx, &gone)?;
         tx.commit()
     }
 

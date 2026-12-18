@@ -1068,7 +1068,7 @@ impl Player {
         set_deck_gain(&self.decks, self.decks.active.load(Ordering::SeqCst), gain_db)
     }
 
-    /// Tempo, 0.5–2.0. Rubber Band time-stretches without shifting pitch whenever speed != 1.
+    /// Tempo, 0.25–2.0. Rubber Band time-stretches without shifting pitch whenever speed != 1.
     pub fn set_speed(&self, speed: f64) -> Result<(), Error> {
         let af = *self.decks.af.lock().unwrap();
         self.set_playback_params(speed, af.semitones, af.reverb)
@@ -1089,7 +1089,8 @@ impl Player {
         reverb: Reverb,
     ) -> Result<(), Error> {
         if !speed.is_finite()
-            || !(0.5..=2.0).contains(&speed)
+            // 0.25: the lyric editor's floor, for timing fast rap (#864).
+            || !(0.25..=2.0).contains(&speed)
             || !(-12..=12).contains(&semitones)
             || !(1..=6).contains(&reverb.preset)
             || reverb.dry > 100
@@ -2372,11 +2373,14 @@ mod tests {
         assert_eq!(p.decks.speed(), 0.8, "rejected effects changed crossfade timing");
         assert_eq!(af(), before, "a refused effect changed the existing chain");
         assert_eq!(p.mpv().get_property::<f64>("speed").unwrap(), 0.8);
-        for bad in [f64::NAN, f64::INFINITY, 0.0, 0.49, 3.0] {
+        for bad in [f64::NAN, f64::INFINITY, 0.0, 0.24, 3.0] {
             assert!(p.set_playback_params(bad, 0, reverb(0)).is_err());
         }
-        p.set_playback_params(0.5, 0, reverb(0)).unwrap();
-        assert_eq!(p.playback_params().0, 0.5);
+        // The lyric editor's floor (#864), plain and through the room graph.
+        p.set_playback_params(0.25, 0, reverb(0)).unwrap();
+        assert_eq!(p.playback_params().0, 0.25);
+        p.set_playback_params(0.25, 0, reverb(3)).unwrap();
+        assert!(af().contains("afir"), "reverb at the editor's floor: {}", af());
         p.set_playback_params(0.8, -3, reverb(3)).unwrap();
         assert!(p.set_playback_params(1.0, 13, reverb(0)).is_err());
         assert!(p.set_playback_params(1.0, 0, reverb(7)).is_err());
