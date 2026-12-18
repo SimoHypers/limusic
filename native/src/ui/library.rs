@@ -1093,13 +1093,10 @@ impl LibraryPage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Cards mark what plays (`cards::NOW`); the overview's rows reach the page's right edge as
-        // Home's do (`cards::FILL`, D68).
-        cards::NOW.set(self.now.clone());
+        // The overview's rows reach the page's right edge as Home's do (`cards::FILL`, D68).
         cards::FILL.set(self.tab == Tab::All);
         let el = self.row_content(ix, window, cx);
         cards::FILL.set(false);
-        cards::NOW.set(None);
         el
     }
 

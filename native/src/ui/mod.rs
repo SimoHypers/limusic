@@ -490,6 +490,17 @@ pub struct Models {
     pub library: Entity<Library>,
 }
 
+/// Hands the cards what plays (`cards::set_now`).
+fn mark_now(playback: &Entity<Playback>, queue: &Entity<Queue>, cx: &mut App) {
+    let (song, album) = playback
+        .read(cx)
+        .now
+        .as_ref()
+        .map_or((None, None), |s| (Some(s.video_id.clone()), s.album_id.clone()));
+    let from = sidebar::playing_from(queue.read(cx)).and_then(|(id, _)| id);
+    cards::set_now(cards::Now { song, album, from }, cx);
+}
+
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Tab {
     #[default]
@@ -877,6 +888,12 @@ impl Shell {
         subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));
         // Discord coming and going, Last.fm connected or not: the titlebar's status buttons.
         subs.push(cx.observe_global::<topbar::Status>(|_, cx| cx.notify()));
+        // What plays, for every card's mark: a new song, or a play from another playlist.
+        mark_now(&models.playback, &models.queue, cx);
+        let q = models.queue.clone();
+        subs.push(cx.observe(&models.playback, move |_, pb, cx| mark_now(&pb, &q, cx)));
+        let pb = models.playback.clone();
+        subs.push(cx.observe(&models.queue, move |_, q, cx| mark_now(&pb, &q, cx)));
         subs.push(cx.observe(&models.playback, |this, pb, cx| {
             let id = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
             if id != this.showing {
@@ -1043,7 +1060,7 @@ impl Shell {
             Page::Grid { .. } => {
                 if self.grid.as_ref().is_none_or(|g| *g.read(cx).page() != page) {
                     let state = self.state.clone();
-                    self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
+                    self.grid = Some(cx.new(|cx| GridPage::new(state, page, window, cx)));
                 }
             }
             Page::Review => match &self.review {

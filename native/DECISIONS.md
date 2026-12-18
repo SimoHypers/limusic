@@ -2205,3 +2205,21 @@ rebuilt (D110's own rows) are not ported to the native app.
 **Why:** the maintainer's scope call; no further reason recorded.
 **Binds:** do not add them back to PARITY or build them without a new decision. See all list pages
 and the playing mark on cards stay.
+
+### D112. See all is a page of its own tools, and every card marks what plays (2026-12-18, packet A1: better than the Tauri app)
+**Decision:** See all (`ui/grid.rs`) says how many cards it holds, plays or shuffles a grid of
+songs from its header (in the order on screen), and carries a filter, a sort and the grid or list
+view. The sort offers YouTube's order and A to Z, plus newest and oldest first only where most
+cards name a year (`artists::year`), so a discography sorts by year and a mood's playlists never
+offer a sort that does nothing. The view and the sort are See all's own settings
+(`native_see_all_view`, `native_see_all_sort`), not Library's. The last eight grids are kept in
+memory: a grid opened again (Back, F5, the same See all twice) shows at once and is read again
+underneath, and a failed refresh keeps what shows; F5 keeps the filter, the sort and the place.
+Cards rise in over the skeleton with Home's timing. The playing mark is one value the shell
+keeps (`cards::set_now`: the song, its album, the playlist the queue plays from until autoplay
+passes its end), read by every card on every page; it replaces Home's and Library's own copies.
+**Why:** the web's grid was a title over cards: a discography of forty releases could not be put
+in order or searched, a grid of songs could not be played, and every reopen showed the skeleton
+again. The mark only showed on Home and Library, and never on a playlist being played.
+**Binds:** a new card face reads `cards::playing` and sets nothing; a page never sets `NOW`. A new
+browse grid opens `Page::Grid` (D45) and gets these tools with it.

@@ -116,8 +116,6 @@ pub struct HomePage {
     walked: u8,
     /// The rows landing now take over from the skeleton (`arriving`).
     over_skeleton: bool,
-    /// What plays: its song's id and its album's, for the card that holds it.
-    now: Option<(String, Option<String>)>,
     /// The header's light, drawn by the shell under the page (D58).
     pub(super) sky: Entity<Sky>,
     pub(super) up: Entity<BackToTop>,
@@ -196,9 +194,9 @@ fn dedupe(sections: &mut Vec<Section>) {
 }
 /// A landing feed's rows: how long each takes to fade and rise in, how far it rises, and how long
 /// after the row above it it starts.
-const ARRIVE: Duration = Duration::from_millis(320);
-const RISE: f32 = 12.;
-const STAGGER: f32 = 0.045;
+pub(super) const ARRIVE: Duration = Duration::from_millis(320);
+pub(super) const RISE: f32 = 12.;
+pub(super) const STAGGER: f32 = 0.045;
 
 impl HomePage {
     pub(super) fn new(
@@ -255,16 +253,6 @@ impl HomePage {
         let up = cx.new(|_| BackToTop { list: list.clone(), page, on: false });
         let light = home_layout::load(&state.db).light;
         let sky = cx.new(|cx| Sky::new(list.clone(), &playback, light, cx));
-        let ids = |pb: &Playback| pb.now.as_ref().map(|s| (s.video_id.clone(), s.album_id.clone()));
-        cx.observe(&playback, move |this, pb, cx| {
-            // Playback notifies on every tick: only a new song redraws the cards.
-            let now = ids(pb.read(cx));
-            if now != this.now {
-                this.now = now;
-                cx.notify();
-            }
-        })
-        .detach();
         // The bell in the header: its count and its card (`bell`).
         cx.observe(&super::bell::model(cx), |_, _, cx| cx.notify()).detach();
         // Shortcuts: pinned or unpinned from anywhere, dragged, gliding. Jump back in gives up
@@ -291,7 +279,6 @@ impl HomePage {
         })
         .detach();
         let from = source(queue.read(cx));
-        let now = ids(playback.read(cx));
         let layout = home_layout::load(&state.db);
         let kept = kept_shelves(&feed_key(&state));
         let mut page = HomePage {
@@ -337,7 +324,6 @@ impl HomePage {
             edit: None,
             walked: 0,
             over_skeleton: false,
-            now,
             sky,
             up,
         };
@@ -1099,13 +1085,10 @@ impl HomePage {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // The cards mark what plays (`cards::NOW`), here only: Home has no track rows to do it. Its
-        // rows reach the page's right edge (`cards::FILL`, D68).
-        cards::NOW.set(self.now.clone());
+        // Its rows reach the page's right edge (`cards::FILL`, D68).
         cards::FILL.set(true);
         let el = self.row_content(ix, window, cx);
         cards::FILL.set(false);
-        cards::NOW.set(None);
         match self.rows.get(ix) {
             // Shortcuts are this device's, there before the feed: they never arrive with it.
             // The strips cascade in on their own (`strips`).

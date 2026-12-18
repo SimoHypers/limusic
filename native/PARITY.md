@@ -25,7 +25,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Done (a tab only, D79) |
 | [Keyboard shortcuts](#keyboard-shortcuts) | Partial | [Karaoke](#karaoke) | Done on Linux |
-| [Home](#home) | Partial | [Track and item menus](#track-and-item-menus) | Partial |
+| [Home](#home) | Done | [Track and item menus](#track-and-item-menus) | Partial |
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
 | [Library](#library) | Done | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
@@ -183,8 +183,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Notifications, new in the native app (D88, 95497522): a bell in Home's header with the unread
       count, its card listing the update on offer, the update that installed, new releases from
       subscribed artists and reviewers' notes on the listener's Limusic Lyrics
-- [ ] The playing mark on cards outside Home (Search, detail shelves; Library has it, c95feab5), new
-      in the native app
+- [x] The playing mark on every card, new in the native app (D112, 1e212a2e): Search, detail
+      shelves and See all too, and a playlist's card while the queue plays from it
 - [x] Edit Home, new in the native app (D110, 4cedf494): Home folds into a strip per section
       with its own covers, dragged into order (parting, gliding, scrolling at the edges, by pen
       and finger too) and switched off in place; undo, reset, all on or off from a bar at the
@@ -196,7 +196,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       artists; pins and unpins), a full grid that refuses; Jump back in skips what it holds
 - [x] Your artists from Stats: the week's artists as a lineup of photo posters, their pages
       kept between sessions and read again after three days (D68, 61f17a9f)
-- [ ] See all list pages
+- [x] See all list pages, past the web's grid (D112, 1e212a2e): the count, Play and Shuffle on a
+      grid of songs, a filter, a sort (newest or oldest first where the cards name a year), grid
+      or list; opened again it shows at once and reads again underneath, and a failed refresh keeps
+      it; cards rise in over the skeleton
 
 ### Search
 

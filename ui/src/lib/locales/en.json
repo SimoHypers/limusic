@@ -2577,5 +2577,11 @@
 		"show": "Show Limusic",
 		"restart": "Restart",
 		"quit": "Quit"
+	},
+	"see_all": {
+		"filter": "Filter",
+		"count": "{count} items",
+		"count_one": "1 item",
+		"count_filtered": "{count} of {total}"
 	}
 }
