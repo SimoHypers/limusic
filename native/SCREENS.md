@@ -78,7 +78,7 @@ the pinned crate.
 | Refresh (`refreshView`) | The titlebar's button and F5, both `Shell::refresh` for the page on screen (`nav::refresh`); never a page's own button (D65) |
 | Home's header light | `sky::Sky`, a view the shell lays under the Home page: the cover's colours as pools that drift while music plays (D59). Never inside the page |
 | Edit Home (`HomeLayoutDialog`), a new Home row | `home::Own` with its key and its strip in `home/edit.rs`; the page's rows come from `layout_rows` in the listener's order (`limusic_core::home_layout`) and change through `relayout` (D110). Its switches for the cover's light reach `sky::Sky::set_cover_light` |
-| The card of what plays | Automatic: a card reads `cards::NOW` (the song and album playing), which the page sets around its row build (D59) |
+| The card of what plays | Automatic on every page: the shell keeps `cards::NOW` (the song, its album, the playlist the queue plays from) through `cards::set_now`, which redraws the windows when it changes; a page sets nothing (D59, D112) |
 | An album's or playlist's header (`routes/album`, `routes/playlist`) | `detail::hero` for `page_width`: the cover at `art_side` in `art_frame` (a shadow all round and a foreground hairline over its edge), the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
 | An artist's header (`routes/artist`) | `DetailPage::artist_header`: the banner over `hero_height`, cropped by `cover_at` under a content mask, the name at `name_size`, D66's `badge`s, round Play, heart, ⋯ (D71) |
 | One aura card outside a shelf (an artist's latest release) | `cards::lead_card(item, w, id, window, cx)`, `cards::LEAD_H` tall; the newest release is `artists::newest(page)` (D71) |
@@ -108,7 +108,7 @@ the pinned crate.
 | Settings opened on one row from elsewhere (`openKaraokeSettings`, a storage row's Manage) | `ui::open_settings_on(tab, Some(row title key), ..)` from outside the dialog, or `tab` and `land` set on `Settings` from inside it: it scrolls there and lights the row as a search hit does |
 | Fullscreen, or a view that covers the whole window | `theater::set_open`; never `window.toggle_fullscreen()` from a screen (D48) |
 | Svelte's `goto`, history | `nav::go(Page::..., cx)`, `nav::back`. A route that carries state in its URL, like `/search?q=..&cat=..`, is an entry of its own: `nav::push_search(SearchRoute { query, cat }, cx)`, whose `SearchPage::restore` runs when Back lands on it |
-| `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)`, drawn by `ui/grid.rs` (D45) |
+| `goto('/list?id=..&params=..&title=..')` (a browse grid, See all) | `nav::go(Page::Grid { id, params, title }, cx)` (`cards::see_more` for a shelf), drawn by `ui/grid.rs`: count, filter, sort, grid or list, kept for reopening (D45, D112) |
 | `goto('/lyrics-editor')`, a draft opened | `editor::open(Song, cx)` (`Song::playing(&playback)` for the song playing); drafts through `editor::drafts`, `draft_of`, `delete_draft` (D89) |
 | `goto('/review')`, a fix before approving | `nav::go(Page::Review, cx)`; the editor on someone else's submission through `editor::open_to_fix(song, Some(review::Fix), cx)`, no draft read or written (D93) |
 | Settings opened on Contributing from a notice | `ui::open_contributing(cx)`, deferred so it runs outside the click's update |
