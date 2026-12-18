@@ -906,6 +906,8 @@ small window (picture-in-picture) takes the same split per platform and draws it
 rem size and font.
 
 ### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
+Refined by D118 (2026-12-19): Windows and macOS have a tray too, and start minimized came with
+autostart (D117).
 **Decision:** on Linux the tray is a StatusNotifierItem through `ksni` 0.3.6, the crate the Tauri
 app's Linux tray uses, with `default-features = false, features = ["async-io"]`. Its menu is the
 Tauri tray's (Show, play or pause, next, previous, restart, quit), translated; a click on the icon
@@ -2298,3 +2300,49 @@ button whose shortcut names no id. A picture in the notes would load around the 
 **Binds:** anything that names a release opens `changelog::open` or `changelog::show`, never the
 browser; the release page stays only for the manual download. A new system notification goes
 through notify-rust with the same app id and Linux icon (`notify.rs`), never through GPUI's.
+
+### D117. One login entry for both apps, and a login start waits in the tray (2026-12-19, packet F2: better than the Tauri app)
+**Decision:** Settings › General › Launch on startup writes the login entry through `auto-launch`
+0.6.1 (`autostart.rs`): an XDG autostart file, an HKCU `Run` value, a LaunchAgent. It carries the
+Tauri app's name, `limusic`, and `--autostart`, so the two apps own one entry. Only an installed
+copy (the AppImage, the setup's folder, the `.app`, as `update::installed`) can have one; any other
+build greys the switch out and says why. At launch an installed copy repoints an existing entry at
+itself and sets the switch to what the system holds. A launch is a login start only when it
+carries `--autostart`, was not started by an update and is not a restart; then, with Launch to tray
+on startup on, no window opens: `Main` starts as if ✕ had closed the window into the tray, keeping
+the first window's setup (the video output) for the first `show_main`. Without a tray icon 10 s
+later the window opens anyway; macOS needs none, the Dock brings it back.
+**Why:** two entries for one profile start both apps at login, and the second hands its launch to
+the first, which then shows its window. The Tauri app's pinned 0.5.0 writes the path unquoted, so a
+folder with a space breaks the entry on Linux and leans on CreateProcess guessing on Windows. The
+Tauri app reads its switch from the database alone, so a login item turned off in Task Manager
+still reads on; it refuses only its dev build, and only after the click; it decides about the tray
+once, which on Linux can come before the bar's watcher is up at login.
+**Binds:** anything that starts the app at login uses `autostart::ARG` and the name `limusic`; a
+new launch path that replays argv sets `LIMUSIC_RELAUNCH` or passes no arguments, or it reads as a
+login start. Code that runs once on the first main window goes in its `First` setup, not after
+`ui::open`, since the window may not exist then.
+
+### D118. The tray off Linux is tray-icon on the main thread; the system title bar is a per-platform switch (2026-12-19, packet F2)
+Refines D55.
+**Decision:** Windows and macOS get the tray through `tray-icon` 0.28 without default features
+(the crate under the Tauri app's tray; Linux keeps ksni). It is made inside `app.run`, on the main
+thread, and kept there in a thread local; a change from another thread (the play state) reaches
+its menu as `Msg::TrayMenu`. A left click shows the window and the menu opens on a right click, on
+both systems; the Windows icon is resampled to `SM_CXSMICON`, macOS draws it at 16 pt. Closing goes
+into the tray on Windows as on Linux; macOS keeps closing into the Dock and shows no Close to tray
+row. Use system title bar (not on macOS, where the traffic lights are the frame) opens the main
+window with server decorations and, on Windows, `appears_transparent: false`. Linux switches in
+place through `request_decorations`; Windows fixes its caption at creation, so the window closes
+and opens again where it was, Settings back on General. The kit's `TitleBar::window_controls(false)`
+(a vendored edit) leaves out the bar's own buttons under Windows' caption; on Linux the kit reads
+what the compositor granted, and where it refuses (GNOME) the app keeps its own frame and the row
+says so.
+**Why:** tray-icon needs a turning event loop on the creating thread on Windows and the main
+thread on macOS, and its menus are not `Send`. 0.25.1 and later fix the macOS 27 left-click bug the
+Tauri app patches by hand. GPUI on Windows reports server decorations whatever the caption, so the
+bar cannot tell for itself. The Tauri app restores on a double click on Windows; a single click is
+what the notification area's other players do.
+**Binds:** never call tray-icon off the main thread. A new tray item goes in both backends'
+menus, labelled through `tray::sync`. A window drawing the kit's `TitleBar` under a system caption
+passes `window_controls(false)` on Windows.
