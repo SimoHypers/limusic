@@ -695,6 +695,22 @@ impl AppState {
             .emit("cast-notice", serde_json::json!({ "key": key, "name": name, "title": title }));
     }
 
+    /// Tracks skipped because the cast device can't play them, said once.
+    fn cast_skipped(&self, titles: &[String]) {
+        let name = self.cast.device().map(|d| d.name);
+        match titles {
+            [] => {}
+            [title] => self.cast_notice("skipped", name.as_deref(), Some(title)),
+            _ => {
+                tracing::info!(count = titles.len(), "cast notice key=skipped_many");
+                let _ = self.app.emit(
+                    "cast-notice",
+                    serde_json::json!({ "key": "skipped_many", "name": name, "count": titles.len() }),
+                );
+            }
+        }
+    }
+
     /// Play on a Cast device, picking the music up where it is now.
     pub async fn cast_start(self: &Arc<Self>, id: &str) -> Result<(), crate::castout::StartError> {
         // A room's timeline is this computer's player; a cast would leave two masters.
@@ -2593,6 +2609,9 @@ impl AppState {
         // Resolve the current track, auto-skipping any that no client can play (dead / region-locked
         // videos — context/06 "no client could resolve") instead of stalling the queue on them.
         // Bounded: each failure advances current by one, so the loop terminates at the queue tail.
+        // Tracks a cast device can't play are skipped in one go: a folder of local files is one
+        // notice, not one per file.
+        let mut uncastable: Vec<String> = Vec::new();
         let (mut item, data) = loop {
             if self.generation.load(Ordering::SeqCst) != gen {
                 return false; // user moved on
@@ -2619,10 +2638,11 @@ impl AppState {
                     if self.casting()
                         && (d.live || crate::local::is_local_song(&item.video_id)) =>
                 {
-                    let name = self.cast.device().map(|d| d.name);
-                    self.cast_notice("skipped", name.as_deref(), Some(&item.title));
+                    uncastable.push(item.title.clone());
                     let mut q = self.queue.lock().await;
                     if q.current + 1 >= q.items.len() {
+                        drop(q);
+                        self.cast_skipped(&uncastable);
                         return false;
                     }
                     let next = q.current + 1;
@@ -2631,7 +2651,10 @@ impl AppState {
                     drop(q);
                     self.emit_queue().await;
                 }
-                Ok(d) => break (item, d),
+                Ok(d) => {
+                    self.cast_skipped(&uncastable);
+                    break (item, d);
+                }
                 // A deleted local file is gone for good, so it leaves the queue outright rather
                 // than being skipped over — a row that can only ever fail again is noise. Every
                 // other failure is transient in principle (network, region, a cipher self-heal),

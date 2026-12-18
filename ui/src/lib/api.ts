@@ -1768,6 +1768,7 @@ export interface CastNotice {
 	key: string;
 	name?: string | null;
 	title?: string | null;
+	count?: number | null;
 }
 
 /** The device picker opened or closed: discovery runs while it is open. Answers the devices

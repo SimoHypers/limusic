@@ -2144,7 +2144,9 @@ export function initApp(mini = false): () => void {
 		api.onLinkState(applyLinkState),
 		api.onCastDevices(applyCastDevices),
 		api.onCastState(applyCastState),
-		api.onCastNotice((n) => toast(castMessage(n.key, n.name ?? '', n.title ?? '')))
+		api.onCastNotice((n) =>
+			toast(castMessage(n.key, n.name ?? '', n.title ?? '', n.count ?? 0))
+		)
 	];
 	const teardown = () => subs.forEach((u) => u.then((f) => f()));
 	api.getQueue()

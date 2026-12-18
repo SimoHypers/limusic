@@ -272,7 +272,8 @@
 		"lost": "Lost the connection to {name}.",
 		"taken_over": "{name} is playing something else now.",
 		"stopped": "Stopped on {name}.",
-		"skipped": "Skipped {title}: it can't play on {name}."
+		"skipped": "Skipped {title}: it can't play on {name}.",
+		"skipped_many": "Skipped {count} tracks that can't play on {name}."
 	},
 	"player": {
 		"link_playing_on": "Playing on {name}",

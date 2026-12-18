@@ -25,5 +25,5 @@ export function applyCastState(state: CastState) {
 }
 
 /** A cast message from Rust, which names it by key: a notice, or why a cast couldn't start. */
-export const castMessage = (key: string, name = '', title = '') =>
-	t(`cast.${key}` as TranslationKey, { name, title });
+export const castMessage = (key: string, name = '', title = '', count = 0) =>
+	t(`cast.${key}` as TranslationKey, { name, title, count });
