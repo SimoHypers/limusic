@@ -62,14 +62,14 @@ mod tracks;
 mod updates;
 mod video;
 mod widgets;
+mod zoom;
 
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, relative, size, AnyView, App, Bounds, Context, Entity, FocusHandle,
-    Global, KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, SharedString,
-    StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    div, prelude::*, px, relative, AnyView, App, Bounds, Context, Entity, FocusHandle, Global,
+    KeyDownEvent, MouseButton, MouseDownEvent, NavigationDirection, SharedString, StyleRefinement,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use gpui_component::{ActiveTheme as _, Root, TitleBar};
 use limusic_core::rt;
@@ -153,8 +153,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
     shortcuts::init(&state, cx);
+    zoom::init(cx);
 
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    let bounds = Bounds::centered(None, zoom::first_size(cx), cx);
     let models = Models {
         playback: playback.clone(),
         queue: queue.clone(),
@@ -296,8 +297,8 @@ fn main_window(
         // compositor that insists on drawing one gets the kit's bar without window buttons.
         window_decorations: Some(gpui::WindowDecorations::Client),
         app_id: Some("limusic-native".into()),
-        // The app's hard floor (#703).
-        window_min_size: Some(size(px(640.), px(620.))),
+        // The app's hard floor (#703), in the window's own pixels: the zoom grows it on screen.
+        window_min_size: Some(zoom::FLOOR),
         // GPUI caps an unfocused window at 30 fps; lyrics and video watched beside another app
         // (or on a second monitor) must keep the display's rate (D101).
         inactive_frame_interval: None,
@@ -306,6 +307,8 @@ fn main_window(
     let mut made = None;
     let keep = models.clone();
     let window = cx.open_window(options, |window, cx| {
+        // Before anything lays out, so the first frame is drawn at the size the screen allows.
+        zoom::apply(window, cx);
         init(window, cx);
         // Every main window, since the tray and the mini player build it again.
         #[cfg(windows)]
@@ -695,6 +698,7 @@ pub struct Shell {
     bar: Entity<PlayerBar>,
     /// The update banner over the window's foot (updates.rs).
     update_banner: Entity<updates::Banner>,
+    zoom_bubble: Entity<zoom::Bubble>,
     /// Middle-click autoscroll and its mark (autoscroll.rs).
     autoscroll: Entity<autoscroll::AutoScroll>,
     sidebar: Entity<sidebar::Sidebar>,
@@ -791,6 +795,7 @@ impl Shell {
         picture.update(cx, |p, _| p.room = room.downgrade());
         let bar = cx.new(|cx| PlayerBar::new(state.clone(), &models, panels.clone(), window, cx));
         let update_banner = cx.new(updates::Banner::new);
+        let zoom_bubble = cx.new(zoom::Bubble::new);
         let autoscroll = cx.new(|_| autoscroll::AutoScroll::default());
         let calm = cx.new(|cx| theater::Calm::new(&models.playback, &panels, window, cx));
         let theater_glow = room::Glow::default();
@@ -828,6 +833,11 @@ impl Shell {
             this.want_lyrics(cx);
             cx.notify();
         })];
+        // Moved to another screen: the zoom it draws at is the largest that screen fits, up to the
+        // one chosen (nothing while that stays the same).
+        subs.push(
+            cx.observe_window_bounds(window, |_, window, cx| zoom::follow_screen(window, cx)),
+        );
         // Going anywhere closes theater: a fullscreen view over the page would only hide it.
         subs.push(cx.observe_in(&nav, window, |this, _, window, cx| {
             if this.panels.read(cx).theater {
@@ -916,6 +926,7 @@ impl Shell {
             videos,
             bar,
             update_banner,
+            zoom_bubble,
             autoscroll,
             sidebar,
             theater,
@@ -1330,6 +1341,8 @@ impl Render for Shell {
                             div().absolute().inset_0().child(AnyView::from(self.chrome.clone())),
                         ),
                 )
+                .child(AnyView::from(self.zoom_bubble.clone()))
+                .child(zoom::gestures())
                 .child(motion::smooth_wheel())
                 .child(AnyView::from(self.autoscroll.clone()))
                 .child(crate::probe::end());
@@ -1591,6 +1604,8 @@ impl Render for Shell {
                 )
             })
             .child(AnyView::from(self.update_banner.clone()))
+            .child(AnyView::from(self.zoom_bubble.clone()))
+            .child(zoom::gestures())
             .child(motion::smooth_wheel())
             .child(AnyView::from(self.autoscroll.clone()))
             .child(crate::probe::end())

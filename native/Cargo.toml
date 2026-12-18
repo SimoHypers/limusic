@@ -136,3 +136,8 @@ gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # left as mouse messages, a pen or finger drag scrolled nothing. Marked `LIMUSIC`; a GPUI bump
 # re-vendors it.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
+# GPUI itself with a zoom (DECISIONS.md D103): `Window::set_zoom` multiplies the platform's scale
+# factor, so the whole window draws larger at the screen's resolution, and turns the platform's
+# pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Marked
+# `LIMUSIC`; a GPUI bump re-vendors it.
+gpui-fast = { path = "vendor/gpui-fast" }

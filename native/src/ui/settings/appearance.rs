@@ -378,15 +378,15 @@ impl Settings {
             ),
         ];
         player.extend(self.clock(cx));
-        // shortcut: no matugen, zoom, app icon, header blur or now-playing pill rows: each waits on
-        // its feature in native. Add the row with it.
+        // shortcut: no matugen, app icon, header blur or now-playing pill rows: each waits on its
+        // feature in native. Add the row with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
         vec![
             Section::new("settings.sections.theme", theme_rows),
             Section::new("settings.sections.colors", vec![accent, tint, artwork]),
-            Section::new("settings.sections.interface", vec![radius]),
+            Section::new("settings.sections.interface", vec![radius, zoom_row(window, cx)]),
             Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
         ]
@@ -1629,4 +1629,49 @@ mod tests {
         assert_eq!(rgb_of("+12345"), None);
         assert!(rgb_of("E11D48").is_some());
     }
+}
+
+/// Interface scale (the web's `zoomStepper`): a step either way, the size between them, which goes
+/// back to 100% when clicked. A step the screen has no room for is greyed out and says so (D103).
+/// No bubble here: the row shows the size itself.
+fn zoom_row(window: &Window, cx: &App) -> Row {
+    use super::super::zoom;
+    let level = zoom::drawn(window, cx);
+    let (grow, shrink) = (zoom::can_grow(window, cx), !zoom::at_smallest(window, cx));
+    let colors = cx.theme();
+    let fg = colors.foreground;
+    let step = |id: &'static str, icon: &'static str, label: String, by: i32, on: bool| {
+        widgets::icon_button(id, icon, 14., label, fg, cx, move |_, window, cx| {
+            zoom::change(by, window, cx);
+        })
+        .size(px(28.))
+        .rounded(theme::radius_md())
+        .disabled(!on)
+        .when(!on, |b| b.cursor_default())
+    };
+    let more =
+        if grow { t("dialogs.shortcuts.zoom_in") } else { t("settings.themes.zoom_screen_limit") };
+    Row::new("settings.themes.zoom").hint("settings.themes.zoom_hint").control(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .p(px(2.))
+            .rounded(theme::radius_lg())
+            .bg(colors.muted)
+            .child(step("zoom-out", "MinusSignIcon", t("dialogs.shortcuts.zoom_out"), -1, shrink))
+            .child(
+                widgets::button("zoom-level")
+                    .custom(widgets::ghost(fg, cx))
+                    .label(zoom::percent(level))
+                    .h(px(28.))
+                    .w(px(56.))
+                    .rounded(theme::radius_md())
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .tooltip(t("dialogs.shortcuts.reset_zoom"))
+                    .on_click(|_, window, cx| zoom::set(1., window, cx)),
+            )
+            .child(step("zoom-in", "PlusSignIcon", more, 1, grow)),
+    )
 }
