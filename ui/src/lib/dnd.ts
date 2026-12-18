@@ -134,3 +134,17 @@ export function dragScroll(el: HTMLElement, mime: string = ITEM_MIME) {
 export function blockForeignDrag(e: DragEvent): void {
 	if (!e.dataTransfer?.types.some((t) => t.startsWith('application/x-limusic'))) e.preventDefault();
 }
+
+/**
+ * Cancel a drag started from anything that isn't one of our `draggable` sources: a text selection,
+ * a stray image or link. Dragging a Ctrl+A selection crashed the app on Linux (#976), and none of
+ * these drags does anything useful here. A card inside a live selection is cancelled too: WebKit
+ * drags the selection, not the card, from a press inside it.
+ */
+export function blockStrayDrag(e: DragEvent): void {
+	const t = e.target as Node;
+	const el = t instanceof Element ? t : t.parentElement;
+	const sel = getSelection();
+	const inSelection = !!sel && !sel.isCollapsed && sel.containsNode(t, true);
+	if (!el?.closest('[draggable="true"]') || inSelection) e.preventDefault();
+}

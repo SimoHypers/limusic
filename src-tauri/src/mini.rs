@@ -212,6 +212,27 @@ pub(crate) fn on_a_display(
         .is_ok_and(|monitors| monitors.iter().any(|m| contains(*m.position(), *m.size(), mid)))
 }
 
+/// Where and how big a window of `outer` size has to be to sit inside a display's work area, or
+/// `None` when it already fits. Only a window bigger than the whole display counts, so one that
+/// was dragged a little under the taskbar, or snapped with its invisible border overhanging, stays
+/// as the user left it. The result is centered on the work area (#984).
+pub(crate) fn fit_into(
+    outer: PhysicalSize<u32>,
+    display: PhysicalSize<u32>,
+    area_pos: PhysicalPosition<i32>,
+    area: PhysicalSize<u32>,
+) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    if outer.width <= display.width && outer.height <= display.height {
+        return None;
+    }
+    let size = PhysicalSize::new(outer.width.min(area.width), outer.height.min(area.height));
+    let at = PhysicalPosition::new(
+        area_pos.x + (area.width - size.width) as i32 / 2,
+        area_pos.y + (area.height - size.height) as i32 / 2,
+    );
+    Some((at, size))
+}
+
 fn middle(p: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
     PhysicalPosition::new(p.x + size.width as i32 / 2, p.y + size.height as i32 / 2)
 }
@@ -250,7 +271,7 @@ fn contains(
 
 #[cfg(test)]
 mod tests {
-    use super::{anchored, contains, middle, parse_pos};
+    use super::{anchored, contains, fit_into, middle, parse_pos};
     use tauri::{PhysicalPosition, PhysicalSize};
 
     #[test]
@@ -315,5 +336,36 @@ mod tests {
         {
             assert_eq!(grow(shrink(p, origin, fhd), origin, fhd), p);
         }
+    }
+
+    #[test]
+    fn a_window_bigger_than_its_display_shrinks_onto_it() {
+        let at = |x, y| PhysicalPosition::new(x, y);
+        // #984: a 1080p landscape display with a 48 px taskbar, and a window saved at the size of
+        // two displays side by side.
+        let display = PhysicalSize::new(1920u32, 1080);
+        let (area_at, area) = (at(0, 0), PhysicalSize::new(1920u32, 1032));
+        let fit = |outer| fit_into(outer, display, area_at, area);
+
+        assert_eq!(
+            fit(PhysicalSize::new(3360, 2560)),
+            Some((at(0, 0), PhysicalSize::new(1920, 1032)))
+        );
+        // Too tall only: the width is kept and the window centered.
+        assert_eq!(
+            fit(PhysicalSize::new(1200, 1400)),
+            Some((at(360, 0), PhysicalSize::new(1200, 1032)))
+        );
+        // Fits the display, even if it runs under the taskbar: left alone.
+        assert_eq!(fit(PhysicalSize::new(1200, 800)), None);
+        assert_eq!(fit(PhysicalSize::new(1920, 1046)), None);
+
+        // A portrait display left of the primary: negative origin.
+        let portrait = PhysicalSize::new(1440u32, 2560);
+        let (p_at, p_area) = (at(-1440, -740), PhysicalSize::new(1440u32, 2512));
+        assert_eq!(
+            fit_into(PhysicalSize::new(3360, 2560), portrait, p_at, p_area),
+            Some((at(-1440, -740), PhysicalSize::new(1440, 2512)))
+        );
     }
 }

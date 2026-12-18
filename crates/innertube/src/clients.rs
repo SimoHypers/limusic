@@ -104,10 +104,21 @@ pub const MAIN_CLIENT: &str = "WEB_REMIX";
 /// like WEB_REMIX, so it sits behind VISIONOS, which needs neither and costs one round trip.
 /// Verified 2026-09-22: `/player` OK, deciphered URL 200 on HEAD and 206 on the last 256 bytes.
 ///
-/// **VISIONOS moved from clientVersion 0.1 to 1.02 on 2026-12-11** (#960). From that day some
-/// visitor IDs got `400 Precondition check failed` on 0.1 while 1.02 answered for the same ID. Its
-/// `clients.json` entry mirrors yt-dlp's `visionos` client; update the two together.
+/// **VISIONOS has two versions since 2026-12-11** (#960). That day some visitor IDs started getting
+/// `400 Precondition check failed` from clientVersion 0.1 while 1.02 answered for the same ID. But
+/// where 0.1 answers, its files play to the end and 1.02's can be refused past their start
+/// (measured on Android the same day: the tail 403'd on 5 of 5 tracks as 1.02, 0.1 played whole),
+/// so `VISIONOS` stays 0.1 and `VISIONOS_1_02` is asked in its slot only when 0.1 refused, see
+/// [`stand_in`]. It is never listed here, so the "stream clients" setting turns both off together.
+/// `VISIONOS_1_02` mirrors yt-dlp's `visionos` client and `VISIONOS_1_02` in the Android app's
+/// `YouTubeClient.kt`; update the three together.
 pub const STREAM_FALLBACK_ORDER: [&str; 2] = ["VISIONOS", "TVHTML5_SIMPLY"];
+
+/// The client asked in `key`'s slot of the chain when `key` refused (`endpoints::player_refused`),
+/// and only then. VISIONOS 1.02 for VISIONOS 0.1 (#960, see [`STREAM_FALLBACK_ORDER`]).
+pub fn stand_in(key: &str) -> Option<&'static str> {
+    (key == "VISIONOS").then_some("VISIONOS_1_02")
+}
 
 /// The fallback order for one of the user's own uploads (issue #71). YouTube only streams a
 /// privately-owned track to an authenticated client, so every anonymous client in
