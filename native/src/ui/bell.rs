@@ -31,7 +31,7 @@ use super::widgets::{button, icon, placeholder, thumb};
 use super::{cards, covers, motion, nav};
 use crate::i18n::{t, tf};
 use crate::theme;
-use crate::update::{self, Update};
+use crate::update::Update;
 
 /// The first look waits for Home's own requests; then one every six hours.
 const FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(90);
@@ -287,6 +287,7 @@ pub(super) fn init(state: &AppState, library: &Entity<crate::model::Library>, cx
             let at = chrono::Utc::now().timestamp();
             items.insert(0, Item::Updated { version: version.into(), at });
             items.truncate(KEEP);
+            super::changelog::after_update(version.into(), cx);
         }
         state.db.set_setting("native_last_version", version);
     }
@@ -956,7 +957,7 @@ fn entry(
                         .child(line(tf("notifications.updated", &[("version", &version)])))
                         .child(detail(t("notifications.updated_hint")));
                     let go: Click =
-                        Box::new(move |cx| cx.open_url(&update::release_page(&version)));
+                        Box::new(move |cx| super::changelog::show(Some(version.clone()), cx));
                     let m = mark("SparklesIcon", primary);
                     let lit = lit.contains(&key);
                     row(ix, m, body, Some(at), lit, Some(go), Some(key), shown, dates, now, cx)

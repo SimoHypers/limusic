@@ -41,6 +41,19 @@ impl Settings {
                 .hint("settings.general.play_on_start_hint")
                 .control(self.flag("play_on_start", false, cx, |_, _, _| {})),
         );
+        // The engine reads both keys on every song (`state.rs`), so a flip needs nothing else.
+        system.push(
+            Row::new("settings.general.track_notifications")
+                .hint("settings.general.track_notifications_hint")
+                .control(self.flag("track_notifications", false, cx, |_, _, _| {})),
+        );
+        if self.on("track_notifications", false) {
+            system.push(
+                Row::new("settings.general.track_notifications_focused")
+                    .hint("settings.general.track_notifications_focused_hint")
+                    .control(self.flag("track_notifications_focused", false, cx, |_, _, _| {})),
+            );
+        }
         vec![
             // The shortcuts list has no other way in from the chrome but its key.
             Section::bare(keys::settings_chip()),
@@ -51,9 +64,9 @@ impl Settings {
                     .hint("settings.playback.play_history_hint")
                     .control(self.flag("enable_history", true, cx, |_, _, _| {}))],
             ),
-            // shortcut: no song notifications, start at login (and its start in the tray) or
-            // system titlebar rows: native has no notifier, installed build or system frame yet.
-            // Add each with its feature.
+            // shortcut: no start at login (and its start in the tray) or system titlebar rows:
+            // native has no installed-build autostart or system frame yet. Add each with its
+            // feature.
             Section::new("settings.sections.system", system),
         ]
     }

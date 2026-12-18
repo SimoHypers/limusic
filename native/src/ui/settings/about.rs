@@ -106,8 +106,21 @@ impl Settings {
                         )),
                 ],
             ),
-            // One channel, the native previews (D86): no beta row. shortcut: no changelog yet, it
-            // needs the release notes fetch the web has; the banner's What's new opens the release.
+            Section::new(
+                "settings.sections.whats_new",
+                vec![Row::new("settings.about.changelog")
+                    .hint("settings.about.changelog_hint")
+                    .control(
+                        widgets::button("about-changelog")
+                            .outline()
+                            .px_3()
+                            .label(t("settings.about.changelog_open"))
+                            .on_click(|_, window, cx| {
+                                super::super::changelog::open(None, window, cx)
+                            }),
+                    )],
+            ),
+            // One channel, the native previews (D86): no beta row.
             Section::new(
                 "settings.sections.updates",
                 vec![

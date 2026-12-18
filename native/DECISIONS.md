@@ -2280,3 +2280,21 @@ preview. The maintainer chose this over three named looks and over two switches 
 popover, never a Settings row; a guessed timing always draws as whole words; a word that moves per
 frame is measured under the frame probe before it ships. Overturns D114's whole-line switch in
 Settings.
+
+### D116. Release notes open in the app, and system notifications go through notify-rust (2026-12-19, packet F1: better than the Tauri app)
+**Decision:** The changelog is one dialog (`ui/changelog.rs`), every native release's GitHub
+description newest first, the asked-for version unfolded. It opens from Settings › About's What's
+new, the bell's "Updated" notice and the update banner's What's new (all three opened the release
+page in the browser before), and once by itself on the first launch after an update, once that
+version's notes are read. Its markdown is the kit's `TextView`, after pictures and raw HTML are
+taken out. Song notifications use notify-rust, as the Tauri app does, not GPUI's
+`show_system_notification`; on Windows the app registers its own AppUserModelID
+(`com.limusic.native`) under HKCU instead of setting the process's.
+**Why:** the web shows its changelog only folded away in About, so a tester who updates never sees
+what changed unless they go looking. GPUI's Linux notifications are never closed or replaced (a
+run of skips stacks them, the bug #94 fixed in the Tauri app), and its Windows path calls
+`SetCurrentProcessExplicitAppUserModelID`, which splits the running window from a pinned taskbar
+button whose shortcut names no id. A picture in the notes would load around the cover cache (D51).
+**Binds:** anything that names a release opens `changelog::open` or `changelog::show`, never the
+browser; the release page stays only for the manual download. A new system notification goes
+through notify-rust with the same app id and Linux icon (`notify.rs`), never through GPUI's.

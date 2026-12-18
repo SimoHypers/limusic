@@ -12,7 +12,7 @@ Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
 the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
-2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
+2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
@@ -115,7 +115,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Open link from outside: `limusic-native <link>`, a link handed to the running app, and
       `limusic://` on macOS open the way a pasted one does (99f000ce)
 - [x] Update banner, with the download's progress and What's new (D86, 5d3a7e2b)
-- [ ] Changelog
+- [x] Changelog: one dialog, every native release's notes newest first, from Settings › About,
+      the bell's Updated notice, the update banner, and once by itself after an update (D116,
+      8bf6de7a)
 - [x] Spotify nudge: a card under the empty Library's note (7ba7dfec)
 - [ ] Collaboration invite dialog
 - [x] Tray on Linux: click to show, close to tray (6a2d1585, D55)
@@ -556,8 +558,8 @@ Windows and macOS are under [Platforms](#platforms).
       backups by date, a dropped backup file opens its restore, a failing schedule stays in the
       bell (563f54fa, D97)
 - [x] General: close to tray, Linux only like the tray (6a2d1585)
-- [ ] General: start minimized (with autostart), notifications, autostart, system titlebar,
-      diagnostics
+- [x] General: song notifications and "Also while using Limusic" (D116, 8bf6de7a)
+- [ ] General: start minimized (with autostart), autostart, system titlebar, diagnostics
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
@@ -576,7 +578,8 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Tray menu: show, play or pause, next, previous, restart, quit, translated (6a2d1585)
 - [x] Windows taskbar preview buttons: previous, play or pause, next, with translated tooltips,
       greyed out while nothing is loaded (b969a614; waiting on a Windows tester)
-- [ ] Song notifications
+- [x] Song notifications: closed before the next so skips leave one up; Windows files them under
+      the app's own id (D116, 8bf6de7a; Windows and macOS waiting on a tester)
 - [x] Global hotkeys (D104, c786e965)
 - [x] Device link: the player bar's devices button and picker, Settings › Devices, moving the music
       between devices, the bar as another device's remote, history shared, the share question;

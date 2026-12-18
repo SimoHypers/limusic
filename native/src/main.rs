@@ -9,6 +9,7 @@ mod front;
 mod hotkeys;
 mod i18n;
 mod model;
+mod notify;
 mod pointer;
 mod probe;
 mod signin;

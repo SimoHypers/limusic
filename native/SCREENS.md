@@ -55,6 +55,8 @@ the pinned crate.
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
+| `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
+| A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
 | Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
@@ -755,6 +757,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `motion::mix` takes the short way round the HSL hue, and white or grey has a hue of 0 with no
   saturation: a fade from the foreground to a blue primary goes through magenta (lyrics accent,
   D115). `motion::mix` stays right between two greys or two shades of one colour.
+- **Markdown from outside (release notes) is the kit's `TextView::markdown`, with its pictures taken
+  out first.** It draws a picture with a bare `img(url)`, around the cover cache (D51), unless given
+  an `image_source`; GitHub's editor also leaves raw `<img>` and `<p>` tags (`changelog::prepare`,
+  D116).
 - **A menu row's key goes in its own slot, never in the label.** `PopupMenuItem::new` only draws
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the

@@ -4883,6 +4883,7 @@ dependencies = [
  "libc",
  "limusic-core",
  "minisign-verify",
+ "notify-rust",
  "player",
  "raw-window-handle",
  "semver 1.0.28",
