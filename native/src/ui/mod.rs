@@ -367,7 +367,7 @@ fn main_window(
     let options = WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some("Limusic".into()),
+            title: Some(crate::APP_NAME.into()),
             // Windows draws its own caption only when this is off (Use system title bar).
             appears_transparent: !system,
             ..TitleBar::title_bar_options()

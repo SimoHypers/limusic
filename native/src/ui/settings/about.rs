@@ -45,7 +45,7 @@ impl Settings {
                             .font_family(theme::heading())
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
-                            .child("Limusic"),
+                            .child(crate::APP_NAME),
                     )
                     .child(
                         div()

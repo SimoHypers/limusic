@@ -1,4 +1,4 @@
-; Limusic Native's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
+; Limusic Beta's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
 ; no admin prompt, into %LOCALAPPDATA%\Programs\Limusic Native, with a Start menu entry and an
 ; uninstaller. Built on Linux by native.yml's windows-setup job:
 ;
@@ -14,14 +14,17 @@ ManifestDPIAware true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-!define NAME "Limusic Native"
+; What users read. The folder, the exe and the uninstall key keep the alphas' names, so a setup
+; finds and updates a copy installed before the rename (D121).
+!define NAME "Limusic Beta"
+!define DIR "Limusic Native"
 !define EXE "limusic-native.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LimusicNative"
 
 Name "${NAME}"
 OutFile "${OUT}"
 BrandingText "${NAME} ${VERSION}"
-InstallDir "$LOCALAPPDATA\Programs\${NAME}"
+InstallDir "$LOCALAPPDATA\Programs\${DIR}"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 
 !include "MUI2.nsh"
@@ -92,6 +95,8 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
+  ; The alphas' entry, which pointed at the same exe.
+  Delete "$SMPROGRAMS\${DIR}.lnk"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -122,5 +127,6 @@ Section "Uninstall"
   ; Only when empty: never a folder the user put something in.
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
+  Delete "$SMPROGRAMS\${DIR}.lnk"
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

@@ -108,6 +108,11 @@ jobs:
       - name: AppImage
         run: native/packaging/linux/appimage.sh target/release limusic-native-x86_64.AppImage
 
+      # Through the image's AppRun, as the classic app tests a download (D119): it must print the
+      # version. Extracted, as runners have no FUSE.
+      - name: AppImage self-check
+        run: APPIMAGE_EXTRACT_AND_RUN=1 ./limusic-native-x86_64.AppImage --self-check
+
       - uses: actions/upload-artifact@v4
         with:
           name: limusic-native-linux
