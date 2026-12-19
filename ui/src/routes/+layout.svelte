@@ -76,6 +76,7 @@
 		checkForUpdatesQuiet,
 		QUIET_INTERVAL_MS
 	} from '$lib/updater.svelte';
+	import { nativeState, nativeStatus, notNow, offerNativeOnce, switchToNative } from '$lib/native.svelte';
 
 	// SvelteKit's `snapshot` keys a saved scroll to the *history entry*: two visits to the same URL
 	// each restore the position they left at, where a URL→scroll Map would collapse both onto the
@@ -227,7 +228,8 @@
 		}
 		// First: it reveals the window (see initWin).
 		const teardownWin = initWin();
-		checkForUpdatesQuiet();
+		// The new Limusic's banner waits for the update check, which takes the same spot first.
+		checkForUpdatesQuiet().then(offerNativeOnce);
 		// Repeat while the app stays open: ✕ hides to tray by default, so this component can stay
 		// mounted for days and a mount-only check would never see a release published in between.
 		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);
@@ -501,6 +503,29 @@
 						onclick={() => (updateState.available = null)}
 					>
 						<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+					</Button>
+				{/if}
+			</div>
+		</div>
+	{/if}
+
+	{#if nativeState.banner && !updateState.available}
+		<div
+			transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
+			class="pointer-events-none fixed inset-x-0 bottom-24 z-[100] flex justify-center px-4"
+		>
+			<div
+				class="pointer-events-auto flex max-w-xl items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
+			>
+				<span class="min-w-0">{nativeState.error || nativeStatus() || t('try_native.banner')}</span>
+				{#if !nativeState.error}
+					<Button size="sm" class="shrink-0" onclick={switchToNative} disabled={nativeState.progress !== null || updateState.installing}>
+						{t('try_native.try')}
+					</Button>
+				{/if}
+				{#if nativeState.progress === null}
+					<Button variant="ghost" size="sm" class="shrink-0" onclick={notNow}>
+						{nativeState.error ? t('common.close') : t('try_native.not_now')}
 					</Button>
 				{/if}
 			</div>
