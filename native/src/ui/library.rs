@@ -1456,7 +1456,7 @@ impl LibraryPage {
                     typed = self.filter_text(&self.filters[slot as usize], cx);
                     if typed.is_empty() && slot == Slot::Playlists && !self.state.it.is_logged_in()
                     {
-                        // Saving one to the library needs an account; making one here does not.
+                        // Signed out, the playlists are the ones made or saved on this machine.
                         t("library.no_playlists_device")
                     } else if typed.is_empty() {
                         t(slot.empty())

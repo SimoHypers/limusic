@@ -15,6 +15,7 @@ mod backup;
 mod bar;
 mod bell;
 mod cards;
+pub mod carry;
 mod changelog;
 mod columns;
 mod comments;
@@ -134,7 +135,11 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
     let queue = cx.new(|_| Queue::from_snapshot(&q));
     let lyrics = cx.new(|_| NowLyrics::default());
-    let library = cx.new(|_| Library::default());
+    let library = cx.new(|_| {
+        let mut l = Library { saved: limusic_core::saved::list(&state.db), ..Default::default() };
+        l.merge_saved();
+        l
+    });
     library.update(cx, |l, cx| l.load(&state, cx));
 
     crate::theme::apply_saved(&state.db, cx);

@@ -99,9 +99,6 @@ pub struct DetailPage {
     spent: Option<Arc<RenderImage>>,
     /// A playlist's backdrop when it has no cover of its own: one of its songs' art, picked once.
     backdrop: Option<String>,
-    /// Whether a playlist went into (or came out of) the library from its header. None reads the
-    /// library's own list, which is the answer until this page changes it.
-    saved: Option<bool>,
     /// The artist's subscription as this page last set it, over what the page reported.
     subscribed: Option<bool>,
     /// This device's plays of the artist, counted as the stats page counts them; none at zero.
@@ -225,7 +222,6 @@ impl DetailPage {
             wash: None,
             spent: None,
             backdrop: None,
-            saved: None,
             subscribed: None,
             artist_plays: None,
             filter: None,
@@ -1242,62 +1238,17 @@ impl DetailPage {
         })
     }
 
-    /// Whether a playlist is in the library: what this page last did to it, else the library's own
-    /// list (the sidebar and the grids read the same one).
-    fn playlist_saved(&self, id: &str, cx: &App) -> bool {
-        match self.saved {
-            Some(saved) => saved,
-            None => cx.global::<nav::Ui>().library.read(cx).playlists.iter().any(|p| p.id == id),
-        }
-    }
-
-    /// Put the playlist in the library or take it out (`saveToLibrary` / `unsaveFromLibrary`): a
-    /// `like` on the playlist, then the library's own list moved here, so the sidebar and the
-    /// grids have it without a refetch.
-    fn set_saved(&mut self, id: String, card: BrowseItem, save: bool, cx: &mut Context<Self>) {
-        let st = self.state.clone();
-        let job = {
-            let id = id.clone();
-            limusic_core::rt::spawn(async move {
-                let client = writes::require_login(&st)?;
-                st.it.like_playlist(client, &id, save).await.map_err(|e| e.to_string())
-            })
-        };
-        cx.spawn(async move |this, cx| {
-            let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(()) => {
-                    this.saved = Some(save);
-                    let library = cx.global::<nav::Ui>().library.clone();
-                    library.update(cx, |l, cx| {
-                        l.playlists.retain(|p| p.id != id);
-                        if save {
-                            l.playlists.push(card);
-                        }
-                        cx.notify();
-                    });
-                    let key = if save {
-                        "library.saved_to_library"
-                    } else {
-                        "toasts.removed_from_library"
-                    };
-                    super::toast::success(cx, t(key));
-                    cx.notify();
-                }
-                Err(e) => super::toast::error(cx, e),
-            });
-        })
-        .detach();
-    }
-
     /// Subscribe to the artist or leave them (`toggleSub`): the engine's channel subscription.
+    /// Leaving takes the artist out of this machine's library too (`noteLibrary`), or a row the
+    /// Tauri app saved there would keep it in the library.
     fn set_subscribed(
         &mut self,
         channel: String,
-        name: String,
+        card: BrowseItem,
         next: bool,
         cx: &mut Context<Self>,
     ) {
+        let name = card.title.clone();
         let st = self.state.clone();
         let job = limusic_core::rt::spawn(async move {
             let client = writes::require_login(&st)?;
@@ -1308,6 +1259,14 @@ impl DetailPage {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(()) => {
                     this.subscribed = Some(next);
+                    if !next && limusic_core::saved::set(&this.state.db, &card, false) {
+                        let db = this.state.db.clone();
+                        cx.global::<nav::Ui>().library.clone().update(cx, |l, cx| {
+                            // Its row in Artists goes at the next load, unless the songs keep it.
+                            l.saved = limusic_core::saved::list(&db);
+                            cx.notify();
+                        });
+                    }
                     let key = if next { "toasts.subscribed" } else { "toasts.unsubscribed" };
                     let msg = match next {
                         true => tf(key, &[("name", &name)]),
@@ -1455,7 +1414,10 @@ impl DetailPage {
                 _ => String::new(),
             },
             title: a.title.clone().unwrap_or_default(),
+            // What a card saved from here shows under its title, as a library card does.
+            subtitle: a.artist.clone(),
             thumbnail: a.thumbnail.clone(),
+            artist_runs: a.artist_runs.clone(),
             ..header_item()
         };
         let none = a.items.is_empty();
@@ -1497,7 +1459,7 @@ impl DetailPage {
                 let page_item = item.clone();
                 move |m, window, cx| {
                     let songs = songs.clone();
-                    cards::item_menu_then(
+                    cards::item_menu_and(
                         m,
                         &page_item,
                         move |m| save_to_playlist(m, songs, partial),
@@ -1695,8 +1657,6 @@ impl DetailPage {
         let page = cx.entity().downgrade();
         let description = p.description.clone().filter(|d| !d.is_empty());
         let long = description.as_ref().is_some_and(|d| d.chars().count() > 120);
-        let saved = self.playlist_saved(id, cx);
-        let account = self.state.it.is_logged_in();
         let this = cx.entity().downgrade();
         let card = BrowseItem { subtitle: subtitle.clone(), ..item.clone() };
         let songs = p.items.clone();
@@ -1732,21 +1692,20 @@ impl DetailPage {
             )
             .child(more_button("playlist-more", muted, cx, {
                 let page_item = item.clone();
-                let savable = account && !local && id != ON_REPEAT_ID;
-                let (pid, this) = (id.clone(), this.clone());
+                let savable = !local && id != ON_REPEAT_ID;
                 let (follows, spot_id) = (self.spotify, id.clone());
                 move |m, window, cx| {
                     let songs = songs.clone();
-                    let (card, pid, this) = (card.clone(), pid.clone(), this.clone());
+                    let library = savable.then(|| library_entry(card.clone(), cx));
                     let m = cards::item_menu_then(
                         m,
                         &page_item,
                         move |m| {
                             let m = save_to_playlist(m, songs, partial);
-                            if !savable {
-                                return m;
+                            match library {
+                                Some(entry) => m.separator().item(entry),
+                                None => m,
                             }
-                            m.separator().item(library_entry(saved, card, pid, this))
                         },
                         window,
                         cx,
@@ -2047,21 +2006,46 @@ impl DetailPage {
             .tooltip(t("player.play"))
             .disabled(none)
             .on_click(cx.listener(|this, _, _, cx| this.play_artist(false, cx)));
-        // The heart is the subscription: YouTube Music has no other way to keep an artist.
-        let heart = account.then(|| {
-            let (channel, who) = (a.channel_id.clone(), name.clone());
+        // The heart keeps the artist: signed in it is the subscription, YouTube Music's only way;
+        // signed out it is this machine's library (the web's Save to library there).
+        let heart = {
+            let library = cx.global::<nav::Ui>().library.clone();
+            let on = match account {
+                true => subscribed,
+                false => library.read(cx).saved.iter().any(|s| s.id == *id),
+            };
+            let tip = match (account, on) {
+                (true, true) => "artist.unsubscribe",
+                (true, false) => "artist.subscribe",
+                (false, true) => "library.remove_from_library",
+                (false, false) => "library.save_to_library",
+            };
+            let card = BrowseItem {
+                kind: "artist",
+                id: id.clone(),
+                title: name.clone(),
+                subtitle: fact(&a.subscribers),
+                thumbnail: share.thumbnail.clone(),
+                ..header_item()
+            };
+            let channel = a.channel_id.clone();
             button("artist-subscribe")
-                .custom(ghost(if subscribed { primary } else { muted }, cx))
+                .custom(ghost(if on { primary } else { muted }, cx))
                 .border_1()
                 .border_color(border)
-                .icon(Icon::new(Hi(if subscribed { "FavouriteIconFill" } else { "FavouriteIcon" })))
+                .icon(Icon::new(Hi(if on { "FavouriteIconFill" } else { "FavouriteIcon" })))
                 .with_size(px(20. / 0.75))
                 .size(px(40.))
-                .tooltip(t(if subscribed { "artist.unsubscribe" } else { "artist.subscribe" }))
+                .tooltip(t(tip))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_subscribed(channel.clone(), who.clone(), !subscribed, cx)
+                    if account {
+                        this.set_subscribed(channel.clone(), card.clone(), !subscribed, cx)
+                    } else {
+                        cards::set_in_library(card.clone(), !on, library.clone(), cx);
+                        cx.notify();
+                    }
                 }))
-        });
+        };
         let this = cx.entity().downgrade();
         let more = more_button("artist-more", muted, cx, {
             let (block_id, block_name) = (id.clone(), name.clone());
@@ -2100,7 +2084,7 @@ impl DetailPage {
                 )
             }
         });
-        let controls = div().flex().items_center().gap_3().child(play).children(heart).child(more);
+        let controls = div().flex().items_center().gap_3().child(play).child(heart).child(more);
         div()
             .w_full()
             .relative()
@@ -2979,13 +2963,11 @@ fn save_to_playlist(menu: PopupMenu, songs: Vec<SongItem>, partial: bool) -> Pop
 }
 
 /// A playlist menu's library row: save it, or take it back out. The header's button on the web,
-/// kept in the menu here, where the page has its other actions.
-fn library_entry(
-    saved: bool,
-    card: BrowseItem,
-    id: String,
-    page: WeakEntity<DetailPage>,
-) -> PopupMenuItem {
+/// kept in the menu here, where the page has its other actions. Read as the menu opens, so it says
+/// what the library holds now.
+fn library_entry(card: BrowseItem, cx: &App) -> PopupMenuItem {
+    let library = cx.global::<nav::Ui>().library.clone();
+    let saved = library.read(cx).has(&card);
     PopupMenuItem::new(t(if saved {
         "library.remove_from_library"
     } else {
@@ -2993,8 +2975,7 @@ fn library_entry(
     }))
     .icon(Icon::new(Hi(if saved { "BookmarkMinus02Icon" } else { "BookmarkAdd02Icon" })))
     .on_click(move |_: &ClickEvent, _, cx: &mut App| {
-        let (card, id) = (card.clone(), id.clone());
-        let _ = page.update(cx, |this, cx| this.set_saved(id, card, !saved, cx));
+        cards::set_in_library(card.clone(), !saved, library.clone(), cx)
     })
 }
 

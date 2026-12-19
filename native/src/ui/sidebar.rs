@@ -65,8 +65,8 @@ pub(super) fn width(window: &Window) -> f32 {
 }
 
 /// Native's own keys (D5): the Tauri app keeps its pins and its fold in the webview's storage.
-const FOLDED_KEY: &str = "native_sidebar_folded";
-const PINS_KEY: &str = "native_sidebar_pins";
+pub(super) const FOLDED_KEY: &str = "native_sidebar_folded";
+pub(super) const PINS_KEY: &str = "native_sidebar_pins";
 const SORT_KEY: &str = "native_sidebar_sort";
 const SHUT_KEY: &str = "native_sidebar_shut";
 /// More than the web's three: they have a section of their own here.
@@ -402,7 +402,8 @@ impl Sidebar {
                 };
                 match list.iter().find(|i| i.id == p.id) {
                     Some(live) => Some(live.clone()),
-                    None if loaded => None,
+                    // A pin carried from the Tauri app by its id alone waits for the list to name it.
+                    None if loaded || p.title.is_empty() => None,
                     None => Some(p.clone()),
                 }
             })
@@ -481,7 +482,8 @@ impl Sidebar {
                     rows.push(Row::Rule);
                 }
             } else {
-                let known = !extras || lib.extras_loaded;
+                // Signed out, the albums and artists are this machine's, known from the start.
+                let known = !extras || lib.extras_loaded || !signed_in;
                 // Recently played is a few by design: no count.
                 rows.push(Row::Head(part, (known && part != Part::Recent).then_some(items.len())));
                 if !finding && self.shut.contains(&part) {

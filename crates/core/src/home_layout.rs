@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Db;
 
-const KEY: &str = "native_home";
+pub const KEY: &str = "native_home";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

@@ -101,6 +101,8 @@ fn main() {
         &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
+    // The Tauri app's look, once, before anything reads a setting or a font.
+    ui::carry::run(&db, &theme::fonts_dir());
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());
 

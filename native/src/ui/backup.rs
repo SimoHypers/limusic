@@ -863,10 +863,13 @@ mod tests {
 
     /// Every `native_` setting the app writes is either a preference a backup carries or a cache
     /// it leaves behind (`backup::NATIVE_KEYS`, `NATIVE_INTERNAL_KEYS`): a new one named in
-    /// neither would silently stay out of every backup.
+    /// neither would silently stay out of every backup. The engine's too: Shortcuts did.
     #[test]
     fn every_native_setting_is_sorted_for_backups() {
-        let mut stack = vec![PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut stack = vec![
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/core/src")),
+        ];
         let mut unsorted = Vec::new();
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).unwrap().flatten() {

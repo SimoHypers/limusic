@@ -166,9 +166,9 @@ fn open_with(invite: Option<String>, window: &mut Window, cx: &mut App) {
 }
 
 /// The name a guest or host goes by, remembered for the next room (the web's `lt_name`).
-const NAME_KEY: &str = "native_lt_name";
+pub(super) const NAME_KEY: &str = "native_lt_name";
 /// The web's `maxlength` on the name.
-const NAME_MAX: usize = 24;
+pub(super) const NAME_MAX: usize = 24;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Copied {

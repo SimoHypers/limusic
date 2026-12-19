@@ -34,13 +34,13 @@ use voices::{guess, guess_line, scroll_ms, turns, voices};
 
 /// Romanization and translations: one switch each, on across every song until turned off
 /// (`prefs` in LyricsView.svelte). Translations start on, the way they always showed.
-const ROMANIZED_KEY: &str = "native_lyrics_romanized";
-const TRANSLATED_KEY: &str = "native_lyrics_translated";
+pub(super) const ROMANIZED_KEY: &str = "native_lyrics_romanized";
+pub(super) const TRANSLATED_KEY: &str = "native_lyrics_translated";
 /// The text size, one of [`SIZES`].
-const SIZE_KEY: &str = "native_lyrics_size";
+pub(super) const SIZE_KEY: &str = "native_lyrics_size";
 /// The footer's display popover: how the line being sung lights up ([`Fill`]), whether it takes
 /// the accent colour, and whether lyrics timed only by line light word by word at a guessed pace.
-const FILL_KEY: &str = "native_lyrics_fill";
+pub(super) const FILL_KEY: &str = "native_lyrics_fill";
 const ACCENT_KEY: &str = "native_lyrics_accent";
 const GUESS_KEY: &str = "native_lyrics_guess";
 /// Settings: the line under the cover reads in its romanization (`appearance.coverLyricRomanized`),

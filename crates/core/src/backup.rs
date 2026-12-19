@@ -79,7 +79,7 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 53] = [
+pub const NATIVE_KEYS: [&str; 55] = [
     "native_theme",
     "native_mode",
     "native_accent",
@@ -133,12 +133,15 @@ pub const NATIVE_KEYS: [&str; 53] = [
     "native_skip_back",
     "native_skip_forward",
     "native_playlist_suggestions_hidden",
+    "native_saved",
+    "native_shortcuts",
 ];
 
 /// The native app's rows that are where it got to or a cache, never carried: recent searches and
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
-/// the version it last ran as, and the sound output picked, which names this computer's hardware.
-pub const NATIVE_INTERNAL_KEYS: [&str; 7] = [
+/// the version it last ran as, the sound output picked, which names this computer's hardware, and
+/// when it took over the Tauri app's look on this profile.
+pub const NATIVE_INTERNAL_KEYS: [&str; 8] = [
     "native_recents",
     "native_recent_searches",
     "native_last_playlist",
@@ -146,6 +149,7 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 7] = [
     "native_mood_art",
     "native_last_version",
     "native_audio_device",
+    "native_classic_carried",
 ];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the

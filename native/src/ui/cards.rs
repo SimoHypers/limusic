@@ -237,27 +237,33 @@ pub fn item_menu_and(
     item_menu_with(menu, item, library, more, window, cx)
 }
 
-/// A card's library button (`PlaylistMenu.svelte`): save it to the account or take it back out.
-/// Signed in only: this app keeps no library of its own while signed out. Your own playlists,
-/// uploads and Liked Music are in the library by being what they are, and so is an artist in
-/// Library > Artists, which is built from your songs: those offer none.
+/// A card's library button (`PlaylistMenu.svelte`): save it or take it back out. Signed in, that
+/// is the account's library; signed out, this machine's (`limusic_core::saved`), and a card saved
+/// here can always leave it. Your own playlists, uploads and Liked Music are in the library by being
+/// what they are, and so is an artist in Library > Artists, which is built from your songs: those
+/// offer none.
 fn library_button(item: &BrowseItem, cx: &App) -> Option<StripButton> {
     let st = nav::state(cx);
     let onyt = !item.id.starts_with("LOCAL") && item.id != ON_REPEAT_ID;
-    if !st.it.is_logged_in() || !onyt || !matches!(item.kind, "album" | "artist" | "playlist") {
+    if !onyt || !limusic_core::saved::savable(item.kind) {
         return None;
     }
     let library = cx.global::<nav::Ui>().library.clone();
     let lib = library.read(cx);
-    let owned = item.id == LIKED_MUSIC_ID
-        || item.is_upload
-        || item.kind == "artist"
-        || (item.kind == "playlist" && {
-            let me = st.account_snapshot()["name"].as_str().map(str::trim).unwrap_or("").to_owned();
-            // The library's own row wins: a card from a home shelf carries a different subtitle.
-            let row = lib.playlists.iter().find(|p| p.id == item.id).unwrap_or(item);
-            !me.is_empty() && super::playlists::owned_by(row.subtitle.as_deref().unwrap_or(""), &me)
-        });
+    let here = lib.saved.iter().any(|s| s.id == item.id);
+    let owned = !here
+        && st.it.is_logged_in()
+        && (item.id == LIKED_MUSIC_ID
+            || item.is_upload
+            || item.kind == "artist"
+            || (item.kind == "playlist" && {
+                let me =
+                    st.account_snapshot()["name"].as_str().map(str::trim).unwrap_or("").to_owned();
+                // The library's own row wins: a card from a home shelf carries a different subtitle.
+                let row = lib.playlists.iter().find(|p| p.id == item.id).unwrap_or(item);
+                !me.is_empty()
+                    && super::playlists::owned_by(row.subtitle.as_deref().unwrap_or(""), &me)
+            }));
     let saved = lib.has(item);
     if saved && owned {
         return None;
@@ -272,23 +278,41 @@ fn library_button(item: &BrowseItem, cx: &App) -> Option<StripButton> {
     }))
 }
 
-/// Save a card to the account's library or take it out (`addToLibrary`, `removeFromLibrary`):
-/// the library's lists change at once and go back if YouTube says no.
-fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
+/// Save a card to the library or take it out (`addToLibrary`, `removeFromLibrary`): the library's
+/// lists change at once. Signed out it is this machine's library, and done. Signed in it is the
+/// account's, a row saved on this machine going with it, and all of it goes back if YouTube says
+/// no.
+pub(super) fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
+    let st = nav::state(cx);
+    let account = st.it.is_logged_in();
+    let here = library.read(cx).saved.iter().any(|s| s.id == card.id);
+    let local = !account || (here && !save);
+    if local {
+        limusic_core::saved::set(&st.db, &card, save);
+    }
     // What changed, to undo: the card added, or the library's own row taken out and where it was
     // (a home card can carry another subtitle).
     let (added, removed) = library.update(cx, |l, cx| {
-        let list = l.list_mut(card.kind);
-        let at = list.iter().position(|i| i.id == card.id);
-        let added = save && at.is_none();
-        if added {
-            list.push(card.clone());
+        if local {
+            l.saved = limusic_core::saved::list(&st.db);
         }
-        let removed = at.filter(|_| !save).map(|at| (at, list.remove(at)));
+        let at = l.list_mut(card.kind).iter().position(|i| i.id == card.id);
+        let added = save && at.is_none();
+        if added && local {
+            l.merge_saved();
+        } else if added {
+            l.list_mut(card.kind).push(card.clone());
+        }
+        let removed = at.filter(|_| !save).map(|at| (at, l.list_mut(card.kind).remove(at)));
         cx.notify();
         (added, removed)
     });
-    let st = nav::state(cx);
+    let done =
+        |save| t(if save { "library.saved_to_library" } else { "toasts.removed_from_library" });
+    if !account {
+        super::toast::success(cx, done(save));
+        return;
+    }
     let (kind, id) = (card.kind, card.id.clone());
     let job = limusic_core::rt::spawn(async move {
         limusic_core::writes::set_in_library(&st, kind, &id, save).await
@@ -296,16 +320,18 @@ fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &m
     cx.spawn(async move |cx| {
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = cx.update(|cx| match answer {
-            Ok(sent) => {
-                let key = match (save, sent) {
-                    (true, true) => "library.saved_to_library",
-                    (true, false) => "toasts.already_in_library",
-                    (false, _) => "toasts.removed_from_library",
-                };
-                super::toast::success(cx, t(key));
-            }
+            Ok(_) if !save => super::toast::success(cx, done(false)),
+            Ok(true) => super::toast::success(cx, done(true)),
+            Ok(false) => super::toast::success(cx, t("toasts.already_in_library")),
             Err(e) => {
+                let db = nav::state(cx).db.clone();
+                if local {
+                    limusic_core::saved::set(&db, &card, true);
+                }
                 library.update(cx, |l, cx| {
+                    if local {
+                        l.saved = limusic_core::saved::list(&db);
+                    }
                     let list = l.list_mut(card.kind);
                     if added {
                         list.retain(|i| i.id != card.id);
