@@ -2362,10 +2362,13 @@ impl AppState {
                 tracing::info!("track ended while the next one loads, waiting for it");
                 return;
             }
-            let sleep = self.take_sleep_at_track_end();
+            let primed = next_index(q.items.len(), q.current, q.repeat)
+                .is_some_and(|next| q.lookahead_loaded == Some(next));
+            // Nothing is primed while the timer waits for the end, so a primed next track means
+            // mpv was already fading into it when the timer was set: the timer is that track's.
+            let sleep = !primed && self.take_sleep_at_track_end();
             match next_index(q.items.len(), q.current, q.repeat) {
                 Some(next) => {
-                    let primed = q.lookahead_loaded == Some(next);
                     q.seek_to(next);
                     (true, primed, sleep)
                 }
@@ -4228,10 +4231,13 @@ impl AppState {
             // Repeat one loops the file in mpv, so it would never end.
             let _ = self.player.set_loop_file(self.loops_file(q.repeat));
             if at_end {
-                // Drop the primed next track (and with it any crossfade into it), so mpv stops
-                // at the end of this one instead of moving on by itself.
-                let _ = self.player.clear_playlist();
-                q.lookahead_loaded = None;
+                // Drop the primed next track, so mpv stops at the end of this one instead of
+                // moving on by itself. Not mid-crossfade: the next track is already playing then,
+                // and its track end is the one the timer waits for.
+                if !self.player.is_crossfading() {
+                    let _ = self.player.clear_playlist();
+                    q.lookahead_loaded = None;
+                }
             } else {
                 drop(q);
                 let me = self.clone();
