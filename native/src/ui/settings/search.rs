@@ -515,6 +515,7 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.about.check_updates", None, None),
             ("settings.general.update_banner", Some("settings.general.update_banner_hint"), None),
+            ("settings.about.back_classic", Some("settings.about.back_classic_hint"), None),
         ],
     ),
     (

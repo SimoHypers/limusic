@@ -60,12 +60,26 @@ fn macos_quit_menu(cx: &mut gpui::App) {
 }
 
 fn main() {
+    let first = std::env::args_os().nth(1);
+    // The classic app runs a download with this before putting it in its own place (D119): a
+    // binary that gets here loaded every library it needs. No window, no profile, nothing else.
+    if first.as_deref() == Some(std::ffi::OsStr::new("--self-check")) {
+        println!("limusic-native {}", version());
+        return;
+    }
+    #[cfg(windows)]
+    if first.as_deref() == Some(std::ffi::OsStr::new(update::START_AFTER)) {
+        update::start_after(std::env::args_os().skip(2));
+        return;
+    }
     let data_dir = data_dir();
     std::fs::create_dir_all(&data_dir).ok();
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     // Started by an update: the copy it replaces still holds the profile until it exits.
     update::wait_for_parent();
+    // Started by the classic app's Try the new Limusic, which may not have exited yet.
+    update::wait_for_switch();
     // First: a running copy of either app owns the profile, and gets this launch instead.
     // `LIMUSIC_MULTI=1` lifts the guard, as in the Tauri app (pair it with another XDG_DATA_HOME).
     let _instance = match std::env::var_os("LIMUSIC_MULTI") {
@@ -101,6 +115,10 @@ fn main() {
         &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
+    // Where the classic app finds this copy when it hands its launches over (D119).
+    if let Some(path) = update::launch_path() {
+        db.set_setting(update::EXE_KEY, &path.to_string_lossy());
+    }
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());
 

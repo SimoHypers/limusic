@@ -137,8 +137,11 @@ pub const NATIVE_KEYS: [&str; 53] = [
 
 /// The native app's rows that are where it got to or a cache, never carried: recent searches and
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
-/// the version it last ran as, and the sound output picked, which names this computer's hardware.
-pub const NATIVE_INTERNAL_KEYS: [&str; 7] = [
+/// the version it last ran as, the sound output picked, which names this computer's hardware,
+/// and which app takes the classic app's launches and from where (D119), a path on this computer.
+pub const NATIVE_INTERNAL_KEYS: [&str; 9] = [
+    "native_front",
+    "native_exe",
     "native_recents",
     "native_recent_searches",
     "native_last_playlist",

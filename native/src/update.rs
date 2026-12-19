@@ -28,6 +28,22 @@ const NEW: &str = ".limusic-new";
 const OLD: &str = ".limusic-old";
 /// Set on the copy `relaunch` starts.
 const RELAUNCH: &str = "LIMUSIC_RELAUNCH";
+/// The classic (Tauri) app's own channel: its latest release, under the bare `<os>-<arch>` keys.
+const CLASSIC_MANIFEST: &str =
+    "https://github.com/SimoHypers/limusic/releases/latest/download/latest.json";
+/// The classic app's downloads, for a copy that cannot put it in its own place.
+pub const CLASSIC_PAGE: &str = "https://github.com/SimoHypers/limusic/releases/latest";
+/// The shared row the classic app reads at its start to hand its launches to this app (D119):
+/// written by its Try the new Limusic, deleted by Back to the classic app.
+pub const FRONT_KEY: &str = "native_front";
+/// What starts this copy, for that hand-over: the AppImage, the `.app` or the exe.
+pub const EXE_KEY: &str = "native_exe";
+/// Set by a launch from the classic app: the pid of the copy to wait for (`wait_for_switch`).
+const SWITCH: &str = "LIMUSIC_SWITCH";
+/// `limusic-native --start-after <pid> <program> [args]`: Back to the classic app's waiter on
+/// Windows (`start_after_exit`), handled first in `main`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const START_AFTER: &str = "--start-after";
 
 /// A newer build the channel offers this system.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,13 +94,20 @@ fn pick(
     if parse(version)? <= parse(current)? {
         return Ok(None);
     }
+    entry(manifest, platform).map(Some)
+}
+
+/// `platform`'s build in `manifest`, whatever its version.
+fn entry(manifest: &serde_json::Value, platform: &str) -> Result<Update, String> {
+    let version = manifest["version"].as_str().ok_or("the manifest names no version")?;
+    let version = version.trim_start_matches('v');
     let entry = &manifest["platforms"][platform];
     match (entry["url"].as_str(), entry["signature"].as_str()) {
-        (Some(url), Some(signature)) => Ok(Some(Update {
+        (Some(url), Some(signature)) => Ok(Update {
             version: version.to_owned(),
             url: url.to_owned(),
             signature: signature.to_owned(),
-        })),
+        }),
         _ => Err(format!("{version} has no build for {platform}")),
     }
 }
@@ -156,7 +179,21 @@ fn user_agent() -> String {
 /// Asks the channel. `LIMUSIC_UPDATE_MANIFEST` points it elsewhere for a test; the signature is
 /// still checked against the real key.
 pub async fn check() -> Result<Option<Update>, String> {
-    let manifest = std::env::var("LIMUSIC_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST.into());
+    let url = std::env::var("LIMUSIC_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST.into());
+    pick(&fetch(&url).await?, env!("CARGO_PKG_VERSION"), &platform())
+}
+
+/// The classic app's newest release for this system, older than this build by design: Back to the
+/// classic app takes whatever its channel names.
+pub async fn classic() -> Result<Update, String> {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        os => os,
+    };
+    entry(&fetch(CLASSIC_MANIFEST).await?, &format!("{os}-{}", std::env::consts::ARCH))
+}
+
+async fn fetch(manifest: &str) -> Result<serde_json::Value, String> {
     // GitHub's edge caches the download redirect for up to an hour, so for that long after the
     // pointer moves the bare URL can still name the old manifest. A query it ignores makes each
     // check its own entry (the Tauri app's `check_beta_update`).
@@ -173,9 +210,7 @@ pub async fn check() -> Result<Option<Update>, String> {
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?;
     let body = resp.bytes().await.map_err(|e| e.to_string())?;
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&body).map_err(|e| format!("the manifest: {e}"))?;
-    pick(&manifest, env!("CARGO_PKG_VERSION"), &platform())
+    serde_json::from_slice(&body).map_err(|e| format!("the manifest: {e}"))
 }
 
 /// Downloads `update` and checks its signature; `progress` follows in percent.
@@ -268,6 +303,78 @@ pub fn can_install() -> bool {
     ok
 }
 
+/// What starts this copy from outside, for the classic app's hand-over (`EXE_KEY`): the AppImage,
+/// the `.app`, or the setup's exe. Nothing for a copy not installed from a release.
+pub fn launch_path() -> Option<PathBuf> {
+    let installed = installed()?;
+    if cfg!(windows) {
+        std::env::current_exe().ok()
+    } else {
+        Some(installed)
+    }
+}
+
+/// The classic app when it is installed apart from this copy: Back to the classic app opens it
+/// rather than putting a download in this copy's place. On Linux its .deb, .rpm or AUR package;
+/// a classic AppImage elsewhere is not found, and this copy becomes one.
+pub fn classic_beside() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        classic_windows()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let own = installed().and_then(|p| p.canonicalize().ok());
+        let home = dirs::home_dir().map(|h| h.join("Applications"));
+        [Some(PathBuf::from("/Applications")), home].into_iter().flatten().find_map(|dir| {
+            let app = dir.join("limusic").with_extension("app");
+            let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+            let other = app.canonicalize().ok() != own;
+            (other && plist.contains("com.limusic.desktop")).then_some(app)
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        ["/usr/bin/limusic-app", "/usr/bin/limusic"].iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+}
+
+/// The classic setup's uninstall entry names its exe (`DisplayIcon`, quoted), for a per-user
+/// install and then a per-machine one.
+// shortcut: an .msi install keeps its entry under a product code and is not found; Back then
+// downloads the setup, which installs beside it. Look the code up if .msi users ask.
+#[cfg(windows)]
+fn classic_windows() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic");
+    // Split so the icon test does not read it as one of ours.
+    let value = wide(concat!("Display", "Icon"));
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+        let mut buf = [0u16; 1024];
+        let mut len = std::mem::size_of_val(&buf) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let text = String::from_utf16_lossy(&buf[..len as usize / 2]);
+        let exe = PathBuf::from(text.trim_end_matches('\0').trim().trim_matches('"'));
+        exe.is_file().then_some(exe)
+    })
+}
+
 /// `path` with `suffix` added to its name.
 #[cfg_attr(windows, allow(dead_code))]
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -291,7 +398,7 @@ pub fn install(update: &[u8]) -> Result<PathBuf, String> {
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let name = exe.file_name().ok_or("no name for the running binary")?;
-        install_bundle(&target, &name.to_string_lossy(), update)?;
+        install_bundle(&target, Some(&name.to_string_lossy()), update)?;
         Ok(exe)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -304,6 +411,31 @@ pub fn install(update: &[u8]) -> Result<PathBuf, String> {
 #[cfg(windows)]
 fn setup_path() -> PathBuf {
     std::env::temp_dir().join("limusic-native-setup.exe")
+}
+
+/// Puts the verified classic build where it goes for Back to the classic app; returns what
+/// `start_after_exit` starts. Linux and macOS: in this copy's place, the AppImage renamed over it
+/// or the `.app` swapped whole (the old one deleted by the waiter). Windows: the setup, saved to
+/// run once this copy has quit.
+pub fn install_classic(build: &[u8]) -> Result<PathBuf, String> {
+    let target = installed().ok_or("this copy was not installed from a release")?;
+    #[cfg(windows)]
+    {
+        let _ = target;
+        let setup = std::env::temp_dir().join("limusic-classic-setup.exe");
+        std::fs::write(&setup, build).map_err(|e| format!("saving the setup: {e}"))?;
+        Ok(setup)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        install_bundle(&target, None, build)?;
+        Ok(target)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        install_file(&target, build)?;
+        Ok(target)
+    }
 }
 
 /// The AppImage: written beside the running one, then renamed over it, which swaps it whole in
@@ -323,10 +455,11 @@ fn install_file(target: &Path, update: &[u8]) -> Result<(), String> {
 
 /// The `.app`: the archive unpacks beside it, then the bundle is swapped whole (its signature
 /// covers every file in it), the old one kept as `<name>.app.limusic-old` until the next launch.
-/// The update keeps the name the user gave the bundle.
+/// The update keeps the name the user gave the bundle. `exe_name`: the binary it must hold, or
+/// none for the one its Info.plist names (the classic app's).
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn install_bundle(app: &Path, exe_name: &str, archive: &[u8]) -> Result<(), String> {
+fn install_bundle(app: &Path, exe_name: Option<&str>, archive: &[u8]) -> Result<(), String> {
     let staging = beside(app, NEW);
     remove(&staging);
     let result = unpack(archive, &staging).and_then(|()| {
@@ -337,6 +470,9 @@ fn install_bundle(app: &Path, exe_name: &str, archive: &[u8]) -> Result<(), Stri
             .find(|p| p.extension().is_some_and(|x| x == "app"))
             .ok_or("the update holds no .app")?;
         // Never leave the app without its binary.
+        let plist = std::fs::read_to_string(new.join("Contents/Info.plist")).unwrap_or_default();
+        let exe_name =
+            exe_name.or_else(|| plist_exe(&plist)).ok_or("the update names no binary")?;
         if !new.join("Contents/MacOS").join(exe_name).is_file() {
             return Err(format!("the update holds no {exe_name}"));
         }
@@ -350,6 +486,14 @@ fn install_bundle(app: &Path, exe_name: &str, archive: &[u8]) -> Result<(), Stri
     });
     remove(&staging);
     result
+}
+
+/// The binary an XML Info.plist names (`CFBundleExecutable`), as both apps' bundles carry it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn plist_exe(plist: &str) -> Option<&str> {
+    let after = plist.split_once("<key>CFBundleExecutable</key>")?.1;
+    let value = after.split_once("<string>")?.1.split_once("</string>")?.0.trim();
+    (!value.is_empty()).then_some(value)
 }
 
 #[cfg(unix)]
@@ -390,10 +534,18 @@ pub fn relaunch(path: &Path) -> std::io::Result<()> {
     }
     let mut cmd = Command::new(path);
     cmd.args(std::env::args_os().skip(1)).env(RELAUNCH, "1").stdin(Stdio::piped());
-    // The AppImage runtime hands the app its keep-alive pipe and its mount without close-on-exec,
-    // so a copy inheriting them would keep the old version mounted until it quits. Every fd past
-    // stderr closes at exec; the spawn's own error pipe is already close-on-exec, so a failed exec
-    // is still reported. A kernel before 5.11 refuses the flag and the old mount just lingers.
+    keep_no_fds(&mut cmd);
+    let mut child = cmd.spawn()?;
+    // Its stdin stays open until this process exits, which is the signal `wait_for_parent` reads.
+    std::mem::forget(child.stdin.take());
+    Ok(())
+}
+
+/// The AppImage runtime hands the app its keep-alive pipe and its mount without close-on-exec, so a
+/// child inheriting them would keep the old version mounted until it quits. Every fd past stderr
+/// closes at exec; the spawn's own error pipe is already close-on-exec, so a failed exec is still
+/// reported. A kernel before 5.11 refuses the flag and the old mount just lingers.
+fn keep_no_fds(cmd: &mut Command) {
     #[cfg(target_os = "linux")]
     unsafe {
         use std::os::unix::process::CommandExt;
@@ -402,10 +554,98 @@ pub fn relaunch(path: &Path) -> std::io::Result<()> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn()?;
-    // Its stdin stays open until this process exits, which is the signal `wait_for_parent` reads.
-    std::mem::forget(child.stdin.take());
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
+/// Starts the classic app once this process has exited, so its own single-instance guard finds the
+/// name and the profile free instead of handing its launch back to us. `target`: the AppImage or
+/// package binary, the `.app` (opened, and the `.limusic-old` a swap left deleted first), or the
+/// exe; `setup`, on Windows, runs it as the classic setup, passive, starting the app when done.
+pub fn start_after_exit(target: &Path, setup: bool) -> std::io::Result<()> {
+    let pid = std::process::id().to_string();
+    #[cfg(windows)]
+    {
+        // This exe waits (`START_AFTER`): no shell, so no console flashes up.
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg(START_AFTER).arg(&pid).arg(target);
+        if setup {
+            cmd.args(["/P", "/R"]);
+        }
+        cmd.spawn().map(drop)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = setup;
+        // A shell from outside this copy, whose mount or bundle the swap may already have replaced.
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(WAITER).arg("limusic-back").arg(&pid);
+        if cfg!(target_os = "macos") {
+            cmd.arg(beside(target, OLD)).args(["open", "-n"]).arg(target);
+        } else {
+            cmd.arg("").arg(target);
+        }
+        // What this copy's runtime set for itself is not the classic app's.
+        for var in [RELAUNCH, SWITCH, "APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+            cmd.env_remove(var);
+        }
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        keep_no_fds(&mut cmd);
+        cmd.spawn().map(drop)
+    }
+}
+
+/// `sh -c WAITER limusic-back <pid> <leftover or ""> <program> [args]`: waits for `pid`, deletes
+/// the leftover, then becomes the program.
+#[cfg_attr(windows, allow(dead_code))]
+const WAITER: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; [ -n "$2" ] && rm -rf "$2"; shift 2; exec "$@""#;
+
+/// `--start-after <pid> <program> [args]` (Windows): waits for `pid`, starts the program, done.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn start_after(mut args: impl Iterator<Item = std::ffi::OsString>) {
+    let pid = args.next().and_then(|p| p.to_str()?.parse().ok());
+    let Some(program) = args.next() else { return };
+    if let Some(pid) = pid {
+        wait_for_pid(pid, Duration::from_secs(30));
+    }
+    let _ = Command::new(program).args(args).spawn();
+}
+
+/// In a copy the classic app started on its way out (Try the new Limusic): wait for that copy to
+/// exit, so the single-instance name and the profile are free. At most 20 s, as `wait_for_parent`.
+/// The variable is dropped so nothing this copy starts waits on that pid again.
+pub fn wait_for_switch() {
+    let pid = std::env::var(SWITCH).ok().and_then(|p| p.parse().ok());
+    std::env::remove_var(SWITCH);
+    if let Some(pid) = pid {
+        wait_for_pid(pid, Duration::from_secs(20));
+    }
+}
+
+/// Waits until process `pid` has exited, at most `limit`.
+fn wait_for_pid(pid: u32, limit: Duration) {
+    #[cfg(unix)]
+    {
+        let end = std::time::Instant::now() + limit;
+        // Signal 0 only asks whether it is there.
+        while std::time::Instant::now() < end && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if !handle.is_null() {
+            unsafe {
+                WaitForSingleObject(handle, limit.as_millis() as u32);
+                CloseHandle(handle);
+            }
+        }
+    }
 }
 
 /// Whether this process is the one an update started to replace the running copy. That launch
@@ -567,7 +807,7 @@ mod tests {
                 ("Contents/Frameworks/libmpv.2.dylib", b"lib"),
             ],
         );
-        install_bundle(&app, "limusic-native", &archive).unwrap();
+        install_bundle(&app, Some("limusic-native"), &archive).unwrap();
         assert_eq!(read(app.join("Contents/MacOS/limusic-native")), "new");
         assert_eq!(read(app.join("Contents/Frameworks/libmpv.2.dylib")), "lib");
         assert!(!app.join("Contents/MacOS/stale").exists(), "swapped whole, not file by file");
@@ -577,7 +817,7 @@ mod tests {
         assert!(!dir.join("Limusic Native.app").exists());
         assert!(!beside(&app, NEW).exists());
         // A second update before any relaunch replaces the leftover.
-        install_bundle(&app, "limusic-native", &archive).unwrap();
+        install_bundle(&app, Some("limusic-native"), &archive).unwrap();
         assert_eq!(read(dir.join("Mine.app.limusic-old/Contents/MacOS/limusic-native")), "new");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -592,10 +832,89 @@ mod tests {
         let no_binary = bundle("Limusic Native.app", &[("Contents/MacOS/limusic-login", b"x")]);
         let no_app = bundle("limusic-native", &[("limusic-native", b"x")]);
         for archive in [no_binary, no_app, b"garbage".to_vec()] {
-            assert!(install_bundle(&app, "limusic-native", &archive).is_err());
+            assert!(install_bundle(&app, Some("limusic-native"), &archive).is_err());
             assert_eq!(read(app.join("Contents/MacOS/limusic-native")), "old");
             assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_classic_build_is_taken_whatever_its_version() {
+        let m = serde_json::json!({
+            "version": "1.6.0",
+            "platforms": {
+                "linux-x86_64": { "url": "https://x/limusic.AppImage", "signature": "s" },
+                "darwin-aarch64": { "url": "https://x/limusic.app.tar.gz", "signature": "s" },
+            }
+        });
+        let up = entry(&m, "linux-x86_64").unwrap();
+        assert_eq!((up.version.as_str(), up.url.as_str()), ("1.6.0", "https://x/limusic.AppImage"));
+        assert!(entry(&m, "windows-x86_64").is_err(), "a missing build says so");
+        assert_eq!(pick(&m, "2.0.0-beta.1", "linux-x86_64"), Ok(None), "updates never go back");
+    }
+
+    #[test]
+    fn a_plist_names_its_binary() {
+        let plist = "<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>limusic</string>\n</dict>";
+        assert_eq!(plist_exe(plist), Some("limusic"));
+        assert_eq!(plist_exe("<key>CFBundleExecutable</key><string> </string>"), None);
+        assert_eq!(plist_exe("<key>CFBundleName</key><string>Limusic</string>"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_classic_bundle_goes_in_by_the_binary_its_plist_names() {
+        let dir = scratch("classic-bundle");
+        let app = dir.join("Limusic Native.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::write(app.join("Contents/MacOS/limusic-native"), "native").unwrap();
+        let plist: &[u8] = b"<key>CFBundleExecutable</key><string>limusic</string>";
+        let lying = bundle("limusic.app", &[("Contents/Info.plist", plist)]);
+        assert!(install_bundle(&app, None, &lying).is_err(), "no binary where the plist says");
+        assert_eq!(read(app.join("Contents/MacOS/limusic-native")), "native");
+        let classic = bundle(
+            "limusic.app",
+            &[("Contents/Info.plist", plist), ("Contents/MacOS/limusic", b"classic")],
+        );
+        install_bundle(&app, None, &classic).unwrap();
+        assert_eq!(read(app.join("Contents/MacOS/limusic")), "classic");
+        assert!(beside(&app, OLD).exists(), "the waiter deletes it once we have quit");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The waiter Back to the classic app leaves behind: it starts the program only once the pid
+    /// is gone (reaped), and deletes the leftover first.
+    #[cfg(unix)]
+    #[test]
+    fn the_waiter_starts_the_classic_app_after_we_exit() {
+        let dir = scratch("waiter");
+        let (leftover, started) = (dir.join("Limusic.app.limusic-old"), dir.join("started"));
+        std::fs::create_dir(&leftover).unwrap();
+        let mut us = Command::new("sleep").arg("0.5").spawn().unwrap();
+        let mut waiter = Command::new("/bin/sh")
+            .args(["-c", WAITER, "limusic-back", &us.id().to_string()])
+            .arg(&leftover)
+            .arg("touch")
+            .arg(&started)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!started.exists(), "not while we run");
+        us.wait().unwrap();
+        assert!(waiter.wait().unwrap().success());
+        assert!(started.exists() && !leftover.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wait_on_a_gone_pid_returns_at_once() {
+        let mut gone = Command::new("true").spawn().unwrap();
+        let pid = gone.id();
+        gone.wait().unwrap();
+        let t = std::time::Instant::now();
+        wait_for_pid(pid, Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 }

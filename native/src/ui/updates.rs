@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, App, AsyncApp, Context, Global, Hsla, Subscription, Window};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Disableable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _};
 
 use super::{motion, toast, widgets};
 use crate::i18n::{t, tf};
@@ -39,6 +39,10 @@ pub(in crate::ui) struct Updates {
     banner: bool,
     /// The version whose banner was closed; a newer one shows again.
     dismissed: Option<String>,
+    /// Back to the classic app is downloading it, in percent.
+    pub classic: Option<u32>,
+    /// Why the last Back to the classic app failed.
+    pub classic_failed: Option<String>,
 }
 
 impl Global for Updates {}
@@ -62,6 +66,8 @@ pub(super) fn init(state: &limusic_core::state::AppState, cx: &mut App) {
         failed: None,
         banner: state.db.get_setting("update_banner").as_deref() != Some("false"),
         dismissed: None,
+        classic: None,
+        classic_failed: None,
     });
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_AFTER).await;
@@ -175,6 +181,78 @@ fn install(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Back to the classic app (D119), asked first: it closes this app. Where the classic app is
+/// installed apart from this copy it opens once we have quit; otherwise its newest release is
+/// downloaded, checked with the same key and put in this copy's place (on Windows its setup runs),
+/// then started. A copy that cannot replace itself gets the classic download page.
+pub(in crate::ui) fn confirm_back(window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, |alert, _, _| {
+        alert
+            .confirm()
+            .title(t("settings.about.back_classic_confirm"))
+            .description(t("settings.about.back_classic_confirm_desc"))
+            .ok_text(t("settings.about.back_classic_button"))
+            .cancel_text(t("common.cancel"))
+            .on_ok(|_, _, cx| {
+                back(cx);
+                true
+            })
+    });
+}
+
+fn back(cx: &mut App) {
+    if cx.global::<Updates>().classic.is_some() {
+        return;
+    }
+    cx.update_global::<Updates, _>(|u, _| u.classic_failed = None);
+    if let Some(classic) = update::classic_beside() {
+        return hand_back(&classic, false, cx);
+    }
+    if !cx.global::<Updates>().can_install {
+        return cx.open_url(update::CLASSIC_PAGE);
+    }
+    cx.update_global::<Updates, _>(|u, _| u.classic = Some(0));
+    let progress = Arc::new(AtomicU32::new(0));
+    let p = progress.clone();
+    let job = limusic_core::rt::spawn(async move {
+        let build = update::classic().await?;
+        let bytes = update::download(&build, &p).await?;
+        limusic_core::rt::spawn_blocking(move || update::install_classic(&bytes))
+            .await
+            .map_err(|e| e.to_string())?
+    });
+    cx.spawn(async move |cx| {
+        while !job.is_finished() {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let done = progress.load(Ordering::Relaxed);
+            if cx.update(|cx| cx.global::<Updates>().classic != Some(done)) {
+                cx.update_global::<Updates, _>(|u, _| u.classic = Some(done));
+            }
+        }
+        match job.await.map_err(|e| e.to_string()).and_then(|r| r) {
+            Ok(target) => cx.update(|cx| hand_back(&target, cfg!(windows), cx)),
+            Err(e) => cx.update_global::<Updates, _>(|u, _| {
+                u.classic = None;
+                u.classic_failed = Some(e);
+            }),
+        }
+    })
+    .detach();
+}
+
+/// The classic app's next start is its own (no hand-over back to us), then it starts once we quit.
+/// Linux and macOS: a failure here still leaves the classic build in place for the next launch.
+fn hand_back(target: &std::path::Path, setup: bool, cx: &mut App) {
+    super::nav::state(cx).db.delete_setting(update::FRONT_KEY);
+    match update::start_after_exit(target, setup) {
+        Ok(()) => cx.quit(),
+        Err(e) => cx.update_global::<Updates, _>(|u, _| {
+            u.classic = None;
+            u.classic_failed = Some(e.to_string());
+        }),
+    }
 }
 
 /// The update's button: install, its progress, or, where this copy cannot replace itself, the
