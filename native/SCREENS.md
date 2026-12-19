@@ -769,3 +769,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the
   right edge (the editor's `keyed`). From a tester, 2026-12-18.
+- **Let go of a field with `focus_shell`, never `window.blur`.** With nothing focused, GPUI sends a
+  key only to the kit's root, not the shell's key-down: the lyric editor's F/J tap died after Enter
+  in its line field until a click (Windows tester, 2026-12-19).
+- **Rows under a pill that moves in fixed steps are `flex_none()`, in a list that scrolls.** In a
+  column too short for them flex rows shrink, and the pill drifts further off each row down: the
+  Settings rail on a 768 px high screen (Windows tester, 2026-12-19).
+- **GPUI keeps a failed picture until the app quits.** `covers::load` gives a failure other than
+  an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
+  lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
+  `recents::refresh_lapsing` (2026-12-19).

@@ -284,7 +284,7 @@ impl Editor {
                 InputEvent::PressEnter { .. } => {
                     this.commit_field(cx);
                     this.text_open = false;
-                    window.blur(cx);
+                    super::focus_shell(window, cx);
                     cx.notify();
                 }
                 InputEvent::Blur => {
@@ -1540,7 +1540,7 @@ impl Editor {
             if key == "escape" {
                 self.field_for = None;
                 self.text_open = false;
-                window.blur(cx);
+                super::focus_shell(window, cx);
                 cx.notify();
                 return true;
             }
