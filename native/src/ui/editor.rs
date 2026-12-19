@@ -284,7 +284,7 @@ impl Editor {
                 InputEvent::PressEnter { .. } => {
                     this.commit_field(cx);
                     this.text_open = false;
-                    window.blur(cx);
+                    super::focus_shell(window, cx);
                     cx.notify();
                 }
                 InputEvent::Blur => {
@@ -401,6 +401,18 @@ impl Editor {
         };
         // The editor's hold on crossfade (#694): a loop that wraps must not fade into the next song.
         engine(&state, |st| Box::pin(async move { st.set_crossfade_hold(true).await }));
+        // Never played here (plays inside the editor are not counted): YouTube's row brings the
+        // cover, once per open.
+        if ed.song.thumbnail.is_none() {
+            let (st, id) = (state.clone(), ed.song.video_id.clone());
+            let job = async move { limusic_core::pages::song(&st, &id).await };
+            nav::fetch(cx, job, |this: &mut Editor, row, cx| {
+                if let Some(row) = row {
+                    fill(&mut this.song, row);
+                    cx.notify();
+                }
+            });
+        }
         if let Some(f) = ed.fixing.clone() {
             ed.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
         } else if let Some(d) = read_draft(&state, &ed.song.video_id) {
@@ -1540,7 +1552,7 @@ impl Editor {
             if key == "escape" {
                 self.field_for = None;
                 self.text_open = false;
-                window.blur(cx);
+                super::focus_shell(window, cx);
                 cx.notify();
                 return true;
             }
@@ -1714,10 +1726,27 @@ pub(super) fn open(song: Song, cx: &mut App) {
 /// The song the page for `video_id` is for: the one asked for, the one playing, or the draft's.
 pub(super) fn song_for(video_id: &str, st: &AppState, playback: &Playback) -> Option<Song> {
     if let Some(s) = OPENING.with_borrow_mut(|o| o.take()).filter(|s| s.video_id == video_id) {
-        return Some(s);
+        return Some(heard(s, st));
     }
     if let Some(s) = Song::playing(playback).filter(|s| s.video_id == video_id) {
         return Some(s);
     }
-    read_draft(st, video_id).map(|d| DraftInfo::of(d).song)
+    read_draft(st, video_id).map(|d| heard(DraftInfo::of(d).song, st))
+}
+
+/// What this device last played the song as fills what its opener left out (`fill`).
+fn heard(mut s: Song, st: &AppState) -> Song {
+    let gaps = s.thumbnail.is_none() || s.album.is_none() || s.duration.is_none();
+    if let Some(row) = gaps.then(|| limusic_core::pages::heard(st, &s.video_id)).flatten() {
+        fill(&mut s, row);
+    }
+    s
+}
+
+/// The song's own row fills what its opener left out: a lyric from the service's list comes with
+/// no cover, album or length, and the lyrics lookup matches on the last two.
+fn fill(s: &mut Song, row: innertube::SongItem) {
+    s.thumbnail = s.thumbnail.take().or(row.thumbnail);
+    s.album = s.album.take().or(row.album);
+    s.duration = s.duration.or(row.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
 }

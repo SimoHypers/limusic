@@ -18,6 +18,19 @@ pub fn metadata_client(state: &Arc<AppState>) -> Result<&innertube::YouTubeClien
     state.clients.get(innertube::METADATA_CLIENT).ok_or_else(|| "metadata client missing".into())
 }
 
+/// The song `video_id` as this device last played it, if it ever did.
+pub fn heard(state: &AppState, video_id: &str) -> Option<SongItem> {
+    serde_json::from_str(&state.db.heard_song(video_id)?).ok()
+}
+
+/// YouTube's own row for the song `video_id`, for one known by id alone (a lyric in the Limusic
+/// Lyrics list): one bare `next`, the small one the player sends for a track.
+pub async fn song(state: &Arc<AppState>, video_id: &str) -> Option<SongItem> {
+    let client = metadata_client(state).ok()?;
+    let next = state.it.next(client, Some(video_id), None).await.ok()?;
+    next.items.into_iter().find(|i| i.video_id == video_id)
+}
+
 /// The Library page's playlists: On Repeat, the playlists on this machine, then the account's.
 pub async fn library(state: &Arc<AppState>) -> Result<Vec<BrowseItem>, String> {
     let client = metadata_client(state)?;

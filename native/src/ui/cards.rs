@@ -1224,6 +1224,16 @@ fn lead_face(
     let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
     // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
     let picture = match art {
+        // On Repeat has no cover: its mark, as every other list draws it.
+        _ if item.id == ON_REPEAT_ID => div()
+            .size(px(side))
+            .rounded(inner)
+            .bg(bg.blend(theme.primary.opacity(0.1)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("ListRestartIcon").size(px(side * 0.4)).text_color(theme.primary))
+            .into_any_element(),
         Some(art) => zoomed_cover(art, side, inner, 1. + 0.06 * look.zoom),
         None => cover(&song, side, inner, 400, cx),
     };

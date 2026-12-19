@@ -463,6 +463,7 @@ impl Settings {
                         div()
                             .id(("settings-tab", i))
                             .h(px(36.))
+                            .flex_none()
                             .px_3()
                             .flex()
                             .items_center()
@@ -522,7 +523,20 @@ impl Settings {
                     .child(t("settings.title")),
             )
             .child(div().mb(px(10.)).child(search))
-            .child(div().relative().flex().flex_col().gap(px(2.)).child(pill).children(tabs))
+            // Too short for every tab (768 px high at 100%), the rows keep their height and the
+            // list scrolls: squeezed, they drifted off the pill's fixed steps further down.
+            .child(
+                div().id("settings-rail").flex_1().min_h_0().overflow_y_scroll().child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .gap(px(2.))
+                        .child(pill)
+                        .children(tabs),
+                ),
+            )
             .child(
                 div()
                     .mt_auto()

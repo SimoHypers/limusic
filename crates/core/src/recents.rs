@@ -4,10 +4,14 @@
 //! the playlist (`Db::delete_local_playlist`, `Db::forget_playlist`): no row is left opening the
 //! GONE page.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use innertube::BrowseItem;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::Db;
+use crate::state::AppState;
 
 /// Native's own key (D5): the Tauri app keeps its list in the webview's storage.
 const KEY: &str = "native_recents";
@@ -34,6 +38,48 @@ pub fn note(db: &Db, item: &BrowseItem) {
     if let Err(e) = kept {
         tracing::warn!("recents: could not keep what played: {e}");
     }
+}
+
+/// A signed `pl_c` playlist cover (a podcast's): YouTube lets the link lapse within a day, and the
+/// card kept since then draws nothing.
+fn lapses(url: &str) -> bool {
+    url.contains("/pl_c/")
+}
+
+/// Reads again the page of each card whose cover lapses, for a fresh link, once per launch. True
+/// when a card got one. A podcast or two at most, one request each.
+pub async fn refresh_lapsing(state: &Arc<AppState>) -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    let mut changed = false;
+    for item in list(&state.db) {
+        if item.kind != "playlist" || !item.thumbnail.as_deref().is_some_and(lapses) {
+            continue;
+        }
+        let Ok(page) = crate::pages::playlist(state, item.id.clone(), None, None).await else {
+            continue;
+        };
+        // As the playlist page draws it: a cover picked on this machine first.
+        let fresh = page.cover.or(page.thumbnail);
+        if let Some(url) = fresh.filter(|u| Some(u) != item.thumbnail.as_ref()) {
+            changed |= set_art(&state.db, &item.id, &url);
+        }
+    }
+    changed
+}
+
+/// `id`'s card takes `url` for its cover; false when it is no longer listed.
+fn set_art(db: &Db, id: &str, url: &str) -> bool {
+    let mut set = false;
+    let kept = db.update_setting(KEY, |stored| {
+        let mut all = parsed(stored);
+        all.iter_mut().find(|i| i.id == id)?.thumbnail = Some(url.to_owned());
+        set = true;
+        serde_json::to_string(&all).ok()
+    });
+    set && kept.is_ok()
 }
 
 /// `list` with `item` at its front, once, and the twenty newest kept.
@@ -81,7 +127,7 @@ mod tests {
 
     use innertube::BrowseItem;
 
-    use super::{list, note};
+    use super::{lapses, list, note, set_art};
     use crate::db::Db;
     use crate::state::LOCAL_PLAYLIST_PREFIX;
 
@@ -126,6 +172,21 @@ mod tests {
         note(&db, &card("album", "20"));
         let all = list(&db);
         assert_eq!((all.len(), all[0].id.as_str(), all[19].id.as_str()), (20, "20", "1"));
+    }
+
+    #[test]
+    fn a_lapsing_cover_is_replaced_in_place() {
+        let db = db();
+        let podcast = "https://i.ytimg.com/pl_c/PLx/studio_square_thumbnail.jpg?sqp=a&rs=b";
+        assert!(lapses(podcast));
+        assert!(!lapses("https://yt3.googleusercontent.com/abc=w544-h544"));
+        note(&db, &BrowseItem { thumbnail: Some(podcast.into()), ..card("playlist", "MPSPx") });
+        note(&db, &card("album", "MPREb_keep"));
+        assert!(set_art(&db, "MPSPx", "https://fresh"));
+        let all = list(&db);
+        assert_eq!(ids(&all), ["MPREb_keep", "MPSPx"], "the order stays");
+        assert_eq!(all[1].thumbnail.as_deref(), Some("https://fresh"));
+        assert!(!set_art(&db, "gone", "https://fresh"));
     }
 
     #[test]
