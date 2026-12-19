@@ -2386,3 +2386,34 @@ user with no working app. The Svelte UI takes the classic half as an exception t
 first thing `main` reads. Anything that starts the classic app from here goes through
 `update::start_after_exit`. At 2.0 the same switch becomes the default; the Windows setup then has
 to take the classic install over, which this beta does not do.
+
+### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+Refines D87 and D119.
+**Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
+About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
+menu entry, the uninstall entry's DisplayName, the exe's FileDescription (Task Manager, the volume
+mixer, the startup list), `CFBundleName`, `CFBundleDisplayName` and the DMG's volume. The ids keep
+the alphas' names: the binaries, the Windows folder and uninstall key, the bundle id,
+`Limusic Native.app`, the `.desktop` file, the Wayland app id. The setup deletes the alphas' Start
+menu entry when it makes the new one. The sidebar's wordmark is the brand and stays Limusic.
+The AppImage's AppRun is a script. It starts the app with its arguments and, only when the loader
+refused it (exit 127, which the app never returns: its own codes are 0, 1 and 101), runs
+`--self-check` to read the loader's message and says what to do: a glibc older than the newest
+symbol version the binary asks for (appimage.sh reads it from the binary when packing), else the
+missing library and the install line for the system's package manager, read from `os-release`
+(apt; dnf, or `rpm-ostree` on an ostree system; pacman; zypper; RPM managers take any library by
+its soname; a plain sentence otherwise). It shows that through kdialog in a KDE session, else
+zenity, kdialog or notify-send, left open in the background, and exits 127 at once.
+`--self-check` as the first argument goes straight to the binary: no dialog, so the classic app's
+test of a download stays quiet.
+**Why:** the packet asked for the self-check before every start. Measured on the dev machine, the
+app loads 209 libraries (libmpv's tree), about 250 million cycles in the loader, about 70 ms;
+checking first pays that twice on every launch, for a failure that happens once per broken system.
+Starting first costs nothing when it works; an idle shell stays as the app's parent. The dialog in
+the background lets the classic app's hand-over, which waits 3 s for an error exit, start the
+classic app while the user still reads why. Display names can change; the folder, the key and the
+bundle are what an installed alpha's updater and the classic app's hand-over look for.
+**Binds:** the app never exits 127 itself. A new place that shows the app's name uses `APP_NAME`
+(packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
+names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
+catalogs.

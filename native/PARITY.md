@@ -608,5 +608,9 @@ Windows and macOS are under [Platforms](#platforms).
       opens a classic install found beside this one or puts the classic app's newest release in
       this copy's place; `--self-check`, `LIMUSIC_SWITCH` and the `native_front`/`native_exe` rows
       for the classic app's Try the new Limusic
+- [x] New in the native app (D121, 552363d6): users read Limusic Beta (window, About, tray,
+      notifications, menu entries, installer, bundle name) over the alphas' ids; the AppImage
+      started without libmpv or on too old a glibc says which package to install instead of
+      failing silently, checked on Debian 13 with and without libmpv2
 - [ ] The switch both ways checked on Windows and macOS (classic to native and back), and on Linux
       with a classic package installed

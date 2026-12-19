@@ -37,6 +37,11 @@ pub fn version() -> String {
     }
 }
 
+/// What users read as this app's name: window title, About, tray, notifications (D121). The ids
+/// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
+/// in place.
+pub const APP_NAME: &str = "Limusic Beta";
+
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
@@ -54,7 +59,7 @@ gpui::actions!(limusic, [QuitApp]);
 fn macos_quit_menu(cx: &mut gpui::App) {
     cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
     cx.set_menus([
-        gpui::Menu::new("Limusic").items([gpui::MenuItem::action(i18n::t("tray.quit"), QuitApp)])
+        gpui::Menu::new(APP_NAME).items([gpui::MenuItem::action(i18n::t("tray.quit"), QuitApp)])
     ]);
     cx.on_action(|_: &QuitApp, cx| cx.quit());
 }
