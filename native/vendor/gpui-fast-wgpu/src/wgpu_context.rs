@@ -465,7 +465,13 @@ impl WgpuContext {
                 label: Some("gpui_device"),
                 required_features,
                 required_limits,
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                // LIMUSIC: blocks of 8 MiB, then 16 at most (`MemoryUsage` grows them to 64). The
+                // allocator keeps a block while anything lives in it, so its biggest one stayed
+                // after browsing: 64 MiB reserved for 32 MB of textures, back on Home. 16 costs a
+                // video no more CPU than 64; 8 and 4 did (a texture per frame, D119).
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: (8 << 20)..(16 << 20),
+                },
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })

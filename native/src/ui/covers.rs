@@ -3,7 +3,8 @@
 //! so each new page added its covers for good. Here a cover off screen gives up its texture at the
 //! next sweep (drawn again, it is uploaded again in the same frame) and stays decoded while the
 //! newest ones fit in `KEEP`: a page you go back to finds its covers ready, and memory stops
-//! growing however long you browse.
+//! growing however long you browse. A sweep follows every page once its covers settle, so the
+//! GPU holds what is on screen once browsing stops (D119).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,8 +22,6 @@ use super::widgets::DiskCover;
 /// cards: the page you just left finds its covers ready, older ones decode again from the kept
 /// downloads. 64 MB was most of the live heap on a real Home (87 of 186 MB, heaptrack, D52).
 const KEEP: usize = 16 << 20;
-/// New covers since the last sweep that make the next one due: about half a page.
-const STEP: usize = 8 << 20;
 /// How long no new cover may land before a sweep: a page still loading, or a list scrolling to new
 /// rows, is left alone until it settles, for at most `WAITS` of these.
 const SETTLE: Duration = Duration::from_secs(1);
@@ -57,20 +56,30 @@ pub(super) fn load(
         Key::Net(uri) => window.use_asset::<ImgResourceLoader>(&Resource::Uri(uri.clone()), cx),
         Key::Disk(path, px) => window.use_asset::<DiskCover>(&(path.clone(), *px), cx),
     };
-    if let Some(Ok(art)) = &got {
-        if cx.default_global::<Covers>().drawn(key, art) {
-            sweep_soon(window, cx);
-        }
+    let covers = cx.default_global::<Covers>();
+    let due = match &got {
+        Some(Ok(art)) => covers.drawn(key, art),
+        _ => covers.due_for_spare(),
+    };
+    if due {
+        sweep_soon(window, cx);
     }
     got
+}
+
+/// A picture made for something that is gone (a page's header wash), handed to the next sweep:
+/// GPUI keeps an image in its atlas until it is dropped, and only a frame that drew everything
+/// again proves nothing paints it any more.
+pub(super) fn release(art: Arc<RenderImage>, cx: &mut App) {
+    cx.default_global::<Covers>().spare.push(art);
 }
 
 #[derive(Default)]
 struct Covers {
     held: HashMap<Key, Held>,
     bytes: usize,
-    /// What the last sweep left held.
-    floor: usize,
+    /// Pictures of things gone, dropped by the next sweep (`release`).
+    spare: Vec<Arc<RenderImage>>,
     /// Counts sweeps: a cover drawn in a sweep's frame carries its number.
     scan: u64,
     landed: Option<Instant>,
@@ -84,24 +93,34 @@ struct Held {
     bytes: usize,
     used: Instant,
     scan: u64,
+    /// Its texture was given up: drawn again, it is uploaded again, and a sweep is due.
+    bare: bool,
 }
 
 impl Covers {
-    /// Notes that `key` was drawn; true when a new cover made a sweep due.
+    /// Notes that `key` was drawn; true when it made a sweep due: a new cover, or one whose
+    /// texture went back to the GPU, so what the window holds changed and settles soon.
     fn drawn(&mut self, key: &Key, art: &Arc<RenderImage>) -> bool {
         let now = Instant::now();
         if let Some(h) = self.held.get_mut(key) {
             (h.used, h.scan) = (now, self.scan);
-            return false;
+            if !std::mem::take(&mut h.bare) {
+                return self.due_for_spare();
+            }
+        } else {
+            let bytes =
+                (0..art.frame_count()).filter_map(|i| art.as_bytes(i)).map(<[u8]>::len).sum();
+            let held = Held { art: art.clone(), bytes, used: now, scan: self.scan, bare: false };
+            self.held.insert(key.clone(), held);
+            self.bytes += bytes;
         }
-        let bytes = (0..art.frame_count()).filter_map(|i| art.as_bytes(i)).map(<[u8]>::len).sum();
-        let held = Held { art: art.clone(), bytes, used: now, scan: self.scan };
-        self.held.insert(key.clone(), held);
-        self.bytes += bytes;
         self.landed = Some(now);
-        let due = !self.due && self.bytes > self.floor + STEP;
-        self.due |= due;
-        due
+        !std::mem::replace(&mut self.due, true)
+    }
+
+    /// True once when something released waits for a sweep and none is coming.
+    fn due_for_spare(&mut self) -> bool {
+        !self.spare.is_empty() && !std::mem::replace(&mut self.due, true)
     }
 
     /// The covers the last frame did not draw: those past what `KEEP` holds, oldest first, taken
@@ -123,10 +142,13 @@ impl Covers {
                 self.bytes -= h.bytes;
                 gone.push((key, h.art));
             } else {
-                idle.push(self.held[&key].art.clone());
+                let h = self.held.get_mut(&key).expect("listed above");
+                h.bare = true;
+                idle.push(h.art.clone());
             }
         }
-        (self.floor, self.due) = (self.bytes, false);
+        self.due = false;
+        idle.append(&mut self.spare);
         (gone, idle)
     }
 }
@@ -207,9 +229,9 @@ mod tests {
         let mut c = Covers::default();
         // GPUI's asset cache holds each cover too.
         let gpui: Vec<_> = (0..7).map(|_| art(1024)).collect();
-        // 4 MB each: the third passes STEP and makes a sweep due, once until it runs.
+        // 4 MB each: the first new one makes a sweep due, once until it runs.
         let due: Vec<bool> = (0..7).map(|n| c.drawn(&key(n), &gpui[n as usize])).collect();
-        assert_eq!(due, [false, false, true, false, false, false, false]);
+        assert_eq!(due, [true, false, false, false, false, false, false]);
         // The sweep's frame draws only cover 0, the oldest; a crossfade still holds cover 1.
         c.scan += 1;
         c.drawn(&key(0), &gpui[0]);
@@ -223,8 +245,23 @@ mod tests {
         drop(fading);
         assert_eq!(c.bytes, KEEP);
         assert!(!c.due);
-        // The next sweep is due one STEP past what this one left.
-        assert!(!c.drawn(&key(8), &art(1024)));
-        assert!(c.drawn(&key(9), &art(2048)));
+        // Drawn again, a cover that gave up its texture makes the next sweep due; one that kept
+        // it does not.
+        assert!(!c.drawn(&key(0), &gpui[0]));
+        assert!(c.drawn(&key(6), &gpui[6]));
+        assert!(!c.drawn(&key(5), &gpui[5]));
+    }
+
+    #[test]
+    fn a_released_picture_waits_for_a_sweep_and_goes_with_it() {
+        let mut c = Covers::default();
+        c.spare.push(art(8));
+        // Whatever draws next asks for the sweep, once.
+        assert!(c.due_for_spare());
+        assert!(!c.due_for_spare());
+        let (gone, idle) = c.spent();
+        assert!(gone.is_empty());
+        assert_eq!(idle.len(), 1);
+        assert!(c.spare.is_empty() && !c.due_for_spare());
     }
 }
