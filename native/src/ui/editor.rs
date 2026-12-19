@@ -1714,10 +1714,25 @@ pub(super) fn open(song: Song, cx: &mut App) {
 /// The song the page for `video_id` is for: the one asked for, the one playing, or the draft's.
 pub(super) fn song_for(video_id: &str, st: &AppState, playback: &Playback) -> Option<Song> {
     if let Some(s) = OPENING.with_borrow_mut(|o| o.take()).filter(|s| s.video_id == video_id) {
-        return Some(s);
+        return Some(heard(s, st));
     }
     if let Some(s) = Song::playing(playback).filter(|s| s.video_id == video_id) {
         return Some(s);
     }
-    read_draft(st, video_id).map(|d| DraftInfo::of(d).song)
+    read_draft(st, video_id).map(|d| heard(DraftInfo::of(d).song, st))
+}
+
+/// What this device last played the song as fills what its opener left out: a lyric from the
+/// service's list comes with no cover, album or length, and the lyrics lookup matches on the last
+/// two.
+fn heard(mut s: Song, st: &AppState) -> Song {
+    if s.thumbnail.is_some() && s.album.is_some() && s.duration.is_some() {
+        return s;
+    }
+    let Some(h) = st.db.heard_song(&s.video_id) else { return s };
+    let Ok(h) = serde_json::from_str::<innertube::SongItem>(&h) else { return s };
+    s.thumbnail = s.thumbnail.or(h.thumbnail);
+    s.album = s.album.or(h.album);
+    s.duration = s.duration.or(h.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
+    s
 }
