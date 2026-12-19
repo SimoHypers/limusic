@@ -659,7 +659,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   name drew under the pills beside it until both gave way (lyrics footer, D83).
 - **`every_key_used_is_in_en_json` reads any string literal shaped like `section.word` as a key,**
   file names too: `include_str!("karaoke.rs")` failed it because `karaoke` is an en.json section.
-  Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83).
+  Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83). The icon test does
+  the same with any literal like `SomethingIcon`: a registry value name (`"DisplayIcon"`) or a
+  bundle name (`"limusic.app"`, `limusic` is a section) is built from pieces instead
+  (`concat!("Display", "Icon")`, `Path::new("limusic").with_extension("app")`) (D119).
 - **A dialog an engine event opens (no window at hand) goes through `Main`'s window as an
   `AnyWindowHandle`, from `cx.defer`; its content view's `on_release` is the one place that sees
   every way it closes** (a button, Esc, a click outside, the job it waited on finishing). A dialog
