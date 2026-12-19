@@ -248,6 +248,11 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       when there are both; an empty Playlists tab offers New playlist and Import a file (signed out
       it says no account is needed); your own empty playlist says how to fill it, with Search; the
       hotkey target picker marks playlists on this machine
+- [x] The library saved on this machine (D120, ce9ea57d): playlists, albums and artists saved while
+      signed out, the Tauri app's among them, show in every list of the library, open, play and
+      leave it; signed out, Save keeps a card here (a card's menu, a playlist's ⋮, an artist's
+      heart) instead of needing an account. Past the Tauri app: the album page's ⋮ has the library
+      button
 
 ### History
 
@@ -579,6 +584,11 @@ Windows and macOS are under [Platforms](#platforms).
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
       screen has no room (e560c991)
+- [x] Moving over from the Tauri app (D120, ce9ea57d): its theme, accent, tint, roundness, fonts and
+      loaded font files, player and theater switches, zoom, track columns, lyric switches, playlist
+      sorts, effect presets, Listen Together name, the sidebar's fold and pins, Shortcuts, Edit
+      Home and saved library come over once, never over a setting made here; what has no place here
+      is logged. Light or dark waits on the Tauri app copying it (packet S4)
 - [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;

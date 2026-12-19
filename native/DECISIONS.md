@@ -2346,3 +2346,32 @@ what the notification area's other players do.
 **Binds:** never call tray-icon off the main thread. A new tray item goes in both backends'
 menus, labelled through `tray::sync`. A window drawing the kit's `TitleBar` under a system caption
 passes `window_controls(false)` on Windows.
+
+### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
+**Decision:** the first start that finds the Tauri app's copy of its webview preferences
+(`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
+understands into its own `native_` row, never over one already set here, logs what it leaves out
+and marks the profile (`native_classic_carried`, internal); with no copy yet it looks again at the
+next start. `ui/carry.rs` holds the mapping, checked against a scrubbed 1.6 copy. Material You
+becomes Default; a loaded font file is copied into the fonts folder and named by its own family;
+the whole-line switch becomes Highlight's Line (D115); Duration is left out of the track columns
+(always shown here); Edit Home's `backdrop` is the header's light, and this app's own rows go
+where Home puts them; pins (playlist ids there) take their card from the saved library or the
+Shortcuts, else wait hidden until the library names them. Not carried: light or dark (the Tauri
+app does not copy `mode-watcher-mode`; read once it does), recents and recent searches, the
+enhanced lyrics' animation, style and glow, and switches with no counterpart. The saved library
+is `limusic_core::saved` (`native_saved`, a card each, newest first, in backups), kept in the
+Library's lists by `Library::merge_saved`. Save while signed out keeps a card there; signed in,
+Save goes to the account as before; taking out a card saved here removes its row as well (and the
+account's copy, signed in), and leaving an artist removes theirs. No `synced` flag and no sync
+button: a card saved here stays here.
+**Why:** the Tauri app keeps all of this in its webview, out of this app's reach, and someone moving
+over through the switch (D119) would otherwise land in a default-looking app, and signed out, an
+empty library. Never over a row set here: a tester's choices win. Once: after that the two apps
+keep their own settings (D5). A row of cards like the Shortcuts rather than a table: small, read
+whole, drawn offline.
+**Binds:** a new `native_` preference with a Tauri counterpart gets its mapping in `ui/carry.rs`
+with a test. Nothing flows back: Back to the classic app finds its own storage as it left it. A
+library list is read through `Library`, which holds the saved cards; a write that changes
+`native_saved` refreshes `Library::saved`. `native_shortcuts` was missing from backups and now is
+in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
