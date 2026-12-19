@@ -29,6 +29,8 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
+# The profile's folder before Tauri runs (native.rs `hand_over`). The version tauri itself uses.
+dirs = "6"
 # Phase 2 extraction stack (cipher + PoToken). context/04, 05, 13.
 # BotGuard runs under deno_core + JSDOM, NOT in a hidden webview. Every token a real browser engine
 # mints is rejected by googlevideo; a minimal-DOM runtime is the only one that produces an accepted

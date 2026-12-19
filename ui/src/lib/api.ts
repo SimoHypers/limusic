@@ -635,6 +635,15 @@ export const checkBetaUpdate = () =>
 	invoke<ConstructorParameters<typeof import('@tauri-apps/plugin-updater').Update>[0] | null>(
 		'check_beta_update'
 	);
+/** The new Limusic's beta for this system (native.rs, D119): `null` when its channel has none.
+ *  `canSwitch` false (a package or dev build): offer `url`, the installer, as a download. */
+export type NativeOffer = { version: string; url: string; canSwitch: boolean };
+export const nativeOffer = () => invoke<NativeOffer | null>('native_offer');
+/** Install the new Limusic in this app's place and start it; this app quits on success. Rejects
+ *  with `{ selfCheck, detail }`: `selfCheck` when the download does not run here, nothing replaced. */
+export const tryNative = () => invoke<void>('try_native');
+export const onNativeProgress = (cb: (percent: number) => void): Promise<UnlistenFn> =>
+	listen<number>('native-progress', (e) => cb(e.payload));
 /** Open an http(s) link in the real browser, never in the webview itself. */
 export const openExternal = (url: string) => invoke<void>('open_external', { url });
 /** Real quit (not close-to-tray). Same path as the tray's Quit item. */

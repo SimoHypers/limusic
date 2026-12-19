@@ -51,9 +51,12 @@ const PREFERENCE_KEYS: [&str; 10] = [
 /// twelve hours, `lyrics_boidu` and `local_scan_version` are one-shot migration markers, `live_video`
 /// and the queue are where this session got to, the import rows are a running throttle, and the
 /// playlist index rows say when the mirror of the user's YouTube playlists last synced. Named here
-/// so a test holds `is_preference` to it: the allow list keeps them out on its own.
+/// so a test holds `is_preference` to it: the allow list keeps them out on its own. The two
+/// `native_` rows say which app takes this profile's launches and from where (native.rs).
 #[cfg(test)]
-const INTERNAL_KEYS: [&str; 11] = [
+const INTERNAL_KEYS: [&str; 13] = [
+    crate::native::FRONT_KEY,
+    crate::native::EXE_KEY,
     "potoken_session",
     "lyrics_boidu",
     "local_scan_version",
