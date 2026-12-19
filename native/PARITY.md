@@ -604,3 +604,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
       AppImage, each updating itself in that shape (D87, 79577d61)
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)
+- [x] New in the native app (D119, 6615a1f1): Settings › About's Back to the classic app, which
+      opens a classic install found beside this one or puts the classic app's newest release in
+      this copy's place; `--self-check`, `LIMUSIC_SWITCH` and the `native_front`/`native_exe` rows
+      for the classic app's Try the new Limusic
+- [ ] The switch both ways checked on Windows and macOS (classic to native and back), and on Linux
+      with a classic package installed
