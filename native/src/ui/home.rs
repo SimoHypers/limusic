@@ -480,7 +480,8 @@ impl HomePage {
         let pinned = |i: &&BrowseItem| pins.iter().any(|p| p.id == i.id);
         let list: Vec<BrowseItem> = self.pool.iter().filter(|i| !pinned(i)).cloned().collect();
         let list = if list.len() >= FEWEST { list } else { Vec::new() };
-        if list.iter().map(|i| &i.id).eq(self.recents.iter().map(|i| &i.id)) {
+        let card = |i: &BrowseItem| (i.id.clone(), i.thumbnail.clone());
+        if list.iter().map(card).eq(self.recents.iter().map(card)) {
             return false;
         }
         self.recents = list;
@@ -514,6 +515,14 @@ impl HomePage {
         }
         if params.is_none() {
             self.load_recents();
+            // A podcast's cover link lapses within a day: fresh ones, once per launch.
+            let st = self.state.clone();
+            let job = async move { limusic_core::recents::refresh_lapsing(&st).await };
+            fetch(cx, job, |this, changed, cx| {
+                if changed && this.load_recents() {
+                    cx.notify();
+                }
+            });
             self.load_rotation(cx);
             self.load_hour(cx);
             self.load_artists(cx);
