@@ -46,6 +46,7 @@
 	import M3SeekWave from './M3SeekWave.svelte';
 	import Marquee from './Marquee.svelte';
 	import SpeedPicker from './SpeedPicker.svelte';
+	import SleepTimer from './SleepTimer.svelte';
 	import TrackMenu from './TrackMenu.svelte';
 	import DevicePicker from './DevicePicker.svelte';
 	import { link } from '$lib/link.svelte';
@@ -496,6 +497,7 @@
 					class="h-5 w-5 {effectsOn ? 'text-primary' : ''}"
 				/>
 			</Button>
+			<SleepTimer />
 			{/if}
 			<Button
 				variant={lyricsOpen ? 'secondary' : 'ghost'}

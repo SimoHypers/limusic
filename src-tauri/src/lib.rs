@@ -1623,6 +1623,8 @@ pub fn run() {
             commands::next_track,
             commands::prev_track,
             commands::back_to_previous,
+            commands::set_sleep_timer,
+            commands::get_sleep_timer,
             commands::toggle_shuffle,
             commands::set_shuffle,
             commands::set_repeat,
