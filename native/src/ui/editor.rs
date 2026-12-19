@@ -401,6 +401,18 @@ impl Editor {
         };
         // The editor's hold on crossfade (#694): a loop that wraps must not fade into the next song.
         engine(&state, |st| Box::pin(async move { st.set_crossfade_hold(true).await }));
+        // Never played here (plays inside the editor are not counted): YouTube's row brings the
+        // cover, once per open.
+        if ed.song.thumbnail.is_none() {
+            let (st, id) = (state.clone(), ed.song.video_id.clone());
+            let job = async move { limusic_core::pages::song(&st, &id).await };
+            nav::fetch(cx, job, |this: &mut Editor, row, cx| {
+                if let Some(row) = row {
+                    fill(&mut this.song, row);
+                    cx.notify();
+                }
+            });
+        }
         if let Some(f) = ed.fixing.clone() {
             ed.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
         } else if let Some(d) = read_draft(&state, &ed.song.video_id) {
@@ -1722,17 +1734,19 @@ pub(super) fn song_for(video_id: &str, st: &AppState, playback: &Playback) -> Op
     read_draft(st, video_id).map(|d| heard(DraftInfo::of(d).song, st))
 }
 
-/// What this device last played the song as fills what its opener left out: a lyric from the
-/// service's list comes with no cover, album or length, and the lyrics lookup matches on the last
-/// two.
+/// What this device last played the song as fills what its opener left out (`fill`).
 fn heard(mut s: Song, st: &AppState) -> Song {
-    if s.thumbnail.is_some() && s.album.is_some() && s.duration.is_some() {
-        return s;
+    let gaps = s.thumbnail.is_none() || s.album.is_none() || s.duration.is_none();
+    if let Some(row) = gaps.then(|| limusic_core::pages::heard(st, &s.video_id)).flatten() {
+        fill(&mut s, row);
     }
-    let Some(h) = st.db.heard_song(&s.video_id) else { return s };
-    let Ok(h) = serde_json::from_str::<innertube::SongItem>(&h) else { return s };
-    s.thumbnail = s.thumbnail.or(h.thumbnail);
-    s.album = s.album.or(h.album);
-    s.duration = s.duration.or(h.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
     s
+}
+
+/// The song's own row fills what its opener left out: a lyric from the service's list comes with
+/// no cover, album or length, and the lyrics lookup matches on the last two.
+fn fill(s: &mut Song, row: innertube::SongItem) {
+    s.thumbnail = s.thumbnail.take().or(row.thumbnail);
+    s.album = s.album.take().or(row.album);
+    s.duration = s.duration.or(row.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
 }
