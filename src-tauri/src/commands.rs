@@ -176,6 +176,24 @@ pub async fn back_to_previous(state: St<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// The sleep timer: pause after `minutes`, or with `end_of_track` when the playing track ends.
+/// Neither turns it off.
+#[tauri::command]
+pub async fn set_sleep_timer(
+    state: St<'_>,
+    minutes: Option<u32>,
+    end_of_track: bool,
+) -> Result<(), String> {
+    state.inner().clone().set_sleep_timer(minutes, end_of_track).await;
+    Ok(())
+}
+
+/// The running sleep timer, as the `sleep-timer` event carries it.
+#[tauri::command]
+pub fn get_sleep_timer(state: St<'_>) -> serde_json::Value {
+    state.sleep_timer_json()
+}
+
 #[tauri::command]
 pub async fn toggle_shuffle(state: St<'_>) -> Result<(), String> {
     state.inner().clone().toggle_shuffle().await;

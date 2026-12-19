@@ -437,6 +437,14 @@ export const toggleShuffle = () => invoke<void>('toggle_shuffle');
 export const setShuffle = (mode: 'off' | 'on' | 'dynamic') => invoke<void>('set_shuffle', { mode });
 export const setRepeat = (mode: RepeatMode) => invoke<void>('set_repeat', { mode });
 export const togglePause = () => invoke<void>('toggle_pause');
+/** The sleep timer: pausing at `endsAt` (Unix ms), at the end of the playing track, or off. */
+export type SleepTimer = { endsAt: number } | { endOfTrack: true } | null;
+/** Pause after `minutes`, or with `endOfTrack` when the playing track ends. Neither turns it off. */
+export const setSleepTimer = (minutes: number | null, endOfTrack = false) =>
+	invoke<void>('set_sleep_timer', { minutes, endOfTrack });
+export const getSleepTimer = () => invoke<SleepTimer>('get_sleep_timer');
+export const onSleepTimer = (cb: (timer: SleepTimer) => void): Promise<UnlistenFn> =>
+	listen<SleepTimer>('sleep-timer', (e) => cb(e.payload));
 export const seek = (position: number) => invoke<void>('seek', { position });
 export const setVolume = (volume: number) => invoke<void>('set_volume', { volume });
 export const setKaraoke = (enabled: boolean) => invoke<void>('set_karaoke', { enabled });
