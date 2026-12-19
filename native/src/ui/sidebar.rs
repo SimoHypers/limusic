@@ -65,8 +65,8 @@ pub(super) fn width(window: &Window) -> f32 {
 }
 
 /// Native's own keys (D5): the Tauri app keeps its pins and its fold in the webview's storage.
-const FOLDED_KEY: &str = "native_sidebar_folded";
-const PINS_KEY: &str = "native_sidebar_pins";
+pub(super) const FOLDED_KEY: &str = "native_sidebar_folded";
+pub(super) const PINS_KEY: &str = "native_sidebar_pins";
 const SORT_KEY: &str = "native_sidebar_sort";
 const SHUT_KEY: &str = "native_sidebar_shut";
 /// More than the web's three: they have a section of their own here.
@@ -76,6 +76,16 @@ const RECENT_ROWS: usize = 5;
 /// A play that has not started by now has failed (its toast said so): its cover stops loading.
 const START_LIMIT: Duration = Duration::from_secs(8);
 const ROW_H: f32 = 52.;
+
+/// A pin's card in the library's list of its kind, and whether that list has loaded.
+fn pin_in<'a>(lib: &'a Library, pin: &BrowseItem) -> (Option<&'a BrowseItem>, bool) {
+    let (list, loaded) = match pin.kind {
+        "album" => (&lib.albums, lib.extras_loaded),
+        "artist" => (&lib.artists, lib.extras_loaded),
+        _ => (&lib.playlists, lib.loaded),
+    };
+    (list.iter().find(|i| i.id == pin.id), loaded)
+}
 
 /// A part of the library, each under a heading that folds it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -394,17 +404,11 @@ impl Sidebar {
     fn pinned(&self, lib: &Library) -> Vec<BrowseItem> {
         self.pins
             .iter()
-            .filter_map(|p| {
-                let (list, loaded) = match p.kind {
-                    "album" => (&lib.albums, lib.extras_loaded),
-                    "artist" => (&lib.artists, lib.extras_loaded),
-                    _ => (&lib.playlists, lib.loaded),
-                };
-                match list.iter().find(|i| i.id == p.id) {
-                    Some(live) => Some(live.clone()),
-                    None if loaded => None,
-                    None => Some(p.clone()),
-                }
+            .filter_map(|p| match pin_in(lib, p) {
+                (Some(live), _) => Some(live.clone()),
+                // A pin carried from the Tauri app by its id alone waits for the list to name it.
+                (None, loaded) if loaded || p.title.is_empty() => None,
+                (None, _) => Some(p.clone()),
             })
             .collect()
     }
@@ -481,7 +485,8 @@ impl Sidebar {
                     rows.push(Row::Rule);
                 }
             } else {
-                let known = !extras || lib.extras_loaded;
+                // Signed out, the albums and artists are this machine's, known from the start.
+                let known = !extras || lib.extras_loaded || !signed_in;
                 // Recently played is a few by design: no count.
                 rows.push(Row::Head(part, (known && part != Part::Recent).then_some(items.len())));
                 if !finding && self.shut.contains(&part) {
@@ -610,10 +615,10 @@ impl Sidebar {
     }
 
     fn toggle_pin(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
-        // A pin its loaded list no longer has stops holding a slot.
-        let live: HashSet<String> =
-            self.pinned(self.models.library.read(cx)).into_iter().map(|p| p.id).collect();
-        self.pins.retain(|p| live.contains(&p.id));
+        // A pin its loaded list no longer has stops holding a slot; one whose list has not loaded
+        // keeps it, shown or not.
+        let lib = self.models.library.read(cx);
+        self.pins.retain(|p| !matches!(pin_in(lib, p), (None, true)));
         if let Some(at) = self.pins.iter().position(|p| p.id == item.id) {
             self.pins.remove(at);
         } else if self.pins.len() >= MAX_PINS {

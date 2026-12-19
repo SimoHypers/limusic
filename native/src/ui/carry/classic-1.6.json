@@ -1,0 +1,18 @@
+{
+ "appearance": "{\"artworkBackground\":true,\"blurPlaylistHeader\":false,\"nowPlayingPill\":true,\"classicPlayer\":true,\"coverLyric\":true,\"coverLyricRomanized\":true,\"playerAlbum\":true,\"tabbedPlayer\":false,\"openPlayerOnPlay\":true,\"emptyClickTogglesPlayer\":true,\"artworkAccent\":false,\"theaterLyrics\":true,\"theaterQueue\":false,\"matugen\":false,\"theaterClock\":true,\"theaterClockSide\":\"left\",\"theaterClockFormat\":\"24\",\"enhancedLyrics\":false,\"enhancedLyricsLineSync\":false,\"lyricsAnim\":\"float\",\"lyricsStyle\":\"accent\",\"lyricsAnimStrength\":100,\"lyricsGlow\":50,\"lyricsWholeLine\":true}",
+ "custom-theme": "{\"accent\":\"#D68BF9\",\"hue\":null,\"radius\":0.75,\"fontSans\":\"'IBM Plex Sans Variable', sans-serif\",\"fontHeading\":\"'Terminal Propo-Regular', sans-serif\",\"fontFiles\":[\"/home/user/Fonts/Terminal Propo-Regular.ttf\"]}",
+ "limusic:effect-presets": "[{\"name\":\"Slow\",\"speed\":0.85,\"semitones\":-3,\"reverb\":{\"enabled\":true,\"preset\":4,\"dry\":100,\"wet\":40,\"decay\":1.8,\"preDelay\":0,\"damping\":8000,\"reflections\":100}}]",
+ "limusic:personal": "{\"picks\":[{\"kind\":\"playlist\",\"id\":\"LIMUSIC_ON_REPEAT\",\"title\":\"On Repeat\",\"subtitle\":\"20 songs\",\"lastUsedAt\":1794670474592},{\"kind\":\"album\",\"id\":\"MPREpick\",\"title\":\"An album\",\"subtitle\":\"Album \\u2022 An artist\",\"thumbnail\":\"https://lh3.googleusercontent.com/x\",\"lastUsedAt\":1794670474000},{\"kind\":\"album\",\"id\":\"MPREseeded\",\"title\":\"Seeded\",\"manual\":false,\"lastUsedAt\":1}],\"saved\":[{\"kind\":\"album\",\"id\":\"MPREalbum\",\"title\":\"Saved album\",\"subtitle\":\"Album \\u2022 An artist\",\"synced\":true},{\"kind\":\"artist\",\"id\":\"UCartist\",\"title\":\"An artist\"},{\"kind\":\"playlist\",\"id\":\"VLPLsaved\",\"title\":\"Saved list\",\"subtitle\":\"Someone \\u2022 30 tracks\"},{\"kind\":\"song\",\"id\":\"vid\",\"title\":\"A song\"}],\"pins\":[\"VLPLsaved\",\"VLPLmine\"],\"recent\":{},\"dismissedSeeds\":[\"LIMUSIC_ON_REPEAT\"],\"home\":{\"order\":[\"@shortcuts\",\"quick_picks\",\"@recent\",\"@familiar\",\"@forgotten\",\"from_library\",\"listen_again\",\"community\",\"fresh_finds\",\"music_videos\",\"mixed_for_you\",\"daily_discover\",\"new_releases\",\"albums_for_you\",\"trending\",\"featured_playlists\",\"@live\",\"listen_together\",\"An Artist\"],\"hidden\":[\"An Artist\"],\"chips\":true,\"backdrop\":false,\"cards\":\"medium\"},\"searches\":[],\"searchesRemoved\":[],\"searchesClearedAt\":0}",
+ "limusic_locale": "en",
+ "lt_name": "Sam",
+ "lyrics_romanized": "1",
+ "lyrics_size": "1.15",
+ "lyrics_translated": "0",
+ "new_playlist_where": "device",
+ "playlist_sort": "{\"VLPLaaa\":{\"sort\":\"plays\",\"desc\":false},\"VLPLbbb\":{\"sort\":\"title\",\"desc\":true},\"VLPLbad\":{\"sort\":\"nonsense\",\"desc\":false},\"LOCALPLAYLIST:1\":{\"sort\":\"default\",\"desc\":false}}",
+ "playlist_suggestions_hidden": "1",
+ "primary-theme": "catppuccin",
+ "sidebar_collapsed": "1",
+ "track_columns": "[\"album\",\"added\",\"plays\",\"duration\",\"by\"]",
+ "zoom": "1.25"
+}

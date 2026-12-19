@@ -377,6 +377,9 @@ pub struct Library {
     /// Why the albums and artists aren't fresh (`library.extrasError`). The last lists that
     /// arrived stay on screen.
     pub extras_error: Option<String>,
+    /// What was saved on this machine (`limusic_core::saved`), newest first: kept in the lists
+    /// above by [`Library::merge_saved`], so every list of the library draws it.
+    pub saved: Vec<innertube::BrowseItem>,
 }
 
 impl Library {
@@ -457,6 +460,22 @@ impl Library {
         .detach();
     }
 
+    /// The cards saved on this machine in their lists, each once (`mergeSaved`): ahead of the
+    /// account's, the playlists after On Repeat and the ones made here.
+    pub fn merge_saved(&mut self) {
+        let saved = self.saved.clone();
+        for kind in ["playlist", "album", "artist"] {
+            let list = self.list_mut(kind);
+            let fresh: Vec<_> = saved
+                .iter()
+                .filter(|s| s.kind == kind && !list.iter().any(|i| i.id == s.id))
+                .cloned()
+                .collect();
+            let at = list.iter().take_while(|p| p.id == ON_REPEAT_ID || is_local(&p.id)).count();
+            list.splice(at..at, fresh);
+        }
+    }
+
     /// A playlist made on the account, before a reload says so: YouTube's library list takes a
     /// few seconds to include a new one. It goes where the account's playlists start.
     pub fn add_made(&mut self, item: innertube::BrowseItem) {
@@ -530,6 +549,7 @@ impl Library {
                 self.error = Some(e);
             }
         }
+        self.merge_saved();
     }
 
     /// What an albums-and-artists refresh leaves: a success replaces both, a failure keeps the
@@ -549,6 +569,7 @@ impl Library {
             }
             Err(e) => self.extras_error = Some(e),
         }
+        self.merge_saved();
     }
 }
 

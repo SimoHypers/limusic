@@ -120,6 +120,8 @@ fn main() {
         &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
+    // The Tauri app's look, once, before anything reads a setting or a font.
+    ui::carry::run(&db, &theme::fonts_dir());
     // Where the classic app finds this copy when it hands its launches over (D119).
     if let Some(path) = update::launch_path() {
         db.set_setting(update::EXE_KEY, &path.to_string_lossy());

@@ -159,7 +159,7 @@ fn color(value: &str, hue: f32, art_h: f32) -> Option<Hsla> {
 }
 
 /// The bundled face a `--font-*` value names first, or None for the system's.
-fn face(value: &str) -> Option<&'static str> {
+pub(crate) fn face(value: &str) -> Option<&'static str> {
     let first = value.split(',').next()?.trim().trim_matches('\'');
     FACES.iter().find(|(css, _)| *css == first).map(|(_, ours)| *ours)
 }
@@ -241,7 +241,7 @@ pub fn load_fonts(cx: &mut App) {
 
 /// Font files the user loaded (Settings ▸ Appearance), copied into the data dir: the original can
 /// be moved or deleted and the face stays. The folder is the list; nothing else records it.
-fn fonts_dir() -> std::path::PathBuf {
+pub(crate) fn fonts_dir() -> std::path::PathBuf {
     crate::data_dir().join("fonts")
 }
 
@@ -297,6 +297,24 @@ pub fn load_user_fonts(cx: &mut App) {
     if let Err(e) = cx.text_system().add_fonts(bytes) {
         tracing::warn!("loaded font files not loaded: {e}");
     }
+}
+
+/// Copy the font file at `path` into `dir` (the fonts folder), before the app starts: the family
+/// it adds, or why it was refused. A file of that name already there is kept, and read.
+pub(crate) fn adopt_font_file(
+    path: &std::path::Path,
+    dir: &std::path::Path,
+) -> Result<String, String> {
+    let name = path.file_name().ok_or_else(|| path.display().to_string())?;
+    let copy = dir.join(name);
+    let from = if copy.exists() { &copy } else { path };
+    let bytes = std::fs::read(from).map_err(|e| format!("{}: {e}", path.display()))?;
+    let family = file_family(&bytes).ok_or_else(|| format!("{}: not a font", path.display()))?;
+    if !copy.exists() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::write(&copy, &bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(family)
 }
 
 /// Load the font file at `path`: copied into the fonts folder, then into the text system. The

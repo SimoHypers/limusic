@@ -12,7 +12,7 @@ Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
 the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
-2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Test builds at the switch-back and Limusic Beta merges, 2026-12-19; Shell, Settings and System integration at the startup and window merge, 2026-12-19; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
+2026-12-18; the album, playlist and artist pages at the suggestions merge, 2026-12-18; Library, the album, playlist and artist pages and Settings at the classic carry merge, 2026-12-19; Test builds at the switch-back and Limusic Beta merges, 2026-12-19; Shell, Settings and System integration at the startup and window merge, 2026-12-19; Shell, Settings and System integration at the changelog and notifications merge, 2026-12-19; Lyrics and Settings › Playback at the lyric styling merge, 2026-12-19; Settings and the Now playing view at the lyric settings merge, 2026-12-18; Player bar and Theater mode at the output device merge,
 2026-12-18; System integration and Settings at the device link merge, 2026-12-18; Lyrics editor and Limusic Lyrics at the review page merge, 2026-12-16; Platforms rechecked; Shell,
 Settings and System integration at the updater merge the same day; Library as of 2026-12-14; the
 rest as of 2026-12-12, 38e4b1e4).
@@ -248,6 +248,11 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       when there are both; an empty Playlists tab offers New playlist and Import a file (signed out
       it says no account is needed); your own empty playlist says how to fill it, with Search; the
       hotkey target picker marks playlists on this machine
+- [x] The library saved on this machine (D120, ce9ea57d): playlists, albums and artists saved while
+      signed out, the Tauri app's among them, show in every list of the library, open, play and
+      leave it; signed out, Save keeps a card here (a card's menu, a playlist's ⋮, an artist's
+      heart) instead of needing an account. Past the Tauri app: the album page's ⋮ has the library
+      button
 
 ### History
 
@@ -579,6 +584,11 @@ Windows and macOS are under [Platforms](#platforms).
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
       screen has no room (e560c991)
+- [x] Moving over from the Tauri app (D120, ce9ea57d): its theme, accent, tint, roundness, fonts and
+      loaded font files, player and theater switches, zoom, track columns, lyric switches, playlist
+      sorts, effect presets, Listen Together name, the sidebar's fold and pins, Shortcuts, Edit
+      Home and saved library come over once, never over a setting made here; what has no place here
+      is logged. Light or dark waits on the Tauri app copying it (packet S4)
 - [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;

@@ -37,7 +37,7 @@ impl Col {
     }
 
     /// The name kept in the settings, the web's spelling.
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Col::Album => "album",
             Col::Added => "added",
@@ -128,7 +128,7 @@ fn parse(raw: Option<&str>) -> Set {
 
 /// The choice, one set for every list (like Spotify's). Native's own key (D5): the Tauri app keeps
 /// its choice in the webview's storage.
-const KEY: &str = "native_track_columns";
+pub(super) const KEY: &str = "native_track_columns";
 
 struct Chosen(Set);
 impl Global for Chosen {}

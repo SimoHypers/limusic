@@ -67,7 +67,7 @@ impl Key {
         }
     }
 
-    fn parse(name: &str) -> Option<Key> {
+    pub(super) fn parse(name: &str) -> Option<Key> {
         let all = SORTS.into_iter().chain([Key::Server(PlaylistSort::Top)]);
         all.into_iter().find(|k| k.name() == name)
     }
@@ -197,7 +197,7 @@ pub(super) fn collate(a: &str, b: &str) -> Ordering {
 /// Title, Artist or Album, any sort on a list it stores none for). Everything else is read back
 /// off the playlist itself, so a sort changed in YouTube Music turns up here too. Native's own key
 /// (D5): the Tauri app keeps its map in the webview's storage.
-const STORE: &str = "native_playlist_sort";
+pub(super) const STORE: &str = "native_playlist_sort";
 
 /// The sort this device keeps for the playlist `id`, if any.
 pub(super) fn saved(st: &AppState, id: &str) -> Option<(Key, bool)> {
