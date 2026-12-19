@@ -103,6 +103,7 @@ the pinned crate.
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
+| The app's name where it says which app this is (a window title, About, the tray, a notification) | `crate::APP_NAME`, Limusic Beta through the beta; never a literal, never `t()`. The sidebar's wordmark is the brand and stays Limusic (D121) |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
 | Hover on something above the page (panel, dialog, tabs) | `motion::hovered(id, \|hover, window, cx\| ..)` fading in place (D26) |
@@ -659,7 +660,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   name drew under the pills beside it until both gave way (lyrics footer, D83).
 - **`every_key_used_is_in_en_json` reads any string literal shaped like `section.word` as a key,**
   file names too: `include_str!("karaoke.rs")` failed it because `karaoke` is an en.json section.
-  Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83).
+  Name such a file outside the sections (`settings/vocals.rs`, karaoke, D83). The icon test does
+  the same with any literal like `SomethingIcon`: a registry value name (`"DisplayIcon"`) or a
+  bundle name (`"limusic.app"`, `limusic` is a section) is built from pieces instead
+  (`concat!("Display", "Icon")`, `Path::new("limusic").with_extension("app")`) (D119).
 - **A dialog an engine event opens (no window at hand) goes through `Main`'s window as an
   `AnyWindowHandle`, from `cx.defer`; its content view's `on_release` is the one place that sees
   every way it closes** (a button, Esc, a click outside, the job it waited on finishing). A dialog
@@ -769,3 +773,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   a key for an action's binding; a digit appended to the label read as a doubled number
   ("Singer 3  3"). Build the row with `PopupMenuItem::element`: the label, then a `kbd` at the
   right edge (the editor's `keyed`). From a tester, 2026-12-18.
+- **Let go of a field with `focus_shell`, never `window.blur`.** With nothing focused, GPUI sends a
+  key only to the kit's root, not the shell's key-down: the lyric editor's F/J tap died after Enter
+  in its line field until a click (Windows tester, 2026-12-19).
+- **Rows under a pill that moves in fixed steps are `flex_none()`, in a list that scrolls.** In a
+  column too short for them flex rows shrink, and the pill drifts further off each row down: the
+  Settings rail on a 768 px high screen (Windows tester, 2026-12-19).
+- **GPUI keeps a failed picture until the app quits.** `covers::load` gives a failure other than
+  an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
+  lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
+  `recents::refresh_lapsing` (2026-12-19).

@@ -1415,7 +1415,7 @@ impl Editor {
                                 this.commit_field(cx);
                                 this.text_open = false;
                                 this.field_for = None;
-                                window.blur(cx);
+                                super::super::focus_shell(window, cx);
                                 cx.notify();
                             })),
                     ),

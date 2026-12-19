@@ -45,7 +45,7 @@ impl Settings {
                             .font_family(theme::heading())
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
-                            .child("Limusic"),
+                            .child(crate::APP_NAME),
                     )
                     .child(
                         div()
@@ -131,6 +131,7 @@ impl Settings {
                         .control(self.flag("update_banner", true, cx, |_, on, cx| {
                             updates::banner_switched(on, cx)
                         })),
+                    back_row(cx),
                 ],
             ),
             Section::new(
@@ -176,6 +177,33 @@ impl Settings {
             format!("{found} {}", t("settings.about.update_manual"))
         };
         row.desc(desc).control(updates::action("update-row", up, cx))
+    }
+}
+
+/// Back to the classic app (D119): its button, the download's progress, the last failure.
+fn back_row(cx: &Context<Settings>) -> Row {
+    let u = cx.global::<updates::Updates>();
+    let button = widgets::button("back-classic").outline().px_3();
+    let button = match u.classic {
+        Some(p) => button
+            .label(tf("settings.about.downloading", &[("percent", &p.to_string())]))
+            .disabled(true),
+        None => button
+            .label(t("settings.about.back_classic_button"))
+            .on_click(|_, window, cx| updates::confirm_back(window, cx)),
+    };
+    let row = Row::new("settings.about.back_classic")
+        .hint("settings.about.back_classic_hint")
+        .tall()
+        .control(button);
+    match &u.classic_failed {
+        Some(e) => row.below(
+            div()
+                .text_xs()
+                .text_color(cx.theme().danger)
+                .child(tf("settings.about.back_classic_failed", &[("error", e)])),
+        ),
+        None => row,
     }
 }
 

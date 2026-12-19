@@ -35,9 +35,9 @@ download instead.
 
 | System | What to do |
 |---|---|
-| Windows 10 or 11 (x64) | Run `limusic-native-…-windows-x86_64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic Native to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
+| Windows 10 or 11 (x64) | Run `limusic-native-…-windows-x86_64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic Beta to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
 | macOS 15 or later (Apple Silicon) | Open `limusic-native-…-macos-aarch64.dmg` and drag Limusic Native to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic Native.app"` once before the first start. |
-| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window). `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it. Keep it in a folder you can write to, such as `~/Applications`, so it can update itself. |
+| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it. Keep it in a folder you can write to, such as `~/Applications`, so it can update itself. |
 
 ### Test builds
 

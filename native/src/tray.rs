@@ -95,7 +95,7 @@ mod imp {
         }
 
         fn title(&self) -> String {
-            "Limusic".into()
+            crate::APP_NAME.into()
         }
 
         fn icon_pixmap(&self) -> Vec<Icon> {
@@ -326,7 +326,7 @@ mod imp {
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("Limusic")
+            .with_tooltip(crate::APP_NAME)
             .with_icon(icon()?)
             .build()
             .map_err(|e| e.to_string())?;

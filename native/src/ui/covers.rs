@@ -5,7 +5,7 @@
 //! newest ones fit in `KEEP`: a page you go back to finds its covers ready, and memory stops
 //! growing however long you browse.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -57,12 +57,37 @@ pub(super) fn load(
         Key::Net(uri) => window.use_asset::<ImgResourceLoader>(&Resource::Uri(uri.clone()), cx),
         Key::Disk(path, px) => window.use_asset::<DiskCover>(&(path.clone(), *px), cx),
     };
-    if let Some(Ok(art)) = &got {
-        if cx.default_global::<Covers>().drawn(key, art) {
-            sweep_soon(window, cx);
+    match (&got, key) {
+        (Some(Ok(art)), _) => {
+            if cx.default_global::<Covers>().drawn(key, art) {
+                sweep_soon(window, cx);
+            }
         }
+        // GPUI keeps a failure until the app quits. A 404 is final; a dropped connection gets
+        // one more try (an artist's banner stayed blank all session after a reset).
+        (Some(Err(e)), Key::Net(uri)) if !matches!(e, ImageCacheError::BadStatus { .. }) => {
+            if cx.default_global::<Covers>().retried.insert(uri.clone()) {
+                retry_soon(uri.clone(), window, cx);
+            }
+        }
+        _ => {}
     }
     got
+}
+
+/// How long a failed download waits before its one retry.
+const RETRY: Duration = Duration::from_secs(5);
+
+fn retry_soon(uri: SharedUri, window: &mut Window, cx: &mut App) {
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(RETRY).await;
+            let _ = cx.update(|window, cx| {
+                cx.remove_asset::<ImgResourceLoader>(&Resource::Uri(uri));
+                window.refresh();
+            });
+        })
+        .detach();
 }
 
 #[derive(Default)]
@@ -75,6 +100,8 @@ struct Covers {
     scan: u64,
     landed: Option<Instant>,
     due: bool,
+    /// Downloads that failed and were tried once more.
+    retried: HashSet<SharedUri>,
 }
 
 impl Global for Covers {}

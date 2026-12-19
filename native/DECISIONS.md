@@ -2347,6 +2347,46 @@ what the notification area's other players do.
 menus, labelled through `tray::sync`. A window drawing the kit's `TitleBar` under a system caption
 passes `window_controls(false)` on Windows.
 
+### D119. The beta reaches classic users as a switch inside the classic app, undone from this one (2026-12-19, maintainer)
+**Decision:** the beta is offered, never pushed. The classic (Tauri) app gets a Try the new Limusic
+row in Settings › About and a one-time banner; one click has its own updater install the native
+build from the `native` channel, which it accepts as is: the same signing key, and the
+installer keys (`linux-x86_64-appimage`, `windows-x86_64-nsis`, `darwin-aarch64-app`) are the
+ones that updater tries first. On Linux (AppImage) and macOS the native build takes the classic
+app's place, the same file and the same `.app` path, so every launcher, Dock icon and login item
+keeps working; on Windows its setup installs beside the classic app. Settings › About here has
+Back to the classic app: where the classic app is installed apart from this copy (its Windows
+uninstall entry, `limusic.app` in an Applications folder, a Linux package's binary) it opens once
+this app has quit; otherwise the classic app's newest release is downloaded from its own
+channel, checked with the same key, put in this copy's place (on Windows its setup runs, passive)
+and started. Users see the beta as Limusic Beta; the ids stay. The pieces share a contract:
+- `limusic-native --self-check` prints the version and exits before the profile, the
+  single-instance claim or any window. The classic app runs a download with it before replacing
+  anything: a missing library stops the binary before `main`.
+- `native_front`, a shared row: written `native` by the classic app's switch, deleted by Back.
+  `native_exe`: what starts this copy (the AppImage, the `.app`, the exe), written at every launch
+  of an installed copy. Both are internal rows, never in a backup.
+- `LIMUSIC_SWITCH=<pid>`: set by the classic app on the copy it starts on its way out. This copy
+  waits for that pid to exit, up to 20 s, before claiming the single-instance name and the
+  profile, then drops the variable.
+- The classic app, at its start and before its window and single-instance guard, hands the launch
+  to `native_exe` when `native_front` says `native`, and starts as usual if that copy exits with an
+  error within a few seconds. Old taskbar pins and package launchers then open the native app.
+- Back starts the classic app through a waiter that outlives this process: `/bin/sh` on Linux and
+  macOS (outside the mount or bundle the swap replaced, and deleting the `.limusic-old` bundle),
+  this exe with `--start-after <pid>` on Windows (no shell, no console).
+**Why:** pushing a beta to every install has no rollback, the classic Beta versions switch is for
+classic release candidates, and a separate download is the friction the alphas had. In place keeps
+whatever the user launches Limusic from. The waiter exists because the classic app has no wait of
+its own: started while this copy still held the single-instance name, it would hand its launch
+back to a process on its way out. The self-check exists because the classic AppImage bundles libmpv
+and WebKitGTK and this one bundles neither: swapped onto a system without them, it would leave the
+user with no working app. The Svelte UI takes the classic half as an exception to bug fixes only.
+**Binds:** the contract changes in both apps at once. `--self-check` and `--start-after` stay the
+first thing `main` reads. Anything that starts the classic app from here goes through
+`update::start_after_exit`. At 2.0 the same switch becomes the default; the Windows setup then has
+to take the classic install over, which this beta does not do.
+
 ### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
 **Decision:** the first start that finds the Tauri app's copy of its webview preferences
 (`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
@@ -2375,3 +2415,34 @@ with a test. Nothing flows back: Back to the classic app finds its own storage a
 library list is read through `Library`, which holds the saved cards; a write that changes
 `native_saved` refreshes `Library::saved`. `native_shortcuts` was missing from backups and now is
 in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
+
+### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+Refines D87 and D119.
+**Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
+About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
+menu entry, the uninstall entry's DisplayName, the exe's FileDescription (Task Manager, the volume
+mixer, the startup list), `CFBundleName`, `CFBundleDisplayName` and the DMG's volume. The ids keep
+the alphas' names: the binaries, the Windows folder and uninstall key, the bundle id,
+`Limusic Native.app`, the `.desktop` file, the Wayland app id. The setup deletes the alphas' Start
+menu entry when it makes the new one. The sidebar's wordmark is the brand and stays Limusic.
+The AppImage's AppRun is a script. It starts the app with its arguments and, only when the loader
+refused it (exit 127, which the app never returns: its own codes are 0, 1 and 101), runs
+`--self-check` to read the loader's message and says what to do: a glibc older than the newest
+symbol version the binary asks for (appimage.sh reads it from the binary when packing), else the
+missing library and the install line for the system's package manager, read from `os-release`
+(apt; dnf, or `rpm-ostree` on an ostree system; pacman; zypper; RPM managers take any library by
+its soname; a plain sentence otherwise). It shows that through kdialog in a KDE session, else
+zenity, kdialog or notify-send, left open in the background, and exits 127 at once.
+`--self-check` as the first argument goes straight to the binary: no dialog, so the classic app's
+test of a download stays quiet.
+**Why:** the packet asked for the self-check before every start. Measured on the dev machine, the
+app loads 209 libraries (libmpv's tree), about 250 million cycles in the loader, about 70 ms;
+checking first pays that twice on every launch, for a failure that happens once per broken system.
+Starting first costs nothing when it works; an idle shell stays as the app's parent. The dialog in
+the background lets the classic app's hand-over, which waits 3 s for an error exit, start the
+classic app while the user still reads why. Display names can change; the folder, the key and the
+bundle are what an installed alpha's updater and the classic app's hand-over look for.
+**Binds:** the app never exits 127 itself. A new place that shows the app's name uses `APP_NAME`
+(packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
+names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
+catalogs.
