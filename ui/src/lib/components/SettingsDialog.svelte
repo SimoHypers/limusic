@@ -1815,7 +1815,7 @@
 {/snippet}
 
 {#snippet nativeButton()}
-	<Button size="sm" onclick={switchToNative} disabled={nativeState.progress !== null}>
+	<Button size="sm" onclick={switchToNative} disabled={nativeState.progress !== null || updateState.installing}>
 		{nativeState.offer?.canSwitch ? t('try_native.try') : t('try_native.download')}
 	</Button>
 {/snippet}

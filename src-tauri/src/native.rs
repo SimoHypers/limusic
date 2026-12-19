@@ -254,8 +254,7 @@ fn wait(child: &mut std::process::Child, limit: Duration) -> Option<std::process
 /// the bundled libraries first on LD_LIBRARY_PATH and points GTK, GIO and GStreamer into the mount,
 /// which the native app must not load and which goes away when we exit; and the runtime's
 /// keep-alive pipe, inherited, would keep that mount up for as long as the child runs. Outside an
-/// AppImage there is nothing to take out. macOS starts everything through `open` instead.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+/// AppImage there is nothing to take out.
 fn command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.env_remove(SWITCH).env_remove(crate::RESTARTED_ENV);
@@ -372,23 +371,17 @@ pub fn hand_over() {
     if own_launch_path().and_then(|p| canonical(&p)) == canonical(&exe) {
         return not_handed(format!("{} is this app again", exe.display()));
     }
-    let args = std::env::args_os().skip(1);
+    // macOS: the bundle's binary, not `open`, which answers as soon as Launch Services took the
+    // request: a native app dying at its start (a missing dylib) would still close this one.
     #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut cmd = Command::new("open");
-        cmd.args(["-n", "-a"]).arg(&exe).env_remove(SWITCH);
-        if args.len() > 0 {
-            cmd.arg("--args").args(args);
-        }
-        cmd
+    let Some(program) = bundle_binary(&exe) else {
+        return not_handed(format!("{} names no binary", exe.display()));
     };
     #[cfg(not(target_os = "macos"))]
-    let mut cmd = {
-        let mut cmd = command(&exe);
-        cmd.args(args);
-        cmd
-    };
-    let mut child = match cmd.stdin(Stdio::null()).spawn() {
+    let program = exe.clone();
+    let mut cmd = command(&program);
+    cmd.args(std::env::args_os().skip(1)).stdin(Stdio::null());
+    let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return not_handed(format!("{}: {e}", exe.display())),
     };
@@ -398,6 +391,15 @@ pub fn hand_over() {
         }
         _ => std::process::exit(0),
     }
+}
+
+/// The binary a `.app` runs, as its XML Info.plist names it (both apps' bundles carry one).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn bundle_binary(app: &Path) -> Option<PathBuf> {
+    let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let after = plist.split_once("<key>CFBundleExecutable</key>")?.1;
+    let name = after.split_once("<string>")?.1.split_once("</string>")?.0.trim();
+    (!name.is_empty()).then(|| app.join("Contents/MacOS").join(name))
 }
 
 /// `native_front` and `native_exe`, read straight from the profile: the app has not opened it yet.
@@ -459,6 +461,20 @@ mod tests {
         assert_eq!(self_check(&ours, fine), Ok(()));
         assert!(self_check(&ours, b"#!/bin/sh\nexit 0\n").is_err(), "no version line");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the probe is gone");
+    }
+
+    #[test]
+    fn a_bundle_names_its_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("limusic.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        let plist =
+            "<dict>\n\t<key>CFBundleExecutable</key>\n\t<string>limusic-native</string>\n</dict>";
+        std::fs::write(app.join("Contents/Info.plist"), plist).unwrap();
+        assert_eq!(bundle_binary(&app), Some(app.join("Contents/MacOS/limusic-native")));
+        std::fs::write(app.join("Contents/Info.plist"), "<key>CFBundleName</key>").unwrap();
+        assert_eq!(bundle_binary(&app), None);
+        assert_eq!(bundle_binary(&dir.path().join("gone.app")), None);
     }
 
     #[test]

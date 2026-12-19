@@ -4,6 +4,7 @@
 import { getSettings, nativeOffer, onNativeProgress, openExternal, tryNative, type NativeOffer } from './api';
 import { t } from './i18n.svelte';
 import { toast } from './player.svelte';
+import { updateState } from './updater.svelte';
 
 /** Set once the banner was answered either way: it never comes back. */
 const ANSWERED = 'limusic:nativeOfferAnswered';
@@ -54,7 +55,7 @@ export function nativeStatus(): string {
 /** Try it: on success this app quits (on Windows the native setup takes over). */
 export async function switchToNative() {
 	const offer = nativeState.offer;
-	if (!offer || nativeState.progress !== null) return;
+	if (!offer || nativeState.progress !== null || updateState.installing) return;
 	localStorage.setItem(ANSWERED, '1');
 	if (!offer.canSwitch) {
 		openExternal(offer.url).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })));
@@ -62,6 +63,8 @@ export async function switchToNative() {
 	}
 	nativeState.error = '';
 	nativeState.progress = 0;
+	// One install at a time: both replace this app. The update buttons are disabled meanwhile.
+	updateState.installing = true;
 	const unlisten = await onNativeProgress((p) => (nativeState.progress = p));
 	try {
 		await tryNative();
@@ -71,6 +74,7 @@ export async function switchToNative() {
 			error: f.detail ?? String(e)
 		});
 		nativeState.progress = null;
+		updateState.installing = false;
 	} finally {
 		unlisten();
 	}

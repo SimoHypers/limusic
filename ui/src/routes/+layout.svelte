@@ -519,7 +519,7 @@
 			>
 				<span class="min-w-0">{nativeState.error || nativeStatus() || t('try_native.banner')}</span>
 				{#if !nativeState.error}
-					<Button size="sm" class="shrink-0" onclick={switchToNative} disabled={nativeState.progress !== null}>
+					<Button size="sm" class="shrink-0" onclick={switchToNative} disabled={nativeState.progress !== null || updateState.installing}>
 						{t('try_native.try')}
 					</Button>
 				{/if}
