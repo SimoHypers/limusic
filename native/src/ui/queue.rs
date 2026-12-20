@@ -845,7 +845,7 @@ impl QueueList {
             .child(
                 // Not `icon_button`: it keeps its mouse-down, which is what opens a dropdown.
                 super::widgets::button("queue-clear")
-                    .custom(ghost(muted, cx))
+                    .custom(super::widgets::danger_icon(muted, cx))
                     .icon(Icon::new(Hi("Delete02Icon")))
                     .with_size(px(16. / 0.75))
                     .size(px(32.))
@@ -854,7 +854,7 @@ impl QueueList {
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |m, _, cx| {
                         let added = clear.read(cx).queued();
                         let item = |label: String, icon: &'static str| {
-                            PopupMenuItem::new(label).icon(Icon::new(Hi(icon)))
+                            PopupMenuItem::new(label).icon(Icon::new(Hi(icon))).danger(true)
                         };
                         m.item(
                             item(t("player.clear_added"), "PlayListRemoveIcon")

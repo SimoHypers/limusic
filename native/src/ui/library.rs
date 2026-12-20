@@ -2193,7 +2193,7 @@ fn order(items: &mut [BrowseItem], sort: Sort, heard: &Heard, recents: &[BrowseI
 
 /// Who made a card, lowercased: its first linked artist, else its subtitle's second part ("Album
 /// • Daft Punk • 2013", "Playlist • You • 12 songs"), else its first.
-fn maker(i: &BrowseItem) -> String {
+pub(super) fn maker(i: &BrowseItem) -> String {
     // "On this device • 12 songs": the place is who made it, never the count.
     if is_local_playlist(&i.id) {
         return t("library.on_this_device").to_lowercase();

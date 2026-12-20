@@ -93,6 +93,16 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
       out of the sidebar, Library and Home (f1ef9bc3)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
+- [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
+      as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
+      spring-open folders, and Move to folder in every card's menu (not yet by pen or finger)
+- [x] Past the Tauri app (D126): a folder's own picture (picked, or dropped on its header), its
+      page redrawn as an album's header over its colours, its kinds as badges and chips, a filter,
+      a sort and grid or list, its folders as cards, Add from library for many at once, and cards
+      that drag into other folders from the page
+- [x] Past the Tauri app (D127): songs and videos in folders (from their menu, or dragged onto a
+      folder), played from the folder's page with Play all and Shuffle all; Move to folder on the
+      artist page and for anything not saved; a folder without a picture shows its glyph
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)

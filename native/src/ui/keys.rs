@@ -495,6 +495,8 @@ impl Shell {
                     g.update(cx, |g, cx| g.load(cx));
                 }
             }
+            // A folder lists the library's cards: the library is read again.
+            Page::Folder(_) => self.library.update(cx, |l, cx| l.refresh(cx)),
             // A draft is not something to fetch again.
             Page::Editor(_) => {}
             Page::Team => {

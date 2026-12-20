@@ -1152,7 +1152,8 @@ impl Settings {
                             let _ = view.update(cx, |this, cx| this.remove_rule(i, cx));
                         }
                     },
-                );
+                )
+                .custom(widgets::danger_icon(muted, cx));
                 let input = |s: &Entity<InputState>| {
                     Input::new(s).rounded(theme::radius_4xl()).font_family(mono.clone()).text_xs()
                 };
@@ -1327,17 +1328,20 @@ impl Settings {
                                     .child(to),
                             ),
                     )
-                    .child(widgets::icon_button(
-                        ("scrob-edit-remove", i),
-                        "Cancel01Icon",
-                        15.,
-                        t("settings.scrobbling.edit_remove"),
-                        muted,
-                        cx,
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| this.remove_edit(i, cx));
-                        },
-                    ))
+                    .child(
+                        widgets::icon_button(
+                            ("scrob-edit-remove", i),
+                            "Cancel01Icon",
+                            15.,
+                            t("settings.scrobbling.edit_remove"),
+                            muted,
+                            cx,
+                            move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| this.remove_edit(i, cx));
+                            },
+                        )
+                        .custom(widgets::danger_icon(muted, cx)),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -1628,7 +1632,7 @@ impl Settings {
     /// Editing one track (#404): what it scrobbles as from now on, or that it never does.
     fn editor(&self, song: &SongItem, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
         let skip = self.scrob.skip;
         let fields = EDIT_ORDER.iter().zip(self.scrob.draft.iter()).map(|(k, input)| {
@@ -1711,7 +1715,7 @@ impl Settings {
                     .children(own.map(|i| {
                         div().ml_auto().child(
                             widgets::button("scrob-remove")
-                                .custom(widgets::ghost(danger, cx))
+                                .custom(widgets::danger(cx))
                                 .px_3()
                                 .label(t("settings.scrobbling.edit_remove"))
                                 .on_click(move |_, _, cx| {
