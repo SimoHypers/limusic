@@ -137,7 +137,7 @@ impl Sidebar {
         let mut out = Vec::new();
         if self.rail {
             for f in folders::kids(all, None) {
-                if filtering && !holds_match(all, f, lib, keep) {
+                if filtering && !holds_match(all, f, lib, keep, query) {
                     continue;
                 }
                 let count = folders::size(all, f, lib);
@@ -178,7 +178,7 @@ impl Sidebar {
                 continue;
             }
             let found = !query.is_empty() && f.name.to_lowercase().contains(query);
-            let matched = filtering && holds_match(all, f, lib, keep);
+            let matched = filtering && holds_match(all, f, lib, keep, query);
             if filtering && !matched && !found {
                 continue;
             }
@@ -671,27 +671,31 @@ impl Sidebar {
     }
 }
 
-/// A folder holds, somewhere inside, a card `keep` lets through.
+/// A folder holds, somewhere inside, a card `keep` lets through, or a folder whose name holds
+/// `query` (lowercase), so the way down to it stays open.
 fn holds_match(
     all: &[Folder],
     f: &Folder,
     lib: &Library,
     keep: &dyn Fn(&BrowseItem) -> bool,
+    query: &str,
 ) -> bool {
     fn walk(
         all: &[Folder],
         f: &Folder,
         lib: &Library,
         keep: &dyn Fn(&BrowseItem) -> bool,
+        query: &str,
         depth: usize,
     ) -> bool {
         depth <= all.len()
             && (folders::shown(f, lib).iter().any(keep)
-                || folders::kids(all, Some(&f.id))
-                    .into_iter()
-                    .any(|k| walk(all, k, lib, keep, depth + 1)))
+                || folders::kids(all, Some(&f.id)).into_iter().any(|k| {
+                    (!query.is_empty() && k.name.to_lowercase().contains(query))
+                        || walk(all, k, lib, keep, query, depth + 1)
+                }))
     }
-    walk(all, f, lib, keep, 0)
+    walk(all, f, lib, keep, query, 0)
 }
 
 /// The heading `part` takes `d` out of its folder.

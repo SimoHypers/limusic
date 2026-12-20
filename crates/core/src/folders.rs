@@ -61,7 +61,7 @@ pub fn bare(id: &str) -> &str {
 pub fn list(db: &Db) -> Vec<Folder> {
     let mut all = parsed(db.get_setting(KEY).as_deref());
     // A backup restored on another machine, or a covers folder emptied by hand, names a file that
-    // is not there: the folder draws its mosaic instead of a broken picture.
+    // is not there: the folder draws its glyph instead of a broken picture.
     for f in &mut all {
         f.cover = f.cover.take().filter(|p| Path::new(p).is_file());
     }
@@ -73,14 +73,23 @@ fn parsed(stored: Option<&str>) -> Vec<Folder> {
 }
 
 /// Changes the folders under the setting's one lock: `f` says whether it changed anything.
-fn change(db: &Db, f: impl FnOnce(&mut Vec<Folder>) -> bool) {
+/// `false` when the write failed: nothing the change promised (a file to drop) may happen then.
+fn change(db: &Db, f: impl FnOnce(&mut Vec<Folder>) -> bool) -> bool {
     let kept = db.update_setting(KEY, |stored| {
         let mut all = parsed(stored);
         f(&mut all).then(|| serde_json::to_string(&all).ok()).flatten()
     });
-    if let Err(e) = kept {
+    if let Err(e) = &kept {
         tracing::warn!("folders: could not keep the change: {e}");
     }
+    kept.is_ok()
+}
+
+/// `path` is a picture this module copied in (`<dir>/folders/<name>`), so it may be deleted. A
+/// restored backup can name any file as a folder's cover: that one is never touched.
+fn ours(dir: &Path, path: &str) -> bool {
+    let p = Path::new(path);
+    p.file_name().is_some() && p.parent() == Some(dir.join("folders").as_path())
 }
 
 fn clean(name: &str) -> Option<String> {
@@ -112,7 +121,7 @@ pub fn within(all: &[Folder], id: &str, of: &str) -> bool {
 pub fn create(db: &Db, name: &str, parent: Option<&str>) -> Option<String> {
     let name = clean(name)?;
     let mut made = None;
-    change(db, |all| {
+    let kept = change(db, |all| {
         if parent.is_some_and(|p| !all.iter().any(|f| f.id == p)) {
             return false;
         }
@@ -128,7 +137,7 @@ pub fn create(db: &Db, name: &str, parent: Option<&str>) -> Option<String> {
         made = Some(id);
         true
     });
-    made
+    made.filter(|_| kept)
 }
 
 pub fn rename(db: &Db, id: &str, name: &str) {
@@ -143,10 +152,10 @@ pub fn rename(db: &Db, id: &str, name: &str) {
 }
 
 /// Deletes the folder `id`. What it held moves up to where it was: into its parent, or back among
-/// the library's own lists at the top.
-pub fn delete(db: &Db, id: &str) {
+/// the library's own lists at the top. Its picture's copy in `dir` goes with it.
+pub fn delete(db: &Db, dir: &Path, id: &str) {
     let mut picture = None;
-    change(db, |all| {
+    let kept = change(db, |all| {
         let Some(at) = all.iter().position(|f| f.id == id) else { return false };
         let gone = all.remove(at);
         picture = gone.cover.clone();
@@ -158,7 +167,7 @@ pub fn delete(db: &Db, id: &str) {
         }
         true
     });
-    if let Some(p) = picture {
+    if let Some(p) = picture.filter(|p| kept && ours(dir, p)) {
         let _ = std::fs::remove_file(p);
     }
 }
@@ -188,29 +197,34 @@ pub fn set_cover(
             // The id comes from a setting anyone can edit: only filename characters make the name.
             let stem: String =
                 id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-            // Stamped, so a new picture never reads as the old one from the image cache.
-            let dest = dir.join(format!("{stem}-{}.{ext}", crate::db::now_secs()));
+            // Stamped to the nanosecond, so a new picture never reads as the old one from the
+            // image cache, however quickly it replaces it.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dest = dir.join(format!("{stem}-{stamp:x}.{ext}"));
             std::fs::copy(src, &dest).map_err(fail)?;
             Some(dest.to_string_lossy().into_owned())
         }
     };
     let (mut found, mut old) = (false, None);
-    change(db, |all| {
+    let kept = change(db, |all| {
         let Some(f) = all.iter_mut().find(|f| f.id == id) else { return false };
         found = true;
         old = std::mem::replace(&mut f.cover, dest.clone());
         old != f.cover
     });
-    // Unlinked only now: the old picture stays on screen until the new one is kept. Two picks in
-    // one second share a name, and the file just written is never the one to drop.
-    let spent = if found { old.filter(|o| Some(o) != dest.as_ref()) } else { dest.clone() };
-    if let Some(p) = spent {
+    // Unlinked only now: the old picture stays on screen until the new one is kept. Not kept,
+    // the new copy goes and the old one stays where the setting still points.
+    let ok = found && kept;
+    let spent = if ok { old.filter(|o| Some(o) != dest.as_ref()) } else { dest.clone() };
+    if let Some(p) = spent.filter(|p| ours(dir, p)) {
         let _ = std::fs::remove_file(p);
     }
-    if found {
-        Ok(dest)
-    } else {
-        Err(CoverError::Failed("folder not found".into()))
+    match (found, kept) {
+        (true, true) => Ok(dest),
+        (false, _) => Err(CoverError::Failed("folder not found".into())),
+        (true, false) => Err(CoverError::Failed("could not save the change".into())),
     }
 }
 
@@ -256,7 +270,7 @@ pub fn put_many(db: &Db, items: &[BrowseItem], into: Option<&str>) {
 /// folder inside it.
 pub fn nest(db: &Db, id: &str, into: Option<&str>) -> bool {
     let mut ok = false;
-    change(db, |all| {
+    let kept = change(db, |all| {
         if into.is_some_and(|i| within(all, i, id) || !all.iter().any(|f| f.id == i)) {
             return false;
         }
@@ -269,7 +283,7 @@ pub fn nest(db: &Db, id: &str, into: Option<&str>) -> bool {
         f.parent = parent;
         true
     });
-    ok
+    ok && kept
 }
 
 /// `id` no longer opens: the playlist was deleted. Takes the delete's own connection.
@@ -369,12 +383,12 @@ mod tests {
         assert!(!nest(&db, &mid, Some(&mid)));
         assert!(within(&list(&db), &low, &top));
         put(&db, &card("playlist", "VLPL1"), Some(&mid));
-        delete(&db, &mid);
+        delete(&db, Path::new("covers"), &mid);
         let all = list(&db);
         assert_eq!(all.iter().find(|f| f.id == low).unwrap().parent, Some(top.clone()));
         assert_eq!(items(&db, &top), ["VLPL1"]);
         // At the top, a deleted folder's cards go back to the library's lists.
-        delete(&db, &top);
+        delete(&db, Path::new("covers"), &top);
         assert!(holder(&list(&db), "VLPL1").is_none());
         assert_eq!(list(&db).len(), 1);
         assert!(nest(&db, &low, None));
@@ -415,8 +429,18 @@ mod tests {
         assert_eq!(set_cover(&db, &dir, &a, None), Ok(None));
         assert!(!Path::new(&again).exists());
         let last = set_cover(&db, &dir, &a, Some(&png)).unwrap().unwrap();
-        delete(&db, &a);
+        // Replaced at once, the new copy has a name of its own and the old one goes.
+        let newer = set_cover(&db, &dir, &a, Some(&png)).unwrap().unwrap();
+        assert_ne!(newer, last);
         assert!(!Path::new(&last).exists());
+        delete(&db, &dir, &a);
+        assert!(!Path::new(&newer).exists());
+        // A cover a restored backup points anywhere else is never deleted with its folder.
+        let mut all = list(&db);
+        all[0].cover = Some(png.to_string_lossy().into_owned());
+        let _ = db.set_setting(KEY, &serde_json::to_string(&all).unwrap());
+        delete(&db, &dir, &b);
+        assert!(png.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -247,7 +247,8 @@ pub(super) fn confirm_delete(id: String, window: &mut Window, cx: &mut App) {
 }
 
 fn delete(id: &str, cx: &mut App) {
-    store::delete(&nav::state(cx).db, id);
+    let st = nav::state(cx);
+    store::delete(&st.db, &st.covers_dir(), id);
     reload(cx);
     // Its page goes with it: back to where the listener came from.
     if matches!(&cx.global::<nav::Ui>().nav.read(cx).page, Page::Folder(f) if f == id) {
