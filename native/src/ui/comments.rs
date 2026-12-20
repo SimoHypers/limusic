@@ -1193,7 +1193,9 @@ impl CommentsView {
                         .mt_1()
                         .w_full()
                         .text_sm()
-                        .when(long && !expanded, |d| d.line_clamp(CLAMP))
+                        // Ellipsis too: a bare clamp spends its lines on the first paragraph
+                        // and leaves the rest unwrapped, and caches that for Show more.
+                        .when(long && !expanded, |d| d.line_clamp(CLAMP).text_ellipsis())
                         .child(text),
                 )
                 .when(long, |d| {
