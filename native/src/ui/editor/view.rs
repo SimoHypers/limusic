@@ -1313,7 +1313,7 @@ impl Editor {
             .gap_y_2()
             .font_family(theme::heading());
         for (k, w) in line.words.iter().enumerate() {
-            let lit = self.lit == Some(k);
+            let lit = self.lit.contains(&Some(k));
             let up_next = next == Some(k) && self.active(cx);
             let color = if lit {
                 primary

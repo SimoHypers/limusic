@@ -227,7 +227,7 @@ impl Editor {
             let width = (frac(e) - left).max(0.002);
             let wide_px = width * span * ppm;
             let on = picked == Some(k);
-            let playing = lit == Some(k);
+            let playing = lit.contains(&Some(k));
             let moving = held_word == Some((k, GripKind::Move));
             let label = if on && wide_px > 96. {
                 format!("{} · {}", w.label(), length(e - s))
