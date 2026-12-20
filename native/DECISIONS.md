@@ -2477,7 +2477,7 @@ its cards through `model::hidden` (SCREENS.md rule 22).
 
 ### D124. Folders group the library's lists in the sidebar and on a page, kept on this machine (2026-12-20, maintainer's brief, picks from three choices)
 **Decision:** the listener files playlists, albums and artists into folders, and folders into
-folders; songs stay in playlists. The engine keeps them (`limusic_core::folders`, `native_folders`,
+folders; songs stay in playlists (overturned by D127: songs go in too). The engine keeps them (`limusic_core::folders`, `native_folders`,
 a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
 one folder at most and still shows in its kind's part of the sidebar (maintainer: a folder
 groups, it does not take the card away). Deleting a folder
@@ -2532,9 +2532,10 @@ header's picture or the Edit folder dialog, or dropped on the header from the fi
 applies at once. The engine copies it into the covers folder (`covers/folders`,
 `folders::set_cover`), JPEG, PNG or WebP up to 8 MB (it is only drawn here, so WebP is fine), and
 keeps the path on the folder. A backup carries the path; a path the machine no longer has draws
-the mosaic again. Replacing the picture or deleting the folder deletes the copy. The picture
-stands in for the mosaic wherever a folder is drawn: its page, its card on its parent's page, the
-sidebar's tree and rail, and its parent's mosaic.
+the glyph again. Replacing the picture or deleting the folder deletes the copy. The picture
+stands in for the glyph wherever a folder is drawn: its page, its card on its parent's page, the
+Edit folder dialog, the sidebar's tree and rail. (Revised by D127: no mosaic of covers from inside
+any more.)
 The page takes D66's header: the picture at `art_side` in `art_frame` over a wash of its colours
 (`detail::wash`), the folders it sits in as links over the name sized to fit, what it holds as
 badges (folders, playlists, albums, artists), then Add from library (filled), New folder, Edit
@@ -2552,5 +2553,27 @@ Still no folder Play (D124).
 **Why:** the maintainer asked for a folder picture like a playlist's, filters for big folders and a
 redesign of the page. Filling a big folder one card menu at a time was the slowest part of using
 folders, hence the picker.
-**Binds:** a folder's picture is `folders::pictures`, never the mosaic or the glyph alone; a page
-listing cards a folder can hold drags them as `sidebar::Moved`.
+**Binds:** a page listing cards a folder can hold drags them as `sidebar::Moved`; how a folder is
+drawn is D127's.
+
+### D127. Folders hold songs too, anything can be filed, and a folder without a picture shows its glyph (2026-12-20, maintainer, overturns part of D124 and D126)
+**Decision:** a folder holds songs and videos as well as playlists, albums and artists
+(`folders::holds` takes `song`). Move to folder is in every menu of something a folder can hold,
+saved in the library or not: cards, a song's menu (not a selection's, which would file only one
+row), the album, playlist and artist pages' ⋮. Songs dragged onto a folder in the sidebar or onto
+a folder's card on a page go in, the first one's cover flying into the tile. A folder keeps its
+own copy of each card: one the library has is drawn as the library has it now, one it lacks (a
+song, a list never saved, or one saved and then removed) as it was filed. A playlist deleted for
+good leaves its folder (the engine's `forget_playlist`). On a folder's page the songs are the last
+part, always as track rows under a heading with Play all and Shuffle all; a row plays the folder's
+songs in the page's order from it, the filter aside, as Library's Songs. Lists still have no
+folder Play (D124). A folder without a picture of its own draws its glyph everywhere: page,
+parent's card and row, Edit folder dialog, sidebar, never a cover from inside it, and its header
+gets no wash.
+**Why:** the maintainer found a folder without a picture wearing its first playlist's cover, which
+read as that playlist, and asked for songs and videos in folders and for Move to folder on the
+artist page's ⋮ and every other page. A folder of songs was turned down in D124 as a playlist with
+no order; next to the lists it groups it is a shelf of favourites the listener can still play.
+**Binds:** a folder is drawn by `folders::art` (its own picture, else `folders::glyph`); a new menu
+for something a folder can hold carries `folders::menu_entry`, which decides for itself what it
+shows.

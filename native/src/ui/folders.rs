@@ -1,6 +1,7 @@
-//! Folders of the library (D124): the listener's own grouping of playlists, albums and artists,
-//! folders inside folders too, kept on this machine by the engine (`limusic_core::folders`). The
-//! sidebar draws them as a tree that opens in place (`sidebar/tree.rs`); a folder's own page
+//! Folders of the library (D124, D127): the listener's own grouping of playlists, albums, artists
+//! and songs, folders inside folders too, kept on this machine by the engine
+//! (`limusic_core::folders`). The sidebar draws them as a tree that opens in place
+//! (`sidebar/tree.rs`); a folder's own page
 //! (`Page::Folder`) shows what it holds by kind, filtered and sorted, as cards or rows. Every
 //! card's menu moves it into one; a folder can wear a picture of the listener's own.
 
@@ -11,9 +12,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, img, list, prelude::*, px, uniform_list, Anchor, AnyElement, App, ClickEvent,
-    Context, Div, ElementId, Entity, ExternalPaths, FontWeight, Global, ListAlignment, ListState,
-    PathPromptOptions, Pixels, RenderImage, SharedString, Stateful, Subscription, Window,
+    canvas, div, list, prelude::*, px, uniform_list, Anchor, AnyElement, App, ClickEvent, Context,
+    Div, ElementId, Entity, ExternalPaths, FontWeight, Global, ListAlignment, ListState,
+    PathPromptOptions, Pixels, RenderImage, SharedString, Stateful, Subscription, WeakEntity,
+    Window,
 };
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
@@ -31,11 +33,10 @@ use super::home::{ARRIVE, RISE, STAGGER};
 use super::hover::{self, Look};
 use super::library::{filter_input, maker, query};
 use super::nav::{self, Page};
+use super::sidebar::Dragged;
 use super::sidebar::{ghost_of, Moved};
-use super::tracks::Hi;
-use super::widgets::{
-    button, chip, cover, cover_src, dialog_footer_icon, ghost, icon, icon_button,
-};
+use super::tracks::{self, Hi, RowOpts};
+use super::widgets::{button, chip, cover, dialog_footer_icon, ghost, icon, icon_button};
 use super::{cards, motion, picker, queue, room, toast};
 use crate::i18n::{t, tf};
 use crate::model::Library;
@@ -60,7 +61,7 @@ pub(super) fn model(cx: &App) -> Entity<Folders> {
 }
 
 /// Read the folders again after the engine changed them: every view that draws one follows.
-fn reload(cx: &mut App) {
+pub(super) fn reload(cx: &mut App) {
     let all = store::list(&nav::state(cx).db);
     model(cx).update(cx, |f, cx| {
         f.all = all;
@@ -82,30 +83,23 @@ pub(super) fn kids<'a>(all: &'a [Folder], parent: Option<&str>) -> Vec<&'a Folde
     out
 }
 
-/// The library's own list for a card of `kind`, and whether it has loaded.
-fn list_of<'a>(lib: &'a Library, kind: &str) -> (&'a [BrowseItem], bool) {
-    match kind {
-        "album" => (&lib.albums, lib.extras_loaded),
-        "artist" => (&lib.artists, lib.extras_loaded),
-        _ => (&lib.playlists, lib.loaded),
-    }
-}
-
-/// A folder's cards as the library has them now (a renamed playlist shows its new name). One the
-/// library no longer has goes once its list has loaded without it, as a pin does; it comes back if
-/// it is saved again. Liked Music and On Repeat stay out while Settings hides them (D123).
+/// A folder's cards, each as the library has it now when it has it (a renamed playlist shows its
+/// new name), else as it was filed: a song, or a list never saved (D127). Liked Music and On
+/// Repeat stay out while Settings hides them (D123).
 pub(super) fn shown(f: &Folder, lib: &Library) -> Vec<BrowseItem> {
+    let live = |i: &BrowseItem| {
+        let list = match i.kind {
+            "album" => &lib.albums,
+            "artist" => &lib.artists,
+            "playlist" => &lib.playlists,
+            _ => return None,
+        };
+        list.iter().find(|l| bare(&l.id) == bare(&i.id)).cloned()
+    };
     f.items
         .iter()
         .filter(|i| !crate::model::hidden(&i.id))
-        .filter_map(|i| {
-            let (list, loaded) = list_of(lib, i.kind);
-            match list.iter().find(|l| bare(&l.id) == bare(&i.id)) {
-                Some(live) => Some(live.clone()),
-                None if loaded => None,
-                None => Some(i.clone()),
-            }
-        })
+        .map(|i| live(i).unwrap_or_else(|| i.clone()))
         .collect()
 }
 
@@ -120,32 +114,6 @@ pub(super) fn count_label(n: usize) -> String {
         1 => t("folders.count_one"),
         n => tf("folders.count", &[("count", &n.to_string())]),
     }
-}
-
-/// What draws `f`: the picture chosen for it, else up to four covers from inside it.
-pub(super) fn pictures(all: &[Folder], f: &Folder, lib: &Library) -> Vec<String> {
-    match &f.cover {
-        Some(own) => vec![own.clone()],
-        None => covers(all, f, lib, 0),
-    }
-}
-
-/// Up to four pictures for `f`'s mosaic: its cards first, then its folders' (their own pictures
-/// too). `depth` stops a cycle written into the setting by hand.
-fn covers(all: &[Folder], f: &Folder, lib: &Library, depth: usize) -> Vec<String> {
-    let mut out: Vec<String> = shown(f, lib).into_iter().filter_map(|i| i.thumbnail).collect();
-    for k in kids(all, Some(&f.id)) {
-        if out.len() >= 4 || depth > 8 {
-            break;
-        }
-        match &k.cover {
-            Some(own) => out.push(own.clone()),
-            None => out.extend(covers(all, k, lib, depth + 1)),
-        }
-    }
-    out.dedup();
-    out.truncate(4);
-    out
 }
 
 fn name_of(id: &str, cx: &App) -> String {
@@ -180,6 +148,22 @@ pub(super) fn move_to(what: &Moving, into: Option<&str>, cx: &mut App) {
         }
         (None, None) => {}
     }
+}
+
+/// Songs dropped on the folder `into` go in, each out of the folder it was in (D127).
+pub(super) fn put_songs(songs: &[SongItem], into: &str, cx: &mut App) {
+    let cards: Vec<BrowseItem> = songs
+        .iter()
+        .filter(|s| !s.video_id.is_empty())
+        .map(|s| super::home::song_card(s.clone()))
+        .collect();
+    if cards.is_empty() {
+        return;
+    }
+    store::put_many(&nav::state(cx).db, &cards, Some(into));
+    reload(cx);
+    let (n, name) = (cards.len().to_string(), name_of(into, cx));
+    toast::success(cx, tf("folders.added", &[("count", &n), ("name", &name)]));
 }
 
 /// Asks for a name and makes a folder inside `parent`; `then` moves into it once it exists.
@@ -271,19 +255,18 @@ fn delete(id: &str, cx: &mut App) {
     }
 }
 
-/// "Move to folder" in a card's menu, for what a folder can hold and the library has.
+/// "Move to folder" in a card's or a song's menu, for anything a folder can hold, saved or not
+/// (D127).
 pub(super) fn menu_entry(
     menu: PopupMenu,
     item: &BrowseItem,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let all = model(cx).read(cx).all.clone();
-    let lib = cx.global::<nav::Ui>().library.clone();
-    let mine = lib.read(cx).has(item) || store::holder(&all, &item.id).is_some();
-    if !store::holds(item.kind) || item.id.is_empty() || !mine {
+    if !store::holds(item.kind) || item.id.is_empty() {
         return menu;
     }
+    let all = model(cx).read(cx).all.clone();
     let now = store::holder(&all, &item.id).map(|f| f.id.clone());
     let what = Moving::Item(item.clone());
     let label = t("folders.move_to");
@@ -527,11 +510,12 @@ impl Render for NameFolder {
                 .child(div().text_sm().text_color(muted).child(t("folders.new_desc")))
                 .child(field),
             Naming::Edit { id, .. } => {
-                let all = model(cx).read(cx).all.clone();
-                let lib = cx.global::<nav::Ui>().library.read(cx);
-                let f = all.iter().find(|f| f.id == *id);
-                let pics = f.map(|f| pictures(&all, f, lib)).unwrap_or_default();
-                let own = f.is_some_and(|f| f.cover.is_some());
+                let own = model(cx)
+                    .read(cx)
+                    .all
+                    .iter()
+                    .find(|f| f.id == *id)
+                    .and_then(|f| f.cover.clone());
                 let gone = id.clone();
                 let remove = button("folder-image-remove")
                     .custom(super::widgets::danger(cx))
@@ -550,7 +534,7 @@ impl Render for NameFolder {
                             .flex()
                             .items_center()
                             .gap_4()
-                            .child(picture_button(id.clone(), pics))
+                            .child(picture_button(id.clone(), own.clone()))
                             .child(
                                 div()
                                     .flex_1()
@@ -560,7 +544,7 @@ impl Render for NameFolder {
                                     .items_start()
                                     .gap_3()
                                     .child(div().w_full().child(field))
-                                    .when(own, |d| d.child(remove)),
+                                    .when(own.is_some(), |d| d.child(remove)),
                             ),
                     )
                     .child(div().text_xs().text_color(muted).child(t("folders.image_note")))
@@ -575,14 +559,14 @@ impl Render for NameFolder {
     }
 }
 
-/// The edit dialog's picture: what draws the folder now, "Change image" fading in over it on
-/// hover (always there over an empty one), as a playlist's artwork button. A click picks a file.
-fn picture_button(id: String, pics: Vec<String>) -> AnyElement {
+/// The edit dialog's picture: the folder's own, else its glyph, "Change image" fading in over it on
+/// hover (always there over the glyph), as a playlist's artwork button. A click picks a file.
+fn picture_button(id: String, own: Option<String>) -> AnyElement {
     const SIDE: f32 = 112.;
     motion::hovered("folder-edit-image", move |h, _, cx| {
         let theme = cx.theme();
         let r = theme::radius_xl();
-        let shown = if pics.is_empty() { 1. } else { h.t };
+        let shown = if own.is_none() { 1. } else { h.t };
         let id = id.clone();
         let face = div()
             .id("folder-edit-image")
@@ -593,7 +577,7 @@ fn picture_button(id: String, pics: Vec<String>) -> AnyElement {
             .rounded(r)
             .bg(theme.muted)
             .cursor_pointer()
-            .when(!pics.is_empty(), |d| d.child(mosaic(&pics, SIDE, r, cx)))
+            .child(art(own.as_deref(), SIDE, r, cx))
             .child(change_veil(shown, r))
             .child(div().absolute().inset_0().rounded(r).border_1().border_color(theme.border))
             .on_click(move |_, _, cx| pick_cover(id.clone(), cx));
@@ -623,8 +607,8 @@ fn change_veil(shown: f32, r: Pixels) -> Div {
 }
 
 /// A folder's tile where a cover would be: its glyph on the primary's wash, open or shut, as On
-/// Repeat's tile is drawn. `open` 0..1 crossfades the two glyphs; `side` is the tile's.
-pub(super) fn glyph(side: f32, open: f32, cx: &App) -> AnyElement {
+/// Repeat's tile is drawn. `open` 0..1 crossfades the two glyphs; `side` and `r` are the tile's.
+pub(super) fn glyph(side: f32, open: f32, r: Pixels, cx: &App) -> AnyElement {
     let primary = cx.theme().primary;
     let mark = side / 2.;
     let glyph = |name: &'static str, a: f32| {
@@ -641,49 +625,23 @@ pub(super) fn glyph(side: f32, open: f32, cx: &App) -> AnyElement {
         .relative()
         .size(px(side))
         .flex_none()
-        .rounded(theme::radius_md())
+        .rounded(r)
         .bg(primary.opacity(0.1))
         .when(open < 1., |d| d.child(glyph("Folder01Icon", 1. - open)))
         .when(open > 0., |d| d.child(glyph("FolderOpenIcon", open)))
         .into_any_element()
 }
 
-/// A folder's picture at `side`, rounded `r`: its own, or four covers in a square once it holds
-/// four, else its first cover, else its glyph.
-fn mosaic(pics: &[String], side: f32, r: Pixels, cx: &App) -> AnyElement {
-    let song = |url: &String| SongItem { thumbnail: Some(url.clone()), ..Default::default() };
-    let want = if side > 120. { 240 } else { 120 };
-    let srcs: Vec<_> = pics.iter().filter_map(|p| cover_src(&song(p), want)).collect();
-    if srcs.len() < 4 {
-        return match pics.first() {
-            Some(p) => cover(&song(p), side, r, if side > 120. { 544 } else { 240 }, cx),
-            None => div()
-                .size(px(side))
-                .flex_none()
-                .rounded(r)
-                .overflow_hidden()
-                .child(glyph(side, 0., cx))
-                .into_any_element(),
-        };
-    }
-    let half = px(side / 2.);
-    // The frame clips to a plain box: each quarter rounds its own outer corner.
-    let quarter = |(i, src)| {
-        let el = img(src).size(half).flex_none().object_fit(gpui::ObjectFit::Cover);
-        match i {
-            0 => el.rounded_tl(r),
-            1 => el.rounded_tr(r),
-            2 => el.rounded_bl(r),
-            _ => el.rounded_br(r),
+/// A folder's picture at `side`, rounded `r`: the one chosen for it, else its glyph. Never a cover
+/// borrowed from inside it (D127): that reads as the playlist, not the folder.
+fn art(own: Option<&str>, side: f32, r: Pixels, cx: &App) -> AnyElement {
+    match own {
+        Some(p) => {
+            let song = SongItem { thumbnail: Some(p.to_owned()), ..Default::default() };
+            cover(&song, side, r, if side > 120. { 544 } else { 240 }, cx)
         }
-    };
-    div()
-        .size(px(side))
-        .flex_none()
-        .flex()
-        .flex_wrap()
-        .children(srcs.into_iter().take(4).enumerate().map(quarter))
-        .into_any_element()
+        None => glyph(side, 0., r, cx),
+    }
 }
 
 /// What a folder holds, by kind: its folders, then its cards by what they are.
@@ -693,17 +651,21 @@ enum Kind {
     Playlists,
     Albums,
     Artists,
+    /// Songs and videos: rows that play, never cards.
+    Songs,
 }
 
 impl Kind {
-    const ALL: [Kind; 4] = [Kind::Folders, Kind::Playlists, Kind::Albums, Kind::Artists];
+    const ALL: [Kind; 5] =
+        [Kind::Folders, Kind::Playlists, Kind::Albums, Kind::Artists, Kind::Songs];
     /// The kinds a card can be.
-    const CARDS: [Kind; 3] = [Kind::Playlists, Kind::Albums, Kind::Artists];
+    const CARDS: [Kind; 4] = [Kind::Playlists, Kind::Albums, Kind::Artists, Kind::Songs];
 
     fn of(item: &BrowseItem) -> Kind {
         match item.kind {
             "album" => Kind::Albums,
             "artist" => Kind::Artists,
+            "song" => Kind::Songs,
             _ => Kind::Playlists,
         }
     }
@@ -714,6 +676,7 @@ impl Kind {
             Kind::Playlists => "playlists",
             Kind::Albums => "albums",
             Kind::Artists => "artists",
+            Kind::Songs => "songs",
         }
     }
 
@@ -723,6 +686,7 @@ impl Kind {
             Kind::Playlists => "common.playlists",
             Kind::Albums => "common.albums",
             Kind::Artists => "common.artists",
+            Kind::Songs => "common.songs",
         })
     }
 
@@ -733,6 +697,7 @@ impl Kind {
             Kind::Playlists => ("folders.playlists_one", "folders.playlists_count"),
             Kind::Albums => ("folders.albums_one", "folders.albums_count"),
             Kind::Artists => ("folders.artists_one", "folders.artists_count"),
+            Kind::Songs => ("folders.songs_one", "folders.songs_count"),
         };
         if n == 1 {
             t(one)
@@ -748,6 +713,7 @@ impl Kind {
             Kind::Playlists => "Playlist02Icon",
             Kind::Albums => "MusicNoteSquare02Icon",
             Kind::Artists => "UserSharingIcon",
+            Kind::Songs => "MusicNote01Icon",
         }
     }
 }
@@ -819,7 +785,8 @@ struct Sub {
     id: String,
     name: String,
     count: usize,
-    pics: Vec<String>,
+    /// Its own picture, if one was chosen.
+    cover: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -840,15 +807,18 @@ enum Row {
 
 /// A folder's page (D124, D126): its picture over its own colours, where it sits, its name, what
 /// it holds as badges, Add from library, New folder, Edit and the ⋯; then the kinds as chips, the
-/// filter, the sort and the view; then each kind as a part of cards or rows, its folders first.
+/// filter, the sort and the view; then each kind as a part of cards or rows, its folders first and
+/// its songs last, as rows that play (D127).
 pub struct FolderPage {
     id: String,
     /// The folders inside, as the filter leaves them.
     subs: Vec<Sub>,
-    /// Its playlists, albums and artists (`Kind::CARDS`), filtered and sorted.
-    cards: [Vec<BrowseItem>; 3],
+    /// Its playlists, albums, artists and songs (`Kind::CARDS`), filtered and sorted.
+    cards: [Vec<BrowseItem>; 4],
     /// How many of each kind it holds, unfiltered (`Kind::ALL`'s order).
-    totals: [usize; 4],
+    totals: [usize; 5],
+    /// The song playing, which its row marks.
+    now: Option<String>,
     /// The chip on, `None` for All.
     kind: Option<Kind>,
     sort: Sort,
@@ -870,9 +840,17 @@ pub struct FolderPage {
 impl FolderPage {
     pub(super) fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let library = cx.global::<nav::Ui>().library.clone();
+        let playback = cx.global::<nav::Ui>().playback.clone();
         let folders = model(cx);
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t("folders.filter")));
         let subs = vec![
+            cx.observe(&playback, |this, pb, cx| {
+                let now = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
+                if now != this.now {
+                    this.now = now;
+                    cx.notify();
+                }
+            }),
             cx.observe(&folders, |this, _, cx| {
                 this.layout(cx);
                 cx.notify();
@@ -899,7 +877,8 @@ impl FolderPage {
             id,
             subs: Vec::new(),
             cards: Default::default(),
-            totals: [0; 4],
+            totals: [0; 5],
+            now: playback.read(cx).now.as_ref().map(|s| s.video_id.clone()),
             kind: None,
             sort,
             list_view,
@@ -958,7 +937,7 @@ impl FolderPage {
                     id: k.id.clone(),
                     name: k.name.clone(),
                     count: size(&all, k, lib),
-                    pics: pictures(&all, k, lib),
+                    cover: k.cover.clone(),
                 })
                 .collect()
         } else {
@@ -978,11 +957,12 @@ impl FolderPage {
         }
         let headed = parts.len() > 1;
         for k in parts {
-            if headed {
+            // Songs always say what they are: their heading holds Play all and Shuffle.
+            if headed || k == Kind::Songs {
                 rows.push(Row::Heading(k));
             }
             let n = self.len(k);
-            if self.list_view {
+            if self.list_view || k == Kind::Songs {
                 rows.extend((0..n).map(|i| Row::Line(k, i)));
             } else {
                 rows.extend((0..n.div_ceil(self.cols)).map(|r| Row::Grid(k, r)));
@@ -1033,6 +1013,7 @@ impl FolderPage {
             Row::Head => return self.head(window, cx),
             Row::Heading(k) => self.heading(k, cx),
             Row::Grid(k, r) => self.grid(k, r, cx),
+            Row::Line(Kind::Songs, i) => self.song(i, cx),
             Row::Line(k, i) => self.line(k, i, cx),
             Row::Empty => self.empty(cx),
             Row::NoMatch => self.no_match(cx),
@@ -1072,16 +1053,15 @@ impl FolderPage {
                 .child(t("common.nothing_here"))
                 .into_any_element();
         };
-        let pics = pictures(&all, &f, cx.global::<nav::Ui>().library.read(cx));
         let wash =
-            super::detail::wash(pics.first().cloned(), &mut self.wash, &mut self.spent, window, cx);
+            super::detail::wash(f.cover.clone(), &mut self.wash, &mut self.spent, window, cx);
         let width = page_width(window, cx);
         let tools = self.tools(cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (primary, on_primary) = (theme.primary, theme.primary_foreground);
         let (side, r) = (art_side(width), theme::radius_xl());
-        let art = art_frame(r, picture(&f.id, pics, side, r, cx), cx);
+        let art = art_frame(r, picture(&f.id, f.cover.clone(), side, r, cx), cx);
         let size = title_size(title_width(&f.name, window), title_room(width, side), width);
         let head = div()
             .min_w_0()
@@ -1253,11 +1233,45 @@ impl FolderPage {
         )
     }
 
-    /// A part's name and how many it shows, over its cards.
-    fn heading(&self, k: Kind, cx: &App) -> AnyElement {
-        let theme = cx.theme();
+    /// A part's name and how many it shows, over its cards; over the songs, Play all and Shuffle.
+    fn heading(&self, k: Kind, cx: &mut Context<Self>) -> AnyElement {
         let first =
             self.rows.iter().find(|r| matches!(r, Row::Heading(_))) == Some(&Row::Heading(k));
+        let plays = (k == Kind::Songs).then(|| {
+            let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
+            let theme = cx.theme();
+            let (muted, primary, on_primary) =
+                (theme.muted_foreground, theme.primary, theme.primary_foreground);
+            div()
+                .flex_none()
+                .ml_auto()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(icon_button(
+                    "folder-songs-shuffle",
+                    "ShuffleIcon",
+                    18.,
+                    t("common.shuffle_all"),
+                    muted,
+                    cx,
+                    move |_, _, cx| play_from(&a, None, true, cx),
+                ))
+                .child(
+                    solid(
+                        "folder-songs-play",
+                        "PlayIcon",
+                        t("common.play_all"),
+                        primary,
+                        on_primary,
+                        14.,
+                        cx,
+                    )
+                    .h(px(32.))
+                    .on_click(move |_, _, cx| play_from(&b, None, false, cx)),
+                )
+        });
+        let theme = cx.theme();
         div()
             .w_full()
             .px_6()
@@ -1284,7 +1298,41 @@ impl FolderPage {
                     .text_color(theme.muted_foreground)
                     .child(self.len(k).to_string()),
             )
+            .children(plays)
             .into_any_element()
+    }
+
+    /// The folder's songs to play: all of them in the page's order, the filter aside (it finds a
+    /// song, it does not decide what plays after it, as Library's Songs), with its name and picture.
+    fn songs(&self, cx: &App) -> Option<(Vec<SongItem>, String, Option<String>)> {
+        let all = model(cx).read(cx).all.clone();
+        let f = self.folder(&all)?;
+        let lib = cx.global::<nav::Ui>().library.read(cx);
+        let of: Vec<BrowseItem> =
+            shown(f, lib).into_iter().filter(|i| Kind::of(i) == Kind::Songs).collect();
+        let songs = arrange(&of, self.sort, "", &self.recents).iter().map(cards::as_song).collect();
+        Some((songs, f.name.clone(), f.cover.clone()))
+    }
+
+    /// Song `i` of the Songs part: a track row that plays the folder's songs from it, and drags
+    /// into another folder or onto a playlist.
+    fn song(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(item) = self.cards[Kind::Songs as usize - 1].get(i) else {
+            return div().into_any_element();
+        };
+        let song = cards::as_song(item);
+        let (page, id) = (cx.entity().downgrade(), song.video_id.clone());
+        let opts =
+            RowOpts { active: self.now.as_deref() == Some(id.as_str()), ..Default::default() };
+        let row = tracks::track_row(
+            SharedString::from(format!("folder-song-{i}")),
+            &song,
+            opts,
+            tracks::From::List,
+            cx,
+            move |_, cx| play_from(&page, Some(&id), false, cx),
+        );
+        div().w_full().px_6().child(row).into_any_element()
     }
 
     /// Row `r` of a part's cards: folders open their page and take drops, the rest are the
@@ -1345,7 +1393,7 @@ impl FolderPage {
             .flex_col()
             .items_center()
             .gap_3()
-            .child(glyph(72., 0., cx))
+            .child(glyph(72., 0., theme::radius_xl(), cx))
             .child(
                 div()
                     .w_full()
@@ -1488,25 +1536,25 @@ fn crumbs(all: &[Folder], f: &Folder, cx: &App) -> Div {
 
 /// The header's picture. Under the pointer "Change image" fades in over it, through the hover
 /// layer (D24); a click picks a file, and a picture dropped on it from the file manager is taken.
-fn picture(id: &str, pics: Vec<String>, side: f32, r: Pixels, cx: &App) -> AnyElement {
+fn picture(id: &str, own: Option<String>, side: f32, r: Pixels, cx: &App) -> AnyElement {
     let key: ElementId = SharedString::from(format!("folder-picture-{id}")).into();
-    let face = move |pics: &[String], t: f32, cx: &App| {
+    let face = move |own: Option<&str>, t: f32, cx: &App| {
         div()
             .relative()
             .size(px(side))
             .flex_none()
-            .child(mosaic(pics, side, r, cx))
+            .child(art(own, side, r, cx))
             .when(t > 0., |d| d.child(change_veil(t, r)))
     };
     let draw: hover::Draw = {
-        let pics = pics.clone();
-        Rc::new(move |look, _, cx| face(&pics, look.t, cx).into_any_element())
+        let own = own.clone();
+        Rc::new(move |look, _, cx| face(own.as_deref(), look.t, cx).into_any_element())
     };
     let (pick, drop) = (id.to_owned(), id.to_owned());
     let el = div()
         .id(key.clone())
         .cursor_pointer()
-        .child(face(&pics, 0., cx))
+        .child(face(own.as_deref(), 0., cx))
         .drag_over::<ExternalPaths>(|s, _, _, _| s.opacity(0.6))
         .on_drop(move |paths: &ExternalPaths, _, cx| {
             if let Some(p) = paths.paths().first() {
@@ -1515,6 +1563,16 @@ fn picture(id: &str, pics: Vec<String>, side: f32, r: Pixels, cx: &App) -> AnyEl
         })
         .on_click(move |_, _, cx| pick_cover(pick.clone(), cx));
     hover::report(el, key, draw).into_any_element()
+}
+
+/// Plays the folder page's songs from the one `from` (none: the top, or shuffled).
+fn play_from(page: &WeakEntity<FolderPage>, from: Option<&str>, shuffle: bool, cx: &mut App) {
+    let Some((songs, name, art)) = page.upgrade().and_then(|p| p.read(cx).songs(cx)) else {
+        return;
+    };
+    let start = from.and_then(|id| songs.iter().position(|s| s.video_id == id));
+    queue::remember_art(&name, art, cx);
+    super::detail::play_source((songs, None, name, None), start, shuffle, None, cx);
 }
 
 /// A library card on a folder's page, wrapped so it drags into another folder (here or in the
@@ -1529,23 +1587,20 @@ fn dragged(item: &BrowseItem, el: AnyElement, id: SharedString, full: bool) -> A
         .into_any_element()
 }
 
-/// What a folder's card or row does beyond its face: a card or folder dropped on it goes in, it
-/// drags into another, and its menu is a folder's.
+/// What a folder's card or row does beyond its face: a card, a folder or songs dropped on it go
+/// in, it drags into another, and its menu is a folder's.
 fn folder_surface(face: Stateful<Div>, s: &Sub) -> Stateful<Div> {
-    let into = s.id.clone();
+    let (into, songs_into) = (s.id.clone(), s.id.clone());
     let moved = Moved {
         what: Moving::Folder(s.id.clone()),
-        card: SongItem {
-            title: s.name.clone(),
-            thumbnail: s.pics.first().cloned(),
-            ..Default::default()
-        },
+        card: SongItem { title: s.name.clone(), thumbnail: s.cover.clone(), ..Default::default() },
     };
     face.on_drop(move |d: &Moved, _, cx| {
         if takes(&model(cx).read(cx).all, &d.what, &into) {
             move_to(&d.what, Some(&into), cx);
         }
     })
+    .on_drop(move |d: &Dragged, _, cx| put_songs(&d.songs, &songs_into, cx))
     .on_drag(moved, |d, grab, _, cx| cx.new(|_| queue::Ghost { song: d.card.clone(), grab }))
 }
 
@@ -1569,7 +1624,7 @@ fn folder_face(s: &Sub, id: &ElementId, look: Look, live: bool, w: f32, cx: &App
     let (bg, fg, muted) = (theme.background, theme.foreground, theme.muted_foreground);
     let r = theme::radius_lg();
     // On a picture, a small folder in the corner says this opens a folder, not a playlist.
-    let mark = (!s.pics.is_empty()).then(|| {
+    let mark = s.cover.is_some().then(|| {
         div()
             .absolute()
             .top_2()
@@ -1587,7 +1642,7 @@ fn folder_face(s: &Sub, id: &ElementId, look: Look, live: bool, w: f32, cx: &App
         .relative()
         .size(px(w))
         .flex_none()
-        .child(div().absolute().inset_0().child(mosaic(&s.pics, w, r, cx)))
+        .child(div().absolute().inset_0().child(art(s.cover.as_deref(), w, r, cx)))
         .when(!live, |d| d.child(cards::dim(r, look.t)))
         .child(cards::hairline(r, fg))
         .children(mark)
@@ -1661,7 +1716,7 @@ fn line_face(s: &Sub, id: &ElementId, look: Look, live: bool, cx: &App) -> State
                 .relative()
                 .size(px(ART))
                 .flex_none()
-                .child(mosaic(&s.pics, ART, r, cx))
+                .child(art(s.cover.as_deref(), ART, r, cx))
                 .child(cards::hairline(r, fg)),
         )
         .child(

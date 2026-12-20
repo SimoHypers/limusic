@@ -103,6 +103,10 @@ pub fn track_menu(
     }
     let card = super::home::song_card(song.clone());
     menu = super::shortcuts::menu_entry(menu, &card, cx);
+    // A selection's menu files only this row: left out there rather than half-done.
+    if !matches!(from, From::Picked(..)) {
+        menu = super::folders::menu_entry(menu, &card, window, cx);
+    }
     // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
     // bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {

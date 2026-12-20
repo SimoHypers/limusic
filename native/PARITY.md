@@ -100,6 +100,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       page redrawn as an album's header over its colours, its kinds as badges and chips, a filter,
       a sort and grid or list, its folders as cards, Add from library for many at once, and cards
       that drag into other folders from the page
+- [x] Past the Tauri app (D127): songs and videos in folders (from their menu, or dragged onto a
+      folder), played from the folder's page with Play all and Shuffle all; Move to folder on the
+      artist page and for anything not saved; a folder without a picture shows its glyph
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)

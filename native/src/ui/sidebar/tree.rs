@@ -394,6 +394,16 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// Songs dropped on the folder `id`: they go in (D127), the first one's cover flying into the
+    /// folder's tile.
+    fn songs_in(&mut self, id: &str, d: &Dragged, from: Point<Pixels>, cx: &mut Context<Self>) {
+        self.spring = None;
+        let Some(song) = d.songs.first().cloned() else { return };
+        folders::put_songs(&d.songs, id, cx);
+        self.landing = Some(Landing { id: id.to_owned(), at: Instant::now(), from, song });
+        cx.notify();
+    }
+
     /// A card or a folder dropped on a heading: out of its folder. The Folders heading takes a
     /// folder to the top; a kind's heading takes back a card of its kind.
     pub(super) fn drop_out(&mut self, part: Part, d: &Moved, cx: &mut Context<Self>) {
@@ -453,7 +463,7 @@ impl Sidebar {
                 let song = SongItem { thumbnail: Some(c.clone()), ..Default::default() };
                 super::super::widgets::cover(&song, 40., crate::theme::radius_md(), 96, cx)
             }
-            None => folders::glyph(40., open_t.max(peek * 0.6), cx),
+            None => folders::glyph(40., open_t.max(peek * 0.6), crate::theme::radius_md(), cx),
         };
         let id = f.id.clone();
         let rail = self.rail;
@@ -609,7 +619,7 @@ impl Sidebar {
                 let l = self.landing.clone().expect("a flight has its landing");
                 d.child(l.draw(fl, None, rail, inset(f.nest.depth)))
             })
-            // Dragged onto: a card or a folder goes in, songs rest here to spring it open.
+            // Dragged onto: a card, a folder or songs go in; resting here springs it open.
             .drag_over::<Moved>({
                 let id = id.clone();
                 move |s, d, _, cx| {
@@ -628,6 +638,13 @@ impl Sidebar {
                 let id = id.clone();
                 move |this, ev: &DragMoveEvent<Moved>, _, cx| {
                     this.spring_over(&id, ev.bounds.contains(&ev.event.position), cx)
+                }
+            }))
+            .drag_over::<Dragged>(move |s, _, _, _| s.bg(lit))
+            .on_drop(cx.listener({
+                let id = id.clone();
+                move |this, d: &Dragged, window, cx| {
+                    this.songs_in(&id, d, window.mouse_position(), cx)
                 }
             }))
             .on_drag_move::<Dragged>(cx.listener({

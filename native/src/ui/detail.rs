@@ -2017,9 +2017,17 @@ impl DetailPage {
                 }))
         };
         let this = cx.entity().downgrade();
+        let card = BrowseItem {
+            kind: "artist",
+            id: id.clone(),
+            title: name.clone(),
+            subtitle: fact(&a.subscribers),
+            thumbnail: share.thumbnail.clone(),
+            ..header_item()
+        };
         let more = more_button("artist-more", muted, cx, {
             let (block_id, block_name) = (id.clone(), name.clone());
-            move |m, _, _| {
+            move |m, window, cx| {
                 let (shuffle, radio) = (this.clone(), this.clone());
                 let m = m
                     .item(
@@ -2039,6 +2047,9 @@ impl DetailPage {
                     )
                     .separator();
                 let m = super::share::share_entry(m, share.clone());
+                // As every card's menu: a shortcut, and a folder (D127).
+                let m = super::shortcuts::menu_entry(m, &card, cx);
+                let m = super::folders::menu_entry(m, &card, window, cx);
                 // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's browseId
                 // is the strongest key the list takes.
                 if block_name.trim().is_empty() {

@@ -1086,6 +1086,9 @@ fn delete(id: String, busy: std::rc::Rc<std::cell::Cell<bool>>, window: &mut Win
                             l.playlists.retain(|p| p.id != id);
                             cx.notify();
                         });
+                        // The engine took it out of its folder too: a folder keeps what the
+                        // library lacks, so it would linger until the next read.
+                        super::folders::reload(cx);
                         toast::success(cx, t("toasts.playlist_deleted"));
                         nav::go(Page::Library, cx);
                     }

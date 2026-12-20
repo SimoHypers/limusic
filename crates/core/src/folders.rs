@@ -1,10 +1,10 @@
-//! Folders of the library: the listener's own grouping of their playlists, albums and artists,
-//! folders inside folders too. YouTube has nothing like them, so they live on this machine only,
-//! in SQLite under `native_folders` (D5), a card each so the sidebar draws them offline, and they
-//! travel in backups. A card sits in one folder at most: putting it somewhere moves it. Deleting a
-//! folder never deletes what is in it: its cards and folders move up to where it was. A folder may
-//! wear a picture the listener chose, copied into the covers folder; without one the app draws a
-//! mosaic of what it holds.
+//! Folders of the library: the listener's own grouping of their playlists, albums, artists and
+//! songs (videos too), folders inside folders too. YouTube has nothing like them, so they live on
+//! this machine only, in SQLite under `native_folders` (D5), a card each so the sidebar draws them
+//! offline, and they travel in backups. A card sits in one folder at most: putting it somewhere
+//! moves it. Deleting a folder never deletes what is in it: its cards and folders move up to where
+//! it was. A folder may wear a picture the listener chose, copied into the covers folder; without
+//! one the app draws its folder glyph.
 
 use std::path::Path;
 
@@ -48,9 +48,9 @@ pub enum CoverError {
 /// the size it draws, so only the copy on disk is big. Resize on import if 8 MB bothers anyone.
 pub const COVER_MAX: u64 = 8 * 1024 * 1024;
 
-/// What can go in a folder: a library's lists. Songs belong in playlists.
+/// What can go in a folder: a library's lists, and songs and videos.
 pub fn holds(kind: &str) -> bool {
-    matches!(kind, "playlist" | "album" | "artist")
+    matches!(kind, "playlist" | "album" | "artist" | "song")
 }
 
 /// A playlist opened from an import is `PL…`, the library lists it as `VLPL…`.
@@ -339,17 +339,19 @@ mod tests {
         assert_eq!(list(&db)[0].name, "Chill");
         put(&db, &card("playlist", "VLPL1"), Some(&a));
         put(&db, &card("album", "MPRE1"), Some(&a));
-        // Songs are refused, and so is a folder that does not exist.
         put(&db, &card("song", "v1"), Some(&a));
+        // A folder that does not exist is refused, and so is what a folder cannot hold.
         put(&db, &card("artist", "UC1"), Some("nope"));
-        assert_eq!(items(&db, &a), ["VLPL1", "MPRE1"]);
+        put(&db, &card("episode", "e1"), Some(&a));
+        assert_eq!(items(&db, &a), ["VLPL1", "MPRE1", "v1"]);
         assert_eq!(list(&db)[0].items[0].play_count, None);
         // The same playlist by its bare id moves it.
         put(&db, &card("playlist", "PL1"), Some(&b));
-        assert_eq!(items(&db, &a), ["MPRE1"]);
+        assert_eq!(items(&db, &a), ["MPRE1", "v1"]);
         assert_eq!(items(&db, &b), ["PL1"]);
         assert_eq!(holder(&list(&db), "VLPL1").map(|f| f.id.clone()), Some(b.clone()));
         put(&db, &card("album", "MPRE1"), None);
+        put(&db, &card("song", "v1"), None);
         assert!(items(&db, &a).is_empty());
         rename(&db, &a, "Calm");
         rename(&db, &a, "");
@@ -394,7 +396,7 @@ mod tests {
         put_many(&db, &cards, Some(&b));
         put_many(&db, &[card("playlist", "VLPL2")], Some(&b));
         assert!(items(&db, &a).is_empty());
-        assert_eq!(items(&db, &b), ["MPRE1", "PL2", "UC3"]);
+        assert_eq!(items(&db, &b), ["MPRE1", "PL2", "v", "UC3"]);
 
         let dir = std::env::temp_dir().join(format!("limusic-folders-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
