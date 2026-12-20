@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use serde::Serialize;
 
+use crate::ailist;
 use crate::blocklist;
 use crate::clients::YouTubeClient;
 use crate::ctoken;
@@ -133,19 +134,22 @@ impl InnerTube {
         }
     }
 
-    // --- blocked artists (user list, empty by default) -----------------------------------------
+    // --- blocked artists (user list, empty by default) and the AI filter (off by default) -------
     //
     // Same boundary and the same reason as "hide music videos", but a narrower set of surfaces:
     // only what YouTube generates. A playlist, an album, a search and the history are things the
     // user asked for by name, and silently dropping rows out of them is a bug, not a feature.
-    // See plan 046.
+    // See plan 046. The AI filter also folds search and other people's playlists, but on screen,
+    // behind a "hidden, show" line, so those rows arrive here whole (`InnerTube::ai_song`).
 
     fn drop_blocked_songs(&self, items: &mut Vec<SongItem>, keep: Option<&str>) {
         blocklist::retain_songs(items, &self.blocked(), keep);
+        ailist::retain_songs(items, &self.ai(), keep);
     }
 
     fn drop_blocked_cards(&self, items: &mut Vec<BrowseItem>) {
         blocklist::retain_cards(items, &self.blocked());
+        ailist::retain_cards(items, &self.ai());
     }
 
     /// Search songs only (`FILTER_SONG`). context/08.
@@ -245,8 +249,8 @@ impl InnerTube {
     ) -> Result<Vec<browse::LiveVideo>, Error> {
         let value = self.search_raw(client, query, Some(FILTER_LIVE_NOW), false).await?;
         let mut live = browse::parse_live_search(&value);
-        let blocked = self.blocked();
-        live.retain(|l| !blocked.blocks_card(&l.item));
+        let (blocked, ai) = (self.blocked(), self.ai());
+        live.retain(|l| !blocked.blocks_card(&l.item) && ai.card(&l.item) != ailist::Ai::Hide);
         Ok(live)
     }
 

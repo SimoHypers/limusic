@@ -151,6 +151,10 @@ fn main() {
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
+    // Hide AI-generated music: the native app's own (`limusic_core::aifilter`), so it starts here
+    // and not in the engine the classic app shares.
+    limusic_core::aifilter::apply(&state);
+    limusic_core::aifilter::spawn(state.clone());
     {
         let st = state.clone();
         std::thread::spawn(move || autostart::sync(&st.db));

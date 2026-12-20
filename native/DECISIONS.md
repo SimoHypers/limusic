@@ -2459,3 +2459,29 @@ leaves classic starting as usual (D119's three seconds), and uninstalling Limusi
 removes the program `native_exe` names, so classic stops handing launches over.
 **Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
 from a beta user off Linux is fixed in a beta before anything else on that platform.
+
+### D128. Hide AI-generated music: native only, off by default, lists from our server (2026-12-20, maintainer)
+
+The most requested idea in Discussions (#875). One switch, off by default (the maintainer's call),
+and only in the native app: its settings are `native_` keys and the native app starts it itself
+(`limusic_core::aifilter::apply` and `spawn` in `main.rs`), because the classic app shares the
+engine's startup and must not filter with no switch to turn it off.
+
+- **What counts as AI:** two community lists, rebuilt daily by the Limusic lyrics server
+  (`/v1/ai/channels.bin`, `/v1/ai/names.bin`; format in that server's README). AiSList's channel
+  ids (about 88,000) match by id, so a renamed channel still matches and a real artist with the
+  same name never does. SoundProof's verified AI artists (about 1,400) match by name; names of 5
+  characters or fewer are only marked, never hidden, and a name SoundProof verified as human is
+  never listed. The apps never read the upstream files: a renamed file or a bad batch is fixed on
+  the server the same day, and the server refuses a day that moves a list by more than a
+  twentieth. No guessing from upload volume: it needs a YouTube request per artist and catches
+  prolific real artists.
+- **Where it hides:** what YouTube picks (Home, radio, autoplay, mixes, Explore, moods, an
+  artist's related shelves) loses AI rows at the fetch, beside blocked artists. Search and other
+  people's playlists fold them on screen behind a "N songs from AI artists hidden, show" line.
+  The listener's own library, playlists, liked songs, history and local files never hide a row:
+  they badge it. A song the listener picked (a radio's seed, the one playing) is never removed.
+- **Corrections:** "Not AI" on an artist beats every list for that artist; "Mark as AI" hides one
+  the lists missed. Both are the listener's, kept in `native_ai_allowed` and `native_ai_marked`.
+- **Licences:** the two lists stay two files (CC BY-NC 4.0 and ODbL 1.0 must not be merged), and
+  Settings credits both.
