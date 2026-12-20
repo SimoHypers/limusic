@@ -119,7 +119,7 @@ pub fn fold_line(
 }
 
 /// Mark as AI from a menu (offered only while the filter is on): hidden from here on, their
-/// upcoming songs out of the queue as a block takes them, the page on screen fetched again, and
+/// upcoming songs out of the queue (by channel), the page on screen fetched again, and
 /// the toast offering AiSList's form for the channel it missed.
 pub fn mark(cx: &mut App, id: Option<String>, name: String) {
     let name = name.trim().to_owned();
@@ -129,12 +129,16 @@ pub fn mark(cx: &mut App, id: Option<String>, name: String) {
     let id = id.filter(|i| !i.is_empty());
     let st = nav::state(cx);
     aifilter::mark(&st.db, BlockedArtist { id: id.clone(), name: name.clone() });
-    let one = innertube::BlockList::new([(id.clone(), name.clone())]);
+    // By channel id only: a name would also take another artist of the same name out of the
+    // queue. A row that links no channel leaves the queue alone.
+    let one = id.clone().map(|id| innertube::BlockList::new([(Some(id), String::new())]));
     nav::try_run_then(
         cx,
         move |st| async move {
             aifilter::apply(&st);
-            st.purge_blocked(&one).await;
+            if let Some(one) = one {
+                st.purge_blocked(&one).await;
+            }
             Ok((None, ()))
         },
         |cx, ()| {

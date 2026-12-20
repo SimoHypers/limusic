@@ -237,25 +237,28 @@ impl Settings {
             }
             _ => t("settings.playback.ai_status_empty"),
         };
-        let line = |s: String| div().text_xs().line_height(px(19.5)).text_color(muted).child(s);
-        let links = div()
+        // The licences ride on the links: credited, without a paragraph under the switch.
+        let link = |id, name: &str, url, licence| {
+            small_ghost(id, name.into(), Some("LinkSquare02Icon"), cx, move |cx| cx.open_url(url))
+                .tooltip(t(licence))
+        };
+        let head = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_1()
-            .child(small_ghost(
+            .gap_x_2()
+            .child(div().min_w_0().text_xs().text_color(muted).child(status))
+            .child(link(
                 "ai-aislist",
-                "AiSList".into(),
-                Some("LinkSquare02Icon"),
-                cx,
-                |cx| cx.open_url(AISLIST_URL),
+                "AiSList",
+                AISLIST_URL,
+                "settings.playback.ai_licence_aislist",
             ))
-            .child(small_ghost(
+            .child(link(
                 "ai-soundproof",
-                "SoundProof".into(),
-                Some("LinkSquare02Icon"),
-                cx,
-                |cx| cx.open_url(SOUNDPROOF_URL),
+                "SoundProof",
+                SOUNDPROOF_URL,
+                "settings.playback.ai_licence_soundproof",
             ));
         let db = &self.state.db;
         let entries = aifilter::marked(db)
@@ -297,26 +300,12 @@ impl Settings {
                     )
             })
             .collect();
-        let corrections = if lines.is_empty() {
-            line(t("settings.playback.ai_corrections_empty")).into_any_element()
-        } else {
-            div().flex().flex_col().gap_2().children(lines).into_any_element()
-        };
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .max_w(px(560.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(line(status))
-                    .child(line(t("settings.playback.ai_credits")))
-                    .child(links),
-            )
-            .child(corrections)
+            .gap_2()
+            .child(head)
+            .when(!lines.is_empty(), |d| d.child(div().flex().flex_col().gap_2().children(lines)))
             .into_any_element()
     }
 
