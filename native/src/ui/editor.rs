@@ -1695,6 +1695,38 @@ pub(super) fn drafts(st: &AppState) -> Vec<DraftInfo> {
     out
 }
 
+/// The song of each draft in `ids` (drafts the Tauri app saved before it kept the song): from
+/// this device's history, else one `next`. Ten lookups a pass, one at a time.
+pub(super) async fn find_songs(
+    st: Arc<AppState>,
+    ids: Vec<String>,
+) -> Vec<(String, innertube::SongItem)> {
+    let (mut out, mut asked) = (Vec::new(), 0);
+    for id in ids {
+        let song = match limusic_core::pages::heard(&st, &id) {
+            Some(s) => Some(s),
+            // shortcut: the rest wait for the next visit; a pacing gate if drafts number hundreds.
+            None if asked < 10 => {
+                asked += 1;
+                limusic_core::pages::song(&st, &id).await
+            }
+            None => None,
+        };
+        out.extend(song.filter(|s| !s.title.is_empty()).map(|s| (id, s)));
+    }
+    out
+}
+
+/// Writes `song` into its draft so it is looked up once. On the UI thread, as the editor's own
+/// writes are, so neither lands over the other; the lines and `savedAt` stay as they were.
+pub(super) fn name_draft(st: &AppState, video_id: &str, song: &innertube::SongItem) {
+    let Some(path) = draft_path(st, video_id) else { return };
+    let text = std::fs::read_to_string(&path).ok();
+    let Some(mut v) = text.and_then(|t| serde_json::from_str(&t).ok()) else { return };
+    model::name(&mut v, &song.title, &song.artists, song.thumbnail.as_deref());
+    let _ = write_draft(&path, &v.to_string());
+}
+
 pub(super) fn delete_draft(st: &AppState, video_id: &str) {
     if let Some(p) = draft_path(st, video_id) {
         let _ = std::fs::remove_file(p);
@@ -1736,7 +1768,8 @@ pub(super) fn song_for(video_id: &str, st: &AppState, playback: &Playback) -> Op
 
 /// What this device last played the song as fills what its opener left out (`fill`).
 fn heard(mut s: Song, st: &AppState) -> Song {
-    let gaps = s.thumbnail.is_none() || s.album.is_none() || s.duration.is_none();
+    let gaps =
+        s.title.is_empty() || s.thumbnail.is_none() || s.album.is_none() || s.duration.is_none();
     if let Some(row) = gaps.then(|| limusic_core::pages::heard(st, &s.video_id)).flatten() {
         fill(&mut s, row);
     }
@@ -1746,6 +1779,10 @@ fn heard(mut s: Song, st: &AppState) -> Song {
 /// The song's own row fills what its opener left out: a lyric from the service's list comes with
 /// no cover, album or length, and the lyrics lookup matches on the last two.
 fn fill(s: &mut Song, row: innertube::SongItem) {
+    if s.title.is_empty() {
+        s.title = row.title;
+        s.artists = row.artists;
+    }
     s.thumbnail = s.thumbnail.take().or(row.thumbnail);
     s.album = s.album.take().or(row.album);
     s.duration = s.duration.or(row.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
