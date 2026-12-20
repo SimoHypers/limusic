@@ -1,13 +1,18 @@
-//! Settings ▸ About: what Limusic is and which version this is, where to get help or chip in, and
-//! the bug form.
+//! Settings ▸ About: what Limusic is and which version this is, where to get help or chip in, the
+//! diagnostics a bug report needs, and the bug form.
 
-use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, Context, FontWeight, Window};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, px, App, ClipboardItem, Context,
+    FontWeight, Window,
+};
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon};
+use limusic_core::db::Db;
+use limusic_core::diagnostics;
 
 use super::super::tracks::Hi;
-use super::super::updates;
 use super::super::widgets;
+use super::super::{nav, toast, updates};
 use super::rows::{Row, Section};
 use super::Settings;
 use crate::i18n::{t, tf};
@@ -17,8 +22,6 @@ use crate::theme;
 pub(in crate::ui) const DISCORD_URL: &str = "https://discord.gg/jWWydPV3FF";
 const KOFI_URL: &str = "https://ko-fi.com/simohypers";
 
-// shortcut: no Copy or Save diagnostics rows yet: the report (`src-tauri/src/diagnostics.rs`) and
-// its redaction live in the Tauri app. Move them into core, then add the rows.
 impl Settings {
     pub(super) fn about(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
         let version = crate::version();
@@ -80,7 +83,24 @@ impl Settings {
             .primary()
             .px_3()
             .label(t("settings.about.report_issue_button"))
-            .on_click(move |_, _, cx| cx.open_url(&bug_form(&version)));
+            .on_click(move |_, _, cx| {
+                let version = version.clone();
+                off_main(
+                    cx,
+                    |db| Ok(diagnostics::redact(&header(db))),
+                    move |system, cx| cx.open_url(&bug_form(&version, &system)),
+                )
+            });
+        let copy = widgets::button("diagnostics-copy")
+            .secondary()
+            .px_3()
+            .label(t("settings.about.copy"))
+            .on_click(|_, _, cx| copy_diagnostics(cx));
+        let save = widgets::button("diagnostics-save")
+            .secondary()
+            .px_3()
+            .label(t("common.save"))
+            .on_click(|_, _, cx| save_diagnostics(cx));
         vec![
             Section::bare(hero),
             Section::new(
@@ -136,9 +156,18 @@ impl Settings {
             ),
             Section::new(
                 "settings.sections.report",
-                vec![Row::new("settings.about.report_issue")
-                    .hint("settings.about.report_issue_hint")
-                    .control(report)],
+                vec![
+                    Row::new("settings.about.diagnostics")
+                        .hint("settings.about.diagnostics_hint")
+                        .tall()
+                        .control(copy),
+                    Row::new("settings.about.diagnostics_save")
+                        .hint("settings.about.diagnostics_save_hint")
+                        .control(save),
+                    Row::new("settings.about.report_issue")
+                        .hint("settings.about.report_issue_hint")
+                        .control(report),
+                ],
             ),
         ]
     }
@@ -207,10 +236,85 @@ fn back_row(cx: &Context<Settings>) -> Row {
     }
 }
 
-/// GitHub's bug form with the version and system filled in: its prefill reaches `input` and
-/// `textarea` fields only, so "Which system?" stays the user's one click.
-fn bug_form(version: &str) -> String {
-    let system = format!("{} {} (native GPUI build)", std::env::consts::OS, std::env::consts::ARCH);
+/// This app's diagnostics header, unredacted: which build and how it was installed, then the
+/// lines both apps share (system, settings, env).
+fn header(db: &Db) -> String {
+    let kind = if cfg!(debug_assertions) {
+        "dev build"
+    } else if crate::update::can_install() {
+        "installed, updates itself"
+    } else if crate::update::installed().is_some() {
+        "installed, cannot update itself"
+    } else {
+        "test build"
+    };
+    format!(
+        "{} {} ({} {}, {kind})\n{}{}",
+        crate::APP_NAME,
+        crate::version(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        diagnostics::system(),
+        diagnostics::settings(db),
+    )
+}
+
+/// The whole report: the header, then the tail of this app's log (and of the previous run's).
+fn report(db: &Db) -> String {
+    diagnostics::report(&header(db), &crate::data_dir(), "limusic-native", crate::uptime())
+}
+
+/// Runs `work` off the main thread (the report reads the log and redacts up to 60,000 characters),
+/// then `done` with what it made, or a toast with what failed.
+fn off_main<R: Send + 'static>(
+    cx: &mut App,
+    work: impl FnOnce(&Db) -> Result<R, String> + Send + 'static,
+    done: impl FnOnce(R, &mut App) + 'static,
+) {
+    let db = nav::state(cx).db.clone();
+    let task = limusic_core::rt::spawn_blocking(move || work(&db));
+    cx.spawn(async move |cx| {
+        let made = task.await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = cx.update(|cx| match made {
+            Ok(r) => done(r, cx),
+            Err(e) => toast::error(cx, e),
+        });
+    })
+    .detach();
+}
+
+fn copy_diagnostics(cx: &mut App) {
+    off_main(
+        cx,
+        |db| Ok(report(db)),
+        |text, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            toast::success(cx, t("settings.about.diagnostics_copied_toast"));
+        },
+    );
+}
+
+fn save_diagnostics(cx: &mut App) {
+    let name = format!("limusic-diagnostics-{}.txt", chrono::Local::now().format("%Y-%m-%d"));
+    let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(|| ".".into());
+    let target = cx.prompt_for_new_path(&dir, Some(&name));
+    cx.spawn(async move |cx| {
+        // The save prompt was closed: nothing to do.
+        let Ok(Ok(Some(path))) = target.await else { return };
+        let _ = cx.update(|cx| {
+            off_main(
+                cx,
+                move |db| std::fs::write(&path, report(db)).map_err(|e| e.to_string()),
+                |(), cx| toast::success(cx, t("settings.about.diagnostics_saved_toast")),
+            )
+        });
+    })
+    .detach();
+}
+
+/// GitHub's bug form with the version and `system` (the redacted header) filled in: its prefill
+/// reaches `input` and `textarea` fields only, so "Which system?" stays the user's one click.
+fn bug_form(version: &str, system: &str) -> String {
     let q = |s: &str| {
         s.bytes()
             .map(|b| match b {
@@ -224,6 +328,6 @@ fn bug_form(version: &str) -> String {
     format!(
         "https://github.com/SimoHypers/limusic/issues/new?template=bug_report.yml&version={}&system={}",
         q(version),
-        q(&system)
+        q(system)
     )
 }

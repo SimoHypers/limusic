@@ -12,6 +12,7 @@ pub mod cipher;
 pub mod comments;
 pub mod db;
 pub mod devicelink;
+pub mod diagnostics;
 pub mod discord;
 pub mod home_layout;
 pub mod host;

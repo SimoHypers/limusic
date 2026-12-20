@@ -521,7 +521,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::About,
         Some("settings.sections.report"),
-        &[("settings.about.report_issue", Some("settings.about.report_issue_hint"), None)],
+        &[
+            ("settings.about.diagnostics", Some("settings.about.diagnostics_hint"), None),
+            ("settings.about.diagnostics_save", Some("settings.about.diagnostics_save_hint"), None),
+            ("settings.about.report_issue", Some("settings.about.report_issue_hint"), None),
+        ],
     ),
 ];
 
