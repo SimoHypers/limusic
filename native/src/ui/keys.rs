@@ -495,8 +495,8 @@ impl Shell {
                     g.update(cx, |g, cx| g.load(cx));
                 }
             }
-            // A draft is not something to fetch again.
-            Page::Editor(_) => {}
+            // A draft and a folder are not something to fetch again.
+            Page::Editor(_) | Page::Folder(_) => {}
             Page::Team => {
                 if let Some(p) = &self.team {
                     p.update(cx, |p, cx| p.refresh(cx));

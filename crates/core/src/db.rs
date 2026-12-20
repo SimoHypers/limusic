@@ -1361,6 +1361,7 @@ impl Db {
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
         let _ = crate::recents::forget_in(&conn, playlist_id);
         let _ = crate::shortcuts::forget_in(&conn, playlist_id);
+        let _ = crate::folders::forget_in(&conn, playlist_id);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An

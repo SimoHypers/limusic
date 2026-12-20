@@ -2625,5 +2625,28 @@
 		"count": "{count} items",
 		"count_one": "1 item",
 		"count_filtered": "{count} of {total}"
+	},
+	"folders": {
+		"title": "Folders",
+		"new": "New folder",
+		"new_inside": "New folder inside",
+		"new_desc": "Group your playlists, albums and artists. Folders stay on this computer.",
+		"name_placeholder": "Folder name",
+		"rename": "Rename folder",
+		"delete": "Delete folder",
+		"delete_confirm": "Delete “{name}”?",
+		"delete_desc": "What’s inside moves back to where the folder was. Nothing else is deleted.",
+		"move_to": "Move to folder",
+		"top": "Out of folders",
+		"take_out": "Remove from folder",
+		"open": "Open folder",
+		"count": "{count} items",
+		"count_one": "1 item",
+		"empty": "Empty",
+		"moved": "Moved to {name}",
+		"taken_out": "Removed from {name}",
+		"empty_title": "Nothing in this folder yet",
+		"empty_hint": "Drag playlists, albums or artists onto it in the sidebar, or pick Move to folder in their menu.",
+		"subfolders": "Folders inside"
 	}
 }

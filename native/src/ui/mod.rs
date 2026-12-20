@@ -25,6 +25,7 @@ mod devices;
 mod editor;
 mod effects;
 mod episode;
+mod folders;
 mod grid;
 mod history;
 mod home;
@@ -168,6 +169,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
     shortcuts::init(&state, cx);
+    folders::init(&state, cx);
     hotkeys::init(&state, cx);
     zoom::init(cx);
 
@@ -851,6 +853,8 @@ pub struct Shell {
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
     grid: Option<Entity<GridPage>>,
+    /// The folder page on screen, or the last one shown.
+    folder: Option<Entity<folders::FolderPage>>,
     /// The lyric editor while it is the page; dropped (its draft saved) when it is left.
     editor: Option<Entity<editor::Editor>>,
     /// The lyrics team, made the first time it is opened.
@@ -1093,6 +1097,7 @@ impl Shell {
             history,
             stats,
             grid: None,
+            folder: None,
             editor: None,
             team: None,
             review: None,
@@ -1217,6 +1222,12 @@ impl Shell {
                 if self.grid.as_ref().is_none_or(|g| *g.read(cx).page() != page) {
                     let state = self.state.clone();
                     self.grid = Some(cx.new(|cx| GridPage::new(state, page, window, cx)));
+                }
+            }
+            Page::Folder(id) => {
+                if self.folder.as_ref().is_none_or(|f| f.read(cx).id() != id) {
+                    let id = id.clone();
+                    self.folder = Some(cx.new(|cx| folders::FolderPage::new(id, cx)));
                 }
             }
             Page::Review => match &self.review {
@@ -1571,6 +1582,9 @@ impl Render for Shell {
             }
             (Page::Grid { .. }, _) => {
                 self.grid.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Folder(_), _) => {
+                self.folder.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             (Page::Editor(_), _) => {
                 self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)

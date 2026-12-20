@@ -2474,3 +2474,32 @@ check in the sidebar's sort menu came first; the maintainer moved it to Settings
 covers every screen.
 **Binds:** a new surface that lists the library's playlists, Jump back in or Home's feed filters
 its cards through `model::hidden` (SCREENS.md rule 22).
+
+### D124. Folders group the library's lists in the sidebar and on a page, kept on this machine (2026-12-20, maintainer's brief, picks from three choices)
+**Decision:** the listener files playlists, albums and artists into folders, and folders into
+folders; songs stay in playlists. The engine keeps them (`limusic_core::folders`, `native_folders`,
+a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
+one folder at most and leaves its kind's part of the sidebar while it does. Deleting a folder
+deletes nothing in it: what it held moves up to where it was, and it asks first only when it holds
+something. The sidebar shows them as a part of their own between Recently played and Playlists:
+folders first, A to Z, then cards in the playlists' sort, each level stepped in 14 px with a line
+down its gutter. A folder's row opens and shuts it (remembered, `native_sidebar_folders_open`): its
+rows grow in one after another, 18 ms apart, as a drawer unfolds, and fold away together at the
+fast duration as it shuts; the chevron turns and the glyph opens with it. A folder made inside a
+shut one opens the way to it and grows in. The tile's arrow, a double click or the menu opens the
+folder's page: a mosaic of four covers (its first cover with fewer, the glyph when empty), the
+folders it sits in as links, the name, its size, Rename and the ⋯, the folders inside as chips, its
+cards as a grid. A card or a folder dragged onto a folder goes in, its cover flying into the tile
+as a song does onto a playlist (D73); a drag resting on a shut folder lifts the lid, then springs
+it open after 650 ms, songs too, so a playlist inside stays a drop target. A heading takes a drag
+back out. Every card's menu has Move to folder (a new folder, the tree, out of folders); a folder's
+has Open, New folder inside, Rename, Move to folder and Delete. The rail shows the top folders as
+tiles that open their page. No Play on a folder: it would ask YouTube for every list in it at once.
+**Why:** the maintainer asked for folders like Spotify's or Apple Music's, perfect to use, with
+motion as they open and close; and picked lists plus folders over loose songs (a folder of songs
+is a playlist with no order and no play), the sidebar and a page over folder cards in the Library
+page too, and no folder Play for now.
+**Binds:** a new place that lists the library leaves out what `folders::held` names, or shows the
+folders. A tree row that changes height does it through `Sidebar::reveal`, which the list measures
+again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
+the sidebar scrolls it, and the menus do the job until a long press starts a drag.

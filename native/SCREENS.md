@@ -124,6 +124,7 @@ the pinned crate.
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
+| A card filed in a folder, a folder's page | `folders::menu_entry` in a card's menu (cards' and the sidebar's carry it), `folders::move_to`, `nav::go(Page::Folder(id))`; a list of the library leaves out what `folders::held` names (D124) |
 | Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
@@ -792,6 +793,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A row's status that a later answer changes fades in with `motion::arrive` keyed by the row's
   identity (the video id), never its index.** Keyed by index, deleting one row shifts the rest and
   every row below it fades in again (lyric drafts, 2026-12-20).
+- **A `list` row that grows or shrinks clips itself to a height that follows the motion, and the
+  view calls `ListState::remeasure_items` over the moving rows each frame, then once more when they
+  stop.** The list keeps the height it measured last: a row left at 98% stays 51 px. A row that
+  folds away stays in the list until its fold ends (`sidebar/tree.rs`, D124).
 - **GPUI keeps a failed picture until the app quits.** `covers::load` gives a failure other than
   an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
   lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
