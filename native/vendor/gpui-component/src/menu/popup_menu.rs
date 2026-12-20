@@ -48,6 +48,8 @@ pub enum PopupMenuItem {
         disabled: bool,
         checked: bool,
         is_link: bool,
+        /// LIMUSIC: deletes, removes or clears (D125).
+        danger: bool,
         action: Option<Box<dyn Action>>,
         // For link item
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -110,8 +112,18 @@ impl PopupMenuItem {
             checked: false,
             action: None,
             is_link: false,
+            danger: false,
             handler: None,
         }
+    }
+
+    /// LIMUSIC: an entry that deletes, removes or clears: its icon in the theme's danger, and the
+    /// danger's wash and ink while it is lit (D125). Only for [`PopupMenuItem::Item`].
+    pub fn danger(mut self, on: bool) -> Self {
+        if let PopupMenuItem::Item { danger, .. } = &mut self {
+            *danger = on;
+        }
+        self
     }
 
     /// Create a new menu item with custom element render.
@@ -254,6 +266,7 @@ impl PopupMenuItem {
             checked: false,
             action: None,
             is_link: true,
+            danger: false,
             handler: Some(Rc::new(move |_, _, cx| cx.open_url(&href))),
         }
     }
@@ -1485,13 +1498,18 @@ impl PopupMenu {
                 action,
                 disabled,
                 is_link,
+                danger,
                 ..
             } => {
+                let icon = match *danger && !*disabled {
+                    true => icon.clone().map(|i| i.text_color(cx.theme().danger)),
+                    false => icon.clone(),
+                };
                 let show_link_icon = *is_link && self.external_link_icon;
                 let action = action.as_ref().map(|action| action.boxed_clone());
                 let key = self.render_key_binding(action, window, cx);
 
-                this.when(!disabled, |this| {
+                this.danger(*danger).when(!disabled, |this| {
                     this.on_click(cx.listener(move |this, event, window, cx| {
                         this.on_click(ix, event, window, cx)
                     }))

@@ -1373,13 +1373,7 @@ impl DetailPage {
     /// the artist with their picture, the album's facts as badges, the description, then Play,
     /// Shuffle, select and the ⋮, the filter at the row's end.
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let thumb = match &self.data {
-            Some(Data::Album(a)) => a.thumbnail.clone(),
-            _ => None,
-        };
-        // from-background via-background/75 to-background/40, bottom to top.
-        let fade = |_: f32, v: f32| if v > 0.5 { 0.75 + 0.5 * (v - 0.5) } else { 0.4 + 0.7 * v };
-        let wash = self.wash_art(thumb, 240., 40., 0.5, fade, window, cx);
+        let wash = self.wash_art(window, cx);
         let filter = self.filter_box("common.search_this_album", window, cx);
         let width = page_width(window, cx);
         let plays = self.your_plays();
@@ -1516,49 +1510,15 @@ impl DetailPage {
         (n > 0).then_some(n)
     }
 
-    /// The header's wash: `thumb` blurred as `blur` CSS pixels blur it, at `alpha` under `fade`
-    /// (`room::wash`), baked for the page's width in steps and stretched over the header, whose
-    /// height `h` it guesses: nothing in it is sharp. The album's is `thumb(.., 96)` at 50%,
-    /// `blur-2xl`, under its fade; a playlist's blurred backdrop (#461) is the cover whole at 24 px,
-    /// its two fades drawn over it. Until a new cover has loaded the last one stays.
-    #[allow(clippy::too_many_arguments)]
+    /// The album's wash, see [`wash`].
     fn wash_art(
         &mut self,
-        thumb: Option<String>,
-        h: f32,
-        blur: f32,
-        alpha: f32,
-        fade: fn(f32, f32) -> f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
-        thumb.as_ref()?;
-        let song = SongItem { thumbnail: thumb, ..Default::default() };
-        let bg = cx.theme().background.to_rgb();
-        let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window))
-            / 128.)
-            .round()
-            .max(4.)
-            * 128.;
-        let key = motion::hash((
-            &song.thumbnail,
-            width as u32,
-            h as u32,
-            [bg.r, bg.g, bg.b].map(f32::to_bits),
-        ));
-        let stale = self.wash.as_ref().is_none_or(|(k, _)| *k != key);
-        let cover = stale.then(|| motion::resolve(&cover_src(&song, 120), window, cx)).flatten();
-        if let Some(cover) = cover {
-            let art = cover
-                .and_then(|c| room::rgba(&c))
-                .map(|c| (key, room::wash_at(&c, bg, width, h, blur, alpha, fade)));
-            if let Some((_, old)) = std::mem::replace(&mut self.wash, art) {
-                if let Some(older) = self.spent.replace(old) {
-                    let _ = window.drop_image(older);
-                }
-            }
-        }
-        self.wash.as_ref().map(|(_, a)| a.clone())
+        let Some(Data::Album(a)) = &self.data else { return None };
+        let thumbnail = a.thumbnail.clone();
+        wash(thumbnail, &mut self.wash, &mut self.spent, window, cx)
     }
 
     /// A playlist's backdrop: its own cover; a cover nobody picked (YouTube's collage, a local
@@ -1579,7 +1539,17 @@ impl DetailPage {
         }
         // The header's height at its minimum, in steps so a resize re-bakes now and then.
         let h = (f32::from(window.viewport_size().height) * 0.38 / 64.).round().max(2.) * 64.;
-        let art = self.wash_art(Some(url), h, 24., 1., |_, _| 0., window, cx)?;
+        let art = wash_with(
+            Some(url),
+            h,
+            24.,
+            1.,
+            |_, _| 0.,
+            &mut self.wash,
+            &mut self.spent,
+            window,
+            cx,
+        )?;
         Some(
             div().absolute().inset_0().child(
                 canvas(
@@ -1780,7 +1750,7 @@ impl DetailPage {
                     };
                     match mine.clone() {
                         Some((id, name)) => {
-                            super::playlists::owner_items(m, page.clone(), id, name, cx)
+                            super::playlists::owner_items(m, page.clone(), id, name)
                         }
                         None => m,
                     }
@@ -2079,9 +2049,17 @@ impl DetailPage {
                 }))
         };
         let this = cx.entity().downgrade();
+        let card = BrowseItem {
+            kind: "artist",
+            id: id.clone(),
+            title: name.clone(),
+            subtitle: fact(&a.subscribers),
+            thumbnail: share.thumbnail.clone(),
+            ..header_item()
+        };
         let more = more_button("artist-more", muted, cx, {
             let (block_id, block_name) = (id.clone(), name.clone());
-            move |m, _, _| {
+            move |m, window, cx| {
                 let (shuffle, radio) = (this.clone(), this.clone());
                 let m = m
                     .item(
@@ -2101,6 +2079,9 @@ impl DetailPage {
                     )
                     .separator();
                 let m = super::share::share_entry(m, share.clone());
+                // As every card's menu: a shortcut, and a folder (D127).
+                let m = super::shortcuts::menu_entry(m, &card, cx);
+                let m = super::folders::menu_entry(m, &card, window, cx);
                 // The web's artist ⋮ (`routes/artist`), signed in or not: the channel's browseId
                 // is the strongest key the list takes.
                 if block_name.trim().is_empty() {
@@ -2578,7 +2559,7 @@ impl DetailPage {
 /// cut after two lines. The line is 1.2 of the size: the cut clips to the lines, and a tighter
 /// one shaved the tails off g, y and p. GPUI has no letter spacing or text shadow, so no
 /// `tracking-tight` or `drop-shadow`.
-fn title(text: String, size: f32) -> Div {
+pub(super) fn title(text: String, size: f32) -> Div {
     let line = (size * 1.2).round();
     div()
         .font_family(theme::heading())
@@ -2591,7 +2572,7 @@ fn title(text: String, size: f32) -> Div {
 }
 
 /// From this page width the cover sits beside everything; under it, beside the title alone.
-const WIDE: f32 = 1000.;
+pub(super) const WIDE: f32 = 1000.;
 
 /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461), off unless
 /// turned on. The web keeps it in its localStorage, so this app keeps its own (D5).
@@ -2610,7 +2591,7 @@ pub(super) fn page_width(window: &Window, cx: &App) -> f32 {
 
 /// An album's or playlist's cover: wide, a quarter of the page (250 to 320 px); compact, 184
 /// beside the title, or 120 on the narrowest pages.
-fn art_side(width: f32) -> f32 {
+pub(super) fn art_side(width: f32) -> f32 {
     match width {
         w if w >= WIDE => (w * 0.25).clamp(250., 320.),
         w if w >= 560. => 184.,
@@ -2621,7 +2602,7 @@ fn art_side(width: f32) -> f32 {
 /// A header's cover, lifted off the page: a close shadow and a wide soft one all round, and a
 /// hairline of the foreground over the picture's edge, which reads as a lighter rim of the
 /// cover's own colour (the border has to sit over the picture: GPUI paints it under children).
-fn art_frame(r: Pixels, art: impl IntoElement, cx: &App) -> Div {
+pub(super) fn art_frame(r: Pixels, art: impl IntoElement, cx: &App) -> Div {
     let shadow = |y: f32, blur: f32, a: f32| BoxShadow {
         color: gpui::black().opacity(a),
         offset: point(px(0.), px(y)),
@@ -2646,12 +2627,12 @@ fn art_frame(r: Pixels, art: impl IntoElement, cx: &App) -> Div {
 }
 
 /// The width the title has beside the cover: the page less its padding, the cover and the gap.
-fn title_room(width: f32, side: f32) -> f32 {
+pub(super) fn title_room(width: f32, side: f32) -> f32 {
     width - 48. - side - if width >= WIDE { 24. } else { 20. }
 }
 
 /// The title's width on one line at 64 px in the heading face, bold. Other sizes scale it.
-fn title_width(text: &str, window: &Window) -> f32 {
+pub(super) fn title_width(text: &str, window: &Window) -> f32 {
     let line = text.replace('\n', " ");
     let run = TextRun {
         len: line.len(),
@@ -2670,7 +2651,7 @@ fn title_width(text: &str, window: &Window) -> f32 {
 /// The title's size from its width at 64 px: the largest display size whose one line fits
 /// `room`, else the largest whose two lines do (a wrap wastes some of the second), else the
 /// smallest, cut after two lines. A compact page tops out at 44.
-fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
+pub(super) fn title_size(at_64: f32, room: f32, width: f32) -> f32 {
     let max = if width >= WIDE { 64. } else { 44. };
     let fits = |s: &f32, lines: f32| *s <= max && at_64 * s / 64. <= room * lines;
     [64., 56., 48., 44., 40.]
@@ -2805,7 +2786,7 @@ fn radio_face(
 /// buttons, whose column ends level with the cover and never rises above its top. Compact: a
 /// smaller cover beside the title and maker, the badges and buttons under both. The description
 /// and the tools (filter, sort) close it at the page's width.
-fn hero(
+pub(super) fn hero(
     width: f32,
     art: impl IntoElement,
     head: Div,
@@ -2842,6 +2823,65 @@ fn hero(
         .children(tools.map(|d| d.mt_6()))
 }
 
+/// A header's wash of `thumbnail` (`thumb(.., 96)` at 50%, `blur-2xl`, under `from-background
+/// via-background/75 to-background/40` bottom to top), see [`wash_with`].
+pub(super) fn wash(
+    thumbnail: Option<String>,
+    kept: &mut Option<(u64, Arc<RenderImage>)>,
+    spent: &mut Option<Arc<RenderImage>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let fade = |_: f32, v: f32| if v > 0.5 { 0.75 + 0.5 * (v - 0.5) } else { 0.4 + 0.7 * v };
+    wash_with(thumbnail, 240., 40., 0.5, fade, kept, spent, window, cx)
+}
+
+/// `thumbnail` blurred as `blur` CSS pixels blur it, at `alpha` under `fade` (`room::wash_at`),
+/// baked for the page's width in steps and stretched over a header whose height `h` it guesses:
+/// nothing in it is sharp. A playlist's blurred backdrop (#461) is the cover whole at 24 px, its
+/// two fades drawn over it. `kept` holds the bake and what it was baked from; until a new cover
+/// has loaded the last one stays. The bake it replaces waits in `spent` a frame before its
+/// texture is dropped.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wash_with(
+    thumbnail: Option<String>,
+    h: f32,
+    blur: f32,
+    alpha: f32,
+    fade: fn(f32, f32) -> f32,
+    kept: &mut Option<(u64, Arc<RenderImage>)>,
+    spent: &mut Option<Arc<RenderImage>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    thumbnail.as_ref()?;
+    let song = SongItem { thumbnail, ..Default::default() };
+    let bg = cx.theme().background.to_rgb();
+    let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window)) / 128.)
+        .round()
+        .max(4.)
+        * 128.;
+    let key = motion::hash((
+        &song.thumbnail,
+        width as u32,
+        h as u32,
+        [bg.r, bg.g, bg.b].map(f32::to_bits),
+    ));
+    let stale = kept.as_ref().is_none_or(|(k, _)| *k != key);
+    let cover = stale.then(|| motion::resolve(&cover_src(&song, 120), window, cx)).flatten();
+    if let Some(cover) = cover {
+        let art = cover
+            .and_then(|c| room::rgba(&c))
+            .map(|c| (key, room::wash_at(&c, bg, width, h, blur, alpha, fade)));
+        if let Some((_, old)) = std::mem::replace(kept, art) {
+            if let Some(older) = spent.replace(old) {
+                let _ = window.drop_image(older);
+            }
+        }
+    }
+    kept.as_ref().map(|(_, a)| a.clone())
+}
+
 /// Who made the page: their picture, then the name or names, each linking to its channel.
 fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) -> Div {
     let face = SongItem { thumbnail: picture, ..Default::default() };
@@ -2859,7 +2899,11 @@ fn byline(id: &'static str, runs: &SongItem, picture: Option<String>, cx: &App) 
 
 /// One fact about the page in a pill (the year, the length, your plays): its icon and a few
 /// words, on a veil of the page's background so it reads over a playlist's picture too.
-fn badge(icon_name: &'static str, label: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub(super) fn badge(
+    icon_name: &'static str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
     let (fg, bg) = (cx.theme().foreground, cx.theme().background);
     div()
         .flex()
@@ -2911,7 +2955,7 @@ fn spotify_badge(id: String, busy: bool, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn badge_row(badges: Vec<AnyElement>) -> Div {
+pub(super) fn badge_row(badges: Vec<AnyElement>) -> Div {
     div().flex().flex_wrap().items_center().gap_1p5().children(badges)
 }
 
@@ -2940,7 +2984,7 @@ fn played(n: i64) -> String {
 
 /// A header's filled pill (`rounded-full px-* py-2.5 text-sm font-semibold hover:opacity-90`):
 /// `text` on `fill`, `pad` either side.
-fn solid(
+pub(super) fn solid(
     id: &'static str,
     icon_name: &'static str,
     label: String,
@@ -2967,7 +3011,7 @@ fn solid(
 
 /// A header's ⋮ (`h-10 w-10 rounded-full border text-muted-foreground`): the page's menu, which
 /// starts from the item's own (`ItemMenu.svelte`) and adds what only the page can act on.
-fn more_button(
+pub(super) fn more_button(
     id: &'static str,
     muted: Hsla,
     cx: &App,

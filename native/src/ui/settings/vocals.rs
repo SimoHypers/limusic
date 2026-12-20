@@ -54,7 +54,7 @@ impl Settings {
         let armed = self.confirm == Some("karaoke-clear");
         let view = cx.entity().downgrade();
         widgets::button(if small { "karaoke-clear-small" } else { "karaoke-clear" })
-            .map(|b| if armed { b.danger() } else { b.outline() })
+            .map(|b| if armed { b.danger() } else { b.danger().outline() })
             .when(small, |b| b.xsmall().h_5().px_2())
             .when(!small, |b| b.px_3())
             .label(if armed {
@@ -206,7 +206,7 @@ impl Settings {
                 let action = if m.installed {
                     let tip = locked.then(|| t("karaoke.settings.delete_in_use"));
                     widgets::button(motion::key("karaoke-del", key))
-                        .map(|b| if armed { b.danger() } else { b.outline() })
+                        .map(|b| if armed { b.danger() } else { b.danger().outline() })
                         .xsmall()
                         .h(px(24.))
                         .px_2()

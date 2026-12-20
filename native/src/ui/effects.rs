@@ -698,6 +698,7 @@ impl Effects {
                                     let _ = me2.update(cx, |this, cx| this.delete(&name, cx));
                                 },
                             )
+                            .custom(widgets::danger_icon(muted, cx))
                             .size(px(20.)),
                         ),
                 ),

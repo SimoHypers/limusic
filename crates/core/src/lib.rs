@@ -14,6 +14,7 @@ pub mod db;
 pub mod devicelink;
 pub mod diagnostics;
 pub mod discord;
+pub mod folders;
 pub mod home_layout;
 pub mod host;
 pub mod hotkeys;

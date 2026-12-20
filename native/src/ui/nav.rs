@@ -27,6 +27,8 @@ pub enum Page {
         params: Option<String>,
         title: String,
     },
+    /// One of the listener's folders (D123), by its id.
+    Folder(String),
     /// The lyric editor (`/lyrics-editor`), for one song by its video id.
     Editor(String),
     /// The lyrics team (`/team`): admins and review leads choose who reviews.

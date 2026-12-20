@@ -103,6 +103,10 @@ pub fn track_menu(
     }
     let card = super::home::song_card(song.clone());
     menu = super::shortcuts::menu_entry(menu, &card, cx);
+    // A selection's menu files only this row: left out there rather than half-done.
+    if !matches!(from, From::Picked(..)) {
+        menu = super::folders::menu_entry(menu, &card, window, cx);
+    }
     // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
     // bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {
@@ -143,20 +147,25 @@ pub fn track_menu(
         );
     }
     if let From::Queue(ix) = from {
-        menu = menu.item(item(
-            &t("player.remove_from_queue"),
-            "Delete02Icon",
-            Rc::new(move |cx| {
-                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
-            }),
-        ));
+        menu = menu.item(
+            item(
+                &t("player.remove_from_queue"),
+                "Delete02Icon",
+                Rc::new(move |cx| {
+                    nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+                }),
+            )
+            .danger(true),
+        );
     }
     match from {
         From::Playlist(remove) | From::Picked(_, Some(remove)) => {
-            menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove))
+            let entry = item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove);
+            menu = menu.item(entry.danger(true))
         }
         From::Library(remove) => {
-            menu = menu.item(item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove))
+            let entry = item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove);
+            menu = menu.item(entry.danger(true))
         }
         _ => {}
     }

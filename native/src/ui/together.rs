@@ -980,6 +980,7 @@ impl Together {
                                         run(cx, move |st| async move { st.lt.kick(id).await })
                                     },
                                 )
+                                .custom(super::widgets::danger_icon(muted, cx))
                                 .xsmall(),
                             ),
                     );
