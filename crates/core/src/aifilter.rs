@@ -175,6 +175,10 @@ pub async fn refresh(st: &AppState, force: bool) {
     let mut changed = false;
     let mut ok = true;
     for kind in [Kind::Channels, Kind::Names] {
+        // Turned off meanwhile: nothing more is asked for.
+        if !enabled(&st.db) {
+            return;
+        }
         match fetch(&dir, kind).await {
             Ok(c) => changed |= c,
             Err(e) => {

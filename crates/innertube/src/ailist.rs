@@ -73,6 +73,10 @@ pub struct AiList {
     /// Artists the user said are not AI. Beats every list, for that artist only.
     allowed_ids: HashSet<String>,
     allowed_names: HashSet<String>,
+    /// The names of corrections kept by channel id, for rows that link no channel (a queue or
+    /// playlist row on this machine): a row that links one is judged by its id alone.
+    marked_unlinked: HashSet<String>,
+    allowed_unlinked: HashSet<String>,
 }
 
 /// FNV-1a, 64 bits.
@@ -93,19 +97,29 @@ impl AiList {
         marked: impl IntoIterator<Item = (Option<String>, String)>,
         allowed: impl IntoIterator<Item = (Option<String>, String)>,
     ) -> Self {
-        let split =
-            |v: &mut HashSet<String>, n: &mut HashSet<String>, e: (Option<String>, String)| {
-                match e.0.filter(|i| !i.is_empty()) {
-                    Some(id) => v.insert(id),
-                    None => n.insert(norm_name(&e.1)),
-                };
-            };
+        let split = |v: &mut HashSet<String>,
+                     n: &mut HashSet<String>,
+                     u: &mut HashSet<String>,
+                     e: (Option<String>, String)| {
+            let name = norm_name(&e.1);
+            match e.0.filter(|i| !i.is_empty()) {
+                Some(id) => {
+                    v.insert(id);
+                    if !name.is_empty() {
+                        u.insert(name);
+                    }
+                }
+                None => {
+                    n.insert(name);
+                }
+            }
+        };
         let mut l = AiList { channels, names, ..Default::default() };
         for e in marked {
-            split(&mut l.marked_ids, &mut l.marked_names, e);
+            split(&mut l.marked_ids, &mut l.marked_names, &mut l.marked_unlinked, e);
         }
         for e in allowed {
-            split(&mut l.allowed_ids, &mut l.allowed_names, e);
+            split(&mut l.allowed_ids, &mut l.allowed_names, &mut l.allowed_unlinked, e);
         }
         l
     }
@@ -121,11 +135,16 @@ impl AiList {
     pub fn artist(&self, id: Option<&str>, name: &str) -> Ai {
         let id = id.filter(|i| !i.is_empty());
         let name = norm_name(name);
-        if id.is_some_and(|i| self.allowed_ids.contains(i)) || self.allowed_names.contains(&name) {
+        let unlinked = |set: &HashSet<String>| id.is_none() && set.contains(&name);
+        if id.is_some_and(|i| self.allowed_ids.contains(i))
+            || self.allowed_names.contains(&name)
+            || unlinked(&self.allowed_unlinked)
+        {
             return Ai::Clean;
         }
         if id.is_some_and(|i| self.marked_ids.contains(i) || has(&self.channels.hide, key(i)))
             || self.marked_names.contains(&name)
+            || unlinked(&self.marked_unlinked)
         {
             return Ai::Hide;
         }
@@ -282,6 +301,21 @@ mod tests {
         assert_eq!(ai.song(&song("v", vec![run("Slop", Some(SLOP))])), Ai::Clean);
         assert_eq!(ai.song(&song("v", vec![run("cara bloom", None)])), Ai::Clean);
         assert_eq!(ai.song(&song("v", vec![run("Velvet Sundown", None)])), Ai::Hide);
+    }
+
+    #[test]
+    fn a_correction_by_channel_reaches_rows_that_link_none_by_its_name() {
+        let ai = AiList::new(
+            lists().channels,
+            lists().names,
+            [(Some(REAL.to_owned()), "Real".to_owned())],
+            [(Some("UCcara".to_owned()), "Cara Bloom".to_owned())],
+        );
+        let bare = |artists: &str| SongItem { artists: artists.into(), ..Default::default() };
+        assert_eq!(ai.song(&bare("Real")), Ai::Hide, "marked, no channel on the row");
+        assert_eq!(ai.song(&bare("Cara Bloom")), Ai::Clean, "not AI, no channel on the row");
+        let other = song("v", vec![run("Real", Some("UCsomeoneelse"))]);
+        assert_eq!(ai.song(&other), Ai::Clean, "a row with another channel keeps its own id");
     }
 
     #[test]

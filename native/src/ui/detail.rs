@@ -142,6 +142,8 @@ pub struct DetailPage {
     /// A play waiting for the rest of a sorted playlist (or its play counts): the clicked song, by
     /// its video and playlist row ids (a sort fetched meanwhile moves its place), or none for Play.
     pending: Option<Option<(String, Option<String>)>>,
+    /// Shuffle and dynamic as that waiting play asked for them.
+    pending_mode: (bool, Option<bool>),
     /// Songs from AI artists folded away in another's playlist (D128), shown once asked, and the
     /// filter's generation the rows were laid out for.
     ai_hidden: usize,
@@ -251,6 +253,7 @@ impl DetailPage {
             resorting: false,
             plays: None,
             pending: None,
+            pending_mode: (false, None),
             ai_hidden: 0,
             show_ai: false,
             ai_seen: 0,
@@ -504,6 +507,7 @@ impl DetailPage {
                 this.loading_more = false;
                 let sorted = this.sorting();
                 let fold = this.folds();
+                let mut redo = sorted;
                 let failed = {
                     let Some(Data::Playlist(p)) = &mut this.data else { return };
                     // A sort fetched the list again meanwhile: this page belongs to the old order.
@@ -532,9 +536,17 @@ impl DetailPage {
                                 })
                                 .map(Row::Track)
                                 .collect();
-                            let at = this.rows.len() - 1;
-                            this.list.splice(at..at, new.len());
-                            this.rows.splice(at..at, new);
+                            // The first rows shown (the first page all folded or filtered away)
+                            // need the column header over them: lay the list out again.
+                            if !new.is_empty()
+                                && !this.rows.iter().any(|r| matches!(r, Row::Columns))
+                            {
+                                redo = true;
+                            } else {
+                                let at = this.rows.len() - 1;
+                                this.list.splice(at..at, new.len());
+                                this.rows.splice(at..at, new);
+                            }
                             stalled
                         }
                         Err(e) => {
@@ -544,7 +556,7 @@ impl DetailPage {
                     }
                 };
                 // Sorted here, the new songs land anywhere in the list, not at its end.
-                if sorted {
+                if redo {
                     this.relayout();
                 }
                 // The footer says how many were folded away: measured again when that moves.
@@ -1075,6 +1087,7 @@ impl DetailPage {
             let songs = self.songs();
             let song = start.and_then(|i| songs.get(i));
             self.pending = Some(song.map(|s| (s.video_id.clone(), s.set_video_id.clone())));
+            self.pending_mode = (shuffle, dynamic);
             self.more_failed = false; // an explicit play gives a failed page another go
             self.walk = true;
             self.load_more(cx);
@@ -1133,7 +1146,8 @@ impl DetailPage {
         if failed {
             super::toast::error(cx, t("toasts.partial_playlist_queued"));
         }
-        self.start(start, false, None, cx);
+        let (shuffle, dynamic) = self.pending_mode;
+        self.start(start, shuffle, dynamic, cx);
     }
 
     /// This device's play counts, read again each time (they change as you listen).
