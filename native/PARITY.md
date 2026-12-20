@@ -524,7 +524,8 @@ Windows and macOS are under [Platforms](#platforms).
       above, lines moved, 0.25x and named singers (D89; 5ca4c572)
 - [x] Limusic account: link a name, rename, sign out, in Contributing (5ca4c572)
 - [x] Contributing tab: the account's points, lyrics, live count and views, every lyric sent with
-      its status and views, the drafts on this device (D90; 99cbae29, 5ca4c572)
+      its status and views, the drafts on this device, the Tauri app's unnamed ones named (D90;
+      99cbae29, 5ca4c572, 2d272dbb)
 - [x] The bell: a note's click opens Contributing, plain approvals say the lyric is live, a lyric
       passing a view milestone is a notice (D90; 5ca4c572)
 - [x] The bell card clears: Clear all in its header, a dismiss button on each notice's hover, a

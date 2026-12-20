@@ -78,7 +78,26 @@ impl Contributing {
             _subs: subs,
         };
         c.refresh(cx);
+        c.name_drafts(cx);
         c
+    }
+
+    /// Drafts saved without their song get it, once (`editor::find_songs`).
+    fn name_drafts(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = (self.drafts.iter())
+            .filter(|d| d.song.title.is_empty())
+            .map(|d| d.song.video_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        nav::fetch(cx, editor::find_songs(self.state.clone(), ids), |this, found, cx| {
+            for (id, song) in &found {
+                editor::name_draft(&this.state, id, song);
+            }
+            this.drafts = editor::drafts(&this.state);
+            cx.notify();
+        });
     }
 
     /// The account, its lyrics and the drafts, asked again.
@@ -1053,19 +1072,26 @@ impl Contributing {
                                     .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(d.song.title.clone()),
+                                    // Until its song is found, as the Tauri app shows it.
+                                    .child(if d.song.title.is_empty() {
+                                        d.song.video_id.clone()
+                                    } else {
+                                        d.song.title.clone()
+                                    }),
                             )
-                            .child(div().truncate().text_xs().text_color(muted).child(format!(
-                                "{} · {}",
-                                d.song.artists,
-                                tf(
+                            .child(div().truncate().text_xs().text_color(muted).child({
+                                let progress = tf(
                                     "limusic.drafts.progress",
                                     &[
                                         ("timed", &d.done.to_string()),
-                                        ("total", &d.total.to_string())
-                                    ]
-                                )
-                            ))),
+                                        ("total", &d.total.to_string()),
+                                    ],
+                                );
+                                match d.song.artists.is_empty() {
+                                    true => progress,
+                                    false => format!("{} · {progress}", d.song.artists),
+                                }
+                            })),
                     )
                     .child(
                         widgets::button(("draft-open", i))
