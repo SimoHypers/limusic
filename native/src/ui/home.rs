@@ -1422,7 +1422,7 @@ impl Render for BackToTop {
         );
         let shown = if editing { 0. } else { shown };
         let edit_bar = match (bar > 0., page.upgrade()) {
-            (true, Some(p)) => Some(edit::bar(&p, bar, cx)),
+            (true, Some(p)) => Some(edit::bar(&p, bar, window, cx)),
             _ => None,
         };
         // Above the player bar's card when it is up (D72).

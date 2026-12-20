@@ -34,10 +34,9 @@ use super::{shelf_key, HomePage, Layout, Own, Row, ARRIVE, RISE};
 use crate::i18n::{t, tf};
 use crate::theme;
 
-/// A strip's height, the air between two, and the widest the column of them gets.
+/// A strip's height and the air between two.
 const STRIP_H: f32 = 64.;
 const GAP: f32 = 8.;
-const MAX_W: f32 = 760.;
 /// The covers a strip shows of its section, their side, and how far each sits over the one before.
 const PEEK: usize = 4;
 const PEEK_SIDE: f32 = 40.;
@@ -839,9 +838,15 @@ fn home_layout_save(p: &HomePage) {
     limusic_core::home_layout::save(&p.state.db, &p.layout);
 }
 
-/// The strips' column: the page's width, up to `MAX_W`.
+/// The strips' column: the page's width, less its padding, as every other row of Home takes it.
 fn strips_width(window: &mut Window, cx: &App) -> f32 {
-    (super::super::detail::page_width(window, cx) - 48.).clamp(200., MAX_W)
+    column_width(super::super::detail::page_width(window, cx))
+}
+
+/// A page this wide gives the editor its room inside the `px_6` padding, and no less than a
+/// strip can still be read in.
+fn column_width(page: f32) -> f32 {
+    (page - 48.).max(200.)
 }
 
 /// Where the held strip would land: its outline in the primary.
@@ -1081,7 +1086,7 @@ fn touch_layer(page: gpui::WeakEntity<HomePage>, n: usize) -> impl IntoElement {
 
 /// Edit Home's bar at the page's foot: how many sections show, all on or off, Undo, Reset and
 /// Done. Drawn by `BackToTop`, the shell's view above the hover layer.
-pub(super) fn bar(page: &Entity<HomePage>, shown: f32, cx: &mut App) -> Div {
+pub(super) fn bar(page: &Entity<HomePage>, shown: f32, window: &mut Window, cx: &mut App) -> Div {
     let p = page.read(cx);
     let Some(edit) = p.edit.as_ref() else { return div() };
     let on = edit.keys.iter().filter(|k| p.layout.shows(k)).count();
@@ -1156,29 +1161,31 @@ pub(super) fn bar(page: &Entity<HomePage>, shown: f32, cx: &mut App) -> Div {
                 .on_click(run(|p, cx| p.end_edit(cx))),
         );
     // Centred by a flex row, not a half-width shift (#75); it rises as it fades in, as the
-    // selection bar does.
+    // selection bar does. The row is held to the strips' column so the bar centres where the
+    // page does and the side panels, which float over the page's right, leave it clear.
     div()
         .absolute()
         .left_0()
         .right_0()
         .bottom(px(16. + super::super::foot(cx) - 16. * (1. - shown)))
-        .px_4()
+        .px_6()
         .flex()
-        .justify_center()
         .opacity(shown)
         .child(
-            div()
-                .id("home-edit-bar")
-                .occlude()
-                .max_w(px(704.))
-                .rounded(theme::radius_2xl())
-                .border_1()
-                .border_color(border)
-                .bg(fill)
-                .shadow_lg()
-                .p_2()
-                .text_color(fg)
-                .child(row),
+            div().w(px(strips_width(window, cx))).flex().justify_center().child(
+                div()
+                    .id("home-edit-bar")
+                    .occlude()
+                    .max_w(px(704.))
+                    .rounded(theme::radius_2xl())
+                    .border_1()
+                    .border_color(border)
+                    .bg(fill)
+                    .shadow_lg()
+                    .p_2()
+                    .text_color(fg)
+                    .child(row),
+            ),
         )
 }
 
@@ -1201,6 +1208,13 @@ mod tests {
         let keep = ["@shortcuts", "trending"].map(String::from).into_iter().collect();
         assert_eq!(ranked(&keys, &keep, "trending"), ["@shortcuts", "trending"]);
         assert_eq!(ranked(&keys, &keep, "old"), ["@shortcuts", "old", "trending"]);
+    }
+
+    #[test]
+    fn the_column_follows_the_page_whatever_its_width() {
+        assert_eq!(column_width(1838.), 1790.);
+        assert_eq!(column_width(640.), 592.);
+        assert_eq!(column_width(240.), 200.);
     }
 
     #[test]
