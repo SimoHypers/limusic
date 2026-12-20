@@ -196,8 +196,11 @@ impl MdxModel {
                 }
             }
             Device::WebGpu => {
-                if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-                    anyhow::bail!("WebGPU is only available on Linux x86_64");
+                if !cfg!(all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )) {
+                    anyhow::bail!("WebGPU is only available on Linux (x86_64/aarch64)");
                 }
                 if !rt.webgpu() {
                     anyhow::bail!("the WebGPU plugin is not available in this runtime");

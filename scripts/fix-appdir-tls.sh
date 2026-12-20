@@ -149,7 +149,7 @@ if [ -e "$APPDIR/usr/lib/libjack.so.0" ]; then
   echo "==> libjack already bundled"
 else
   JACK=""
-  for cand in /usr/lib/x86_64-linux-gnu/libjack.so.0 /usr/lib64/libjack.so.0 /usr/lib/libjack.so.0; do
+  for cand in /usr/lib/x86_64-linux-gnu/libjack.so.0 /usr/lib/aarch64-linux-gnu/libjack.so.0 /usr/lib64/libjack.so.0 /usr/lib/libjack.so.0; do
     [ -e "$cand" ] && { JACK="$cand"; break; }
   done
   # Fallback for hosts that keep it off the default path — Fedora's pipewire-jack lives in
@@ -188,7 +188,7 @@ if ls "$APPDIR"/usr/lib/gio/modules/libgiognutls.so >/dev/null 2>&1; then
 else
   TLSMOD=""
   for dir in "$(pkg-config --variable=giomoduledir gio-2.0 2>/dev/null || true)" \
-             /usr/lib/x86_64-linux-gnu/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules; do
+             /usr/lib/x86_64-linux-gnu/gio/modules /usr/lib/aarch64-linux-gnu/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules; do
     [ -n "$dir" ] && [ -e "$dir/libgiognutls.so" ] && { TLSMOD="$dir/libgiognutls.so"; break; }
   done
   [ -n "$TLSMOD" ] || { echo "libgiognutls.so not found — install glib-networking on the build host"; exit 1; }
@@ -210,7 +210,7 @@ if [ -e "$APPDIR/usr/lib/gio/modules/libdconfsettings.so" ]; then
 else
   DCONFMOD=""
   for dir in "$(pkg-config --variable=giomoduledir gio-2.0 2>/dev/null || true)" \
-             /usr/lib/x86_64-linux-gnu/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules; do
+             /usr/lib/x86_64-linux-gnu/gio/modules /usr/lib/aarch64-linux-gnu/gio/modules /usr/lib64/gio/modules /usr/lib/gio/modules; do
     [ -n "$dir" ] && [ -e "$dir/libdconfsettings.so" ] && { DCONFMOD="$dir/libdconfsettings.so"; break; }
   done
   [ -n "$DCONFMOD" ] || {
@@ -251,7 +251,7 @@ else
   mkdir -p "$GSTDIR"
   for plugin in $GST_PLUGINS; do
     src=""
-    for dir in /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /usr/lib64/gstreamer-1.0 /usr/lib/gstreamer-1.0; do
+    for dir in /usr/lib/x86_64-linux-gnu/gstreamer-1.0 /usr/lib/aarch64-linux-gnu/gstreamer-1.0 /usr/lib64/gstreamer-1.0 /usr/lib/gstreamer-1.0; do
       [ -e "$dir/$plugin" ] && { src="$dir/$plugin"; break; }
     done
     [ -n "$src" ] || {
@@ -275,6 +275,7 @@ if [ -e "$APPDIR/usr/bin/gst-plugin-scanner" ]; then
 else
   SCANNER=""
   for cand in /usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner \
+              /usr/lib/aarch64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner \
               /usr/libexec/gstreamer-1.0/gst-plugin-scanner \
               /usr/lib64/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner; do
     [ -e "$cand" ] && { SCANNER="$cand"; break; }
@@ -393,7 +394,7 @@ grep -q 'gnutls-fallback' "$HOOK" || cat >> "$HOOK" <<'EOF'
 #     so the two never bind each other's.
 # Whatever this picks, scripts/appdir-foreign-check.sh counts the trust anchors that come out of it.
 _has() {
-  for _d in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib /lib64 /lib/x86_64-linux-gnu; do
+  for _d in /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu /usr/lib64 /usr/lib /lib64 /lib/x86_64-linux-gnu /lib/aarch64-linux-gnu; do
     [ -e "$_d/$1" ] && return 0
   done
   return 1

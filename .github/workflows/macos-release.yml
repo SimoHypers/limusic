@@ -708,7 +708,7 @@ jobs:
           #
           # The updater resolves through /releases/latest/download/latest.json, so whatever is
           # Latest is what every installed client reads. This block runs identically at the end of
-          # all three release workflows, and only the leg that finds all three keys present flips
+          # all three release workflows, and only the leg that finds every platform key present flips
           # the flag. Which leg that is depends on who finishes last, and it does not matter.
           #
           # Linux used to own this flip and checked only for its own key, which promoted incomplete
@@ -738,7 +738,7 @@ jobs:
           # signature: after 1.2.0's Windows installer was swapped (#436), the stale copy failed every
           # beta install's signature check. The pointer never moves backwards here, so a re-dispatch
           # against an old tag cannot roll the beta channel back; that is done by hand (RELEASING.md §8).
-          REQUIRED_PLATFORMS='["darwin-aarch64","linux-x86_64","windows-x86_64"]'
+          REQUIRED_PLATFORMS='["darwin-aarch64","linux-aarch64","linux-x86_64","windows-aarch64","windows-x86_64"]'
           retry 3 fetch_manifest final
           HAVE="$(jq -c '.platforms | keys' final/latest.json)"
           if [ "$HAVE" != "$REQUIRED_PLATFORMS" ]; then
@@ -749,7 +749,7 @@ jobs:
             echo "$TAG is a release candidate: never Latest, beta channel only"
           else
             retry 3 gh release edit "$TAG" --latest --repo "$GITHUB_REPOSITORY"
-            echo "All three platforms present, marked $TAG as Latest: $HAVE"
+            echo "All platforms present, marked $TAG as Latest: $HAVE"
           fi
 
           # semver_gt A B: A ranks above B. x.y.z numerically, then a release above its own

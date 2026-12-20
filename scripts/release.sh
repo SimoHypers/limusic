@@ -14,7 +14,7 @@
 # verbatim from tauri.conf.json and never emits a libc6 constraint: a Fedora-built deb installs
 # cleanly on Debian and then dies at startup on a missing GLIBC symbol. Both are built by
 # .github/workflows/linux-release.yml on a pinned ubuntu-24.04 runner, which also attaches them,
-# adds the linux-x86_64 entry to latest.json and marks the release "Latest". Windows and macOS do
+# adds the linux-<arch> entry to latest.json and marks the release "Latest". Windows and macOS do
 # the same for their own entries. So this script publishes the release NOT-latest on purpose: until
 # CI has attached the binaries, the updater endpoint (.../releases/latest/download/latest.json)
 # keeps resolving to the previous, complete manifest instead of one with no platforms in it.
@@ -271,15 +271,17 @@ fi
 [ "$(printf '%s' "$MANIFEST" | jq -r .version 2>/dev/null)" = "$VERSION" ] \
   || { echo "    WRONG MANIFEST: the live latest.json is not for $VERSION"; OK=0; }
 has_platform linux-x86_64   || { echo "    MISSING: latest.json has no linux-x86_64 entry (AppImage users get no update)"; OK=0; }
+has_platform linux-aarch64  || { echo "    MISSING: latest.json has no linux-aarch64 entry (ARM AppImage users get no update)"; OK=0; }
 has_platform windows-x86_64 || { echo "    MISSING: latest.json has no windows-x86_64 entry (Windows users get no update)"; OK=0; }
+has_platform windows-aarch64 || { echo "    MISSING: latest.json has no windows-aarch64 entry (Windows ARM users get no update)"; OK=0; }
 has_platform darwin-aarch64 || { echo "    MISSING: latest.json has no darwin-aarch64 entry (Mac users get no update)"; OK=0; }
 
 if [ "$OK" = 1 ] && [ "$CI_OK" = 1 ] && [ "$RC" = 1 ]; then
-  echo "==> $TAG is live on the beta channel: AppImage + Windows installer + macOS app, all three"
+  echo "==> $TAG is live on the beta channel: AppImage + Windows installer + macOS app, all five"
   echo "    platforms in the beta manifest. Stable installs are not offered it."
 elif [ "$OK" = 1 ] && [ "$CI_OK" = 1 ]; then
   echo "==> $TAG is live and complete: rpm + deb + AppImage + Windows installers + macOS dmg, all"
-  echo "    three platforms in latest.json, marked Latest. Installed users will be prompted."
+  echo "    five platforms in latest.json, marked Latest. Installed users will be prompted."
 else
   echo >&2
   echo "==> $TAG IS PUBLISHED BUT INCOMPLETE. Check what failed, then re-dispatch that workflow:" >&2

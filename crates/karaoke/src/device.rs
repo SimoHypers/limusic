@@ -225,11 +225,11 @@ impl DevicePref {
     }
 
     /// True where a graphics card backend exists: DirectML on Windows, CoreML on Apple Silicon,
-    /// the WebGPU plugin over Vulkan on Linux x86_64.
+    /// the WebGPU plugin over Vulkan on Linux (x86_64 and aarch64).
     pub const fn gpu_supported() -> bool {
         cfg!(windows)
             || cfg!(all(target_os = "macos", target_arch = "aarch64"))
-            || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            || cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
     }
 }
 
@@ -511,7 +511,10 @@ mod tests {
             DevicePref::gpu_supported(),
             cfg!(windows)
                 || cfg!(all(target_os = "macos", target_arch = "aarch64"))
-                || cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                || cfg!(all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ))
         );
         let default = DevicePref::platform_default();
         assert!(default.supported());
