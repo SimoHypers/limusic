@@ -245,7 +245,8 @@ pub fn redact(text: &str) -> String {
         Regex::new(
             // The leading class rules out a Rust module path: `app_lib::potoken: …` is a tracing
             // target, not a `token: value` pair, and eating the rest of that line loses the message.
-            r#"(?im)(^|[^\w:])(cookie|authorization|sapisidhash|sapisid|hsid|ssid|apisid|psid|sid|__secure[a-z0-9_-]*|potoken|po_token|pot|signature|sig|api_sig|session_key|session_token|sk|token|visitor_?data|data_?sync_?id|api_?key)\s*[:=]\s*"?([^\s",;&)]+)"#,
+            // A JSON key keeps its closing quote; an `Authorization` value its scheme word.
+            r#"(?im)(^|[^\w:])(cookie|authorization|sapisidhash|sapisid|hsid|ssid|apisid|psid|sid|__secure[a-z0-9_-]*|potoken|po_token|pot|signature|sig|api_sig|session_key|session_token|sk|token|visitor_?data|data_?sync_?id|api_?key)"?\s*[:=]\s*"?(?:(?:bearer|basic|sapisidhash)\s+)?([^\s",;&)]+)"#,
         )
         .unwrap()
     });
@@ -255,6 +256,10 @@ pub fn redact(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"[A-Za-z0-9_\-]{40,}").unwrap());
     static IPV4: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").unwrap());
+    // Candidates only: a log time (`12:31:35`) or a module path (`core::db`) looks the same, so
+    // the replace below keeps anything without a `::` or all eight groups, or without a digit.
+    static IPV6: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}").unwrap());
 
     let mut text = text.to_string();
     for var in ["HOME", "USERPROFILE"] {
@@ -272,6 +277,15 @@ pub fn redact(text: &str) -> String {
             ip.to_string()
         } else {
             "<ip>".to_string()
+        }
+    });
+    let text = IPV6.replace_all(&text, |c: &regex::Captures| {
+        let ip = &c[0];
+        let shaped = ip.contains("::") || ip.matches(':').count() == 7;
+        if shaped && ip.bytes().any(|b| b.is_ascii_digit()) {
+            "<ip>".to_string()
+        } else {
+            ip.to_string()
         }
     });
     LONG_TOKEN.replace_all(&text, "<redacted>").into_owned()
@@ -292,6 +306,10 @@ mod tests {
             // mpv's own log reaches this file now (LIMUSIC_MPV_LOG), and at `v` it prints the
             // whole signed URL it was handed.
             "INFO mpv: [cplayer] Playing: https://rr5---sn-abc.googlevideo.com/videoplayback?expire=1789575360&sig=AE0s2JYwRgIhAIzeTLdUmzZHPIYZUZW7LL1NlnqZ50b1nk\n",
+            "authorization: Bearer shortbearer1\n",
+            "body {\"sid\":\"quotedsid2\",\"token\": \"quotedtok3\"}\n",
+            "connect to [2001:db8::1234]:443 failed, local 2a00:1450:4001:82a:0:0:0:200e\n",
+            "2026-12-20T12:31:35.418104Z INFO limusic_core::db::open: ready, mac aa:bb:cc:dd:ee:ff\n",
         );
         let out = redact(log);
         for leaked in [
@@ -301,6 +319,11 @@ mod tests {
             "zZ9",
             "0123456789",
             "AE0s2JYwRgIhAIzeTLdUmzZHPIYZUZW7LL1NlnqZ50b1nk",
+            "shortbearer1",
+            "quotedsid2",
+            "quotedtok3",
+            "2001:db8",
+            "4001:82a",
         ] {
             assert!(!out.contains(leaked), "{leaked} survived redaction:\n{out}");
         }
@@ -312,6 +335,9 @@ mod tests {
         assert!(out.contains("googlevideo.com/videoplayback"), "{out}");
         // A tracing target that merely ends in a secret-ish word keeps its message.
         assert!(out.contains("app_lib::potoken: session token still valid"), "{out}");
+        // What only looks like an IPv6 address: a log time, a module path, a MAC.
+        assert!(out.contains("12:31:35.418104Z INFO limusic_core::db::open: ready"), "{out}");
+        assert!(out.contains("aa:bb:cc:dd:ee:ff"), "{out}");
     }
 
     // The header is built by each app from its own handles. The two tests below feed `redact`
