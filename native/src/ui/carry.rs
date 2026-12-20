@@ -194,6 +194,9 @@ impl Plan {
             ("coverLyric", now::COVER_KEY),
             ("coverLyricRomanized", lyrics::COVER_ROMAN_KEY),
             ("emptyClickTogglesPlayer", now::EMPTY_CLICK_KEY),
+            ("openPlayerOnPlay", now::OPEN_ON_PLAY_KEY),
+            ("artworkBackground", now::ARTWORK_BG_KEY),
+            ("blurPlaylistHeader", detail::BLUR_HEADER_KEY),
             ("artworkAccent", theme::ARTWORK_KEY),
             ("theaterLyrics", theater::LYRICS_KEY),
             ("theaterQueue", theater::QUEUE_KEY),
@@ -487,6 +490,9 @@ mod tests {
         assert_eq!(db.get_setting(now::CLASSIC_KEY).as_deref(), Some("1"));
         assert_eq!(db.get_setting(now::TABBED_KEY).as_deref(), Some("0"));
         assert_eq!(db.get_setting(now::ALBUM_KEY).as_deref(), Some("1"));
+        assert_eq!(db.get_setting(now::OPEN_ON_PLAY_KEY).as_deref(), Some("1"));
+        assert_eq!(db.get_setting(now::ARTWORK_BG_KEY).as_deref(), Some("1"));
+        assert_eq!(db.get_setting(detail::BLUR_HEADER_KEY).as_deref(), Some("0"));
         assert_eq!(db.get_setting(theater::CLOCK_KEY).as_deref(), Some("1"));
         assert_eq!(db.get_setting(theater::CLOCK_SIDE_KEY).as_deref(), Some("left"));
         assert_eq!(db.get_setting(theater::CLOCK_FORMAT_KEY).as_deref(), Some("24"));

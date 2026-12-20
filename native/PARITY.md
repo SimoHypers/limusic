@@ -365,6 +365,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (41cc5535)
 - [x] Romanized cover line (2399c762)
 - [x] Adaptive colours: the cover's colour as the accent and in the fills, in one step (e81afa66, D75)
+- [x] Open the player when you press play, and Artwork background (07752cd5). Past the Tauri app:
+      turning the background off or on fades the room rather than snapping it, and no wash is
+      baked from a music video while it is off
 
 ### Queue
 
@@ -612,7 +615,9 @@ Windows and macOS are under [Platforms](#platforms).
       sorts, effect presets, Listen Together name, the sidebar's fold and pins, Shortcuts, Edit
       Home and saved library come over once, never over a setting made here; what has no place here
       is logged. Light or dark waits on the Tauri app copying it (packet S4)
-- [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
+- [x] Appearance: Blur playlist headers (07752cd5), baked once from the small cover rather than
+      blurred live, the full-size picture never fetched while it is on
+- [ ] Appearance: matugen, app icon, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)

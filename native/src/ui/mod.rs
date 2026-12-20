@@ -704,6 +704,13 @@ pub struct Panels {
     pub ambient: bool,
     /// The theme takes the playing cover's colour (`appearance.artworkAccent`).
     pub artwork: bool,
+    /// Starting a song, album or playlist opens the view (`appearance.openPlayerOnPlay`, #64).
+    pub open_on_play: bool,
+    /// The cover, blurred, lights the view and theater (`appearance.artworkBackground`).
+    pub artwork_bg: bool,
+    /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461). Not the
+    /// player's, but read where the rest are: the page reads it in render.
+    pub blur_header: bool,
 }
 
 impl Default for Panels {
@@ -726,6 +733,9 @@ impl Default for Panels {
             empty_click: true,
             ambient: false,
             artwork: false,
+            open_on_play: true,
+            artwork_bg: true,
+            blur_header: false,
         }
     }
 }
@@ -744,6 +754,9 @@ impl Panels {
             // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
             ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             artwork: db.get_setting(crate::theme::ARTWORK_KEY).as_deref() == Some("1"),
+            open_on_play: db.get_setting(now::OPEN_ON_PLAY_KEY).as_deref() != Some("0"),
+            artwork_bg: db.get_setting(now::ARTWORK_BG_KEY).as_deref() != Some("0"),
+            blur_header: db.get_setting(detail::BLUR_HEADER_KEY).as_deref() == Some("1"),
             ..Default::default()
         }
     }

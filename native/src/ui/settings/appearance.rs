@@ -21,7 +21,11 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::state::AppState;
 
-use super::super::now::{ALBUM_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
+use super::super::detail::BLUR_HEADER_KEY;
+use super::super::now::{
+    ALBUM_KEY, ARTWORK_BG_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, OPEN_ON_PLAY_KEY,
+    TABBED_KEY,
+};
 use super::super::tracks::Hi;
 use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
@@ -374,22 +378,43 @@ impl Settings {
         player.extend([
             self.layout_switch(ALBUM_KEY, "player_album", |p| p.album, |p, on| p.album = on, cx),
             self.layout_switch(
+                OPEN_ON_PLAY_KEY,
+                "open_player",
+                |p| p.open_on_play,
+                |p, on| p.open_on_play = on,
+                cx,
+            ),
+            self.layout_switch(
                 EMPTY_CLICK_KEY,
                 "empty_click_player",
                 |p| p.empty_click,
                 |p, on| p.empty_click = on,
                 cx,
             ),
+            self.layout_switch(
+                ARTWORK_BG_KEY,
+                "artwork_background",
+                |p| p.artwork_bg,
+                |p, on| p.artwork_bg = on,
+                cx,
+            ),
         ]);
         player.extend(self.clock(cx));
-        // shortcut: no matugen, app icon, header blur or now-playing pill rows: each waits on its
-        // feature in native. Add the row with it.
+        // shortcut: no matugen, app icon or now-playing pill rows: each waits on its feature in
+        // native. Add the row with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
         let interface = vec![
             radius,
             zoom_row(window, cx),
+            self.layout_switch(
+                BLUR_HEADER_KEY,
+                "blur_playlist_header",
+                |p| p.blur_header,
+                |p, on| p.blur_header = on,
+                cx,
+            ),
             self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
             self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
         ];
@@ -1182,6 +1207,9 @@ impl Settings {
                 set(p, on);
                 cx.notify();
             });
+            // Pages that read a switch in render without observing `Panels` (a playlist's header
+            // blur) draw again too.
+            cx.refresh_windows();
             redraw(&view, cx);
         });
         Row::new(format!("settings.themes.{name}"))
