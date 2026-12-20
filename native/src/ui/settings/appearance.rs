@@ -27,6 +27,7 @@ use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
 use crate::i18n::{t, tf};
+use crate::model::{HIDE_LIKED_KEY, HIDE_REPEAT_KEY};
 use crate::theme::{self, hsv_rgb, rgb_hsv, Custom};
 
 const MODES: [(&str, &str, &str); 3] = [
@@ -386,10 +387,16 @@ impl Settings {
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
+        let interface = vec![
+            radius,
+            zoom_row(window, cx),
+            self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
+            self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
+        ];
         vec![
             Section::new("settings.sections.theme", theme_rows),
             Section::new("settings.sections.colors", vec![accent, tint, artwork]),
-            Section::new("settings.sections.interface", vec![radius, zoom_row(window, cx)]),
+            Section::new("settings.sections.interface", interface),
             Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
         ]
@@ -1175,6 +1182,24 @@ impl Settings {
                 set(p, on);
                 cx.notify();
             });
+            redraw(&view, cx);
+        });
+        Row::new(format!("settings.themes.{name}"))
+            .hint(&format!("settings.themes.{name}_hint"))
+            .wide_desc()
+            .control(switch)
+    }
+
+    /// Liked Music or On Repeat kept out of sight. The library notifies, so every list drawn from it
+    /// (sidebar, Library, Home) lays out again.
+    fn hide_switch(&self, key: &'static str, name: &str, cx: &mut Context<Self>) -> Row {
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let (liked, repeat) = crate::model::hiding();
+        let on = if key == HIDE_LIKED_KEY { liked } else { repeat };
+        let switch = rows::switch(format!("hide-{name}"), on, move |on, _, cx| {
+            st.db.set_setting(key, if on { "1" } else { "0" });
+            crate::model::set_hidden(key, on);
+            cx.global::<Ui>().library.clone().update(cx, |_, cx| cx.notify());
             redraw(&view, cx);
         });
         Row::new(format!("settings.themes.{name}"))

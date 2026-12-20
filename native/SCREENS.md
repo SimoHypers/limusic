@@ -242,6 +242,10 @@ the pinned crate.
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
     `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
     100% too: a fixed `px` height that relied on the window's real size shows it first.
+22. **A list of the library's playlists, the recents or Home's feed drops what `model::hidden`
+    names** (D123): Liked Music and On Repeat once Settings hides them. `home::recents` already
+    does; a list read once and kept compares `model::hiding()` in its library observer and reads
+    again when it flips (the Library page's `read_heard`).
 
 ## 5. Recipe: porting a page
 

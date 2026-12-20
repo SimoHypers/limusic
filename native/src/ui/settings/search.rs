@@ -210,6 +210,8 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.themes.roundness", Some("settings.themes.roundness_hint"), None),
             ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
+            ("settings.themes.hide_liked", Some("settings.themes.hide_liked_hint"), None),
+            ("settings.themes.hide_on_repeat", Some("settings.themes.hide_on_repeat_hint"), None),
         ],
     ),
     (
