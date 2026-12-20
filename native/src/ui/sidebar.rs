@@ -30,7 +30,7 @@ use super::tracks::Hi;
 use super::widgets::{button, chip, cover, cover_src, ghost, icon};
 use super::{bar, cards, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels};
 use crate::i18n::{t, tf};
-use crate::model::{Library, Queue};
+use crate::model::{hidden, Library, Queue};
 
 /// The sidebar's width, open.
 pub(super) const WIDE: f32 = 240.;
@@ -434,6 +434,7 @@ impl Sidebar {
         let keep = |i: &BrowseItem| {
             (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
+                && !hidden(&i.id)
         };
         let pins = self.pinned(lib);
         let pinned: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();

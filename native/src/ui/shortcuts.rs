@@ -34,7 +34,7 @@ use super::tracks::Hi;
 use super::widgets::{button, cover, cover_src, icon};
 use super::{cards, motion, nav, toast};
 use crate::i18n::t;
-use crate::model::Library;
+use crate::model::{hidden, Library};
 use crate::theme;
 
 /// A tile's height; the cover fills it at the tile's left.
@@ -240,7 +240,7 @@ fn suggestions(
         if out.len() >= n {
             break;
         }
-        if !items.iter().chain(&out).any(|o| o.id == i.id) {
+        if !hidden(&i.id) && !items.iter().chain(&out).any(|o| o.id == i.id) {
             out.push(i.clone());
         }
     }
@@ -286,7 +286,8 @@ pub(super) fn section(
     let (items, order, dragged, suggesting) = {
         let s = model.read(cx);
         let lib = lib.read(cx);
-        let items: Vec<BrowseItem> = s.items.iter().map(|i| fresh(i, lib)).collect();
+        let items: Vec<BrowseItem> =
+            s.items.iter().filter(|i| !hidden(&i.id)).map(|i| fresh(i, lib)).collect();
         (items, s.order(), s.drag.as_ref().map(|d| d.0.clone()), s.suggesting)
     };
     let shown: Vec<BrowseItem> =

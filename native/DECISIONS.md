@@ -2459,3 +2459,18 @@ leaves classic starting as usual (D119's three seconds), and uninstalling Limusi
 removes the program `native_exe` names, so classic stops handing launches over.
 **Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
 from a beta user off Linux is fixed in a beta before anything else on that platform.
+
+### D123. Liked Music and On Repeat can be hidden everywhere the library is listed (2026-12-20, maintainer)
+
+**Decision:** Settings › Appearance › Interface has Hide Liked Music and Hide On Repeat
+(`native_hide_liked`, `native_hide_on_repeat`, off by default, kept in backups). On, the list
+leaves the sidebar (pins included), the Library page (Quick access, Playlists, Recently played) and
+Home (Shortcuts and their suggestions, Jump back in, the feed's cards). The flags are read once at
+launch into `model::hidden`, and a switch notifies the library entity so every list drawn from it
+lays out again. The playlist itself stays: liking a song still adds to Liked Music, and its page
+opens from a link.
+**Why:** an unused Liked Music sat on top of the sidebar and the Library with nothing in it. A
+check in the sidebar's sort menu came first; the maintainer moved it to Settings so one switch
+covers every screen.
+**Binds:** a new surface that lists the library's playlists, Jump back in or Home's feed filters
+its cards through `model::hidden` (SCREENS.md rule 22).
