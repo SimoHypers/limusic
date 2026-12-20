@@ -783,6 +783,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Rows under a pill that moves in fixed steps are `flex_none()`, in a list that scrolls.** In a
   column too short for them flex rows shrink, and the pill drifts further off each row down: the
   Settings rail on a 768 px high screen (Windows tester, 2026-12-19).
+- **A row's status that a later answer changes fades in with `motion::arrive` keyed by the row's
+  identity (the video id), never its index.** Keyed by index, deleting one row shifts the rest and
+  every row below it fades in again (lyric drafts, 2026-12-20).
 - **GPUI keeps a failed picture until the app quits.** `covers::load` gives a failure other than
   an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
   lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
