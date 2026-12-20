@@ -234,12 +234,11 @@ fn step(cx: &mut App, f: fn(&mut Nav) -> bool) -> bool {
 }
 
 /// Show the now-playing view, as starting something to listen to does in the web UI
-/// (`openPlayer`).
-// shortcut: always; the web UI's "open the player on play" switch (#64) lives in its localStorage.
+/// (`openPlayer`), unless Settings turned that off (#64): then the music starts where you are.
 pub fn open_player(cx: &mut App) {
     let panels = cx.global::<Ui>().panels.clone();
     panels.update(cx, |p, cx| {
-        if !p.player {
+        if !p.player && p.open_on_play {
             p.set_player(true);
             cx.notify();
         }

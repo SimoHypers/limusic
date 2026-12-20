@@ -93,8 +93,8 @@ pub struct DetailPage {
     queue: Entity<Queue>,
     /// The description shown whole (More) rather than in two lines.
     expanded: bool,
-    /// The album header's wash and what it was baked from, and the one it replaced (dropped a bake
-    /// later, once no frame can still be drawing it).
+    /// The header's wash (the album's, or a playlist's blurred backdrop) and what it was baked
+    /// from, and the one it replaced (dropped a bake later, once no frame can still be drawing it).
     wash: Option<(u64, Arc<RenderImage>)>,
     spent: Option<Arc<RenderImage>>,
     /// A playlist's backdrop when it has no cover of its own: one of its songs' art, picked once.
@@ -1373,7 +1373,13 @@ impl DetailPage {
     /// the artist with their picture, the album's facts as badges, the description, then Play,
     /// Shuffle, select and the ⋮, the filter at the row's end.
     fn album_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let wash = self.wash_art(window, cx);
+        let thumb = match &self.data {
+            Some(Data::Album(a)) => a.thumbnail.clone(),
+            _ => None,
+        };
+        // from-background via-background/75 to-background/40, bottom to top.
+        let fade = |_: f32, v: f32| if v > 0.5 { 0.75 + 0.5 * (v - 0.5) } else { 0.4 + 0.7 * v };
+        let wash = self.wash_art(thumb, 240., 40., 0.5, fade, window, cx);
         let filter = self.filter_box("common.search_this_album", window, cx);
         let width = page_width(window, cx);
         let plays = self.your_plays();
@@ -1510,38 +1516,42 @@ impl DetailPage {
         (n > 0).then_some(n)
     }
 
-    /// The album's wash (`thumb(.., 96)` at 50%, `blur-2xl`, under `from-background
-    /// via-background/75 to-background/40` bottom to top), baked for the page's width in steps and
-    /// stretched over the header, whose height it guesses: nothing in it is sharp. Until a new cover
-    /// has loaded the last one stays.
+    /// The header's wash: `thumb` blurred as `blur` CSS pixels blur it, at `alpha` under `fade`
+    /// (`room::wash`), baked for the page's width in steps and stretched over the header, whose
+    /// height `h` it guesses: nothing in it is sharp. The album's is `thumb(.., 96)` at 50%,
+    /// `blur-2xl`, under its fade; a playlist's blurred backdrop (#461) is the cover whole at 24 px,
+    /// its two fades drawn over it. Until a new cover has loaded the last one stays.
+    #[allow(clippy::too_many_arguments)]
     fn wash_art(
         &mut self,
+        thumb: Option<String>,
+        h: f32,
+        blur: f32,
+        alpha: f32,
+        fade: fn(f32, f32) -> f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
-        let Some(Data::Album(a)) = &self.data else { return None };
-        let song = SongItem { thumbnail: a.thumbnail.clone(), ..Default::default() };
+        thumb.as_ref()?;
+        let song = SongItem { thumbnail: thumb, ..Default::default() };
         let bg = cx.theme().background.to_rgb();
         let width = ((f32::from(window.viewport_size().width) - super::sidebar::width(window))
             / 128.)
             .round()
             .max(4.)
             * 128.;
-        let key =
-            motion::hash((&song.thumbnail, width as u32, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let key = motion::hash((
+            &song.thumbnail,
+            width as u32,
+            h as u32,
+            [bg.r, bg.g, bg.b].map(f32::to_bits),
+        ));
         let stale = self.wash.as_ref().is_none_or(|(k, _)| *k != key);
         let cover = stale.then(|| motion::resolve(&cover_src(&song, 120), window, cx)).flatten();
         if let Some(cover) = cover {
-            let art = cover.and_then(|c| room::rgba(&c)).map(|c| {
-                let wash = room::wash(&c, bg, width, 240., 0.5, |_, v| {
-                    if v > 0.5 {
-                        0.75 + 0.5 * (v - 0.5)
-                    } else {
-                        0.4 + 0.7 * v
-                    }
-                });
-                (key, wash)
-            });
+            let art = cover
+                .and_then(|c| room::rgba(&c))
+                .map(|c| (key, room::wash_at(&c, bg, width, h, blur, alpha, fade)));
             if let Some((_, old)) = std::mem::replace(&mut self.wash, art) {
                 if let Some(older) = self.spent.replace(old) {
                     let _ = window.drop_image(older);
@@ -1551,10 +1561,41 @@ impl DetailPage {
         self.wash.as_ref().map(|(_, a)| a.clone())
     }
 
+    /// A playlist's backdrop: its own cover; a cover nobody picked (YouTube's collage, a local
+    /// list's first song) gives way to a song's art. Sharp at 1200, or with Blur playlist headers on
+    /// (#461) baked once from the 120 into a blurred wash: the web blurs a 96 live, and the sharp
+    /// one is never fetched. Nothing until the wash has baked, as the album's.
+    fn playlist_backdrop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return None;
+        };
+        let local = is_local_playlist(id);
+        let own =
+            p.cover.clone().or_else(|| p.thumbnail.clone().filter(|t| !local && !is_collage(t)));
+        let url = own.or_else(|| self.backdrop.clone())?;
+        if !cx.global::<nav::Ui>().panels.read(cx).blur_header {
+            let song = SongItem { thumbnail: Some(url), ..Default::default() };
+            return cover_src(&song, 1200).map(backdrop_img);
+        }
+        // The header's height at its minimum, in steps so a resize re-bakes now and then.
+        let h = (f32::from(window.viewport_size().height) * 0.38 / 64.).round().max(2.) * 64.;
+        let art = self.wash_art(Some(url), h, 24., 1., |_, _| 0., window, cx)?;
+        Some(
+            div().absolute().inset_0().child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, _| room::stretch(window, b, b, art.clone()),
+                )
+                .size_full(),
+            ),
+        )
+    }
+
     /// `routes/playlist`, redrawn larger: its own cover (else a song's) across the header under
     /// two fades, a big cover, the title sized to fit, who made it, the facts as badges, the
     /// description, then Play, Shuffle, select, the ⋮, and the filter and sort at the row's end.
     fn playlist_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let backdrop = self.playlist_backdrop(window, cx);
         let filter = self.filter_box("common.search_this_playlist", window, cx);
         let width = page_width(window, cx);
         let plays = self.your_plays();
@@ -1756,15 +1797,6 @@ impl DetailPage {
         let size = title_size(title_width(&name, window), title_room(width, side), width);
         let head = div().min_w_0().child(title(name, size)).children(owner.map(|d| d.mt_3()));
         let description = self.description(description, long, 2, cx);
-        // The backdrop: its own cover; a cover nobody picked (YouTube's collage, a local list's
-        // first song) gives way to a song's art.
-        let own =
-            p.cover.clone().or_else(|| p.thumbnail.clone().filter(|t| !local && !is_collage(t)));
-        let backdrop = own.or_else(|| self.backdrop.clone()).map(|b| {
-            let song = SongItem { thumbnail: Some(b), ..Default::default() };
-            cover_src(&song, 1200)
-        });
-        let backdrop = backdrop.flatten().map(|src| backdrop_img(src));
         let min_h = window.viewport_size().height * 0.38;
         div()
             .w_full()
@@ -2560,6 +2592,10 @@ fn title(text: String, size: f32) -> Div {
 
 /// From this page width the cover sits beside everything; under it, beside the title alone.
 const WIDE: f32 = 1000.;
+
+/// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461), off unless
+/// turned on. The web keeps it in its localStorage, so this app keeps its own (D5).
+pub(super) const BLUR_HEADER_KEY: &str = "native_blur_playlist_header";
 
 /// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
 /// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
