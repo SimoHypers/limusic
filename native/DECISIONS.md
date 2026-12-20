@@ -2503,3 +2503,25 @@ page too, and no folder Play for now.
 **Binds:** a tree row that changes height does it through `Sidebar::reveal`, which the list measures
 again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
 the sidebar scrolls it, and the menus do the job until a long press starts a drag.
+
+### D125. What deletes, removes or clears is red, quietly (2026-12-20, maintainer)
+An action that deletes something, takes it out of the list it sits in, or clears what the listener
+made or kept reads as one before it is pressed. A menu entry (`PopupMenuItem::danger(true)`, a kit
+patch) has its text and icon in `danger`, and its wash under the pointer is a faint red instead of
+the accent. A labelled button (`widgets::danger`) has red text and icon on no fill and the same
+faint wash; one among outline buttons is the kit's outline danger. An icon alone
+(`widgets::danger_icon`), such as the bin on every row of a list, stays muted at rest and turns red
+under the pointer, so a column of them is not a column of red. The step that commits (a dialog's
+OK, an armed second click) is the kit's filled `danger()`, and the dialog's icon is red. Red: Delete
+playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, queue, library
+(where the library lists it), folder; Clear the queue, a line's timing, listening stats; Remove
+cover; kick a listener. Not red: the off half of a toggle that sits in the same place (Remove from
+library on a card or page, unlike, Remove from shortcuts, unpin, unblock), sign out, leave, and
+clearing what is only a field, the selection, the cache, notifications or recent searches.
+Removing an account from the switcher keeps its muted dialog: red there reads as "delete your
+Google account".
+**Why:** the maintainer noticed Delete and Remove looked like every other entry and asked for
+something subtle that still says deletion. Red text is what people know from every menu; a filled
+red button anywhere but the confirm step shouts.
+**Binds:** every new destructive entry or button takes one of these three, never a red element
+built by hand.

@@ -1739,7 +1739,7 @@ impl DetailPage {
                     };
                     match mine.clone() {
                         Some((id, name)) => {
-                            super::playlists::owner_items(m, page.clone(), id, name, cx)
+                            super::playlists::owner_items(m, page.clone(), id, name)
                         }
                         None => m,
                     }

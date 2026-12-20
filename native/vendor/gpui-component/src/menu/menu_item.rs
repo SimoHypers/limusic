@@ -14,6 +14,8 @@ pub(crate) struct MenuItemElement {
     style: StyleRefinement,
     disabled: bool,
     selected: bool,
+    /// LIMUSIC: an entry that deletes, removes or clears: lit in the theme's danger (D125).
+    danger: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -30,6 +32,7 @@ impl MenuItemElement {
             style: StyleRefinement::default(),
             disabled: false,
             selected: false,
+            danger: false,
             checked: None,
             on_click: None,
             on_hover: None,
@@ -40,6 +43,12 @@ impl MenuItemElement {
     /// Set ListItem as the selected item style.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// LIMUSIC: lit in the theme's danger rather than the accent (D125).
+    pub(crate) fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
         self
     }
 
@@ -127,17 +136,20 @@ impl RenderOnce for MenuItemElement {
                 this.on_hover(move |hovered, window, cx| (on_hover)(hovered, window, cx))
             })
             .when(!self.disabled, |this| {
+                let (wash, ink) = match self.danger {
+                    true => (
+                        cx.theme().popover.blend(cx.theme().danger.opacity(0.12)),
+                        cx.theme().danger,
+                    ),
+                    false => (highlight(cx), cx.theme().accent_foreground),
+                };
                 // Not `group_hover` on the item's own group: GPUI styles an
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
-                this.hover(|this| {
-                    this.bg(highlight(cx))
-                        .text_color(cx.theme().accent_foreground)
-                })
-                .when(self.selected, |this| {
-                    this.bg(highlight(cx))
-                        .text_color(cx.theme().accent_foreground)
-                })
+                // Red at rest too, so it reads as a deletion before the pointer gets there.
+                this.when(self.danger, |this| this.text_color(ink))
+                    .hover(|this| this.bg(wash).text_color(ink))
+                    .when(self.selected, |this| this.bg(wash).text_color(ink))
                 .when_some(self.on_click, |this, on_click| {
                     this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();

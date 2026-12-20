@@ -272,11 +272,14 @@ pub(super) fn folder_menu(
         cx,
         move |m, _, _| targets(m, &all, &what, parent.as_deref(), Some(&f.id)),
     );
-    menu.separator().item(entry(
-        t("folders.delete"),
-        "FolderRemoveIcon",
-        Box::new(move |window, cx| confirm_delete(d.clone(), window, cx)),
-    ))
+    menu.separator().item(
+        entry(
+            t("folders.delete"),
+            "FolderRemoveIcon",
+            Box::new(move |window, cx| confirm_delete(d.clone(), window, cx)),
+        )
+        .danger(true),
+    )
 }
 
 /// The places `what` can go, as the sidebar's tree orders them: a new folder first, then every
@@ -290,15 +293,18 @@ fn targets(
     skip: Option<&str>,
 ) -> PopupMenu {
     let w = what.clone();
-    m = m.min_w(px(200.)).max_h(px(360.)).scrollable(true).item(
+    let mut tree = Vec::new();
+    walk(all, None, 0, skip, &mut tree);
+    // Scrollable only when it has to be: the kit scrolls a scrollable menu to its ticked row,
+    // which pushes a short one up and cuts "New folder" off the top.
+    let long = tree.len() > 12;
+    m = m.min_w(px(200.)).when(long, |m| m.max_h(px(360.)).scrollable(true)).item(
         PopupMenuItem::new(t("folders.new")).icon(Icon::new(Hi("FolderAddIcon"))).on_click(
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 open_new(None, Some(w.clone()), window, cx)
             },
         ),
     );
-    let mut tree = Vec::new();
-    walk(all, None, 0, skip, &mut tree);
     if !tree.is_empty() {
         m = m.separator();
     }
@@ -322,9 +328,13 @@ fn targets(
             Moving::Folder(_) => t("folders.top"),
         };
         m = m.separator().item(
-            PopupMenuItem::new(label).icon(Icon::new(Hi("FolderUpIcon"))).on_click(
-                move |_: &ClickEvent, _: &mut Window, cx: &mut App| move_to(&w, None, cx),
-            ),
+            PopupMenuItem::new(label)
+                .icon(Icon::new(Hi("FolderUpIcon")))
+                // Out of folders only takes a card out; a folder moving to the top loses nothing.
+                .danger(matches!(what, Moving::Item(_)))
+                .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    move_to(&w, None, cx)
+                }),
         );
     }
     m

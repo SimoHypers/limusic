@@ -143,20 +143,25 @@ pub fn track_menu(
         );
     }
     if let From::Queue(ix) = from {
-        menu = menu.item(item(
-            &t("player.remove_from_queue"),
-            "Delete02Icon",
-            Rc::new(move |cx| {
-                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
-            }),
-        ));
+        menu = menu.item(
+            item(
+                &t("player.remove_from_queue"),
+                "Delete02Icon",
+                Rc::new(move |cx| {
+                    nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+                }),
+            )
+            .danger(true),
+        );
     }
     match from {
         From::Playlist(remove) | From::Picked(_, Some(remove)) => {
-            menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove))
+            let entry = item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove);
+            menu = menu.item(entry.danger(true))
         }
         From::Library(remove) => {
-            menu = menu.item(item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove))
+            let entry = item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove);
+            menu = menu.item(entry.danger(true))
         }
         _ => {}
     }

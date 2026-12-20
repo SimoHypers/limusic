@@ -1304,7 +1304,9 @@ impl CommentsView {
             let id = id.clone();
             let on =
                 cx.listener(move |this, _, window, cx| this.ask_delete(id.clone(), window, cx));
-            icon_button(key, "Delete02Icon", 14., t("comments.delete"), muted, cx, on).size(px(24.))
+            icon_button(key, "Delete02Icon", 14., t("comments.delete"), muted, cx, on)
+                .custom(super::widgets::danger_icon(muted, cx))
+                .size(px(24.))
         });
         let hearted = c.hearted.then(|| {
             div()

@@ -247,6 +247,12 @@ the pinned crate.
     names** (D123): Liked Music and On Repeat once Settings hides them. `home::recents` already
     does; a list read once and kept compares `model::hiding()` in its library observer and reads
     again when it flips (the Library page's `read_heard`).
+23. **Delete, remove and clear look like it, quietly** (D125). A menu entry that deletes, takes
+    something out of its list or clears the listener's work is `PopupMenuItem::danger(true)`; a
+    labelled button is `.custom(widgets::danger(cx))` (among outline buttons, `.danger().outline()`);
+    a bin or cross on every row is `.custom(widgets::danger_icon(muted, cx))`, red only under the
+    pointer. The step that commits stays the filled `.danger()`. The off half of a toggle (unlike,
+    Remove from shortcuts) and clearing a field or the selection stay as they are.
 
 ## 5. Recipe: porting a page
 

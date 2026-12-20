@@ -435,9 +435,7 @@ pub(super) fn owner_items(
     page: WeakEntity<DetailPage>,
     id: String,
     title: String,
-    cx: &App,
 ) -> PopupMenu {
-    let danger = cx.theme().danger;
     let menu = menu.item(
         PopupMenuItem::new(t("player.edit_playlist"))
             .icon(Icon::new(Hi("PencilEdit02Icon")))
@@ -460,11 +458,10 @@ pub(super) fn owner_items(
         false => menu,
     };
     menu.item(
-        PopupMenuItem::element(move |_, _| {
-            div().text_color(danger).child(t("player.delete_playlist"))
-        })
-        .icon(Icon::new(Hi("Delete02Icon")).text_color(danger))
-        .on_click(move |_, window, cx| confirm_delete(id.clone(), title.clone(), window, cx)),
+        PopupMenuItem::new(t("player.delete_playlist"))
+            .icon(Icon::new(Hi("Delete02Icon")))
+            .danger(true)
+            .on_click(move |_, window, cx| confirm_delete(id.clone(), title.clone(), window, cx)),
     )
 }
 
@@ -943,7 +940,7 @@ impl Render for EditPlaylist {
                 let removing = self.removing;
                 d.child(
                     button("cover-remove")
-                        .custom(super::widgets::ghost(muted, cx))
+                        .custom(super::widgets::danger(cx))
                         .icon(Icon::new(Hi("Delete02Icon")))
                         .label(t(if removing {
                             "common.loading"

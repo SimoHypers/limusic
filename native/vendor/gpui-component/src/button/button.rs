@@ -43,6 +43,9 @@ pub struct ButtonCustomVariant {
     shadow: bool,
     hover: Hsla,
     active: Hsla,
+    /// LIMUSIC: the text and icon colour under the pointer, when it differs from `foreground`
+    /// (a remove that is muted at rest and turns red on hover, D125).
+    hover_foreground: Option<Hsla>,
 }
 
 pub trait ButtonVariants: Sized {
@@ -107,7 +110,14 @@ impl ButtonCustomVariant {
             hover: cx.theme().transparent,
             active: cx.theme().transparent,
             shadow: false,
+            hover_foreground: None,
         }
+    }
+
+    /// LIMUSIC: set the hover text and icon colour, default is `foreground`.
+    pub fn hover_foreground(mut self, color: Hsla) -> Self {
+        self.hover_foreground = Some(color);
+        self
     }
 
     /// Set background color, default is transparent.
@@ -1224,6 +1234,7 @@ impl ButtonVariant {
             Self::Link => cx.theme().link_hover,
             Self::Text => cx.theme().foreground,
             Self::Ghost => cx.theme().accent_foreground,
+            Self::Custom(ButtonCustomVariant { hover_foreground: Some(c), .. }) => *c,
             _ => self.text_color(outline, cx),
         };
 

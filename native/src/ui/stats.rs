@@ -31,7 +31,7 @@ use super::hover::{self, Draw};
 use super::library::changed;
 use super::nav::{self, fetch, Page};
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{button, cover_src, ghost, icon};
+use super::widgets::{button, cover_src, icon};
 use super::{cards, motion, room, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -519,7 +519,7 @@ impl StatsPage {
             .child(div().text_xs().text_color(muted).child(t("stats.on_device")))
             .child(
                 button("stats-clear")
-                    .custom(ghost(muted, cx))
+                    .custom(super::widgets::danger(cx))
                     .icon(Icon::new(Hi("Delete02Icon")))
                     .label(t("stats.clear"))
                     .px_3()
