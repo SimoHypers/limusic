@@ -37,6 +37,14 @@ pub fn version() -> String {
     }
 }
 
+/// When this run started, for whether a diagnostics report brings the previous run's log along.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// How long this process has run. `None` before `main` sets it (in tests).
+pub fn uptime() -> Option<std::time::Duration> {
+    STARTED.get().map(|t| t.elapsed())
+}
+
 /// What users read as this app's name: window title, About, tray, notifications (D121). The ids
 /// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
 /// in place.
@@ -95,6 +103,7 @@ fn main() {
         },
     };
 
+    STARTED.get_or_init(std::time::Instant::now);
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
     // `limusic-native <link>` opens it once the window is up (#348), through the same channel a

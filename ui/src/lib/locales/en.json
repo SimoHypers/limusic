@@ -1243,6 +1243,8 @@
 			"diagnostics_save": "Save diagnostics to a file",
 			"diagnostics_save_hint": "Same text as a .txt, for dragging into the issue instead of pasting it.",
 			"diagnostics_saved": "Saved",
+			"diagnostics_copied_toast": "Diagnostics copied. Paste them into your bug report.",
+			"diagnostics_saved_toast": "Diagnostics saved. Attach the file to your bug report.",
 			"report_issue": "Open the bug form",
 			"report_issue_hint": "Opens GitHub in your browser, with the version and system filled in.",
 			"report_issue_button": "Report",
