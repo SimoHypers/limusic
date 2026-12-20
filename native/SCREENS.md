@@ -302,6 +302,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 
 ### Lessons
 
+- **`line_clamp` on text that can hold a line break needs `text_ellipsis()` with it.** Alone,
+  the pinned clamp counts wraps across the whole text, so every paragraph after the first is drawn
+  unwrapped past its box, and the wrap cache ignores the clamp, so lifting it shows the same cut
+  lines. With the ellipsis the text is cut to the lines first (comments' Show more, 2026-12-20).
 - **A list whose rows can reorder or arrive mid-page diffs its rows, never resets.** Keep the rows
   as an enum with an identity (`home::Row`), build the new list, and splice only the run between
   the first and the last row that differ: the rest keep their measured heights, and gpui-fast's
