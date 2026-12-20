@@ -2446,3 +2446,16 @@ bundle are what an installed alpha's updater and the classic app's hand-over loo
 (packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
 names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
 catalogs.
+
+### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
+Refines D105.
+**Decision:** 2.0.0-beta.1 went to the `native` channel, and the classic 1.6.0-rc.5 offers it,
+without the full Windows and macOS pass D105 asked for. The switch both ways was checked on Linux
+(an AppImage, through AppImageLauncher); everything else off Linux is reported by beta users and
+fixed in the next beta.
+**Why:** the maintainer wants it in users' hands. The exposure is small and has a way out: the
+switch is opt-in and reaches only the classic beta channel, a native build that fails to start
+leaves classic starting as usual (D119's three seconds), and uninstalling Limusic Beta on Windows
+removes the program `native_exe` names, so classic stops handing launches over.
+**Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
+from a beta user off Linux is fixed in a beta before anything else on that platform.
