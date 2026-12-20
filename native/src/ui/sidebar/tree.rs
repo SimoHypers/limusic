@@ -1,9 +1,9 @@
-//! The sidebar's folders (D123): a tree under its own heading, between Recently played and the
+//! The sidebar's folders (D124): a tree under its own heading, between Recently played and the
 //! playlists. A folder's row opens it in place: its rows grow in one after another as a drawer
 //! unfolds, and fold away the same way, quicker, as it shuts. A card or a folder dragged onto a
 //! folder goes into it, the card's cover flying into the folder; one held over a shut folder (songs
 //! too, to reach a playlist inside) springs it open after a moment, the folder peeking open first.
-//! A heading takes a drag back out. What sits in a folder leaves its kind's own part.
+//! A heading takes a drag back out. What sits in a folder still shows in its kind's own part.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

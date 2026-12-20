@@ -2479,7 +2479,8 @@ its cards through `model::hidden` (SCREENS.md rule 22).
 **Decision:** the listener files playlists, albums and artists into folders, and folders into
 folders; songs stay in playlists. The engine keeps them (`limusic_core::folders`, `native_folders`,
 a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
-one folder at most and leaves its kind's part of the sidebar while it does. Deleting a folder
+one folder at most and still shows in its kind's part of the sidebar (maintainer: a folder
+groups, it does not take the card away). Deleting a folder
 deletes nothing in it: what it held moves up to where it was, and it asks first only when it holds
 something. The sidebar shows them as a part of their own between Recently played and Playlists:
 folders first, A to Z, then cards in the playlists' sort, each level stepped in 14 px with a line
@@ -2499,7 +2500,6 @@ tiles that open their page. No Play on a folder: it would ask YouTube for every 
 motion as they open and close; and picked lists plus folders over loose songs (a folder of songs
 is a playlist with no order and no play), the sidebar and a page over folder cards in the Library
 page too, and no folder Play for now.
-**Binds:** a new place that lists the library leaves out what `folders::held` names, or shows the
-folders. A tree row that changes height does it through `Sidebar::reveal`, which the list measures
+**Binds:** a tree row that changes height does it through `Sidebar::reveal`, which the list measures
 again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
 the sidebar scrolls it, and the menus do the job until a long press starts a drag.

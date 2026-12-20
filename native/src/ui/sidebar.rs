@@ -498,13 +498,8 @@ impl Sidebar {
         let pins = self.pinned(lib);
         let pinned: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();
         let all = folders::model(cx).read(cx).all.clone();
-        // What sits in a folder shows there, not in its kind's part.
-        let held = folders::held(&all);
-        let fresh = |i: &BrowseItem| {
-            !pinned.contains(i.id.as_str())
-                && !held.contains(limusic_core::folders::bare(&i.id))
-                && keep(i)
-        };
+        // A card in a folder stays in its kind's part too: a folder groups, it does not hide.
+        let fresh = |i: &BrowseItem| !pinned.contains(i.id.as_str()) && keep(i);
         let filtering = finding || !self.kinds.is_empty();
         let mut tree =
             self.tree_rows(&all, lib, &keep, filtering, if finding { &query } else { "" });

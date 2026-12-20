@@ -1,9 +1,8 @@
-//! Folders of the library (D123): the listener's own grouping of playlists, albums and artists,
+//! Folders of the library (D124): the listener's own grouping of playlists, albums and artists,
 //! folders inside folders too, kept on this machine by the engine (`limusic_core::folders`). The
 //! sidebar draws them as a tree that opens in place (`sidebar/tree.rs`); a folder's own page
 //! (`Page::Folder`) shows what it holds as cards. Every card's menu moves it into one.
 
-use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
@@ -93,11 +92,6 @@ pub(super) fn shown(f: &Folder, lib: &Library) -> Vec<BrowseItem> {
             }
         })
         .collect()
-}
-
-/// The bare ids of every card in a folder: the sidebar's own lists leave them out.
-pub(super) fn held(all: &[Folder]) -> HashSet<String> {
-    all.iter().flat_map(|f| f.items.iter().map(|i| bare(&i.id).to_owned())).collect()
 }
 
 /// How much `f` holds where it is: its folders and its cards.
@@ -234,7 +228,8 @@ pub(super) fn menu_entry(
     })
 }
 
-/// A folder's own menu: open it, make one inside, rename, move, delete.
+/// A folder's own menu: open it (unless its page is on screen), make one inside, rename, move,
+/// delete.
 pub(super) fn folder_menu(
     menu: PopupMenu,
     id: &str,
@@ -250,13 +245,15 @@ pub(super) fn folder_menu(
     };
     let (a, b, c, d) = (f.id.clone(), f.id.clone(), f.id.clone(), f.id.clone());
     let what = Moving::Folder(f.id.clone());
-    let menu = menu
-        .min_w(px(220.))
-        .item(entry(
+    let here = matches!(&cx.global::<nav::Ui>().nav.read(cx).page, Page::Folder(p) if *p == f.id);
+    let menu = menu.min_w(px(220.)).when(!here, |m| {
+        m.item(entry(
             t("folders.open"),
             "FolderOpenIcon",
             Box::new(move |_, cx| nav::go(Page::Folder(a.clone()), cx)),
         ))
+    });
+    let menu = menu
         .item(entry(
             t("folders.new_inside"),
             "FolderAddIcon",
