@@ -1672,9 +1672,15 @@ impl Render for Shell {
             .flex_col()
             .child({
                 let origin = cx.global::<Ui>().hover.read(cx).origin.clone();
-                gpui::canvas(move |b, _, _| origin.set(b.origin), |_, _, _, _| {})
-                    .absolute()
-                    .size_full()
+                gpui::canvas(
+                    move |b, _, _| {
+                        origin.set(b.origin);
+                        keys::PAGE.set(b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
             })
             // Under a view that covers it all, the page is not drawn at all.
             .when(np < 1., |d| {
