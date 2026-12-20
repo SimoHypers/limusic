@@ -476,9 +476,14 @@ impl Editor {
         cx.notify();
     }
 
-    /// The word the next tap lands on, in the pass in progress or the one a tap would start.
+    /// The word the next tap lands on, in the pass in progress or the one a tap would start. A
+    /// timed line marks none until a retake begins: the loop's wrap clears a finished pass, and
+    /// the first word stayed marked as if still owed (#1014).
     pub(super) fn next_word(&self) -> Option<usize> {
         let line = self.lines.get(self.cur)?;
+        if self.tap_count() == 0 && model::words_timed(line) {
+            return None;
+        }
         let pass = self.pass.clone().unwrap_or_else(|| model::pass_of(&line.words, self.tap_bg));
         pass.get(self.tap_count()).copied()
     }
