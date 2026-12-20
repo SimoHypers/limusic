@@ -576,7 +576,10 @@ Windows and macOS are under [Platforms](#platforms).
       the switch greyed out with the reason in a build no installer put there, and set at launch
       to what the system holds; the title bar switches without a restart, and says so where the
       desktop draws no frames (GNOME). Windows and macOS waiting on a tester
-- [ ] About: Copy and Save diagnostics (listed under General before)
+- [x] About: Copy and Save diagnostics (41e355fb). One report for both apps, its redaction in
+      core. Past the Tauri app: a long run keeps its opening lines (GPU and renderer) above the
+      tail, the tail is read from the file's end, built off the main thread, a toast says what to
+      do with it, and the bug form carries the full redacted summary
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
