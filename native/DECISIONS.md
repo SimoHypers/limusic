@@ -2618,3 +2618,32 @@ engine's startup and must not filter with no switch to turn it off.
   the queue alone. A change of the filter folds
   open pages again without fetching them; the switch and Mark as AI fetch the page on screen
   again, as a block does.
+
+### D129. Every beta also ships a .deb and an .rpm, which do not update themselves (2026-12-21, maintainer)
+Refines D87.
+**Decision:** each native release carries `limusic-native-<version>-linux-x86_64.deb` and `.rpm`
+beside the AppImage, packed by `native/packaging/linux/packages.sh` from the same two binaries in
+the Linux leg of `native.yml`, so every push proves them. Package `limusic-native`, version with
+semver's hyphen as a tilde (`2.0.0~beta.1`, which both formats sort before `2.0.0`). The binaries
+go in `/usr/lib/limusic-native/`, where the app finds `limusic-login` beside itself through
+`/proc/self/exe`, with `/usr/bin/limusic-native` linked to it; the .desktop file and the hicolor
+icons keep the AppImage's ids. Dependencies are read from the binaries, never written by hand:
+`dpkg-shlibdeps` on the Ubuntu 24.04 runner for the .deb (so `libc6 (>= 2.39)` and the t64 names
+Debian 13 shares), sonames for the .rpm (`libmpv.so.2()(64bit)`, `libc.so.6(GLIBC_2.39)(64bit)`),
+plus the Vulkan loader as a recommendation, which wgpu opens at run time and falls back to GL
+without. A package copy is not `update::installed`: the bell and banner offer the release page and
+`native_exe` is never written, so the classic app's hand-over (D119) skips it. Back to the classic
+app finds a classic package through `classic_beside`, else opens the classic downloads.
+**Why:** the classic app's .deb has been downloaded about 22,500 times against 31,700 for its
+AppImage, and those users were offered only an AppImage, which needs FUSE, a writable folder and
+libraries it does not bring. A package brings libmpv and WebKitGTK through the package manager.
+Checked from bare Ubuntu 24.04, Debian 13 and Fedora 44 containers: each installs every library,
+`limusic-native --self-check` passes, and removal leaves nothing.
+**Binds:**
+- A file a build gains goes into `packages.sh` too (with D87's three).
+- Packages do not update themselves until there is an apt/dnf repository or a polkit install; the
+  AppImage stays the Linux download that does.
+- Not signed and not in `latest.json`: no updater takes them. Nothing reads a
+  `linux-x86_64-deb` or `-rpm` key until one does.
+- At 2.0 the package name moves with the ids: taking over the classic `limusic` package is part of
+  that change.

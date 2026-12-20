@@ -30,22 +30,22 @@ Preview builds are on the [releases page](https://github.com/SimoHypers/limusic/
 `native-v…` and marked Pre-release. Download your system's file and install it as the table below
 says. When a newer preview comes out, the app offers it in a banner and in Settings, About, then
 downloads it, checks its signature, installs it the same way and restarts. A copy that cannot
-replace itself (macOS in a folder you cannot write to, a test build's loose folder) links to the
-download instead.
+replace itself (a .deb or .rpm install, macOS in a folder you cannot write to, a test build's loose
+folder) links to the download instead.
 
 | System | What to do |
 |---|---|
 | Windows 10 or 11 (x64) | Run `limusic-native-…-windows-x86_64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic Beta to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
 | macOS 15 or later (Apple Silicon) | Open `limusic-native-…-macos-aarch64.dmg` and drag Limusic Native to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic Native.app"` once before the first start. |
-| Linux (x86_64, glibc 2.39 or newer) | Needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it. Keep it in a folder you can write to, such as `~/Applications`, so it can update itself. |
+| Linux (x86_64, glibc 2.39 or newer) | The AppImage updates itself: `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it, from a folder you can write to such as `~/Applications`. It needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. Or install `limusic-native-…-linux-x86_64.deb` (Ubuntu 24.04, Debian 13 or newer: `sudo apt install ./limusic-native-…deb`) or `.rpm` (Fedora 40 or newer: `sudo dnf install ./limusic-native-…rpm`), which bring those libraries with them. A package does not update itself: the app tells you when a new one is out, and you install it the same way. |
 
 ### Test builds
 
 Every push to `feat/gpui-native` builds the same installers for Linux, Windows and macOS. Open
 [Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), pick
 the newest green run, and download your system's file under Artifacts (you need to be signed in
-to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg) or
-`limusic-native-linux` (the AppImage). Pull requests into the branch get their own builds the same
+to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg),
+`limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull requests into the branch get their own builds the same
 way.
 
 These are test builds of every change, before it reaches a preview. An Actions artifact comes as
@@ -233,5 +233,5 @@ New feature ideas that the Tauri app doesn't have go to
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from the web UI's packages |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |
-| `packaging/` | The installers (D87): the AppImage script, the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` |
+| `packaging/` | The installers (D87): the AppImage and .deb/.rpm scripts (D129), the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` |
 | `build.rs` | Puts the icon into the Windows exe |

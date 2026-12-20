@@ -23,7 +23,9 @@ name: Native release
 #   which nothing here touches: publishing moves it.
 #
 # What a tester downloads, and what an installed copy updates from (native/src/update.rs):
-# - Linux: the AppImage, both. The updater renames the new one over the running one.
+# - Linux: the AppImage, both. The updater renames the new one over the running one. The .deb and
+#   the .rpm (D129) are only downloaded: a package copy cannot replace itself, so its banner opens
+#   the release page. They are not signed and not in latest.json.
 # - Windows: the setup, both. The updater runs it silently once the app has quit.
 # - macOS: the .dmg to download; the .app.tar.gz for the updater, which swaps the .app whole.
 # latest.json carries only the installers' keys (linux-x86_64-appimage, windows-x86_64-nsis,
@@ -138,7 +140,8 @@ jobs:
             local names n
             names="$(api "actions/runs/$1/artifacts?per_page=50" \
               --jq '.artifacts[] | select(.expired | not) | .name')" || return 1
-            for n in limusic-native-linux limusic-native-windows-setup limusic-native-macos; do
+            for n in limusic-native-linux limusic-native-linux-deb limusic-native-linux-rpm \
+              limusic-native-windows-setup limusic-native-macos; do
               grep -qx "$n" <<<"$names" || return 1
             done
           }
@@ -252,12 +255,16 @@ jobs:
           mkdir out
           P="out/limusic-native-$VERSION"
           mv dist/limusic-native-linux/limusic-native-x86_64.AppImage "$P-linux-x86_64.AppImage"
+          mv dist/limusic-native-linux-deb/limusic-native-x86_64.deb "$P-linux-x86_64.deb"
+          mv dist/limusic-native-linux-rpm/limusic-native-x86_64.rpm "$P-linux-x86_64.rpm"
           mv dist/limusic-native-windows-setup/limusic-native-setup.exe "$P-windows-x86_64-setup.exe"
           mv dist/limusic-native-macos/Limusic-Native.dmg "$P-macos-aarch64.dmg"
           mv dist/limusic-native-macos/Limusic-Native.app.tar.gz "$P-macos-aarch64.app.tar.gz"
           cmp -s -n 4 "$P-linux-x86_64.AppImage" <(printf '\177ELF') \
             && cmp -s -i 8:0 -n 3 "$P-linux-x86_64.AppImage" <(printf 'AI\002') \
             || { echo "::error::not an AppImage"; exit 1; }
+          cmp -s -n 21 "$P-linux-x86_64.deb" <(printf '!<arch>\ndebian-binary') || { echo "::error::not a .deb"; exit 1; }
+          cmp -s -n 4 "$P-linux-x86_64.rpm" <(printf '\355\253\356\333') || { echo "::error::not an .rpm"; exit 1; }
           cmp -s -n 2 "$P-windows-x86_64-setup.exe" <(printf MZ) || { echo "::error::not a Windows exe"; exit 1; }
           [ "$(tail -c 512 "$P-macos-aarch64.dmg" | head -c 4)" = koly ] || { echo "::error::not a dmg"; exit 1; }
           tar tzf "$P-macos-aarch64.app.tar.gz" | grep -x 'Limusic Native.app/Contents/MacOS/limusic-native' >/dev/null
