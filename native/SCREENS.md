@@ -687,7 +687,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   at the pointer from a clock of its own** (`motion::smooth_wheel`, `autoscroll`). Never send one
   with no vertical part: a scroller that only goes up and down and lacks `restrict_scroll_to_axis`
   reads a sideways step as a vertical one. A window-wide gesture listens in the capture phase from a
-  `canvas` in a small view the shell draws (middle-click autoscroll, 2026-12-15).
+  `canvas` in a small view the shell draws (middle-click autoscroll, 2026-12-15). A step sent
+  somewhere else moves GPUI's idea of the pointer there until the mouse moves: harmless only after
+  a key press, whose keyboard modality hides every hover (Page Up and Page Down step at the page's
+  middle, `motion::scroll_at`), and never during a drag, whose ghost follows it.
 - **`window.start_window_move()` does nothing on Windows** in the pinned GPUI: only macOS and
   Linux implement it. Windows moves a window only from a `WindowControlArea::Drag` hitbox, and its
   hit test counts every hitbox under the pointer, so one over a whole card also takes the presses of
