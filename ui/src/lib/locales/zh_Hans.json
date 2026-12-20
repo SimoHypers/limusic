@@ -2286,5 +2286,13 @@
 	"recovery": {
 		"crashed": "Limusic 的窗口停止响应并已重新加载。你的音乐仍在继续播放。",
 		"unresponsive": "Limusic 的窗口停止响应并已重新加载。你的音乐仍在继续播放。"
+	},
+	"try_native": {
+		"try": "试试吧",
+		"not_now": "不是现在",
+		"title": "尝试全新的 Limusic",
+		"download": "下载",
+		"downloading": "正在下载 Limusic 的新版本，进度为 {percent}%",
+		"installing": "正在安装新版本的 Limusic"
 	}
 }
