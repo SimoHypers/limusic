@@ -386,7 +386,7 @@ impl Picker {
 const ROW: f32 = 56.;
 
 /// The web's 16px box: the primary with a tick once it is in, a plain outline before that.
-fn tick(on: bool, cx: &App) -> AnyElement {
+pub(super) fn tick(on: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let border = if on { theme.primary } else { theme.border };
     div()
@@ -406,7 +406,7 @@ fn tick(on: bool, cx: &App) -> AnyElement {
 }
 
 /// A playlist's name over its subtitle, with the computer mark on one kept on this machine.
-fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
+pub(super) fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
     let Some(sub) = p.subtitle.clone() else {
         return div().flex_1().min_w_0().flex().flex_col().child(name(p)).into_any_element();
     };

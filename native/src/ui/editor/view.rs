@@ -1313,7 +1313,7 @@ impl Editor {
             .gap_y_2()
             .font_family(theme::heading());
         for (k, w) in line.words.iter().enumerate() {
-            let lit = self.lit == Some(k);
+            let lit = self.lit.contains(&Some(k));
             let up_next = next == Some(k) && self.active(cx);
             let color = if lit {
                 primary
@@ -2019,12 +2019,15 @@ fn line_menu(
             |e, _, _, cx| e.paste_timing(cx),
             !has_copy,
         ))
-        .item(item(
-            "lyrics_editor.clear_timing",
-            "Eraser01Icon",
-            |e, _, _, cx| e.clear_line(cx),
-            false,
-        ))
+        .item(
+            item(
+                "lyrics_editor.clear_timing",
+                "Eraser01Icon",
+                |e, _, _, cx| e.clear_line(cx),
+                false,
+            )
+            .danger(true),
+        )
         .item(item("lyrics_editor.resplit", "TextFontIcon", |e, _, _, cx| e.resplit(cx), false))
         .item(item(
             "lyrics_editor.join",
@@ -2033,11 +2036,14 @@ fn line_menu(
             i + 1 >= n,
         ))
         .separator()
-        .item(item(
-            "lyrics_editor.delete_line",
-            "Delete02Icon",
-            |e, _, _, cx| e.remove_line(cx),
-            n < 2,
-        ));
+        .item(
+            item(
+                "lyrics_editor.delete_line",
+                "Delete02Icon",
+                |e, _, _, cx| e.remove_line(cx),
+                n < 2,
+            )
+            .danger(true),
+        );
     m
 }

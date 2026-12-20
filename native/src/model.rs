@@ -2,6 +2,7 @@
 //! the web UI listens to. Each is its own entity, so a position tick re-renders the player bar and
 //! leaves the queue alone.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -355,6 +356,35 @@ impl NowLyrics {
     }
 }
 
+/// Liked Music and On Repeat kept out of the sidebar, Library and Home (Settings › Appearance).
+pub const HIDE_LIKED_KEY: &str = "native_hide_liked";
+pub const HIDE_REPEAT_KEY: &str = "native_hide_on_repeat";
+static HIDE_LIKED: AtomicBool = AtomicBool::new(false);
+static HIDE_REPEAT: AtomicBool = AtomicBool::new(false);
+
+/// Read once at launch; Settings changes them through [`set_hidden`].
+pub fn load_hidden(db: &limusic_core::db::Db) {
+    HIDE_LIKED.store(db.get_setting(HIDE_LIKED_KEY).as_deref() == Some("1"), Relaxed);
+    HIDE_REPEAT.store(db.get_setting(HIDE_REPEAT_KEY).as_deref() == Some("1"), Relaxed);
+}
+
+/// Settings' switch for `key`. The caller notifies the library: every list of it lays out again.
+pub fn set_hidden(key: &str, on: bool) {
+    let flag = if key == HIDE_LIKED_KEY { &HIDE_LIKED } else { &HIDE_REPEAT };
+    flag.store(on, Relaxed);
+}
+
+/// Both switches, for a view that keeps a list read under them.
+pub fn hiding() -> (bool, bool) {
+    (HIDE_LIKED.load(Relaxed), HIDE_REPEAT.load(Relaxed))
+}
+
+/// A card the switches keep out of sight. Liked Music by its bare id: a feed card may say `LM`.
+pub fn hidden(id: &str) -> bool {
+    let (liked, repeat) = hiding();
+    (liked && id.strip_prefix("VL").unwrap_or(id) == "LM") || (repeat && id == ON_REPEAT_ID)
+}
+
 /// The account's library, shared by the sidebar's playlists and the Library page
 /// (`library` in player.svelte.ts). The playlists and the albums-and-artists are two loads with
 /// their own errors, so one failing never wipes the other.
@@ -697,6 +727,15 @@ fn grouped(n: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hidden_takes_liked_music_by_its_bare_id() {
+        set_hidden(HIDE_LIKED_KEY, true);
+        let (vl, bare, repeat) = (hidden("VLLM"), hidden("LM"), hidden(ON_REPEAT_ID));
+        set_hidden(HIDE_LIKED_KEY, false);
+        assert!(vl && bare && !repeat);
+        assert!(!hidden("VLLM") && !hidden("VLPLx"));
+    }
 
     #[test]
     fn made_playlists_land_where_their_kind_starts() {

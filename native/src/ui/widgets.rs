@@ -580,6 +580,24 @@ pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
         .active(theme.muted)
 }
 
+/// A labelled button that deletes, removes or clears what the listener made or kept (D125): its
+/// text and icon in `danger`, no fill, a faint red wash under the pointer. The step that commits
+/// it (a dialog's OK, an armed second click) is the kit's filled `.danger()`.
+pub(super) fn danger(cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(theme.danger)
+        .hover(theme.danger.opacity(0.1))
+        .active(theme.danger.opacity(0.16))
+}
+
+/// The same for an icon alone, such as the bin on every row of a list (D125): `color` at rest, so
+/// a column of them is not a column of red, and `danger` with its wash under the pointer.
+pub(super) fn danger_icon(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    danger(cx).foreground(color).hover_foreground(cx.theme().danger)
+}
+
 /// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px box, the icon at
 /// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
 /// it) to itself, so the bar or card under it does not also take it. A caller can still turn it

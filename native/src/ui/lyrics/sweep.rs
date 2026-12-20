@@ -147,7 +147,14 @@ pub fn busy(words: &[LyricWord], ms: f64, ink: &Ink) -> bool {
         None if words.iter().any(|w| letters(w).is_some()) => HALO_HOLD_MS + HALO_OUT_MS,
         None => 50.,
     };
-    ms >= a.start_ms as f64 - 50. && ms <= end as f64 + tail
+    until_busy(words, ms).is_none() && ms <= end as f64 + tail
+}
+
+/// How many song ms until `words` start to be [`busy`], if they have yet to: a run asks for no
+/// frames before then, and the position ticks redraw nothing, so it has to wake itself.
+pub fn until_busy(words: &[LyricWord], ms: f64) -> Option<f64> {
+    let start = words.first()?.start_ms as f64 - 50.;
+    (ms < start).then(|| start - ms)
 }
 
 /// How far into its crest a held letter is at `ms`: 0 to 1 at 40% and back to 0, on the crest's
@@ -818,7 +825,11 @@ mod tests {
         let going = halo(&l, &note, 2150. + 600., &ink);
         assert!(going > 0. && going < 0.5, "letting go, ease-out: {going}");
         assert_eq!(halo(&l, &note, 2150. + 1200., &ink), 0.);
-        assert!(busy(&[note.clone()], 3000., &ink) && !busy(&[note], 3400., &ink));
+        assert!(busy(&[note.clone()], 3000., &ink) && !busy(&[note.clone()], 3400., &ink));
+        // Not yet sung: idle, with the wait to its first word less the 50 ms lead.
+        assert!(!busy(&[note.clone()], 900., &ink));
+        assert_eq!(until_busy(&[note.clone()], 900.), Some(50.));
+        assert_eq!(until_busy(&[note], 950.), None);
     }
 
     /// The Word highlight: a word lights whole over the fade from when it is reached, a held note

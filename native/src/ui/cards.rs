@@ -444,6 +444,7 @@ fn item_menu_with(
         ));
     }
     menu = super::shortcuts::menu_entry(menu, item, cx);
+    menu = super::folders::menu_entry(menu, item, window, cx);
     // An album's artist, where a card or a page names one with a page of its own.
     menu = menu.separator();
     let artist = item.artist_runs.iter().find_map(|r| r.id.clone());
@@ -914,7 +915,7 @@ fn face(
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
 /// cover's own colour and sets it off the page. Drawn over the picture: GPUI paints a box's own
 /// border under its children.
-fn hairline(radius: Pixels, ink: Hsla) -> Div {
+pub(super) fn hairline(radius: Pixels, ink: Hsla) -> Div {
     div().absolute().inset_0().rounded(radius).border_1().border_color(ink.opacity(0.1))
 }
 
@@ -981,7 +982,7 @@ pub(super) fn playing(item: &BrowseItem) -> bool {
 }
 
 /// The shade a lit card's picture takes, `t` of the way in.
-fn dim(radius: Pixels, t: f32) -> Div {
+pub(super) fn dim(radius: Pixels, t: f32) -> Div {
     div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.25 * t))
 }
 
@@ -2279,7 +2280,7 @@ pub fn shelf_scroll(handles: &mut Vec<ScrollHandle>, i: usize) -> ScrollHandle {
 /// The room between a row's cards.
 const GAP: f32 = 16.;
 /// `.card-grid`'s gap, both ways.
-const GRID_GAP: f32 = 16.;
+pub(super) const GRID_GAP: f32 = 16.;
 
 /// Which of `n` slots `slot` px wide a sideways scroller shows, one more each side so a scroll step
 /// never uncovers an empty slot. `at` is where their run starts in the row: a shelf of songs leads
@@ -2303,6 +2304,12 @@ pub fn columns(width: f32) -> usize {
 pub fn fill(width: f32, cols: usize) -> f32 {
     let cols = cols.max(1) as f32;
     (width - GRID_GAP * (cols - 1.)) / cols
+}
+
+/// One card of a grid, `w` wide, as [`grid_row`] draws it: for a page that wraps its cards (a
+/// folder's, which drag).
+pub fn grid_card(item: &BrowseItem, id: ElementId, w: f32, cx: &App) -> AnyElement {
+    sized(item, id, w, w, Tag::None, cx)
 }
 
 /// Row `r` of a grid `cols` cards wide (`.card-grid`) across `width`, drawn as its own list

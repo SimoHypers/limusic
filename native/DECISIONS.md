@@ -2460,6 +2460,124 @@ removes the program `native_exe` names, so classic stops handing launches over.
 **Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
 from a beta user off Linux is fixed in a beta before anything else on that platform.
 
+### D123. Liked Music and On Repeat can be hidden everywhere the library is listed (2026-12-20, maintainer)
+
+**Decision:** Settings › Appearance › Interface has Hide Liked Music and Hide On Repeat
+(`native_hide_liked`, `native_hide_on_repeat`, off by default, kept in backups). On, the list
+leaves the sidebar (pins included), the Library page (Quick access, Playlists, Recently played) and
+Home (Shortcuts and their suggestions, Jump back in, the feed's cards). The flags are read once at
+launch into `model::hidden`, and a switch notifies the library entity so every list drawn from it
+lays out again. The playlist itself stays: liking a song still adds to Liked Music, and its page
+opens from a link.
+**Why:** an unused Liked Music sat on top of the sidebar and the Library with nothing in it. A
+check in the sidebar's sort menu came first; the maintainer moved it to Settings so one switch
+covers every screen.
+**Binds:** a new surface that lists the library's playlists, Jump back in or Home's feed filters
+its cards through `model::hidden` (SCREENS.md rule 22).
+
+### D124. Folders group the library's lists in the sidebar and on a page, kept on this machine (2026-12-20, maintainer's brief, picks from three choices)
+**Decision:** the listener files playlists, albums and artists into folders, and folders into
+folders; songs stay in playlists (overturned by D127: songs go in too). The engine keeps them (`limusic_core::folders`, `native_folders`,
+a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
+one folder at most and still shows in its kind's part of the sidebar (maintainer: a folder
+groups, it does not take the card away). Deleting a folder
+deletes nothing in it: what it held moves up to where it was, and it asks first only when it holds
+something. The sidebar shows them as a part of their own between Recently played and Playlists:
+folders first, A to Z, then cards in the playlists' sort, each level stepped in 14 px with a line
+down its gutter. A folder's row opens and shuts it (remembered, `native_sidebar_folders_open`): its
+rows grow in one after another, 18 ms apart, as a drawer unfolds, and fold away together at the
+fast duration as it shuts; the chevron turns and the glyph opens with it. A folder made inside a
+shut one opens the way to it and grows in. The tile's arrow, a double click or the menu opens the
+folder's page: a mosaic of four covers (its first cover with fewer, the glyph when empty), the
+folders it sits in as links, the name, its size, Rename and the ⋯, the folders inside as chips, its
+cards as a grid. A card or a folder dragged onto a folder goes in, its cover flying into the tile
+as a song does onto a playlist (D73); a drag resting on a shut folder lifts the lid, then springs
+it open after 650 ms, songs too, so a playlist inside stays a drop target. A heading takes a drag
+back out. Every card's menu has Move to folder (a new folder, the tree, out of folders); a folder's
+has Open, New folder inside, Rename, Move to folder and Delete. The rail shows the top folders as
+tiles that open their page. No Play on a folder: it would ask YouTube for every list in it at once.
+**Why:** the maintainer asked for folders like Spotify's or Apple Music's, perfect to use, with
+motion as they open and close; and picked lists plus folders over loose songs (a folder of songs
+is a playlist with no order and no play), the sidebar and a page over folder cards in the Library
+page too, and no folder Play for now.
+**Binds:** a tree row that changes height does it through `Sidebar::reveal`, which the list measures
+again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
+the sidebar scrolls it, and the menus do the job until a long press starts a drag.
+
+### D125. What deletes, removes or clears is red, quietly (2026-12-20, maintainer)
+An action that deletes something, takes it out of the list it sits in, or clears what the listener
+made or kept reads as one before it is pressed. A menu entry (`PopupMenuItem::danger(true)`, a kit
+patch) has its text and icon in `danger`, and its wash under the pointer is a faint red instead of
+the accent. A labelled button (`widgets::danger`) has red text and icon on no fill and the same
+faint wash; one among outline buttons is the kit's outline danger. An icon alone
+(`widgets::danger_icon`), such as the bin on every row of a list, stays muted at rest and turns red
+under the pointer, so a column of them is not a column of red. The step that commits (a dialog's
+OK, an armed second click) is the kit's filled `danger()`, and the dialog's icon is red. Red: Delete
+playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, queue, library
+(where the library lists it), folder; Clear the queue, a line's timing, listening stats; Remove
+cover; kick a listener. Not red: the off half of a toggle that sits in the same place (Remove from
+library on a card or page, unlike, Remove from shortcuts, unpin, unblock), sign out, leave, and
+clearing what is only a field, the selection, the cache, notifications or recent searches.
+Removing an account from the switcher keeps its muted dialog: red there reads as "delete your
+Google account".
+**Why:** the maintainer noticed Delete and Remove looked like every other entry and asked for
+something subtle that still says deletion. Red text is what people know from every menu; a filled
+red button anywhere but the confirm step shouts.
+**Binds:** every new destructive entry or button takes one of these three, never a red element
+built by hand.
+
+### D126. A folder wears a picture of its own, and its page is an album's header over its parts (2026-12-20, maintainer's brief)
+**Decision:** a folder may wear a picture the listener chose, as a playlist does: picked from its
+header's picture or the Edit folder dialog, or dropped on the header from the file manager, it
+applies at once. The engine copies it into the covers folder (`covers/folders`,
+`folders::set_cover`), JPEG, PNG or WebP up to 8 MB (it is only drawn here, so WebP is fine), and
+keeps the path on the folder. A backup carries the path; a path the machine no longer has draws
+the glyph again. Replacing the picture or deleting the folder deletes the copy. The picture
+stands in for the glyph wherever a folder is drawn: its page, its card on its parent's page, the
+Edit folder dialog, the sidebar's tree and rail. (Revised by D127: no mosaic of covers from inside
+any more.)
+The page takes D66's header: the picture at `art_side` in `art_frame` over a wash of its colours
+(`detail::wash`), the folders it sits in as links over the name sized to fit, what it holds as
+badges (folders, playlists, albums, artists), then Add from library (filled), New folder, Edit
+folder and the ⋮. Under it, once it holds two things: a chip per kind it holds with its count, a
+filter (Escape empties it), the sort (Recently added, Recently played, Title, Creator; its folders
+stay A to Z) and grid or list, both kept for every folder's page (`native_folder_sort`,
+`native_folder_view`). Below, one part per kind, folders first, each under its name and count when
+more than one shows; a filter that leaves nothing offers Clear filters, an empty folder its two
+ways to fill it. A folder inside is a card of its own (its picture with a folder mark on it, its
+size) that opens its page, takes drops and drags; the library's cards drag into any folder, on the
+page or in the sidebar. Add from library lists what the library holds that is not in the folder,
+by kind, with a filter and Select all, and puts the ticked ones in with one write; one already in
+another folder says which, since adding moves it. F5 on a folder's page reads the library again.
+Still no folder Play (D124).
+**Why:** the maintainer asked for a folder picture like a playlist's, filters for big folders and a
+redesign of the page. Filling a big folder one card menu at a time was the slowest part of using
+folders, hence the picker.
+**Binds:** a page listing cards a folder can hold drags them as `sidebar::Moved`; how a folder is
+drawn is D127's.
+
+### D127. Folders hold songs too, anything can be filed, and a folder without a picture shows its glyph (2026-12-20, maintainer, overturns part of D124 and D126)
+**Decision:** a folder holds songs and videos as well as playlists, albums and artists
+(`folders::holds` takes `song`). Move to folder is in every menu of something a folder can hold,
+saved in the library or not: cards, a song's menu (not a selection's, which would file only one
+row), the album, playlist and artist pages' ⋮. Songs dragged onto a folder in the sidebar or onto
+a folder's card on a page go in, the first one's cover flying into the tile. A folder keeps its
+own copy of each card: one the library has is drawn as the library has it now, one it lacks (a
+song, a list never saved, or one saved and then removed) as it was filed. A playlist deleted for
+good leaves its folder (the engine's `forget_playlist`). On a folder's page the songs are the last
+part, always as track rows under a heading with Play all and Shuffle all; a row plays the folder's
+songs in the page's order from it, the filter aside, as Library's Songs. Lists still have no
+folder Play (D124). A folder without a picture of its own draws its glyph everywhere: page,
+parent's card and row, Edit folder dialog, sidebar, never a cover from inside it, and its header
+gets no wash.
+**Why:** the maintainer found a folder without a picture wearing its first playlist's cover, which
+read as that playlist, and asked for songs and videos in folders and for Move to folder on the
+artist page's ⋮ and every other page. A folder of songs was turned down in D124 as a playlist with
+no order; next to the lists it groups it is a shelf of favourites the listener can still play.
+**Binds:** a folder is drawn by `folders::art` (its own picture, else `folders::glyph`); a new menu
+for something a folder can hold carries `folders::menu_entry`, which decides for itself what it
+shows.
+
 ### D128. Hide AI-generated music: native only, off by default, lists from our server (2026-12-20, maintainer)
 
 The most requested idea in Discussions (#875). One switch, off by default (the maintainer's call),

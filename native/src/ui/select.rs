@@ -179,12 +179,13 @@ pub(super) fn bar(bar: Bar, shown: f32, page: WeakEntity<DetailPage>, cx: &App) 
                 );
             }
             Some(false) => {
-                row = row.child(act(
+                let remove = act(
                     "select-remove",
                     "PlayListRemoveIcon",
                     &t("selection.remove"),
                     |p, _, cx| p.confirm_remove(cx),
-                ))
+                );
+                row = row.child(remove.custom(super::widgets::danger_icon(fg, cx)))
             }
             None => {}
         }

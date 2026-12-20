@@ -11,6 +11,10 @@
 //! eases in; the mesh keeps the cover's colour, so the room does not change hue with every shot.
 //! The ambient light off (`prefs.ambient`, Panels::ambient), the room keeps the cover's, so a
 //! video's colours never leave its box.
+//!
+//! Artwork background off (`appearance.artworkBackground`, Panels::artwork_bg): the player view is
+//! the plain background in both layouts, the glow behind the stage's cover kept; theater keeps its
+//! mesh and vignette and loses only the cover. Nothing is baked from a video then.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -199,15 +203,18 @@ fn blend(image: Arc<RenderImage>, last: Option<&[u8]>, a: f32) -> Arc<RenderImag
 impl Render for Room {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (bg, dark) = (theme.background.to_rgb(), theme.is_dark());
+        let (back, dark) = (theme.background, theme.is_dark());
+        let bg = back.to_rgb();
         let p = self.panels.read(cx);
-        let (classic, ambient) = (!self.theater && p.classic, p.ambient);
+        let (classic, ambient, wash) = (!self.theater && p.classic, p.ambient, p.artwork_bg);
+        let theater = self.theater;
         let now = self.playback.read(cx).now.clone();
         let id = now.as_ref().map(|s| s.video_id.clone());
         // The ambient light (`prefs.ambient`): off, the room stays the cover's whatever is on
         // stage. In the key too, so switching it re-bakes from the cover or the video.
-        let video = self.videos.read(cx).on_stage(now.as_ref()) && ambient;
-        let key = motion::hash((&id, classic, dark, video, [bg.r, bg.g, bg.b].map(f32::to_bits)));
+        let video = self.videos.read(cx).on_stage(now.as_ref()) && ambient && wash;
+        let key =
+            motion::hash((&id, classic, wash, dark, video, [bg.r, bg.g, bg.b].map(f32::to_bits)));
         let ready = self.baked.as_ref().is_some_and(|(k, _)| *k == key);
         if !ready && self.baking.as_ref().is_none_or(|(k, _)| *k != key) {
             // The bar's 120, once it has loaded (or failed: then the room is lit by the mesh alone).
@@ -216,7 +223,8 @@ impl Render for Room {
                 None => Some(None),
             };
             if let Some(cover) = cover {
-                let job = cx.background_spawn(async move { bake(cover, bg, dark, classic) });
+                let job = cx
+                    .background_spawn(async move { bake(cover, bg, dark, classic, wash, theater) });
                 let task = cx.spawn_in(window, async move |this, cx| {
                     let baked = job.await;
                     let _ = this.update_in(cx, |this, window, cx| {
@@ -241,7 +249,7 @@ impl Render for Room {
         };
         let layer = motion::crossfade(
             if self.theater { "theater-room" } else { "np-room" },
-            (&id, classic),
+            (&id, classic, wash),
             &[src],
             FADE,
             &Easing::Linear,
@@ -271,7 +279,9 @@ impl Render for Room {
                 )
                 .size_full()
                 .into_any_element(),
-                None => div().into_any_element(),
+                // The background itself rather than nothing: the crossfade only fades the new layer
+                // in, so a room switched off fades out under it instead of vanishing at the end.
+                None => div().size_full().bg(back).into_any_element(),
             },
         )
         .size_full();
@@ -307,13 +317,26 @@ pub(super) fn wash(
     alpha: f32,
     fade: impl Fn(f32, f32) -> f32,
 ) -> Arc<RenderImage> {
+    wash_at(cover, bg, w, h, 40., alpha, fade)
+}
+
+/// `wash` blurred as `blur` CSS pixels blur it (`blur-2xl` is 40).
+pub(super) fn wash_at(
+    cover: &RgbaImage,
+    bg: Rgba,
+    w: f32,
+    h: f32,
+    blur_px: f32,
+    alpha: f32,
+    fade: impl Fn(f32, f32) -> f32,
+) -> Arc<RenderImage> {
     const W: u32 = 192;
     const SIDE: u32 = 96;
     let rows = ((W as f32 * h / w).round() as u32).clamp(8, W);
     let n = SIDE as usize;
     let shown = 1.1 * w.max(h);
     let mut px = floats(&image::imageops::resize(cover, SIDE, SIDE, FilterType::Triangle));
-    blur(&mut px, n, (40. * n as f32 / shown).round().max(1.) as usize);
+    blur(&mut px, n, (blur_px * n as f32 / shown).round().max(1.) as usize);
     let back = [bg.r * 255., bg.g * 255., bg.b * 255.];
     render(W, rows, |i| {
         let u = ((i as u32 % W) as f32 + 0.5) / W as f32;
@@ -358,16 +381,25 @@ pub(super) fn stretch_round(
     let _ = window.paint_image(clip, to, corners, art, 0, false);
 }
 
-fn bake(cover: Option<Arc<RenderImage>>, bg: Rgba, dark: bool, classic: bool) -> Baked {
+fn bake(
+    cover: Option<Arc<RenderImage>>,
+    bg: Rgba,
+    dark: bool,
+    classic: bool,
+    wash: bool,
+    theater: bool,
+) -> Baked {
     let cover = cover.and_then(|c| rgba(&c));
     let hue = cover
         .as_ref()
         .and_then(|c| accent_hue(&image::imageops::resize(c, 32, 32, FilterType::Triangle)))
         .unwrap_or(NO_HUE);
-    let image = if classic {
-        cover.as_ref().map(classic_blur)
-    } else {
-        Some(room(cover.as_ref(), bg, dark, hue))
+    let image = match (classic, wash) {
+        (true, true) => cover.as_ref().map(classic_blur),
+        (false, true) => Some(room(cover.as_ref(), bg, dark, hue)),
+        // Artwork background off: theater keeps its light without the cover, the view goes plain.
+        (false, false) if theater => Some(room(None, bg, dark, hue)),
+        _ => None,
     };
     Baked { image, glow: glow_image(hue), hue }
 }

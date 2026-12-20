@@ -90,7 +90,19 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Past the Tauri app (D73): the library in sections that fold (Pinned, Recently played,
       Playlists, Albums, Artists), kind chips, find in the library, the playlists' sort, songs
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
+- [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
+      out of the sidebar, Library and Home (f1ef9bc3)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
+- [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
+      as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
+      spring-open folders, and Move to folder in every card's menu (not yet by pen or finger)
+- [x] Past the Tauri app (D126): a folder's own picture (picked, or dropped on its header), its
+      page redrawn as an album's header over its colours, its kinds as badges and chips, a filter,
+      a sort and grid or list, its folders as cards, Add from library for many at once, and cards
+      that drag into other folders from the page
+- [x] Past the Tauri app (D127): songs and videos in folders (from their menu, or dragged onto a
+      folder), played from the folder's page with Play all and Shuffle all; Move to folder on the
+      artist page and for anything not saved; a folder without a picture shows its glyph
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)
@@ -138,6 +150,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
 - [x] Ctrl+K (18ffbefd)
 - [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
+- [x] Page Up, Page Down, Home and End scroll the page, eased like the wheel (2851f5ae)
 - [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
       through the desktop's portal (KDE, GNOME, Hyprland's `global` binds, copied from Settings), a
       card that says what a press did while the app is in the background, Like song as a new action,
@@ -352,6 +365,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
       (41cc5535)
 - [x] Romanized cover line (2399c762)
 - [x] Adaptive colours: the cover's colour as the accent and in the fills, in one step (e81afa66, D75)
+- [x] Open the player when you press play, and Artwork background (07752cd5). Past the Tauri app:
+      turning the background off or on fades the room rather than snapping it, and no wash is
+      baked from a music video while it is off
 
 ### Queue
 
@@ -370,8 +386,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
 ### Lyrics
 
 - [x] Plain, line-synced and word-synced lyrics with the sweep, attribution
-- [x] Feathered sweep, held-note crest and halo, background vocals, duets and singer names
-      (6240a71b, da3359eb, 64e1ee34)
+- [x] Feathered sweep, held-note crest and halo, background vocals, duets and singer names,
+      background vocals that start after their line sweep on time (6240a71b, da3359eb, 64e1ee34,
+      31416ad4)
 - [x] Romanized and translated lines, text size, line scale and fade, staggered glide, note pulse
       (d2118ecd; merged 21aa7d7e)
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
@@ -522,7 +539,12 @@ Windows and macOS are under [Platforms](#platforms).
       above, lines moved, 0.25x and named singers (D89; 5ca4c572)
 - [x] Limusic account: link a name, rename, sign out, in Contributing (5ca4c572)
 - [x] Contributing tab: the account's points, lyrics, live count and views, every lyric sent with
-      its status and views, the drafts on this device (D90; 99cbae29, 5ca4c572)
+      its status and views, the drafts on this device, the Tauri app's unnamed ones named (D90;
+      99cbae29, 5ca4c572, 2d272dbb)
+- [x] Lyric drafts say where they stand, beyond the Tauri app's New / Editing published: turned
+      down, live lyric changed or song has lyrics now, waiting for review, ready to send, in
+      progress, each with a tooltip; the kind, when it was saved and a bar of lines timed; the
+      lyrics picker says when a draft is ready (80e34de6)
 - [x] The bell: a note's click opens Contributing, plain approvals say the lyric is live, a lyric
       passing a view milestone is a notice (D90; 5ca4c572)
 - [x] The bell card clears: Clear all in its header, a dismiss button on each notice's hover, a
@@ -533,7 +555,8 @@ Windows and macOS are under [Platforms](#platforms).
       no draft, and approves under the author's name (D93; 4ea6d3cc)
 - [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
       scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
-      fills the page; a start screen of one aligned column; fits the window minimum (D91; 907759f2)
+      fills the page; a start screen of one aligned column; fits the window minimum; the lead and
+      background word sung together both lit (D91; 907759f2, 31416ad4)
 - [x] Team page for admins and review leads: staff and top contributors with review records, role
       changes, bans, a name search; opened from Contributing (D91; 907759f2)
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
@@ -592,12 +615,14 @@ Windows and macOS are under [Platforms](#platforms).
       sorts, effect presets, Listen Together name, the sidebar's fold and pins, Shortcuts, Edit
       Home and saved library come over once, never over a setting made here; what has no place here
       is logged. Light or dark waits on the Tauri app copying it (packet S4)
+- [x] Appearance: Blur playlist headers (07752cd5), baked once from the small cover rather than
+      blurred live, the full-size picture never fetched while it is on
 - [x] Beyond the Tauri app: Playback › Hide AI-generated music, off by default (a2fbe966, D128): two
       community lists from our server, how fresh they are, their credits and the listener's
       corrections in Settings; AI rows dropped where YouTube picks, folded behind one line in
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
-- [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
+- [ ] Appearance: matugen, app icon, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
