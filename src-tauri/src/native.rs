@@ -206,6 +206,9 @@ fn self_check(appimage: &Path, bytes: &[u8]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         let mut child = command(&probe)
             .arg("--self-check")
+            // AppImageLauncher's binfmt handler would otherwise ask to integrate the probe in a
+            // dialog nobody expects, and the check times out behind it.
+            .env("APPIMAGELAUNCHER_DISABLE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -457,7 +460,7 @@ mod tests {
         let broken = b"#!/bin/sh\necho 'limusic-native: error while loading shared libraries: \
             libmpv.so.2: cannot open shared object file' >&2\nexit 127\n";
         assert!(self_check(&ours, broken).unwrap_err().contains("libmpv.so.2"));
-        let fine = b"#!/bin/sh\n[ \"$1\" = --self-check ] && echo limusic-native 2.0.0\n";
+        let fine = b"#!/bin/sh\n[ \"$1$APPIMAGELAUNCHER_DISABLE\" = --self-check1 ] && echo limusic-native 2.0.0\n";
         assert_eq!(self_check(&ours, fine), Ok(()));
         assert!(self_check(&ours, b"#!/bin/sh\nexit 0\n").is_err(), "no version line");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the probe is gone");
