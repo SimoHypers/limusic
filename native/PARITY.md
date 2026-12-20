@@ -372,8 +372,9 @@ Theater mode opens from the titlebar, as in the Tauri app.
 ### Lyrics
 
 - [x] Plain, line-synced and word-synced lyrics with the sweep, attribution
-- [x] Feathered sweep, held-note crest and halo, background vocals, duets and singer names
-      (6240a71b, da3359eb, 64e1ee34)
+- [x] Feathered sweep, held-note crest and halo, background vocals, duets and singer names,
+      background vocals that start after their line sweep on time (6240a71b, da3359eb, 64e1ee34,
+      31416ad4)
 - [x] Romanized and translated lines, text size, line scale and fade, staggered glide, note pulse
       (d2118ecd; merged 21aa7d7e)
 - [x] Footer: source picker, timing offset, search by title, translation, romanized and size
@@ -540,7 +541,8 @@ Windows and macOS are under [Platforms](#platforms).
       no draft, and approves under the author's name (D93; 4ea6d3cc)
 - [x] Editor studio pass: the stage, timeline, dock and line sheet; a held word keeps its track's
       scale and snaps to its neighbours; a dragged word pushes the ones it meets; a preview that
-      fills the page; a start screen of one aligned column; fits the window minimum (D91; 907759f2)
+      fills the page; a start screen of one aligned column; fits the window minimum; the lead and
+      background word sung together both lit (D91; 907759f2, 31416ad4)
 - [x] Team page for admins and review leads: staff and top contributors with review records, role
       changes, bans, a name search; opened from Contributing (D91; 907759f2)
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
