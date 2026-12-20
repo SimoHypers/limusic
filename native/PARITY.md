@@ -526,6 +526,10 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Contributing tab: the account's points, lyrics, live count and views, every lyric sent with
       its status and views, the drafts on this device, the Tauri app's unnamed ones named (D90;
       99cbae29, 5ca4c572, 2d272dbb)
+- [x] Lyric drafts say where they stand, beyond the Tauri app's New / Editing published: turned
+      down, live lyric changed or song has lyrics now, waiting for review, ready to send, in
+      progress, each with a tooltip; the kind, when it was saved and a bar of lines timed; the
+      lyrics picker says when a draft is ready (80e34de6)
 - [x] The bell: a note's click opens Contributing, plain approvals say the lyric is live, a lyric
       passing a view milestone is a notice (D90; 5ca4c572)
 - [x] The bell card clears: Clear all in its header, a dismiss button on each notice's hover, a

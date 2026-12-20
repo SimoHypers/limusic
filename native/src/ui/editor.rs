@@ -1654,12 +1654,22 @@ pub(super) struct DraftInfo {
     pub done: usize,
     pub total: usize,
     pub saved_at: i64,
+    /// An edit of the live lyric, not a new one.
+    pub improving: bool,
+    /// The live revision the draft began from: `None` when nothing was live.
+    pub base_revision: Option<i64>,
+    /// Nothing stands between it and Send.
+    pub ready: bool,
 }
 
 impl DraftInfo {
     fn of(d: model::Draft) -> DraftInfo {
         let (done, total) = model::progress(&d.lines);
+        let ready = model::missing(&d.lines).ready();
         DraftInfo {
+            improving: d.improving,
+            base_revision: d.base_revision,
+            ready,
             song: Song {
                 video_id: d.video_id,
                 title: d.title,
