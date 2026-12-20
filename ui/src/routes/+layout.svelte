@@ -59,7 +59,7 @@
 	import KeyboardShortcuts from '$lib/components/KeyboardShortcuts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { auth, initApp, np, pageCover, playback, prefs, toast, ui } from '$lib/player.svelte';
-	import { autoBackupStatus, diagnostics, isLocalId } from '$lib/api';
+	import { autoBackupStatus, diagnostics, isLocalId, moveLyricDrafts } from '$lib/api';
 	import { syncBackupWebPrefs } from '$lib/automatic-backup';
 	import { watchWebPrefs } from '$lib/webprefs';
 	import { copyText } from '$lib/clipboard';
@@ -230,6 +230,7 @@
 		const teardownWin = initWin();
 		// The new Limusic's banner waits for the update check, which takes the same spot first.
 		checkForUpdatesQuiet().then(offerNativeOnce);
+		void moveLyricDrafts();
 		// Repeat while the app stays open: ✕ hides to tray by default, so this component can stay
 		// mounted for days and a mount-only check would never see a release published in between.
 		const updateTimer = setInterval(checkForUpdatesQuiet, QUIET_INTERVAL_MS);

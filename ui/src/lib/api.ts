@@ -1683,6 +1683,9 @@ export const lyricDraftWrite = (videoId: string, json: string | null) =>
 	});
 /** Every stored draft as `[videoId, json]`, unchecked. */
 export const lyricDrafts = () => draftCall(() => invoke<[string, string][]>('lyric_drafts'));
+/** The move alone, at startup and before Try the new Limusic: after the switch this app may never
+ *  show its window again, and the native app cannot read localStorage. */
+export const moveLyricDrafts = () => draftCall(async () => {});
 /** One linked account on the lyrics team page (admins only). */
 export interface LimusicMember {
 	handle: string;
