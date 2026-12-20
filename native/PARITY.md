@@ -90,6 +90,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Past the Tauri app (D73): the library in sections that fold (Pinned, Recently played,
       Playlists, Albums, Artists), kind chips, find in the library, the playlists' sort, songs
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
+- [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
+      out of the sidebar, Library and Home (f1ef9bc3)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
