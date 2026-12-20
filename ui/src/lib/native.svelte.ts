@@ -1,7 +1,15 @@
 // The new Limusic's beta (D119 on feat/gpui-native): offered once by a banner, and for good in
 // Settings > About. Try it has Rust install it in this app's place through the updater
 // (src-tauri/src/native.rs) and start it, and this app quits.
-import { getSettings, nativeOffer, onNativeProgress, openExternal, tryNative, type NativeOffer } from './api';
+import {
+	getSettings,
+	moveLyricDrafts,
+	nativeOffer,
+	onNativeProgress,
+	openExternal,
+	tryNative,
+	type NativeOffer
+} from './api';
 import { t } from './i18n.svelte';
 import { toast } from './player.svelte';
 import { updateState } from './updater.svelte';
@@ -67,6 +75,7 @@ export async function switchToNative() {
 	updateState.installing = true;
 	const unlisten = await onNativeProgress((p) => (nativeState.progress = p));
 	try {
+		await moveLyricDrafts();
 		await tryNative();
 	} catch (e) {
 		const f = e as { selfCheck?: boolean; detail?: string };
