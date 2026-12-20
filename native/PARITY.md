@@ -138,6 +138,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Shortcuts list (Ctrl+H) and its link in Settings (320d10fa, D46; merged 24879f5f)
 - [x] Ctrl+K (18ffbefd)
 - [x] Zoom keys: Ctrl+plus, minus and 0, in the shortcuts list too (e560c991)
+- [x] Page Up, Page Down, Home and End scroll the page, eased like the wheel (2851f5ae)
 - [x] Global hotkeys and the Hotkeys settings tab, past the Tauri app (D104, c786e965): on Wayland
       through the desktop's portal (KDE, GNOME, Hyprland's `global` binds, copied from Settings), a
       card that says what a press did while the app is in the background, Like song as a new action,
