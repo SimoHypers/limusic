@@ -2484,4 +2484,16 @@ engine's startup and must not filter with no switch to turn it off.
 - **Corrections:** "Not AI" on an artist beats every list for that artist; "Mark as AI" hides one
   the lists missed. Both are the listener's, kept in `native_ai_allowed` and `native_ai_marked`.
 - **Licences:** the two lists stay two files (CC BY-NC 4.0 and ODbL 1.0 must not be merged), and
-  Settings credits both.
+  Settings credits both, and Soul Over AI (CC BY 4.0), whose artists make up part of SoundProof's.
+- **Screens:** an AI row or card that still shows carries a 10 px "AI" chip in the strongest ink
+  beside the explicit mark (rows, cards, the player bar, Now Playing, theater, the mini player's
+  card). A folded list ends with one line, "N songs from AI artists hidden" and Show, which shows
+  them badged until the next search or visit. Play on a folded playlist plays what is on screen:
+  it waits for every page first, shuffled or not, since the engine would walk later pages in
+  unfolded. The listener's own playlists, Liked Music, On Repeat, those on this machine and
+  albums never fold. An AI artist's page opens on a banner with Not AI and the list's own form
+  for a mistake (AiSList's for a channel, SoundProof's for a name). Mark as AI sits beside Block
+  artist while the filter is on and takes the artist out of the queue the way a block does,
+  skipping the song playing if it is theirs: the listener asked. A change of the filter folds
+  open pages again without fetching them; the switch and Mark as AI fetch the page on screen
+  again, as a block does.

@@ -125,6 +125,7 @@ the pinned crate.
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
 | Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
+| A song or card from an AI artist ("Hide AI-generated music", native only) | `ai::badge` beside the explicit mark; a list that folds them (search, another's playlist) checks `ai::stale` in `render`, drops rows with `ai::fold` and ends on `ai::fold_line`. The listener's own lists only badge (D128) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen

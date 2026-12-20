@@ -548,6 +548,7 @@ impl NowPlaying {
             .gap_2()
             .text_base()
             .text_color(muted)
+            .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
             .child(artist_line("np-artist", song, None, cx))
             .when_some(album, |d, album| {
                 d.child(dot())

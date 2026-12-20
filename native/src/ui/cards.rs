@@ -428,6 +428,15 @@ fn item_menu_with(
     // is a composed subtitle, and there is no reliable identity in it to block by.
     if !local && item.kind == "artist" {
         let (id, name) = (Some(item.id.clone()), item.title.clone());
+        // One the lists missed, while the filter is on (D128).
+        if super::ai::on(cx) && !super::ai::card_is(item, cx) {
+            let (id, name) = (id.clone(), name.clone());
+            menu = menu.item(entry(
+                t("ai.mark"),
+                "AiAudioIcon",
+                Rc::new(move |cx| super::ai::mark(cx, id.clone(), name.clone())),
+            ));
+        }
         menu = menu.item(entry(
             t("player.block_artist"),
             "UserBlock01Icon",
@@ -1459,13 +1468,15 @@ fn mix_face(
 /// A subtitle over a cover's colour, after YouTube's explicit mark when the item has one, as a
 /// card's caption shows it; the line shows for the mark alone.
 fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla, cx: &App) -> Option<Div> {
-    (item.explicit || sub.is_some()).then(|| {
+    let ai = super::ai::card_is(item, cx);
+    (item.explicit || ai || sub.is_some()).then(|| {
         div()
             .flex()
             .items_center()
             .gap_1()
             .text_color(ink)
             .when(item.explicit, |d| d.child(explicit_mark(12., ink)))
+            .when(ai, |d| d.child(super::ai::badge(cx)))
             .children(owner(item, cx))
             .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub)))
     })
@@ -1619,6 +1630,7 @@ fn aura_pixel(c: [f32; 3], u: f32) -> [f32; 3] {
 fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Div {
     let (muted, primary) = (cx.theme().muted_foreground, cx.theme().primary);
     let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let ai = super::ai::card_is(item, cx);
     div()
         .min_w_0()
         .when(round, |d| d.text_center())
@@ -1630,7 +1642,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
                 .when(on, |d| d.text_color(primary))
                 .child(item.title.clone()),
         )
-        .when((mark && item.explicit) || sub.is_some(), |d| {
+        .when((mark && item.explicit) || ai || sub.is_some(), |d| {
             d.child(
                 div()
                     .flex()
@@ -1639,6 +1651,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
                     .text_xs()
                     .text_color(muted)
                     .when(mark && item.explicit, |d| d.child(explicit_mark(12., muted)))
+                    .when(ai, |d| d.child(super::ai::badge(cx)))
                     .children(owner(item, cx))
                     .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub))),
             )

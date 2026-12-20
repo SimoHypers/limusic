@@ -185,6 +185,7 @@ macro_rules! icons {
 // own logo (`LogoMark.svelte`), the cover placeholder.
 icons!(
     Add01Icon,
+    AiAudioIcon,
     Alert02Icon,
     AlertCircleIcon,
     ArrowAllDirectionIcon,

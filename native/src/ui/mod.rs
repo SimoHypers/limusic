@@ -9,6 +9,7 @@
 //! little more than cached children.
 
 mod account;
+mod ai;
 mod artists;
 mod autoscroll;
 mod backup;
@@ -287,6 +288,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
                     backup::on_event(&name, &v, cx);
+                    if name == limusic_core::aifilter::CHANGED {
+                        ai::changed(cx);
+                    }
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {

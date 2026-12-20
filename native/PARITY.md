@@ -592,6 +592,11 @@ Windows and macOS are under [Platforms](#platforms).
       sorts, effect presets, Listen Together name, the sidebar's fold and pins, Shortcuts, Edit
       Home and saved library come over once, never over a setting made here; what has no place here
       is logged. Light or dark waits on the Tauri app copying it (packet S4)
+- [x] Beyond the Tauri app: Playback › Hide AI-generated music, off by default (D128): two
+      community lists from our server, how fresh they are, their credits and the listener's
+      corrections in Settings; AI rows dropped where YouTube picks, folded behind one line in
+      search and other people's playlists (Play leaves them out too), badged everywhere else; an
+      AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
 - [ ] Appearance: matugen, app icon, header blur, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;

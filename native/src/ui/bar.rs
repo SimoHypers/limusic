@@ -636,6 +636,7 @@ impl Render for PlayerBar {
         let autoplayed = row.is_some_and(|r| r.autoplay);
         // Or dynamic shuffle's star: it lined this track up between the playlist's own.
         let suggested = !autoplayed && row.is_some_and(|r| r.suggested);
+        let ai = now.as_ref().is_some_and(|s| super::ai::song_is(s, cx));
         // The queue's row when it is there: it carries the album and the artist links that a
         // playlist on this machine keeps, and the now-playing event does not.
         let song = now.as_ref().map(|s| {
@@ -811,7 +812,8 @@ impl Render for PlayerBar {
                             })
                             .when(suggested, |d| {
                                 d.child(tracks::suggested_mark(&gpui::ElementId::from("bar"), cx))
-                            }),
+                            })
+                            .when(ai, |d| d.child(super::ai::badge(cx))),
                     )
                     .child(match &error {
                         Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),

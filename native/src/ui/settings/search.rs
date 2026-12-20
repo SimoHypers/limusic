@@ -315,6 +315,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
     (
         Tab::Playback,
+        Some("settings.sections.ai_music"),
+        &[("settings.playback.hide_ai", Some("settings.playback.hide_ai_hint"), None)],
+    ),
+    (
+        Tab::Playback,
         Some("settings.sections.blocked"),
         &[(
             "settings.playback.blocked_artists",

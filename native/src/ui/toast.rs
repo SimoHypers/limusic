@@ -32,7 +32,17 @@ pub fn info(cx: &mut App, msg: impl Into<SharedString>) {
     show(cx, Kind::Info, msg.into());
 }
 
+/// A success with a link the listener may want to follow (a form to report something on): a small
+/// button that opens `url` and closes the toast, which still hides by itself.
+pub fn success_link(cx: &mut App, msg: impl Into<SharedString>, label: String, url: &'static str) {
+    show_with(cx, Kind::Success, msg.into(), Some((label, url)));
+}
+
 fn show(cx: &mut App, kind: Kind, msg: SharedString) {
+    show_with(cx, kind, msg, None);
+}
+
+fn show_with(cx: &mut App, kind: Kind, msg: SharedString, link: Option<(String, &'static str)>) {
     // Deferred: a click handler runs while its window is being updated, and an update of the same
     // window from inside it fails.
     cx.defer(move |cx| {
@@ -45,7 +55,19 @@ fn show(cx: &mut App, kind: Kind, msg: SharedString) {
             px(super::foot(cx) + super::updates::lift(cx) + AIR);
         // The main window's: the mini player's has no kit root to show them, nor any place to.
         if let Some(w) = cx.try_global::<super::Main>().and_then(|m| m.window) {
-            let note = note(kind, msg, cx);
+            let note = note(kind, msg, cx).when_some(link, |n, (label, url)| {
+                n.action(move |_, _, cx| {
+                    let me = cx.entity();
+                    super::widgets::button("toast-link").outline().label(label.clone()).on_click(
+                        move |_, window, cx| {
+                            cx.open_url(url);
+                            me.update(cx, |n, cx| n.dismiss(window, cx));
+                        },
+                    )
+                })
+                // `action` turns hiding off: this one is a passing offer, not a question.
+                .autohide(true)
+            });
             // Untyped: a typed handle's update holds the kit root, which the notification reads.
             let w = gpui::AnyWindowHandle::from(w);
             let _ = w.update(cx, |_, window, cx| window.push_notification(note, cx));
