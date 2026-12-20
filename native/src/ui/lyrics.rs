@@ -288,6 +288,9 @@ pub(super) struct Run {
     fade: Option<f64>,
     /// The accent switch, so a flip while paused still redraws the run.
     accent: bool,
+    /// Wakes the run when its first word comes up. Background vocals often start well into their
+    /// line, after the render that lit it, and nothing else would draw them until the next line.
+    wake: Option<Task<()>>,
 }
 
 impl Render for Run {
@@ -295,8 +298,18 @@ impl Render for Run {
         let ink = Ink { fade: self.fade, ..ink(window, cx) };
         let pb = self.playback.read(cx);
         let ms = pb.song_secs() * 1000. - self.offset_ms as f64;
-        if pb.playing && self.glow && sweep::busy(&self.words, ms, &ink) {
-            window.request_animation_frame();
+        let (playing, speed) = (pb.playing, pb.speed);
+        self.wake = None;
+        if playing && self.glow {
+            if sweep::busy(&self.words, ms, &ink) {
+                window.request_animation_frame();
+            } else if let Some(wait) = sweep::until_busy(&self.words, ms) {
+                let wait = Duration::from_secs_f64((wait / speed.max(0.01) + 1.) / 1000.);
+                self.wake = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+            }
         }
         let words: Vec<&LyricWord> = self.words.iter().collect();
         sweep::run(&words, ms, self.sung, self.glow, self.weight, &ink)
@@ -392,6 +405,7 @@ impl LyricsView {
                 weight,
                 fade,
                 accent,
+                wake: None,
             })
         });
         run.update(cx, |r, cx| {

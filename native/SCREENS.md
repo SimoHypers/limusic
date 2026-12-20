@@ -723,7 +723,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   Count renders before trusting a split: a view of its own that still rebuilds its parent saves
   nothing (2026-12-17, frame cost pass).
 - **`Playback` is not notified for the position.** Follow the clock with `model::on_tick`; a
-  notify there rebuilt the whole window four times a second (D95, 2026-12-17).
+  notify there rebuilt the whole window four times a second (D95, 2026-12-17). So a view that
+  asks for frames only while the clock is inside a span has to wake itself with a timer at the
+  span's start: nothing else draws it then. Background vocals that start after their line sat
+  unlit until the next line (`sweep::until_busy`, 2026-12-20).
 - **Shift turns the wheel into a sideways scroll in GPUI's Windows, X11 and Wayland backends:**
   the travel arrives in `delta.x` and `delta.y` is 0, so a wheel handler that reads only `y` does
   nothing while Shift is held. AppKit keeps it vertical. Read the axis the travel is on, as

@@ -226,8 +226,9 @@ pub(super) struct Editor {
     preview: Option<Entity<super::lyrics::LyricsView>>,
     sheet: UniformListScrollHandle,
     spot: Rc<Cell<Option<Spot>>>,
-    /// The word lit at the last draw, so the tick redraws only when it changes.
-    lit: Option<usize>,
+    /// The lead word and the background word lit at the last draw, so the tick redraws only when
+    /// they change.
+    lit: [Option<usize>; 2],
     /// The song was the one playing at the last look.
     was_on: bool,
     /// A reviewer fixing a submission before approving it: its lines are the start, sending is
@@ -392,7 +393,7 @@ impl Editor {
             preview: None,
             sheet: UniformListScrollHandle::new(),
             spot,
-            lit: None,
+            lit: [None; 2],
             was_on: false,
             fixing,
             pending_jump: None,
@@ -1156,16 +1157,17 @@ impl Editor {
         cx.notify();
     }
 
-    /// The word sung now on the current line, to light it.
-    fn lit_word(&self, cx: &App) -> Option<usize> {
-        if self.retaking() {
-            return None;
-        }
-        let line = self.lines.get(self.cur)?;
+    /// The lead word and the background word sung now on the current line, to light them:
+    /// background vocals run over the lead, so one of each can be sung at once.
+    fn lit_word(&self, cx: &App) -> [Option<usize>; 2] {
+        let line = self.lines.get(self.cur).filter(|_| !self.retaking());
         let pos = self.position_ms(cx) as Ms;
-        line.words
-            .iter()
-            .position(|w| matches!((w.start, w.end), (Some(s), Some(e)) if pos >= s && pos < e))
+        let at = |bg: bool| {
+            line?.words.iter().position(|w| {
+                w.bg == bg && matches!((w.start, w.end), (Some(s), Some(e)) if pos >= s && pos < e)
+            })
+        };
+        [at(false), at(true)]
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
