@@ -789,6 +789,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A row's status that a later answer changes fades in with `motion::arrive` keyed by the row's
   identity (the video id), never its index.** Keyed by index, deleting one row shifts the rest and
   every row below it fades in again (lyric drafts, 2026-12-20).
+- **`motion::crossfade` only fades the new layer in, over the old one at full strength.** A
+  picture switched off (`None`) drawn as an empty `div` leaves the old one up for the whole fade,
+  then gone at once; draw the background colour there instead and it fades out (the player's
+  Artwork background, 2026-12-20).
 - **GPUI keeps a failed picture until the app quits.** `covers::load` gives a failure other than
   an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
   lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
