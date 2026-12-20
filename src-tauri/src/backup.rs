@@ -82,12 +82,14 @@ const CONNECTION_KEYS: [&str; 7] = [
     "lt_server_url",
 ];
 
-/// Settings rows that are a way back into an account. `device_link` holds a pairing secret, and
-/// `active_account` is the pointer into the `accounts` rows, which are cookies themselves.
+/// Settings rows that are a way back into an account. `active_account` is the pointer into the
+/// `accounts` rows, which are cookies themselves.
 /// `account_selection_pending` goes with them because it belongs to the identity: the app clears
 /// it together with the others (`Db::clear_auth_identity`), and a stale one would hold back the
-/// restored account's channel.
-const CREDENTIAL_KEYS: [&str; 11] = [
+/// restored account's channel. `device_link` is in no section: its device id names this computer
+/// to the others, and a second computer restored from the file joined as this one, so neither
+/// listed the other (#1010).
+const CREDENTIAL_KEYS: [&str; 10] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -97,7 +99,6 @@ const CREDENTIAL_KEYS: [&str; 11] = [
     "lastfm_session_key",
     "listenbrainz_token",
     "limusic_token",
-    "device_link",
     "account_selection_pending",
 ];
 
@@ -710,6 +711,24 @@ mod tests {
             "a proxy address can hold a password, so it stays behind"
         );
         assert!(text.contains("42"), "an ordinary preference goes along");
+    }
+
+    #[test]
+    fn the_device_link_stays_on_its_computer() {
+        let source = db();
+        source.set_setting("device_link", r#"{"device_id":"theirs"}"#);
+        let text =
+            serde_json::to_string(&export(&source, &kinds(), BTreeMap::new()).unwrap()).unwrap();
+        assert!(!text.contains("theirs"), "the link stays behind");
+
+        let target = db();
+        target.set_setting("device_link", r#"{"device_id":"mine"}"#);
+        let mut b = parse(&text).unwrap();
+        // A file from an older release still carries one.
+        let old = b.credentials.as_mut().unwrap();
+        old.values.insert("device_link".into(), r#"{"device_id":"theirs"}"#.into());
+        restore(&target, &b, &kinds()).unwrap();
+        assert_eq!(target.get_setting("device_link").as_deref(), Some(r#"{"device_id":"mine"}"#));
     }
 
     #[test]
