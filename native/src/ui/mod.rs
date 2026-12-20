@@ -1227,7 +1227,7 @@ impl Shell {
             Page::Folder(id) => {
                 if self.folder.as_ref().is_none_or(|f| f.read(cx).id() != id) {
                     let id = id.clone();
-                    self.folder = Some(cx.new(|cx| folders::FolderPage::new(id, cx)));
+                    self.folder = Some(cx.new(|cx| folders::FolderPage::new(id, window, cx)));
                 }
             }
             Page::Review => match &self.review {

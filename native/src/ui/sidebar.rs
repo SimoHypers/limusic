@@ -37,6 +37,8 @@ use crate::model::{hidden, Library, Queue};
 
 mod tree;
 
+pub(super) use tree::{ghost_of, Moved};
+
 /// The sidebar's width, open.
 pub(super) const WIDE: f32 = 240.;
 /// Its width folded to icons.

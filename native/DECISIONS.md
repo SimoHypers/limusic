@@ -2525,3 +2525,32 @@ something subtle that still says deletion. Red text is what people know from eve
 red button anywhere but the confirm step shouts.
 **Binds:** every new destructive entry or button takes one of these three, never a red element
 built by hand.
+
+### D126. A folder wears a picture of its own, and its page is an album's header over its parts (2026-12-20, maintainer's brief)
+**Decision:** a folder may wear a picture the listener chose, as a playlist does: picked from its
+header's picture or the Edit folder dialog, or dropped on the header from the file manager, it
+applies at once. The engine copies it into the covers folder (`covers/folders`,
+`folders::set_cover`), JPEG, PNG or WebP up to 8 MB (it is only drawn here, so WebP is fine), and
+keeps the path on the folder. A backup carries the path; a path the machine no longer has draws
+the mosaic again. Replacing the picture or deleting the folder deletes the copy. The picture
+stands in for the mosaic wherever a folder is drawn: its page, its card on its parent's page, the
+sidebar's tree and rail, and its parent's mosaic.
+The page takes D66's header: the picture at `art_side` in `art_frame` over a wash of its colours
+(`detail::wash`), the folders it sits in as links over the name sized to fit, what it holds as
+badges (folders, playlists, albums, artists), then Add from library (filled), New folder, Edit
+folder and the ⋮. Under it, once it holds two things: a chip per kind it holds with its count, a
+filter (Escape empties it), the sort (Recently added, Recently played, Title, Creator; its folders
+stay A to Z) and grid or list, both kept for every folder's page (`native_folder_sort`,
+`native_folder_view`). Below, one part per kind, folders first, each under its name and count when
+more than one shows; a filter that leaves nothing offers Clear filters, an empty folder its two
+ways to fill it. A folder inside is a card of its own (its picture with a folder mark on it, its
+size) that opens its page, takes drops and drags; the library's cards drag into any folder, on the
+page or in the sidebar. Add from library lists what the library holds that is not in the folder,
+by kind, with a filter and Select all, and puts the ticked ones in with one write; one already in
+another folder says which, since adding moves it. F5 on a folder's page reads the library again.
+Still no folder Play (D124).
+**Why:** the maintainer asked for a folder picture like a playlist's, filters for big folders and a
+redesign of the page. Filling a big folder one card menu at a time was the slowest part of using
+folders, hence the picker.
+**Binds:** a folder's picture is `folders::pictures`, never the mosaic or the glyph alone; a page
+listing cards a folder can hold drags them as `sidebar::Moved`.

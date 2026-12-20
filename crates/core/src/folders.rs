@@ -2,7 +2,11 @@
 //! folders inside folders too. YouTube has nothing like them, so they live on this machine only,
 //! in SQLite under `native_folders` (D5), a card each so the sidebar draws them offline, and they
 //! travel in backups. A card sits in one folder at most: putting it somewhere moves it. Deleting a
-//! folder never deletes what is in it: its cards and folders move up to where it was.
+//! folder never deletes what is in it: its cards and folders move up to where it was. A folder may
+//! wear a picture the listener chose, copied into the covers folder; without one the app draws a
+//! mosaic of what it holds.
+
+use std::path::Path;
 
 use innertube::BrowseItem;
 use rusqlite::{Connection, OptionalExtension};
@@ -24,7 +28,25 @@ pub struct Folder {
     /// Its cards, in the order they were put in.
     #[serde(default)]
     pub items: Vec<BrowseItem>,
+    /// The picture the listener chose: a file of ours in the covers folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
 }
+
+/// Why a picture was not taken.
+#[derive(Debug, PartialEq)]
+pub enum CoverError {
+    /// Not a JPEG, PNG or WebP.
+    Kind,
+    /// Over [`COVER_MAX`].
+    Size,
+    /// The folder is gone, or the file could not be read or written.
+    Failed(String),
+}
+
+/// shortcut: a flat size cap instead of a resize, as playlists have; the app decodes a cover at
+/// the size it draws, so only the copy on disk is big. Resize on import if 8 MB bothers anyone.
+pub const COVER_MAX: u64 = 8 * 1024 * 1024;
 
 /// What can go in a folder: a library's lists. Songs belong in playlists.
 pub fn holds(kind: &str) -> bool {
@@ -37,7 +59,13 @@ pub fn bare(id: &str) -> &str {
 }
 
 pub fn list(db: &Db) -> Vec<Folder> {
-    parsed(db.get_setting(KEY).as_deref())
+    let mut all = parsed(db.get_setting(KEY).as_deref());
+    // A backup restored on another machine, or a covers folder emptied by hand, names a file that
+    // is not there: the folder draws its mosaic instead of a broken picture.
+    for f in &mut all {
+        f.cover = f.cover.take().filter(|p| Path::new(p).is_file());
+    }
+    all
 }
 
 fn parsed(stored: Option<&str>) -> Vec<Folder> {
@@ -95,7 +123,8 @@ pub fn create(db: &Db, name: &str, parent: Option<&str>) -> Option<String> {
         while all.iter().any(|f| f.id == id) {
             id.push('x');
         }
-        all.push(Folder { id: id.clone(), name, parent: parent.map(str::to_owned), items: vec![] });
+        let parent = parent.map(str::to_owned);
+        all.push(Folder { id: id.clone(), name, parent, items: vec![], cover: None });
         made = Some(id);
         true
     });
@@ -116,9 +145,11 @@ pub fn rename(db: &Db, id: &str, name: &str) {
 /// Deletes the folder `id`. What it held moves up to where it was: into its parent, or back among
 /// the library's own lists at the top.
 pub fn delete(db: &Db, id: &str) {
+    let mut picture = None;
     change(db, |all| {
         let Some(at) = all.iter().position(|f| f.id == id) else { return false };
         let gone = all.remove(at);
+        picture = gone.cover.clone();
         for f in all.iter_mut().filter(|f| f.parent.as_deref() == Some(id)) {
             f.parent = gone.parent.clone();
         }
@@ -127,11 +158,72 @@ pub fn delete(db: &Db, id: &str) {
         }
         true
     });
+    if let Some(p) = picture {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Copies `src` in as the folder `id`'s picture, or takes it away (`None`), and answers where the
+/// copy is. It is only ever drawn on this machine, so WebP is fine where YouTube's uploader is not.
+pub fn set_cover(
+    db: &Db,
+    dir: &Path,
+    id: &str,
+    src: Option<&Path>,
+) -> Result<Option<String>, CoverError> {
+    let fail = |e: std::io::Error| CoverError::Failed(e.to_string());
+    let dest = match src {
+        None => None,
+        Some(src) => {
+            let ext =
+                src.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+            if !["jpg", "jpeg", "png", "webp"].contains(&ext.as_str()) {
+                return Err(CoverError::Kind);
+            }
+            if src.metadata().map_err(fail)?.len() > COVER_MAX {
+                return Err(CoverError::Size);
+            }
+            let dir = dir.join("folders");
+            std::fs::create_dir_all(&dir).map_err(fail)?;
+            // The id comes from a setting anyone can edit: only filename characters make the name.
+            let stem: String =
+                id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+            // Stamped, so a new picture never reads as the old one from the image cache.
+            let dest = dir.join(format!("{stem}-{}.{ext}", crate::db::now_secs()));
+            std::fs::copy(src, &dest).map_err(fail)?;
+            Some(dest.to_string_lossy().into_owned())
+        }
+    };
+    let (mut found, mut old) = (false, None);
+    change(db, |all| {
+        let Some(f) = all.iter_mut().find(|f| f.id == id) else { return false };
+        found = true;
+        old = std::mem::replace(&mut f.cover, dest.clone());
+        old != f.cover
+    });
+    // Unlinked only now: the old picture stays on screen until the new one is kept. Two picks in
+    // one second share a name, and the file just written is never the one to drop.
+    let spent = if found { old.filter(|o| Some(o) != dest.as_ref()) } else { dest.clone() };
+    if let Some(p) = spent {
+        let _ = std::fs::remove_file(p);
+    }
+    if found {
+        Ok(dest)
+    } else {
+        Err(CoverError::Failed("folder not found".into()))
+    }
 }
 
 /// Puts `item` in the folder `into`, out of whichever held it; `None` takes it out of every folder.
 pub fn put(db: &Db, item: &BrowseItem, into: Option<&str>) {
-    if item.id.is_empty() || !holds(item.kind) {
+    put_many(db, std::slice::from_ref(item), into);
+}
+
+/// [`put`] for many cards in one write, in their order: the Add to folder picker.
+pub fn put_many(db: &Db, items: &[BrowseItem], into: Option<&str>) {
+    let items: Vec<&BrowseItem> =
+        items.iter().filter(|i| !i.id.is_empty() && holds(i.kind)).collect();
+    if items.is_empty() {
         return;
     }
     change(db, |all| {
@@ -139,15 +231,22 @@ pub fn put(db: &Db, item: &BrowseItem, into: Option<&str>) {
             return false;
         }
         let mut changed = false;
-        for f in all.iter_mut() {
+        // Out of every other folder; one already in `into` keeps its place there.
+        for f in all.iter_mut().filter(|f| Some(f.id.as_str()) != into) {
             let before = f.items.len();
-            f.items.retain(|i| bare(&i.id) != bare(&item.id));
+            f.items.retain(|i| !items.iter().any(|item| bare(&i.id) == bare(&item.id)));
             changed |= f.items.len() != before;
         }
         if let Some(f) = into.and_then(|i| all.iter_mut().find(|f| f.id == i)) {
-            // A Heavy rotation card's count is not the album's: it would show in the folder forever.
-            f.items.push(BrowseItem { play_count: None, ..item.clone() });
-            changed = true;
+            for item in &items {
+                if f.items.iter().any(|i| bare(&i.id) == bare(&item.id)) {
+                    continue;
+                }
+                // A Heavy rotation card's count is not the album's: it would show in the folder
+                // forever.
+                f.items.push(BrowseItem { play_count: None, ..(*item).clone() });
+                changed = true;
+            }
         }
         changed
     });
@@ -278,6 +377,45 @@ mod tests {
         assert_eq!(list(&db).len(), 1);
         assert!(nest(&db, &low, None));
         assert_eq!(list(&db)[0].parent, None);
+    }
+
+    #[test]
+    fn many_cards_go_in_at_once_and_a_picture_is_kept_then_dropped() {
+        let db = db();
+        let a = create(&db, "A", None).unwrap();
+        let b = create(&db, "B", None).unwrap();
+        put(&db, &card("album", "MPRE1"), Some(&a));
+        let cards = [
+            card("album", "MPRE1"),
+            card("playlist", "PL2"),
+            card("song", "v"),
+            card("artist", "UC3"),
+        ];
+        put_many(&db, &cards, Some(&b));
+        put_many(&db, &[card("playlist", "VLPL2")], Some(&b));
+        assert!(items(&db, &a).is_empty());
+        assert_eq!(items(&db, &b), ["MPRE1", "PL2", "UC3"]);
+
+        let dir = std::env::temp_dir().join(format!("limusic-folders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (png, txt) = (dir.join("in.PNG"), dir.join("in.txt"));
+        std::fs::write(&png, b"not really a png").unwrap();
+        std::fs::write(&txt, b"x").unwrap();
+        assert_eq!(set_cover(&db, &dir, &a, Some(&txt)), Err(CoverError::Kind));
+        assert!(matches!(set_cover(&db, &dir, "gone", Some(&png)), Err(CoverError::Failed(_))));
+        let kept = set_cover(&db, &dir, &a, Some(&png)).unwrap().unwrap();
+        assert!(kept.ends_with(".png") && Path::new(&kept).is_file());
+        assert_eq!(list(&db)[0].cover.as_deref(), Some(kept.as_str()));
+        // A picture the machine no longer has reads as none.
+        std::fs::remove_file(&kept).unwrap();
+        assert_eq!(list(&db)[0].cover, None);
+        let again = set_cover(&db, &dir, &a, Some(&png)).unwrap().unwrap();
+        assert_eq!(set_cover(&db, &dir, &a, None), Ok(None));
+        assert!(!Path::new(&again).exists());
+        let last = set_cover(&db, &dir, &a, Some(&png)).unwrap().unwrap();
+        delete(&db, &a);
+        assert!(!Path::new(&last).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

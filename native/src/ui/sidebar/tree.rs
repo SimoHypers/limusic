@@ -57,18 +57,21 @@ pub(super) struct FolderRow {
     pub count: usize,
     pub open: bool,
     pub nest: Nest,
+    /// The picture the listener chose for it, drawn in its glyph's place.
+    pub cover: Option<String>,
 }
 
 impl FolderRow {
     pub fn key(&self) -> u64 {
         let n = &self.nest;
-        motion::hash(("folder", &self.id, &self.name, self.count, self.open, n.depth, &n.parent))
+        let at = (n.depth, &n.parent, &self.cover);
+        motion::hash(("folder", &self.id, &self.name, self.count, self.open, at))
     }
 }
 
 /// A card or a folder dragged from the sidebar, to drop in a folder or back out of one.
 #[derive(Clone)]
-pub(super) struct Moved {
+pub(in crate::ui) struct Moved {
     pub what: Moving,
     /// What the dragged card shows: the cover and the name.
     pub card: SongItem,
@@ -115,7 +118,7 @@ pub(super) fn guides(depth: u8, cx: &App) -> impl Iterator<Item = AnyElement> {
 }
 
 /// The dragged card: its cover (a folder has none) and name.
-pub(super) fn ghost_of(item: &BrowseItem) -> SongItem {
+pub(in crate::ui) fn ghost_of(item: &BrowseItem) -> SongItem {
     SongItem { title: item.title.clone(), thumbnail: item.thumbnail.clone(), ..Default::default() }
 }
 
@@ -138,13 +141,14 @@ impl Sidebar {
                     continue;
                 }
                 let count = folders::size(all, f, lib);
-                let (id, name) = (f.id.clone(), f.name.clone());
+                let (id, name, cover) = (f.id.clone(), f.name.clone(), f.cover.clone());
                 out.push(Row::Folder(FolderRow {
                     id,
                     name,
                     count,
                     open: false,
                     nest: Nest::default(),
+                    cover,
                 }));
             }
             return out;
@@ -190,6 +194,7 @@ impl Sidebar {
                     parent: parent.map(str::to_owned),
                     leaving: leaving.map(str::to_owned),
                 },
+                cover: f.cover.clone(),
             }));
             if !open && !shutting {
                 continue;
@@ -442,7 +447,14 @@ impl Sidebar {
         let wash = theme.sidebar_accent.opacity(0.5);
         let bg = wash.opacity(if here { 1. } else { hover.t });
         let lit = primary.opacity(0.18);
-        let tile = folders::glyph(40., open_t.max(peek * 0.6), cx);
+        let tile = match &f.cover {
+            // A picture of the listener's own stays put as it opens; the chevron says it.
+            Some(c) => {
+                let song = SongItem { thumbnail: Some(c.clone()), ..Default::default() };
+                super::super::widgets::cover(&song, 40., crate::theme::radius_md(), 96, cx)
+            }
+            None => folders::glyph(40., open_t.max(peek * 0.6), cx),
+        };
         let id = f.id.clone();
         let rail = self.rail;
         let row = if rail {
