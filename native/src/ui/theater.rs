@@ -649,6 +649,7 @@ impl Render for Stage {
                 .text_color(muted)
                 .when(columns, |d| d.text_base())
                 .when(!columns, |d| d.justify_center().text_lg())
+                .when(super::ai::song_is(s, cx), |d| d.child(super::ai::badge(cx)))
                 .child(artist_line("theater-artist", s, None, cx).text_color(fg.opacity(0.75)))
                 .when_some(album, |d, album| {
                     d.child(dot())

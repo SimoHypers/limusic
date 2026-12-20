@@ -138,6 +138,17 @@ pub fn track_menu(
     if !local && !song.artists.trim().is_empty() {
         let first = song.artist_runs.first().map(|r| (r.id.clone(), r.text.clone()));
         let (id, name) = first.unwrap_or_else(|| (song.artist_id.clone(), song.artists.clone()));
+        // One the lists missed, while the filter is on (D128).
+        if super::ai::on(cx) && !super::ai::song_is(song, cx) {
+            let (id, name) = (id.clone(), name.clone());
+            menu = menu.item(
+                PopupMenuItem::new(t("ai.mark")).icon(Icon::new(Hi("AiAudioIcon"))).on_click(
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        super::ai::mark(cx, id.clone(), name.clone())
+                    },
+                ),
+            );
+        }
         menu = menu.item(
             PopupMenuItem::new(t("player.block_artist"))
                 .icon(Icon::new(Hi("UserBlock01Icon")))
@@ -618,6 +629,7 @@ pub(super) fn row_face_with(
                 // decide what to listen to.
                 .when(song.explicit && !opts.queue, |d| d.child(explicit(id, live, muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
+                .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
                     false => d.child(div().min_w_0().truncate().child(second)),

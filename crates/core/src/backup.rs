@@ -79,7 +79,10 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 64] = [
+pub const NATIVE_KEYS: [&str; 67] = [
+    "native_ai_filter",
+    "native_ai_marked",
+    "native_ai_allowed",
     "native_theme",
     "native_mode",
     "native_accent",
@@ -150,8 +153,10 @@ pub const NATIVE_KEYS: [&str; 64] = [
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
 /// the version it last ran as, the sound output picked, which names this computer's hardware,
 /// which app takes the classic app's launches and from where (D119), a path on this computer, and
-/// when it took over the Tauri app's look on this profile (D120).
-pub const NATIVE_INTERNAL_KEYS: [&str; 10] = [
+/// when it took over the Tauri app's look on this profile (D120), and when the AI filter last
+/// checked its lists.
+pub const NATIVE_INTERNAL_KEYS: [&str; 11] = [
+    "native_ai_checked_at",
     "native_front",
     "native_exe",
     "native_recents",

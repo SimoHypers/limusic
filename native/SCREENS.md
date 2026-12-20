@@ -126,6 +126,7 @@ the pinned crate.
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
 | A card filed in a folder, a folder's page | `folders::menu_entry` in a card's menu (cards' and the sidebar's carry it), `folders::move_to`, `nav::go(Page::Folder(id))` (D124). A folder is drawn by `folders::art` (its own picture, else its glyph, never a cover from inside, D127); songs filed in one are a `tracks::track_row` part; a page's card that drags into folders is `cards::grid_card` or `cards::list_row` in a wrapper with `on_drag(sidebar::Moved)`, as `folders::dragged` (D126) |
 | Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
+| A song or card from an AI artist ("Hide AI-generated music", native only) | `ai::badge` beside the explicit mark; a list that folds them (search, another's playlist) checks `ai::stale` in `render`, drops rows with `ai::fold` and ends on `ai::fold_line`. The listener's own lists only badge (D128) |
 | A menu (`TrackMenu`, `ItemMenu`) | `tracks::track_menu(menu, song, From, window, cx)`, `cards::item_menu(menu, item, window, cx)`: a strip of quick actions on top, then groups (D58). Quick actions in a new menu are a `PopupMenuItem::Strip` of `StripButton`s, never a row of kit buttons in an element item |
 
 ## 4. Rules that bite every screen

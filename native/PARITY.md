@@ -617,6 +617,11 @@ Windows and macOS are under [Platforms](#platforms).
       is logged. Light or dark waits on the Tauri app copying it (packet S4)
 - [x] Appearance: Blur playlist headers (07752cd5), baked once from the small cover rather than
       blurred live, the full-size picture never fetched while it is on
+- [x] Beyond the Tauri app: Playback › Hide AI-generated music, off by default (a2fbe966, D128): two
+      community lists from our server, how fresh they are, their credits and the listener's
+      corrections in Settings; AI rows dropped where YouTube picks, folded behind one line in
+      search and other people's playlists (Play leaves them out too), badged everywhere else; an
+      AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
 - [ ] Appearance: matugen, app icon, now-playing pill (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;

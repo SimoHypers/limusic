@@ -2577,3 +2577,44 @@ no order; next to the lists it groups it is a shelf of favourites the listener c
 **Binds:** a folder is drawn by `folders::art` (its own picture, else `folders::glyph`); a new menu
 for something a folder can hold carries `folders::menu_entry`, which decides for itself what it
 shows.
+
+### D128. Hide AI-generated music: native only, off by default, lists from our server (2026-12-20, maintainer)
+
+The most requested idea in Discussions (#875). One switch, off by default (the maintainer's call),
+and only in the native app: its settings are `native_` keys and the native app starts it itself
+(`limusic_core::aifilter::apply` and `spawn` in `main.rs`), because the classic app shares the
+engine's startup and must not filter with no switch to turn it off.
+
+- **What counts as AI:** two community lists, rebuilt daily by the Limusic lyrics server
+  (`/v1/ai/channels.bin`, `/v1/ai/names.bin`; format in that server's README). AiSList's channel
+  ids (about 88,000) match by id, so a renamed channel still matches and a real artist with the
+  same name never does. SoundProof's verified AI artists (about 1,400) match by name; names of 5
+  characters or fewer are only marked, never hidden, and a name SoundProof verified as human is
+  never listed. The apps never read the upstream files: a renamed file or a bad batch is fixed on
+  the server the same day, and the server refuses a day that moves a list by more than a
+  twentieth. No guessing from upload volume: it needs a YouTube request per artist and catches
+  prolific real artists.
+- **Where it hides:** what YouTube picks (Home, radio, autoplay, mixes, Explore, moods, an
+  artist's related shelves) loses AI rows at the fetch, beside blocked artists. Search and other
+  people's playlists fold them on screen behind a "N songs from AI artists hidden, show" line.
+  The listener's own library, playlists, liked songs, history and local files never hide a row:
+  they badge it. A song the listener picked (a radio's seed, the one playing) is never removed.
+- **Corrections:** "Not AI" on an artist beats every list for that artist; "Mark as AI" hides one
+  the lists missed. Both are the listener's, kept in `native_ai_allowed` and `native_ai_marked`.
+- **Licences:** the two lists stay two files (CC BY-NC 4.0 and ODbL 1.0 must not be merged), and
+  Settings credits both, and Soul Over AI (CC BY 4.0), whose artists make up part of SoundProof's:
+  each licence on its list's link, so the switch keeps one line under it.
+- **Screens:** an AI row or card that still shows carries a 10 px "AI" chip in the strongest ink
+  beside the explicit mark (rows, cards, the player bar, Now Playing, theater, the mini player's
+  card). A folded list ends with one line, "N songs from AI artists hidden" and Show, which shows
+  them badged until the next search or visit. Play on a folded playlist plays what is on screen:
+  it waits for every page first, shuffled or not, since the engine would walk later pages in
+  unfolded. The listener's own playlists, Liked Music, On Repeat, those on this machine and
+  albums never fold. An AI artist's page opens on a banner with Not AI and the list's own form
+  for a mistake (AiSList's for a channel, SoundProof's for a name). Mark as AI sits beside Block
+  artist while the filter is on and takes the artist out of the queue the way a block does,
+  skipping the song playing if it is theirs (the listener asked), but by channel id only: a name
+  would take a different artist of the same name with it, so a row that links no channel leaves
+  the queue alone. A change of the filter folds
+  open pages again without fetching them; the switch and Mark as AI fetch the page on screen
+  again, as a block does.

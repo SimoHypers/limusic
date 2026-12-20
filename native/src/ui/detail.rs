@@ -51,6 +51,8 @@ enum Data {
 #[derive(Clone, Copy)]
 enum Row {
     Header,
+    /// An AI artist's page: what the lists say, Not AI and where to report a mistake (D128).
+    AiBanner,
     /// An artist's top songs beside their latest release and their radio, one row.
     Songs,
     /// The column header over an album's or playlist's songs (`TrackColumns`), which start one
@@ -140,6 +142,13 @@ pub struct DetailPage {
     /// A play waiting for the rest of a sorted playlist (or its play counts): the clicked song, by
     /// its video and playlist row ids (a sort fetched meanwhile moves its place), or none for Play.
     pending: Option<Option<(String, Option<String>)>>,
+    /// Shuffle and dynamic as that waiting play asked for them.
+    pending_mode: (bool, Option<bool>),
+    /// Songs from AI artists folded away in another's playlist (D128), shown once asked, and the
+    /// filter's generation the rows were laid out for.
+    ai_hidden: usize,
+    show_ai: bool,
+    ai_seen: u64,
     /// The play counts are being read.
     plays_loading: bool,
     /// The columns the rows show: the ones chosen that this list fills and its width fits, set
@@ -244,6 +253,10 @@ impl DetailPage {
             resorting: false,
             plays: None,
             pending: None,
+            pending_mode: (false, None),
+            ai_hidden: 0,
+            show_ai: false,
+            ai_seen: 0,
             plays_loading: false,
             cols: Set::default(),
             cols_open: None,
@@ -343,6 +356,7 @@ impl DetailPage {
 
     /// The rows for what is loaded.
     fn layout(&mut self) {
+        self.ai_hidden = self.count_hidden();
         self.rows = self.build_rows();
         self.list.reset(self.rows.len());
     }
@@ -351,6 +365,7 @@ impl DetailPage {
     /// list: a reader keeps their place, where a reset would take them back to the header.
     fn relayout(&mut self) {
         let (old, top) = (self.rows.len(), self.list.logical_scroll_top().item_ix);
+        self.ai_hidden = self.count_hidden();
         self.rows = self.build_rows();
         let new = self.rows.len();
         if top + 1 < old.min(new) {
@@ -363,6 +378,9 @@ impl DetailPage {
     fn build_rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::Header];
         if let Some(Data::Artist(a)) = &self.data {
+            if self.ai_artist().is_some() {
+                rows.push(Row::AiBanner);
+            }
             rows.push(Row::Songs);
             // With the releases, ahead of the related artists.
             let n = a.sections.len();
@@ -387,7 +405,12 @@ impl DetailPage {
         let all = self.songs();
         let order = self.order().into_iter();
         let at = rows.len();
-        rows.extend(order.filter(|&i| matches(&all[i], &self.query)).map(Row::Track));
+        let fold = self.folds();
+        rows.extend(
+            order
+                .filter(|&i| matches(&all[i], &self.query) && !(fold && self.hides(&all[i])))
+                .map(Row::Track),
+        );
         if rows.len() > at {
             rows.insert(at, Row::Columns);
         }
@@ -414,6 +437,43 @@ impl DetailPage {
         } else {
             self.sort != sort::DEFAULT || self.desc
         }
+    }
+
+    /// Another's playlist, or YouTube's, folds songs from AI artists away and Play leaves them out
+    /// (D128). The listener's own, Liked Music, On Repeat, those on this machine and albums only
+    /// badge them.
+    fn folds(&self) -> bool {
+        let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
+            return false;
+        };
+        !self.show_ai
+            && !p.owned
+            && id != LIKED_MUSIC_ID
+            && id != ON_REPEAT_ID
+            && !is_local_playlist(id)
+            && limusic_core::aifilter::enabled(&self.state.db)
+    }
+
+    fn hides(&self, song: &SongItem) -> bool {
+        self.state.it.ai_song(song) == innertube::Ai::Hide
+    }
+
+    /// How many of the loaded songs the filter box lets through are folded away.
+    fn count_hidden(&self) -> usize {
+        if !self.folds() {
+            return 0;
+        }
+        self.songs().iter().filter(|s| matches(s, &self.query) && self.hides(s)).count()
+    }
+
+    /// An artist page's channel id and name when the AI filter names the artist (D128).
+    fn ai_artist(&self) -> Option<(String, String)> {
+        let (Some(Data::Artist(a)), Page::Artist(id)) = (&self.data, &self.page) else {
+            return None;
+        };
+        let name = a.name.clone().unwrap_or_default();
+        (self.state.it.ai_artist(Some(id), &name) != innertube::Ai::Clean)
+            .then(|| (id.clone(), name))
     }
 
     /// The songs' places in the order on screen, before the filter (`sortedItems`).
@@ -446,6 +506,8 @@ impl DetailPage {
             move |this, got, cx| {
                 this.loading_more = false;
                 let sorted = this.sorting();
+                let fold = this.folds();
+                let mut redo = sorted;
                 let failed = {
                     let Some(Data::Playlist(p)) = &mut this.data else { return };
                     // A sort fetched the list again meanwhile: this page belongs to the old order.
@@ -466,13 +528,25 @@ impl DetailPage {
                                 more.continuation.is_some() && more.continuation == p.continuation;
                             p.continuation = if n == 0 { None } else { more.continuation };
                             // A playlist has no shelves: the new rows go in over the footer.
+                            let it = &this.state.it;
                             let new: Vec<Row> = (from..from + n)
                                 .filter(|&i| !sorted && matches(&p.items[i], &this.query))
+                                .filter(|&i| {
+                                    !fold || it.ai_song(&p.items[i]) != innertube::Ai::Hide
+                                })
                                 .map(Row::Track)
                                 .collect();
-                            let at = this.rows.len() - 1;
-                            this.list.splice(at..at, new.len());
-                            this.rows.splice(at..at, new);
+                            // The first rows shown (the first page all folded or filtered away)
+                            // need the column header over them: lay the list out again.
+                            if !new.is_empty()
+                                && !this.rows.iter().any(|r| matches!(r, Row::Columns))
+                            {
+                                redo = true;
+                            } else {
+                                let at = this.rows.len() - 1;
+                                this.list.splice(at..at, new.len());
+                                this.rows.splice(at..at, new);
+                            }
                             stalled
                         }
                         Err(e) => {
@@ -482,8 +556,15 @@ impl DetailPage {
                     }
                 };
                 // Sorted here, the new songs land anywhere in the list, not at its end.
-                if sorted {
+                if redo {
                     this.relayout();
+                }
+                // The footer says how many were folded away: measured again when that moves.
+                let hidden = this.count_hidden();
+                if hidden != this.ai_hidden {
+                    this.ai_hidden = hidden;
+                    let n = this.rows.len();
+                    this.list.splice(n - 1..n, 1);
                 }
                 if failed {
                     this.more_failed = true;
@@ -1002,10 +1083,11 @@ impl DetailPage {
         if self.resorting {
             return;
         }
-        if !shuffle && !self.ready() {
+        if (!shuffle || self.folds()) && !self.ready() {
             let songs = self.songs();
             let song = start.and_then(|i| songs.get(i));
             self.pending = Some(song.map(|s| (s.video_id.clone(), s.set_video_id.clone())));
+            self.pending_mode = (shuffle, dynamic);
             self.more_failed = false; // an explicit play gives a failed page another go
             self.walk = true;
             self.load_more(cx);
@@ -1029,6 +1111,11 @@ impl DetailPage {
             src.0 = order.into_iter().filter_map(|i| src.0.get(i).cloned()).collect();
             src.3 = None; // walked in already, and the engine would walk YouTube's order
         }
+        // What is folded away on screen is not played either (D128).
+        if self.folds() {
+            start = super::ai::drop_hidden(&mut src.0, start, |s| self.hides(s));
+            src.3 = None;
+        }
         super::queue::remember_art(&src.2, self.art(), cx);
         play_source(src, start, shuffle, dynamic, cx)
     }
@@ -1037,6 +1124,10 @@ impl DetailPage {
     /// the play counts it ranks by are in.
     fn ready(&self) -> bool {
         let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        // Folded songs stay out of the queue only if the engine walks nothing in after it.
+        if rest && self.folds() {
+            return false;
+        }
         // Most played waits for the counts it was picked with, not an older read.
         let counts = self.plays.is_some() && !self.plays_loading;
         !self.sorting() || (!rest && (self.sort != Key::Plays || counts))
@@ -1055,7 +1146,8 @@ impl DetailPage {
         if failed {
             super::toast::error(cx, t("toasts.partial_playlist_queued"));
         }
-        self.start(start, false, None, cx);
+        let (shuffle, dynamic) = self.pending_mode;
+        self.start(start, shuffle, dynamic, cx);
     }
 
     /// This device's play counts, read again each time (they change as you listen).
@@ -2088,6 +2180,19 @@ impl DetailPage {
                     return m;
                 }
                 let (id, name) = (Some(block_id.clone()), block_name.clone());
+                // One the lists missed, while the filter is on (D128).
+                let ai = super::ai::on(cx)
+                    && nav::state(cx).it.ai_artist(id.as_deref(), &name) == innertube::Ai::Clean;
+                let (ai_id, ai_name) = (id.clone(), name.clone());
+                let m = m.when(ai, |m| {
+                    m.item(
+                        PopupMenuItem::new(t("ai.mark"))
+                            .icon(Icon::new(Hi("AiAudioIcon")))
+                            .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+                                super::ai::mark(cx, ai_id.clone(), ai_name.clone())
+                            }),
+                    )
+                });
                 m.item(
                     PopupMenuItem::new(t("player.block_artist"))
                         .icon(Icon::new(Hi("UserBlock01Icon")))
@@ -2327,6 +2432,7 @@ impl DetailPage {
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
             Row::Header => self.header(window, cx),
             Row::Songs => self.top_songs(window, cx),
+            Row::AiBanner => self.ai_banner(cx),
             Row::About => self.about(cx),
             Row::Columns => {
                 let album = matches!(self.data, Some(Data::Album(_)));
@@ -2552,6 +2658,95 @@ impl DetailPage {
                 _ => div().py_10().into_any_element(),
             },
         }
+    }
+
+    /// The footer, under the line saying how many songs from AI artists were folded away.
+    fn fold_above(&self, foot: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        if self.ai_hidden == 0 {
+            return foot;
+        }
+        let view = cx.entity().downgrade();
+        let line = super::ai::fold_line("detail-ai-show", self.ai_hidden, cx, move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.show_ai = true;
+                this.relayout();
+                cx.notify();
+            });
+        });
+        div().w_full().child(div().px_4().pt_2().child(line)).child(foot).into_any_element()
+    }
+
+    /// An AI artist's banner (D128): what the lists say of them, Not AI, and the list's own form
+    /// for a mistake (none for an artist the listener marked).
+    fn ai_banner(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((id, name)) = self.ai_artist() else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (fg, primary, border) = (theme.foreground, theme.primary, theme.border);
+        let card = theme::extra(cx).card;
+        let report = super::ai::report_url(&id, &name, cx);
+        let words = t(if report.is_some() { "ai.banner" } else { "ai.banner_own" });
+        let (allow_id, allow_name) = (id.clone(), name.clone());
+        let not_ai =
+            button("ai-not-ai").outline().label(t("ai.not_ai")).px_3().flex_none().on_click(
+                move |_, _, cx| {
+                    super::ai::allow(cx, Some(allow_id.clone()), allow_name.clone());
+                    super::toast::success(cx, tf("toasts.not_ai", &[("name", &allow_name)]));
+                },
+            );
+        let report = report.map(|url| {
+            button("ai-report")
+                .custom(super::widgets::ghost(fg, cx))
+                .icon(Icon::new(Hi("LinkSquare02Icon")))
+                .label(t("ai.report"))
+                .px_3()
+                .flex_none()
+                .on_click(move |_, _, cx| cx.open_url(url))
+        });
+        div()
+            .w_full()
+            .px_6()
+            .pt_6()
+            .child(
+                div()
+                    .relative()
+                    .p_4()
+                    .rounded(theme::radius_xl())
+                    .bg(card.blend(primary.opacity(0.08)))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(icon("AiAudioIcon").size(px(20.)).flex_none().text_color(primary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(px(240.))
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(fg)
+                            .child(words),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(not_ai)
+                            .children(report),
+                    )
+                    // Drawn last, over the edge (SCREENS.md rule 3's border).
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme::radius_xl())
+                            .border_1()
+                            .border_color(border.blend(primary.opacity(0.2))),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
@@ -3298,6 +3493,10 @@ impl Render for DetailPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Hover copies follow their rows as the list scrolls (D85).
         super::hover::follow_list(&self.list);
+        // The AI filter changed (the switch, a correction): fold again, no new fetch.
+        if super::ai::stale(&mut self.ai_seen, cx) {
+            self.relayout();
+        }
         let id = SharedString::from(format!("landed-{}", cx.entity_id()));
         self.land_t =
             motion::arrive(id, self.landed, motion::CARD_ZOOM, &motion::enter(cx), window, cx);
@@ -3348,7 +3547,14 @@ impl Render for DetailPage {
                 // (D72).
                 list(
                     self.list.clone(),
-                    cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
+                    cx.processor(|this, ix, window, cx| {
+                        let row = this.row(ix, window, cx);
+                        if ix + 1 == this.rows.len() {
+                            this.fold_above(row, cx)
+                        } else {
+                            row
+                        }
+                    }),
                 )
                 .size_full()
                 .pb(px(super::BAR_H)),

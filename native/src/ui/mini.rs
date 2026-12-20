@@ -906,6 +906,8 @@ impl Render for MiniPlayer {
         let dynamic = shuffle && q.dynamic;
         let title = now.as_ref().map_or_else(|| t("player.not_playing"), |n| n.title.clone());
         let artists = now.as_ref().map(|n| n.artists.clone()).unwrap_or_default();
+        // Not on the cover layout's line over the picture: the chip's ink is not made for a photo.
+        let ai = now.as_ref().is_some_and(|n| super::ai::song_is(n, cx));
 
         let theme = cx.theme();
         let (fg, muted, primary, border, wash) =
@@ -1041,11 +1043,15 @@ impl Render for MiniPlayer {
                 )
                 .child(
                     div()
-                        .truncate()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_xs()
                         .line_height(relative(1.375))
                         .text_color(muted)
-                        .child(artists),
+                        .when(ai, |d| d.child(super::ai::badge(cx)))
+                        .child(div().min_w_0().truncate().child(artists)),
                 )
                 .child(
                     div()
