@@ -646,6 +646,9 @@ Windows and macOS are under [Platforms](#platforms).
       and restarted (D86, 5d3a7e2b)
 - [x] Packaging: a macOS `.app` with libmpv inside (no Homebrew), a Windows per-user setup, a Linux
       AppImage, each updating itself in that shape (D87, 79577d61)
+- [x] New in the native app (D129, e981ee19): a .deb and an .rpm in every release beside the AppImage,
+      their dependencies read from the binaries; installed and started from bare Ubuntu 24.04,
+      Debian 13 and Fedora 44
 - [ ] The updater checked on Windows and macOS (an update from one preview to the next)
 - [x] New in the native app (D119, 6615a1f1): Settings › About's Back to the classic app, which
       opens a classic install found beside this one or puts the classic app's newest release in
