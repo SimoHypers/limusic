@@ -1049,6 +1049,7 @@ impl Footer {
             l.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
         });
         let (glyph, title, hint) = match &draft {
+            Some(d) if d.ready => ("PencilEdit02Icon", t("lyrics.draft"), t("lyrics.draft_ready")),
             Some(d) => (
                 "PencilEdit02Icon",
                 t("lyrics.draft"),
