@@ -582,6 +582,7 @@ impl DirectWriteState {
                 runs: &mut runs,
                 layout: &text_layout,
                 width: 0.0,
+                right_to_left: false,
             };
             text_layout.Draw(
                 Some((&raw mut renderer_context).cast::<c_void>().cast_const()),
@@ -590,6 +591,13 @@ impl DirectWriteState {
                 0.0,
             )?;
             let width = px(renderer_context.width);
+            // LIMUSIC: a line with right-to-left text keeps its glyphs in screen order, left to
+            // right, which is the order GPUI's wrapping measures widths in (#1018).
+            if renderer_context.right_to_left {
+                let left =
+                    |run: &ShapedRun| run.glyphs.first().map_or(0.0, |g| g.position.x.as_f32());
+                runs.sort_by(|a, b| left(a).total_cmp(&left(b)));
+            }
 
             Ok(LineLayout {
                 font_size,
@@ -1194,6 +1202,8 @@ struct RendererContext<'t, 'a, 'b> {
     runs: &'b mut Vec<ShapedRun>,
     layout: &'b IDWriteTextLayout,
     width: f32,
+    /// LIMUSIC: whether a right-to-left run was drawn, so the runs need sorting (#1018).
+    right_to_left: bool,
 }
 
 #[derive(Debug)]
@@ -1292,7 +1302,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
     fn DrawGlyphRun(
         &self,
         clientdrawingcontext: *const ::core::ffi::c_void,
-        _baselineoriginx: f32,
+        baselineoriginx: f32,
         _baselineoriginy: f32,
         _measuringmode: DWRITE_MEASURING_MODE,
         glyphrun: *const DWRITE_GLYPH_RUN,
@@ -1381,7 +1391,9 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     .advance_to_utf16_ix(position as usize);
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(u32::from(space)),
-                    position: point(px(context.width), px(0.0)),
+                    // LIMUSIC: where the layout put the tab, which is the running width only
+                    // while every run reads left to right (#1018).
+                    position: point(px(x), px(0.0)),
                     index: context.index_converter.utf8_ix,
                     is_emoji: false,
                 });
@@ -1422,6 +1434,14 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                 )?
             };
 
+            // LIMUSIC: each run starts at the origin DirectWrite gives it. A right-to-left run
+            // (an odd bidi level: Arabic, Hebrew) starts at its right edge with its glyphs in
+            // logical order, each one left of the one before; GPUI wants every glyph's left
+            // edge, in screen order. GPUI laid every run left to right from the running width,
+            // which drew Arabic and Hebrew backwards (#1018).
+            let right_to_left = glyphrun.bidiLevel % 2 == 1;
+            context.right_to_left |= right_to_left;
+            let mut pen = baselineoriginx;
             let cluster_analyzer = ClusterAnalyzer::new(cluster_map, glyph_count);
             let mut utf16_idx = desc.textPosition as usize;
             let mut glyph_idx = 0;
@@ -1438,18 +1458,29 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     let is_emoji =
                         color_font && is_color_glyph(font_face, id, &context.components.factory);
                     let this_glyph_idx = glyph_idx + cluster_glyph_idx;
+                    let advance = glyph_advances[this_glyph_idx];
+                    let offset = glyph_offsets[this_glyph_idx];
+                    // The advance offset points along the run, so leftwards in a right-to-left one.
+                    let x = if right_to_left {
+                        pen -= advance;
+                        pen - offset.advanceOffset
+                    } else {
+                        let x = pen + offset.advanceOffset;
+                        pen += advance;
+                        x
+                    };
                     glyphs.push(ShapedGlyph {
                         id,
-                        position: point(
-                            px(context.width + glyph_offsets[this_glyph_idx].advanceOffset),
-                            px(-glyph_offsets[this_glyph_idx].ascenderOffset),
-                        ),
+                        position: point(px(x), px(-offset.ascenderOffset)),
                         index: context.index_converter.utf8_ix,
                         is_emoji,
                     });
-                    context.width += glyph_advances[this_glyph_idx];
+                    context.width += advance;
                 }
                 glyph_idx += cluster_glyph_count;
+            }
+            if right_to_left {
+                glyphs.reverse();
             }
             context.runs.push(ShapedRun { font_id, glyphs });
         }
@@ -1552,6 +1583,12 @@ impl<'a> StringIndexConverter<'a> {
     }
 
     fn advance_to_utf16_ix(&mut self, utf16_target: usize) {
+        // LIMUSIC: in a line with right-to-left text DirectWrite can draw a run that comes
+        // before one it already drew (#1018).
+        if utf16_target < self.utf16_ix {
+            self.utf8_ix = 0;
+            self.utf16_ix = 0;
+        }
         for (ix, c) in self.text[self.utf8_ix..].char_indices() {
             if self.utf16_ix >= utf16_target {
                 self.utf8_ix += ix;
