@@ -14,7 +14,7 @@ use std::{
     },
 };
 
-use super::LineWrapper;
+use super::{LineWrapper, PlacedLine};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -297,7 +297,9 @@ impl LineLayout {
 #[derive(Default, Debug)]
 pub struct WrappedLineLayout {
     /// The line layout, pre-wrapping.
-    pub unwrapped_layout: Arc<LineLayout>,
+    /// LIMUSIC: a line with right-to-left text is already placed in its rows here, one after the
+    /// other, each in screen order (`bidi.rs`).
+    pub unwrapped_layout: Arc<PlacedLine>,
 
     /// The boundaries at which the line was wrapped
     pub wrap_boundaries: SmallVec<[WrapBoundary; 1]>,
@@ -324,6 +326,14 @@ impl WrappedLineLayout {
 
     /// The width of this line, in pixels, whether or not it was wrapped.
     pub fn width(&self) -> Pixels {
+        // LIMUSIC: the spaces its rows end with take no room, so their widths may not add up to
+        // the width it wrapped at.
+        if let Some(wrap_width) = self.wrap_width
+            && self.unwrapped_layout.has_right_to_left()
+            && (!self.wrap_boundaries.is_empty() || self.unwrapped_layout.cut())
+        {
+            return wrap_width;
+        }
         self.wrap_width
             .unwrap_or(Pixels::MAX)
             .min(self.unwrapped_layout.width)
@@ -393,6 +403,10 @@ impl WrappedLineLayout {
         line_height: Pixels,
         closest: bool,
     ) -> Result<usize, usize> {
+        // LIMUSIC
+        if let Some(bidi) = self.unwrapped_layout.bidi() {
+            return self.bidi_index_for_position(bidi, position, line_height, closest);
+        }
         let wrapped_line_ix = (position.y / line_height) as usize;
 
         let wrapped_line_start_index;
@@ -447,6 +461,10 @@ impl WrappedLineLayout {
 
     /// Returns the pixel position for the given byte index.
     pub fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+        // LIMUSIC
+        if let Some(bidi) = self.unwrapped_layout.bidi() {
+            return self.bidi_position_for_index(bidi, index, line_height);
+        }
         let mut line_start_ix = 0;
         let line_end_indices = self
             .wrap_boundaries
@@ -501,7 +519,7 @@ struct LineLayoutCacheState {
 
 #[derive(Default)]
 pub(crate) struct FrameCache {
-    pub(crate) lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
+    pub(crate) lines: FxHashMap<Arc<CacheKey>, Arc<PlacedLine>>,
     pub(crate) wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
     pub(crate) used_lines: Vec<Arc<CacheKey>>,
     pub(crate) used_wrapped_lines: Vec<Arc<CacheKey>>,
@@ -615,13 +633,21 @@ impl LineLayoutCache {
         } as &dyn AsCacheKeyRef;
 
         let state = self.state.borrow();
-        if let Some(layout) = state.current_frame.wrapped_lines.get(key) {
+        // LIMUSIC: the limit is not in the key, and right-to-left text leaves out what is past it.
+        let clamped = |layout: &WrappedLineLayout| layout.unwrapped_layout.clamped_to(max_lines);
+        if let Some(layout) = state.current_frame.wrapped_lines.get(key)
+            && clamped(layout)
+        {
             return layout.clone();
         }
         drop(state);
 
         let mut state = self.state.borrow_mut();
-        let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
+        let previous_frame_entry = state
+            .previous_frame
+            .wrapped_lines
+            .remove_entry(key)
+            .filter(|(_, layout)| clamped(layout));
         if let Some((key, layout)) = previous_frame_entry {
             state
                 .current_frame
@@ -632,14 +658,23 @@ impl LineLayoutCache {
         } else {
             drop(state);
             let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
+            let mut unwrapped_layout =
+                self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
-                    wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
+                // LIMUSIC: right-to-left text is broken in text order.
+                if let Some((placed, boundaries)) =
+                    unwrapped_layout.wrap(text.as_ref(), wrap_width, max_lines)
+                {
+                    unwrapped_layout = Arc::new(placed);
+                    boundaries
+                } else {
+                    unwrapped_layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        &mut self.wrap_scratch.borrow_mut(),
+                    )
+                }
             } else {
                 SmallVec::new()
             };
@@ -673,7 +708,7 @@ impl LineLayoutCache {
         font_size: Pixels,
         runs: &[FontRun],
         force_width: Option<Pixels>,
-    ) -> Arc<LineLayout>
+    ) -> Arc<PlacedLine>
     where
         Text: AsRef<str>,
         SharedString: From<Text>,
@@ -710,6 +745,8 @@ impl LineLayoutCache {
                 apply_force_width_to_layout(&mut layout, force_width);
             }
 
+            // LIMUSIC: right-to-left text is put in its order on screen.
+            let layout = Arc::new(PlacedLine::new(layout, &text));
             let key = Arc::new(CacheKey {
                 text,
                 font_size,
@@ -717,7 +754,6 @@ impl LineLayoutCache {
                 wrap_width: None,
                 force_width,
             });
-            let layout = Arc::new(layout);
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout

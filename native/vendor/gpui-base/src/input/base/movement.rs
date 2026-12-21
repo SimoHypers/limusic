@@ -46,6 +46,31 @@ impl<M: InputModeKind> InputBaseState<M> {
         offset == self.cursor() && self.cursor_line_end_affinity
     }
 
+    /// LIMUSIC: whether the line the cursor is on reads right to left, so that the Left keys go on
+    /// in its text and the Right keys go back.
+    pub(super) fn reads_right_to_left(&self) -> bool {
+        let row = self.text.offset_to_point(self.cursor()).row;
+        !self.masked && gpui::reads_right_to_left(&self.text.slice_line(row).to_string())
+    }
+
+    /// LIMUSIC: the character boundary a Left or a Right key takes a caret at `offset` to.
+    pub(super) fn boundary_towards(&self, offset: usize, right: bool) -> usize {
+        if right == self.reads_right_to_left() {
+            self.previous_boundary(offset)
+        } else {
+            self.next_boundary(offset)
+        }
+    }
+
+    /// LIMUSIC: the word boundary a Left or a Right key takes a caret at `offset` to.
+    pub(super) fn word_towards(&self, offset: usize, right: bool) -> usize {
+        if right == self.reads_right_to_left() {
+            self.previous_start_of_word_at(offset)
+        } else {
+            self.next_end_of_word_at(offset)
+        }
+    }
+
     /// Called after moving the cursor. Updates the active selection's
     /// `column_anchor` if we know where the cursor now is.
     pub(super) fn update_preferred_column(&mut self) {
@@ -291,6 +316,14 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reads_right_to_left() {
+            self.move_forward(window, cx);
+        } else {
+            self.move_back(window, cx);
+        }
+    }
+
+    fn move_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // With a lone cursor at the very start there is nowhere to move.
         // Propagate the keystroke so an ancestor (e.g. a navigable command
         // palette) can act on it. This is harmless when nothing is bound there.
@@ -317,6 +350,14 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reads_right_to_left() {
+            self.move_back(window, cx);
+        } else {
+            self.move_forward(window, cx);
+        }
+    }
+
+    fn move_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Mirror `left`: a lone cursor at the end of the text has nowhere to
         // move, so let the keystroke bubble to an ancestor.
         if self.selections.is_single()
@@ -435,7 +476,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.move_all_cursors(
             |s, sel| {
-                let offset = s.previous_start_of_word_at(sel.cursor_offset());
+                let offset = s.word_towards(sel.cursor_offset(), false);
                 (offset, s.preferred_column_for(offset), false)
             },
             None,
@@ -452,7 +493,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.move_all_cursors(
             |s, sel| {
-                let offset = s.next_end_of_word_at(sel.cursor_offset());
+                let offset = s.word_towards(sel.cursor_offset(), true);
                 (offset, s.preferred_column_for(offset), false)
             },
             None,

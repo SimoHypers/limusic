@@ -1,5 +1,6 @@
 //! A visual row whose offsets remain in source UTF-8 bytes.
 use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
+use smallvec::{SmallVec, smallvec};
 use std::ops::Range;
 
 pub(crate) struct InlineFragment {
@@ -40,6 +41,20 @@ impl InputLine {
             text,
             width,
             content: Content::Inline(fragments),
+        }
+    }
+    /// LIMUSIC: whether the row reads right to left.
+    pub(crate) fn right_to_left(&self) -> bool {
+        matches!(&self.content, Content::Text(line) if line.right_to_left())
+    }
+    /// LIMUSIC: where the characters in `range` are along the row, left to right: one stretch, or
+    /// several when it takes in text of both directions.
+    pub(crate) fn stretches(&self, range: Range<usize>) -> SmallVec<[Range<Pixels>; 1]> {
+        match &self.content {
+            Content::Text(line) => line.stretches(range),
+            Content::Inline(_) => {
+                smallvec![self.x_for_index(range.start)..self.x_for_index(range.end)]
+            }
         }
     }
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {

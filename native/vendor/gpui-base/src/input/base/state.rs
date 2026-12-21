@@ -1756,11 +1756,11 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(|s, sel| s.previous_boundary(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.boundary_towards(sel.cursor_offset(), false), cx);
     }
 
     pub(super) fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_all_cursors_to(|s, sel| s.next_boundary(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.boundary_towards(sel.cursor_offset(), true), cx);
     }
 
     pub(super) fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -1868,10 +1868,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(
-            |s, sel| s.previous_start_of_word_at(sel.cursor_offset()),
-            cx,
-        );
+        self.select_all_cursors_to(|s, sel| s.word_towards(sel.cursor_offset(), false), cx);
     }
 
     pub(super) fn select_to_next_word(
@@ -1881,7 +1878,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         self.undo_manager.break_transaction_coalescing();
-        self.select_all_cursors_to(|s, sel| s.next_end_of_word_at(sel.cursor_offset()), cx);
+        self.select_all_cursors_to(|s, sel| s.word_towards(sel.cursor_offset(), true), cx);
     }
 
     /// Return the start offset of the previous word.
@@ -5041,6 +5038,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
 
         let mut start_origin = None;
         let mut end_origin = None;
+        let mut right_to_left = false;
         let line_number_origin = point(line_number_width, px(0.));
         let mut y_offset = last_layout.visible_top;
 
@@ -5058,6 +5056,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
                     false,
                 ) {
                     start_origin = Some(p + point(px(0.), y_offset));
+                    right_to_left = line.right_to_left();
                 }
             }
 
@@ -5074,7 +5073,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             y_offset += line.size(line_height).height;
         }
 
-        let start_origin = start_origin.or_else(|| {
+        let mut start_origin = start_origin.or_else(|| {
             let offset = self.last_cursor.or(Some(self.cursor()))?;
             let (_, _, origin) = self.line_and_position_for_offset(offset);
             origin.map(|origin| origin - line_number_origin)
@@ -5082,6 +5081,10 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         let mut end_origin = end_origin.unwrap_or(start_origin);
         // Ensure at same line.
         end_origin.y = start_origin.y;
+        // LIMUSIC: right-to-left text ends left of where it starts.
+        if right_to_left && end_origin.x < start_origin.x {
+            std::mem::swap(&mut start_origin.x, &mut end_origin.x);
+        }
 
         Some(Bounds::from_corners(
             bounds.origin + line_number_origin + start_origin,
@@ -12588,6 +12591,137 @@ mod tests {
                 assert!(range_bounds.size.width >= px(0.0));
             });
         });
+    }
+
+    /// LIMUSIC: a window whose text is shaped by the platform. The test platform's own shaper puts
+    /// every character left to right.
+    fn shaped<M: InputModeKind>(
+        open: impl FnOnce(&mut TestAppContext) -> InputView<M>,
+        check: impl FnOnce(&InputView<M>, &mut VisualTestContext),
+    ) {
+        let mut cx = TestAppContext::build_with_text_system(
+            gpui::TestDispatcher::new(0),
+            None,
+            gpui_platform::current_platform(true).text_system(),
+        );
+        let view = open(&mut cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), &cx);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| state.focus(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        check(&view, &mut cx);
+    }
+
+    #[test]
+    fn right_to_left_field_moves_and_selects_as_it_reads() {
+        // Four letters, a space and four more, of two bytes each.
+        let text = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}";
+        shaped(
+            |cx| InputView::build(cx, move |state| state.default_value(text)),
+            |view, cx| {
+                let selected = |cx: &VisualTestContext| {
+                    view.input.read_with(cx, |state, _| {
+                        let selection = state.active_selection();
+                        (selection.start..selection.end, state.cursor())
+                    })
+                };
+                let word_end = if cfg!(target_os = "macos") {
+                    "alt-left"
+                } else {
+                    "ctrl-left"
+                };
+                let select = if cfg!(target_os = "macos") {
+                    "alt-shift-left"
+                } else {
+                    "ctrl-shift-left"
+                };
+                for (keys, expected) in [
+                    ("home", (0..0, 0)),
+                    ("left", (2..2, 2)),
+                    ("left", (4..4, 4)),
+                    ("right", (2..2, 2)),
+                    ("shift-left", (2..4, 4)),
+                    ("shift-right", (2..2, 2)),
+                    ("home", (0..0, 0)),
+                    (word_end, (8..8, 8)),
+                    (select, (8..17, 17)),
+                    // Off a selection, to the side the key points to.
+                    ("right", (8..8, 8)),
+                    ("end", (17..17, 17)),
+                    ("backspace", (15..15, 15)),
+                ] {
+                    cx.simulate_keystrokes(keys);
+                    assert_eq!(selected(cx), expected, "{keys}");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn right_to_left_field_is_clicked_where_its_letters_are() {
+        let text = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} abc \u{5e2}\u{5d5}\u{5dc}\u{5dd}";
+        shaped(
+            |cx| InputView::build(cx, move |state| state.default_value(text)),
+            |view, cx| {
+                view.input.read_with(cx, |state, _| {
+                    let layout = state.last_layout.as_ref().unwrap();
+                    let origin = state.last_bounds.unwrap().origin + point(px(0.), px(2.));
+                    let line = &layout.lines[0];
+                    let x = |ix| line.position_for_index(ix, layout, false).unwrap().x;
+                    let at = |x| state.index_for_mouse_position(origin + point(x, px(0.))).0;
+                    // It starts at its right edge and ends at its left one, the Latin word between.
+                    assert_eq!(x(0), line.longest_width);
+                    assert_eq!(x(text.len()), px(0.));
+                    assert!(x(9) < x(11) && x(11) < x(6), "{:?} {:?}", x(9), x(11));
+                    for (ix, _) in text.char_indices().filter(|(_, c)| *c != ' ') {
+                        assert_eq!(at(x(ix)), ix, "{ix}");
+                    }
+                    assert_eq!(at(line.longest_width + px(40.)), 0);
+                    assert_eq!(at(px(-5.)), text.len());
+                    // Selected from the first word into the Latin one, it is in two pieces.
+                    let corners = |range: Range<usize>| {
+                        crate::input::element::TextElement::<InputMode>::layout_range_corners(
+                            &range, layout,
+                        )
+                        .unwrap()
+                    };
+                    assert_eq!(corners(0..text.len()).len(), 1);
+                    let pieces = corners(4..10);
+                    assert_eq!(pieces.len(), 2, "{pieces:?}");
+                    assert!(pieces[0].top_right.x < pieces[1].top_left.x);
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn a_wrapped_right_to_left_line_keeps_its_direction_on_every_row() {
+        // Rows that open in Latin are still rows of a right-to-left line.
+        let text = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} Remix 2026! ".repeat(60);
+        let len = text.len();
+        shaped(
+            |cx| InputView::build_textarea(cx, move |state| state.default_value(text)),
+            |view, cx| {
+                view.input.read_with(cx, |state, _| {
+                    let layout = state.last_layout.as_ref().unwrap();
+                    let line = &layout.lines[0];
+                    assert!(line.wrapped_lines.len() > 2, "{}", line.wrapped_lines.len());
+                    assert!(line.wrapped_lines.iter().all(|row| row.right_to_left()));
+                    let mut start = 0;
+                    for (row, shaped) in line.wrapped_lines.iter().enumerate() {
+                        let y = layout.line_height * (row as f32 + 0.5);
+                        let hit = |x| {
+                            line.closest_index_for_position(point(x, y), layout)
+                                .unwrap()
+                        };
+                        assert_eq!(hit(shaped.width + px(50.)), (start, false));
+                        start += shaped.len;
+                        assert_eq!(hit(px(-5.)), (start, start < len));
+                    }
+                });
+            },
+        );
     }
 }
 

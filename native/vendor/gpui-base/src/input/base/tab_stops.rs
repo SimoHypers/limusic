@@ -26,8 +26,12 @@ pub(crate) fn tab_stop_width(
 /// Stops are counted from the start of `line`, so a soft-wrapped row starts
 /// its own stops, the same way the wrapper measures it.
 pub(crate) fn expand_tabs(line: &mut ShapedLine, stop: Pixels) {
+    // LIMUSIC: tabs are counted from the left, so right-to-left text keeps the shaper's.
+    if line.has_right_to_left() {
+        return;
+    }
     if let Some(layout) = expanded_layout(line, &line.text, stop) {
-        **line = Arc::new(layout);
+        **line = Arc::new(layout.into());
     }
 }
 

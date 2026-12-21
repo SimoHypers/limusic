@@ -1090,21 +1090,25 @@ impl<M: InputModeKind> TextElement<M> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path<Pixels>> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        // LIMUSIC: an outline takes in one stretch of each row. A row with right-to-left text can
+        // have several, so each one after a row's first starts an outline of its own.
+        for corners in corners.chunk_by(|a, b| a.top_left.y != b.top_left.y) {
+            let points = frame_outline_points(corners);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
         }
-        builder.close();
         builder.build().ok()
     }
 
     /// Project a buffer range through the visible (non-folded) shaped lines.
     /// Half-open intersections give soft-wrap ends their trailing affinity and
     /// prevent ranges on later lines from painting an earlier line's first glyph.
-    fn layout_range_corners(
+    pub(super) fn layout_range_corners(
         range: &Range<usize>,
         last_layout: &LastLayout,
     ) -> Option<Vec<Corners<Point<Pixels>>>> {
@@ -1133,20 +1137,32 @@ impl<M: InputModeKind> TextElement<M> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let indent = if row == 0 { px(0.) } else { line.wrap_indent };
-                    let left = alignment + indent + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = alignment
-                        + indent
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                    // LIMUSIC: a row with right-to-left text has a stretch for each part of the
+                    // range that reads one way, and its newline at the end it reads to.
+                    let mut stretches =
+                        shaped.stretches(start_ix.min(end) - offset..end_ix - offset);
+                    if newline && shaped.right_to_left() {
+                        match stretches.first_mut().filter(|first| first.start <= px(0.)) {
+                            Some(first) => first.start = -last_layout.space_width,
+                            None => stretches.insert(0, -last_layout.space_width..px(0.)),
+                        }
+                    } else if newline {
+                        let end = shaped.width + last_layout.space_width;
+                        match stretches.last_mut().filter(|last| last.end >= shaped.width) {
+                            Some(last) => last.end = end,
+                            None => stretches.push(shaped.width..end),
+                        }
+                    }
+                    for stretch in stretches {
+                        let left = alignment + indent + stretch.start;
+                        let right = alignment + indent + stretch.end;
+                        corners.push(Corners {
+                            top_left: point(left, y),
+                            top_right: point(right, y),
+                            bottom_left: point(left, y + last_layout.line_height),
+                            bottom_right: point(right, y + last_layout.line_height),
+                        });
+                    }
                 }
                 offset = end;
                 y += last_layout.line_height;
@@ -2683,6 +2699,8 @@ impl<M: InputModeKind> TextElement<M> {
 
             let mut wrapped_lines: SmallVec<[ShapedLine; 1]> = SmallVec::with_capacity(1);
             let mut line_has_background = false;
+            // LIMUSIC: every row reads in the direction of the line it is a part of.
+            let right_to_left = gpui::reads_right_to_left(&line_text);
 
             for range in &line_item.wrapped_lines {
                 let line_runs = runs_for_range(runs, run_offset, &range);
@@ -2701,7 +2719,8 @@ impl<M: InputModeKind> TextElement<M> {
                     align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
                 let mut shaped_line = window
                     .text_system()
-                    .shape_line(sub_line, font_size, &line_runs, None);
+                    .shape_line(sub_line, font_size, &line_runs, None)
+                    .in_paragraph(right_to_left);
                 expand_tabs(&mut shaped_line, tab_stop);
 
                 line_has_background |= has_background(&line_runs);
@@ -2709,7 +2728,7 @@ impl<M: InputModeKind> TextElement<M> {
             }
 
             // Use the first visual line's indentation width for continuation lines.
-            let wrap_indent = if line_item.indent > 0 && wrapped_lines.len() > 1 {
+            let wrap_indent = if line_item.indent > 0 && wrapped_lines.len() > 1 && !right_to_left {
                 let indent_byte_len = line_text
                     .char_indices()
                     .nth(line_item.indent as usize)

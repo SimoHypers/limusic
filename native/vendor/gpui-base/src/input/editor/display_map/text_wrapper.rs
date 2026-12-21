@@ -596,6 +596,10 @@ impl TextWrapper {
                                 }],
                                 None,
                             );
+                            // LIMUSIC: as `expand_tabs`.
+                            if layout.has_right_to_left() {
+                                return layout.width;
+                            }
                             expanded_width(&layout, text, tab_stop)
                         })
                     });
@@ -1108,6 +1112,13 @@ impl LineLayout {
         None
     }
 
+    /// LIMUSIC: whether the line reads right to left.
+    pub(crate) fn right_to_left(&self) -> bool {
+        self.wrapped_lines
+            .first()
+            .is_some_and(InputLine::right_to_left)
+    }
+
     /// Get the closest index for the given x in this line layout.
     ///
     /// This ignores y, so it only makes sense for a layout that is known to occupy a single
@@ -1120,7 +1131,8 @@ impl LineLayout {
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let line_indent = self.line_indent(i);
-            if x <= line_indent + line.width {
+            // LIMUSIC: right of a right-to-left line is before its first letter, not after its last.
+            if x <= line_indent + line.width || line.right_to_left() {
                 return acc_len + line.closest_index_for_x(x - line_indent);
             }
             acc_len += line.len;

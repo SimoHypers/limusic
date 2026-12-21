@@ -7,8 +7,8 @@ use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc};
 use crate::{
     AppContext as _, Bounds, Context, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId,
     IntoElement, LineLayout, NoopTextSystem, ParentElement as _, Pixels, PlatformTextSystem,
-    Render, RenderGlyphParams, Result, Size, Styled as _, StyledText, TestAppContext, TextLayout,
-    TextRenderingMode, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
+    Render, RenderGlyphParams, Result, SharedString, Size, Styled as _, StyledText, TestAppContext,
+    TextLayout, TextRenderingMode, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
 };
 
 /// Set half an em wider whenever it is shaped with other characters than
@@ -18,6 +18,10 @@ const WIDENED: char = '：';
 /// A sentence whose punctuation, shaped in context, makes it several
 /// characters wider than its characters shaped one at a time.
 const TEXT: &str = "产品：余额通：港币：赎回金额：到账账户：综合账户：完成";
+
+/// LIMUSIC: set half as wide when it is shaped with other characters as on its own, as Arabic
+/// letters are where they join.
+const JOINED: char = '\u{628}';
 
 /// The no-op text system, every character 0.6 em wide, except that
 /// [`WIDENED`] takes half an em more in any line longer than itself.
@@ -74,6 +78,8 @@ impl PlatformTextSystem for ContextualTextSystem {
             glyph.position.x += shift;
             if text[glyph.index..].starts_with(WIDENED) {
                 shift += font_size * 0.5;
+            } else if text[glyph.index..].starts_with(JOINED) {
+                shift -= font_size * 0.3;
             }
         }
         layout.width += shift;
@@ -96,6 +102,7 @@ enum Overflow {
 /// [`TEXT`] in a box of a given width, truncated as `overflow` says, which
 /// keeps its layout for the test to look at.
 struct Truncated {
+    text: SharedString,
     width: Pixels,
     overflow: Overflow,
     layout: Rc<RefCell<Option<TextLayout>>>,
@@ -103,7 +110,7 @@ struct Truncated {
 
 impl Render for Truncated {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let text = StyledText::new(TEXT);
+        let text = StyledText::new(self.text.clone());
         *self.layout.borrow_mut() = Some(text.layout().clone());
         let overflow = self.overflow;
         div()
@@ -129,8 +136,18 @@ impl Render for Truncated {
 /// The lines [`TEXT`] was truncated to in a box `width` wide, each with the
 /// width of the last line it wraps into.
 fn truncated(width: f32, overflow: Overflow) -> Vec<(String, Pixels, usize)> {
+    truncated_text(TEXT, width, overflow)
+}
+
+fn truncated_text(
+    text: impl Into<SharedString>,
+    width: f32,
+    overflow: Overflow,
+) -> Vec<(String, Pixels, usize)> {
+    let text = text.into();
     let mut cx = TestAppContext::with_text_system(Arc::new(ContextualTextSystem(NoopTextSystem)));
     let window: WindowHandle<Truncated> = cx.add_window(move |_, _| Truncated {
+        text,
         width: px(width),
         overflow,
         layout: Default::default(),
@@ -239,4 +256,30 @@ fn text_that_fits_once_shaped_is_not_truncated() {
     let lines = truncated(1000., Overflow::End);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].0, TEXT);
+}
+
+/// LIMUSIC: Arabic letters joined are narrower than the sum of them one at a time, so the sum
+/// cuts text that has the room.
+#[test]
+fn right_to_left_text_is_cut_by_its_shaped_width() {
+    // 4.8 px a letter where they join, 9.6 on its own.
+    let word = JOINED.to_string().repeat(9) + " ";
+    let line = word.repeat(4);
+    for overflow in [Overflow::End, Overflow::TwoLines] {
+        assert_eq!(truncated_text(line.clone(), 220., overflow)[0].0, line);
+    }
+
+    let [(text, width, 1)] = &truncated_text(line, 150., Overflow::End)[..] else {
+        panic!("should stay one line");
+    };
+    assert!(text.ends_with('…'), "{text:?}");
+    assert!(*width <= px(150.) && *width > px(130.), "{width:?}");
+
+    // A long description of which two lines show.
+    let [(text, width, 2)] = &truncated_text(word.repeat(300), 220., Overflow::TwoLines)[..] else {
+        panic!("should be two rows");
+    };
+    assert!(text.ends_with('…'), "{text:?}");
+    assert!(*width <= px(220.), "{width:?}");
+    assert!(text.chars().count() > 65, "{text:?}");
 }

@@ -443,14 +443,20 @@ fn measure_text(
         if let Some(max_lines) = text_style.line_clamp
             && let Some(wrap_width) = wrap_width
         {
-            let truncated = line_wrapper.truncate_wrapped_line(
-                text.clone(),
-                wrap_width,
-                max_lines,
-                &truncation_affix,
-                runs,
-                truncate_from,
-            );
+            // LIMUSIC: Arabic letters are much narrower joined than one at a time, which is how the
+            // line wrapper adds them up, so it cut text that fits. Fitted as shaped instead.
+            let truncated = if crate::text_system::needs_placing(text) {
+                (text.clone(), Cow::Borrowed(runs))
+            } else {
+                line_wrapper.truncate_wrapped_line(
+                    text.clone(),
+                    wrap_width,
+                    max_lines,
+                    &truncation_affix,
+                    runs,
+                    truncate_from,
+                )
+            };
             let room = Room::Lines {
                 wrap_width,
                 max_lines: max_lines.max(1),
@@ -479,13 +485,18 @@ fn measure_text(
         } else {
             // The sum can also be less than the shaped width, so what it cuts
             // is fitted to the shaped width.
-            let truncated = line_wrapper.truncate_line(
-                text.clone(),
-                truncate_width,
-                &truncation_affix,
-                runs,
-                truncate_from,
-            );
+            // LIMUSIC: right-to-left text is fitted as shaped, as above.
+            let truncated = if crate::text_system::needs_placing(text) {
+                (text.clone(), Cow::Borrowed(runs))
+            } else {
+                line_wrapper.truncate_line(
+                    text.clone(),
+                    truncate_width,
+                    &truncation_affix,
+                    runs,
+                    truncate_from,
+                )
+            };
             truncation::fit(
                 text,
                 runs,

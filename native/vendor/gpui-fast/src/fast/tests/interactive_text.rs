@@ -8,7 +8,7 @@ use crate::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, CursorStyle, FontId, GlyphId,
     InteractiveElement as _, InteractiveText, IntoElement, Keystroke, LineLayout, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    PlatformInput, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
+    PlacedLine, PlatformInput, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     ShapedGlyph, ShapedRun, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
     TestAppContext, TextLayout, TouchPhase, UniformListScrollHandle, Window, WindowHandle,
     WrapBoundary, WrappedLineLayout, div, point, px, rgb, uniform_list,
@@ -329,14 +329,14 @@ fn line(
         })
         .collect();
     WrappedLineLayout {
-        unwrapped_layout: Arc::new(LineLayout {
+        unwrapped_layout: Arc::new(PlacedLine::from(LineLayout {
             font_size: px(10.),
             width: px(width),
             ascent: px(8.),
             descent: px(-2.),
             runs,
             len,
-        }),
+        })),
         wrap_boundaries,
         wrap_width: Some(px(width)),
     }

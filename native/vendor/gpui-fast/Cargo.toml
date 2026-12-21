@@ -363,6 +363,12 @@ version = "2.0.12"
 [dependencies.ttf-parser]
 version = "0.25"
 
+# LIMUSIC: right-to-left text (src/text_system/bidi.rs), the version the wgpu layer has.
+[dependencies.unicode-bidi]
+version = "0.3.18"
+features = ["hardcoded-data"]
+default-features = false
+
 [dependencies.unicode-segmentation]
 version = "1.10"
 
