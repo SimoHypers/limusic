@@ -6,7 +6,8 @@
 //! a bar tick.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::theme;
@@ -28,9 +29,15 @@ use limusic_core::writes::LIKED_MUSIC_ID;
 use super::nav::{self, Nav, Page};
 use super::tracks::Hi;
 use super::widgets::{button, chip, cover, cover_src, ghost, icon};
-use super::{bar, cards, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels};
+use super::{
+    bar, cards, folders, home, motion, picker, playlists, rating, skeleton, toast, Models, Panels,
+};
 use crate::i18n::{t, tf};
-use crate::model::{Library, Queue};
+use crate::model::{hidden, Library, Queue};
+
+mod tree;
+
+pub(super) use tree::{ghost_of, Moved};
 
 /// The sidebar's width, open.
 pub(super) const WIDE: f32 = 240.;
@@ -65,8 +72,8 @@ pub(super) fn width(window: &Window) -> f32 {
 }
 
 /// Native's own keys (D5): the Tauri app keeps its pins and its fold in the webview's storage.
-const FOLDED_KEY: &str = "native_sidebar_folded";
-const PINS_KEY: &str = "native_sidebar_pins";
+pub(super) const FOLDED_KEY: &str = "native_sidebar_folded";
+pub(super) const PINS_KEY: &str = "native_sidebar_pins";
 const SORT_KEY: &str = "native_sidebar_sort";
 const SHUT_KEY: &str = "native_sidebar_shut";
 /// More than the web's three: they have a section of their own here.
@@ -77,24 +84,36 @@ const RECENT_ROWS: usize = 5;
 const START_LIMIT: Duration = Duration::from_secs(8);
 const ROW_H: f32 = 52.;
 
+/// A pin's card in the library's list of its kind, and whether that list has loaded.
+fn pin_in<'a>(lib: &'a Library, pin: &BrowseItem) -> (Option<&'a BrowseItem>, bool) {
+    let (list, loaded) = match pin.kind {
+        "album" => (&lib.albums, lib.extras_loaded),
+        "artist" => (&lib.artists, lib.extras_loaded),
+        _ => (&lib.playlists, lib.loaded),
+    };
+    (list.iter().find(|i| i.id == pin.id), loaded)
+}
+
 /// A part of the library, each under a heading that folds it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Part {
     Pinned,
     Recent,
+    Folders,
     Playlists,
     Albums,
     Artists,
 }
 
 impl Part {
-    const ALL: [Part; 5] =
-        [Part::Pinned, Part::Recent, Part::Playlists, Part::Albums, Part::Artists];
+    const ALL: [Part; 6] =
+        [Part::Pinned, Part::Recent, Part::Folders, Part::Playlists, Part::Albums, Part::Artists];
 
     fn key(self) -> &'static str {
         match self {
             Part::Pinned => "pinned",
             Part::Recent => "recent",
+            Part::Folders => "folders",
             Part::Playlists => "playlists",
             Part::Albums => "albums",
             Part::Artists => "artists",
@@ -105,6 +124,7 @@ impl Part {
         t(match self {
             Part::Pinned => "sidebar.pinned",
             Part::Recent => "sidebar.recent",
+            Part::Folders => "folders.title",
             Part::Playlists => "library.playlists_tab",
             Part::Albums => "library.albums_tab",
             Part::Artists => "library.artists_tab",
@@ -116,6 +136,7 @@ impl Part {
         match self {
             Part::Pinned => "Pin02Icon",
             Part::Recent => "HourglassIcon",
+            Part::Folders => "FolderLibraryIcon",
             Part::Playlists => "Playlist02Icon",
             Part::Albums => "MusicNoteSquare02Icon",
             Part::Artists => "UserSharingIcon",
@@ -208,7 +229,9 @@ impl Dragged {
 #[allow(clippy::large_enum_variant)] // a few hundred rows; a Box each would buy nothing
 enum Row {
     Head(Part, Option<usize>),
-    Item(Part, BrowseItem),
+    /// A card, and where it sits in the folders' tree (nowhere outside it).
+    Item(Part, BrowseItem, tree::Nest),
+    Folder(tree::FolderRow),
     /// A row still loading.
     Ghost,
     Note(String),
@@ -221,7 +244,16 @@ impl Row {
     fn key(&self) -> u64 {
         match self {
             Row::Head(p, n) => motion::hash(("head", p.key(), n)),
-            Row::Item(p, i) => motion::hash((p.key(), &i.id, &i.title, &i.subtitle, &i.thumbnail)),
+            Row::Item(p, i, n) => motion::hash((
+                p.key(),
+                &i.id,
+                &i.title,
+                &i.subtitle,
+                &i.thumbnail,
+                n.depth,
+                &n.parent,
+            )),
+            Row::Folder(f) => f.key(),
             Row::Ghost => motion::hash("ghost"),
             Row::Note(s) => motion::hash(("note", s)),
             Row::Rule => motion::hash("rule"),
@@ -258,7 +290,26 @@ pub struct Sidebar {
     /// The row a drop just landed on: the song's cover flies into its art, which pops and flashes.
     landing: Option<Landing>,
     /// When each part last unfolded, so its rows fade in.
-    opened: [Option<Instant>; 5],
+    opened: [Option<Instant>; 6],
+    /// The folders open in the tree (`native_sidebar_folders_open`).
+    open: HashSet<String>,
+    /// The folders there are, to tell a new one when the list changes.
+    folder_ids: HashSet<String>,
+    /// Folders shutting, and since when: their rows fold away before they leave the list.
+    leaving: HashMap<String, Instant>,
+    /// Tree rows growing in, by identity: since when, and their delay in the cascade.
+    grown: HashMap<String, (Instant, f32)>,
+    /// The next layout lets the tree's new rows grow in.
+    arriving: bool,
+    /// The folder a drag rests on, and since when: it springs open after a moment.
+    spring: Option<(String, Instant)>,
+    /// Rows that moved last frame, measured once more when they stop.
+    settle: Option<Range<usize>>,
+    /// The motion settings as the last frame read them, for the tree's rows.
+    still: bool,
+    curve: gpui_base::Easing,
+    grow_for: Duration,
+    shut_for: Duration,
     rows: Vec<Row>,
     keys: Vec<u64>,
     list: ListState,
@@ -277,7 +328,9 @@ impl Sidebar {
         let ui = cx.global::<nav::Ui>();
         let (nav, panels) = (ui.nav.clone(), ui.panels.clone());
         let st = ui.state.clone();
+        let folder_model = folders::model(cx);
         let subs = vec![
+            cx.observe(&folder_model, |this, _, cx| this.folders_changed(cx)),
             cx.observe(&nav, |_, _, cx| cx.notify()),
             cx.observe(&panels, |_, _, cx| cx.notify()),
             cx.observe(&models.library, |this, _, cx| {
@@ -326,6 +379,11 @@ impl Sidebar {
             None => [Part::Albums, Part::Artists].into(),
         };
         let pins = db.get_setting(PINS_KEY).and_then(|s| serde_json::from_str(&s).ok());
+        let open: Vec<String> = db
+            .get_setting(tree::OPEN_KEY)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let folder_ids = folder_model.read(cx).all.iter().map(|f| f.id.clone()).collect();
         let p = models.playback.read(cx);
         let now = (p.now.is_some(), p.playing);
         let from = playing_from(models.queue.read(cx));
@@ -349,7 +407,18 @@ impl Sidebar {
             extras_asked: false,
             starting: None,
             landing: None,
-            opened: [None; 5],
+            opened: [None; 6],
+            open: open.into_iter().collect(),
+            folder_ids,
+            leaving: HashMap::new(),
+            grown: HashMap::new(),
+            arriving: false,
+            spring: None,
+            settle: None,
+            still: motion::still(cx),
+            curve: motion::enter(cx),
+            grow_for: motion::normal(cx),
+            shut_for: motion::fast(cx),
             rows: Vec::new(),
             keys: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -394,17 +463,11 @@ impl Sidebar {
     fn pinned(&self, lib: &Library) -> Vec<BrowseItem> {
         self.pins
             .iter()
-            .filter_map(|p| {
-                let (list, loaded) = match p.kind {
-                    "album" => (&lib.albums, lib.extras_loaded),
-                    "artist" => (&lib.artists, lib.extras_loaded),
-                    _ => (&lib.playlists, lib.loaded),
-                };
-                match list.iter().find(|i| i.id == p.id) {
-                    Some(live) => Some(live.clone()),
-                    None if loaded => None,
-                    None => Some(p.clone()),
-                }
+            .filter_map(|p| match pin_in(lib, p) {
+                (Some(live), _) => Some(live.clone()),
+                // A pin carried from the Tauri app by its id alone waits for the list to name it.
+                (None, loaded) if loaded || p.title.is_empty() => None,
+                (None, _) => Some(p.clone()),
             })
             .collect()
     }
@@ -414,6 +477,8 @@ impl Sidebar {
     fn layout(&mut self, cx: &mut Context<Self>) {
         self.targets = picker::targets(&[], cx).into_iter().map(|p| p.id).collect();
         let rows = self.build(cx);
+        let old = std::mem::take(&mut self.rows);
+        self.mark_grown(&old, &rows);
         let keys: Vec<u64> = rows.iter().map(Row::key).collect();
         let same = self.keys.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         if same < self.keys.len() || same < keys.len() {
@@ -430,10 +495,17 @@ impl Sidebar {
         let keep = |i: &BrowseItem| {
             (self.kinds.is_empty() || self.kinds.contains(&*i.kind))
                 && (!finding || i.title.to_lowercase().contains(&query))
+                && !hidden(&i.id)
         };
         let pins = self.pinned(lib);
         let pinned: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();
+        let all = folders::model(cx).read(cx).all.clone();
+        // A card in a folder stays in its kind's part too: a folder groups, it does not hide.
         let fresh = |i: &BrowseItem| !pinned.contains(i.id.as_str()) && keep(i);
+        let filtering = finding || !self.kinds.is_empty();
+        let mut tree =
+            self.tree_rows(&all, lib, &keep, filtering, if finding { &query } else { "" });
+        let tops = folders::kids(&all, None).len();
         let signed_in = nav::state(cx).it.is_logged_in();
 
         let mut parts: Vec<(Part, Vec<BrowseItem>)> =
@@ -441,6 +513,9 @@ impl Sidebar {
         if self.kinds.is_empty() && !finding && !self.rail {
             let recent = self.recents.iter().filter(|i| fresh(i)).take(RECENT_ROWS).cloned();
             parts.push((Part::Recent, recent.collect()));
+        }
+        if !tree.is_empty() && (self.kinds.is_empty() || !self.rail) {
+            parts.push((Part::Folders, Vec::new()));
         }
         for part in [Part::Playlists, Part::Albums, Part::Artists] {
             let kind = part.kind();
@@ -464,6 +539,21 @@ impl Sidebar {
         let mut rows = Vec::new();
         let mut any = false;
         for (part, items) in parts {
+            if part == Part::Folders {
+                any = true;
+                if self.rail {
+                    if !rows.is_empty() {
+                        rows.push(Row::Rule);
+                    }
+                } else {
+                    rows.push(Row::Head(part, (!filtering).then_some(tops)));
+                    if !finding && self.shut.contains(&part) {
+                        continue;
+                    }
+                }
+                rows.append(&mut tree);
+                continue;
+            }
             let extras = matches!(part, Part::Albums | Part::Artists);
             let pending = match part {
                 Part::Playlists => lib.loading && lib.playlists.is_empty(),
@@ -481,7 +571,8 @@ impl Sidebar {
                     rows.push(Row::Rule);
                 }
             } else {
-                let known = !extras || lib.extras_loaded;
+                // Signed out, the albums and artists are this machine's, known from the start.
+                let known = !extras || lib.extras_loaded || !signed_in;
                 // Recently played is a few by design: no count.
                 rows.push(Row::Head(part, (known && part != Part::Recent).then_some(items.len())));
                 if !finding && self.shut.contains(&part) {
@@ -491,7 +582,7 @@ impl Sidebar {
             if items.is_empty() && pending {
                 rows.extend((0..if extras { 2 } else { 6 }).map(|_| Row::Ghost));
             }
-            rows.extend(items.into_iter().map(|i| Row::Item(part, i)));
+            rows.extend(items.into_iter().map(|i| Row::Item(part, i, tree::Nest::default())));
         }
         if finding && !any {
             rows.push(Row::Note(t("common.no_matches")));
@@ -568,7 +659,7 @@ impl Sidebar {
     /// Enter in the field: open the first thing it found.
     fn open_first(&mut self, cx: &mut Context<Self>) {
         if let Some(item) = self.rows.iter().find_map(|r| match r {
-            Row::Item(_, i) => Some(i.clone()),
+            Row::Item(_, i, _) => Some(i.clone()),
             _ => None,
         }) {
             cards::open_item(&item, cx);
@@ -601,19 +692,23 @@ impl Sidebar {
         } else {
             self.opened[part as usize] = Some(Instant::now());
         }
-        let keys: Vec<&str> =
-            Part::ALL.iter().filter(|p| self.shut.contains(p)).map(|p| p.key()).collect();
-        self.save(SHUT_KEY, &serde_json::Value::from(keys).to_string(), cx);
+        self.save_shut(cx);
         self.want_extras(cx);
         self.layout(cx);
         cx.notify();
     }
 
+    fn save_shut(&self, cx: &App) {
+        let keys: Vec<&str> =
+            Part::ALL.iter().filter(|p| self.shut.contains(p)).map(|p| p.key()).collect();
+        self.save(SHUT_KEY, &serde_json::Value::from(keys).to_string(), cx);
+    }
+
     fn toggle_pin(&mut self, item: &BrowseItem, cx: &mut Context<Self>) {
-        // A pin its loaded list no longer has stops holding a slot.
-        let live: HashSet<String> =
-            self.pinned(self.models.library.read(cx)).into_iter().map(|p| p.id).collect();
-        self.pins.retain(|p| live.contains(&p.id));
+        // A pin its loaded list no longer has stops holding a slot; one whose list has not loaded
+        // keeps it, shown or not.
+        let lib = self.models.library.read(cx);
+        self.pins.retain(|p| !matches!(pin_in(lib, p), (None, true)));
         if let Some(at) = self.pins.iter().position(|p| p.id == item.id) {
             self.pins.remove(at);
         } else if self.pins.len() >= MAX_PINS {
@@ -745,11 +840,30 @@ impl Sidebar {
             cx,
         );
         let hover = motion::Hover::new(&el, window, cx);
+        let material = crate::theme::extra(cx).material;
+        let mut squeeze = None;
         let theme = cx.theme();
         let (primary, fg, wash) =
             (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
+        // Material You lights the page's item as a secondary pill, with no bar beside it.
+        // `a[data-nav-item]`: 18px round, squeezing to 12 under a press.
+        let (fill, ink, radius) = if material {
+            let press = gpui_component::material::Press::new(motion::key(id, "press"), window, cx);
+            let t = gpui_component::material::ease(
+                motion::key(id, "squeeze"),
+                press.on,
+                260,
+                window,
+                cx,
+            );
+            squeeze = Some(press);
+            let theme = cx.theme();
+            (theme.secondary, theme.secondary_foreground, px(motion::lerp(18., 12., t)))
+        } else {
+            (primary.opacity(0.1), primary, crate::theme::radius_lg())
+        };
         let h = hover.t * (1. - lit);
-        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
+        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), ink, lit);
         let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
         let rail = self.rail;
         let item = div()
@@ -761,23 +875,16 @@ impl Sidebar {
             .items_center()
             .when(rail, |d| d.justify_center())
             .gap_3()
-            .rounded(crate::theme::radius_lg())
+            .rounded(radius)
             .text_sm()
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(if material && active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .cursor_pointer()
             .text_color(color)
-            .bg(primary.opacity(0.1 * lit))
+            .bg(fill.opacity(lit))
             .when(h > 0., |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(crate::theme::radius_lg())
-                        .bg(wash)
-                        .opacity(h),
-                )
+                d.child(div().absolute().inset_0().rounded(radius).bg(wash).opacity(h))
             })
-            .when(grow > 0., |d| {
+            .when(grow > 0. && !material, |d| {
                 d.child(
                     div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
                         div()
@@ -796,6 +903,10 @@ impl Sidebar {
             item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         } else {
             item.child(div().min_w_0().truncate().child(label))
+        };
+        let item = match squeeze {
+            Some(p) => p.track(item),
+            None => item,
         };
         hover.track(item)
     }
@@ -817,6 +928,25 @@ impl Sidebar {
     ) -> impl IntoElement {
         let b = button(id)
             .custom(ghost(color, cx))
+            .map(|b| {
+                // Material You's New playlist (`[data-nav-playlists] > button`, D130): a secondary
+                // pill, 16px round, squeezing to 10.
+                if id != "sb-new" || !crate::theme::extra(cx).material {
+                    return b;
+                }
+                let theme = cx.theme();
+                let (fill, ink) = (theme.secondary, theme.secondary_foreground);
+                let lit = fill.blend(ink.opacity(0.1));
+                b.custom(
+                    gpui_component::button::ButtonCustomVariant::new(cx)
+                        .color(theme.transparent)
+                        .foreground(ink)
+                        .hover(lit)
+                        .active(lit),
+                )
+                .bg(fill)
+                .squeeze(Some((px(16.), px(10.))))
+            })
             .icon(Icon::new(Hi(name)))
             .with_size(px(16. / 0.75))
             .size(px(28.))
@@ -920,7 +1050,12 @@ impl Sidebar {
         let new = |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             playlists::open_new(Vec::new(), false, window, cx)
         };
-        let head = div().mt_3().pt_3().border_t_1().border_color(border).flex().flex_col();
+        let new_folder = |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            folders::open_new(None, None, window, cx)
+        };
+        // Material You's rule over the playlists is fainter (`[data-nav-playlists]`, D130).
+        let rule = if crate::theme::extra(cx).material { border.opacity(0.5) } else { border };
+        let head = div().mt_3().pt_3().border_t_1().border_color(rule).flex().flex_col();
         if self.rail {
             return head
                 .items_center()
@@ -933,6 +1068,15 @@ impl Sidebar {
                     muted,
                     cx,
                     new,
+                ))
+                .child(Self::tool(
+                    "sb-new-folder",
+                    "FolderAddIcon",
+                    t("folders.new"),
+                    None,
+                    muted,
+                    cx,
+                    new_folder,
                 ))
                 .into_any_element();
         }
@@ -975,6 +1119,15 @@ impl Sidebar {
                         this.open_find(window, cx)
                     }
                 },
+            ))
+            .child(Self::tool(
+                "sb-new-folder",
+                "FolderAddIcon",
+                t("folders.new"),
+                None,
+                muted,
+                cx,
+                new_folder,
             ))
             .child(Self::tool("sb-new", "Add01Icon", t("nav.new_playlist"), None, muted, cx, new));
         let field = self.find.clone().filter(|_| shown > 0.).map(|input| {
@@ -1027,7 +1180,8 @@ impl Sidebar {
         let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
         let el = match row {
             Row::Head(part, n) if !self.rail => self.head(part, n, window, cx),
-            Row::Item(part, item) => self.item(part, &item, window, cx),
+            Row::Item(part, ref item, ref nest) => self.item(part, item, nest, window, cx),
+            Row::Folder(ref f) => self.folder(f, window, cx),
             Row::Ghost if self.rail => div()
                 .py_1()
                 .flex()
@@ -1039,12 +1193,12 @@ impl Sidebar {
                 )
                 .into_any_element(),
             Row::Ghost => skeleton::row(true).into_any_element(),
-            Row::Note(s) => div()
+            Row::Note(ref s) => div()
                 .px_3()
                 .py_2()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(s)
+                .child(s.clone())
                 .into_any_element(),
             Row::Rule => div()
                 .py_1p5()
@@ -1053,7 +1207,7 @@ impl Sidebar {
                 .into_any_element(),
             Row::Head(..) => div().into_any_element(),
         };
-        div().w_full().child(el).into_any_element()
+        self.reveal(&row, div().w_full().child(el).into_any_element())
     }
 
     /// A part's heading: a chevron that turns as it folds, the name, how many; the playlists' has
@@ -1080,7 +1234,11 @@ impl Sidebar {
         let theme = cx.theme();
         let (muted, fg) = (theme.muted_foreground, theme.sidebar_foreground);
         let c = motion::mix(muted, fg, hover.t);
-        let sort = (part == Part::Playlists).then(|| self.sort_button(cx));
+        let tool = match part {
+            Part::Playlists => Some(self.sort_button(cx).into_any_element()),
+            Part::Folders => Some(self.new_folder_button(cx).into_any_element()),
+            _ => None,
+        };
         let row = div()
             .id(el)
             .h(px(32.))
@@ -1117,9 +1275,32 @@ impl Sidebar {
                 )
             })
             .child(div().flex_1())
-            .children(sort)
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_part(part, cx)));
+            .children(tool)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_part(part, cx)))
+            // A card or a folder dragged here leaves its folder.
+            .drag_over::<tree::Moved>(move |s, d, _, cx| {
+                if tree::takes_out(part, d, cx) {
+                    s.bg(cx.theme().primary.opacity(0.18))
+                } else {
+                    s
+                }
+            })
+            .on_drop(cx.listener(move |this, d: &tree::Moved, _, cx| this.drop_out(part, d, cx)));
         hover.track(row).into_any_element()
+    }
+
+    /// The Folders heading's New folder.
+    fn new_folder_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        button("sb-new-folder-head")
+            .custom(ghost(cx.theme().muted_foreground, cx))
+            .icon(Icon::new(Hi("FolderAddIcon")))
+            .with_size(px(14. / 0.75))
+            .size(px(24.))
+            .tooltip(t("folders.new"))
+            .on_click(|_, window, cx| {
+                cx.stop_propagation();
+                folders::open_new(None, None, window, cx)
+            })
     }
 
     /// The playlists' sort: lit while it is not the library's own order.
@@ -1155,6 +1336,7 @@ impl Sidebar {
         &mut self,
         part: Part,
         item: &BrowseItem,
+        nest: &tree::Nest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1325,7 +1507,7 @@ impl Sidebar {
                 .id(el)
                 .relative()
                 .h(px(ROW_H))
-                .pl_2()
+                .pl(px(tree::inset(nest.depth)))
                 .pr_1()
                 .flex()
                 .items_center()
@@ -1333,6 +1515,7 @@ impl Sidebar {
                 .rounded(crate::theme::radius_lg())
                 .cursor_pointer()
                 .bg(bg)
+                .children(tree::guides(nest.depth, cx))
                 .child(div().relative().size_10().flex_none().child(art).children(play))
                 .child(
                     div()
@@ -1366,9 +1549,24 @@ impl Sidebar {
             .when_some(flight, |d, f| {
                 let l = self.landing.clone().expect("a flight has its landing");
                 let art = (item.id != ON_REPEAT_ID).then(|| item.thumbnail.clone()).flatten();
-                d.child(l.draw(f, art, self.rail))
+                d.child(l.draw(f, art, self.rail, tree::inset(nest.depth)))
             })
             .on_click(move |_, _, cx| cards::open_item(&open, cx));
+        // What a folder can hold is dragged into one; the rail's covers stay put.
+        let movable = !self.rail
+            && limusic_core::folders::holds(item.kind)
+            && (self.models.library.read(cx).has(item) || part == Part::Folders);
+        let row = if movable {
+            let moved = tree::Moved {
+                what: folders::Moving::Item(item.clone()),
+                card: tree::ghost_of(item),
+            };
+            row.on_drag(moved, |d, grab, _, cx| {
+                cx.new(|_| super::queue::Ghost { song: d.card.clone(), grab })
+            })
+        } else {
+            row
+        };
         // Only what a song can go in takes the drop, and lights while one is over it.
         let listed = self.targets.contains(&item.id);
         let row = if item.id == LIKED_MUSIC_ID || listed {
@@ -1443,7 +1641,7 @@ impl Landing {
 
     /// The flight over its row: the song's cover shrinking from the pointer into the art, then the
     /// row's own `art` (its thumbnail) drawn grown over it. Painted, so neither waits on layout.
-    fn draw(self, f: Flight, art: Option<String>, rail: bool) -> impl IntoElement {
+    fn draw(self, f: Flight, art: Option<String>, rail: bool, left: f32) -> impl IntoElement {
         canvas(
             |_, _, _| {},
             move |b, _, window, cx| {
@@ -1452,7 +1650,7 @@ impl Landing {
                 let centre = if rail {
                     b.center()
                 } else {
-                    point(b.left() + px(8. + side / 2.), b.center().y)
+                    point(b.left() + px(left + side / 2.), b.center().y)
                 };
                 let square = |c: Point<Pixels>, s: f32| {
                     Bounds::new(c - point(px(s / 2.), px(s / 2.)), size(px(s), px(s)))
@@ -1521,8 +1719,11 @@ impl Render for Sidebar {
             self.rail = rail;
             self.layout(cx);
         }
+        self.tick_tree(window, cx);
         let theme = cx.theme();
         let (bg, border) = (theme.sidebar, theme.sidebar_border);
+        // Material You's frame runs on into the titlebar: no rule between them and the page.
+        let edge = !crate::theme::extra(cx).material;
         let player = self.panels.read(cx).player && self.now.0;
         let page = self.nav.read(cx).page.clone();
         let on = |p: Page| !player && page == p;
@@ -1588,7 +1789,7 @@ impl Render for Sidebar {
                 .size_full()
                 // On a narrow window the player bar's card spans the sidebar's foot (D72).
                 .pb(px(super::BAR_H));
-        div().size_full().bg(bg).border_r_1().border_color(border).child(
+        div().size_full().bg(bg).when(edge, |d| d.border_r_1()).border_color(border).child(
             div()
                 .size_full()
                 .p_3()

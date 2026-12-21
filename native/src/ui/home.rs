@@ -32,7 +32,7 @@ use super::tracks::Hi;
 use super::widgets::{button, error_state, icon, thumb};
 use super::{cards, motion};
 use crate::i18n::{t, tf};
-use crate::model::{Playback, Queue};
+use crate::model::{hidden, Playback, Queue};
 use crate::theme;
 
 mod edit;
@@ -263,8 +263,10 @@ impl HomePage {
             cx.notify();
         })
         .detach();
-        // A playlist renamed, or the library landing: the tiles and the suggestions follow it.
+        // A playlist renamed, the library landing or a list hidden in Settings: the tiles, the
+        // suggestions and Jump back in follow it.
         cx.observe(&cx.global::<nav::Ui>().library.clone(), |this, _, cx| {
+            this.load_recents();
             this.splice_own(Own::Shortcuts);
             cx.notify();
         })
@@ -480,7 +482,8 @@ impl HomePage {
         let pinned = |i: &&BrowseItem| pins.iter().any(|p| p.id == i.id);
         let list: Vec<BrowseItem> = self.pool.iter().filter(|i| !pinned(i)).cloned().collect();
         let list = if list.len() >= FEWEST { list } else { Vec::new() };
-        if list.iter().map(|i| &i.id).eq(self.recents.iter().map(|i| &i.id)) {
+        let card = |i: &BrowseItem| (i.id.clone(), i.thumbnail.clone());
+        if list.iter().map(card).eq(self.recents.iter().map(card)) {
             return false;
         }
         self.recents = list;
@@ -514,6 +517,14 @@ impl HomePage {
         }
         if params.is_none() {
             self.load_recents();
+            // A podcast's cover link lapses within a day: fresh ones, once per launch.
+            let st = self.state.clone();
+            let job = async move { limusic_core::recents::refresh_lapsing(&st).await };
+            fetch(cx, job, |this, changed, cx| {
+                if changed && this.load_recents() {
+                    cx.notify();
+                }
+            });
             self.load_rotation(cx);
             self.load_hour(cx);
             self.load_artists(cx);
@@ -585,6 +596,10 @@ impl HomePage {
         let old = self.rows.len();
         let mut sections = home.sections;
         dedupe(&mut sections);
+        for s in &mut sections {
+            s.items.retain(|i| !hidden(&i.id));
+        }
+        sections.retain(|s| !s.items.is_empty());
         // A mood's feed has no Top picks row (`layout_rows`): its shelves keep every card.
         (self.picks, self.labels) = match self.selected {
             None => take_picks(&mut sections, &self.recents),
@@ -1701,7 +1716,9 @@ pub(super) fn note_recent(st: &AppState, item: &BrowseItem) {
 
 /// Jump back in: what plays last started from, newest first. The sidebar's Recently played too.
 pub(super) fn recents(st: &AppState) -> Vec<BrowseItem> {
-    limusic_core::recents::list(&st.db)
+    let mut list = limusic_core::recents::list(&st.db);
+    list.retain(|i| !hidden(&i.id));
+    list
 }
 
 /// A song from this device's history as a card.

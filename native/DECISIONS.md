@@ -2346,3 +2346,348 @@ what the notification area's other players do.
 **Binds:** never call tray-icon off the main thread. A new tray item goes in both backends'
 menus, labelled through `tray::sync`. A window drawing the kit's `TitleBar` under a system caption
 passes `window_controls(false)` on Windows.
+
+### D119. The beta reaches classic users as a switch inside the classic app, undone from this one (2026-12-19, maintainer)
+**Decision:** the beta is offered, never pushed. The classic (Tauri) app gets a Try the new Limusic
+row in Settings › About and a one-time banner; one click has its own updater install the native
+build from the `native` channel, which it accepts as is: the same signing key, and the
+installer keys (`linux-x86_64-appimage`, `windows-x86_64-nsis`, `darwin-aarch64-app`) are the
+ones that updater tries first. On Linux (AppImage) and macOS the native build takes the classic
+app's place, the same file and the same `.app` path, so every launcher, Dock icon and login item
+keeps working; on Windows its setup installs beside the classic app. Settings › About here has
+Back to the classic app: where the classic app is installed apart from this copy (its Windows
+uninstall entry, `limusic.app` in an Applications folder, a Linux package's binary) it opens once
+this app has quit; otherwise the classic app's newest release is downloaded from its own
+channel, checked with the same key, put in this copy's place (on Windows its setup runs, passive)
+and started. Users see the beta as Limusic Beta; the ids stay. The pieces share a contract:
+- `limusic-native --self-check` prints the version and exits before the profile, the
+  single-instance claim or any window. The classic app runs a download with it before replacing
+  anything: a missing library stops the binary before `main`.
+- `native_front`, a shared row: written `native` by the classic app's switch, deleted by Back.
+  `native_exe`: what starts this copy (the AppImage, the `.app`, the exe), written at every launch
+  of an installed copy. Both are internal rows, never in a backup.
+- `LIMUSIC_SWITCH=<pid>`: set by the classic app on the copy it starts on its way out. This copy
+  waits for that pid to exit, up to 20 s, before claiming the single-instance name and the
+  profile, then drops the variable.
+- The classic app, at its start and before its window and single-instance guard, hands the launch
+  to `native_exe` when `native_front` says `native`, and starts as usual if that copy exits with an
+  error within a few seconds. Old taskbar pins and package launchers then open the native app.
+- Back starts the classic app through a waiter that outlives this process: `/bin/sh` on Linux and
+  macOS (outside the mount or bundle the swap replaced, and deleting the `.limusic-old` bundle),
+  this exe with `--start-after <pid>` on Windows (no shell, no console).
+**Why:** pushing a beta to every install has no rollback, the classic Beta versions switch is for
+classic release candidates, and a separate download is the friction the alphas had. In place keeps
+whatever the user launches Limusic from. The waiter exists because the classic app has no wait of
+its own: started while this copy still held the single-instance name, it would hand its launch
+back to a process on its way out. The self-check exists because the classic AppImage bundles libmpv
+and WebKitGTK and this one bundles neither: swapped onto a system without them, it would leave the
+user with no working app. The Svelte UI takes the classic half as an exception to bug fixes only.
+**Binds:** the contract changes in both apps at once. `--self-check` and `--start-after` stay the
+first thing `main` reads. Anything that starts the classic app from here goes through
+`update::start_after_exit`. At 2.0 the same switch becomes the default; the Windows setup then has
+to take the classic install over, which this beta does not do.
+
+### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
+**Decision:** the first start that finds the Tauri app's copy of its webview preferences
+(`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
+understands into its own `native_` row, never over one already set here, logs what it leaves out
+and marks the profile (`native_classic_carried`, internal); with no copy yet it looks again at the
+next start. `ui/carry.rs` holds the mapping, checked against a scrubbed 1.6 copy. Material You
+becomes Default; a loaded font file is copied into the fonts folder and named by its own family;
+the whole-line switch becomes Highlight's Line (D115); Duration is left out of the track columns
+(always shown here); Edit Home's `backdrop` is the header's light, and this app's own rows go
+where Home puts them; pins (playlist ids there) take their card from the saved library or the
+Shortcuts, else wait hidden until the library names them. Not carried: light or dark (the Tauri
+app does not copy `mode-watcher-mode`; read once it does), recents and recent searches, the
+enhanced lyrics' animation, style and glow, and switches with no counterpart. The saved library
+is `limusic_core::saved` (`native_saved`, a card each, newest first, in backups), kept in the
+Library's lists by `Library::merge_saved`. Save while signed out keeps a card there; signed in,
+Save goes to the account as before; taking out a card saved here removes its row as well (and the
+account's copy, signed in), and leaving an artist removes theirs. No `synced` flag and no sync
+button: a card saved here stays here.
+**Why:** the Tauri app keeps all of this in its webview, out of this app's reach, and someone moving
+over through the switch (D119) would otherwise land in a default-looking app, and signed out, an
+empty library. Never over a row set here: a tester's choices win. Once: after that the two apps
+keep their own settings (D5). A row of cards like the Shortcuts rather than a table: small, read
+whole, drawn offline.
+**Binds:** a new `native_` preference with a Tauri counterpart gets its mapping in `ui/carry.rs`
+with a test. Nothing flows back: Back to the classic app finds its own storage as it left it. A
+library list is read through `Library`, which holds the saved cards; a write that changes
+`native_saved` refreshes `Library::saved`. `native_shortcuts` was missing from backups and now is
+in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
+
+### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+Refines D87 and D119.
+**Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
+About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
+menu entry, the uninstall entry's DisplayName, the exe's FileDescription (Task Manager, the volume
+mixer, the startup list), `CFBundleName`, `CFBundleDisplayName` and the DMG's volume. The ids keep
+the alphas' names: the binaries, the Windows folder and uninstall key, the bundle id,
+`Limusic Native.app`, the `.desktop` file, the Wayland app id. The setup deletes the alphas' Start
+menu entry when it makes the new one. The sidebar's wordmark is the brand and stays Limusic.
+The AppImage's AppRun is a script. It starts the app with its arguments and, only when the loader
+refused it (exit 127, which the app never returns: its own codes are 0, 1 and 101), runs
+`--self-check` to read the loader's message and says what to do: a glibc older than the newest
+symbol version the binary asks for (appimage.sh reads it from the binary when packing), else the
+missing library and the install line for the system's package manager, read from `os-release`
+(apt; dnf, or `rpm-ostree` on an ostree system; pacman; zypper; RPM managers take any library by
+its soname; a plain sentence otherwise). It shows that through kdialog in a KDE session, else
+zenity, kdialog or notify-send, left open in the background, and exits 127 at once.
+`--self-check` as the first argument goes straight to the binary: no dialog, so the classic app's
+test of a download stays quiet.
+**Why:** the packet asked for the self-check before every start. Measured on the dev machine, the
+app loads 209 libraries (libmpv's tree), about 250 million cycles in the loader, about 70 ms;
+checking first pays that twice on every launch, for a failure that happens once per broken system.
+Starting first costs nothing when it works; an idle shell stays as the app's parent. The dialog in
+the background lets the classic app's hand-over, which waits 3 s for an error exit, start the
+classic app while the user still reads why. Display names can change; the folder, the key and the
+bundle are what an installed alpha's updater and the classic app's hand-over look for.
+**Binds:** the app never exits 127 itself. A new place that shows the app's name uses `APP_NAME`
+(packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
+names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
+catalogs.
+
+### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
+Refines D105.
+**Decision:** 2.0.0-beta.1 went to the `native` channel, and the classic 1.6.0-rc.5 offers it,
+without the full Windows and macOS pass D105 asked for. The switch both ways was checked on Linux
+(an AppImage, through AppImageLauncher); everything else off Linux is reported by beta users and
+fixed in the next beta.
+**Why:** the maintainer wants it in users' hands. The exposure is small and has a way out: the
+switch is opt-in and reaches only the classic beta channel, a native build that fails to start
+leaves classic starting as usual (D119's three seconds), and uninstalling Limusic Beta on Windows
+removes the program `native_exe` names, so classic stops handing launches over.
+**Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
+from a beta user off Linux is fixed in a beta before anything else on that platform.
+
+### D123. Liked Music and On Repeat can be hidden everywhere the library is listed (2026-12-20, maintainer)
+
+**Decision:** Settings › Appearance › Interface has Hide Liked Music and Hide On Repeat
+(`native_hide_liked`, `native_hide_on_repeat`, off by default, kept in backups). On, the list
+leaves the sidebar (pins included), the Library page (Quick access, Playlists, Recently played) and
+Home (Shortcuts and their suggestions, Jump back in, the feed's cards). The flags are read once at
+launch into `model::hidden`, and a switch notifies the library entity so every list drawn from it
+lays out again. The playlist itself stays: liking a song still adds to Liked Music, and its page
+opens from a link.
+**Why:** an unused Liked Music sat on top of the sidebar and the Library with nothing in it. A
+check in the sidebar's sort menu came first; the maintainer moved it to Settings so one switch
+covers every screen.
+**Binds:** a new surface that lists the library's playlists, Jump back in or Home's feed filters
+its cards through `model::hidden` (SCREENS.md rule 22).
+
+### D124. Folders group the library's lists in the sidebar and on a page, kept on this machine (2026-12-20, maintainer's brief, picks from three choices)
+**Decision:** the listener files playlists, albums and artists into folders, and folders into
+folders; songs stay in playlists (overturned by D127: songs go in too). The engine keeps them (`limusic_core::folders`, `native_folders`,
+a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
+one folder at most and still shows in its kind's part of the sidebar (maintainer: a folder
+groups, it does not take the card away). Deleting a folder
+deletes nothing in it: what it held moves up to where it was, and it asks first only when it holds
+something. The sidebar shows them as a part of their own between Recently played and Playlists:
+folders first, A to Z, then cards in the playlists' sort, each level stepped in 14 px with a line
+down its gutter. A folder's row opens and shuts it (remembered, `native_sidebar_folders_open`): its
+rows grow in one after another, 18 ms apart, as a drawer unfolds, and fold away together at the
+fast duration as it shuts; the chevron turns and the glyph opens with it. A folder made inside a
+shut one opens the way to it and grows in. The tile's arrow, a double click or the menu opens the
+folder's page: a mosaic of four covers (its first cover with fewer, the glyph when empty), the
+folders it sits in as links, the name, its size, Rename and the ⋯, the folders inside as chips, its
+cards as a grid. A card or a folder dragged onto a folder goes in, its cover flying into the tile
+as a song does onto a playlist (D73); a drag resting on a shut folder lifts the lid, then springs
+it open after 650 ms, songs too, so a playlist inside stays a drop target. A heading takes a drag
+back out. Every card's menu has Move to folder (a new folder, the tree, out of folders); a folder's
+has Open, New folder inside, Rename, Move to folder and Delete. The rail shows the top folders as
+tiles that open their page. No Play on a folder: it would ask YouTube for every list in it at once.
+**Why:** the maintainer asked for folders like Spotify's or Apple Music's, perfect to use, with
+motion as they open and close; and picked lists plus folders over loose songs (a folder of songs
+is a playlist with no order and no play), the sidebar and a page over folder cards in the Library
+page too, and no folder Play for now.
+**Binds:** a tree row that changes height does it through `Sidebar::reveal`, which the list measures
+again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
+the sidebar scrolls it, and the menus do the job until a long press starts a drag.
+
+### D125. What deletes, removes or clears is red, quietly (2026-12-20, maintainer)
+An action that deletes something, takes it out of the list it sits in, or clears what the listener
+made or kept reads as one before it is pressed. A menu entry (`PopupMenuItem::danger(true)`, a kit
+patch) has its text and icon in `danger`, and its wash under the pointer is a faint red instead of
+the accent. A labelled button (`widgets::danger`) has red text and icon on no fill and the same
+faint wash; one among outline buttons is the kit's outline danger. An icon alone
+(`widgets::danger_icon`), such as the bin on every row of a list, stays muted at rest and turns red
+under the pointer, so a column of them is not a column of red. The step that commits (a dialog's
+OK, an armed second click) is the kit's filled `danger()`, and the dialog's icon is red. Red: Delete
+playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, queue, library
+(where the library lists it), folder; Clear the queue, a line's timing, listening stats; Remove
+cover; kick a listener. Not red: the off half of a toggle that sits in the same place (Remove from
+library on a card or page, unlike, Remove from shortcuts, unpin, unblock), sign out, leave, and
+clearing what is only a field, the selection, the cache, notifications or recent searches.
+Removing an account from the switcher keeps its muted dialog: red there reads as "delete your
+Google account".
+**Why:** the maintainer noticed Delete and Remove looked like every other entry and asked for
+something subtle that still says deletion. Red text is what people know from every menu; a filled
+red button anywhere but the confirm step shouts.
+**Binds:** every new destructive entry or button takes one of these three, never a red element
+built by hand.
+
+### D126. A folder wears a picture of its own, and its page is an album's header over its parts (2026-12-20, maintainer's brief)
+**Decision:** a folder may wear a picture the listener chose, as a playlist does: picked from its
+header's picture or the Edit folder dialog, or dropped on the header from the file manager, it
+applies at once. The engine copies it into the covers folder (`covers/folders`,
+`folders::set_cover`), JPEG, PNG or WebP up to 8 MB (it is only drawn here, so WebP is fine), and
+keeps the path on the folder. A backup carries the path; a path the machine no longer has draws
+the glyph again. Replacing the picture or deleting the folder deletes the copy. The picture
+stands in for the glyph wherever a folder is drawn: its page, its card on its parent's page, the
+Edit folder dialog, the sidebar's tree and rail. (Revised by D127: no mosaic of covers from inside
+any more.)
+The page takes D66's header: the picture at `art_side` in `art_frame` over a wash of its colours
+(`detail::wash`), the folders it sits in as links over the name sized to fit, what it holds as
+badges (folders, playlists, albums, artists), then Add from library (filled), New folder, Edit
+folder and the ⋮. Under it, once it holds two things: a chip per kind it holds with its count, a
+filter (Escape empties it), the sort (Recently added, Recently played, Title, Creator; its folders
+stay A to Z) and grid or list, both kept for every folder's page (`native_folder_sort`,
+`native_folder_view`). Below, one part per kind, folders first, each under its name and count when
+more than one shows; a filter that leaves nothing offers Clear filters, an empty folder its two
+ways to fill it. A folder inside is a card of its own (its picture with a folder mark on it, its
+size) that opens its page, takes drops and drags; the library's cards drag into any folder, on the
+page or in the sidebar. Add from library lists what the library holds that is not in the folder,
+by kind, with a filter and Select all, and puts the ticked ones in with one write; one already in
+another folder says which, since adding moves it. F5 on a folder's page reads the library again.
+Still no folder Play (D124).
+**Why:** the maintainer asked for a folder picture like a playlist's, filters for big folders and a
+redesign of the page. Filling a big folder one card menu at a time was the slowest part of using
+folders, hence the picker.
+**Binds:** a page listing cards a folder can hold drags them as `sidebar::Moved`; how a folder is
+drawn is D127's.
+
+### D127. Folders hold songs too, anything can be filed, and a folder without a picture shows its glyph (2026-12-20, maintainer, overturns part of D124 and D126)
+**Decision:** a folder holds songs and videos as well as playlists, albums and artists
+(`folders::holds` takes `song`). Move to folder is in every menu of something a folder can hold,
+saved in the library or not: cards, a song's menu (not a selection's, which would file only one
+row), the album, playlist and artist pages' ⋮. Songs dragged onto a folder in the sidebar or onto
+a folder's card on a page go in, the first one's cover flying into the tile. A folder keeps its
+own copy of each card: one the library has is drawn as the library has it now, one it lacks (a
+song, a list never saved, or one saved and then removed) as it was filed. A playlist deleted for
+good leaves its folder (the engine's `forget_playlist`). On a folder's page the songs are the last
+part, always as track rows under a heading with Play all and Shuffle all; a row plays the folder's
+songs in the page's order from it, the filter aside, as Library's Songs. Lists still have no
+folder Play (D124). A folder without a picture of its own draws its glyph everywhere: page,
+parent's card and row, Edit folder dialog, sidebar, never a cover from inside it, and its header
+gets no wash.
+**Why:** the maintainer found a folder without a picture wearing its first playlist's cover, which
+read as that playlist, and asked for songs and videos in folders and for Move to folder on the
+artist page's ⋮ and every other page. A folder of songs was turned down in D124 as a playlist with
+no order; next to the lists it groups it is a shelf of favourites the listener can still play.
+**Binds:** a folder is drawn by `folders::art` (its own picture, else `folders::glyph`); a new menu
+for something a folder can hold carries `folders::menu_entry`, which decides for itself what it
+shows.
+
+### D128. Hide AI-generated music: native only, off by default, lists from our server (2026-12-20, maintainer)
+
+The most requested idea in Discussions (#875). One switch, off by default (the maintainer's call),
+and only in the native app: its settings are `native_` keys and the native app starts it itself
+(`limusic_core::aifilter::apply` and `spawn` in `main.rs`), because the classic app shares the
+engine's startup and must not filter with no switch to turn it off.
+
+- **What counts as AI:** two community lists, rebuilt daily by the Limusic lyrics server
+  (`/v1/ai/channels.bin`, `/v1/ai/names.bin`; format in that server's README). AiSList's channel
+  ids (about 88,000) match by id, so a renamed channel still matches and a real artist with the
+  same name never does. SoundProof's verified AI artists (about 1,400) match by name; names of 5
+  characters or fewer are only marked, never hidden, and a name SoundProof verified as human is
+  never listed. The apps never read the upstream files: a renamed file or a bad batch is fixed on
+  the server the same day, and the server refuses a day that moves a list by more than a
+  twentieth. No guessing from upload volume: it needs a YouTube request per artist and catches
+  prolific real artists.
+- **Where it hides:** what YouTube picks (Home, radio, autoplay, mixes, Explore, moods, an
+  artist's related shelves) loses AI rows at the fetch, beside blocked artists. Search and other
+  people's playlists fold them on screen behind a "N songs from AI artists hidden, show" line.
+  The listener's own library, playlists, liked songs, history and local files never hide a row:
+  they badge it. A song the listener picked (a radio's seed, the one playing) is never removed.
+- **Corrections:** "Not AI" on an artist beats every list for that artist; "Mark as AI" hides one
+  the lists missed. Both are the listener's, kept in `native_ai_allowed` and `native_ai_marked`.
+- **Licences:** the two lists stay two files (CC BY-NC 4.0 and ODbL 1.0 must not be merged), and
+  Settings credits both, and Soul Over AI (CC BY 4.0), whose artists make up part of SoundProof's:
+  each licence on its list's link, so the switch keeps one line under it.
+- **Screens:** an AI row or card that still shows carries a 10 px "AI" chip in the strongest ink
+  beside the explicit mark (rows, cards, the player bar, Now Playing, theater, the mini player's
+  card). A folded list ends with one line, "N songs from AI artists hidden" and Show, which shows
+  them badged until the next search or visit. Play on a folded playlist plays what is on screen:
+  it waits for every page first, shuffled or not, since the engine would walk later pages in
+  unfolded. The listener's own playlists, Liked Music, On Repeat, those on this machine and
+  albums never fold. An AI artist's page opens on a banner with Not AI and the list's own form
+  for a mistake (AiSList's for a channel, SoundProof's for a name). Mark as AI sits beside Block
+  artist while the filter is on and takes the artist out of the queue the way a block does,
+  skipping the song playing if it is theirs (the listener asked), but by channel id only: a name
+  would take a different artist of the same name with it, so a row that links no channel leaves
+  the queue alone. A change of the filter folds
+  open pages again without fetching them; the switch and Mark as AI fetch the page on screen
+  again, as a block does.
+
+### D129. Every beta also ships a .deb and an .rpm, which do not update themselves (2026-12-21, maintainer)
+Refines D87.
+**Decision:** each native release carries `limusic-native-<version>-linux-x86_64.deb` and `.rpm`
+beside the AppImage, packed by `native/packaging/linux/packages.sh` from the same two binaries in
+the Linux leg of `native.yml`, so every push proves them. Package `limusic-native`, version with
+semver's hyphen as a tilde (`2.0.0~beta.1`, which both formats sort before `2.0.0`). The binaries
+go in `/usr/lib/limusic-native/`, where the app finds `limusic-login` beside itself through
+`/proc/self/exe`, with `/usr/bin/limusic-native` linked to it; the .desktop file and the hicolor
+icons keep the AppImage's ids. Dependencies are read from the binaries, never written by hand:
+`dpkg-shlibdeps` on the Ubuntu 24.04 runner for the .deb (so `libc6 (>= 2.39)` and the t64 names
+Debian 13 shares), sonames for the .rpm (`libmpv.so.2()(64bit)`, `libc.so.6(GLIBC_2.39)(64bit)`),
+plus the Vulkan loader as a recommendation, which wgpu opens at run time and falls back to GL
+without. A package copy is not `update::installed`: the bell and banner offer the release page and
+`native_exe` is never written, so the classic app's hand-over (D119) skips it. Back to the classic
+app finds a classic package through `classic_beside`, else opens the classic downloads.
+**Why:** the classic app's .deb has been downloaded about 22,500 times against 31,700 for its
+AppImage, and those users were offered only an AppImage, which needs FUSE, a writable folder and
+libraries it does not bring. A package brings libmpv and WebKitGTK through the package manager.
+Checked from bare Ubuntu 24.04, Debian 13 and Fedora 44 containers: each installs every library,
+`limusic-native --self-check` passes, and removal leaves nothing.
+**Binds:**
+- A file a build gains goes into `packages.sh` too (with D87's three).
+- Packages do not update themselves until there is an apt/dnf repository or a polkit install; the
+  AppImage stays the Linux download that does.
+- Not signed and not in `latest.json`: no updater takes them. Nothing reads a
+  `linux-x86_64-deb` or `-rpm` key until one does.
+- At 2.0 the package name moves with the ids: taking over the classic `limusic` package is part of
+  that change.
+
+### D130. Material You is a preset like the others; its shapes are the shell's, behind `Extra::material` (2026-12-21, maintainer)
+Overturns D120's "Material You becomes Default".
+**Decision:** `material` joins `theme::PRESETS`, read out of layout.css like every preset. Its
+values use `var()` with fallbacks and `calc()`, so `theme.rs` evaluates them (`Vars`: a number,
+`var(--x)` and its fallback, `calc(a op b)`, a colour token that names another). The custom
+accent, or the cover's colour while Adapt colors to artwork is on, seeds it as the web's `m3Seed`
+does (the OKLCH hue and a chroma scale); it never replaces the primary, and the artwork lays no
+tint fills over it. The tint row shows for it as for Default. Its shapes (the `.theme-material`
+rules in layout.css) are drawn where the shell already draws each thing, behind
+`theme::extra(cx).material`: the titlebar and sidebar in the sidebar's colour with no rule
+between them and the page; the page a sheet whose top-left corner is rounded off (24 px,
+`sheet_corner`: a path in the frame's colour over the page, because a GPUI corner radius clips
+nothing under it); the side panels solid and rounded on their open side; the sidebar's page item a
+secondary pill with no bar; the play button a circle that squares off while playing. The Tauri
+app's choice now comes over (D120).
+**Why:** the maintainer asked for the Tauri app's Material theme. Its palette is a fixed violet
+the accent or the cover reseeds; only the separate Matugen switch follows the wallpaper, so the
+preset never needed the watcher the old note in theme.rs assumed.
+**Binds:** a preset's own shape is a branch on `Extra` in the shell or the control that draws it,
+never a check of the preset's name in a page. The kit's controls (switch, button, input, dialog,
+popover) read the same switch as `Theme::material`, the M3 outline colour when it is on, so a
+kit patch never asks the app. The seek line is `ui::wave`, a cached view of its own on a 24 fps
+clock (D102); the sliders are `widgets::range` (seek, volume) and `widgets::slider` (the web's
+shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button that keeps its
+own shape turns off. Not built yet: Matugen (listed in PARITY.md).
+
+### D131. Right-to-left text on Windows is laid out from the right, in the vendored Windows backend (2026-12-21, #1018)
+**Decision:** the vendored `gpui-fast-windows` (D94) places each glyph run DirectWrite draws at
+the origin DirectWrite gives it. A run with an odd bidi level (Arabic, Hebrew) starts at its right
+edge and its glyphs, which DirectWrite hands in text order, go leftwards from there; they are then
+stored left to right, and a line holding such a run has its runs sorted by position, as
+cosmic-text and CoreText already hand them. Left-to-right runs land where they did before.
+**Why:** GPUI laid every run left to right from a running width and ignored the bidi level, so on
+Windows an Arabic title showed its letters joined but in reverse order, and a number or a Latin
+tag beside it could land on the wrong side. Linux and macOS were
+never affected.
+**Still wrong:** right-to-left text that wraps. GPUI (`compute_wrap_boundaries`) breaks lines by
+walking glyphs left to right, so a wrapped Arabic paragraph starts with its last words on its first
+line, and on Linux a line that opens in Arabic does not wrap at all. It needs breaks in text order
+and each line reordered on its own (UAX #9, L2).
+**Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
+`right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
+lost.

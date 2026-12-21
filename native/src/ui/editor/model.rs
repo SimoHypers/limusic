@@ -1172,6 +1172,18 @@ pub fn unpack(v: &Value, video_id: &str) -> Option<Draft> {
     })
 }
 
+/// Gives a stored draft its song: the Tauri app's drafts from before it kept one have none. A
+/// cover it already has stays, and so does everything else.
+pub fn name(v: &mut Value, title: &str, artists: &str, thumbnail: Option<&str>) {
+    let Some(o) = v.as_object_mut() else { return };
+    o.insert("title".into(), title.into());
+    o.insert("artists".into(), artists.into());
+    let has_cover = o.get("thumbnail").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    if let Some(th) = thumbnail.filter(|_| !has_cover) {
+        o.insert("thumbnail".into(), th.into());
+    }
+}
+
 /// How far a draft is: how many sung lines are timed, and how many lines are sung.
 pub fn progress(lines: &[Line]) -> (usize, usize) {
     let sung: Vec<&Line> = lines.iter().filter(|l| !l.words.is_empty()).collect();
@@ -1326,6 +1338,24 @@ mod tests {
         assert_eq!(out[0].time_ms, Some(1000));
         assert_eq!(out[0].text, "");
         assert_eq!(out[1].end_time_ms, Some(5400));
+    }
+
+    #[test]
+    fn a_draft_without_its_song_is_named_and_keeps_the_rest() {
+        let mut v = json!({
+            "v": 1, "videoId": "abcdefghijk", "nextId": 2, "baseRevision": null, "improving": false,
+            "lines": [{ "id": 1, "words": [{ "text": "la", "start": 10, "end": 20 }] }],
+        });
+        name(&mut v, "Song", "Artist", Some("https://x/a.jpg"));
+        let d = unpack(&v, "abcdefghijk").unwrap();
+        assert_eq!((d.title.as_str(), d.artists.as_str()), ("Song", "Artist"));
+        assert_eq!(d.thumbnail.as_deref(), Some("https://x/a.jpg"));
+        assert_eq!((d.lines.len(), d.next_id, d.saved_at), (1, 2, 0));
+        name(&mut v, "Song", "Artist", Some("https://x/b.jpg"));
+        assert_eq!(v["thumbnail"], "https://x/a.jpg", "a cover it had stays");
+        let mut not_a_draft = json!([1]);
+        name(&mut not_a_draft, "Song", "Artist", None);
+        assert_eq!(not_a_draft, json!([1]));
     }
 
     #[test]

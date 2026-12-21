@@ -2,6 +2,7 @@
 //! the web UI listens to. Each is its own entity, so a position tick re-renders the player bar and
 //! leaves the queue alone.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -355,6 +356,35 @@ impl NowLyrics {
     }
 }
 
+/// Liked Music and On Repeat kept out of the sidebar, Library and Home (Settings › Appearance).
+pub const HIDE_LIKED_KEY: &str = "native_hide_liked";
+pub const HIDE_REPEAT_KEY: &str = "native_hide_on_repeat";
+static HIDE_LIKED: AtomicBool = AtomicBool::new(false);
+static HIDE_REPEAT: AtomicBool = AtomicBool::new(false);
+
+/// Read once at launch; Settings changes them through [`set_hidden`].
+pub fn load_hidden(db: &limusic_core::db::Db) {
+    HIDE_LIKED.store(db.get_setting(HIDE_LIKED_KEY).as_deref() == Some("1"), Relaxed);
+    HIDE_REPEAT.store(db.get_setting(HIDE_REPEAT_KEY).as_deref() == Some("1"), Relaxed);
+}
+
+/// Settings' switch for `key`. The caller notifies the library: every list of it lays out again.
+pub fn set_hidden(key: &str, on: bool) {
+    let flag = if key == HIDE_LIKED_KEY { &HIDE_LIKED } else { &HIDE_REPEAT };
+    flag.store(on, Relaxed);
+}
+
+/// Both switches, for a view that keeps a list read under them.
+pub fn hiding() -> (bool, bool) {
+    (HIDE_LIKED.load(Relaxed), HIDE_REPEAT.load(Relaxed))
+}
+
+/// A card the switches keep out of sight. Liked Music by its bare id: a feed card may say `LM`.
+pub fn hidden(id: &str) -> bool {
+    let (liked, repeat) = hiding();
+    (liked && id.strip_prefix("VL").unwrap_or(id) == "LM") || (repeat && id == ON_REPEAT_ID)
+}
+
 /// The account's library, shared by the sidebar's playlists and the Library page
 /// (`library` in player.svelte.ts). The playlists and the albums-and-artists are two loads with
 /// their own errors, so one failing never wipes the other.
@@ -377,6 +407,9 @@ pub struct Library {
     /// Why the albums and artists aren't fresh (`library.extrasError`). The last lists that
     /// arrived stay on screen.
     pub extras_error: Option<String>,
+    /// What was saved on this machine (`limusic_core::saved`), newest first: kept in the lists
+    /// above by [`Library::merge_saved`], so every list of the library draws it.
+    pub saved: Vec<innertube::BrowseItem>,
 }
 
 impl Library {
@@ -457,6 +490,22 @@ impl Library {
         .detach();
     }
 
+    /// The cards saved on this machine in their lists, each once (`mergeSaved`): ahead of the
+    /// account's, the playlists after On Repeat and the ones made here.
+    pub fn merge_saved(&mut self) {
+        let saved = self.saved.clone();
+        for kind in ["playlist", "album", "artist"] {
+            let list = self.list_mut(kind);
+            let fresh: Vec<_> = saved
+                .iter()
+                .filter(|s| s.kind == kind && !list.iter().any(|i| i.id == s.id))
+                .cloned()
+                .collect();
+            let at = list.iter().take_while(|p| p.id == ON_REPEAT_ID || is_local(&p.id)).count();
+            list.splice(at..at, fresh);
+        }
+    }
+
     /// A playlist made on the account, before a reload says so: YouTube's library list takes a
     /// few seconds to include a new one. It goes where the account's playlists start.
     pub fn add_made(&mut self, item: innertube::BrowseItem) {
@@ -530,6 +579,7 @@ impl Library {
                 self.error = Some(e);
             }
         }
+        self.merge_saved();
     }
 
     /// What an albums-and-artists refresh leaves: a success replaces both, a failure keeps the
@@ -549,6 +599,7 @@ impl Library {
             }
             Err(e) => self.extras_error = Some(e),
         }
+        self.merge_saved();
     }
 }
 
@@ -676,6 +727,15 @@ fn grouped(n: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hidden_takes_liked_music_by_its_bare_id() {
+        set_hidden(HIDE_LIKED_KEY, true);
+        let (vl, bare, repeat) = (hidden("VLLM"), hidden("LM"), hidden(ON_REPEAT_ID));
+        set_hidden(HIDE_LIKED_KEY, false);
+        assert!(vl && bare && !repeat);
+        assert!(!hidden("VLLM") && !hidden("VLPLx"));
+    }
 
     #[test]
     fn made_playlists_land_where_their_kind_starts() {

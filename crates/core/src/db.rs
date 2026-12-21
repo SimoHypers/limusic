@@ -1211,6 +1211,19 @@ impl Db {
         }
     }
 
+    /// The song `video_id` as the `SongItem` JSON it was last played as, if it ever was here.
+    pub fn heard_song(&self, video_id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row("SELECT song_json FROM listen_songs WHERE video_id = ?1", [video_id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     /// Every song heard off the album `album_id`, as the `SongItem` JSON it was last played as. All
     /// that is left of an album YouTube took down is what we kept of it (#797).
     pub fn album_listens(&self, album_id: &str) -> Vec<String> {
@@ -1348,6 +1361,7 @@ impl Db {
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
         let _ = crate::recents::forget_in(&conn, playlist_id);
         let _ = crate::shortcuts::forget_in(&conn, playlist_id);
+        let _ = crate::folders::forget_in(&conn, playlist_id);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An
@@ -1946,6 +1960,15 @@ mod tests {
 
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    #[test]
+    fn a_song_played_here_is_found_by_its_id_as_last_played() {
+        let d = db();
+        assert_eq!(d.heard_song("a"), None);
+        d.record_listen("a", "{\"a\":1}", 100, 0);
+        d.record_listen("a", "{\"a\":2}", 200, 0);
+        assert_eq!(d.heard_song("a").as_deref(), Some("{\"a\":2}"));
     }
 
     #[test]

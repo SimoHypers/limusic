@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Limusic Native
+Name=Limusic Beta
 GenericName=Music Player
-Comment=Preview of Limusic's native app
+Comment=The new Limusic, in beta
 Exec=limusic-native
 Icon=limusic-native
 Terminal=false

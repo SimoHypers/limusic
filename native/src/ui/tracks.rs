@@ -103,6 +103,10 @@ pub fn track_menu(
     }
     let card = super::home::song_card(song.clone());
     menu = super::shortcuts::menu_entry(menu, &card, cx);
+    // A selection's menu files only this row: left out there rather than half-done.
+    if !matches!(from, From::Picked(..)) {
+        menu = super::folders::menu_entry(menu, &card, window, cx);
+    }
     // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
     // bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {
@@ -134,6 +138,17 @@ pub fn track_menu(
     if !local && !song.artists.trim().is_empty() {
         let first = song.artist_runs.first().map(|r| (r.id.clone(), r.text.clone()));
         let (id, name) = first.unwrap_or_else(|| (song.artist_id.clone(), song.artists.clone()));
+        // One the lists missed, while the filter is on (D128).
+        if super::ai::on(cx) && !super::ai::song_is(song, cx) {
+            let (id, name) = (id.clone(), name.clone());
+            menu = menu.item(
+                PopupMenuItem::new(t("ai.mark")).icon(Icon::new(Hi("AiAudioIcon"))).on_click(
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        super::ai::mark(cx, id.clone(), name.clone())
+                    },
+                ),
+            );
+        }
         menu = menu.item(
             PopupMenuItem::new(t("player.block_artist"))
                 .icon(Icon::new(Hi("UserBlock01Icon")))
@@ -143,20 +158,25 @@ pub fn track_menu(
         );
     }
     if let From::Queue(ix) = from {
-        menu = menu.item(item(
-            &t("player.remove_from_queue"),
-            "Delete02Icon",
-            Rc::new(move |cx| {
-                nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
-            }),
-        ));
+        menu = menu.item(
+            item(
+                &t("player.remove_from_queue"),
+                "Delete02Icon",
+                Rc::new(move |cx| {
+                    nav::run(cx, move |st| Box::pin(async move { st.remove_from_queue(ix).await }))
+                }),
+            )
+            .danger(true),
+        );
     }
     match from {
         From::Playlist(remove) | From::Picked(_, Some(remove)) => {
-            menu = menu.item(item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove))
+            let entry = item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove);
+            menu = menu.item(entry.danger(true))
         }
         From::Library(remove) => {
-            menu = menu.item(item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove))
+            let entry = item(&t("library.remove_from_library"), "BookmarkCheck02Icon", remove);
+            menu = menu.item(entry.danger(true))
         }
         _ => {}
     }
@@ -609,6 +629,7 @@ pub(super) fn row_face_with(
                 // decide what to listen to.
                 .when(song.explicit && !opts.queue, |d| d.child(explicit(id, live, muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
+                .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
                     false => d.child(div().min_w_0().truncate().child(second)),
@@ -624,7 +645,7 @@ pub(super) fn row_face_with(
         .flex()
         .items_center()
         .gap_3()
-        .rounded(theme::radius_lg())
+        .rounded(if theme::extra(cx).material { px(14.) } else { theme::radius_lg() })
         .when(live, |d| d.cursor_pointer())
         // A ticked row is tinted (`bg-primary/15`), the hover wash over it.
         .map(|d| match (base, opts.select == Some(true)) {

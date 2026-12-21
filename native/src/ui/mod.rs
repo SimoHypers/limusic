@@ -9,12 +9,14 @@
 //! little more than cached children.
 
 mod account;
+mod ai;
 mod artists;
 mod autoscroll;
 mod backup;
 mod bar;
 mod bell;
 mod cards;
+pub mod carry;
 mod changelog;
 mod columns;
 mod comments;
@@ -24,6 +26,7 @@ mod devices;
 mod editor;
 mod effects;
 mod episode;
+mod folders;
 mod grid;
 mod history;
 mod home;
@@ -66,6 +69,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wave;
 mod widgets;
 mod zoom;
 
@@ -134,12 +138,17 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
     let queue = cx.new(|_| Queue::from_snapshot(&q));
     let lyrics = cx.new(|_| NowLyrics::default());
-    let library = cx.new(|_| Library::default());
+    let library = cx.new(|_| {
+        let mut l = Library { saved: limusic_core::saved::list(&state.db), ..Default::default() };
+        l.merge_saved();
+        l
+    });
     library.update(cx, |l, cx| l.load(&state, cx));
 
     crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
+    crate::model::load_hidden(&state.db);
     let hover = cx.new(|_| hover::HoverLayer::new());
     cx.set_global(Ui {
         state: state.clone(),
@@ -162,6 +171,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
     shortcuts::init(&state, cx);
+    folders::init(&state, cx);
     hotkeys::init(&state, cx);
     zoom::init(cx);
 
@@ -282,6 +292,9 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
                     backup::on_event(&name, &v, cx);
+                    if name == limusic_core::aifilter::CHANGED {
+                        ai::changed(cx);
+                    }
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -367,7 +380,7 @@ fn main_window(
     let options = WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some("Limusic".into()),
+            title: Some(crate::APP_NAME.into()),
             // Windows draws its own caption only when this is off (Use system title bar).
             appears_transparent: !system,
             ..TitleBar::title_bar_options()
@@ -552,6 +565,16 @@ pub(crate) struct Main {
 
 impl Global for Main {}
 
+/// A field let go of: focus goes back to the shell, never to nothing. With nothing focused a key
+/// reaches only the kit's root, not the shell's key-down, and the lyric editor's F/J tap was lost
+/// after Enter in its line field until a click.
+pub(super) fn focus_shell(window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Ui>().shell.as_ref().and_then(|s| s.upgrade()) {
+        let focus = shell.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    }
+}
+
 /// Settings over the main window, from a view that has no way to the shell (the lyrics footer).
 pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
     open_settings_at(settings::Tab::General, window, cx)
@@ -686,6 +709,13 @@ pub struct Panels {
     pub ambient: bool,
     /// The theme takes the playing cover's colour (`appearance.artworkAccent`).
     pub artwork: bool,
+    /// Starting a song, album or playlist opens the view (`appearance.openPlayerOnPlay`, #64).
+    pub open_on_play: bool,
+    /// The cover, blurred, lights the view and theater (`appearance.artworkBackground`).
+    pub artwork_bg: bool,
+    /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461). Not the
+    /// player's, but read where the rest are: the page reads it in render.
+    pub blur_header: bool,
 }
 
 impl Default for Panels {
@@ -708,6 +738,9 @@ impl Default for Panels {
             empty_click: true,
             ambient: false,
             artwork: false,
+            open_on_play: true,
+            artwork_bg: true,
+            blur_header: false,
         }
     }
 }
@@ -726,6 +759,9 @@ impl Panels {
             // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
             ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             artwork: db.get_setting(crate::theme::ARTWORK_KEY).as_deref() == Some("1"),
+            open_on_play: db.get_setting(now::OPEN_ON_PLAY_KEY).as_deref() != Some("0"),
+            artwork_bg: db.get_setting(now::ARTWORK_BG_KEY).as_deref() != Some("0"),
+            blur_header: db.get_setting(detail::BLUR_HEADER_KEY).as_deref() == Some("1"),
             ..Default::default()
         }
     }
@@ -835,6 +871,8 @@ pub struct Shell {
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
     grid: Option<Entity<GridPage>>,
+    /// The folder page on screen, or the last one shown.
+    folder: Option<Entity<folders::FolderPage>>,
     /// The lyric editor while it is the page; dropped (its draft saved) when it is left.
     editor: Option<Entity<editor::Editor>>,
     /// The lyrics team, made the first time it is opened.
@@ -1077,6 +1115,7 @@ impl Shell {
             history,
             stats,
             grid: None,
+            folder: None,
             editor: None,
             team: None,
             review: None,
@@ -1201,6 +1240,12 @@ impl Shell {
                 if self.grid.as_ref().is_none_or(|g| *g.read(cx).page() != page) {
                     let state = self.state.clone();
                     self.grid = Some(cx.new(|cx| GridPage::new(state, page, window, cx)));
+                }
+            }
+            Page::Folder(id) => {
+                if self.folder.as_ref().is_none_or(|f| f.read(cx).id() != id) {
+                    let id = id.clone();
+                    self.folder = Some(cx.new(|cx| folders::FolderPage::new(id, window, cx)));
                 }
             }
             Page::Review => match &self.review {
@@ -1420,6 +1465,8 @@ impl Shell {
     ) -> gpui::Div {
         let theme = cx.theme();
         let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        // Material You's panel is a solid sheet rounded on its open side, with no rule.
+        let material = crate::theme::extra(cx).material;
         div()
             // The page goes on under a panel: without this, the cards and rows the panel covers
             // still take the pointer's hovers, and the hover layer draws them unseen.
@@ -1427,8 +1474,9 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .bg(crate::theme::extra(cx).card.opacity(0.95))
-            .border_l_1()
+            .bg(crate::theme::extra(cx).card.opacity(if material { 1. } else { 0.95 }))
+            .when(material, |d| d.rounded_l(px(SHEET_R)))
+            .when(!material, |d| d.border_l_1())
             .border_color(theme.border)
             .shadow_2xl()
             .child(
@@ -1440,7 +1488,7 @@ impl Shell {
                     .px_4()
                     .py_3()
                     .border_b_1()
-                    .border_color(theme.border)
+                    .border_color(theme.border.opacity(if material { 0.45 } else { 1. }))
                     .child(
                         div()
                             .font_family(crate::theme::heading())
@@ -1461,6 +1509,9 @@ impl Render for Shell {
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
         let muted = theme.muted_foreground;
+        // Material You sets the page in a frame of the sidebar's colour (`.theme-material`).
+        let material = crate::theme::extra(cx).material;
+        let frame = if material { theme.sidebar } else { bg };
         let fill = || StyleRefinement::default().flex_1().min_w_0().min_h_0().flex().flex_col();
         let playing = self.showing.is_some();
         let p = self.panels.read(cx);
@@ -1555,6 +1606,9 @@ impl Render for Shell {
             }
             (Page::Grid { .. }, _) => {
                 self.grid.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Folder(_), _) => {
+                self.folder.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             (Page::Editor(_), _) => {
                 self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
@@ -1655,11 +1709,18 @@ impl Render for Shell {
             .relative()
             .flex()
             .flex_col()
+            .when(material, |d| d.bg(bg).rounded_tl(px(SHEET_R)))
             .child({
                 let origin = cx.global::<Ui>().hover.read(cx).origin.clone();
-                gpui::canvas(move |b, _, _| origin.set(b.origin), |_, _, _, _| {})
-                    .absolute()
-                    .size_full()
+                gpui::canvas(
+                    move |b, _, _| {
+                        origin.set(b.origin);
+                        keys::PAGE.set(b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
             })
             // Under a view that covers it all, the page is not drawn at all.
             .when(np < 1., |d| {
@@ -1744,9 +1805,10 @@ impl Render for Shell {
                         .children(lyrics_panel)
                         .children(queue_panel),
                 )
-            });
+            })
+            .when(material, |d| d.child(sheet_corner(frame)));
 
-        self.root(bg, fg, cx)
+        self.root(frame, fg, cx)
             .child(crate::probe::mark())
             .child(titlebar)
             .child(
@@ -1790,6 +1852,38 @@ impl Render for Shell {
             .child(AnyView::from(self.autoscroll.clone()))
             .child(crate::probe::end())
     }
+}
+
+/// The corner of Material You's page sheet.
+const SHEET_R: f32 = 24.;
+
+/// Material You's page sheet: its top-left corner cut round in the frame's colour, over whatever
+/// the page paints there (a header's wash, Home's light). The sheet's own rounding clips nothing.
+fn sheet_corner(frame: gpui::Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let at = |x: f32, y: f32| gpui::point(b.origin.x + px(x), b.origin.y + px(y));
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(at(0., 0.));
+            path.line_to(at(SHEET_R, 0.));
+            path.arc_to(
+                gpui::point(px(SHEET_R), px(SHEET_R)),
+                px(0.),
+                false,
+                false,
+                at(0., SHEET_R),
+            );
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, frame);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size(px(SHEET_R))
 }
 
 #[cfg(test)]

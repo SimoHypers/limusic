@@ -4,6 +4,7 @@
 //! OS. It is unit-testable against JSON fixtures with no network. Cipher/PoToken/WEB_REMIX
 //! streaming are Phase 2 and deliberately absent here.
 
+pub mod ailist;
 pub mod blocklist;
 pub mod clients;
 pub mod comments_session;
@@ -15,6 +16,7 @@ pub mod rustypipe_fallback;
 mod test_server;
 pub mod transport;
 
+pub use ailist::{Ai, AiFile, AiList};
 pub use blocklist::BlockList;
 pub use clients::{
     stand_in, Clients, YouTubeClient, LYRICS_TIMED_CLIENT, MAIN_CLIENT, METADATA_CLIENT,

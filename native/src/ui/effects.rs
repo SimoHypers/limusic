@@ -22,7 +22,7 @@ use crate::theme;
 
 /// The Tauri app keeps these in the webview's localStorage (`limusic:effect-presets`); here they
 /// are a setting of our own in the same shape (D5).
-const PRESETS_KEY: &str = "native_effect_presets";
+pub(super) const PRESETS_KEY: &str = "native_effect_presets";
 const NAME_MAX: usize = 80;
 
 /// What you hear: the session's tempo, pitch and reverb.
@@ -170,6 +170,11 @@ pub(super) fn apply(playback: &Entity<Playback>, next: Sound, cx: &mut App) {
 
 /// The saved presets, or `Err` when what is stored cannot be read: saving is then off, so it can
 /// never overwrite them (`readEffectPresets`).
+/// Whether a stored list of presets is one this app takes whole (the Tauri app's carried over).
+pub(super) fn presets_valid(raw: &str) -> bool {
+    read_presets(Some(raw)).is_ok()
+}
+
 fn read_presets(raw: Option<&str>) -> Result<Vec<Preset>, ()> {
     let Some(raw) = raw else { return Ok(Vec::new()) };
     let all: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|_| ())?;
@@ -693,6 +698,7 @@ impl Effects {
                                     let _ = me2.update(cx, |this, cx| this.delete(&name, cx));
                                 },
                             )
+                            .custom(widgets::danger_icon(muted, cx))
                             .size(px(20.)),
                         ),
                 ),
@@ -869,7 +875,7 @@ impl Effects {
         ];
         div()
             .flex()
-            .child(widgets::range(IDS[k], &self.knobs[k], disabled, true, cx))
+            .child(widgets::slider(IDS[k], &self.knobs[k], disabled, true, cx))
             .into_any_element()
     }
 

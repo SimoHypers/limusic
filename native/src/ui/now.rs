@@ -49,6 +49,10 @@ pub(super) const TABBED_KEY: &str = "native_tabbed_player";
 /// this app cannot read, so it keeps its own (D5).
 pub(super) const ALBUM_KEY: &str = "native_player_album";
 pub(super) const EMPTY_CLICK_KEY: &str = "native_empty_click_player";
+/// Starting something opens the view (`appearance.openPlayerOnPlay`, #64), and the cover tints it
+/// (`appearance.artworkBackground`): both on unless turned off, kept here for the same reason (D5).
+pub(super) const OPEN_ON_PLAY_KEY: &str = "native_open_player_on_play";
+pub(super) const ARTWORK_BG_KEY: &str = "native_artwork_background";
 /// The line being sung under the stage's cover (`appearance.coverLyric`), on unless turned off.
 pub(super) const COVER_KEY: &str = "native_cover_lyric";
 /// How long the volume level stays on the cover after the wheel stops.
@@ -548,6 +552,7 @@ impl NowPlaying {
             .gap_2()
             .text_base()
             .text_color(muted)
+            .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
             .child(artist_line("np-artist", song, None, cx))
             .when_some(album, |d, album| {
                 d.child(dot())

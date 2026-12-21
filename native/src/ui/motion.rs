@@ -54,6 +54,11 @@ pub fn card_curve() -> Easing {
     curve(0.25, 0.1, 0.25, 1.)
 }
 
+/// Material You's `cubic-bezier(0.2, 0, 0, 1)`: its corners squeezing, its thumbs growing (D130).
+pub fn material_curve() -> Easing {
+    curve(0.2, 0., 0., 1.)
+}
+
 /// A lyric line lighting up under the pointer (`LyricsView.svelte`: 500 ms on [`line_curve`]).
 pub const LINE_HOVER: Duration = Duration::from_millis(500);
 
@@ -555,19 +560,7 @@ pub fn smooth_wheel() -> impl IntoElement {
                 }
                 cx.stop_propagation();
                 let dy = ev.delta.pixel_delta(window.line_height()).y;
-                let start = GLIDE.with_borrow_mut(|g| {
-                    // A turn of the wheel the other way drops what was still to come.
-                    if g.left.signum() != dy.signum() {
-                        g.left = px(0.);
-                    }
-                    g.left += dy;
-                    g.at = ev.position;
-                    g.modifiers = ev.modifiers;
-                    !std::mem::replace(&mut g.running, true)
-                });
-                if start {
-                    glide(window.window_handle(), cx);
-                }
+                push(dy, ev.position, ev.modifiers, window, cx);
             });
         },
     )
@@ -575,11 +568,45 @@ pub fn smooth_wheel() -> impl IntoElement {
     .size_0()
 }
 
+/// Page Up, Page Down, Home and End (`keys`): `dy` pixels, a wheel's sign (up is positive), for
+/// whatever scrolls at `at`, eased as the wheel is, or in one step under reduced motion. Keyboard
+/// input hides hovers, so the pointer GPUI moves to `at` lights nothing there.
+pub fn scroll_at(at: gpui::Point<Pixels>, dy: Pixels, window: &Window, cx: &mut App) {
+    push(dy, at, gpui::Modifiers::default(), window, cx);
+}
+
+/// Adds `dy` to what the glide still has to scroll, stepped out at `at`.
+fn push(
+    dy: Pixels,
+    at: gpui::Point<Pixels>,
+    modifiers: gpui::Modifiers,
+    window: &Window,
+    cx: &mut App,
+) {
+    let snap = still(cx);
+    let start = GLIDE.with_borrow_mut(|g| {
+        // A turn of the wheel the other way drops what was still to come.
+        if g.left.signum() != dy.signum() {
+            g.left = px(0.);
+        }
+        g.left += dy;
+        g.at = at;
+        g.modifiers = modifiers;
+        g.snap = snap;
+        !std::mem::replace(&mut g.running, true)
+    });
+    if start {
+        glide(window.window_handle(), cx);
+    }
+}
+
 #[derive(Default)]
 struct Glide {
     left: Pixels,
     at: gpui::Point<Pixels>,
     modifiers: gpui::Modifiers,
+    /// All of it in the next step (reduced motion).
+    snap: bool,
     running: bool,
 }
 
@@ -601,7 +628,7 @@ fn glide(win: AnyWindowHandle, cx: &mut App) {
             last = Instant::now();
             let step = GLIDE.with_borrow_mut(|g| {
                 let mut take = g.left * (1. - (-dt / GLIDE_TAU).exp());
-                if (g.left - take).abs() < px(0.5) {
+                if g.snap || (g.left - take).abs() < px(0.5) {
                     take = g.left;
                 }
                 g.left -= take;

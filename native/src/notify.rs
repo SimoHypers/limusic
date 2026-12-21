@@ -43,7 +43,7 @@ pub fn track_changed(title: &str, artists: &str, even_focused: bool, cx: &App) {
         return;
     }
     let mut n = notify_rust::Notification::new();
-    n.summary(title).body(artists).appname("Limusic");
+    n.summary(title).body(artists).appname(crate::APP_NAME);
     #[cfg(all(unix, not(target_os = "macos")))]
     // The .desktop file's icon; an AppImage that was never integrated gets the daemon's own.
     n.icon("limusic-native").hint(notify_rust::Hint::SuppressSound(true));
@@ -101,7 +101,7 @@ fn register_app_id() {
     };
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let path = wide(&format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
-    let (name, value) = (wide("DisplayName"), wide("Limusic"));
+    let (name, value) = (wide("DisplayName"), wide(crate::APP_NAME));
     let mut key: HKEY = std::ptr::null_mut();
     // SAFETY: every pointer is a live, NUL-terminated UTF-16 buffer or an out pointer to `key`,
     // and the key is closed before return.

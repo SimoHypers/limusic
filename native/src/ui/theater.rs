@@ -649,6 +649,7 @@ impl Render for Stage {
                 .text_color(muted)
                 .when(columns, |d| d.text_base())
                 .when(!columns, |d| d.justify_center().text_lg())
+                .when(super::ai::song_is(s, cx), |d| d.child(super::ai::badge(cx)))
                 .child(artist_line("theater-artist", s, None, cx).text_color(fg.opacity(0.75)))
                 .when_some(album, |d, album| {
                     d.child(dot())
@@ -793,6 +794,8 @@ pub struct Chrome {
     /// Karaoke's dot, as last drawn.
     karaoke_dot: super::karaoke::Dot,
     _minute: Task<()>,
+    /// Material You's seek line (D130), white at the rest over a video.
+    wave: Entity<super::wave::Wave>,
 }
 
 impl Chrome {
@@ -809,12 +812,20 @@ impl Chrome {
             let b = bar.read(cx);
             (b.seek.clone(), b.volume.clone())
         };
-        cx.observe(&models.playback, |_, _, cx| cx.notify()).detach();
+        cx.observe(&models.playback, |this, _, cx| {
+            this.art_wave(cx);
+            cx.notify()
+        })
+        .detach();
         crate::model::on_tick(&models.playback, cx, |_, cx| cx.notify()).detach();
         cx.observe(&models.queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         cx.observe(&calm, |_, _, cx| cx.notify()).detach();
-        cx.observe(&videos, |_, _, cx| cx.notify()).detach();
+        cx.observe(&videos, |this, _, cx| {
+            this.art_wave(cx);
+            cx.notify()
+        })
+        .detach();
         cx.observe(&seek, |_, _, cx| cx.notify()).detach();
         cx.observe(&volume, |_, _, cx| cx.notify()).detach();
         // Karaoke's dot on the lyrics button: redrawn only when it changes, not on each progress.
@@ -839,6 +850,19 @@ impl Chrome {
                 return;
             };
         });
+        let me = cx.weak_entity();
+        cx.defer(move |cx| {
+            me.update(cx, |this, cx| this.art_wave(cx)).ok();
+        });
+        let wave = cx.new(|cx| {
+            super::wave::Wave::new(
+                models.playback.clone(),
+                seek.clone(),
+                super::wave::THEATER,
+                false,
+                cx,
+            )
+        });
         Chrome {
             state,
             playback: models.playback.clone(),
@@ -854,7 +878,20 @@ impl Chrome {
             wheel: px(0.),
             karaoke_dot: super::karaoke::Dot::Off,
             _minute: minute,
+            wave,
         }
+    }
+
+    /// The wave's rest of the line turns white over a video, as the rest of the dock's ink does.
+    fn art_wave(&self, cx: &mut Context<Self>) {
+        let v = self.videos.read(cx);
+        let cinema = v.cinema && v.on_stage(self.playback.read(cx).now.as_ref());
+        self.wave.update(cx, |w, cx| {
+            if w.art != cinema {
+                w.art = cinema;
+                cx.notify();
+            }
+        });
     }
 
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1084,7 +1121,13 @@ impl Render for Chrome {
                 .text_color(muted)
                 // Fixed slots for the times, or the row twitches as they tick (#463).
                 .child(div().w(px(44.)).flex_none().text_right().child(clock(position)))
-                .child(range("theater-seek", &self.seek, !can_seek, held, cx))
+                .child(if crate::theme::extra(cx).material {
+                    AnyView::from(self.wave.clone())
+                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
+                        .into_any_element()
+                } else {
+                    range("theater-seek", &self.seek, !can_seek, held, cx).into_any_element()
+                })
                 .child(div().w(px(44.)).flex_none().child(clock(duration)))
         };
 
@@ -1173,6 +1216,16 @@ impl Render for Chrome {
                 .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
         };
         let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        // Material You's play button squares off while playing (`button[data-theater-play]`).
+        let m3_playing = motion::follow(
+            "theater-shape",
+            playing,
+            motion::slow(cx),
+            motion::moving(cx),
+            false,
+            window,
+            cx,
+        );
         let transport = div()
             .flex_none()
             .flex()
@@ -1202,6 +1255,7 @@ impl Render for Chrome {
                     call(|st| Box::pin(async move { st.resume_or_toggle().await })),
                 )
                 .primary()
+                .squeeze(Some((px(motion::lerp(32., 18., m3_playing)), px(14.))))
                 .mx_1(),
             )
             .children(forward)

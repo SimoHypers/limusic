@@ -210,6 +210,13 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.themes.roundness", Some("settings.themes.roundness_hint"), None),
             ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
+            (
+                "settings.themes.blur_playlist_header",
+                Some("settings.themes.blur_playlist_header_hint"),
+                None,
+            ),
+            ("settings.themes.hide_liked", Some("settings.themes.hide_liked_hint"), None),
+            ("settings.themes.hide_on_repeat", Some("settings.themes.hide_on_repeat_hint"), None),
         ],
     ),
     (
@@ -245,9 +252,15 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
                 Some("settings.themes.cover_lyric"),
             ),
             ("settings.themes.player_album", Some("settings.themes.player_album_hint"), None),
+            ("settings.themes.open_player", Some("settings.themes.open_player_hint"), None),
             (
                 "settings.themes.empty_click_player",
                 Some("settings.themes.empty_click_player_hint"),
+                None,
+            ),
+            (
+                "settings.themes.artwork_background",
+                Some("settings.themes.artwork_background_hint"),
                 None,
             ),
             ("settings.themes.tabbed_player", Some("settings.themes.tabbed_player_hint"), None),
@@ -312,6 +325,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
             ),
             ("settings.playback.hide_videos", Some("settings.playback.hide_videos_hint"), None),
         ],
+    ),
+    (
+        Tab::Playback,
+        Some("settings.sections.ai_music"),
+        &[("settings.playback.hide_ai", Some("settings.playback.hide_ai_hint"), None)],
     ),
     (
         Tab::Playback,
@@ -515,12 +533,17 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.about.check_updates", None, None),
             ("settings.general.update_banner", Some("settings.general.update_banner_hint"), None),
+            ("settings.about.back_classic", Some("settings.about.back_classic_hint"), None),
         ],
     ),
     (
         Tab::About,
         Some("settings.sections.report"),
-        &[("settings.about.report_issue", Some("settings.about.report_issue_hint"), None)],
+        &[
+            ("settings.about.diagnostics", Some("settings.about.diagnostics_hint"), None),
+            ("settings.about.diagnostics_save", Some("settings.about.diagnostics_save_hint"), None),
+            ("settings.about.report_issue", Some("settings.about.report_issue_hint"), None),
+        ],
     ),
 ];
 

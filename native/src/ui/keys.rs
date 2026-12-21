@@ -5,12 +5,12 @@
 //! instead of pausing. A key a text field or a focused control binds (a menu's arrows, a select's
 //! Space) is left to it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Entity, FontWeight, Keystroke, SharedString, WeakEntity,
-    Window,
+    div, prelude::*, px, AnyElement, App, Bounds, Entity, FontWeight, Keystroke, Pixels,
+    SharedString, WeakEntity, Window,
 };
 use gpui_component::{ActiveTheme as _, WindowExt as _};
 use limusic_core::rt;
@@ -26,6 +26,16 @@ const MAC: bool = cfg!(target_os = "macos");
 pub(super) const SEEK_SECS: f64 = 10.;
 /// Percent per press, a notch of the wheel over the volume.
 pub(super) const VOLUME_STEP: i64 = 5;
+/// Page Up / Page Down's step, in page heights: a browser's 87.5% less the floating bar's room,
+/// so the line that was last in view is still in view.
+const PAGE_STEP: f32 = 0.7;
+/// Home / End, in pages: more than any list holds.
+const ALL_PAGES: f32 = 1e4;
+
+thread_local! {
+    /// The page's box in the shell's last frame: Page Up and Page Down scroll at its middle.
+    pub(super) static PAGE: Cell<Bounds<Pixels>> = Cell::new(Bounds::default());
+}
 
 /// How this machine writes the modifier the shortcuts hang off.
 const MOD: &str = if MAC { "⌘" } else { "Ctrl+" };
@@ -63,6 +73,8 @@ enum Shortcut {
     /// One size up or down (D103).
     Zoom(i32),
     ZoomReset,
+    /// Pages to scroll the page by, up positive (Page Up, Page Down, Home, End).
+    Page(f32),
 }
 
 /// What `k` means. `typing`: a text field has focus. `owned`: a focused control binds the key.
@@ -89,6 +101,10 @@ fn shortcut(k: &Keystroke, typing: bool, owned: bool, playing: bool) -> Option<S
             "right" if playing => Some(Seek(SEEK_SECS)),
             "up" if playing => Some(Volume(VOLUME_STEP)),
             "down" if playing => Some(Volume(-VOLUME_STEP)),
+            "pageup" => Some(Page(1.)),
+            "pagedown" => Some(Page(-1.)),
+            "home" => Some(Page(ALL_PAGES)),
+            "end" => Some(Page(-ALL_PAGES)),
             _ => None,
         };
     }
@@ -179,6 +195,7 @@ pub(super) fn init(shell: WeakEntity<Shell>, cx: &mut App) -> gpui::Subscription
                     | Shortcut::Palette
                     | Shortcut::Sidebar
                     | Shortcut::FindLibrary
+                    | Shortcut::Page(_)
             )
         {
             return;
@@ -217,7 +234,7 @@ pub(super) fn in_app(combo: &str) -> Option<String> {
         Mute => "dialogs.shortcuts.mute_unmute",
         Volume(v) if v > 0 => "dialogs.shortcuts.volume_up",
         Volume(_) => "dialogs.shortcuts.volume_down",
-        Seek(_) => return None,
+        Seek(_) | Page(_) => return None,
         PlayerView => "dialogs.shortcuts.toggle_now_playing",
         Refresh => "dialogs.shortcuts.refresh_page",
         Palette => "dialogs.shortcuts.search_anywhere",
@@ -265,6 +282,16 @@ fn run(shell: &mut Shell, s: Shortcut, window: &mut Window, cx: &mut gpui::Conte
         Zoom(by) => super::zoom::step(by, window, cx),
         ZoomReset => super::zoom::reset(window, cx),
         Quit => cx.quit(),
+        Page(pages) => {
+            let p = shell.panels.read(cx);
+            // The page only, and never under a drag: its ghost follows the scroll's position.
+            if p.player || p.theater || window.has_active_dialog(cx) || cx.has_active_drag() {
+                return;
+            }
+            let page = PAGE.get();
+            let dy = px(pages * PAGE_STEP * f32::from(page.size.height));
+            motion::scroll_at(page.center(), dy, window, cx);
+        }
     }
 }
 
@@ -468,6 +495,8 @@ impl Shell {
                     g.update(cx, |g, cx| g.load(cx));
                 }
             }
+            // A folder lists the library's cards: the library is read again.
+            Page::Folder(_) => self.library.update(cx, |l, cx| l.refresh(cx)),
             // A draft is not something to fetch again.
             Page::Editor(_) => {}
             Page::Team => {
@@ -510,6 +539,14 @@ mod tests {
         assert_eq!(shortcut(&key("right"), false, false, true), Some(Seek(SEEK_SECS)));
         assert_eq!(shortcut(&key("down"), false, false, true), Some(Volume(-VOLUME_STEP)));
         assert_eq!(shortcut(&key("up"), false, false, false), None);
+    }
+
+    #[test]
+    fn page_keys_scroll_outside_fields() {
+        assert_eq!(shortcut(&key("pagedown"), false, false, false), Some(Page(-1.)));
+        assert_eq!(shortcut(&key("home"), false, false, true), Some(Page(ALL_PAGES)));
+        assert_eq!(shortcut(&key("pageup"), true, false, true), None);
+        assert_eq!(shortcut(&key("end"), false, true, true), None);
     }
 
     #[test]

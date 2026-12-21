@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::motion;
 use crate::theme;
 use gpui::{
     canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
@@ -547,7 +548,8 @@ pub(super) fn dialog_footer_icon(
 /// arrow back with `.when(off, |b| b.cursor_default())`. Its corners are the web button's
 /// `rounded-4xl`: a pill at the default roundness, following the setting; a caller can override.
 pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
-    Button::new(id).cursor_pointer().rounded(theme::radius_4xl())
+    // Material You's `[data-slot='button']`: 20px corners that squeeze to 10 while pressed (D130).
+    Button::new(id).cursor_pointer().rounded(theme::radius_4xl()).squeeze(Some((px(20.), px(10.))))
 }
 
 /// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
@@ -580,6 +582,24 @@ pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
         .active(theme.muted)
 }
 
+/// A labelled button that deletes, removes or clears what the listener made or kept (D125): its
+/// text and icon in `danger`, no fill, a faint red wash under the pointer. The step that commits
+/// it (a dialog's OK, an armed second click) is the kit's filled `.danger()`.
+pub(super) fn danger(cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(theme.danger)
+        .hover(theme.danger.opacity(0.1))
+        .active(theme.danger.opacity(0.16))
+}
+
+/// The same for an icon alone, such as the bin on every row of a list (D125): `color` at rest, so
+/// a column of them is not a column of red, and `danger` with its wash under the pointer.
+pub(super) fn danger_icon(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    danger(cx).foreground(color).hover_foreground(cx.theme().danger)
+}
+
 /// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px box, the icon at
 /// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
 /// it) to itself, so the bar or card under it does not also take it. A caller can still turn it
@@ -610,33 +630,139 @@ pub(super) fn icon_button(
 
 /// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color
 /// up to the value, a 12px thumb that shows on hover and while `held`. Holds its presses, like a
-/// button.
+/// button. Material You's (D130): a 6px track in primary and secondary, its thumb a 4x18 pill ringed
+/// in the card's colour, always there, growing under the pointer and while held.
 pub(super) fn range(
     id: &'static str,
     state: &Entity<SliderState>,
     disabled: bool,
     held: bool,
     cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    range_in(id, state, disabled, held, true, theme.primary, theme.muted, cx)
+) -> AnyElement {
+    range_in(id, state, disabled, held, true, false, cx)
 }
 
-/// [`range`] with its own track colours: over a picture (`.range.on-art`), the rest of the track is
-/// white at 35%. Without `thumb` there is none to place, so a value that moves on its own (the seek
-/// on its clock) changes no layout, only the fill's paint.
-#[allow(clippy::too_many_arguments)]
+/// [`range`] over a picture when `art` (`.range.on-art`): the rest of the track is white at 35%.
+/// Without `thumb` there is none to place, so a value that moves on its own (the seek on its clock)
+/// changes no layout, only the fill's paint.
 pub(super) fn range_in(
     id: &'static str,
     state: &Entity<SliderState>,
     disabled: bool,
     held: bool,
     thumb: bool,
+    art: bool,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let material = theme::extra(cx).material;
+    let fill = theme.primary;
+    let rest = if art {
+        gpui::white().opacity(0.35)
+    } else if material {
+        theme.secondary
+    } else {
+        theme.muted
+    };
+    let pct = state.read(cx).percentage().end;
+    if !material {
+        let knob = (!disabled && thumb).then(|| {
+            SliderThumb::new(state)
+                .absolute()
+                .top(px(-4.))
+                .left(relative(pct))
+                .ml(px(-6.))
+                .size(px(12.))
+                .rounded_full()
+                .bg(fill)
+                // Opacity, not `invisible()`: GPUI drops group hover while a drag is on, and a
+                // hidden element registers no listeners, so the thumb lost its own drag.
+                .opacity(if held { 1. } else { 0. })
+                .group_hover(id, |s| s.opacity(1.))
+        });
+        return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
+    }
+    // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
+    let track = if art { 4. } else { 6. };
+    let ring = Hsla { a: 1., ..theme::extra(cx).card };
+    let state = state.clone();
+    motion::hovered(id, move |hover, window, cx| {
+        let press = motion::follow(
+            motion::key(id, "press"),
+            held,
+            motion::HOVER,
+            motion::material_curve(),
+            false,
+            window,
+            cx,
+        );
+        let grow = hover.follow("grow", motion::HOVER, motion::material_curve(), false, window, cx);
+        // `scaleY(1.12)` under the pointer, `scaleX(1.35) scaleY(1.18)` held; the ring is a 2px
+        // `box-shadow` round it.
+        let (w, h) = (4. * (1. + 0.35 * press), 18. * (1. + 0.12 * grow.max(press) + 0.06 * press));
+        let knob = (!disabled && thumb).then(|| {
+            SliderThumb::new(&state)
+                .absolute()
+                .top(px((track - h) / 2. - 2.))
+                .left(relative(pct))
+                .ml(px(-w / 2. - 2.))
+                .w(px(w + 4.))
+                .h(px(h + 4.))
+                .rounded_full()
+                .border_2()
+                .border_color(ring)
+                .bg(fill)
+        });
+        hover
+            .track(body(id, &state, disabled, track, fill, rest, pct, knob).id(id))
+            .into_any_element()
+    })
+    .into_any_element()
+}
+
+/// shadcn's `<Slider>` (Settings, the sound effects): [`range`], but Material You's (D130) is a
+/// 12px secondary track filled in primary, its thumb a 6x22 primary pill bordered in the card's
+/// colour.
+pub(super) fn slider(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    cx: &App,
+) -> AnyElement {
+    if !theme::extra(cx).material {
+        return range(id, state, disabled, held, cx);
+    }
+    let theme = cx.theme();
+    let pct = state.read(cx).percentage().end;
+    let knob = (!disabled).then(|| {
+        SliderThumb::new(state)
+            .absolute()
+            .top(px(-5.))
+            .left(relative(pct))
+            .ml(px(-3.))
+            .w(px(6.))
+            .h(px(22.))
+            .rounded_full()
+            .border_2()
+            .border_color(Hsla { a: 1., ..theme::extra(cx).card })
+            .bg(theme.primary)
+    });
+    body(id, state, disabled, 12., theme.primary, theme.secondary, pct, knob).into_any_element()
+}
+
+/// A range's slider: the track at `track` px, filled to `pct`, and its thumb, if any.
+#[allow(clippy::too_many_arguments)]
+fn body(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    track: f32,
     fill: Hsla,
     rest: Hsla,
-    cx: &App,
+    pct: f32,
+    knob: Option<SliderThumb>,
 ) -> Div {
-    let pct = state.read(cx).percentage().end;
     div()
         .flex_1()
         .min_w_0()
@@ -661,7 +787,7 @@ pub(super) fn range_in(
                             SliderIndicator::new(state)
                                 .relative()
                                 .w_full()
-                                .h(px(4.))
+                                .h(px(track))
                                 .rounded_full()
                                 .bg(rest)
                                 .child(
@@ -697,23 +823,7 @@ pub(super) fn range_in(
                                     .left_0()
                                     .size_full(),
                                 )
-                                .when(!disabled && thumb, |d| {
-                                    d.child(
-                                        SliderThumb::new(state)
-                                            .absolute()
-                                            .top(px(-4.))
-                                            .left(relative(pct))
-                                            .ml(px(-6.))
-                                            .size(px(12.))
-                                            .rounded_full()
-                                            .bg(fill)
-                                            // Opacity, not `invisible()`: GPUI drops group hover
-                                            // while a drag is on, and a hidden element registers
-                                            // no listeners, so the thumb lost its own drag.
-                                            .opacity(if held { 1. } else { 0. })
-                                            .group_hover(id, |s| s.opacity(1.)),
-                                    )
-                                }),
+                                .children(knob),
                         ),
                 ),
         )

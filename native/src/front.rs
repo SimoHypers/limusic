@@ -185,6 +185,7 @@ macro_rules! icons {
 // own logo (`LogoMark.svelte`), the cover placeholder.
 icons!(
     Add01Icon,
+    AiAudioIcon,
     Alert02Icon,
     AlertCircleIcon,
     ArrowAllDirectionIcon,
@@ -252,7 +253,14 @@ icons!(
     FilterHorizontalIcon,
     FireIcon,
     Flag02Icon,
+    Folder01Icon,
+    FolderAddIcon,
+    FolderEditIcon,
+    FolderLibraryIcon,
     FolderOpenIcon,
+    FolderRemoveIcon,
+    FolderTransferIcon,
+    FolderUpIcon,
     FullScreenIcon,
     GoBackward5SecIcon,
     GoBackward10SecIcon,

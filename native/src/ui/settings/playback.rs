@@ -20,6 +20,10 @@ const QUALITIES: [(&str, &str); 3] = [
     ("HIGH", "settings.playback.quality_high"),
 ];
 
+/// Where the two AI lists come from (D128), credited beside the switch.
+const AISLIST_URL: &str = "https://github.com/Override92/AiSList";
+const SOUNDPROOF_URL: &str = "https://github.com/NuclearBlox/SoundProof-Dumps";
+
 /// How many blocked artists show before "Show all": the list is collapsed, never cut.
 const BLOCKED_PREVIEW: usize = 5;
 
@@ -28,6 +32,7 @@ impl Settings {
         vec![
             Section::new("settings.sections.audio", self.audio(cx)),
             Section::new("settings.sections.video", self.video(cx)),
+            Section::new("settings.sections.ai_music", vec![self.ai_row(cx)]),
             Section::new(
                 "settings.sections.blocked",
                 vec![Row::new("settings.playback.blocked_artists")
@@ -100,7 +105,7 @@ impl Settings {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(widgets::range("crossfade-secs", &self.fade, false, true, cx))
+                            .child(widgets::slider("crossfade-secs", &self.fade, false, true, cx))
                             .child(
                                 div()
                                     .w(px(32.))
@@ -184,6 +189,124 @@ impl Settings {
             st.it.set_hide_videos(on)
         }));
         rows
+    }
+
+    /// Hide AI-generated music (D128): the switch, then while it is on how fresh the lists are,
+    /// whose they are, and the listener's own corrections.
+    fn ai_row(&self, cx: &mut Context<Self>) -> Row {
+        use limusic_core::aifilter;
+        let on = aifilter::enabled(&self.state.db);
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let switch = rows::switch(aifilter::SETTING, on, move |on, _, cx| {
+            // Written here too so the switch flips at once; the engine writes it again, applies
+            // it and downloads the lists, then the page on screen is fetched through it.
+            st.db.set_setting(aifilter::SETTING, if on { "true" } else { "false" });
+            redraw(&view, cx);
+            nav::try_run_then(
+                cx,
+                move |st| async move {
+                    aifilter::set_enabled(&st, on).await;
+                    Ok((None, ()))
+                },
+                |cx, ()| {
+                    nav::refresh(cx);
+                },
+            );
+        });
+        let row = Row::new("settings.playback.hide_ai")
+            .hint("settings.playback.hide_ai_hint")
+            .tall()
+            .control(switch);
+        if on {
+            row.below(self.ai_block(cx))
+        } else {
+            row
+        }
+    }
+
+    fn ai_block(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use limusic_core::aifilter;
+        let muted = cx.theme().muted_foreground;
+        let (count, built) = self.state.it.ai_stats();
+        let status = match chrono::DateTime::from_timestamp(built as i64, 0) {
+            Some(at) if count > 0 => {
+                let lang = crate::i18n::current(self.state.db.get_setting("locale").as_deref());
+                let day = at.with_timezone(&chrono::Local).date_naive();
+                let date = super::super::stats::Dates::new(lang).medium(day);
+                tf("settings.playback.ai_status", &[("count", &count.to_string()), ("date", &date)])
+            }
+            _ => t("settings.playback.ai_status_empty"),
+        };
+        // The licences ride on the links: credited, without a paragraph under the switch.
+        let link = |id, name: &str, url, licence| {
+            small_ghost(id, name.into(), Some("LinkSquare02Icon"), cx, move |cx| cx.open_url(url))
+                .tooltip(t(licence))
+        };
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .child(div().min_w_0().text_xs().text_color(muted).child(status))
+            .child(link(
+                "ai-aislist",
+                "AiSList",
+                AISLIST_URL,
+                "settings.playback.ai_licence_aislist",
+            ))
+            .child(link(
+                "ai-soundproof",
+                "SoundProof",
+                SOUNDPROOF_URL,
+                "settings.playback.ai_licence_soundproof",
+            ));
+        let db = &self.state.db;
+        let entries = aifilter::marked(db)
+            .into_iter()
+            .map(|e| (e, "settings.playback.ai_marked"))
+            .chain(aifilter::allowed(db).into_iter().map(|e| (e, "settings.playback.ai_not_ai")));
+        let view = cx.entity().downgrade();
+        // shortcut: every correction shown, no "Show all" as blocked artists have; fold them
+        // the same way if someone's list grows long.
+        let lines: Vec<_> = entries
+            .enumerate()
+            .map(|(i, (entry, kind))| {
+                let (key, st, view) = (entry.key().to_owned(), self.state.clone(), view.clone());
+                rows::inset(cx)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().min_w_0().truncate().text_xs().child(entry.name.clone()))
+                            .child(rows::badge(t(kind), cx)),
+                    )
+                    .child(
+                        widgets::icon_button(
+                            ("ai-forget", i),
+                            "Cancel01Icon",
+                            14.,
+                            tf("settings.playback.ai_forget", &[("name", &entry.name)]),
+                            muted,
+                            cx,
+                            move |_, _, cx| {
+                                aifilter::forget(&st.db, &key);
+                                nav::run(cx, |st| Box::pin(async move { aifilter::apply(&st) }));
+                                redraw(&view, cx);
+                            },
+                        )
+                        .flex_none(),
+                    )
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(head)
+            .when(!lines.is_empty(), |d| d.child(div().flex().flex_col().gap_2().children(lines)))
+            .into_any_element()
     }
 
     /// The blocked artists, each with its unblock button; past five behind "Show all", and the

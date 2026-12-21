@@ -33,7 +33,7 @@ use super::tracks::{self, Hi, RowOpts};
 use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_button, icon_tab};
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
-use crate::model::Library;
+use crate::model::{hidden, Library};
 use crate::theme;
 
 /// YouTube's own Library ▸ Songs (despite the name) and Uploads ▸ Songs. Both browse like a
@@ -382,6 +382,8 @@ pub struct LibraryPage {
     quick: Vec<BrowseItem>,
     /// Counts `read_heard`'s reads, so an older one finishing late leaves a newer one's answer.
     heard_read: u64,
+    /// The Settings switches `recents` was read under: a flip reads it again.
+    hiding: (bool, bool),
     /// On Repeat's first cover: the lead card draws it where the grid draws an icon.
     repeat_cover: Option<String>,
     dates: Dates,
@@ -422,6 +424,10 @@ impl LibraryPage {
         };
         let mut subs = vec![
             cx.observe(&library, |this, _, cx| {
+                if this.hiding != crate::model::hiding() {
+                    this.hiding = crate::model::hiding();
+                    this.read_heard(cx);
+                }
                 this.layout(false, cx);
                 cx.notify();
             }),
@@ -495,6 +501,7 @@ impl LibraryPage {
             stories: Vec::new(),
             quick: Vec::new(),
             heard_read: 0,
+            hiding: crate::model::hiding(),
             state,
             library,
             tab: Tab::All,
@@ -677,7 +684,7 @@ impl LibraryPage {
         match slot {
             Slot::Playlists => {
                 let place = if self.splits(cx) { self.place } else { Where::All };
-                lib.playlists.iter().filter(|p| place.holds(p)).cloned().collect()
+                lib.playlists.iter().filter(|p| place.holds(p) && !hidden(&p.id)).cloned().collect()
             }
             Slot::Albums => lib.albums.clone(),
             Slot::Artists => lib.artists.clone(),
@@ -1045,7 +1052,9 @@ impl LibraryPage {
         match shelf {
             Shelf::Lead => self.quick.clone(),
             Shelf::Recent => self.recents.clone(),
-            Shelf::Playlists => lib.playlists.iter().filter(quick).cloned().collect(),
+            Shelf::Playlists => {
+                lib.playlists.iter().filter(quick).filter(|i| !hidden(&i.id)).cloned().collect()
+            }
             Shelf::Albums => lib.albums.iter().filter(quick).cloned().collect(),
             Shelf::Artists => lib.artists.clone(),
         }
@@ -1056,11 +1065,19 @@ impl LibraryPage {
     fn pick_quick(&self, cx: &App) -> Vec<BrowseItem> {
         let lib = self.library.read(cx);
         let lead = |i: &&BrowseItem| i.id == LIKED_MUSIC_ID || i.id == ON_REPEAT_ID;
+        let shown = |i: &BrowseItem| !hidden(&i.id);
         {
             {
-                let liked = lib.playlists.iter().find(|p| p.id == LIKED_MUSIC_ID).cloned();
+                let liked = lib
+                    .playlists
+                    .iter()
+                    .find(|p| p.id == LIKED_MUSIC_ID)
+                    .filter(|p| shown(p))
+                    .cloned();
                 // The grid draws On Repeat an icon; a tall card needs a cover.
-                let repeat = lib.playlists.iter().find(|p| p.id == ON_REPEAT_ID).map(|p| {
+                let repeat =
+                    lib.playlists.iter().find(|p| p.id == ON_REPEAT_ID).filter(|p| shown(p));
+                let repeat = repeat.map(|p| {
                     let thumbnail = p.thumbnail.clone().or_else(|| self.repeat_cover.clone());
                     BrowseItem { thumbnail, ..p.clone() }
                 });
@@ -1456,7 +1473,7 @@ impl LibraryPage {
                     typed = self.filter_text(&self.filters[slot as usize], cx);
                     if typed.is_empty() && slot == Slot::Playlists && !self.state.it.is_logged_in()
                     {
-                        // Saving one to the library needs an account; making one here does not.
+                        // Signed out, the playlists are the ones made or saved on this machine.
                         t("library.no_playlists_device")
                     } else if typed.is_empty() {
                         t(slot.empty())
@@ -2176,7 +2193,7 @@ fn order(items: &mut [BrowseItem], sort: Sort, heard: &Heard, recents: &[BrowseI
 
 /// Who made a card, lowercased: its first linked artist, else its subtitle's second part ("Album
 /// • Daft Punk • 2013", "Playlist • You • 12 songs"), else its first.
-fn maker(i: &BrowseItem) -> String {
+pub(super) fn maker(i: &BrowseItem) -> String {
     // "On this device • 12 songs": the place is who made it, never the count.
     if is_local_playlist(&i.id) {
         return t("library.on_this_device").to_lowercase();

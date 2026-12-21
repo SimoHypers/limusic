@@ -2,6 +2,7 @@
 //! files and the integrations, with no window in it. A front-end implements [`host::Frontend`] and
 //! hands the engine an [`host::App`]; everything the engine wants from a window goes through that.
 
+pub mod aifilter;
 pub mod audioproxy;
 pub mod auto_backup;
 pub mod autopause;
@@ -12,7 +13,9 @@ pub mod cipher;
 pub mod comments;
 pub mod db;
 pub mod devicelink;
+pub mod diagnostics;
 pub mod discord;
+pub mod folders;
 pub mod home_layout;
 pub mod host;
 pub mod hotkeys;
@@ -41,6 +44,7 @@ pub mod potoken;
 pub mod recents;
 pub mod romanize;
 pub mod rt;
+pub mod saved;
 pub mod shortcuts;
 pub mod spotify;
 pub mod state;

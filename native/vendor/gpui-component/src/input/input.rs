@@ -718,6 +718,14 @@ impl RenderOnce for Input {
         } else {
             bg
         };
+        // LIMUSIC: Material You's fields (the app's D130): a muted fill with no border until
+        // focused, then the primary.
+        let material = cx.theme().material.is_some() && !presentation.is_code_editor();
+        let (bg, edge, lit) = if material {
+            (cx.theme().muted, cx.theme().transparent, cx.theme().primary)
+        } else {
+            (bg, cx.theme().input, cx.theme().ring)
+        };
         let bg = if presentation.is_disabled() {
             bg.opacity(0.5)
         } else {
@@ -775,7 +783,7 @@ impl RenderOnce for Input {
                 styles.focused(|style| {
                     style.when(
                         self.appearance && self.bordered && self.focus_bordered,
-                        |style| style.border_1().border_color(cx.theme().ring),
+                        |style| style.border_1().border_color(lit),
                     )
                 })
             })
@@ -799,9 +807,7 @@ impl RenderOnce for Input {
             .when(self.appearance, |this| {
                 this.bg(bg)
                     .rounded(cx.theme().radius)
-                    .when(self.bordered, |this| {
-                        this.border_1().border_color(cx.theme().input)
-                    })
+                    .when(self.bordered, |this| this.border_1().border_color(edge))
             })
             .items_center()
             .gap(gap_x)

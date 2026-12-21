@@ -1,6 +1,6 @@
 [package]
 name = "limusic-native"
-version = "2.0.0-alpha.6"
+version = "2.0.0-beta.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
@@ -69,12 +69,15 @@ zbus = "5"
 # async-io, never ksni's default tokio: that turns on zbus's tokio feature for the whole app, and
 # GPUI's own portal calls, made off any tokio runtime, then panic.
 ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
-# close_range for the restarted copy after an update (update.rs). Already in the tree.
-libc = "0.2"
 # Global hotkeys on Wayland (hotkeys.rs, D104): the desktop's GlobalShortcuts portal, on the ashpd
 # GPUI's Linux backend already builds. async-io, never its default tokio (the tray's reason above).
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-util = { version = "0.3", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# close_range for the restarted copy after an update (Linux) and the hand-over's wait on a pid
+# (Linux and macOS), both in update.rs. Already in the tree.
+libc = "0.2"
 
 # The Tauri app's single-instance mutex and window on Windows (main.rs), as its plugin claims them.
 [target.'cfg(windows)'.dependencies]
@@ -153,7 +156,8 @@ gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # GPUI's Windows backend with a pen or a finger fed to GPUI's touch recognizer (DECISIONS.md D94):
-# left as mouse messages, a pen or finger drag scrolled nothing. Marked `LIMUSIC`; a GPUI bump
+# left as mouse messages, a pen or finger drag scrolled nothing. Also right-to-left text laid out
+# from the right (D131): Arabic and Hebrew were drawn backwards. Marked `LIMUSIC`; a GPUI bump
 # re-vendors it.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # GPUI itself with a zoom (DECISIONS.md D103): `Window::set_zoom` multiplies the platform's scale

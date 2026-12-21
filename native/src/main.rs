@@ -37,6 +37,19 @@ pub fn version() -> String {
     }
 }
 
+/// When this run started, for whether a diagnostics report brings the previous run's log along.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// How long this process has run. `None` before `main` sets it (in tests).
+pub fn uptime() -> Option<std::time::Duration> {
+    STARTED.get().map(|t| t.elapsed())
+}
+
+/// What users read as this app's name: window title, About, tray, notifications (D121). The ids
+/// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
+/// in place.
+pub const APP_NAME: &str = "Limusic Beta";
+
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("com.limusic.desktop")
@@ -54,18 +67,32 @@ gpui::actions!(limusic, [QuitApp]);
 fn macos_quit_menu(cx: &mut gpui::App) {
     cx.bind_keys([gpui::KeyBinding::new("cmd-q", QuitApp, None)]);
     cx.set_menus([
-        gpui::Menu::new("Limusic").items([gpui::MenuItem::action(i18n::t("tray.quit"), QuitApp)])
+        gpui::Menu::new(APP_NAME).items([gpui::MenuItem::action(i18n::t("tray.quit"), QuitApp)])
     ]);
     cx.on_action(|_: &QuitApp, cx| cx.quit());
 }
 
 fn main() {
+    let first = std::env::args_os().nth(1);
+    // The classic app runs a download with this before putting it in its own place (D119): a
+    // binary that gets here loaded every library it needs. No window, no profile, nothing else.
+    if first.as_deref() == Some(std::ffi::OsStr::new("--self-check")) {
+        println!("limusic-native {}", version());
+        return;
+    }
+    #[cfg(windows)]
+    if first.as_deref() == Some(std::ffi::OsStr::new(update::START_AFTER)) {
+        update::start_after(std::env::args_os().skip(2));
+        return;
+    }
     let data_dir = data_dir();
     std::fs::create_dir_all(&data_dir).ok();
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     // Started by an update: the copy it replaces still holds the profile until it exits.
     update::wait_for_parent();
+    // Started by the classic app's Try the new Limusic, which may not have exited yet.
+    update::wait_for_switch();
     // First: a running copy of either app owns the profile, and gets this launch instead.
     // `LIMUSIC_MULTI=1` lifts the guard, as in the Tauri app (pair it with another XDG_DATA_HOME).
     let _instance = match std::env::var_os("LIMUSIC_MULTI") {
@@ -76,6 +103,7 @@ fn main() {
         },
     };
 
+    STARTED.get_or_init(std::time::Instant::now);
     init_logging(&data_dir);
     tracing::info!("limusic-native {}", version());
     // `limusic-native <link>` opens it once the window is up (#348), through the same channel a
@@ -101,6 +129,12 @@ fn main() {
         &dirs::config_dir().map_or_else(|| data_dir.clone(), |d| d.join("com.limusic.desktop")),
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
+    // The Tauri app's look, once, before anything reads a setting or a font.
+    ui::carry::run(&db, &theme::fonts_dir());
+    // Where the classic app finds this copy when it hands its launches over (D119).
+    if let Some(path) = update::launch_path() {
+        db.set_setting(update::EXE_KEY, &path.to_string_lossy());
+    }
     let proxy = boot::proxy(&db);
     i18n::init(db.get_setting("locale").as_deref());
 
@@ -117,6 +151,10 @@ fn main() {
         .unwrap_or_else(|f| fatal(f));
     let state = engine.state.clone();
     engine.start();
+    // Hide AI-generated music: the native app's own (`limusic_core::aifilter`), so it starts here
+    // and not in the engine the classic app shares.
+    limusic_core::aifilter::apply(&state);
+    limusic_core::aifilter::spawn(state.clone());
     {
         let st = state.clone();
         std::thread::spawn(move || autostart::sync(&st.db));

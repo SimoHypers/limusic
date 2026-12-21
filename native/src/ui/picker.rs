@@ -386,7 +386,7 @@ impl Picker {
 const ROW: f32 = 56.;
 
 /// The web's 16px box: the primary with a tick once it is in, a plain outline before that.
-fn tick(on: bool, cx: &App) -> AnyElement {
+pub(super) fn tick(on: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let border = if on { theme.primary } else { theme.border };
     div()
@@ -406,7 +406,7 @@ fn tick(on: bool, cx: &App) -> AnyElement {
 }
 
 /// A playlist's name over its subtitle, with the computer mark on one kept on this machine.
-fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
+pub(super) fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
     let Some(sub) = p.subtitle.clone() else {
         return div().flex_1().min_w_0().flex().flex_col().child(name(p)).into_any_element();
     };
@@ -725,9 +725,9 @@ fn held_by(songs: &[SongItem], cx: &App) -> HashMap<String, usize> {
 }
 
 /// The library's playlists `songs` can go in: not On Repeat (built from plays), not Liked Music
-/// (likes, not edits), not a playlist saved from someone else (only its owner adds), and for a
-/// batch holding a file on this machine, only playlists on this machine. The track menu's playlist
-/// rows offer the same.
+/// (likes, not edits), not a playlist saved from someone else (only its owner adds; one saved on
+/// this machine is always someone else's), and for a batch holding a file on this machine, only
+/// playlists on this machine. The track menu's playlist rows offer the same.
 pub(super) fn targets(songs: &[SongItem], cx: &App) -> Vec<BrowseItem> {
     let state = nav::state(cx);
     let read_only: Vec<String> = state
@@ -736,12 +736,11 @@ pub(super) fn targets(songs: &[SongItem], cx: &App) -> Vec<BrowseItem> {
         .and_then(|ids| serde_json::from_str(&ids).ok())
         .unwrap_or_default();
     let local_song = songs.iter().any(|s| is_local_song(&s.video_id));
-    cx.global::<nav::Ui>()
-        .library
-        .read(cx)
-        .playlists
+    let lib = cx.global::<nav::Ui>().library.read(cx);
+    lib.playlists
         .iter()
         .filter(|p| p.id != ON_REPEAT_ID && p.id != LIKED_MUSIC_ID && !read_only.contains(&p.id))
+        .filter(|p| !lib.saved.iter().any(|s| s.id == p.id))
         .filter(|p| !local_song || is_local_playlist(&p.id))
         .cloned()
         .collect()
