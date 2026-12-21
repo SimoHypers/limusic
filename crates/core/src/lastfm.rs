@@ -352,6 +352,9 @@ pub struct LastfmHandle {
     /// Bumped by every connect/disconnect; in-flight auth polls compare against it and bail when
     /// superseded, so a stale poll can never overwrite a newer session (or a disconnect).
     auth_gen: AtomicU64,
+    /// Seconds of the current track heard so far, as f64 bits, for the settings preview: the
+    /// scrobble counts time played, so the playhead alone can't say whether it went out.
+    heard: Arc<AtomicU64>,
 }
 
 impl LastfmHandle {
@@ -396,6 +399,11 @@ impl LastfmHandle {
     fn gen(&self) -> u64 {
         self.auth_gen.load(Ordering::SeqCst)
     }
+
+    /// Seconds of the playing track heard so far, what the scrobble point is measured against.
+    pub fn heard(&self) -> f64 {
+        f64::from_bits(self.heard.load(Ordering::Relaxed))
+    }
 }
 
 /// Spawn the scrobbler task. `session_key` is the persisted Last.fm login and `lb_token` the
@@ -408,13 +416,15 @@ pub fn spawn(
     cfg: ScrobbleConfig,
 ) -> LastfmHandle {
     let (tx, mut rx) = unbounded_channel::<Msg>();
+    let heard = Arc::new(AtomicU64::new(0));
+    let played = heard.clone();
     crate::rt::spawn(async move {
-        let mut s = Scrobbler::new(app, session_key, lb_token, cfg);
+        let mut s = Scrobbler::new(app, session_key, lb_token, cfg, played);
         while let Some(msg) = rx.recv().await {
             s.apply(msg).await;
         }
     });
-    LastfmHandle { tx, auth_gen: AtomicU64::new(0) }
+    LastfmHandle { tx, auth_gen: AtomicU64::new(0), heard }
 }
 
 struct Scrobbler {
@@ -430,7 +440,7 @@ struct Scrobbler {
     started_at: u64,
     duration: f64,
     /// Seconds of this track actually played, and the last position tick they were counted from.
-    heard: f64,
+    heard: Arc<AtomicU64>,
     last_pos: Option<f64>,
     scrobbled: bool,
 }
@@ -441,6 +451,7 @@ impl Scrobbler {
         session: Option<String>,
         lb_token: Option<(String, String)>,
         cfg: ScrobbleConfig,
+        heard: Arc<AtomicU64>,
     ) -> Self {
         Scrobbler {
             app,
@@ -451,7 +462,7 @@ impl Scrobbler {
             track: None,
             started_at: 0,
             duration: 0.0,
-            heard: 0.0,
+            heard,
             last_pos: None,
             scrobbled: false,
         }
@@ -472,7 +483,7 @@ impl Scrobbler {
                 }
                 self.started_at = now_secs();
                 self.duration = 0.0;
-                self.heard = 0.0;
+                self.heard.store(0, Ordering::Relaxed);
                 self.last_pos = None;
                 self.scrobbled = false;
                 self.now_playing().await;
@@ -488,10 +499,12 @@ impl Scrobbler {
             }
             Msg::Duration(secs) => self.duration = secs,
             Msg::Position(pos) => {
+                let mut heard = f64::from_bits(self.heard.load(Ordering::Relaxed));
                 if let Some(last) = self.last_pos.replace(pos) {
-                    self.heard += heard_step(last, pos);
+                    heard += heard_step(last, pos);
+                    self.heard.store(heard.to_bits(), Ordering::Relaxed);
                 }
-                if !self.scrobbled && crosses_threshold(self.heard, self.duration, &self.cfg) {
+                if !self.scrobbled && crosses_threshold(heard, self.duration, &self.cfg) {
                     self.scrobbled = true; // latch even on failure — never re-fire per tick
                     self.scrobble().await;
                 }
