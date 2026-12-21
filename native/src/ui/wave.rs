@@ -128,11 +128,7 @@ impl Wave {
         let dt = now.duration_since(self.last).as_secs_f32().min(0.064);
         self.last = now;
         let target = if self.waves(cx) { 1. } else { 0. };
-        self.amp = if target > self.amp {
-            (self.amp + dt / SWELL).min(1.)
-        } else {
-            (self.amp - dt / SWELL).max(0.)
-        };
+        self.amp = swell(self.amp, target, dt);
         if self.amp > 0. {
             self.phase = (self.phase + dt / PERIOD * TAU) % TAU;
         }
@@ -142,6 +138,15 @@ impl Wave {
             return None;
         }
         Some(if self.amp != target || self.held { FRAME } else { GAP })
+    }
+}
+
+/// The swell `dt` seconds on: toward `target` at a full height per `SWELL`, and resting there.
+fn swell(amp: f32, target: f32, dt: f32) -> f32 {
+    if target > amp {
+        (amp + dt / SWELL).min(target)
+    } else {
+        (amp - dt / SWELL).max(target)
     }
 }
 
@@ -305,4 +310,22 @@ fn capsule(path: &mut PathBuilder, a: Point<Pixels>, b: Point<Pixels>, r: f32) {
         }
     }
     path.add_polygon(&pts, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swell_rises_rests_and_falls() {
+        let mut a = 0.;
+        for _ in 0..7 {
+            a = swell(a, 1., 0.05);
+        }
+        assert!(a > 0.99 && a <= 1.);
+        // At full height it holds: a step that shrank it here made the wave pulse.
+        assert_eq!(swell(1., 1., 0.0417), 1.);
+        assert_eq!(swell(0., 0., 0.0417), 0.);
+        assert!((swell(1., 0., SWELL / 2.) - 0.5).abs() < 1e-6);
+    }
 }
