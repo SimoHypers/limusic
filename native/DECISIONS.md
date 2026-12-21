@@ -2673,3 +2673,21 @@ kit patch never asks the app. The seek line is `ui::wave`, a cached view of its 
 clock (D102); the sliders are `widgets::range` (seek, volume) and `widgets::slider` (the web's
 shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button that keeps its
 own shape turns off. Not built yet: Matugen (listed in PARITY.md).
+
+### D131. Right-to-left text on Windows is laid out from the right, in the vendored Windows backend (2026-12-21, #1018)
+**Decision:** the vendored `gpui-fast-windows` (D94) places each glyph run DirectWrite draws at
+the origin DirectWrite gives it. A run with an odd bidi level (Arabic, Hebrew) starts at its right
+edge and its glyphs, which DirectWrite hands in text order, go leftwards from there; they are then
+stored left to right, and a line holding such a run has its runs sorted by position, as
+cosmic-text and CoreText already hand them. Left-to-right runs land where they did before.
+**Why:** GPUI laid every run left to right from a running width and ignored the bidi level, so on
+Windows an Arabic title showed its letters joined but in reverse order, and a number or a Latin
+tag beside it could land on the wrong side. Linux and macOS were
+never affected.
+**Still wrong:** right-to-left text that wraps. GPUI (`compute_wrap_boundaries`) breaks lines by
+walking glyphs left to right, so a wrapped Arabic paragraph starts with its last words on its first
+line, and on Linux a line that opens in Arabic does not wrap at all. It needs breaks in text order
+and each line reordered on its own (UAX #9, L2).
+**Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
+`right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
+lost.
