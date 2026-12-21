@@ -515,7 +515,8 @@ impl Settings {
         let fill = if pb.duration > 0. { (pb.position / pb.duration * 320.) as i64 } else { -1 };
         let mut h = DefaultHasher::new();
         let id = pb.now.as_ref().map(|s| s.video_id.as_str());
-        (id, pb.duration as i64, fill, at.is_some_and(|at| pb.position >= at)).hash(&mut h);
+        (id, pb.duration as i64, fill, at.is_some_and(|at| self.state.lastfm.heard() >= at))
+            .hash(&mut h);
         h.finish()
     }
 
@@ -1535,7 +1536,7 @@ impl Settings {
         } else {
             match at {
                 None => (duration > 0.).then(|| t("settings.scrobbling.status_short")),
-                Some(at) if position >= at => {
+                Some(at) if self.state.lastfm.heard() >= at => {
                     Some(tf("settings.scrobbling.status_done", &[("time", &clock(at))]))
                 }
                 Some(at) => Some(tf("settings.scrobbling.status_at", &[("time", &clock(at))])),
