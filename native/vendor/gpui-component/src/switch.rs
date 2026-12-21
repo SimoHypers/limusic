@@ -1,5 +1,6 @@
 use crate::{
-    ActiveTheme, Disableable, FocusableExt, Side, Sizable, Size, StyleSized as _, StyledExt,
+    ActiveTheme, Colorize as _, Disableable, FocusableExt, Side, Sizable, Size, StyleSized as _,
+    StyledExt,
     ThemeStyled as _, text::Text, tooltip::ComponentTooltip,
 };
 use gpui::{
@@ -225,6 +226,31 @@ impl RenderOnce for Switch {
             cx,
         );
 
+        // LIMUSIC: Material You's switch (the app's D130, `.theme-material [data-slot='switch']`
+        // at the default size): 44x26 with a 2px border, off a muted track ringed in the outline
+        // under a small outline thumb, on a primary track under a full thumb in
+        // primary-foreground; a press grows the thumb.
+        let material = cx
+            .theme()
+            .material
+            .filter(|_| matches!(self.size, Size::Medium))
+            .map(|outline| {
+                let id = self.id.clone();
+                let press = crate::material::Press::new((id.clone(), "m3-press"), window, cx);
+                let t = crate::material::ease((id.clone(), "m3"), checked, 200, window, cx);
+                let p = crate::material::ease((id, "m3-pressed"), press.on, 200, window, cx);
+                let theme = cx.theme();
+                let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+                let scale = lerp(lerp(0.75, 0.95, p), lerp(1., 1.1, p), t);
+                let side = 18. * scale;
+                // The thumb's centre in the track's outer box: 2px of border, then 11 or 29.
+                let x = 2. + lerp(11., 29., t) - side / 2.;
+                let fill = theme.primary.mix_oklab(theme.muted, t);
+                let ring = theme.primary.mix_oklab(outline, t);
+                let knob = theme.primary_foreground.mix_oklab(outline, t);
+                (press, fill, ring, knob, side, x)
+            });
+
         div().refine_style(&self.style).child(
             BaseSwitch::new(self.id.clone())
                 .checked(checked)
@@ -247,7 +273,37 @@ impl RenderOnce for Switch {
                 .gap_2()
                 .items_start()
                 .when(self.label_side.is_left(), |this| this.flex_row_reverse())
-                .child(
+                .map(|this| match material {
+                    Some((press, fill, ring, knob, side, x)) => this.child(press.track(
+                        SwitchTrack::new((self.id.clone(), "track"))
+                            .checked(checked)
+                            .disabled(self.disabled)
+                            .relative()
+                            .w(px(44.))
+                            .h(px(26.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .border_2()
+                            .border_color(ring)
+                            .bg(fill)
+                            .styles(|styles| {
+                                styles.disabled(|style| style.bg(fill.opacity(0.5)))
+                            })
+                            .when(is_focused && self.focus_ring_enabled, |this| {
+                                this.focus_ring_style(window, cx)
+                            })
+                            .map(|this| self.tooltip.apply(this))
+                            .child(
+                                SwitchThumb::new(checked)
+                                    .absolute()
+                                    .top(px(13. - side / 2.))
+                                    .left(px(x))
+                                    .size(px(side))
+                                    .rounded_full()
+                                    .bg(knob),
+                            ),
+                    )),
+                    None => this.child(
                     // Switch Bar
                     SwitchTrack::new((self.id.clone(), "track"))
                         .checked(checked)
@@ -290,7 +346,8 @@ impl RenderOnce for Switch {
                                 .left(thumb_x)
                                 .bg(toggle_bg),
                         ),
-                )
+                ),
+                })
                 .when_some(self.label, |this, label| {
                     this.child(
                         div()

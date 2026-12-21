@@ -1216,6 +1216,16 @@ impl Render for Chrome {
                 .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
         };
         let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        // Material You's play button squares off while playing (`button[data-theater-play]`).
+        let m3_playing = motion::follow(
+            "theater-shape",
+            playing,
+            motion::slow(cx),
+            motion::moving(cx),
+            false,
+            window,
+            cx,
+        );
         let transport = div()
             .flex_none()
             .flex()
@@ -1245,6 +1255,7 @@ impl Render for Chrome {
                     call(|st| Box::pin(async move { st.resume_or_toggle().await })),
                 )
                 .primary()
+                .squeeze(Some((px(motion::lerp(32., 18., m3_playing)), px(14.))))
                 .mx_1(),
             )
             .children(forward)

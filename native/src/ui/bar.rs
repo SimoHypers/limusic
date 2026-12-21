@@ -356,6 +356,8 @@ fn bare(
         .icon(Icon::new(Hi(name)))
         .with_size(px(icon_px / 0.75))
         .size(px(32.))
+        // Material You's player bar: 16px corners squeezing to 9 (D130).
+        .squeeze(Some((px(16.), px(9.))))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
@@ -404,6 +406,21 @@ fn mode(
         cx,
     );
     let primary = cx.theme().primary;
+    // Material You's pressed mode (`aria-pressed`): a secondary 10px pill in place of the dot.
+    if theme::extra(cx).material {
+        let theme = cx.theme();
+        let (fill, ink) = (theme.secondary, theme.secondary_foreground);
+        let wash = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+        let b = bare(id, name, icon_px, motion::mix(rest, ink, t), cx, on_click)
+            .custom(
+                ghost(motion::mix(rest, ink, t), cx)
+                    .hover(motion::mix(wash, fill, t))
+                    .active(motion::mix(theme.muted, fill, t)),
+            )
+            .squeeze(Some((px(motion::lerp(16., 10., t)), px(9.))))
+            .when(t > 0., |b| b.bg(fill.opacity(t)));
+        return hint(id, label, keys, b);
+    }
     let face = div()
         .relative()
         .child(bare(id, name, icon_px, motion::mix(rest, primary, t), cx, on_click))
@@ -1001,6 +1018,7 @@ impl Render for PlayerBar {
                 .primary()
                 .size(px(PLAY))
                 .when_some(round, |b, r| b.rounded(r))
+                .squeeze(round.map(|r| (r, px(PLAY * 10. / 42.))))
                 // The kit pads a button with children as a labelled one (10 px a side), which
                 // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
                 .p_0()

@@ -548,7 +548,8 @@ pub(super) fn dialog_footer_icon(
 /// arrow back with `.when(off, |b| b.cursor_default())`. Its corners are the web button's
 /// `rounded-4xl`: a pill at the default roundness, following the setting; a caller can override.
 pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
-    Button::new(id).cursor_pointer().rounded(theme::radius_4xl())
+    // Material You's `[data-slot='button']`: 20px corners that squeeze to 10 while pressed (D130).
+    Button::new(id).cursor_pointer().rounded(theme::radius_4xl()).squeeze(Some((px(20.), px(10.))))
 }
 
 /// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
