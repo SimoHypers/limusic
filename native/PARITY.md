@@ -106,6 +106,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)
+- [ ] Arabic and Hebrew that wrap over several lines: the lines come out in the wrong order, or do
+      not wrap at all (D131). One-line text is right.
 - [x] Long translations stay in their space: Settings titles wrap before their control, the
       sidebar's chips wrap, labels beside a count or a button are cut, wide tab bars scroll (b341b122)
 - [x] Command palette (18ffbefd)

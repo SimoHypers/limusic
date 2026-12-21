@@ -2656,7 +2656,12 @@ stored left to right, and a line holding such a run has its runs sorted by posit
 cosmic-text and CoreText already hand them. Left-to-right runs land where they did before.
 **Why:** GPUI laid every run left to right from a running width and ignored the bidi level, so on
 Windows an Arabic title showed its letters joined but in reverse order, and a number or a Latin
-tag beside it could land on the wrong side. Linux and macOS were never affected.
+tag beside it could land on the wrong side. Linux and macOS were
+never affected.
+**Still wrong:** right-to-left text that wraps. GPUI (`compute_wrap_boundaries`) breaks lines by
+walking glyphs left to right, so a wrapped Arabic paragraph starts with its last words on its first
+line, and on Linux a line that opens in Arabic does not wrap at all. It needs breaks in text order
+and each line reordered on its own (UAX #9, L2).
 **Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
 `right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
 lost.
