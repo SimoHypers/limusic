@@ -241,10 +241,10 @@ impl RenderOnce for Switch {
                 let p = crate::material::ease((id, "m3-pressed"), press.on, 200, window, cx);
                 let theme = cx.theme();
                 let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-                let scale = lerp(lerp(0.75, 0.95, p), lerp(1., 1.1, p), t);
-                let side = 18. * scale;
-                // The thumb's centre in the track's outer box: 2px of border, then 11 or 29.
-                let x = 2. + lerp(11., 29., t) - side / 2.;
+                // Even sides at rest: a quad snaps to whole pixels, and an odd one sits off centre.
+                let side = lerp(lerp(14., 17., p), lerp(18., 20., p), t);
+                // Its centre inside the border (an absolute child starts there): 40x22.
+                let x = lerp(11., 29., t) - side / 2.;
                 let fill = theme.primary.mix_oklab(theme.muted, t);
                 let ring = theme.primary.mix_oklab(outline, t);
                 let knob = theme.primary_foreground.mix_oklab(outline, t);
@@ -296,7 +296,7 @@ impl RenderOnce for Switch {
                             .child(
                                 SwitchThumb::new(checked)
                                     .absolute()
-                                    .top(px(13. - side / 2.))
+                                    .top(px(11. - side / 2.))
                                     .left(px(x))
                                     .size(px(side))
                                     .rounded_full()

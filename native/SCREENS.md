@@ -830,3 +830,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   down branch once `x` reaches the target: the wave's height pulsed between 85 and 100% and its
   clock ran at 60 fps instead of 24 until `wave::swell` clamped each side to the target
   (2026-12-21).
+- **An absolute child is placed from inside its parent's border.** `top(px(0.))` in a `border_2()`
+  box starts 2 px in, so an offset worked out from the outer edge lands that much too low and too
+  far right (Material You's switch thumb, 2026-12-22). A round thumb centred in an even box also
+  takes an even size: quads snap to whole pixels, and an odd one sits off centre.
