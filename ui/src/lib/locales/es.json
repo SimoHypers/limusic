@@ -2286,5 +2286,18 @@
 		"unit_history_one": "reproducción",
 		"unit_credentials": "claves",
 		"unit_credentials_one": "clave"
+	},
+	"try_native": {
+		"banner": "El nuevo Limusic está en beta. Más rápido y ligero, puedes volver cuando quieras.",
+		"try": "Pruebalo",
+		"not_now": "Ahora no",
+		"title": "Probar el nuevo Limusic",
+		"hint": "Versión {version}, en beta: Más rápido y ligero, con tu biblioteca, ajustes y cuentas. Toma el lugar de esta app hasta que tú elijas volver a la app clásica en la configuración.",
+		"hint_download": "Versión {version}, en beta. Esta instalación no puede cambiar por sí sola: descárgala y ejecútala junto a esta.",
+		"download": "Descargar",
+		"downloading": "Descargando el nuevo Limusic, {percent}%",
+		"installing": "Instalando el nuevo Limusic",
+		"self_check_failed": "El nuevo Limusic aún no funciona en este sistema, así que no se cambió nada. Esto fue lo que indicó: {error}",
+		"failed": "No se pudo cambiar al nuevo Limusic: {error}"
 	}
 }
