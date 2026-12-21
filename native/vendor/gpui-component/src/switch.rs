@@ -245,7 +245,7 @@ impl RenderOnce for Switch {
                 let side = lerp(lerp(14., 17., p), lerp(18., 20., p), t);
                 // Its centre inside the border (an absolute child starts there): 40x22.
                 let x = lerp(11., 29., t) - side / 2.;
-                let fill = theme.primary.mix_oklab(theme.muted, t);
+                let fill = self.color.unwrap_or(theme.primary).mix_oklab(theme.muted, t);
                 let ring = theme.primary.mix_oklab(outline, t);
                 let knob = theme.primary_foreground.mix_oklab(outline, t);
                 (press, fill, ring, knob, side, x)
