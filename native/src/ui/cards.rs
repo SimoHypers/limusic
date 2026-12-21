@@ -28,7 +28,7 @@ use super::hover::{self, Draw, Look};
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{motion, room};
+use super::{covers, motion, room};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -1559,12 +1559,6 @@ fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
-thread_local! {
-    /// Aura cards' lights by cover and card shape (`aspect` in quarters), worked out once: a
-    /// cover's colours never change.
-    static AURAS: RefCell<HashMap<(String, u32), Arc<RenderImage>>> = RefCell::default();
-}
-
 /// The cover at `url` decoded, and its aura for a card `aspect` times as wide as tall, once it has
 /// loaded (read in the render that draws it, D51).
 fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
@@ -1572,18 +1566,9 @@ fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> 
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
     let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
     // Shapes a quarter apart share a light: the stretch between them does not show.
-    let key = (url.to_owned(), (aspect * 4.).round().max(1.) as u32);
-    if let Some(aura) = AURAS.with_borrow(|a| a.get(&key).cloned()) {
-        return Some((art, aura));
-    }
-    let aura = aura(&art, key.1 as f32 / 4.)?;
-    AURAS.with_borrow_mut(|a| {
-        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 64px blur.
-        if a.len() >= 512 {
-            a.clear();
-        }
-        a.insert(key, aura.clone())
-    });
+    let shape = (aspect * 4.).round().max(1.) as u32;
+    let key = covers::Key::Baked(url.to_owned().into(), shape);
+    let aura = covers::bake(&key, window, cx, || aura(&art, shape as f32 / 4.))?;
     Some((art, aura))
 }
 

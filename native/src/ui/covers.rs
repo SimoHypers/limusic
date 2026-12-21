@@ -28,11 +28,13 @@ const SETTLE: Duration = Duration::from_secs(1);
 /// A list scrolled on and on keeps covers landing: it still gets a sweep every five seconds.
 const WAITS: u32 = 5;
 
-/// Where a picture comes from: a URL, or a file decoded at a size (`DiskCover`).
+/// Where a picture comes from: a URL, a file decoded at a size (`DiskCover`), or a card's light
+/// baked from the cover at a URL for a card shape (`bake`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Key {
     Net(SharedUri),
     Disk(Arc<Path>, u32),
+    Baked(SharedUri, u32),
 }
 
 /// A picture off the network, for `img` or `motion::resolve`. Never `img(url)`: GPUI would keep
@@ -55,6 +57,7 @@ pub(super) fn load(
     let got = match key {
         Key::Net(uri) => window.use_asset::<ImgResourceLoader>(&Resource::Uri(uri.clone()), cx),
         Key::Disk(path, px) => window.use_asset::<DiskCover>(&(path.clone(), *px), cx),
+        Key::Baked(..) => cx.default_global::<Covers>().held.get(key).map(|h| Ok(h.art.clone())),
     };
     let covers = cx.default_global::<Covers>();
     let due = match &got {
@@ -74,6 +77,24 @@ pub(super) fn load(
         }
     }
     got
+}
+
+/// The picture baked at `key` (`Key::Baked`), made by `make` when none is held; let go as covers
+/// are, and made again when it is drawn again.
+pub(super) fn bake(
+    key: &Key,
+    window: &mut Window,
+    cx: &mut App,
+    make: impl FnOnce() -> Option<Arc<RenderImage>>,
+) -> Option<Arc<RenderImage>> {
+    if let Some(Ok(art)) = load(key, window, cx) {
+        return Some(art);
+    }
+    let art = make()?;
+    if cx.default_global::<Covers>().drawn(key, &art) {
+        sweep_soon(window, cx);
+    }
+    Some(art)
 }
 
 /// A picture made for something that is gone (a page's header wash), handed to the next sweep:
@@ -151,11 +172,14 @@ impl Covers {
 
     /// The covers the last frame did not draw: those past what `KEEP` holds, oldest first, taken
     /// out, and the rest, which only give up their textures. A cover held anywhere but here and in
-    /// GPUI's cache counts as drawn: a crossfade keeps the last song's cover on screen while the
-    /// next one loads, without asking for it again.
+    /// GPUI's cache (which holds no baked one) counts as drawn: a crossfade keeps the last song's
+    /// cover on screen while the next one loads, without asking for it again.
     fn spent(&mut self) -> (Vec<(Key, Arc<RenderImage>)>, Vec<Arc<RenderImage>>) {
         let mut off: Vec<(Instant, Key)> = (self.held.iter())
-            .filter(|(_, h)| h.scan != self.scan && Arc::strong_count(&h.art) <= 2)
+            .filter(|(k, h)| {
+                let ours = if matches!(k, Key::Baked(..)) { 1 } else { 2 };
+                h.scan != self.scan && Arc::strong_count(&h.art) <= ours
+            })
             .map(|(k, h)| (h.used, k.clone()))
             .collect();
         off.sort_unstable_by(|a, b| b.0.cmp(&a.0));
@@ -222,6 +246,7 @@ fn sweep(window: &mut Window, cx: &mut App) {
         match key {
             Key::Net(uri) => cx.remove_asset::<ImgResourceLoader>(&Resource::Uri(uri)),
             Key::Disk(path, px) => cx.remove_asset::<DiskCover>(&(path, px)),
+            Key::Baked(..) => {}
         }
     }
     // The decoded pictures were glibc's to keep: give the pages back, as D44 does after a video.
@@ -276,6 +301,23 @@ mod tests {
         assert!(!c.drawn(&key(0), &gpui[0]));
         assert!(c.drawn(&key(6), &gpui[6]));
         assert!(!c.drawn(&key(5), &gpui[5]));
+    }
+
+    #[test]
+    fn a_baked_light_nothing_draws_goes_with_no_copy_in_gpuis_cache() {
+        let mut c = Covers::default();
+        let light = |n| Key::Baked("https://c.jpg".to_owned().into(), n);
+        for n in 0..5 {
+            c.drawn(&light(n), &art(1024));
+        }
+        let on_screen = c.held[&light(0)].art.clone();
+        c.scan += 1;
+        // 4 MB each: the one something still holds stays, the newest four that fit KEEP with it.
+        let (gone, idle) = c.spent();
+        assert_eq!((gone.len(), idle.len()), (1, 3));
+        assert!(c.held.contains_key(&light(0)));
+        drop((on_screen, idle));
+        assert_eq!(c.spent().1.len(), 4);
     }
 
     #[test]
