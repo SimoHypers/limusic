@@ -662,10 +662,10 @@ impl LineLayoutCache {
                 self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
                 // LIMUSIC: right-to-left text is broken in text order.
-                if let Some((placed, boundaries)) =
-                    unwrapped_layout.wrap(text.as_ref(), wrap_width, max_lines)
-                {
-                    unwrapped_layout = Arc::new(placed);
+                if unwrapped_layout.has_right_to_left() {
+                    let (placed, boundaries) =
+                        unwrapped_layout.wrap(text.as_ref(), wrap_width, max_lines);
+                    unwrapped_layout = placed;
                     boundaries
                 } else {
                     unwrapped_layout.compute_wrap_boundaries(

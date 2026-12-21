@@ -17,12 +17,13 @@
 //! Left-to-right text never comes here: [`PlacedLine::new`] looks for a right-to-left character
 //! once, as the line is shaped, and leaves the line as it is when there is none.
 
-use super::{FontId, LineLayout, LineWrapper, ShapedGlyph, ShapedRun, WrapBoundary};
+use super::{FontId, LineLayout, ShapedGlyph, ShapedRun, WrapBoundary};
 use crate::{Pixels, Point, point, px};
 use derive_more::Deref;
+use icu_segmenter::LineSegmenter;
 use itertools::Either;
 use smallvec::{SmallVec, smallvec};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
 /// Whether `text` is a right-to-left paragraph: its first strong letter is Arabic, Hebrew or the
@@ -33,19 +34,19 @@ pub fn reads_right_to_left(text: &str) -> bool {
 
 /// Whether a character of `text` can put it out of left-to-right order.
 pub(crate) fn needs_placing(text: &str) -> bool {
-    !text.is_ascii()
-        && text.chars().any(|c| {
-            matches!(
-                c,
-                '\u{590}'..='\u{8FF}'
-                    // The right-to-left mark, embedding, override and isolate.
-                    | '\u{200F}' | '\u{202B}' | '\u{202E}' | '\u{2067}'
-                    | '\u{FB1D}'..='\u{FDFF}'
-                    | '\u{FE70}'..='\u{FEFC}'
-                    | '\u{10800}'..='\u{10FFF}'
-                    | '\u{1E800}'..='\u{1EFFF}'
-            )
-        })
+    let of_note = |c| {
+        matches!(
+            c,
+            '\u{590}'..='\u{8FF}'
+                // The right-to-left mark, embedding, override and isolate.
+                | '\u{200F}' | '\u{202B}' | '\u{202E}' | '\u{2067}'
+                | '\u{FB1D}'..='\u{FDFF}'
+                | '\u{FE70}'..='\u{FEFC}'
+                | '\u{10800}'..='\u{10FFF}'
+                | '\u{1E800}'..='\u{1EFFF}'
+        )
+    };
+    !text.is_ascii() && text.chars().any(|c| c >= '\u{590}' && of_note(c))
 }
 
 /// A shaped line, and where its characters are if some of it reads right to left.
@@ -192,17 +193,18 @@ impl PlacedLine {
         place(clusters_of(&line, text), &line, text, None, None).0
     }
 
-    /// `self`, shaped from `text` without a width, wrapped at `wrap_width` into at most
-    /// `max_lines` rows, if it holds right-to-left text.
+    /// `self`, which has right-to-left text and was shaped from `text` without a width, wrapped at
+    /// `wrap_width` into at most `max_lines` rows.
+    #[cold]
     pub(crate) fn wrap(
         &self,
         text: &str,
         wrap_width: Pixels,
         max_lines: Option<usize>,
-    ) -> Option<(Self, SmallVec<[WrapBoundary; 1]>)> {
-        self.bidi.as_ref()?;
+    ) -> (Arc<Self>, SmallVec<[WrapBoundary; 1]>) {
         let wrap = (self.width > wrap_width).then_some((wrap_width, max_lines));
-        Some(place(clusters_of(self, text), self, text, None, wrap))
+        let (line, boundaries) = place(clusters_of(self, text), self, text, None, wrap);
+        (Arc::new(line), boundaries)
     }
 
     /// Whether some of the line reads right to left.
@@ -435,7 +437,10 @@ fn break_rows(
     let is_space =
         |cluster: &Shaped| text[cluster.start..].starts_with(|c: char| c.is_whitespace());
     let mut rows: SmallVec<[usize; 1]> = smallvec![0];
-    let mut breaks = LineWrapper::break_indices(text).peekable();
+    // The breaks `LineWrapper::break_indices` finds, by way of bytes: a second user of its iterator
+    // keeps the compiler from inlining it where left-to-right text wraps, which cost that 4%.
+    let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
+    let mut breaks = segmenter.segment_utf8(text.as_bytes()).peekable();
     let mut candidate = None;
     let mut width = px(0.);
     for ix in 0..clusters.len() {

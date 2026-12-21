@@ -1468,6 +1468,64 @@ mod tests {
         });
     }
 
+    /// LIMUSIC: the letters of a link in a wrapped right-to-left line are painted out of text
+    /// order, and keep the link's style.
+    #[gpui::test]
+    fn right_to_left_text_keeps_its_styles(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            UnderlineHandlerTestView(Rc::new(|window, cx| {
+                // Three words of three letters, the middle one a link. Two of them fit a row.
+                let word = "\u{5d0}\u{5d1}\u{5d2}";
+                let text = SharedString::from(format!("{word} {word} {word}"));
+                let run = |len, link: bool| TextRun {
+                    len,
+                    font: font(".ZedMono"),
+                    color: black(),
+                    underline: link.then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(black()),
+                        wavy: false,
+                    }),
+                    ..TextRun::default()
+                };
+                let runs = [run(7, false), run(6, true), run(7, false)];
+                let letter = window
+                    .text_system()
+                    .shape_line(text.clone(), px(10.), &runs, None)
+                    .width
+                    / 11.;
+                let line = window
+                    .text_system()
+                    .shape_text(text, px(10.), &runs, Some(letter * 8.), None)
+                    .unwrap()
+                    .remove(0);
+                assert_eq!(line.wrap_boundaries.len(), 1);
+                let mut links = Vec::new();
+                paint_line(
+                    point(px(0.), px(0.)),
+                    &line.unwrapped_layout,
+                    px(20.),
+                    TextAlign::Left,
+                    None,
+                    &line.decoration_runs,
+                    &line.wrap_boundaries,
+                    window,
+                    cx,
+                    &mut |range, origin, width, _, _| links.push((range, origin.x, width)),
+                )
+                .unwrap();
+                // The first row reads from the right, so its second word stands at its left.
+                let [(range, x, width)] = &links[..] else {
+                    panic!("one link: {links:?}");
+                };
+                assert_eq!((range.clone(), *x), (7..13, px(0.)));
+                assert!((*width - letter * 3.).abs() < px(0.01), "{width:?}");
+            }))
+        });
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
     #[test]
     fn test_split_at_invariants() {
         // Split "abcdef" at every possible byte index and verify structural invariants.
