@@ -590,6 +590,11 @@ impl DirectWriteState {
                 0.0,
             )?;
             let width = px(renderer_context.width);
+            // DirectWrite hands the runs over in reading order, which a line that mixes directions
+            // does not paint in.
+            runs.sort_by(|a, b| {
+                f32::from(left_edge(a)).total_cmp(&f32::from(left_edge(b)))
+            });
 
             Ok(LineLayout {
                 font_size,
@@ -1292,7 +1297,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
     fn DrawGlyphRun(
         &self,
         clientdrawingcontext: *const ::core::ffi::c_void,
-        _baselineoriginx: f32,
+        baselineoriginx: f32,
         _baselineoriginy: f32,
         _measuringmode: DWRITE_MEASURING_MODE,
         glyphrun: *const DWRITE_GLYPH_RUN,
@@ -1381,11 +1386,11 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     .advance_to_utf16_ix(position as usize);
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(u32::from(space)),
-                    position: point(px(context.width), px(0.0)),
+                    position: point(px(metrics.left), px(0.0)),
                     index: context.index_converter.utf8_ix,
                     is_emoji: false,
                 });
-                context.width += metrics.width;
+                context.width = context.width.max(metrics.left + metrics.width);
             }
             if !glyphs.is_empty() {
                 context.runs.push(ShapedRun { font_id, glyphs });
@@ -1422,6 +1427,24 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                 )?
             };
 
+            // LIMUSIC: at an odd bidi level the run reads right to left and extends leftwards from
+            // `baselineoriginx`, so its glyphs cannot be added up from a pen that only moves right.
+            let is_rtl = glyphrun.bidiLevel % 2 == 1;
+            let origins = gpui::run_glyph_origins(
+                is_rtl,
+                px(baselineoriginx),
+                glyph_advances
+                    .iter()
+                    .zip(glyph_offsets.iter())
+                    .map(|(advance, offset)| (px(*advance), px(offset.advanceOffset))),
+            );
+            let run_advance: f32 = glyph_advances.iter().sum();
+            context.width = context.width.max(if is_rtl {
+                baselineoriginx
+            } else {
+                baselineoriginx + run_advance
+            });
+
             let cluster_analyzer = ClusterAnalyzer::new(cluster_map, glyph_count);
             let mut utf16_idx = desc.textPosition as usize;
             let mut glyph_idx = 0;
@@ -1441,15 +1464,19 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     glyphs.push(ShapedGlyph {
                         id,
                         position: point(
-                            px(context.width + glyph_offsets[this_glyph_idx].advanceOffset),
+                            origins[this_glyph_idx],
                             px(-glyph_offsets[this_glyph_idx].ascenderOffset),
                         ),
                         index: context.index_converter.utf8_ix,
                         is_emoji,
                     });
-                    context.width += glyph_advances[this_glyph_idx];
                 }
                 glyph_idx += cluster_glyph_count;
+            }
+            if is_rtl {
+                glyphs.sort_by(|a, b| {
+                    f32::from(a.position.x).total_cmp(&f32::from(b.position.x))
+                });
             }
             context.runs.push(ShapedRun { font_id, glyphs });
         }
@@ -1499,6 +1526,14 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             "DrawInlineObject unimplemented",
         ))
     }
+}
+
+/// The x the leftmost glyph of `run` sits at, for putting a line's runs in the order they paint in.
+fn left_edge(run: &ShapedRun) -> Pixels {
+    run.glyphs
+        .iter()
+        .map(|glyph| glyph.position.x)
+        .fold(px(f32::INFINITY), Pixels::min)
 }
 
 /// Interprets an optional DirectWrite array pointer as a slice, treating a

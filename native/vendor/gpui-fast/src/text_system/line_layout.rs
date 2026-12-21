@@ -58,6 +58,31 @@ pub struct ShapedGlyph {
     pub is_emoji: bool,
 }
 
+/// LIMUSIC: where the glyphs of one shaped run start, in the order the shaper gave them, each by
+/// its advance and its offset from the pen. A run at an odd bidi level reads right to left and
+/// extends leftwards from `left`, which is its right edge; every other run runs rightwards from
+/// its left edge. Windows' DirectWrite hands its text system runs in reading order with such an
+/// edge, so a pen that only moves right mirrors every Arabic line.
+pub fn run_glyph_origins(
+    is_rtl: bool,
+    left: Pixels,
+    glyphs: impl IntoIterator<Item = (Pixels, Pixels)>,
+) -> Vec<Pixels> {
+    let mut advance = Pixels::ZERO;
+    glyphs
+        .into_iter()
+        .map(|(glyph_advance, offset)| {
+            let origin = if is_rtl {
+                left - advance - glyph_advance - offset
+            } else {
+                left + advance + offset
+            };
+            advance += glyph_advance;
+            origin
+        })
+        .collect()
+}
+
 impl LineLayout {
     /// The index for the character at the given x coordinate
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
