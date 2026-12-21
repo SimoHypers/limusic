@@ -2667,5 +2667,9 @@ app's choice now comes over (D120).
 the accent or the cover reseeds; only the separate Matugen switch follows the wallpaper, so the
 preset never needed the watcher the old note in theme.rs assumed.
 **Binds:** a preset's own shape is a branch on `Extra` in the shell or the control that draws it,
-never a check of the preset's name in a page. Not built yet: the M3 wavy seek bar, M3 switches and
-sliders, the buttons' press morph, filled inputs, 28 px dialogs, Matugen (listed in PARITY.md).
+never a check of the preset's name in a page. The kit's controls (switch, button, input, dialog,
+popover) read the same switch as `Theme::material`, the M3 outline colour when it is on, so a
+kit patch never asks the app. The seek line is `ui::wave`, a cached view of its own on a 24 fps
+clock (D102); the sliders are `widgets::range` (seek, volume) and `widgets::slider` (the web's
+shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button that keeps its
+own shape turns off. Not built yet: Matugen (listed in PARITY.md).

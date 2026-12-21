@@ -610,8 +610,11 @@ Windows and macOS are under [Platforms](#platforms).
       cover; its frame (titlebar and sidebar in one colour, the page a sheet with a rounded corner),
       solid rounded side panels, pill navigation and a play button that squares off while playing;
       the Tauri app's choice of it comes over
-- [ ] Appearance: Material You's M3 wavy seek bar (player bar, mini player, theater), M3 switches
-      and sliders, the buttons' press morph, filled inputs and 28 px dialogs
+- [x] Appearance: Material You's M3 wavy seek line (player bar, mini player, theater; 05c307ce,
+      8054758d), its volume and Settings sliders, switches, the buttons' press morph and outline
+      colour, the shuffle and repeat pills (33be2269), filled inputs and selects, 28 px dialogs,
+      20 px popovers and its Settings rail, cards and tabs (25e265e3). Not ported: the seek line's
+      keyboard focus ring (no slider here takes focus)
 - [x] Appearance: font files, copied into the data folder so the original can move, named by
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
