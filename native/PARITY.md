@@ -73,10 +73,12 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       (05506d35, D51)
 - [x] Less memory at start and while playing (D78): Vulkan alone at start, a 16 MB cover cache,
       mpv without its Lua scripts; a video's contexts go 5 s after it leaves the screen (ef0b9e8e)
-- [ ] Memory comes back down after a music video (about 100 MB stays: the EGL and Mesa libraries
-      mpv loads, and driver pages)
-- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
-- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
+- [ ] Memory comes back down after a music video: Mesa and LLVM no longer load beside NVIDIA's EGL
+      (28 MB); about 25 MB stays, 12 to 18 of it NVIDIA's own (D132)
+- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes: artist
+      and album pages do (D132); about 15 MB stays after a long list
+- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load: 16
+      MiB above the start now, was 32 (D132)
 
 ### Shell and navigation
 

@@ -834,3 +834,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   box starts 2 px in, so an offset worked out from the outer edge lands that much too low and too
   far right (Material You's switch thumb, 2026-12-22). A round thumb centred in an even box also
   takes an even size: quads snap to whole pixels, and an odd one sits off centre.
+- **Never keep a baked picture in a table of your own.** GPUI's atlas holds an image until
+  `drop_image`, so emptying the table frees the heap half and leaks the GPU half. Bake through
+  `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D132).

@@ -2691,3 +2691,28 @@ and each line reordered on its own (UAX #9, L2).
 **Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
 `right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
 lost.
+
+### D132. A sweep follows every page, GPU blocks stay small, and only the running driver's EGL loads (2026-12-22, memory)
+Refines D51 and D78 (which swept every 8 MB of new covers).
+**Decision:** four changes. The cover cache sweeps once the covers of any page settle, not after
+8 MB of new ones. A picture made for a view that is gone (a header's wash) goes to
+`covers::release`, and a light baked from a cover is a `Key::Baked` in the same cache, so both
+leave GPUI's atlas with the next sweep. The vendored wgpu layer asks its allocator for GPU blocks of
+8 to 16 MiB instead of up to 64. The first music video's EGL loads NVIDIA's vendor alone when its
+driver runs, not Mesa's next to it.
+**Why:** measured on a GTX 1060, release builds, swap off, offline library of 1346 songs, resident
+memory without file pages (what Mission Center shows):
+- Home, an artist and six album pages, Home again 30 s later: 126 MB before, 108 now. The new build
+  with the old sweep rule read 124, and 107 after a forced sweep, so the sweep is the difference.
+- GPU after the same pages: 48 MiB at start, 80 before, 64 now. The allocator had 64 MiB reserved for
+  32 in use. Drawing every cover again to pack them closer was tried and freed nothing more.
+- A video costs the same: 145 and 210 M instructions/s with the small blocks, 167 and 201 with the
+  old ones, two runs each. Fixed blocks of 8 and 4 MiB did cost more (a texture per frame).
+- 90 s after a video, Mesa's and LLVM's 28 MB of resident pages are gone. Without file pages it stays
+  25 MB above the song before it (28 before): NVIDIA's GL keeps 12 to 18 MB in a bare C program too,
+  after its context and display are destroyed.
+**Still open:** 15 MB stays after a long list; `malloc_trim` gives 13 of it back, and a sweep only
+trims when a cover left the cache. The lights have not been counted in a live session.
+**Binds:** a picture baked by a view goes through the cover cache or `covers::release`, never a
+table of its own: GPUI keeps an image in its atlas until `drop_image`. A GPUI bump carries the
+`LIMUSIC` block sizes over with D78's edits.
