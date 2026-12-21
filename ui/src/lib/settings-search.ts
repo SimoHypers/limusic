@@ -234,6 +234,7 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		'settings.sections.discord_status',
 		[
 			['settings.discord.status_line', 'settings.discord.status_line_hint'],
+			['settings.discord.app_name_song', 'settings.discord.app_name_song_hint'],
 			['settings.discord.app_name', 'settings.discord.app_name_hint']
 		]
 	],

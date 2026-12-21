@@ -38,9 +38,14 @@
 	const LISTENING_TO = 'Listening to';
 
 	const appName = $derived(cfg.app_name.trim() || 'Limusic');
-	// The profile card's header is *always* the application name. `status_display_type` only moves
-	// the one-line status Discord writes under your name in the member list, which is why that gets
-	// its own mock below rather than being folded into this header.
+	// The activity name is what Discord renders after "Listening to" in the profile card header
+	// and, when `status_display_type` is Name, in the member-list status. It follows the song when
+	// `app_name_song` is on, except under "hide details" where no track metadata may be sent.
+	const displayName = $derived(
+		!cfg.hide_details && cfg.app_name_song
+			? (cardText('title_by_artist', track) ?? appName)
+			: appName
+	);
 	const line1 = $derived(cardText(cfg.line1, track) ?? track.title);
 	const line2 = $derived(cardText(cfg.line2, track));
 	// Under "hide details" there is nothing left but the app name, in both places.
@@ -51,7 +56,7 @@
 				? line1
 				: cfg.status_line === 'line2'
 					? (line2 ?? appName)
-					: appName
+					: displayName
 	);
 	// Is this card actually on the profile right now? When it is not, the preview still draws it —
 	// you are editing a layout, and taking it away mid-edit loses the thing you are working on — but
@@ -102,7 +107,7 @@
 	<div class="mb-2 flex items-center gap-2">
 		<span class="min-w-0 flex-1 truncate text-[12px] leading-4 font-semibold text-[#b5bac1]">
 			{LISTENING_TO}
-			{appName}
+			{displayName}
 		</span>
 		<HugeiconsIcon icon={MoreHorizontalIcon} size={16} class="shrink-0 text-[#b5bac1]" />
 	</div>

@@ -14,16 +14,21 @@
 export interface DiscordConfig {
 	/** Which slot Discord repeats after "Listening to": `app` | `line1` | `line2`. */
 	status_line: string;
-	/** Replaces the registered application name in that slot. Empty keeps "Limusic". */
+	/** Override for the activity name. Fallback when `app_name_song` is on and the track has no
+	 *  title or artist. Empty keeps "Limusic". */
 	app_name: string;
-	/** The card's first (bold) line: `title` | `artist` | `album`. */
+	/** Use "<title> by <artist>" as the activity name, so the "Listening to …" header and the
+	 *  member-list status (when `status_line` is `app`) follow the song. Ignored under
+	 *  `hide_details`, where no track metadata may leave the machine. */
+	app_name_song: boolean;
+	/** The card's first (bold) line: `title` | `title_by_artist` | `artist` | `album`. */
 	line1: string;
-	/** The second line: `title` | `artist` | `album` | `artist_album` | `off`. */
+	/** The second line: `title` | `title_by_artist` | `artist` | `album` | `artist_album` | `off`. */
 	line2: string;
 	/** Show the artwork. Also gates `line3`, which Discord only renders as part of the assets block. */
 	cover: boolean;
-	/** The card's third line (`assets.large_text`): `album` | `title` | `artist` | `off`. Discord
-	 *  draws it under line 2 and reuses it as the artwork's hover text. */
+	/** The card's third line (`assets.large_text`): `album` | `title_by_artist` | `title` | `artist` |
+	 *  `off`. Discord draws it under line 2 and reuses it as the artwork's hover text. */
 	line3: string;
 	link_line1: boolean;
 	link_line2: boolean;
@@ -47,8 +52,9 @@ export interface DiscordConfig {
 /** Must match `impl Default for RpcConfig` — the card Limusic showed before the tab existed, plus
  *  the badge, which is on by default. */
 export const DISCORD_DEFAULTS: DiscordConfig = {
-	status_line: 'line2',
+	status_line: 'app',
 	app_name: '',
+	app_name_song: true,
 	line1: 'title',
 	line2: 'artist',
 	cover: true,
@@ -91,15 +97,18 @@ export interface PreviewTrack {
  * `text_for` in `discord.rs`.
  */
 export function cardText(slot: string, t: PreviewTrack): string | null {
+	const title = t.title?.trim() ? t.title : null;
 	const artist = t.artists?.trim() ? t.artists : null;
 	const album = t.album?.trim() ? t.album : null;
 	switch (slot) {
 		case 'title':
-			return t.title?.trim() ? t.title : null;
+			return title;
 		case 'artist':
 			return artist;
 		case 'album':
 			return album;
+		case 'title_by_artist':
+			return title && artist ? `${title} by ${artist}` : (title ?? artist);
 		case 'artist_album':
 			return artist && album ? `${artist} — ${album}` : (artist ?? album);
 		default:
@@ -121,6 +130,9 @@ export function cardLink(slot: string, t: PreviewTrack): string | null {
 	switch (slot) {
 		case 'title':
 			return t.videoId ? SONG_URL + t.videoId : null;
+		case 'title_by_artist':
+			if (t.videoId) return SONG_URL + t.videoId;
+			return t.artistId ? ARTIST_URL + t.artistId : null;
 		case 'artist':
 		case 'artist_album':
 			return t.artistId ? ARTIST_URL + t.artistId : null;

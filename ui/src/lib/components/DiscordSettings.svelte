@@ -76,15 +76,16 @@
 	// --- Option lists. The values are the strings `discord.rs` matches on. ---
 	const CONTENT = $derived({
 		title: t('settings.discord.content_title'),
+		title_by_artist: t('settings.discord.content_title_by_artist'),
 		artist: t('settings.discord.content_artist'),
 		album: t('settings.discord.content_album'),
 		artist_album: t('settings.discord.content_artist_album'),
 		off: t('settings.discord.content_off')
 	} as Record<string, string>);
 
-	const LINE1_OPTIONS = ['title', 'artist', 'album'];
-	const LINE2_OPTIONS = ['artist', 'artist_album', 'album', 'title', 'off'];
-	const LINE3_OPTIONS = ['album', 'artist', 'title', 'off'];
+	const LINE1_OPTIONS = ['title', 'title_by_artist', 'artist', 'album'];
+	const LINE2_OPTIONS = ['artist', 'title_by_artist', 'artist_album', 'album', 'title', 'off'];
+	const LINE3_OPTIONS = ['album', 'title_by_artist', 'artist', 'title', 'off'];
 	const BUTTON_OPTIONS = ['listen', 'album', 'artist', 'app', 'off'];
 
 	const BUTTONS = $derived({
@@ -98,7 +99,12 @@
 	// The status dropdown picks a *slot*, so each option says what that slot currently holds —
 	// "Line 2 · Artist" moves with the Line 2 setting above it, and the preview confirms it.
 	const STATUS_OPTIONS = $derived([
-		{ id: 'app', label: t('settings.discord.status_app') },
+		{
+			id: 'app',
+			label: cfg.app_name_song
+				? `${t('settings.discord.status_app')} · ${CONTENT.title_by_artist}`
+				: t('settings.discord.status_app')
+		},
 		{ id: 'line1', label: `${t('settings.discord.status_line1')} · ${CONTENT[cfg.line1]}` },
 		{ id: 'line2', label: `${t('settings.discord.status_line2')} · ${CONTENT[cfg.line2]}` }
 	]);
@@ -210,10 +216,17 @@
 						control: statusPicker
 					})}
 					{@render row_({
-						title: t('settings.discord.app_name'),
-						desc: t('settings.discord.app_name_hint'),
-						control: appNameInput
+						title: t('settings.discord.app_name_song'),
+						desc: t('settings.discord.app_name_song_hint'),
+						control: appNameSongSwitch
 					})}
+					{#if !cfg.app_name_song}
+						{@render row_({
+							title: t('settings.discord.app_name'),
+							desc: t('settings.discord.app_name_hint'),
+							control: appNameInput
+						})}
+					{/if}
 				</div>
 			</section>
 
@@ -360,6 +373,11 @@
 		</Select.Content>
 	</Select.Root>
 {/snippet}
+
+{#snippet appNameSongSwitch()}<Switch
+		checked={cfg.app_name_song}
+		onCheckedChange={(v) => set({ app_name_song: v })}
+	/>{/snippet}
 
 {#snippet appNameInput()}
 	<Input

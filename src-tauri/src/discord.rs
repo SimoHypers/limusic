@@ -50,10 +50,10 @@ use innertube::SongItem;
 
 /// Discord application id (a snowflake — digits only). **Must be set before rich presence does
 /// anything.** Register an app named "Limusic" at <https://discord.com/developers/applications> and
-/// paste its Application ID here — the app's *name* is what renders after "Listening to", and its
-/// icon is the fallback artwork. Nothing else in the portal needs configuring: no bot user, no
-/// OAuth redirect, no client secret. (Metrolist needs all of that only because Android has no
-/// Discord client.)
+/// paste its Application ID here — the app's *name* is the default text rendered after "Listening
+/// to" (the activity `name` can override it per track), and its icon is the fallback artwork.
+/// Nothing else in the portal needs configuring: no bot user, no OAuth redirect, no client secret.
+/// (Metrolist needs all of that only because Android has no Discord client.)
 const APP_ID: &str = "1525891596804161727";
 
 const SONG_URL: &str = "https://music.youtube.com/watch?v=";
@@ -113,27 +113,35 @@ const MAX_BUTTON_URL: usize = 512;
 /// than another row in `UI_SETTINGS`. Every field is a string the UI also understands, because the
 /// settings tab renders a live preview of this exact card and the two have to agree.
 ///
-/// Unknown or missing fields fall back to [`Default`], which reproduces the card Limusic showed
-/// before any of this was configurable, with one deliberate exception: [`Self::badge`] is on, so an
-/// existing install that never opens the tab gains the corner icon the way Spotify's and Apple
-/// Music's cards have one.
+/// Unknown or missing fields fall back to [`Default`], which puts the song title and artist after
+/// "Listening to" and keeps the rest of the card Limusic showed before any of this was
+/// configurable. [`Self::badge`] is on by default, so an existing install that never opens the tab
+/// gains the corner icon the way Spotify's and Apple Music's cards have one.
 #[derive(Clone, PartialEq, serde::Deserialize)]
 #[serde(default)]
 pub struct RpcConfig {
     /// Which slot Discord renders after "Listening to": `app` | `line1` | `line2`.
     status_line: String,
-    /// Replaces the registered application name in that slot. Empty keeps "Limusic".
+    /// Override for the activity name. It is the fallback when [`Self::app_name_song`] is on and
+    /// the track has no title or artist. Empty keeps "Limusic".
     app_name: String,
-    /// What the card's first line (`details`) carries: `title` | `artist` | `album`.
+    /// Use "<title> by <artist>" as the activity name, so the "Listening to …" header and the
+    /// member-list status (when `status_line` is `app`) follow the song instead of saying
+    /// "Limusic". Ignored under `hide_details`, where no track metadata may leave the machine.
+    app_name_song: bool,
+    /// What the card's first line (`details`) carries: `title` | `title_by_artist` | `artist` |
+    /// `album`.
     line1: String,
-    /// The second line (`state`): `title` | `artist` | `album` | `artist_album` | `off`.
+    /// The second line (`state`): `title` | `title_by_artist` | `artist` | `album` |
+    /// `artist_album` | `off`.
     line2: String,
     /// Show the album artwork at all. Also gates [`Self::line3`], which Discord only renders as
     /// part of the assets block.
     cover: bool,
-    /// The card's third line: `album` | `title` | `artist` | `off`. This is `assets.large_text`,
-    /// which Discord draws under line 2 *and* reuses as the artwork's hover text — it is not a
-    /// tooltip-only field, which is what it looked like until a real card was inspected.
+    /// The card's third line: `album` | `title_by_artist` | `title` | `artist` | `off`. This is
+    /// `assets.large_text`, which Discord draws under line 2 *and* reuses as the artwork's hover
+    /// text — it is not a tooltip-only field, which is what it looked like until a real card was
+    /// inspected.
     line3: String,
     /// Make line 1 / line 2 / the artwork open the thing they name. The target follows the content:
     /// a line showing the album links the album, one showing the artist links the artist.
@@ -160,8 +168,9 @@ pub struct RpcConfig {
 impl Default for RpcConfig {
     fn default() -> Self {
         RpcConfig {
-            status_line: "line2".into(),
+            status_line: "app".into(),
             app_name: String::new(),
+            app_name_song: true,
             line1: "title".into(),
             line2: "artist".into(),
             cover: true,
@@ -635,8 +644,8 @@ impl Presence {
         }
         let cfg = self.cfg.clone();
         let mut act = activity::Activity::new().activity_type(activity::ActivityType::Listening);
-        if !cfg.app_name.is_empty() {
-            act = act.name(field(&cfg.app_name));
+        if let Some(name) = activity_name(&cfg, &track) {
+            act = act.name(field(&name));
         }
 
         // "Hide details": the whole point is that nothing about the track leaves this machine, so
@@ -818,16 +827,34 @@ fn check_response(client: &mut DiscordIpcClient, what: &str) -> bool {
     }
 }
 
-/// The text a configured slot (`title`, `artist`, `album`, `artist_album`, `off`) resolves to for
-/// this track, or `None` when the track carries nothing for it — an album-less single with the
-/// second line set to "Album" simply drops that line rather than showing a blank one.
+/// The activity name (`name` in the payload): Discord renders it after "Listening to" instead of
+/// the registered app name. With `app_name_song` on this is the track's "Title by Artist", except
+/// under `hide_details` where track metadata must not leave the machine at all.
+fn activity_name(cfg: &RpcConfig, t: &Track) -> Option<String> {
+    if !cfg.hide_details && cfg.app_name_song {
+        if let Some(song) = text_for("title_by_artist", t) {
+            return Some(song);
+        }
+    }
+    (!cfg.app_name.is_empty()).then(|| cfg.app_name.clone())
+}
+
+/// The text a configured slot (`title`, `title_by_artist`, `artist`, `album`, `artist_album`,
+/// `off`) resolves to for this track, or `None` when the track carries nothing for it — an
+/// album-less single with the second line set to "Album" simply drops that line rather than
+/// showing a blank one.
 fn text_for(slot: &str, t: &Track) -> Option<String> {
+    let title = (!t.title.is_empty()).then(|| t.title.clone());
     let artist = (!t.artists.is_empty()).then(|| t.artists.clone());
     let album = t.album.clone().filter(|a| !a.is_empty());
     match slot {
-        "title" => (!t.title.is_empty()).then(|| t.title.clone()),
+        "title" => title,
         "artist" => artist,
         "album" => album,
+        "title_by_artist" => match (title, artist) {
+            (Some(t), Some(a)) => Some(format!("{t} by {a}")),
+            (t, a) => t.or(a),
+        },
         "artist_album" => match (artist, album) {
             (Some(a), Some(b)) => Some(format!("{a} — {b}")),
             (a, b) => a.or(b),
@@ -845,6 +872,9 @@ fn link_for(slot: &str, t: &Track) -> Option<String> {
     }
     match slot {
         "title" => (!t.video_id.is_empty()).then(|| format!("{SONG_URL}{}", t.video_id)),
+        "title_by_artist" => (!t.video_id.is_empty())
+            .then(|| format!("{SONG_URL}{}", t.video_id))
+            .or_else(|| t.artist_id.as_ref().map(|id| format!("{ARTIST_URL}{id}"))),
         "artist" | "artist_album" => t.artist_id.as_ref().map(|id| format!("{ARTIST_URL}{id}")),
         "album" => t.album_id.as_ref().map(|id| format!("{ALBUM_URL}{id}")),
         _ => None,
@@ -1142,11 +1172,10 @@ mod tests {
         }
     }
 
-    /// The defaults must reproduce the card that shipped before any of this was configurable, so
-    /// an existing install that never opens the Discord tab sees nothing it did not ask for. The
-    /// badge is the one deliberate addition.
+    /// Defaults put the song before "Listening to": the activity name follows the track and the
+    /// member-list status uses that name.
     #[test]
-    fn the_default_config_is_the_old_card() {
+    fn the_default_config_uses_the_song_name() {
         let c = RpcConfig::default();
         let t = full_track();
         assert_eq!(text_for(&c.line1, &t).as_deref(), Some("Tell Ur Girlfriend"));
@@ -1157,8 +1186,50 @@ mod tests {
         assert!(!c.show_paused, "paused still clears the card unless asked otherwise");
         assert!(!c.hide_details);
         assert!(!c.link_line1 && !c.link_line2 && !c.link_cover, "links are opt-in");
-        assert_eq!(c.status_line, "line2", "status shows the artist, as it always did");
+        assert_eq!(c.status_line, "app", "status shows the activity name");
+        assert!(c.app_name_song, "the activity name follows the song by default");
+        assert_eq!(
+            activity_name(&c, &t).as_deref(),
+            Some("Tell Ur Girlfriend by Lay Bankz")
+        );
         assert!(button_for(&c.button1, &t).is_some() && button_for(&c.button2, &t).is_some());
+    }
+
+    /// The combined slot formats exactly "Title by Artist", falls back when one half is missing,
+    /// and links the song (or the artist when the song has no page).
+    #[test]
+    fn title_by_artist_formats_and_links() {
+        let t = full_track();
+        assert_eq!(
+            text_for("title_by_artist", &t).as_deref(),
+            Some("Tell Ur Girlfriend by Lay Bankz")
+        );
+        assert_eq!(link_for("title_by_artist", &t).unwrap(), format!("{SONG_URL}vid"));
+        let no_artist = Track { artists: String::new(), ..full_track() };
+        assert_eq!(text_for("title_by_artist", &no_artist).as_deref(), Some("Tell Ur Girlfriend"));
+        let no_title = Track { title: String::new(), ..full_track() };
+        assert_eq!(text_for("title_by_artist", &no_title).as_deref(), Some("Lay Bankz"));
+        assert_eq!(text_for("title_by_artist", &track("empty")), Some("t by a".into()));
+        let empty = Track { title: String::new(), artists: String::new(), ..full_track() };
+        assert_eq!(text_for("title_by_artist", &empty), None);
+        let no_video = Track { video_id: String::new(), ..full_track() };
+        assert_eq!(
+            link_for("title_by_artist", &no_video).unwrap(),
+            format!("{ARTIST_URL}UCartist")
+        );
+    }
+
+    /// "Hide details" promises no track metadata leaves the machine, so the activity name must
+    /// not follow the song there; a configured app name is still allowed.
+    #[test]
+    fn hide_details_does_not_leak_the_song_name() {
+        let t = full_track();
+        let cfg = RpcConfig { hide_details: true, ..Default::default() };
+        assert_eq!(activity_name(&cfg, &t), None);
+        let custom = RpcConfig { app_name: "My App".into(), ..cfg };
+        assert_eq!(activity_name(&custom, &t).as_deref(), Some("My App"));
+        let off = RpcConfig { app_name_song: false, app_name: "".into(), ..Default::default() };
+        assert_eq!(activity_name(&off, &t), None);
     }
 
     /// Links follow the *content* of a slot, so a line switched to the album opens the album.
@@ -1177,7 +1248,7 @@ mod tests {
     #[test]
     fn a_local_file_is_never_linked() {
         let t = Track { local: true, video_id: "/home/me/Music/x.flac".into(), ..full_track() };
-        for slot in ["title", "artist", "album", "artist_album"] {
+        for slot in ["title", "title_by_artist", "artist", "album", "artist_album"] {
             assert_eq!(link_for(slot, &t), None, "{slot} must not link a local file");
         }
         for kind in ["listen", "album", "artist"] {
@@ -1194,6 +1265,10 @@ mod tests {
         assert_eq!(text_for("album", &t), None);
         assert_eq!(link_for("album", &t), None);
         assert_eq!(text_for("artist_album", &t).as_deref(), Some("Lay Bankz"));
+        assert_eq!(
+            text_for("title_by_artist", &t).as_deref(),
+            Some("Tell Ur Girlfriend by Lay Bankz")
+        );
         assert!(button_for("album", &t).is_none(), "no album, no album button");
     }
 
