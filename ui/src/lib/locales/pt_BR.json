@@ -40,8 +40,8 @@
 		"see_all": "Ver tudo",
 		"more": "Mais",
 		"less": "Menos",
-		"like": "Curtir",
-		"dislike": "Não curtir",
+		"like": "Gostei",
+		"dislike": "Não gostei",
 		"minimize": "Minimizar",
 		"maximize": "Maximizar",
 		"try_again": "Tentar novamente",
@@ -137,7 +137,7 @@
 		"add_to_shortcuts": "Adicionar aos atalhos",
 		"edit_playlist": "Editar playlist",
 		"delete_playlist": "Excluir playlist",
-		"remove_dislike": "Remover descurtida",
+		"remove_dislike": "Remover \"Não gostei\"",
 		"add_to_playlist": "Adicionar à playlist",
 		"pin_to_top": "Fixar no topo",
 		"unpin": "Desafixar",
@@ -1295,7 +1295,7 @@
 		"added_to_queue_one": "Adicionado à fila",
 		"added_to_queue": "{count} músicas adicionadas à fila",
 		"liked": "Adicionada às músicas curtidas",
-		"disliked": "Marcada como não gostei",
+		"disliked": "Marcada como \"Não gostei\"",
 		"rating_removed": "Avaliação removida",
 		"subscribed": "Inscrito em {name}",
 		"unsubscribed": "Inscrição cancelada",
@@ -1515,8 +1515,8 @@
 		"vote": "Seu voto",
 		"like": "Curtir",
 		"remove_like": "Remover curtida",
-		"dislike": "Não curtir",
-		"remove_dislike": "Remover não curtida",
+		"dislike": "Não gostei",
+		"remove_dislike": "Remover \"Não gostei\"",
 		"reload_needed": "Estes comentários estão desatualizados. Recarregue-os para continuar.",
 		"reload": "Recarregar",
 		"composer_label": "Escrever um comentário",
@@ -2286,5 +2286,18 @@
 	"recovery": {
 		"crashed": "A janela do Limusic parou de responder e foi recarregada. Sua música continuou tocando.",
 		"unresponsive": "A janela do Limusic parou de responder e foi recarregada. Sua música continuou tocando."
+	},
+	"try_native": {
+		"banner": "O novo Limusic está em beta. Ele é mais rápido, leve e você pode voltar para o Limusic atual quando quiser.",
+		"try": "Experimentar",
+		"not_now": "Agora não",
+		"title": "Experimente o novo Limusic",
+		"hint": "Versão {version}, em beta: mais rápido e leve, com sua biblioteca, configurações e contas. Ele substitui este aplicativo até que você selecione \"Voltar ao aplicativo clássico\" nas Configurações.",
+		"hint_download": "Versão {version}, em beta. Esta instalação não pode ser alternada sozinha: baixe-a e execute-a ao lado desta.",
+		"download": "Baixar",
+		"downloading": "Baixando o novo Limusic, {percent}%",
+		"installing": "Instalando o novo Limusic",
+		"self_check_failed": "O novo Limusic ainda não funciona neste sistema, então nada foi alterado. Apareceu a mensagem: {error}",
+		"failed": "Não foi possível mudar para o novo Limusic: {error}"
 	}
 }
