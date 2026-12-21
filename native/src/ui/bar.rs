@@ -200,7 +200,7 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
 
 /// Where the song is, in song seconds: mpv's last position, run on at the tempo for at most
 /// [`HOLD`] while it plays.
-fn coasted(pb: &Playback) -> f64 {
+pub(super) fn coasted(pb: &Playback) -> f64 {
     if !pb.playing {
         return pb.position;
     }
@@ -470,6 +470,8 @@ pub struct SeekRow {
     /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
     /// second, and a fill that waited for it moved in visible hops.
     coast: Option<Task<()>>,
+    /// Material You's line (D130), which runs its own clock in place of the fill's.
+    wave: Entity<super::wave::Wave>,
 }
 
 impl SeekRow {
@@ -515,14 +517,17 @@ impl SeekRow {
             }
         })
         .detach();
-        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None }
+        let wave = cx.new(|cx| {
+            super::wave::Wave::new(playback.clone(), seek.clone(), super::wave::BAR, false, cx)
+        });
+        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None, wave }
     }
 
     /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
     /// paused bar asks for no frames.
     fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pb = self.playback.read(cx);
-        if !(pb.playing && pb.duration > 0. && !pb.live) {
+        if !(pb.playing && pb.duration > 0. && !pb.live) || theme::extra(cx).material {
             self.coast = None;
         } else if self.coast.is_none() {
             self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
@@ -583,16 +588,13 @@ impl Render for SeekRow {
             }))
             // Fixed slots for the times, or the bar twitches as the position ticks.
             .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
-            .child(range_in(
-                "seek",
-                &self.seek,
-                !can_seek,
-                self.seeking,
-                thumb,
-                cx.theme().primary,
-                cx.theme().muted,
-                cx,
-            ))
+            .child(if theme::extra(cx).material {
+                AnyView::from(self.wave.clone())
+                    .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
+                    .into_any_element()
+            } else {
+                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, false, cx)
+            })
             .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
     }
 }

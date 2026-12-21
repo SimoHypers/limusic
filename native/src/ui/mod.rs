@@ -69,6 +69,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wave;
 mod widgets;
 mod zoom;
 

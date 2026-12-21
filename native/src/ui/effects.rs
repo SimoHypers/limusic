@@ -875,7 +875,7 @@ impl Effects {
         ];
         div()
             .flex()
-            .child(widgets::range(IDS[k], &self.knobs[k], disabled, true, cx))
+            .child(widgets::slider(IDS[k], &self.knobs[k], disabled, true, cx))
             .into_any_element()
     }
 

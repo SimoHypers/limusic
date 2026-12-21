@@ -350,7 +350,7 @@ impl Settings {
                         cx,
                     )),
             )
-            .below(div().flex().child(widgets::range(
+            .below(div().flex().child(widgets::slider(
                 "radius",
                 &self.look.radius,
                 false,
@@ -1439,12 +1439,16 @@ fn strip_slider(
     cx: &App,
 ) -> impl IntoElement {
     let pct = state.read(cx).percentage().end;
+    // Material You's thumb is its 6x22 pill bordered in the card's colour (D130), still filled with
+    // the colour it sits on, and its track 12px tall.
+    let material = crate::theme::extra(cx).material;
+    let card = Hsla { a: 1., ..crate::theme::extra(cx).card };
     BaseSlider::new(state).flex().w_full().items_center().child(
         SliderTrack::new(state).flex().items_center().h_6().w_full().child(
             SliderIndicator::new(state)
                 .relative()
                 .w_full()
-                .h(px(10.))
+                .h(px(if material { 12. } else { 10. }))
                 .child(
                     img(ImageSource::Render(track))
                         .absolute()
@@ -1454,7 +1458,20 @@ fn strip_slider(
                         .rounded_full()
                         .object_fit(ObjectFit::Fill),
                 )
-                .child(
+                .child(if material {
+                    SliderThumb::new(state)
+                        .absolute()
+                        .top(px(-5.))
+                        .left(relative(pct))
+                        .ml(px(-3.))
+                        .w(px(6.))
+                        .h(px(22.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(card)
+                        .cursor_pointer()
+                        .bg(fill)
+                } else {
                     SliderThumb::new(state)
                         .absolute()
                         .top(px(-4.))
@@ -1472,8 +1489,8 @@ fn strip_slider(
                                 .border_2()
                                 .border_color(gpui::white())
                                 .bg(fill),
-                        ),
-                ),
+                        )
+                }),
         ),
     )
 }

@@ -853,6 +853,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         // No 3 px halo round a focused control (maintainer, 2026-12-13): a field's border takes
         // the ring colour instead, and a borderless control shows its line on keyboard focus only.
         theme.focus_ring = false;
+        theme.material = material.then(|| c("outline"));
         motion(&mut theme.motion);
     });
 }
