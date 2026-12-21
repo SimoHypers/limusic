@@ -729,6 +729,19 @@ impl Render for PlayerBar {
             window,
             cx,
         );
+        // Material You's play button: a circle that squares off while playing (`.theme-material`).
+        let round = theme::extra(cx).material.then(|| {
+            let t = motion::follow(
+                "bar-shape",
+                playing,
+                motion::slow(cx),
+                motion::moving(cx),
+                false,
+                window,
+                cx,
+            );
+            px(motion::lerp(PLAY / 2., PLAY / 3., t))
+        });
 
         let saved = song
             .as_ref()
@@ -985,6 +998,7 @@ impl Render for PlayerBar {
             button("toggle")
                 .primary()
                 .size(px(PLAY))
+                .when_some(round, |b, r| b.rounded(r))
                 // The kit pads a button with children as a labelled one (10 px a side), which
                 // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
                 .p_0()

@@ -34,6 +34,7 @@ the pinned crate.
 |---|---|
 | `bg-background`, `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary`, `bg-muted` | `cx.theme().background`, `.foreground`, `.muted_foreground`, `.border`, `.primary`, `.muted`. Read in `render`, never kept in a field (D13) |
 | `bg-card` | `theme::extra(cx).card` |
+| `.theme-material ...` (a preset's own shapes) | A branch on `theme::extra(cx).material` in the shell or the control that draws the thing, never the preset's name in a page (D130) |
 | `bg-accent/10` (row and menu hover wash) | `cx.theme().accent` (already the 10% wash) |
 | `/50`, `/80` opacity on a colour | `.opacity(0.5)` on the `Hsla` |
 | `rounded-sm/md/lg/xl/2xl/4xl` | `theme::radius_sm()` / `radius_md()` / `radius_lg()` / `radius_xl()` / `radius_2xl()` / `radius_4xl()`: they follow the roundness setting. `rounded-4xl` is every web button and input, a pill at the default |

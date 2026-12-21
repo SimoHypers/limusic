@@ -303,9 +303,9 @@ impl Settings {
                         .child(t("settings.themes.accent_artwork_note")),
                 )
             }));
-        // The tint shades the default palette's greys; every other preset brings its own.
+        // The tint shades the greys of the default palette and Material You; the others bring theirs.
         let tint = Row::new("settings.themes.background_color").wide_desc();
-        let tint = if preset == "default" {
+        let tint = if matches!(preset.as_str(), "default" | "material") {
             let h = self.look.draft.hue.unwrap_or_else(|| self.look.tint.read(cx).value().start());
             let fill = oklch(0.72, 0.1, h);
             tint.hint("settings.themes.tint_hint")

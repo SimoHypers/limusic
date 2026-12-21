@@ -146,8 +146,6 @@ impl Plan {
     fn preset(&mut self, raw: &str) {
         match raw {
             _ if theme::PRESETS.iter().any(|(id, _)| *id == raw) => self.put(theme::THEME_KEY, raw),
-            // Its palette comes from the wallpaper, which this app does not follow.
-            "material" => self.skip("Material You: Default instead"),
             _ => self.skip(format!("theme {raw:?}")),
         }
     }
@@ -463,15 +461,14 @@ mod tests {
     }
 
     #[test]
-    fn material_you_and_an_unknown_font_are_left_out() {
+    fn material_you_comes_over_and_an_unknown_font_is_left_out() {
         let mut w = web();
         w.insert("primary-theme".into(), "material".into());
         w.insert("custom-theme".into(), r#"{"fontSans":"'Gone', sans-serif"}"#.into());
         let mut p = Plan::default();
         p.read(&w, &HashMap::new());
-        assert_eq!(row(&p, theme::THEME_KEY), None);
+        assert_eq!(row(&p, theme::THEME_KEY).as_deref(), Some("material"));
         assert_eq!(row(&p, theme::SANS_KEY), None);
-        assert!(p.left.iter().any(|l| l.contains("Material You")));
         assert!(p.left.iter().any(|l| l.contains("Gone")));
         let mut w = web();
         w.insert(
