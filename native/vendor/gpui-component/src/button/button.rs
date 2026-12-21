@@ -241,6 +241,9 @@ pub struct Button {
 
     tab_index: isize,
     tab_stop: bool,
+    /// LIMUSIC: Material You's corners at rest and pressed (the app's D130), drawn only while its
+    /// shapes are on: a press squeezes them.
+    squeeze: Option<(Pixels, Pixels)>,
 }
 
 impl From<Button> for AnyElement {
@@ -294,6 +297,7 @@ impl Button {
             hover_group_held: false,
             tab_index: 0,
             tab_stop: true,
+            squeeze: None,
         }
     }
 
@@ -339,6 +343,13 @@ impl Button {
 
     pub fn role(mut self, role: impl Into<RoleOverride>) -> Self {
         self.role = role.into();
+        self
+    }
+
+    /// LIMUSIC: Material You's corners at rest and pressed, or none to keep the button's own
+    /// shape under Material too.
+    pub fn squeeze(mut self, squeeze: Option<(Pixels, Pixels)>) -> Self {
+        self.squeeze = squeeze;
         self
     }
 
@@ -641,10 +652,29 @@ impl RenderOnce for Button {
         let hover_group_held = self.hover_group_held;
         let mut base = self.base;
         let children = self.children;
-        let instance_style = base.style().clone();
-        let normal_style = style.normal(self.outline, cx);
-        let selected_style = style.selected(self.outline, cx);
-        let disabled_style = style.disabled(self.outline, cx);
+        let mut instance_style = base.style().clone();
+        // LIMUSIC: Material You (the app's D130): an outline button's border is its `--outline`,
+        // and a button that asks for it squeezes its corners while pressed. The radius goes into
+        // the caller's style, which every state replays last.
+        let m3_outline = cx.theme().material.filter(|_| self.outline);
+        let m3 = move |mut s: ButtonVariantStyle| {
+            if let Some(o) = m3_outline {
+                s.border = o;
+            }
+            s
+        };
+        let squeeze = self.squeeze.filter(|_| cx.theme().material.is_some());
+        let press = squeeze
+            .filter(|_| interactive && !disabled)
+            .map(|_| crate::material::Press::new((self.id.clone(), "m3-press"), window, cx));
+        if let Some((rest, pressed)) = squeeze {
+            let on = press.as_ref().is_some_and(|p| p.on);
+            let t = crate::material::ease((self.id.clone(), "m3-squeeze"), on, 260, window, cx);
+            instance_style = instance_style.rounded(rest + (pressed - rest) * t);
+        }
+        let normal_style = m3(style.normal(self.outline, cx));
+        let selected_style = m3(style.selected(self.outline, cx));
+        let disabled_style = m3(style.disabled(self.outline, cx));
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -746,7 +776,7 @@ impl RenderOnce for Button {
                     // to the pointer, it is not waiting for another click.
                     .when(interactive, |this| {
                         this.active(|this| {
-                            let active_style = style.active(self.outline, cx);
+                            let active_style = m3(style.active(self.outline, cx));
                             this.bg(active_style.bg)
                                 .border_color(active_style.border)
                                 .text_color(active_style.fg)
@@ -765,7 +795,7 @@ impl RenderOnce for Button {
                 if !interactive || selected {
                     return this;
                 }
-                let hover_style = style.hovered(self.outline, cx);
+                let hover_style = m3(style.hovered(self.outline, cx));
                 this.bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg)
@@ -862,6 +892,7 @@ impl RenderOnce for Button {
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
+        .when_some(press, |this, press| press.track(this))
         .child(content)
         // Fade the whole button while loading, so every variant is dimmed by
         // the same amount. Fading `bg`, `border` and `fg` one by one instead

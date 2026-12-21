@@ -34,6 +34,7 @@ the pinned crate.
 |---|---|
 | `bg-background`, `text-foreground`, `text-muted-foreground`, `border-border`, `bg-primary`, `bg-muted` | `cx.theme().background`, `.foreground`, `.muted_foreground`, `.border`, `.primary`, `.muted`. Read in `render`, never kept in a field (D13) |
 | `bg-card` | `theme::extra(cx).card` |
+| `.theme-material ...` (a preset's own shapes) | A branch on `theme::extra(cx).material` in the shell or the control that draws the thing, never the preset's name in a page; a kit control reads `cx.theme().material` (the M3 outline colour, `None` off). Its press morph is the kit's `material::Press` and `material::ease`; `widgets::button` squeezes its corners while held, and a button that keeps its own shape passes `.squeeze(None)` (D130) |
 | `bg-accent/10` (row and menu hover wash) | `cx.theme().accent` (already the 10% wash) |
 | `/50`, `/80` opacity on a colour | `.opacity(0.5)` on the `Hsla` |
 | `rounded-sm/md/lg/xl/2xl/4xl` | `theme::radius_sm()` / `radius_md()` / `radius_lg()` / `radius_xl()` / `radius_2xl()` / `radius_4xl()`: they follow the roundness setting. `rounded-4xl` is every web button and input, a pill at the default |
@@ -51,7 +52,8 @@ the pinned crate.
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
-| Range input (seek, volume) | `widgets::range` |
+| Range input (seek, volume) | `widgets::range`; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
+| shadcn `<Slider>` (Settings, effects, the editor's speed) | `widgets::slider`: the same as `range` until Material You draws its thicker track and pill thumb (D130) |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
@@ -816,3 +818,19 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   an HTTP status (a dropped connection) one retry after 5 s; a 404 stays failed. A link that
   lapses (a podcast's signed `pl_c` cover, dead within a day) has to be read again from its page:
   `recents::refresh_lapsing` (2026-12-19).
+- **A wave or any line with round ends is a path, never quads.** GPUI quads snap to whole pixels
+  and a 2 px stroke steps; `PathBuilder` draws sub-pixel but has no round cap here (only
+  `StrokeOptions` is re-exported), so each end and the thumb are filled polygons (`wave::capsule`).
+  The seek wave costs about 1.1 ms of its own view a frame (0.3 ms of it the path) at 24 fps,
+  about 50 M instructions a second over the plain seek bar on a quiet box (2026-12-21).
+- **A cached view's frames do not reach `LIMUSIC_FRAME_PROBE`.** The probe counts the root's
+  renders; a cached view drawn alone (the seek wave) never shows there. Time it inside its own
+  render and paint, and compare the process's instructions a second (2026-12-21).
+- **A ramp toward a target needs its rest case.** `if target > x { up } else { down }` takes the
+  down branch once `x` reaches the target: the wave's height pulsed between 85 and 100% and its
+  clock ran at 60 fps instead of 24 until `wave::swell` clamped each side to the target
+  (2026-12-21).
+- **An absolute child is placed from inside its parent's border.** `top(px(0.))` in a `border_2()`
+  box starts 2 px in, so an offset worked out from the outer edge lands that much too low and too
+  far right (Material You's switch thumb, 2026-12-22). A round thumb centred in an even box also
+  takes an even size: quads snap to whole pixels, and an odd one sits off centre.

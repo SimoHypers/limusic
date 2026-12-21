@@ -2648,6 +2648,32 @@ Checked from bare Ubuntu 24.04, Debian 13 and Fedora 44 containers: each install
 - At 2.0 the package name moves with the ids: taking over the classic `limusic` package is part of
   that change.
 
+### D130. Material You is a preset like the others; its shapes are the shell's, behind `Extra::material` (2026-12-21, maintainer)
+Overturns D120's "Material You becomes Default".
+**Decision:** `material` joins `theme::PRESETS`, read out of layout.css like every preset. Its
+values use `var()` with fallbacks and `calc()`, so `theme.rs` evaluates them (`Vars`: a number,
+`var(--x)` and its fallback, `calc(a op b)`, a colour token that names another). The custom
+accent, or the cover's colour while Adapt colors to artwork is on, seeds it as the web's `m3Seed`
+does (the OKLCH hue and a chroma scale); it never replaces the primary, and the artwork lays no
+tint fills over it. The tint row shows for it as for Default. Its shapes (the `.theme-material`
+rules in layout.css) are drawn where the shell already draws each thing, behind
+`theme::extra(cx).material`: the titlebar and sidebar in the sidebar's colour with no rule
+between them and the page; the page a sheet whose top-left corner is rounded off (24 px,
+`sheet_corner`: a path in the frame's colour over the page, because a GPUI corner radius clips
+nothing under it); the side panels solid and rounded on their open side; the sidebar's page item a
+secondary pill with no bar; the play button a circle that squares off while playing. The Tauri
+app's choice now comes over (D120).
+**Why:** the maintainer asked for the Tauri app's Material theme. Its palette is a fixed violet
+the accent or the cover reseeds; only the separate Matugen switch follows the wallpaper, so the
+preset never needed the watcher the old note in theme.rs assumed.
+**Binds:** a preset's own shape is a branch on `Extra` in the shell or the control that draws it,
+never a check of the preset's name in a page. The kit's controls (switch, button, input, dialog,
+popover) read the same switch as `Theme::material`, the M3 outline colour when it is on, so a
+kit patch never asks the app. The seek line is `ui::wave`, a cached view of its own on a 24 fps
+clock (D102); the sliders are `widgets::range` (seek, volume) and `widgets::slider` (the web's
+shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button that keeps its
+own shape turns off. Not built yet: Matugen (listed in PARITY.md).
+
 ### D131. Right-to-left text on Windows is laid out from the right, in the vendored Windows backend (2026-12-21, #1018)
 **Decision:** the vendored `gpui-fast-windows` (D94) places each glyph run DirectWrite draws at
 the origin DirectWrite gives it. A run with an odd bidi level (Arabic, Hebrew) starts at its right

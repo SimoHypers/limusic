@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Keyboard shortcuts,
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Settings › Appearance, the Player bar,
+mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
 the Edit Home merge, 2026-12-18; Home, Search and the detail pages at the See all merge,
@@ -608,6 +609,15 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
+- [x] Appearance: Material You (cdaead08, D130): the preset's palette, reseeded by the accent or the
+      cover; its frame (titlebar and sidebar in one colour, the page a sheet with a rounded corner),
+      solid rounded side panels, pill navigation and a play button that squares off while playing;
+      the Tauri app's choice of it comes over
+- [x] Appearance: Material You's M3 wavy seek line (player bar, mini player, theater; 05c307ce,
+      8054758d), its volume and Settings sliders, switches, the buttons' press morph and outline
+      colour, the shuffle and repeat pills (33be2269), filled inputs and selects, 28 px dialogs,
+      20 px popovers and its Settings rail, cards and tabs (25e265e3). Not ported: the seek line's
+      keyboard focus ring (no slider here takes focus)
 - [x] Appearance: font files, copied into the data folder so the original can move, named by
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the

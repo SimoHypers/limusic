@@ -1721,14 +1721,20 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
             })
             .into_any_element();
     }
-    let (primary, on_primary) = (cx.theme().primary, cx.theme().primary_foreground);
+    let material = theme::extra(cx).material;
+    let (primary, on_primary) = if material {
+        // `[data-card-play]`: a secondary squircle (D130).
+        (cx.theme().secondary, cx.theme().secondary_foreground)
+    } else {
+        (cx.theme().primary, cx.theme().primary_foreground)
+    };
     motion::reveal(
         div()
             .absolute()
             .bottom_2()
             .left_2()
             .size_8()
-            .rounded_full()
+            .map(|d| if material { d.rounded(px(14.)) } else { d.rounded_full() })
             .bg(primary)
             .shadow_lg()
             .flex()

@@ -709,7 +709,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap_3()
-            .child(widgets::range(id, state, false, true, cx))
+            .child(widgets::slider(id, state, false, true, cx))
             .child(
                 div()
                     .w(px(40.))

@@ -218,6 +218,10 @@ pub struct Theme {
     /// Application-wide caret blink behavior.
     #[serde(skip)]
     pub cursor_blink: gpui_base::input::CursorBlink,
+    /// LIMUSIC: Material You's `--outline` while its shapes are on (D130): switches, buttons,
+    /// fields, dialogs and popovers draw the app's `.theme-material` rules.
+    #[serde(skip)]
+    pub material: Option<Hsla>,
 }
 
 impl Default for Theme {
@@ -795,6 +799,7 @@ impl From<&ThemeColor> for Theme {
             sheet: SheetSettings::default(),
             motion: MotionTokens::default(),
             cursor_blink: gpui_base::input::CursorBlink::default(),
+            material: None,
         }
     }
 }

@@ -207,15 +207,17 @@ pub(super) fn label(text: String, cx: &App) -> Div {
 /// A bordered card of `children` with a hairline between each (`CARD`).
 pub(super) fn card(children: Vec<AnyElement>, cx: &App) -> Div {
     let theme = cx.theme();
-    let rule = theme.border.opacity(0.6);
+    // Material You's (`[data-settings-card]`, D130): 22px round, no border, fainter rules.
+    let material = theme::extra(cx).material;
+    let rule = theme.border.opacity(if material { 0.4 } else { 0.6 });
     let n = children.len();
     div()
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(theme::radius_xl())
+        .rounded(if material { px(22.) } else { theme::radius_xl() })
         .border_1()
-        .border_color(theme.border)
+        .border_color(if material { theme.transparent } else { theme.border })
         .bg(theme::extra(cx).card)
         .children(children.into_iter().enumerate().map(move |(i, c)| {
             div().when(i + 1 < n, |d| d.border_b_1().border_color(rule)).child(c)

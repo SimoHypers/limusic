@@ -563,7 +563,12 @@ impl Sidebar {
                 .flex()
                 .items_center()
                 .gap_2p5()
-                .rounded(crate::theme::radius_lg())
+                // Material You's `a[data-nav-item]` is 18px round (D130).
+                .rounded(if crate::theme::extra(cx).material {
+                    gpui::px(18.)
+                } else {
+                    crate::theme::radius_lg()
+                })
                 .cursor_pointer()
                 .bg(bg)
                 .children(guides(f.nest.depth, cx))

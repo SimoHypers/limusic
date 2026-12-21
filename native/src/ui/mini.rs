@@ -485,6 +485,8 @@ pub struct MiniPlayer {
     models: Models,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
+    /// Material You's seek line (D130), over the cover.
+    wave: Entity<super::wave::Wave>,
     /// A thumb is held: position ticks leave it alone until it is let go.
     seeking: bool,
     volume_held: bool,
@@ -583,11 +585,21 @@ impl MiniPlayer {
             }
         })
         .detach();
+        let wave = cx.new(|cx| {
+            super::wave::Wave::new(
+                models.playback.clone(),
+                seek.clone(),
+                super::wave::BAR,
+                true,
+                cx,
+            )
+        });
         MiniPlayer {
             state: nav::state(cx),
             models,
             seek,
             volume,
+            wave,
             seeking: false,
             volume_held: false,
             volume_hover: false,
@@ -1100,7 +1112,6 @@ impl Render for MiniPlayer {
             }
         } else {
             let art_tint = Tint::art();
-            let on_art = gpui::white().opacity(0.35);
             // Enough shade to keep white text readable over a bright cover, following the fade so
             // it never draws an edge of its own. Two pieces: GPUI's gradients take two stops.
             let (dark, half) = (gpui::black().opacity(0.72), gpui::black().opacity(0.58));
@@ -1174,8 +1185,7 @@ impl Render for MiniPlayer {
                             false,
                             self.volume_held,
                             true,
-                            primary,
-                            on_art,
+                            true,
                             cx,
                         )),
                 )
@@ -1241,18 +1251,12 @@ impl Render for MiniPlayer {
                 ))
                 .child(if live {
                     live_badge(cx).into_any_element()
+                } else if theme::extra(cx).material {
+                    gpui::AnyView::from(self.wave.clone())
+                        .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
+                        .into_any_element()
                 } else {
-                    range_in(
-                        "mini-seek",
-                        &self.seek,
-                        !can_seek,
-                        self.seeking,
-                        true,
-                        primary,
-                        on_art,
-                        cx,
-                    )
-                    .into_any_element()
+                    range_in("mini-seek", &self.seek, !can_seek, self.seeking, true, true, cx)
                 })
                 .child(square(
                     "mini-next",

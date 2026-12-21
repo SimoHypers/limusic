@@ -59,6 +59,8 @@ pub mod label;
 pub mod link;
 pub mod list;
 pub mod marker;
+/// LIMUSIC: Material You's shapes (D130).
+pub mod material;
 pub mod menu;
 pub mod message;
 pub mod message_scroller;

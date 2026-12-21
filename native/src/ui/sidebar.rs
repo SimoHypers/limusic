@@ -840,11 +840,30 @@ impl Sidebar {
             cx,
         );
         let hover = motion::Hover::new(&el, window, cx);
+        let material = crate::theme::extra(cx).material;
+        let mut squeeze = None;
         let theme = cx.theme();
         let (primary, fg, wash) =
             (theme.primary, theme.sidebar_foreground, theme.sidebar_accent.opacity(0.5));
+        // Material You lights the page's item as a secondary pill, with no bar beside it.
+        // `a[data-nav-item]`: 18px round, squeezing to 12 under a press.
+        let (fill, ink, radius) = if material {
+            let press = gpui_component::material::Press::new(motion::key(id, "press"), window, cx);
+            let t = gpui_component::material::ease(
+                motion::key(id, "squeeze"),
+                press.on,
+                260,
+                window,
+                cx,
+            );
+            squeeze = Some(press);
+            let theme = cx.theme();
+            (theme.secondary, theme.secondary_foreground, px(motion::lerp(18., 12., t)))
+        } else {
+            (primary.opacity(0.1), primary, crate::theme::radius_lg())
+        };
         let h = hover.t * (1. - lit);
-        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), primary, lit);
+        let color = motion::mix(motion::mix(fg.opacity(0.7), fg, h), ink, lit);
         let scale = if motion::still(cx) { 1. } else { motion::lerp(0.4, 1., grow) };
         let rail = self.rail;
         let item = div()
@@ -856,23 +875,16 @@ impl Sidebar {
             .items_center()
             .when(rail, |d| d.justify_center())
             .gap_3()
-            .rounded(crate::theme::radius_lg())
+            .rounded(radius)
             .text_sm()
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(if material && active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .cursor_pointer()
             .text_color(color)
-            .bg(primary.opacity(0.1 * lit))
+            .bg(fill.opacity(lit))
             .when(h > 0., |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(crate::theme::radius_lg())
-                        .bg(wash)
-                        .opacity(h),
-                )
+                d.child(div().absolute().inset_0().rounded(radius).bg(wash).opacity(h))
             })
-            .when(grow > 0., |d| {
+            .when(grow > 0. && !material, |d| {
                 d.child(
                     div().absolute().left_0().top_0().bottom_0().flex().items_center().child(
                         div()
@@ -891,6 +903,10 @@ impl Sidebar {
             item.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         } else {
             item.child(div().min_w_0().truncate().child(label))
+        };
+        let item = match squeeze {
+            Some(p) => p.track(item),
+            None => item,
         };
         hover.track(item)
     }
@@ -912,6 +928,25 @@ impl Sidebar {
     ) -> impl IntoElement {
         let b = button(id)
             .custom(ghost(color, cx))
+            .map(|b| {
+                // Material You's New playlist (`[data-nav-playlists] > button`, D130): a secondary
+                // pill, 16px round, squeezing to 10.
+                if id != "sb-new" || !crate::theme::extra(cx).material {
+                    return b;
+                }
+                let theme = cx.theme();
+                let (fill, ink) = (theme.secondary, theme.secondary_foreground);
+                let lit = fill.blend(ink.opacity(0.1));
+                b.custom(
+                    gpui_component::button::ButtonCustomVariant::new(cx)
+                        .color(theme.transparent)
+                        .foreground(ink)
+                        .hover(lit)
+                        .active(lit),
+                )
+                .bg(fill)
+                .squeeze(Some((px(16.), px(10.))))
+            })
             .icon(Icon::new(Hi(name)))
             .with_size(px(16. / 0.75))
             .size(px(28.))
@@ -1018,7 +1053,9 @@ impl Sidebar {
         let new_folder = |_: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             folders::open_new(None, None, window, cx)
         };
-        let head = div().mt_3().pt_3().border_t_1().border_color(border).flex().flex_col();
+        // Material You's rule over the playlists is fainter (`[data-nav-playlists]`, D130).
+        let rule = if crate::theme::extra(cx).material { border.opacity(0.5) } else { border };
+        let head = div().mt_3().pt_3().border_t_1().border_color(rule).flex().flex_col();
         if self.rail {
             return head
                 .items_center()
@@ -1685,6 +1722,8 @@ impl Render for Sidebar {
         self.tick_tree(window, cx);
         let theme = cx.theme();
         let (bg, border) = (theme.sidebar, theme.sidebar_border);
+        // Material You's frame runs on into the titlebar: no rule between them and the page.
+        let edge = !crate::theme::extra(cx).material;
         let player = self.panels.read(cx).player && self.now.0;
         let page = self.nav.read(cx).page.clone();
         let on = |p: Page| !player && page == p;
@@ -1750,7 +1789,7 @@ impl Render for Sidebar {
                 .size_full()
                 // On a narrow window the player bar's card spans the sidebar's foot (D72).
                 .pb(px(super::BAR_H));
-        div().size_full().bg(bg).border_r_1().border_color(border).child(
+        div().size_full().bg(bg).when(edge, |d| d.border_r_1()).border_color(border).child(
             div()
                 .size_full()
                 .p_3()

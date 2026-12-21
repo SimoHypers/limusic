@@ -69,6 +69,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wave;
 mod widgets;
 mod zoom;
 
@@ -1464,6 +1465,8 @@ impl Shell {
     ) -> gpui::Div {
         let theme = cx.theme();
         let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        // Material You's panel is a solid sheet rounded on its open side, with no rule.
+        let material = crate::theme::extra(cx).material;
         div()
             // The page goes on under a panel: without this, the cards and rows the panel covers
             // still take the pointer's hovers, and the hover layer draws them unseen.
@@ -1471,8 +1474,9 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .bg(crate::theme::extra(cx).card.opacity(0.95))
-            .border_l_1()
+            .bg(crate::theme::extra(cx).card.opacity(if material { 1. } else { 0.95 }))
+            .when(material, |d| d.rounded_l(px(SHEET_R)))
+            .when(!material, |d| d.border_l_1())
             .border_color(theme.border)
             .shadow_2xl()
             .child(
@@ -1484,7 +1488,7 @@ impl Shell {
                     .px_4()
                     .py_3()
                     .border_b_1()
-                    .border_color(theme.border)
+                    .border_color(theme.border.opacity(if material { 0.45 } else { 1. }))
                     .child(
                         div()
                             .font_family(crate::theme::heading())
@@ -1505,6 +1509,9 @@ impl Render for Shell {
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
         let muted = theme.muted_foreground;
+        // Material You sets the page in a frame of the sidebar's colour (`.theme-material`).
+        let material = crate::theme::extra(cx).material;
+        let frame = if material { theme.sidebar } else { bg };
         let fill = || StyleRefinement::default().flex_1().min_w_0().min_h_0().flex().flex_col();
         let playing = self.showing.is_some();
         let p = self.panels.read(cx);
@@ -1702,6 +1709,7 @@ impl Render for Shell {
             .relative()
             .flex()
             .flex_col()
+            .when(material, |d| d.bg(bg).rounded_tl(px(SHEET_R)))
             .child({
                 let origin = cx.global::<Ui>().hover.read(cx).origin.clone();
                 gpui::canvas(
@@ -1797,9 +1805,10 @@ impl Render for Shell {
                         .children(lyrics_panel)
                         .children(queue_panel),
                 )
-            });
+            })
+            .when(material, |d| d.child(sheet_corner(frame)));
 
-        self.root(bg, fg, cx)
+        self.root(frame, fg, cx)
             .child(crate::probe::mark())
             .child(titlebar)
             .child(
@@ -1843,6 +1852,38 @@ impl Render for Shell {
             .child(AnyView::from(self.autoscroll.clone()))
             .child(crate::probe::end())
     }
+}
+
+/// The corner of Material You's page sheet.
+const SHEET_R: f32 = 24.;
+
+/// Material You's page sheet: its top-left corner cut round in the frame's colour, over whatever
+/// the page paints there (a header's wash, Home's light). The sheet's own rounding clips nothing.
+fn sheet_corner(frame: gpui::Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let at = |x: f32, y: f32| gpui::point(b.origin.x + px(x), b.origin.y + px(y));
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(at(0., 0.));
+            path.line_to(at(SHEET_R, 0.));
+            path.arc_to(
+                gpui::point(px(SHEET_R), px(SHEET_R)),
+                px(0.),
+                false,
+                false,
+                at(0., SHEET_R),
+            );
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, frame);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size(px(SHEET_R))
 }
 
 #[cfg(test)]

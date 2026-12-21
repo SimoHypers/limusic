@@ -303,9 +303,9 @@ impl Settings {
                         .child(t("settings.themes.accent_artwork_note")),
                 )
             }));
-        // The tint shades the default palette's greys; every other preset brings its own.
+        // The tint shades the greys of the default palette and Material You; the others bring theirs.
         let tint = Row::new("settings.themes.background_color").wide_desc();
-        let tint = if preset == "default" {
+        let tint = if matches!(preset.as_str(), "default" | "material") {
             let h = self.look.draft.hue.unwrap_or_else(|| self.look.tint.read(cx).value().start());
             let fill = oklch(0.72, 0.1, h);
             tint.hint("settings.themes.tint_hint")
@@ -350,7 +350,7 @@ impl Settings {
                         cx,
                     )),
             )
-            .below(div().flex().child(widgets::range(
+            .below(div().flex().child(widgets::slider(
                 "radius",
                 &self.look.radius,
                 false,
@@ -1146,8 +1146,11 @@ impl Settings {
             .flex_col()
             .gap_3()
             .border_l_1()
-            .border_color(border)
-            .bg(theme.muted.opacity(0.3))
+            // Material You's aside is in the sidebar's colour with no rule (D130).
+            .map(|d| match crate::theme::extra(cx).material {
+                true => d.border_color(theme.transparent).bg(theme.sidebar),
+                false => d.border_color(border).bg(theme.muted.opacity(0.3)),
+            })
             .px_5()
             .py_5()
             .child(rows::label(t("settings.themes.preview"), cx).mb_0())
@@ -1439,12 +1442,16 @@ fn strip_slider(
     cx: &App,
 ) -> impl IntoElement {
     let pct = state.read(cx).percentage().end;
+    // Material You's thumb is its 6x22 pill bordered in the card's colour (D130), still filled with
+    // the colour it sits on, and its track 12px tall.
+    let material = crate::theme::extra(cx).material;
+    let card = Hsla { a: 1., ..crate::theme::extra(cx).card };
     BaseSlider::new(state).flex().w_full().items_center().child(
         SliderTrack::new(state).flex().items_center().h_6().w_full().child(
             SliderIndicator::new(state)
                 .relative()
                 .w_full()
-                .h(px(10.))
+                .h(px(if material { 12. } else { 10. }))
                 .child(
                     img(ImageSource::Render(track))
                         .absolute()
@@ -1454,7 +1461,20 @@ fn strip_slider(
                         .rounded_full()
                         .object_fit(ObjectFit::Fill),
                 )
-                .child(
+                .child(if material {
+                    SliderThumb::new(state)
+                        .absolute()
+                        .top(px(-5.))
+                        .left(relative(pct))
+                        .ml(px(-3.))
+                        .w(px(6.))
+                        .h(px(22.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(card)
+                        .cursor_pointer()
+                        .bg(fill)
+                } else {
                     SliderThumb::new(state)
                         .absolute()
                         .top(px(-4.))
@@ -1472,8 +1492,8 @@ fn strip_slider(
                                 .border_2()
                                 .border_color(gpui::white())
                                 .bg(fill),
-                        ),
-                ),
+                        )
+                }),
         ),
     )
 }
