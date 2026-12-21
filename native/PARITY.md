@@ -606,6 +606,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] About: Check for updates, which says "up to date" only after a check answered, and the
       update banner switch (shared with the Tauri app). No beta switch: one channel (D86, 5d3a7e2b)
 - [x] Appearance: Adapt colors to artwork (e81afa66, D75)
+- [x] Appearance: Material You (cdaead08, D130): the preset's palette, reseeded by the accent or the
+      cover; its frame (titlebar and sidebar in one colour, the page a sheet with a rounded corner),
+      solid rounded side panels, pill navigation and a play button that squares off while playing;
+      the Tauri app's choice of it comes over
+- [ ] Appearance: Material You's M3 wavy seek bar (player bar, mini player, theater), M3 switches
+      and sliders, the buttons' press morph, filled inputs and 28 px dialogs
 - [x] Appearance: font files, copied into the data folder so the original can move, named by
       the family inside the file (weights of one family join one entry) (0f4ae4a6). No WOFF yet
 - [x] Appearance: Interface scale, the web's stepper, its plus greyed out with the reason where the
