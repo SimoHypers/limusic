@@ -114,6 +114,15 @@ pub async fn try_native(
     if !can_switch(&app) {
         return Err("this install cannot switch by itself".into());
     }
+    // A copy that is still installed (on Windows Back leaves it in place) is started as it is:
+    // downloading it again would only reinstall it over itself. Its own updater keeps it current.
+    if let Some(exe) = installed(state.db.get_setting(EXE_KEY)) {
+        if start_switched(&exe).is_ok() {
+            state.db.set_setting(FRONT_KEY, "native");
+            app.exit(0);
+            return Ok(());
+        }
+    }
     let builder = app.updater_builder();
     // Windows: the plugin ends this process once the setup runs, after this hook: the row goes in
     // only once the setup is unpacked and starting. A setup that then fails leaves `native_exe`
@@ -320,8 +329,16 @@ fn own_launch_path() -> Option<PathBuf> {
     Some(exe)
 }
 
-/// Starts the native copy just put in our place. It waits for this process to exit.
-#[cfg(not(windows))]
+/// The native copy `native_exe` names, when it still exists apart from this one. Only a build
+/// that knows the switch writes the row, so it waits for us as `start_switched` asks. On Linux
+/// and macOS Back puts this app at that path, which then names us and is not reused.
+fn installed(exe: Option<String>) -> Option<PathBuf> {
+    let exe = PathBuf::from(exe?).canonicalize().ok()?;
+    let ours = own_launch_path().and_then(|p| p.canonicalize().ok());
+    (ours.as_ref() != Some(&exe)).then_some(exe)
+}
+
+/// Starts the native copy at `target`. It waits for this process to exit.
 fn start_switched(target: &Path) -> std::io::Result<()> {
     let pid = std::process::id().to_string();
     #[cfg(target_os = "macos")]
@@ -464,6 +481,19 @@ mod tests {
         assert_eq!(self_check(&ours, fine), Ok(()));
         assert!(self_check(&ours, b"#!/bin/sh\nexit 0\n").is_err(), "no version line");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "the probe is gone");
+    }
+
+    #[test]
+    fn an_installed_copy_is_reused_unless_it_is_gone_or_this_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let beta = dir.path().join("limusic-native.exe");
+        std::fs::write(&beta, b"").unwrap();
+        let path = |p: &Path| Some(p.to_string_lossy().into_owned());
+        assert_eq!(installed(path(&beta)), beta.canonicalize().ok());
+        assert_eq!(installed(path(&dir.path().join("uninstalled.exe"))), None);
+        assert_eq!(installed(None), None, "never switched");
+        let ours = std::env::current_exe().unwrap();
+        assert_eq!(installed(path(&ours)), None, "Back put this app at its path");
     }
 
     #[test]
