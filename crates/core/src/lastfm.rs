@@ -429,6 +429,9 @@ struct Scrobbler {
     /// Epoch secs when the current track started — the scrobble's `timestamp` / `listened_at`.
     started_at: u64,
     duration: f64,
+    /// Seconds of this track actually played, and the last position tick they were counted from.
+    heard: f64,
+    last_pos: Option<f64>,
     scrobbled: bool,
 }
 
@@ -448,6 +451,8 @@ impl Scrobbler {
             track: None,
             started_at: 0,
             duration: 0.0,
+            heard: 0.0,
+            last_pos: None,
             scrobbled: false,
         }
     }
@@ -467,6 +472,8 @@ impl Scrobbler {
                 }
                 self.started_at = now_secs();
                 self.duration = 0.0;
+                self.heard = 0.0;
+                self.last_pos = None;
                 self.scrobbled = false;
                 self.now_playing().await;
             }
@@ -481,7 +488,10 @@ impl Scrobbler {
             }
             Msg::Duration(secs) => self.duration = secs,
             Msg::Position(pos) => {
-                if !self.scrobbled && crosses_threshold(pos, self.duration, &self.cfg) {
+                if let Some(last) = self.last_pos.replace(pos) {
+                    self.heard += heard_step(last, pos);
+                }
+                if !self.scrobbled && crosses_threshold(self.heard, self.duration, &self.cfg) {
                     self.scrobbled = true; // latch even on failure — never re-fire per tick
                     self.scrobble().await;
                 }
@@ -766,35 +776,29 @@ fn split_title(title: &str) -> Option<(String, String)> {
 /// full byline creates one artist literally named "Artist A, Artist B": dead page, split stats,
 /// and no match against the real album.
 ///
-/// Cuts at "," always. "&" only when `strict`, the sub-setting: a joint act ("Future & Metro
-/// Boomin") is usually a real Last.fm artist with its own page, so cutting it misattributes every
-/// one of its tracks, and the same goes for a duo whose name simply contains "&" (Simon &
-/// Garfunkel). Users who want every play on one artist opt into that trade. "feat." needs no
-/// handling either way, YouTube Music puts features in the track title, which is also where
-/// Last.fm wants them.
+/// Cuts at "," always, and at whatever unlinked run sits between two linked artists in `runs`:
+/// that is YouTube saying they are two artists, in any language ("Calvin Harris & Rihanna",
+/// "underscores y Jane Remover" in Spanish, #439), without a word list to keep up. A duo with "&"
+/// in its name is one linked run (Simon & Garfunkel) and stays whole (#650).
 ///
-/// "&" is only YouTube's English. It answers in the app's language (#274) and joins the last two
-/// artists with that language's word: "underscores y Jane Remover" in Spanish (#439). So strict
-/// also cuts at whatever unlinked run sits between two linked artists in `runs`, which is the
-/// joiner in any language without a word list to keep up.
-///
-/// This runs on the string, not on `artist_runs`, because the runs are gone exactly where this is
-/// needed most: `backfill_metadata` clears them whenever it repairs the byline from
-/// `videoDetails.author`, and a Listen Together guest's queue never had them. Without runs only
-/// "&" cuts.
+/// A bare "&" with no runs to say which kind it is cuts only when `strict`, the sub-setting. The
+/// runs are gone exactly where this is needed most: `backfill_metadata` clears them whenever it
+/// repairs the byline from `videoDetails.author`, and a Listen Together guest's queue never had
+/// them. "feat." needs no handling, YouTube Music puts features in the track title, which is also
+/// where Last.fm wants them.
 // ponytail: separator scan. A real credit parser only if users report bylines it gets wrong.
 fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
     let mut cuts = vec![","];
     if strict {
         cuts.push("&");
-        let linked = |r: &ArtistRun| r.id.is_some();
-        cuts.extend(
-            runs.windows(3)
-                .filter(|w| linked(&w[0]) && !linked(&w[1]) && linked(&w[2]))
-                .map(|w| w[1].text.as_str())
-                .filter(|j| !j.trim().is_empty()),
-        );
     }
+    let linked = |r: &ArtistRun| r.id.is_some();
+    cuts.extend(
+        runs.windows(3)
+            .filter(|w| linked(&w[0]) && !linked(&w[1]) && linked(&w[2]))
+            .map(|w| w[1].text.as_str())
+            .filter(|j| !j.trim().is_empty()),
+    );
     // A cut inside a linked run is part of one artist's name: "Macklemore & Ryan Lewis" and
     // "Tyler, The Creator" are one channel each (#650). Runs are in byline order.
     let mut linked = Vec::new();
@@ -822,7 +826,7 @@ fn primary_artist(artists: &str, strict: bool, runs: &[ArtistRun]) -> String {
     }
 }
 
-/// When the scrobble fires, in seconds into the track: `percent` of it or `minutes` in, whichever
+/// When the scrobble fires, in seconds of the track heard: `percent` of it or `minutes`, whichever
 /// comes first. `None` means never: tracks under 30s don't scrobble (Last.fm's floor), and with the
 /// minutes cap off a track of unknown length has nothing to time from yet.
 pub fn scrobble_at(duration: f64, cfg: &ScrobbleConfig) -> Option<f64> {
@@ -838,8 +842,21 @@ pub fn scrobble_at(duration: f64, cfg: &ScrobbleConfig) -> Option<f64> {
     Some(share.min(cap)).filter(|at| at.is_finite())
 }
 
-fn crosses_threshold(pos: f64, duration: f64, cfg: &ScrobbleConfig) -> bool {
-    scrobble_at(duration, cfg).is_some_and(|at| pos >= at)
+fn crosses_threshold(heard: f64, duration: f64, cfg: &ScrobbleConfig) -> bool {
+    scrobble_at(duration, cfg).is_some_and(|at| heard >= at)
+}
+
+/// The playback between two position ticks, in song seconds. Last.fm counts time played, not where
+/// the playhead is, so a jump counts nothing: a seek past the mark, a queue resumed at 3:00 (last
+/// session already scrobbled it), a Listen Together guest joining late, a stale tick of the track
+/// before. Ticks come about once a second, two at most, at up to 2x speed.
+fn heard_step(last: f64, pos: f64) -> f64 {
+    let step = pos - last;
+    if step > 0.0 && step <= 5.0 {
+        step
+    } else {
+        0.0
+    }
 }
 
 // --- API plumbing ---------------------------------------------------------------------------
@@ -1255,7 +1272,7 @@ mod tests {
     fn primary_artist_cuts_at_commas_and_only_at_ampersands_when_strict() {
         assert_eq!(primary_artist("Artist A, Artist B", false, &[]), "Artist A");
         assert_eq!(primary_artist("Kendrick Lamar,SZA", false, &[]), "Kendrick Lamar");
-        // A joint act stays whole until the user opts into the strict cut.
+        // With no runs to say it is two artists, "&" stays whole until the user opts into strict.
         assert_eq!(primary_artist("Future & Metro Boomin", false, &[]), "Future & Metro Boomin");
         assert_eq!(primary_artist("Future & Metro Boomin", true, &[]), "Future");
         assert_eq!(primary_artist("Simon&Garfunkel", true, &[]), "Simon");
@@ -1269,16 +1286,20 @@ mod tests {
     }
 
     /// #439: YouTube in Spanish writes "y" where English writes "&". The runs say which word it
-    /// used; the string alone doesn't.
+    /// used; the string alone doesn't. Two linked artists are two artists, strict or not: "Calvin
+    /// Harris & Rihanna" with only the main switch on went out whole (native test group).
     #[test]
-    fn primary_artist_strict_cuts_at_youtubes_own_joiner() {
+    fn primary_artist_cuts_at_youtubes_own_joiner() {
         let run =
             |text: &str, id: Option<&str>| ArtistRun { text: text.into(), id: id.map(Into::into) };
         let runs =
             [run("underscores", Some("UC1")), run(" y ", None), run("Jane Remover", Some("UC2"))];
         let byline = "underscores y Jane Remover";
         assert_eq!(primary_artist(byline, true, &runs), "underscores");
-        assert_eq!(primary_artist(byline, false, &runs), byline);
+        assert_eq!(primary_artist(byline, false, &runs), "underscores");
+        let runs =
+            [run("Calvin Harris", Some("UC1")), run(" & ", None), run("Rihanna", Some("UC2"))];
+        assert_eq!(primary_artist("Calvin Harris & Rihanna", false, &runs), "Calvin Harris");
         assert_eq!(primary_artist(byline, true, &[]), byline);
         // Only a run between two linked artists is a joiner: an unlinked name is not.
         let runs = [run("A", Some("UC1")), run(" y B", None)];
@@ -1303,6 +1324,18 @@ mod tests {
         assert_eq!(primary_artist("Kool & The Gang & Someone", true, &runs), "Kool & The Gang");
         let runs = [run("Kool & The Gang", Some("UC1")), run(", ", None), run("B", Some("UC2"))];
         assert_eq!(primary_artist("Kool & The Gang, B", true, &runs), "Kool & The Gang");
+    }
+
+    /// Only steady playback counts toward the scrobble: no jump, backwards or forwards.
+    #[test]
+    fn heard_time_skips_seeks_and_resumes() {
+        let mut heard = 0.0;
+        // Resumed at 3:00, then a seek back, a stale tick of the last track, and a seek ahead.
+        for (last, pos) in [(180.0, 181.0), (181.0, 20.0), (20.0, 22.5), (22.5, 250.0), (5.0, 6.0)]
+        {
+            heard += heard_step(last, pos);
+        }
+        assert_eq!(heard, 4.5);
     }
 
     #[test]

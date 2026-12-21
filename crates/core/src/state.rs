@@ -4058,7 +4058,11 @@ impl AppState {
                 && self.db.get_setting("track_notifications_focused").as_deref() == Some("true");
             self.app.notify_track(&item.title, &item.artists, even_focused);
         }
-        self.lastfm.set_track(item);
+        // Same for Last.fm: a restored track announced as "now playing" puts a song nobody started
+        // on the user's public profile. Pressing play runs `start_current`, which lands here again.
+        if stream_client != "restored" {
+            self.lastfm.set_track(item);
+        }
         // New track ⇒ let the next position tick through immediately instead of waiting out the
         // ~1s throttle, so a restored seek position (and the play-state self-heal) lands at once.
         self.last_media_push.store(0, Ordering::Relaxed);
