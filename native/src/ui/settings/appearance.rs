@@ -1146,8 +1146,11 @@ impl Settings {
             .flex_col()
             .gap_3()
             .border_l_1()
-            .border_color(border)
-            .bg(theme.muted.opacity(0.3))
+            // Material You's aside is in the sidebar's colour with no rule (D130).
+            .map(|d| match crate::theme::extra(cx).material {
+                true => d.border_color(theme.transparent).bg(theme.sidebar),
+                false => d.border_color(border).bg(theme.muted.opacity(0.3)),
+            })
             .px_5()
             .py_5()
             .child(rows::label(t("settings.themes.preview"), cx).mb_0())

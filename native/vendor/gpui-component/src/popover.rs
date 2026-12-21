@@ -358,6 +358,11 @@ impl RenderOnce for Popover {
                     })
                     .children(children)
                     .refine_style(&style)
+                    // LIMUSIC: Material You's popovers are 20px round (the app's D130), whatever
+                    // the caller asked.
+                    .when(appearance && cx.theme().material.is_some(), |this| {
+                        this.rounded(px(20.))
+                    })
                     .when(arrow, |this| {
                         this.child(
                             canvas(

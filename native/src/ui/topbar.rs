@@ -129,6 +129,8 @@ fn plain(
             .items_center()
             .justify_center()
             .bg(theme.accent.opacity(t))
+            // Material You's titlebar buttons are pills (D130).
+            .when(crate::theme::extra(cx).material, |d| d.rounded_full())
             .when(!on, |d| d.opacity(0.25))
             .when(on, |d| d.cursor_pointer())
             .tooltip(move |window, cx| {

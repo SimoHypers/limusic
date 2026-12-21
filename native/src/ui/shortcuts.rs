@@ -475,7 +475,15 @@ fn face(
     let theme = cx.theme();
     let (bg, fg, muted, primary) =
         (theme.background, theme.foreground, theme.muted_foreground, theme.primary);
-    let radius = theme::radius_lg();
+    // Material You's tile (`[data-pick-tile]`, D130): 16px round on the card, the popover under
+    // the pointer.
+    let material = theme::extra(cx).material;
+    let radius = if material { px(16.) } else { theme::radius_lg() };
+    let tint = if material {
+        motion::mix(theme::extra(cx).card, theme.popover, look.t)
+    } else {
+        fg.opacity(0.05 + 0.03 * look.t)
+    };
     let round = item.kind == "artist";
     let side = if round { TILE_H - 16. } else { TILE_H };
     let art_radius = if round { px(side / 2.) } else { radius };
@@ -560,7 +568,7 @@ fn face(
         // Opaque over the tile it covers; over Home's header light the layer paints the base (D24).
         .when(!live && !hover::under(), |d| d.bg(bg))
         .when(live, |d| d.cursor_pointer().on_click(move |_, _, cx| cards::open_item(&open, cx)))
-        .child(div().absolute().inset_0().rounded(radius).bg(fg.opacity(0.05 + 0.03 * look.t)))
+        .child(div().absolute().inset_0().rounded(radius).bg(tint))
         .child(div().absolute().inset_0().rounded(radius).bg(wash))
         .child(cover_box)
         // Clear of the ⋯, which fades in over the tile's end.

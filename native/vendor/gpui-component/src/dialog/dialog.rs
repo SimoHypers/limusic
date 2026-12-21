@@ -785,6 +785,11 @@ impl RenderOnce for Dialog {
                                         .pb(paddings.bottom)
                                         .gap(paddings.top.max(px(8.)))
                                         .refine_style(&self.style)
+                                        // LIMUSIC: Material You's dialogs are 28px round (the
+                                        // app's D130).
+                                        .when(cx.theme().material.is_some(), |this| {
+                                            this.rounded(px(28.))
+                                        })
                                         .px_0()
                                         .occlude()
                                         .w(width)

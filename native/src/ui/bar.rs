@@ -671,7 +671,8 @@ impl Render for PlayerBar {
             (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
 
         // The old cover stays until the new one has loaded, then fades over it.
-        let r = theme::radius_lg();
+        // Material You's `[data-player-art]` is 14px round (D130).
+        let r = if theme::extra(cx).material { px(14.) } else { theme::radius_lg() };
         let easing = motion::hover_curve();
         let art = match &now {
             Some(s) => motion::crossfade(
@@ -1241,9 +1242,13 @@ impl Render for PlayerBar {
             .items_center()
             .gap_4()
             .px_3()
-            .rounded(theme::radius_2xl())
-            .border_1()
-            .border_color(primary.opacity(EDGE))
+            // Material You's bar (`[data-player-bar]`, D130): 24px round, no edge.
+            .map(|d| match theme::extra(cx).material {
+                true => d.rounded(px(24.)).border_1().border_color(gpui::transparent_black()),
+                false => {
+                    d.rounded(theme::radius_2xl()).border_1().border_color(primary.opacity(EDGE))
+                }
+            })
             .bg(card)
             .shadow(vec![
                 gpui::BoxShadow {
