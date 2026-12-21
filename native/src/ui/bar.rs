@@ -200,7 +200,7 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
 
 /// Where the song is, in song seconds: mpv's last position, run on at the tempo for at most
 /// [`HOLD`] while it plays.
-fn coasted(pb: &Playback) -> f64 {
+pub(super) fn coasted(pb: &Playback) -> f64 {
     if !pb.playing {
         return pb.position;
     }
@@ -356,6 +356,8 @@ fn bare(
         .icon(Icon::new(Hi(name)))
         .with_size(px(icon_px / 0.75))
         .size(px(32.))
+        // Material You's player bar: 16px corners squeezing to 9 (D130).
+        .squeeze(Some((px(16.), px(9.))))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
@@ -404,6 +406,21 @@ fn mode(
         cx,
     );
     let primary = cx.theme().primary;
+    // Material You's pressed mode (`aria-pressed`): a secondary 10px pill in place of the dot.
+    if theme::extra(cx).material {
+        let theme = cx.theme();
+        let (fill, ink) = (theme.secondary, theme.secondary_foreground);
+        let wash = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+        let b = bare(id, name, icon_px, motion::mix(rest, ink, t), cx, on_click)
+            .custom(
+                ghost(motion::mix(rest, ink, t), cx)
+                    .hover(motion::mix(wash, fill, t))
+                    .active(motion::mix(theme.muted, fill, t)),
+            )
+            .squeeze(Some((px(motion::lerp(16., 10., t)), px(9.))))
+            .when(t > 0., |b| b.bg(fill.opacity(t)));
+        return hint(id, label, keys, b);
+    }
     let face = div()
         .relative()
         .child(bare(id, name, icon_px, motion::mix(rest, primary, t), cx, on_click))
@@ -470,6 +487,8 @@ pub struct SeekRow {
     /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
     /// second, and a fill that waited for it moved in visible hops.
     coast: Option<Task<()>>,
+    /// Material You's line (D130), which runs its own clock in place of the fill's.
+    wave: Entity<super::wave::Wave>,
 }
 
 impl SeekRow {
@@ -515,14 +534,17 @@ impl SeekRow {
             }
         })
         .detach();
-        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None }
+        let wave = cx.new(|cx| {
+            super::wave::Wave::new(playback.clone(), seek.clone(), super::wave::BAR, false, cx)
+        });
+        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None, wave }
     }
 
     /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
     /// paused bar asks for no frames.
     fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pb = self.playback.read(cx);
-        if !(pb.playing && pb.duration > 0. && !pb.live) {
+        if !(pb.playing && pb.duration > 0. && !pb.live) || theme::extra(cx).material {
             self.coast = None;
         } else if self.coast.is_none() {
             self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
@@ -583,16 +605,13 @@ impl Render for SeekRow {
             }))
             // Fixed slots for the times, or the bar twitches as the position ticks.
             .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
-            .child(range_in(
-                "seek",
-                &self.seek,
-                !can_seek,
-                self.seeking,
-                thumb,
-                cx.theme().primary,
-                cx.theme().muted,
-                cx,
-            ))
+            .child(if theme::extra(cx).material {
+                AnyView::from(self.wave.clone())
+                    .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
+                    .into_any_element()
+            } else {
+                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, false, cx)
+            })
             .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
     }
 }
@@ -652,7 +671,8 @@ impl Render for PlayerBar {
             (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
 
         // The old cover stays until the new one has loaded, then fades over it.
-        let r = theme::radius_lg();
+        // Material You's `[data-player-art]` is 14px round (D130).
+        let r = if theme::extra(cx).material { px(14.) } else { theme::radius_lg() };
         let easing = motion::hover_curve();
         let art = match &now {
             Some(s) => motion::crossfade(
@@ -729,6 +749,19 @@ impl Render for PlayerBar {
             window,
             cx,
         );
+        // Material You's play button: a circle that squares off while playing (`.theme-material`).
+        let round = theme::extra(cx).material.then(|| {
+            let t = motion::follow(
+                "bar-shape",
+                playing,
+                motion::slow(cx),
+                motion::moving(cx),
+                false,
+                window,
+                cx,
+            );
+            px(motion::lerp(PLAY / 2., PLAY / 3., t))
+        });
 
         let saved = song
             .as_ref()
@@ -985,6 +1018,8 @@ impl Render for PlayerBar {
             button("toggle")
                 .primary()
                 .size(px(PLAY))
+                .when_some(round, |b, r| b.rounded(r))
+                .squeeze(round.map(|r| (r, px(PLAY * 10. / 42.))))
                 // The kit pads a button with children as a labelled one (10 px a side), which
                 // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
                 .p_0()
@@ -1207,9 +1242,13 @@ impl Render for PlayerBar {
             .items_center()
             .gap_4()
             .px_3()
-            .rounded(theme::radius_2xl())
-            .border_1()
-            .border_color(primary.opacity(EDGE))
+            // Material You's bar (`[data-player-bar]`, D130): 24px round, no edge.
+            .map(|d| match theme::extra(cx).material {
+                true => d.rounded(px(24.)).border_1().border_color(gpui::transparent_black()),
+                false => {
+                    d.rounded(theme::radius_2xl()).border_1().border_color(primary.opacity(EDGE))
+                }
+            })
             .bg(card)
             .shadow(vec![
                 gpui::BoxShadow {

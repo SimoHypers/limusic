@@ -437,53 +437,74 @@ impl Settings {
             cx,
         );
         let theme = cx.theme();
-        let pill = div()
-            .absolute()
-            .top(px(y))
-            .left_0()
-            .w_full()
-            .h(px(36.))
-            .rounded(theme::radius_lg())
-            .bg(theme.background)
-            .border_1()
-            .border_color(border.opacity(0.7))
-            .shadow_xs()
-            .opacity(shown);
-        let view = cx.entity().downgrade();
-        let tabs =
-            Tab::ALL.into_iter().enumerate().map(|(i, tab)| {
-                let active = !searching && tab == self.tab;
-                let view = view.clone();
-                motion::hovered(("settings-tab", i), move |h, _, cx| {
-                    let theme = cx.theme();
-                    let (fg, muted, primary) =
-                        (theme.foreground, theme.muted_foreground, theme.primary);
-                    let t = if active { 1. } else { h.t };
-                    let el =
-                        div()
-                            .id(("settings-tab", i))
-                            .h(px(36.))
-                            .flex_none()
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .rounded(theme::radius_lg())
-                            .cursor_pointer()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(motion::mix(muted, fg, t))
-                            .when(!active, |d| d.bg(fg.opacity(0.05 * h.t)))
-                            .child(widgets::icon(tab.icon()).size(px(17.)).flex_none().text_color(
-                                if active { primary } else { motion::mix(muted, fg, t) },
-                            ))
-                            .child(div().truncate().child(tab.label()))
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| this.go(tab, window, cx));
-                            });
-                    h.track(el).into_any_element()
-                })
+        // Material You's rail (`[data-settings-nav]`, D130): in the sidebar's colour, the open tab
+        // a secondary pill, every tab 20px round squeezing to 12 under a press.
+        let material = crate::theme::extra(cx).material;
+        let pill =
+            div().absolute().top(px(y)).left_0().w_full().h(px(36.)).opacity(shown).map(|d| {
+                match material {
+                    true => d.rounded(px(20.)).bg(theme.secondary),
+                    false => d
+                        .rounded(theme::radius_lg())
+                        .bg(theme.background)
+                        .border_1()
+                        .border_color(border.opacity(0.7))
+                        .shadow_xs(),
+                }
             });
+        let view = cx.entity().downgrade();
+        let tabs = Tab::ALL.into_iter().enumerate().map(|(i, tab)| {
+            let active = !searching && tab == self.tab;
+            let view = view.clone();
+            motion::hovered(("settings-tab", i), move |h, window, cx| {
+                let press = material.then(|| {
+                    gpui_component::material::Press::new(("settings-tab-press", i), window, cx)
+                });
+                let squeeze = press.as_ref().map(|p| {
+                    let id = ("settings-tab-squeeze", i);
+                    gpui_component::material::ease(id, p.on, 260, window, cx)
+                });
+                let theme = cx.theme();
+                let (fg, muted, primary) = match material {
+                    true => (theme.foreground, theme.muted_foreground, theme.secondary_foreground),
+                    false => (theme.foreground, theme.muted_foreground, theme.primary),
+                };
+                let t = if active { 1. } else { h.t };
+                let ink = if material && active { primary } else { motion::mix(muted, fg, t) };
+                let el =
+                    div()
+                        .id(("settings-tab", i))
+                        .h(px(36.))
+                        .flex_none()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .rounded(match squeeze {
+                            Some(s) => px(motion::lerp(20., 12., s)),
+                            None => theme::radius_lg(),
+                        })
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ink)
+                        .when(!active, |d| d.bg(fg.opacity(0.05 * h.t)))
+                        .child(
+                            widgets::icon(tab.icon()).size(px(17.)).flex_none().text_color(
+                                if active { primary } else { motion::mix(muted, fg, t) },
+                            ),
+                        )
+                        .child(div().truncate().child(tab.label()))
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| this.go(tab, window, cx));
+                        });
+                let el = match press {
+                    Some(p) => p.track(el),
+                    None => el,
+                };
+                h.track(el).into_any_element()
+            })
+        });
         let theme = cx.theme();
         let kbd = div()
             .rounded(theme::radius_md())
@@ -509,9 +530,13 @@ impl Settings {
             .flex_col()
             .p_3()
             .border_r_1()
-            .border_color(border)
-            .bg(theme.muted.opacity(0.4))
-            .rounded_l(theme::radius_4xl())
+            .map(|d| match material {
+                true => d.border_color(theme.transparent).bg(theme.sidebar).rounded_l(px(28.)),
+                false => d
+                    .border_color(border)
+                    .bg(theme.muted.opacity(0.4))
+                    .rounded_l(theme::radius_4xl()),
+            })
             .child(
                 div()
                     .px_3()
@@ -573,7 +598,11 @@ impl Settings {
             .flex_col()
             .justify_center()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.border.opacity(if crate::theme::extra(cx).material {
+                0.4
+            } else {
+                1.
+            }))
             .px_6()
             .pr(px(56.))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))

@@ -645,7 +645,7 @@ pub(super) fn row_face_with(
         .flex()
         .items_center()
         .gap_3()
-        .rounded(theme::radius_lg())
+        .rounded(if theme::extra(cx).material { px(14.) } else { theme::radius_lg() })
         .when(live, |d| d.cursor_pointer())
         // A ticked row is tinted (`bg-primary/15`), the hover wash over it.
         .map(|d| match (base, opts.select == Some(true)) {

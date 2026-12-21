@@ -333,7 +333,10 @@ impl RenderOnce for Popover {
             .and_then(gpui::Fill::color)
             .unwrap_or_else(|| cx.theme().popover.into());
         let ring = popover_ring(cx);
-        let radius = cx.theme().radius;
+        // LIMUSIC: Material You's popovers are 20px round (the app's D130), whatever the caller
+        // asked; the arrow keeps clear of the same corner.
+        let round = (self.appearance && cx.theme().material.is_some()).then(|| px(20.));
+        let radius = round.unwrap_or(cx.theme().radius);
         let appearance = self.appearance;
         let style = self.style;
         let children = self.children;
@@ -358,6 +361,7 @@ impl RenderOnce for Popover {
                     })
                     .children(children)
                     .refine_style(&style)
+                    .when_some(round, |this, r| this.rounded(r))
                     .when(arrow, |this| {
                         this.child(
                             canvas(

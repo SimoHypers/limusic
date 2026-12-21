@@ -1662,7 +1662,7 @@ impl Editor {
                     .gap_3()
                     .w(px(220.))
                     .child(small_label(t("lyrics_editor.speed")))
-                    .child(widgets::range("editor-speed", &self.speed_state, false, false, cx))
+                    .child(widgets::slider("editor-speed", &self.speed_state, false, false, cx))
                     .child(
                         div()
                             .flex_none()
