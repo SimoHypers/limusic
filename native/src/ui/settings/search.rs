@@ -598,7 +598,8 @@ fn matches(query: &str) -> Vec<Entry> {
             if !terms.iter().all(|w| hay.contains(w)) {
                 return None;
             }
-            let name = t(e.title).to_lowercase();
+            // Without the mark that keeps an Arabic title opening in Latin right to left.
+            let name = t(e.title).trim_start_matches('\u{200F}').to_lowercase();
             let rank = if name == q {
                 0
             } else if name.starts_with(&q) {

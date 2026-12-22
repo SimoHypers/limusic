@@ -841,8 +841,17 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Which way a text reads is the text's own, not the interface's:** `gpui::reads_right_to_left`
   (its first letter). Never set a direction or an alignment on a title because of the language of
   the app (D132, 2026-12-22).
+- **Arabic and Hebrew over several rows go to the right edge by themselves**, and so do text fields;
+  one row stays where the layout put it, beside its cover. Give text no alignment for it (lyric lines
+  are the one place that does). Painting text by hand, take each line's alignment from
+  `TextLayout::line_aligns` (D134, 2026-12-22).
+- **A translated string can open with U+200F**, which draws nothing: `i18n::init` puts it before
+  Arabic that opens with a Latin word or a `{placeholder}`. Comparing, sorting or searching what
+  `t()` returns, trim it (D134, 2026-12-22).
+- **Arabic writes days and months whole.** A label that counts on "Mon" or "Nov" being short needs
+  room for it: `whole_names` in `stats.rs` (2026-12-22).
 - **Look at a screen in a language the picker does not offer yet:** a debug build started with
-  `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json` draws that file's strings. Dates and what YouTube
+  `LIMUSIC_CATALOG=../ui/src/lib/locales/he.json` draws that file's strings. Dates and what YouTube
   sends keep following the language in Settings (2026-12-22).
 - **A test that shapes text asks the text system itself, not a headless platform** (`Shaper::new` in
   `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test

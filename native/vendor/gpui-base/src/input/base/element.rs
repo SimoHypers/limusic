@@ -1057,12 +1057,8 @@ impl<M: InputModeKind> TextElement<M> {
         if let Some(deferred_scroll_offset) = state.deferred_scroll_offset {
             scroll_offset = deferred_scroll_offset;
         }
-        scroll_offset.x = clamp_horizontal_scroll_offset(
-            scroll_offset.x,
-            scroll_size.width,
-            bounds.size.width,
-            last_layout.text_align,
-        );
+        scroll_offset.x =
+            last_layout.clamp_scroll_x(scroll_offset.x, scroll_size.width, bounds.size.width);
         for info in &mut cursor_infos {
             info.bounds.origin.x += scroll_offset.x;
             // Right-aligned text keeps the caret inside the viewport edge.
@@ -1124,8 +1120,8 @@ impl<M: InputModeKind> TextElement<M> {
             .zip(last_layout.lines.iter())
         {
             let mut offset = line_offset;
-            let alignment = last_layout.alignment_offset(line.longest_width);
             for (row, shaped) in line.wrapped_lines.iter().enumerate() {
+                let alignment = last_layout.alignment_offset(line, shaped.width);
                 let end = offset + shaped.len;
                 let start_ix = range.start.max(offset);
                 let end_ix = range.end.min(end);
@@ -1919,7 +1915,7 @@ impl<M: InputModeKind> TextElement<M> {
                 {
                     let indent = if rows > 1 { line.wrap_indent } else { px(0.) };
                     let end =
-                        last_layout.alignment_offset(line.longest_width) + indent + last.width;
+                        last_layout.alignment_offset(line, last.width) + indent + last.width;
                     folded.push((buffer_line, offset_y, rows, end));
                 }
                 offset_y += rows * line_height;
@@ -2688,6 +2684,8 @@ impl<M: InputModeKind> TextElement<M> {
         // This is separate from the visible_text offset because runs from highlight_lines
         // only cover visible (non-folded) lines.
         let mut run_offset = 0;
+        // LIMUSIC: how the visible line before this one reads.
+        let mut above_right_to_left = None;
 
         for (vi, &buffer_line) in last_layout.visible_buffer_lines.iter().enumerate() {
             let line_text: String = display_text.slice_line(buffer_line).into();
@@ -2700,8 +2698,18 @@ impl<M: InputModeKind> TextElement<M> {
 
             let mut wrapped_lines: SmallVec<[ShapedLine; 1]> = SmallVec::with_capacity(1);
             let mut line_has_background = false;
-            // LIMUSIC: every row reads in the direction of the line it is a part of.
-            let right_to_left = gpui::reads_right_to_left(&line_text);
+            // LIMUSIC: every row reads in the direction of the line it is a part of, and an empty
+            // line in that of the text above it, so the caret stays on its side after Enter.
+            let right_to_left = match above_right_to_left {
+                Some(above) if line_text.is_empty() => above,
+                None if line_text.is_empty() => (0..buffer_line)
+                    .rev()
+                    .map(|row| display_text.slice_line(row))
+                    .find(|line| line.len() > 0)
+                    .is_some_and(|line| gpui::reads_right_to_left(&line.to_string())),
+                _ => gpui::reads_right_to_left(&line_text),
+            };
+            above_right_to_left = Some(right_to_left);
 
             for range in &line_item.wrapped_lines {
                 let line_runs = runs_for_range(runs, run_offset, &range);
@@ -2743,6 +2751,7 @@ impl<M: InputModeKind> TextElement<M> {
             let line_layout = LineLayout::new()
                 .lines(wrapped_lines)
                 .wrap_indent(wrap_indent)
+                .empty_right_to_left(line_text.is_empty() && right_to_left)
                 .with_background(line_has_background)
                 .with_whitespaces(whitespace_indicators.clone());
             lines.push(line_layout);
@@ -3320,6 +3329,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
             cursor_bounds: None,
             text_align: state.text_align,
             content_width: bounds.size.width,
+            // LIMUSIC
+            right_edge: (state.text_align == TextAlign::Left
+                && (!multi_line || wrap_width.is_some()))
+            .then(|| bounds.size.width - line_number_width - CURSOR_WIDTH),
         };
 
         let run = TextRun {
@@ -3576,11 +3589,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
             } else {
                 scroll_offset.y.clamp(safe_y_range.start, safe_y_range.end)
             };
-            scroll_offset.x = clamp_horizontal_scroll_offset(
+            scroll_offset.x = last_layout.clamp_scroll_x(
                 scroll_offset.x,
                 scroll_size.width,
                 input_bounds.size.width,
-                last_layout.text_align,
             );
             let mut geometry =
                 PrepaintCaretGeometry::new(cursor_bounds, line_height, input_bounds, scroll_offset);
@@ -3922,11 +3934,13 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 origin.y + offset_y,
             );
 
+            // LIMUSIC
+            let (text_align, align_width) = prepaint.last_layout.painted_align(line);
             line.paint_background(
                 p,
                 line_height,
                 text_align,
-                Some(prepaint.last_layout.content_width),
+                Some(align_width),
                 window,
                 cx,
             );
@@ -4004,11 +4018,13 @@ impl<M: InputModeKind> Element for TextElement<M> {
             );
 
             // Paint the actual line
+            // LIMUSIC
+            let (line_align, align_width) = prepaint.last_layout.painted_align(line);
             _ = line.paint(
                 p,
                 line_height,
-                text_align,
-                Some(prepaint.last_layout.content_width),
+                line_align,
+                Some(align_width),
                 window,
                 cx,
             );

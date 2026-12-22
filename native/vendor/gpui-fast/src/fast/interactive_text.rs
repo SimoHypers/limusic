@@ -79,7 +79,9 @@ pub(crate) fn insert_clickable_hitboxes(
                 line,
                 line_height,
                 |ix| contains(&ranges, line_start_ix + ix),
-                |stretch| {
+                |mut stretch| {
+                    // LIMUSIC: a paragraph on the right.
+                    stretch.origin.x += inner.row_offset(line, stretch.center().y);
                     let stretch =
                         Bounds::new(line_origin + stretch.origin, stretch.size).intersect(&bounds);
                     if !stretch.is_empty() {

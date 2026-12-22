@@ -2722,15 +2722,14 @@ one already shaped 0.76 and 0.75 µs, wrapping a 700-letter paragraph at a new w
 39.3 µs, a frame that lays out and paints 500 labels 1.23 and 1.23 ms (0.6% more instructions).
 An Arabic label costs 118 µs the first time (it was 81) and a 600-letter Arabic paragraph 226 µs
 per new width (48, for rows that were wrong).
-**Not done:** rows stay on the left edge of their box in the left-to-right interface, and a long
-right-to-left text in a one-line field shows its end first, both until the interface
-mirrors. Selecting right-to-left text in the kit's `TextView` (release notes only) still follows
-GPUI's order. Looked at on Linux only: Windows and macOS have the tests.
+**Not done:** which edge rows and fields sit against is D134. Selecting right-to-left text in the
+kit's `TextView` (release notes only) still follows GPUI's order. Looked at on Linux only: Windows
+and macOS have the tests.
 **Binds:**
 - Never read a line's glyphs as text order, and never take "the next glyph" as the next letter:
   ask `x_for_index`, `stretches`, `index_for_x`, or go by each glyph's `index`.
 - A translated string that opens with a Latin word or a name reads left to right in an Arabic
-  interface. When one is registered, put U+200F in front of the interface's own strings.
+  interface; `i18n::init` puts U+200F in front of those (D134).
 - A GPUI bump carries `bidi.rs` and the edits in `line.rs`, `line_layout.rs`, `elements/text.rs`,
   `fast/text.rs`, `fast/truncation.rs`, the Linux and the Windows shaper; a kit bump re-vendors
   `gpui-base` with `gpui-component`. `native/src/bidi_tests.rs` runs on all three in CI and fails
@@ -2761,3 +2760,42 @@ trims when a cover left the cache. The lights have not been counted in a live se
 **Binds:** a picture baked by a view goes through the cover cache or `covers::release`, never a
 table of its own: GPUI keeps an image in its atlas until `drop_image`. A GPUI bump carries the
 `LIMUSIC` block sizes over with D78's edits.
+
+### D134. Arabic is a language of the app, the layout is not mirrored, and Arabic text goes to the right edge by itself (2026-12-22, maintainer)
+**Decision:** Arabic is in the language picker, half translated as it is (English fills the rest).
+Hebrew is not. The layout stays as it is in every other language: sidebar, sliders, arrows and
+paddings do not swap sides. What goes to the right is text, by its own direction
+(`gpui::reads_right_to_left`, D132), whatever the interface's language:
+- **Text over several rows sits against the right edge** when its paragraph reads right to left:
+  descriptions, comments, lyrics. **Text on one row stays where the layout put it**, a title beside
+  its cover, a one-line comment under its name. GPUI's text element does it
+  (`TextLayoutInner::align_of`), only where no alignment is given; the links in the text move with
+  it. Lyric lines ask for the right edge themselves, one row or more.
+- **A text field goes by what is in it, one row or many**, placeholder included. A line longer than a
+  one-line field shows its start and scrolls to the caret; an empty line follows the text above it.
+- **An Arabic string that opens with a Latin word or a `{placeholder}` gets U+200F in front**, once,
+  as `i18n::init` loads the catalog ("Last.fm غير متصل"). English the catalog falls back to is left
+  alone: its full stop would jump to the left.
+- Dates are day first with whole names, glibc's `ar_EG` ("22 نوفمبر 2026"), digits as in English.
+**Why:** a mirrored layout is a second layout to build and look at on every screen, for one language
+that is half done. Without the mirror a title on the right edge would sit away from its cover, and a
+paragraph on the left has its ragged side where the reader starts each row. One rule in the text
+element covers both, where a rule on each screen would be forgotten on the next one.
+**Cost:** none that shows for left-to-right text (release build, i5-8400, before and after, best of
+12 on a busy machine): a frame of 500 one-line labels 1.89 and 1.91 ms, of 500 twelve-row paragraphs
+8.24 and 7.78 ms, of the same with an underlined link in each 11.71 and 11.64 ms. In instructions,
+0.1%, 0.4% and 1% more.
+**Not done:** the Tauri app shares the list and the setting, so it offers Arabic too, and picks it by
+itself on an Arabic system. It keeps its paragraphs on the left, and a sentence that opens with a
+Latin word in the order of an English one. YouTube's Home sections are told apart by their titles
+(`home_shelves.rs` in `crates/innertube`): ten kinds are known in Arabic, the ones the feed carried
+on 2026-12-22 (albums for you, featured playlists, fresh finds and music videos were not in it). Not
+looked at on Windows and macOS.
+**Binds:**
+- No `text_right()` because a text is Arabic, and none because the app is: the text element knows.
+  Painting text by hand, take the alignment from `TextLayout::line_aligns`.
+- What `t()` returns can open with U+200F: trim it before comparing or sorting.
+- Right-aligned or centred text over several rows has its underline, strikethrough and background
+  under every row now (`line.rs`; upstream drew them from the left edge from the second row on).
+- A GPUI bump carries, beside D132's files, `fast/interactive_text.rs`; a kit bump the edits in
+  `gpui-base`'s `input/base` and `text_wrapper.rs`. Their tests run only with those crates.

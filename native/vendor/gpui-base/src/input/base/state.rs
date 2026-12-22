@@ -3039,12 +3039,20 @@ impl<M: InputModeKind> InputBaseState<M> {
         } else {
             offset.y.clamp(safe_y_range.start, safe_y_range.end)
         };
-        offset.x = clamp_horizontal_scroll_offset(
-            offset.x,
-            self.scroll_size.width,
-            self.input_bounds.size.width,
-            self.text_align,
-        );
+        let (scroll_width, input_width) =
+            (self.scroll_size.width, self.input_bounds.size.width);
+        // LIMUSIC: a line that reads right to left scrolls from its other end.
+        offset.x = match &self.last_layout {
+            Some(layout) if layout.scrolls_from_right() => {
+                layout.clamp_scroll_x(offset.x, scroll_width, input_width)
+            }
+            _ => clamp_horizontal_scroll_offset(
+                offset.x,
+                scroll_width,
+                input_width,
+                self.text_align,
+            ),
+        };
         if self.scroll_handle.offset() != offset {
             self.scroll_handle.set_offset(offset);
             cx.notify();
@@ -3158,7 +3166,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         // `update_scroll_offset` enforces on persist, so paint never shows an
         // over-scrolled frame before the post-paint clamp pulls it back.
         let safe_y_min = (-self.scroll_size.height + self.input_bounds.size.height).min(px(0.));
-        scroll_offset.x = scroll_offset.x.min(px(0.));
+        // LIMUSIC: a line that reads right to left scrolls from its other end.
+        if !last_layout.scrolls_from_right() {
+            scroll_offset.x = scroll_offset.x.min(px(0.));
+        }
         scroll_offset.y = scroll_offset.y.clamp(safe_y_min, px(0.));
         self.deferred_scroll_offset = Some(scroll_offset);
         cx.notify();
@@ -12670,15 +12681,19 @@ mod tests {
                     let line = &layout.lines[0];
                     let x = |ix| line.position_for_index(ix, layout, false).unwrap().x;
                     let at = |x| state.index_for_mouse_position(origin + point(x, px(0.))).0;
-                    // It starts at its right edge and ends at its left one, the Latin word between.
-                    assert_eq!(x(0), line.longest_width);
-                    assert_eq!(x(text.len()), px(0.));
+                    // It starts at the field's right edge, with room for the caret, and ends on
+                    // the left, the Latin word between.
+                    let edge = state.input_bounds.size.width - super::super::blink_cursor::CURSOR_WIDTH;
+                    assert_eq!(x(0), edge);
+                    assert_eq!(x(text.len()), edge - line.longest_width);
                     assert!(x(9) < x(11) && x(11) < x(6), "{:?} {:?}", x(9), x(11));
-                    for (ix, _) in text.char_indices().filter(|(_, c)| *c != ' ') {
-                        assert_eq!(at(x(ix)), ix, "{ix}");
+                    for (ix, c) in text.char_indices().filter(|(_, c)| *c != ' ') {
+                        // A hair inside the letter, whose edge can be that of another run.
+                        let inside = if c.is_ascii() { px(0.1) } else { px(-0.1) };
+                        assert_eq!(at(x(ix) + inside), ix, "{ix}");
                     }
-                    assert_eq!(at(line.longest_width + px(40.)), 0);
-                    assert_eq!(at(px(-5.)), text.len());
+                    assert_eq!(at(edge + px(40.)), 0);
+                    assert_eq!(at(edge - line.longest_width - px(5.)), text.len());
                     // Selected from the first word into the Latin one, it is in two pieces.
                     let corners = |range: Range<usize>| {
                         crate::input::element::TextElement::<InputMode>::layout_range_corners(
@@ -12719,7 +12734,8 @@ mod tests {
     #[test]
     fn a_wrapped_right_to_left_line_keeps_its_direction_on_every_row() {
         // Rows that open in Latin are still rows of a right-to-left line.
-        let text = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} Remix 2026! ".repeat(60);
+        let word = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} Remix 2026! ";
+        let text = word.repeat(60);
         let len = text.len();
         shaped(
             |cx| InputView::build_textarea(cx, move |state| state.default_value(text)),
@@ -12736,13 +12752,105 @@ mod tests {
                             line.closest_index_for_position(point(x, y), layout)
                                 .unwrap()
                         };
-                        assert_eq!(hit(shaped.width + px(50.)), (start, false));
+                        // Every row starts at the right edge.
+                        let edge = layout.right_edge.unwrap();
+                        assert_eq!(hit(edge + px(5.)), (start, false));
+                        // One that opens with a Latin word has that word's end there.
+                        if start % word.len() < 8 {
+                            assert_eq!(hit(edge - px(1.)), (start, false));
+                        }
                         start += shaped.len;
-                        assert_eq!(hit(px(-5.)), (start, start < len));
+                        assert_eq!(hit(edge - shaped.width - px(5.)), (start, start < len));
                     }
                 });
             },
         );
+    }
+
+    /// LIMUSIC: a field one line high that its text does not fit shows where the text starts, and
+    /// scrolls to where the caret goes.
+    #[test]
+    fn long_right_to_left_text_shows_its_start() {
+        let text = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ".repeat(60);
+        let len = text.len();
+        shaped(
+            |cx| InputView::build(cx, move |state| state.default_value(text)),
+            |view, cx| {
+                // Where the caret before `ix` is in the field, scrolled as it is.
+                let caret = |cx: &VisualTestContext, ix| {
+                    view.input.read_with(cx, |state, _| {
+                        let layout = state.last_layout.as_ref().unwrap();
+                        let at = layout.lines[0].position_for_index(ix, layout, false).unwrap();
+                        at.x + state.scroll_handle.offset().x
+                    })
+                };
+                let field = |cx: &VisualTestContext| {
+                    view.input.read_with(cx, |state, _| {
+                        (px(0.)..=state.input_bounds.size.width, state.scroll_handle.offset().x)
+                    })
+                };
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        let text = state.value();
+                        state.set_value(text, window, cx);
+                    });
+                    window.draw(cx).clear(cx);
+                });
+                let (room, scrolled) = field(cx);
+                assert_eq!(scrolled, px(0.));
+                assert!(room.contains(&caret(cx, 0)) && !room.contains(&caret(cx, len)));
+                for (key, shown, hidden) in [("end", len, 0), ("home", 0, len)] {
+                    cx.simulate_keystrokes(key);
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    let (room, scrolled) = field(cx);
+                    assert!(room.contains(&caret(cx, shown)), "{key} {scrolled:?}");
+                    assert!(!room.contains(&caret(cx, hidden)), "{key} {scrolled:?}");
+                    assert!(scrolled >= px(0.), "{key} {scrolled:?}");
+                }
+                assert_eq!(field(cx).1, px(0.));
+            },
+        );
+    }
+
+    /// LIMUSIC: every line of a text area sits on the side it is read from, an empty one on that of
+    /// the text above it, and so does a placeholder. Left-to-right text is where it was.
+    #[test]
+    fn lines_sit_on_the_side_they_are_read_from() {
+        let word = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}";
+        // Where the caret at the start of each line is, from the field's left.
+        let starts = |view: &InputView<TextareaMode>, cx: &VisualTestContext| {
+            view.input.read_with(cx, |state, _| {
+                let layout = state.last_layout.as_ref().unwrap();
+                let right = layout.right_edge.unwrap();
+                let xs: Vec<_> = layout
+                    .lines
+                    .iter()
+                    .map(|line| line.position_for_index(0, layout, false).unwrap().x)
+                    .map(|x| match x {
+                        x if x == px(0.) => 'l',
+                        x if x == right => 'r',
+                        _ => '?',
+                    })
+                    .collect();
+                xs.into_iter().collect::<String>()
+            })
+        };
+        for (text, sides) in [
+            (format!("{word}\n\n{word}\none\n\n"), "rrrlll"),
+            ("one\n\ntwo words\n".to_owned(), "llll"),
+            (format!("one {word}\n12\n{word} one"), "llr"),
+        ] {
+            shaped(
+                move |cx| InputView::build_textarea(cx, move |state| state.default_value(text)),
+                |view, cx| assert_eq!(starts(view, cx), sides),
+            );
+        }
+        for (placeholder, side) in [(word, "r"), ("Say something", "l")] {
+            shaped(
+                move |cx| InputView::build_textarea(cx, move |state| state.placeholder(placeholder)),
+                |view, cx| assert_eq!(starts(view, cx), side, "{placeholder}"),
+            );
+        }
     }
 }
 

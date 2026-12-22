@@ -6,11 +6,11 @@ use crate::fast::interactive_text::clickable_stretches;
 use crate::fast::layers::policy::{Decision, last_decision};
 use crate::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, CursorStyle, FontId, GlyphId,
-    InteractiveElement as _, InteractiveText, IntoElement, Keystroke, LineLayout, Modifiers,
+    HighlightStyle, InteractiveElement as _, InteractiveText, IntoElement, Keystroke, LineLayout, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
     PlacedLine, PlatformInput, Point, Render, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
     ShapedGlyph, ShapedRun, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    TestAppContext, TextLayout, TouchPhase, UniformListScrollHandle, Window, WindowHandle,
+    TestAppContext, TextLayout, TouchPhase, UnderlineStyle, UniformListScrollHandle, Window, WindowHandle,
     WrapBoundary, WrappedLineLayout, div, point, px, rgb, uniform_list,
 };
 use std::{
@@ -759,6 +759,122 @@ fn the_hand_follows_rows_the_wheel_scrolls_under_a_still_pointer() {
                     "uniform {uniform}: the layer composited in {composited} of 6 frames"
                 );
             }
+        }
+    }
+}
+
+/// Four letters of Hebrew, of two bytes each.
+const HEBREW: &str = "\u{5d0}\u{5d1}\u{5d2}\u{5d3}";
+
+/// LIMUSIC: a paragraph that reads right to left and takes several rows sits against the right
+/// edge of its column, and its links are where it is painted. Sixteen glyphs fit a row, so three
+/// words are on the first and one on the second.
+#[test]
+fn a_right_to_left_paragraph_sits_on_the_right() {
+    let text: &'static str = [HEBREW; 4].join(" ").leak();
+    let mut cx = TestAppContext::single();
+    let ranges = vec![9..17, 27..35];
+    let shown = show(&mut cx, text, ranges.clone(), true, false);
+    let layout = shown.layout();
+    let at = |ix| layout.position_for_index(ix).unwrap() - point(px(LEFT), px(TOP));
+    assert_eq!(at(0), point(px(COLUMN), px(0.)));
+    // The end of the first row and that of the second.
+    assert_eq!(at(26), point(px(COLUMN - 14. * GLYPH), px(0.)));
+    assert_eq!(at(35), point(px(COLUMN - 4. * GLYPH), px(ROW)));
+
+    let mut hands = 0;
+    for row in 0..2 {
+        for column in -3..45 {
+            // Mid-glyph, counted from the right.
+            let position = point(
+                px(LEFT + COLUMN - (column as f32 + 0.5) * GLYPH),
+                px(TOP + (row as f32 + 0.5) * ROW),
+            );
+            move_to(&mut cx, shown.any(), position);
+            let expected = upstream_shows_the_hand(&layout, &ranges, position);
+            assert_eq!(hand(&cx), expected, "{position:?}");
+            hands += usize::from(expected);
+        }
+    }
+    assert_eq!(hands, 8);
+    let last_word = point(px(LEFT + COLUMN - 2.5 * GLYPH), px(TOP + 1.5 * ROW));
+    assert_eq!(layout.index_for_position(last_word), Ok(31));
+    let left_of_it = point(px(LEFT + 1.), px(TOP + 1.5 * ROW));
+    assert_eq!(layout.index_for_position(left_of_it), Err(35));
+}
+
+/// LIMUSIC: text on one line stays on the left, whatever it reads, and in text over several lines
+/// each paragraph goes by its own first letter.
+#[test]
+fn one_line_stays_on_the_left_and_each_paragraph_goes_its_own_way() {
+    let start = |text: String, ix: usize| {
+        let mut cx = TestAppContext::single();
+        let shown = show(&mut cx, text.leak(), Vec::new(), true, false);
+        shown.layout().position_for_index(ix).unwrap() - point(px(LEFT), px(TOP))
+    };
+    assert_eq!(start(format!("{HEBREW} {HEBREW}"), 0), point(px(9. * GLYPH), px(0.)));
+    assert_eq!(start(format!("one\n{HEBREW}"), 0), Point::default());
+    assert_eq!(start(format!("one\n{HEBREW}"), 4), point(px(COLUMN), px(ROW)));
+    assert_eq!(start(format!("{HEBREW}\none"), 9), point(px(0.), px(ROW)));
+    // Opens in Latin, so it reads from the left on every row.
+    let mixed = format!("one {HEBREW} {HEBREW} {HEBREW} {HEBREW}");
+    assert_eq!(start(mixed, 0), Point::default());
+}
+
+/// A column of underlined text, which tells where the text is painted.
+struct UnderlinedPage(&'static str, bool);
+
+impl Render for UnderlinedPage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let underline = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let column = div()
+            .w(px(COLUMN))
+            .text_size(px(10.))
+            .line_height(px(ROW))
+            .child(StyledText::new(self.0).with_highlights([(0..self.0.len(), underline)]));
+        let column = if self.1 { column.text_center() } else { column };
+        div().size_full().pl(px(LEFT)).pt(px(TOP)).child(column)
+    }
+}
+
+/// LIMUSIC: where the rows are painted, by the left end of each one's underline and its length, in
+/// glyphs. Left-to-right text is where it always was; so is centred text.
+#[test]
+fn rows_are_painted_from_the_edge_they_are_read_from() {
+    let hebrew = [HEBREW; 4].join(" ");
+    for (text, centered, expected) in [
+        ("four word then four".to_owned(), false, [(0., 14.), (0., 4.)]),
+        (hebrew.clone(), false, [(COLUMN / GLYPH - 14., 14.), (COLUMN / GLYPH - 4., 4.)]),
+        (hebrew, true, [(COLUMN / GLYPH / 2. - 7., 14.), (COLUMN / GLYPH / 2. - 2., 4.)]),
+    ] {
+        let mut cx = TestAppContext::single();
+        let text: &'static str = text.leak();
+        let window = cx.add_window(move |_, _| UnderlinedPage(text, centered));
+        draw(&mut cx, window.into());
+        let rows = with_window(&mut cx, window.into(), |window, _| {
+            let scale = window.scale_factor();
+            let mut rows: Vec<_> = window
+                .rendered_frame
+                .scene
+                .underlines
+                .iter()
+                .map(|line| line.bounds.map(|x| x.0 / scale))
+                .collect();
+            rows.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+            rows
+        });
+        assert_eq!(rows.len(), 2, "{text:?}");
+        for (row, (from, len)) in rows.iter().zip(expected) {
+            // The space a left-to-right row wraps at is underlined with it. Whole pixels.
+            assert!((row.origin.x - LEFT - from * GLYPH).abs() <= 1., "{text:?} {rows:?}");
+            let len = row.size.width - len * GLYPH;
+            assert!(len.abs() <= 1. || (len - GLYPH).abs() <= 1., "{text:?} {rows:?}");
         }
     }
 }
