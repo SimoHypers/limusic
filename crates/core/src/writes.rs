@@ -97,10 +97,19 @@ pub async fn set_song_saved(state: &Arc<AppState>, token: &str) -> Result<(), St
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Result<(), String> {
     let client = require_login(state)?;
+    rate_with(state, client, video_id, rating).await.map_err(|e| e.to_string())
+}
+
+async fn rate_with(
+    state: &Arc<AppState>,
+    client: &innertube::YouTubeClient,
+    video_id: &str,
+    rating: Rating,
+) -> Result<(), innertube::Error> {
     // Before the write, not after: a `refresh_from_next` round trip already in flight was asked
     // before this rating existed, so its answer is stale from here on either way (issue #93).
     state.rate_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    state.it.rate(client, video_id, rating).await.map_err(|e| e.to_string())?;
+    state.it.rate(client, video_id, rating).await?;
     // The Liked Music index and the queue's copies move with it: the toggle-playlist hotkey reads
     // them to decide between like and unlike.
     if rating == Rating::Like {
@@ -110,6 +119,49 @@ pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Resu
     }
     state.set_queue_rating(video_id, rating).await;
     Ok(())
+}
+
+/// The most songs [`unlike_many`] takes at once.
+pub const UNLIKE_MAX: usize = 50;
+
+/// What [`unlike_many`] answers when someone else was signed in, or nobody, before it was done.
+pub const SWITCHED: &str = "switched";
+
+/// Take the like back off several songs (Remove over ticked rows of Liked Music, which YouTube
+/// edits only through ratings: one request a song). They go through the import's gate, a few
+/// seconds apart and none while YouTube is pushing back, so clearing out a list never looks like a
+/// bot at work. Stops at the first refusal: answers the songs still liked, and why.
+pub async fn unlike_many(
+    state: &Arc<AppState>,
+    mut video_ids: Vec<String>,
+) -> (Vec<String>, Option<String>) {
+    let client = match require_login(state) {
+        Ok(client) => client,
+        Err(e) => return (video_ids, Some(e)),
+    };
+    // The songs wait minutes for their turn, and a switch meanwhile would unlike them on the other
+    // account.
+    let who = || {
+        let cookie = state.it.cookie();
+        (state.it.data_sync_id(), cookie.as_deref().and_then(crate::db::account_key))
+    };
+    let account = who();
+    // The caller keeps to the cap; anything past it stays liked rather than going out.
+    let mut left = video_ids.split_off(video_ids.len().min(UNLIKE_MAX));
+    for (i, id) in video_ids.iter().enumerate() {
+        let sent = match crate::import::paced_write(state).await {
+            Ok(()) if who() != account => Err(SWITCHED.to_owned()),
+            Ok(()) => rate_with(state, client, id, Rating::Indifferent)
+                .await
+                .map_err(|e| crate::import::refused(state, e)),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = sent {
+            left.splice(0..0, video_ids[i..].iter().cloned());
+            return (left, Some(e));
+        }
+    }
+    (left, None)
 }
 
 /// `false` means the playlist already had the track and YouTube added nothing — not an error, but
@@ -180,6 +232,30 @@ pub async fn remove_many_from_playlist(
         state.db.remove_playlist_track(playlist_id, video_id);
     }
     Ok(())
+}
+
+/// Move rows within a playlist, in order: each `(set_video_id, the set_video_id it goes in front
+/// of)`, none for the end. One request, all or nothing, so a caller that showed the moves already
+/// can put every row back on an error.
+pub async fn move_in_playlist(
+    state: &Arc<AppState>,
+    playlist_id: &str,
+    moves: &[(String, Option<String>)],
+) -> Result<(), String> {
+    if is_local_playlist(playlist_id) {
+        let row = |s: &String| s.parse::<i64>().map_err(|_| GONE.to_string());
+        let rows = moves
+            .iter()
+            .map(|(r, before)| Ok((row(r)?, before.as_ref().map(row).transpose()?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let key = local_key(playlist_id)?;
+        return state
+            .db
+            .move_local_playlist_tracks(key, &rows, crate::db::now_secs())
+            .map_err(db_err);
+    }
+    let client = editable_playlist(state, playlist_id)?;
+    state.it.playlist_move_many(client, playlist_id, moves).await.map_err(|e| e.to_string())
 }
 
 /// Rows out of a playlist on this machine, by their row numbers.

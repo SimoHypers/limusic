@@ -3,21 +3,24 @@
 //! the header scrolls away with the songs and a 5,000-song playlist only draws what is on screen.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     canvas, div, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative,
     Anchor, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity, Font, FontFeatures,
-    FontStyle, FontWeight, Hsla, ListAlignment, ListState, Pixels, RenderImage, ScrollHandle,
-    SharedString, Subscription, TextRun, WeakEntity, Window,
+    FontStyle, FontWeight, Hsla, ListAlignment, ListState, MouseButton, Pixels, RenderImage,
+    ScrollHandle, SharedString, Subscription, TextRun, WeakEntity, Window,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _};
-use innertube::{AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, SongItem};
+use innertube::{
+    AlbumPage, ArtistCarousel, ArtistPage, BrowseItem, PlaylistPage, Rating, SongItem,
+};
 use limusic_core::state::{is_local_playlist, is_mix, AppState, RepeatMode, Shuffle, ON_REPEAT_ID};
 use limusic_core::writes::{self, LIKED_MUSIC_ID};
 
@@ -26,6 +29,7 @@ use super::nav::{self, fetch, Page};
 use super::playlists::Edit;
 use super::select::{self, Selection};
 use super::share::ShareItem;
+use super::sidebar::Dragged;
 use super::sort::{self, Key};
 use super::tracks::{self, Hi, RowOpts};
 use super::widgets::*;
@@ -35,6 +39,12 @@ use crate::model::{Playback, Queue};
 use crate::theme;
 
 pub(super) mod picks;
+mod playing;
+mod reorder;
+
+/// A song row's height (`tracks::row_face`): every one is as tall, so what a long list has never
+/// drawn can still be placed.
+const ROW: f32 = 56.;
 
 thread_local! {
     /// Each artist's "Appears on" shelf, kept for the session: it costs a second browse, and an
@@ -69,6 +79,16 @@ enum Row {
     Pick(usize),
     PicksFoot,
     Footer,
+}
+
+/// What waits for every page of a long playlist.
+enum Then {
+    /// Scroll to bottom.
+    End,
+    /// The page menu's Add to queue, or Play next (true).
+    Queue(bool),
+    /// Move to the bottom, of the row with this `set_video_id`.
+    Bottom(String),
 }
 
 pub struct DetailPage {
@@ -166,9 +186,24 @@ pub struct DetailPage {
     /// The suggestions under a playlist of yours, and the dock the shell draws for them.
     picks: Option<picks::Picks>,
     pub(super) dock: Entity<picks::Dock>,
-    /// The row a suggestion just landed in, lit for a moment, and how far that has faded.
-    landed: Option<usize>,
+    /// The songs that just landed (a suggestion, moved rows), lit for a moment, how many times that
+    /// happened, and how far the last has faded.
+    landed: Range<usize>,
+    landings: u32,
     land_t: f32,
+    /// Yours to change, and in the order its rows can be moved in. Read once a draw, for the rows.
+    own: bool,
+    movable: bool,
+    /// Rows being dragged, and moves YouTube has yet to take.
+    held: Option<reorder::Held>,
+    moves: reorder::Moves,
+    /// The list on its way to a row, and the playing row off screen: above it (true) or below.
+    glide: Option<playing::Glide>,
+    away: Option<bool>,
+    /// The way back to the playing row, drawn by the shell over the page and its hovers.
+    pub(super) now_pill: Entity<playing::Pill>,
+    /// What runs once every page is in.
+    then: Vec<Then>,
     /// The artist's "Appears on" shelf, once fetched.
     appears: Vec<BrowseItem>,
 }
@@ -189,6 +224,8 @@ impl DetailPage {
             }
         })
         .detach();
+        // A like or a dislike anywhere shows on its row.
+        cx.observe_global::<super::rating::Ratings>(|_, cx| cx.notify()).detach();
         // Only a change of shuffle mode redraws the header, not every track start or append.
         cx.observe(queue, |this, _, cx| this.read_shuffle(cx)).detach();
         // The header's wash is GPUI's to keep in its atlas until dropped: the page going takes it.
@@ -216,9 +253,13 @@ impl DetailPage {
         let list = ListState::new(1, ListAlignment::Top, px(800.));
         let this = cx.entity().downgrade();
         list.set_scroll_handler(move |ev, _, cx| {
-            if ev.visible_range.end + 20 >= ev.count {
-                let _ = this.update(cx, |this, cx| this.load_more(cx));
-            }
+            let near = ev.visible_range.end + 20 >= ev.count;
+            let _ = this.update(cx, |this, cx| {
+                this.scrolled(cx);
+                if near {
+                    this.load_more(cx);
+                }
+            });
         });
         let mut me = DetailPage {
             state,
@@ -280,8 +321,20 @@ impl DetailPage {
                 let page = cx.entity();
                 cx.new(|cx| picks::Dock::new(&page, cx))
             },
-            landed: None,
+            landed: 0..0,
+            landings: 0,
             land_t: 1.,
+            own: false,
+            movable: false,
+            held: None,
+            moves: Default::default(),
+            glide: None,
+            away: None,
+            now_pill: {
+                let page = cx.entity();
+                cx.new(|cx| playing::Pill::new(&page, cx))
+            },
+            then: Vec::new(),
             appears: Vec::new(),
         };
         me.load(cx);
@@ -372,6 +425,11 @@ impl DetailPage {
     /// list: a reader keeps their place, where a reset would take them back to the header.
     fn relayout(&mut self) {
         let (old, top) = (self.rows.len(), self.list.logical_scroll_top().item_ix);
+        // Both name rows by their place.
+        self.glide = None;
+        if let Some(held) = &mut self.held {
+            held.slot = None;
+        }
         self.ai_hidden = self.count_hidden();
         self.rows = self.build_rows();
         let new = self.rows.len();
@@ -503,12 +561,15 @@ impl DetailPage {
             return;
         }
         self.loading_more = true;
+        // Walking to the end takes several pages at a time; a scroll takes the next one.
+        let count = p.subtitle.as_deref().and_then(crate::model::subtitle_count);
+        let total = count.filter(|_| self.walk).unwrap_or(0) as usize;
         let (st, asked) = (self.state.clone(), token.clone());
         fetch(
             cx,
             async move {
                 let client = limusic_core::pages::metadata_client(&st)?;
-                st.it.playlist_continuation(client, &token).await.map_err(|e| e.to_string())
+                st.it.playlist_pages(client, &token, total).await.map_err(|e| e.to_string())
             },
             move |this, got, cx| {
                 this.loading_more = false;
@@ -714,7 +775,8 @@ impl DetailPage {
     /// was if the write fails. Found by its `set_video_id`, so a duplicate keeps its twin.
     fn remove_track(&mut self, row: String, cx: &mut Context<Self>) {
         // A sort fetching the list again would bring the song back (`set_sort`).
-        if self.removing || self.resorting {
+        // A move that failed would put the rows back in an order that still has it.
+        if self.removing || self.resorting || self.moves.sending {
             return super::toast::info(cx, t("common.loading"));
         }
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&mut self.data, &self.page) else {
@@ -768,6 +830,7 @@ impl DetailPage {
             return None;
         }
         let song = p.items.remove(at);
+        self.held = None;
         // `Track(i)` draws `items[i]`: the rows after it move up one song.
         let shown = self.rows.iter().position(|r| matches!(r, Row::Track(i) if *i == at));
         for r in &mut self.rows {
@@ -792,6 +855,7 @@ impl DetailPage {
         let at = at.min(p.items.len());
         let shown = matches(&song, &self.query);
         p.items.insert(at, song);
+        self.held = None;
         self.picked.inserted(at);
         // Sorted, its row's place comes from the sort, not from its neighbours in the playlist.
         if sorted {
@@ -934,15 +998,27 @@ impl DetailPage {
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
             return;
         };
-        if self.removing || self.singles > 0 || self.select_all || self.resorting {
-            return;
+        if self.removing
+            || self.singles > 0
+            || self.select_all
+            || self.resorting
+            || self.moves.sending
+        {
+            return super::toast::info(cx, t("common.loading"));
         }
         let id = id.clone();
-        let rows = p.items.iter().enumerate().filter(|(_, s)| s.set_video_id.is_some());
+        // Liked Music's rows are the songs themselves.
+        let liked = id == LIKED_MUSIC_ID;
+        let rows = p.items.iter().enumerate().filter(|(_, s)| liked || s.set_video_id.is_some());
         let targets: Vec<usize> =
             rows.map(|(i, _)| i).filter(|i| self.picked.keys.contains(i)).collect();
         self.confirm = false;
         if targets.is_empty() {
+            return cx.notify();
+        }
+        if liked && targets.len() > writes::UNLIKE_MAX {
+            let max = writes::UNLIKE_MAX.to_string();
+            super::toast::info(cx, tf("selection.unlike_max", &[("count", &max)]));
             return cx.notify();
         }
         // From the end, so each place still names its song; then back in order.
@@ -952,6 +1028,9 @@ impl DetailPage {
         self.picked.clear();
         self.removing = true;
         cx.notify();
+        if liked {
+            return self.unlike(gone, cx);
+        }
         let tracks: Vec<(String, String)> = gone
             .iter()
             .map(|(_, s)| (s.video_id.clone(), s.set_video_id.clone().unwrap_or_default()))
@@ -994,8 +1073,64 @@ impl DetailPage {
         .detach();
     }
 
-    pub(super) fn selecting(&self) -> bool {
-        self.selecting
+    /// The likes behind songs already gone from Liked Music, taken back one at a time
+    /// (`writes::unlike_many`): the ones YouTube did not take come back, ticked.
+    fn unlike(&mut self, gone: Vec<(usize, SongItem)>, cx: &mut Context<Self>) {
+        let ids: Vec<String> = gone.iter().map(|(_, s)| s.video_id.clone()).collect();
+        let n = ids.len();
+        super::rating::show(&ids, Rating::Indifferent, cx);
+        if n > 1 {
+            super::toast::info(cx, tf("selection.unliking", &[("count", &n.to_string())]));
+        }
+        let st = self.state.clone();
+        let sent = ids.clone();
+        let job = limusic_core::rt::spawn(async move { writes::unlike_many(&st, sent).await });
+        cx.spawn(async move |this, cx| {
+            let (left, why) = job.await.unwrap_or_else(|e| (ids, Some(e.to_string())));
+            // The likes and the library are another account's by now: theirs stay as they are.
+            let switched = why.as_deref() == Some(writes::SWITCHED);
+            cx.update(|cx| {
+                if !switched {
+                    super::rating::show(&left, Rating::Like, cx);
+                }
+                super::rating::reindex(cx);
+                let _ = this.update(cx, |this, cx| {
+                    this.removing = false;
+                    // Each song that did go leaves the ones after it a place further up.
+                    let mut out = 0;
+                    for (at, song) in gone {
+                        if left.contains(&song.video_id) {
+                            this.put_back(at - out, song, cx);
+                            this.picked.keys.insert(at - out);
+                        } else {
+                            out += 1;
+                        }
+                    }
+                    cx.notify();
+                });
+                let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
+                library.update(cx, |l, cx| {
+                    let gone = n as i64 - left.len() as i64;
+                    if !switched && l.bump_track_count(&st, LIKED_MUSIC_ID, -gone) {
+                        cx.notify();
+                    }
+                });
+                match why {
+                    None => super::toast::success(cx, t("toasts.removed_from_liked")),
+                    Some(_) if switched => super::toast::error(cx, t("selection.unlike_switched")),
+                    Some(e) => {
+                        let e = super::import::error_text(&e, cx);
+                        super::toast::error(cx, e)
+                    }
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// The selection bar shows: in select mode, out of the way of a row being dragged.
+    pub(super) fn bar_up(&self) -> bool {
+        self.selecting && self.held.is_none()
     }
 
     /// What the bar shows.
@@ -1014,16 +1149,15 @@ impl DetailPage {
                 .map_or(shown.len(), |n| n as usize),
             _ => shown.len(),
         };
-        let mine = match (&self.data, &self.page) {
-            (Some(Data::Playlist(p)), Page::Playlist(id)) => super::playlists::editable(id, p, cx),
-            _ => false,
-        };
+        let liked = matches!(&self.page, Page::Playlist(id) if id == LIKED_MUSIC_ID);
+        let mine = liked || self.mine(cx);
         select::Bar {
             count: self.picked.keys.len(),
             hidden: self.picked.hidden(&shown),
             all: (!all).then_some(offer),
             walking: self.select_all,
-            busy: self.removing || self.singles > 0,
+            // Likes go back one at a time: queueing and saving do not wait for them.
+            busy: (self.removing && !liked) || self.singles > 0,
             remove: mine.then_some(self.confirm),
         }
     }
@@ -1110,9 +1244,16 @@ impl DetailPage {
         if let Some(item) = self.as_recent() {
             super::home::note_recent(&nav::state(cx), &item);
         }
+        let (src, start) = self.in_order(start, !shuffle && self.sorting());
+        super::queue::remember_art(&src.2, self.art(), cx);
+        play_source(src, start, shuffle, dynamic, cx)
+    }
+
+    /// The page's songs to play or queue, `sorted` as they are on screen, and where the one at
+    /// `start` then is.
+    fn in_order(&self, mut start: Option<usize>, sorted: bool) -> (Source, Option<usize>) {
         let mut src = self.source();
-        let mut start = start;
-        if !shuffle && self.sorting() {
+        if sorted {
             let order = self.order();
             start = start.and_then(|i| order.iter().position(|&k| k == i));
             src.0 = order.into_iter().filter_map(|i| src.0.get(i).cloned()).collect();
@@ -1123,8 +1264,69 @@ impl DetailPage {
             start = super::ai::drop_hidden(&mut src.0, start, |s| self.hides(s));
             src.3 = None;
         }
+        (src, start)
+    }
+
+    /// The page menu's Play next and Add to queue: the list as it is on screen, sorted and without
+    /// what is folded away. It waits for every page where that takes them all, and for Play next
+    /// always: the engine walks a list's rest in at the queue's end, not after the songs it added.
+    fn queue_page(&mut self, next: bool, cx: &mut Context<Self>) {
+        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        if self.resorting || !self.ready() || (next && rest) {
+            super::toast::info(cx, t("common.loading"));
+            if !self.once_loaded(Then::Queue(next), cx) {
+                self.then.push(Then::Queue(next)); // the play counts, or YouTube's sort
+            }
+            return;
+        }
+        self.queue_now(next, cx);
+    }
+
+    fn queue_now(&self, next: bool, cx: &mut App) {
+        let (src, _) = self.in_order(None, self.sorting());
         super::queue::remember_art(&src.2, self.art(), cx);
-        play_source(src, start, shuffle, dynamic, cx)
+        cards::enqueue_list(src, next, cx);
+    }
+
+    /// Keeps `then` until every page is in, fetching them. False, and nothing kept, when they are.
+    fn once_loaded(&mut self, then: Then, cx: &mut Context<Self>) -> bool {
+        if !matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some()) {
+            return false;
+        }
+        self.then.push(then);
+        self.more_failed = false; // asked for, so a failed page gets another go
+        self.walk = true;
+        self.load_more(cx);
+        cx.notify();
+        true
+    }
+
+    /// What waited for the list, once it is in. Where a page never arrived, the end is the last song
+    /// that did, a queue takes what is there and says so, and a move to the bottom is dropped: that
+    /// is not where the bottom is.
+    fn run_then(&mut self, failed: bool, cx: &mut Context<Self>) {
+        let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
+        if self.then.is_empty() || (!failed && (rest || self.resorting || !self.ready())) {
+            return;
+        }
+        for then in std::mem::take(&mut self.then) {
+            match then {
+                Then::End if failed => {
+                    let Some((_, last)) = self.tracks() else { continue };
+                    self.list.scroll_to_reveal_item(last);
+                }
+                Then::End => self.to_end(cx),
+                Then::Queue(next) => {
+                    if failed {
+                        super::toast::error(cx, t("toasts.partial_playlist_queued"));
+                    }
+                    self.queue_now(next, cx)
+                }
+                Then::Bottom(_) if failed => {}
+                Then::Bottom(handle) => self.move_to(handle, true, cx),
+            }
+        }
+        cx.notify();
     }
 
     /// Whether a play can start in the sort on screen: nothing ordered here, or every page and
@@ -1143,6 +1345,7 @@ impl DetailPage {
     /// The play that waited for the list, once it is in. A page that never arrived plays what
     /// did, and says so, rather than refusing over one failed request.
     fn play_pending(&mut self, failed: bool, cx: &mut Context<Self>) {
+        self.run_then(failed, cx);
         if self.pending.is_none() || (!failed && !self.ready()) {
             return;
         }
@@ -1206,7 +1409,7 @@ impl DetailPage {
         }
         // A list fetched while a remove is in the air would bring the song back, and twice over if
         // the remove then failed and put it back.
-        if self.removing || self.singles > 0 {
+        if self.removing || self.singles > 0 || self.moves.sending {
             return super::toast::info(cx, t("common.loading"));
         }
         let (Some(Data::Playlist(p)), Page::Playlist(id)) = (&self.data, &self.page) else {
@@ -1276,8 +1479,9 @@ impl DetailPage {
                                 // Ticks name places in the old list; a Select all walking it stops.
                                 this.picked.clear();
                                 this.select_all = false;
+                                this.held = None;
                                 this.relayout();
-                                if this.sorting() || this.walk {
+                                if this.sorting() || this.walk || !this.then.is_empty() {
                                     this.walk = true;
                                     this.load_more(cx);
                                 }
@@ -1287,7 +1491,8 @@ impl DetailPage {
                             Err(e) => {
                                 (this.sort, this.desc) = prev;
                                 remember(&this.state, prev);
-                                super::toast::error(cx, tf("toasts.sort_failed", &[("error", &e)]))
+                                super::toast::error(cx, tf("toasts.sort_failed", &[("error", &e)]));
+                                this.run_then(false, cx);
                             }
                         }
                         cx.notify();
@@ -1300,6 +1505,8 @@ impl DetailPage {
                     self.walk = true;
                     self.load_more(cx);
                 }
+                // What waited on the request this pick replaced.
+                self.play_pending(false, cx);
             }
         }
         cx.notify();
@@ -1804,12 +2011,22 @@ impl DetailPage {
                 let page_item = item.clone();
                 let savable = !local && id != ON_REPEAT_ID;
                 let (follows, spot_id) = (self.spotify, id.clone());
+                let on_page: cards::OnPage = {
+                    let page = page.clone();
+                    Rc::new(move |what, cx| {
+                        let _ = page.update(cx, |this, cx| match what {
+                            cards::Whole::Play(shuffle) => this.play(None, shuffle, None, cx),
+                            cards::Whole::Queue(next) => this.queue_page(next, cx),
+                        });
+                    })
+                };
                 move |m, window, cx| {
                     let songs = songs.clone();
                     let library = savable.then(|| library_entry(card.clone(), cx));
                     let m = cards::item_menu_then(
                         m,
                         &page_item,
+                        on_page.clone(),
                         move |m| {
                             let m = save_to_playlist(m, songs, partial);
                             match library {
@@ -2025,7 +2242,19 @@ impl DetailPage {
             },
         )
         .disabled(none);
-        div().flex().items_center().child(picker).child(flip)
+        // Still fetching the pages in between: it goes once they are in.
+        let going = self.then.iter().any(|t| matches!(t, Then::End));
+        let end = icon_button(
+            "playlist-to-end",
+            "ArrowDownBigIcon",
+            16.,
+            t(if going { "common.loading" } else { "player.scroll_to_end" }),
+            muted,
+            cx,
+            cx.listener(|this, _, _, cx| this.to_end(cx)),
+        )
+        .disabled(none || going);
+        div().flex().items_center().child(picker).child(flip).child(end)
     }
 
     /// `routes/artist`, redrawn (D71): the artist's photograph across a tall hero, clear at the
@@ -2434,6 +2663,20 @@ impl DetailPage {
             .into_any_element()
     }
 
+    /// A click on a song: it plays, or ticks in select mode (`range`: from the last one ticked).
+    fn click_row(&mut self, i: usize, range: bool, cx: &mut Context<Self>) {
+        match self.selecting {
+            true => self.pick(i, range, cx),
+            false => self.play(Some(i), false, None, cx),
+        }
+    }
+
+    /// The songs in `rows` just landed there.
+    fn light(&mut self, rows: Range<usize>) {
+        self.landed = rows;
+        self.landings += 1;
+    }
+
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match self.rows.get(ix).copied().unwrap_or(Row::Footer) {
@@ -2453,29 +2696,36 @@ impl DetailPage {
                 let Some(song) = self.songs().get(i) else { return div().into_any_element() };
                 let album = matches!(self.data, Some(Data::Album(_)));
                 let this = cx.entity().downgrade();
-                let remove = match (&self.data, &self.page, song.set_video_id.clone()) {
-                    (Some(Data::Playlist(p)), Page::Playlist(id), Some(row))
-                        if super::playlists::editable(id, p, cx) =>
-                    {
-                        let this = this.clone();
-                        Some(Rc::new(move |cx: &mut App| {
-                            let row = row.clone();
-                            let _ = this.update(cx, |this, cx| this.remove_track(row, cx));
-                        }) as Rc<dyn Fn(&mut App)>)
+                let yours = song.set_video_id.clone().filter(|_| self.own).map(|row| {
+                    let this = this.clone();
+                    let run = move |act: tracks::Act, cx: &mut App| {
+                        let row = row.clone();
+                        let _ = this.update(cx, |this, cx| match act {
+                            tracks::Act::Remove => this.remove_track(row, cx),
+                            tracks::Act::Top => this.move_to(row, false, cx),
+                            tracks::Act::Bottom => this.move_to(row, true, cx),
+                        });
+                    };
+                    let whole =
+                        matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_none());
+                    let last = whole && i + 1 == self.songs().len();
+                    tracks::Yours {
+                        run: Rc::new(run),
+                        top: self.movable && i > 0,
+                        bottom: self.movable && !last,
                     }
-                    _ => None,
-                };
+                });
                 let ticked = self.picked.keys.contains(&i);
-                let from = match remove {
+                let from = match yours {
                     // A ticked row's menu saves every ticked song (`rowAdd`), not just its own.
                     _ if self.selecting && ticked && self.picked.keys.len() > 1 => {
                         let page = this.clone();
                         let many = move |cx: &App| {
                             page.upgrade().map(|p| p.read(cx).picked_songs()).unwrap_or_default()
                         };
-                        tracks::From::Picked(Rc::new(many), remove)
+                        tracks::From::Picked(Rc::new(many), yours)
                     }
-                    Some(remove) => tracks::From::Playlist(remove),
+                    Some(yours) => tracks::From::Playlist(yours),
                     None => tracks::From::List,
                 };
                 let selecting = self.selecting;
@@ -2487,39 +2737,55 @@ impl DetailPage {
                     mine: self.plays.as_ref().and_then(|p| p.get(&song.video_id).copied()),
                     dates: self.dates,
                 });
-                // A suggestion that just went in: lit, fading out (`primary/15`).
-                let glow = (self.landed == Some(i) && self.land_t < 1.).then(|| {
-                    let tint = cx.theme().primary.opacity(0.15 * (1. - self.land_t));
+                // Where it just landed: lit, fading out (`primary/15`).
+                let primary = cx.theme().primary;
+                let glow = (self.landed.contains(&i) && self.land_t < 1.).then(|| {
+                    let tint = primary.opacity(0.15 * (1. - self.land_t));
                     div().absolute().inset_0().rounded(theme::radius_lg()).bg(tint)
                 });
+                // Where held rows would land: a bar across the edge of the row they go in front of.
+                // The last row also draws one below itself, for its end.
+                let slot = self.held.as_ref().and_then(|h| h.slot);
+                let ends = !matches!(self.rows.get(ix + 1), Some(Row::Track(_)));
+                let bar = match slot {
+                    Some(at) if at == ix => Some(div().top_0()),
+                    Some(at) if at == ix + 1 && ends => Some(div().bottom_0()),
+                    _ => None,
+                };
+                let bar =
+                    bar.map(|b| b.absolute().left_2().right_2().h_0p5().rounded_full().bg(primary));
+                let held = self.held.as_ref().is_some_and(|h| h.rows.contains(&i));
                 div()
                     .map(|d| if album { d.px_6() } else { d.px_4() })
                     // A YouTube sort is in the air: these are the old order (`opacity-50`).
                     .when(self.resorting, |d| d.opacity(0.5))
-                    .child(div().relative().children(glow).child(tracks::track_row(
-                        SharedString::from(format!("track-{i}")),
-                        song,
-                        RowOpts {
-                            index: Some(n),
-                            hide_thumb: album,
-                            active: self.now.as_deref() == Some(song.video_id.as_str()),
-                            wide: window.viewport_size().width >= px(1024.),
-                            select: selecting.then_some(ticked),
-                            columns: cells,
-                            ..Default::default()
-                        },
-                        from,
-                        cx,
-                        move |ev, cx| {
-                            let Some(this) = this.upgrade() else { return };
-                            if selecting {
-                                let range = ev.modifiers().shift;
-                                this.update(cx, |this, cx| this.pick(i, range, cx));
-                            } else {
-                                this.update(cx, |this, cx| this.play(Some(i), false, None, cx));
-                            }
-                        },
-                    )))
+                    .child(
+                        div()
+                            .relative()
+                            .when(held, |d| d.opacity(0.4))
+                            .children(glow)
+                            .child(tracks::track_row(
+                                SharedString::from(format!("track-{i}")),
+                                song,
+                                RowOpts {
+                                    index: Some(n),
+                                    hide_thumb: album,
+                                    active: self.now.as_deref() == Some(song.video_id.as_str()),
+                                    wide: window.viewport_size().width >= px(1024.),
+                                    select: selecting.then_some(ticked),
+                                    columns: cells,
+                                    ..Default::default()
+                                },
+                                from,
+                                cx,
+                                move |ev, cx| {
+                                    let range = ev.modifiers().shift;
+                                    let _ =
+                                        this.update(cx, |this, cx| this.click_row(i, range, cx));
+                                },
+                            ))
+                            .children(bar),
+                    )
                     .into_any_element()
             }
             r @ (Row::PicksHead | Row::Pick(_) | Row::PicksFoot) => self.picks_row(r, window, cx),
@@ -2582,12 +2848,7 @@ impl DetailPage {
                 (Some(Data::Album(_) | Data::Playlist(_)), _) if self.songs().is_empty() => {
                     // One of yours, so say how to fill it: the add lives on every song's menu,
                     // nowhere near this page (a new playlist on this machine always opens here).
-                    let yours = match (&self.data, &self.page) {
-                        (Some(Data::Playlist(p)), Page::Playlist(id)) => {
-                            super::playlists::editable(id, p, cx)
-                        }
-                        _ => false,
-                    };
+                    let yours = self.own;
                     div()
                         .px_6()
                         .pb_10()
@@ -2779,6 +3040,8 @@ pub(super) const WIDE: f32 = 1000.;
 /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461), off unless
 /// turned on. The web keeps it in its localStorage, so this app keeps its own (D5).
 pub(super) const BLUR_HEADER_KEY: &str = "native_blur_playlist_header";
+/// The Now playing pill, here and in the queue.
+pub(super) const NOW_PILL_KEY: &str = "native_now_playing_pill";
 
 /// The page's width, from the window as every page sizes itself (D32): its own last layout lags a
 /// resize until something redraws. Less the sidebar, and the side panels the shell lays beside
@@ -3506,7 +3769,13 @@ impl Render for DetailPage {
         }
         let id = SharedString::from(format!("landed-{}", cx.entity_id()));
         self.land_t =
-            motion::arrive(id, self.landed, motion::CARD_ZOOM, &motion::enter(cx), window, cx);
+            motion::arrive(id, self.landings, motion::CARD_ZOOM, &motion::enter(cx), window, cx);
+        self.own = self.mine(cx);
+        self.movable = self.reorderable(cx);
+        if !cx.has_active_drag() && self.held.as_ref().is_some_and(|h| !h.touch) {
+            self.held = None; // it ended somewhere this page did not hear about
+        }
+        self.step_glide(window, cx);
         // The pinned column header says what it covers of the list.
         hover::uncover();
         let album = matches!(self.data, Some(Data::Album(_)));
@@ -3547,8 +3816,15 @@ impl Render for DetailPage {
                 .child(self.columns_header("track-cols-pinned", cx))
         });
         div()
+            .id("detail-page")
             .size_full()
             .relative()
+            .on_drag_move(cx.listener(|this, ev, _, cx| this.drag_moved(ev, cx)))
+            .on_drop(cx.listener(|this, d: &Dragged, window, cx| {
+                this.dropped(d, window.mouse_position(), cx)
+            }))
+            // Let go outside the list, or on nothing: the bar goes.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
             .child(
                 // Room under the last row for the player bar's card, which floats over the page
                 // (D72).
@@ -3568,6 +3844,9 @@ impl Render for DetailPage {
             )
             .children(pinned)
             .children(self.watch_picks(cx))
+            .children(self.watch_playing(cx))
+            .when(self.movable, |d| d.child(reorder::touch_layer(cx.entity().downgrade())))
+            .children(self.touch_card(cx))
     }
 }
 

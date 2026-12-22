@@ -21,7 +21,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::state::AppState;
 
-use super::super::detail::BLUR_HEADER_KEY;
+use super::super::detail::{BLUR_HEADER_KEY, NOW_PILL_KEY};
 use super::super::now::{
     ALBUM_KEY, ARTWORK_BG_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, OPEN_ON_PLAY_KEY,
     TABBED_KEY,
@@ -400,8 +400,8 @@ impl Settings {
             ),
         ]);
         player.extend(self.clock(cx));
-        // shortcut: no matugen, app icon or now-playing pill rows: each waits on its feature in
-        // native. Add the row with it.
+        // shortcut: no matugen or app icon rows: each waits on its feature in native. Add the row
+        // with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
@@ -415,13 +415,21 @@ impl Settings {
                 |p, on| p.blur_header = on,
                 cx,
             ),
-            Row::new("settings.themes.sidebar").hint("settings.themes.sidebar_hint").control(
-                rows::outline(
+            self.layout_switch(
+                NOW_PILL_KEY,
+                "now_playing_pill",
+                |p| p.now_pill,
+                |p, on| p.now_pill = on,
+                cx,
+            ),
+            Row::new("settings.themes.sidebar")
+                .hint("settings.themes.sidebar_hint")
+                .wide_desc()
+                .control(rows::outline(
                     "sidebar-customize",
                     t("settings.themes.sidebar_customize"),
                     |_, window, cx| crate::ui::customize_sidebar(window, cx),
-                ),
-            ),
+                )),
             self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
             self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
         ];

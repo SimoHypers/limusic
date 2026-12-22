@@ -1270,22 +1270,6 @@ impl InnerTube {
         self.edit_playlist_actions(client, playlist_id, actions).await
     }
 
-    /// Move a video in a playlist before another video (or to the end if successor is None).
-    pub async fn playlist_move(
-        &self,
-        client: &YouTubeClient,
-        playlist_id: &str,
-        set_video_id: &str,
-        before_set_video_id: Option<&str>,
-    ) -> Result<(), Error> {
-        self.edit_playlist_actions(
-            client,
-            playlist_id,
-            vec![move_video_action(set_video_id, before_set_video_id)],
-        )
-        .await
-    }
-
     /// Store a sort order on a playlist you own, so every other client on the account shows the
     /// list the same way. context/01 `browse/edit_playlist`.
     ///

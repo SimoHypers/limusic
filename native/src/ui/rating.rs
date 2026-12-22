@@ -147,6 +147,13 @@ fn set(id: &str, rating: Rating, cx: &mut App) {
     });
 }
 
+/// Show `ids` rated `rating`: a write over several songs, which the caller sends and undoes.
+pub fn show(ids: &[String], rating: Rating, cx: &mut App) {
+    for id in ids {
+        set(id, rating, cx);
+    }
+}
+
 /// Set `song`'s rating to `next` (`setRating` plus its toast), shown at once and put back if
 /// YouTube refuses; `done` runs once YouTube took it. Every rating goes through here.
 pub fn rate(song: &SongItem, next: Rating, done: impl FnOnce(&mut App) + 'static, cx: &mut App) {

@@ -191,6 +191,7 @@ icons!(
     ArrowAllDirectionIcon,
     ArrowDown01Icon,
     ArrowDown02Icon,
+    ArrowDownBigIcon,
     ArrowDownRight01Icon,
     ArrowDownWideNarrowIcon,
     ArrowExpand01Icon,

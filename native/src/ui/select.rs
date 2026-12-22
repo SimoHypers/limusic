@@ -65,6 +65,13 @@ impl Selection {
         self.anchor = self.anchor.map(shift);
     }
 
+    /// The songs changed places: `new` says where each old place went.
+    pub fn moved(&mut self, new: &[usize]) {
+        let to = |k: usize| new.get(k).copied();
+        self.keys = self.keys.iter().filter_map(|&k| to(k)).collect();
+        self.anchor = self.anchor.and_then(to);
+    }
+
     /// How many ticked songs the filter hides.
     pub fn hidden(&self, shown: &[usize]) -> usize {
         self.keys.len() - shown.iter().filter(|k| self.keys.contains(k)).count()
@@ -100,7 +107,7 @@ pub(super) struct Bar {
     pub walking: bool,
     /// An action is under way: the rest wait.
     pub busy: bool,
-    /// Remove is there (your playlist), and whether it waits for its second click.
+    /// Remove is there (your playlist, Liked Music), and whether it waits for its second click.
     pub remove: Option<bool>,
 }
 
@@ -296,7 +303,7 @@ impl SelectBar {
 impl Render for SelectBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(page) = self.page.upgrade() else { return div() };
-        let on = page.read(cx).selecting();
+        let on = page.read(cx).bar_up();
         // Rising in or sinking away, the web's `fly` (220 ms). One per page: a page opened after
         // one in select mode has no bar to fade out.
         let id = gpui::SharedString::from(format!("select-bar-{}", cx.entity_id()));
@@ -354,5 +361,8 @@ mod tests {
         s.inserted(3);
         assert_eq!(keys(&s), [1, 5]);
         assert_eq!(s.hidden(&[0, 1]), 1);
+        // The song at 5 goes to the top: every place above it is one further down.
+        s.moved(&[1, 2, 3, 4, 5, 0]);
+        assert_eq!(keys(&s), [0, 2]);
     }
 }
