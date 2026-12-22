@@ -11,10 +11,8 @@ use innertube::{
 use tauri::{Manager, State};
 
 use crate::blocked::BlockedArtist;
-use crate::pages::{
-    db_err, local_key, local_playlist_card, metadata_client, shed_queue_context, GONE,
-};
-use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
+use crate::pages::{local_playlist_card, metadata_client, shed_queue_context};
+use crate::state::{AppState, ON_REPEAT_ID};
 use crate::writes::{self, editable_playlist, require_login, LIKED_MUSIC_ID};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -1566,25 +1564,7 @@ pub async fn move_in_playlist(
     set_video_id: String,
     before_set_video_id: Option<String>,
 ) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        let row = set_video_id.parse().map_err(|_| GONE.to_string())?;
-        let before = match before_set_video_id {
-            Some(b) => Some(b.parse().map_err(|_| GONE.to_string())?),
-            None => None,
-        };
-        let key = local_key(&playlist_id)?;
-        return state
-            .db
-            .move_local_playlist_track(key, row, before, crate::db::now_secs())
-            .map_err(db_err);
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_move(client, &playlist_id, &set_video_id, before_set_video_id.as_deref())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    writes::move_in_playlist(&state, &playlist_id, &[(set_video_id, before_set_video_id)]).await
 }
 
 /// `local`: keep it on this machine instead of the account (issue #251), which is the only kind

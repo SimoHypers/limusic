@@ -212,16 +212,32 @@ fn byline(item: &BrowseItem) -> Option<String> {
     Some(count.next_back().unwrap_or(s).to_owned())
 }
 
-/// Songs dragged from a track row, to drop on a playlist here.
+/// Songs dragged from a track row, to drop on a playlist here, or in another place of their own.
 #[derive(Clone)]
 pub(super) struct Dragged {
-    pub songs: Vec<SongItem>,
+    /// The row the pointer took.
+    pub song: SongItem,
+    /// Every song that goes with it (the ticked ones), read when the drag starts.
+    all: std::cell::OnceCell<Vec<SongItem>>,
 }
 
 impl Dragged {
+    pub fn new(song: SongItem) -> Self {
+        Dragged { song, all: Default::default() }
+    }
+
+    /// The drag started, with these songs.
+    pub fn take(&self, songs: Vec<SongItem>) {
+        let _ = self.all.set(songs);
+    }
+
+    pub fn songs(&self) -> &[SongItem] {
+        self.all.get().map_or(std::slice::from_ref(&self.song), |all| all)
+    }
+
     /// A file on this machine goes only into a playlist on this machine, and has nothing to like.
     fn local(&self) -> bool {
-        self.songs.iter().any(|s| is_local_song(&s.video_id))
+        self.songs().iter().any(|s| is_local_song(&s.video_id))
     }
 }
 
@@ -757,7 +773,7 @@ impl Sidebar {
             return;
         }
         if item.id == LIKED_MUSIC_ID {
-            for song in &d.songs {
+            for song in d.songs() {
                 if rating::rating_of(song, cx) == Rating::Like {
                     toast::info(cx, tf("toasts.already_in", &[("playlist", &item.title)]));
                 } else {
@@ -765,9 +781,9 @@ impl Sidebar {
                 }
             }
         } else {
-            picker::add(d.songs.clone(), vec![item.clone()], picker::Mode::Skip, false, cx);
+            picker::add(d.songs().to_vec(), vec![item.clone()], picker::Mode::Skip, false, cx);
         }
-        let song = d.songs.first().cloned().unwrap_or_default();
+        let song = d.song.clone();
         self.landing = Some(Landing { id: item.id.clone(), at: Instant::now(), from, song });
         cx.notify();
     }
@@ -1683,10 +1699,11 @@ impl Landing {
 }
 
 /// Songs `d` can go in the playlist `id`, `listed` among those a song can be added to: Liked Music
-/// likes them, which a file on this machine cannot be; a file goes only in a playlist on this machine.
+/// likes them, which a file on this machine cannot be, and one at a time, a request each; a file goes
+/// only in a playlist on this machine.
 fn takes(id: &str, listed: bool, d: &Dragged) -> bool {
     if id == LIKED_MUSIC_ID {
-        return !d.local();
+        return !d.local() && d.songs().len() == 1;
     }
     listed && (!d.local() || is_local_playlist(id))
 }

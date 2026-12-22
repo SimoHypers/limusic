@@ -38,16 +38,31 @@ pub enum From {
     List,
     /// A queue row, by its index: the menu can take it out.
     Queue(usize),
-    /// A row of a playlist you can edit: the menu can take it out, through the page's own remove.
-    Playlist(Rc<dyn Fn(&mut App)>),
-    /// A ticked row while others are ticked with it: Save to playlist takes all of them
-    /// (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
-    /// The songs are read when Save is chosen, never each time the row draws.
-    Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Rc<dyn Fn(&mut App)>>),
+    /// A row of a playlist you can edit: the menu can take it out or move it, through the page.
+    Playlist(Yours),
+    /// A ticked row while others are ticked with it: Save to playlist, a drag and a move take all of
+    /// them (`TrackRow`'s `rowAdd`). The remove, if any, is still this row's own.
+    /// The songs are read when they are wanted, never each time the row draws.
+    Picked(Rc<dyn Fn(&App) -> Vec<SongItem>>, Option<Yours>),
     /// The player's ⋮ (`linksOnly`): the queue items are the bar's own.
     Bar,
     /// A row of Library ▸ Songs that can leave it: the menu takes it out through the page.
     Library(Rc<dyn Fn(&mut App)>),
+}
+
+/// What the menu of a row in your playlist does, and which of its moves would go somewhere.
+#[derive(Clone)]
+pub struct Yours {
+    pub run: Rc<dyn Fn(Act, &mut App)>,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Act {
+    Remove,
+    Top,
+    Bottom,
 }
 
 /// What the menu offers for `song`: a strip of quick actions on top (like, dislike,
@@ -131,6 +146,20 @@ pub fn track_menu(
     if !local {
         menu = super::share::copy_entry(menu, super::share::ShareItem::from(song));
     }
+    // Where it sits in your playlist, for a list too long to drag across.
+    if let From::Playlist(yours) | From::Picked(_, Some(yours)) = &from {
+        let moves = [
+            (yours.top, "home.move_to_top", "ArrowUpBigIcon", Act::Top),
+            (yours.bottom, "home.move_to_bottom", "ArrowDownBigIcon", Act::Bottom),
+        ];
+        if yours.top || yours.bottom {
+            menu = menu.separator();
+        }
+        for (_, label, icon, act) in moves.into_iter().filter(|m| m.0) {
+            let run = yours.run.clone();
+            menu = menu.item(item(&t(label), icon, Rc::new(move |cx| run(act, cx))));
+        }
+    }
     // Block and remove close the menu together, away from the rest.
     menu = menu.separator();
     // Not gated on `artist_id` (`TrackMenu.svelte`): a row whose byline links nothing is exactly
@@ -170,7 +199,8 @@ pub fn track_menu(
         );
     }
     match from {
-        From::Playlist(remove) | From::Picked(_, Some(remove)) => {
+        From::Playlist(yours) | From::Picked(_, Some(yours)) => {
+            let remove = Rc::new(move |cx: &mut App| (yours.run)(Act::Remove, cx));
             let entry = item(&t("player.remove_from_playlist"), "PlayListRemoveIcon", remove);
             menu = menu.item(entry.danger(true))
         }
@@ -461,12 +491,22 @@ pub fn pick_row(
         row_face(&key, &copy, opts, look, false, base, cx).into_any_element()
     });
     let menu_song = song.clone();
-    // Dropped on a playlist in the sidebar, it goes in (D73).
-    let dragged = super::sidebar::Dragged { songs: vec![song.clone()] };
+    // Dropped on a playlist in the sidebar, it goes in (D73), with every song ticked beside it.
+    let dragged = super::sidebar::Dragged::new(song.clone());
+    let picked = match &from {
+        From::Picked(many, _) => Some(many.clone()),
+        _ => None,
+    };
     let row = row_face_with(&id, song, opts, Look::REST, true, None, on_add, cx)
         .on_click(move |ev, _, cx| on_play(ev, cx))
-        .on_drag(dragged, |d, grab, _, cx| {
-            let song = d.songs.first().cloned().unwrap_or_default();
+        .on_drag(dragged, move |d, grab, _, cx| {
+            if let Some(many) = &picked {
+                d.take(many(cx));
+            }
+            let mut song = d.song.clone();
+            if d.songs().len() > 1 {
+                song.title = tf("selection.count", &[("count", &d.songs().len().to_string())]);
+            }
             cx.new(|_| super::queue::Ghost { song, grab })
         });
     hover::report(row, id, draw)
@@ -588,6 +628,16 @@ pub(super) fn row_face_with(
         dots.into_any_element()
     };
     let local = limusic_core::local::is_local_song(&song.video_id);
+    // Rated from the row itself while the pointer is on it (D137).
+    let rates = table && !local && opts.select.is_none();
+    let thumbs = match (live, base) {
+        _ if !rates => None,
+        (true, _) => Some(thumb_spots(id, song)),
+        (false, Some(b)) if t > 0. => {
+            Some(thumbs_face(id, song, b.blend(wash.opacity(t)), cx).opacity(t))
+        }
+        _ => None,
+    };
     let liked = table && !local && super::rating::rating_of(song, cx) == Rating::Like;
     let saved = if table && !local { super::rating::saved_in(song, cx) } else { Vec::new() };
     let title_lines = div()
@@ -658,13 +708,15 @@ pub(super) fn row_face_with(
         .children(opts.select.map(|on| super::select::check(on, cx)))
         .child(
             div()
+                .relative()
                 .flex()
                 .items_center()
                 .gap_3()
                 .map(|d| if opts.columns.is_some() { share(d, 4.) } else { d.flex_1().min_w_0() })
                 .children(number)
                 .when(!opts.hide_thumb, |d| d.child(cover(song, 40., theme::radius_md(), 96, cx)))
-                .child(title_lines),
+                .child(title_lines)
+                .children(thumbs),
         )
         .children(plays)
         .map(|d| match opts.columns {
@@ -682,6 +734,88 @@ pub(super) fn row_face_with(
             None => d.children(length).child(more),
         })
         .children(opts.add.map(|added| add_pill(id, added, live, opts.in_place, on_add, cx)))
+}
+
+/// The two thumbs a table row shows under the pointer, at the end of its title: each one's rating
+/// and the key its light goes by.
+fn thumbs(id: &ElementId) -> [(Rating, SharedString); 2] {
+    [
+        (Rating::Like, SharedString::from(format!("{id}-like"))),
+        (Rating::Dislike, SharedString::from(format!("{id}-dislike"))),
+    ]
+}
+
+/// A thumb's square, and the fade the title runs out in before them.
+const THUMB: f32 = 28.;
+const FADE: f32 = 32.;
+
+/// The thumbs' bare hit spots on the page's row. They act only once the row has been lit long enough
+/// for them to show ([`hover::settled`]): a tap, or a click on the way past, plays the row.
+fn thumb_spots(id: &ElementId, song: &SongItem) -> Div {
+    let spot = |(rating, key): (Rating, SharedString)| {
+        let (row, down, song) = (id.clone(), id.clone(), song.clone());
+        div()
+            .id(key.clone())
+            .flex_none()
+            .size(px(THUMB))
+            .on_hover(link_hover(key))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                if hover::settled(cx, &down) {
+                    cx.stop_propagation()
+                }
+            })
+            .on_click(move |_, _, cx| {
+                if !hover::settled(cx, &row) {
+                    return;
+                }
+                cx.stop_propagation();
+                match rating {
+                    Rating::Like => super::rating::toggle_like(&song, cx),
+                    _ => super::rating::toggle_dislike(&song, cx),
+                }
+            })
+    };
+    div().absolute().top_0().right_0().h_full().flex().items_center().children(thumbs(id).map(spot))
+}
+
+/// The thumbs as the lit copy draws them, over the end of a long title, which fades into `row`, the
+/// row's own colour.
+fn thumbs_face(id: &ElementId, song: &SongItem, row: Hsla, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (fg, muted, primary, wash) =
+        (theme.foreground, theme.muted_foreground, theme.primary, theme.accent);
+    let now = super::rating::rating_of(song, cx);
+    let thumb = |(rating, key): (Rating, SharedString)| {
+        let (on, lit) = (now == rating, LINK.with_borrow(|l| l.as_ref() == Some(&key)));
+        let name = match (rating, on) {
+            (Rating::Like, true) => "ThumbsUpIconFill",
+            (Rating::Like, false) => "ThumbsUpIcon",
+            (_, true) => "ThumbsDownIconFill",
+            (_, false) => "ThumbsDownIcon",
+        };
+        let ink = match (on, lit) {
+            (true, _) => primary,
+            (_, true) => fg,
+            _ => muted,
+        };
+        div()
+            .flex_none()
+            .size(px(THUMB))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::radius_md())
+            .when(lit, |d| d.bg(wash))
+            .child(icon(name).size(px(15.)).text_color(ink))
+    };
+    let solid = FADE / (FADE + 2. * THUMB);
+    let fade = gpui::linear_gradient(
+        90.,
+        gpui::linear_color_stop(row.opacity(0.), 0.),
+        gpui::linear_color_stop(row, solid),
+    );
+    let ends = div().absolute().top_0().right_0().h_full().pl(px(FADE)).bg(fade);
+    ends.flex().items_center().children(thumbs(id).map(thumb))
 }
 
 /// The explicit mark before the artist, saying what it is on hover (the page's row; its copy and

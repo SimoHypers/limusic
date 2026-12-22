@@ -258,7 +258,7 @@ fn updated(s: Snapshot, cx: &mut App) {
 
 /// A rejection from the engine in the user's language when it is one of ours
 /// (`import.errors.<code>`, `cooldown:<unix second>`), else as the app words a failed request.
-fn error_text(raw: &str, cx: &App) -> String {
+pub(super) fn error_text(raw: &str, cx: &App) -> String {
     if let Some(until) = cooldown_until(raw) {
         return tf("import.errors.cooldown", &[("time", &clock(until, cx))]);
     }
