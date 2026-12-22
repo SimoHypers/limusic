@@ -8,7 +8,9 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Arabic in the picker and right-aligned paragraphs, at the
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
+the Customize sidebar merge, 2026-12-22; the album, playlist and
+artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
 mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
@@ -33,7 +35,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
 | [Library](#library) | Done | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
-| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
+| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Done | [Spotify import](#spotify-import) | Done (not yet checked live) |
 | [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
@@ -51,7 +53,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Linux on Intel or AMD graphics (music videos use VA-API there; only NVIDIA's decoder has run)
 - [x] Windows 10 and 11: builds (`native.yml`)
 - [ ] Windows: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
-- [x] macOS on Apple Silicon: builds (`native.yml`)
+- [x] macOS on Apple Silicon: builds (`native-macos.yml`)
 - [ ] macOS: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
 - [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
       waiting on a tester to confirm it
@@ -60,7 +62,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       macOS keeps its first window minimum (D103)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
 - [ ] Tray, launch at login (and into the tray) and the system title bar on Windows and macOS:
-      built (59e7e396), never run (D117, D118)
+      built (59e7e396), never run (D117, D118). Launch at login on Windows did not start in beta.2
+      (a tester, 2026-12-22: the entry held a `\\?\` path); fixed, waiting on a tester
 
 ## Foundation and shell
 
@@ -75,10 +78,18 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       (05506d35, D51)
 - [x] Less memory at start and while playing (D78): Vulkan alone at start, a 16 MB cover cache,
       mpv without its Lua scripts; a video's contexts go 5 s after it leaves the screen (ef0b9e8e)
-- [ ] Memory comes back down after a music video (about 100 MB stays: the EGL and Mesa libraries
-      mpv loads, and driver pages)
-- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
-- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
+- [ ] Memory comes back down after a music video: Mesa and LLVM no longer load beside NVIDIA's EGL
+      (28 MB); about 25 MB stays, 12 to 18 of it NVIDIA's own (D133)
+- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes: artist
+      and album pages do (D133); about 20 MB stays after a list of 1346, GPUI's layout table most
+      likely (D136)
+- [x] GPU memory falls to what is on screen a few seconds after each page, scroll or player view:
+      Home at 1080p 44 MiB at rest and after browsing, was 98 and 162 (0f49c4d5, a04e673f, 608edfc5,
+      D136)
+- [ ] GPU memory on Windows: the GPUI layer there keeps two window-sized textures for paths and a
+      third window buffer, both gone on Linux (D136)
+- [ ] A music video's GPU memory on NVIDIA, about 220 MiB of it the driver's decoder: only decoding on
+      the processor avoids it (D136)
 
 ### Shell and navigation
 
@@ -95,6 +106,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
 - [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
       out of the sidebar, Library and Home (f1ef9bc3)
+- [x] New in the native app (D138): Customize sidebar, the links, library sections and buttons
+      switched on or off and dragged into order, a History link, and Hide from sidebar on any one
+      card, with the sidebar itself as the preview (bc574c07)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
@@ -302,22 +316,27 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       here over the whole list, Play waiting for it (5b0aef23)
 - [x] Column chooser: the header, pinned once it scrolls up, and its picker; one choice for every
       list, columns giving way as the list narrows (1a359b46)
-- [ ] The page menu's Play next and Add to queue in the sort on screen (they queue YouTube's order)
-- [ ] Scroll to end, beside the sort
+- [x] The page menu's Play next and Add to queue in the sort on screen, and Play and Shuffle with
+      them; past the Tauri app (D137), all of a long playlist and not only what has loaded (766952a0)
+- [x] Scroll to bottom, beside the sort: a glide that waits for the rest of a long list and gives
+      way to the wheel (766952a0)
 - [x] Past the Tauri app (D67): rows' saved-in-your-playlists mark with its card and a liked mark
       after the title, artist and album links, bold titles, the ⋯ and length always shown, the
       cells centred (09d95a77)
-- [ ] Rows' like and dislike buttons (the web reveals them on hover; ours shows the liked mark and
-      leaves rating to the menu)
+- [x] Rows' like and dislike buttons, under the pointer as on the web; the liked mark stays (766952a0,
+      D137)
 - [x] Date added's full date and time on hover; past the Tauri app (D113): recent ones read Today,
       Yesterday or the weekday, and Added by names who (746e54a6)
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
-- [ ] Multi-select: Remove on Liked Music (an unlike per song, as Songs rows lack too)
-- [ ] Now playing pill on the playlist page (build it as D47 says)
+- [x] Multi-select: Remove on Liked Music, an unlike per song, paced and fifty at most (766952a0, D137)
+- [x] Now playing pill on the playlist page, and on albums; it leads to the copy that is playing when
+      a song is in the list twice (766952a0, D137)
 - [x] Edit and delete playlist (8aa6a7cc)
-- [ ] Drag to reorder
+- [x] Drag to reorder, by mouse, pen or finger; past the Tauri app (D137), ticked songs move together,
+      a filtered list too, Move to the top and bottom in the row's menu, and moves never wait for
+      each other (766952a0)
 - [x] Suggestions: the shelf at the list's foot and the corner dock with its tray; past the Tauri
       app (D113), a pick's place goes to the next suggestion, the song lands lit (746e54a6)
 - [x] Appears on, with the releases ahead of the related artists, kept for the session (746e54a6)
@@ -641,7 +660,8 @@ Windows and macOS are under [Platforms](#platforms).
       corrections in Settings; AI rows dropped where YouTube picks, folded behind one line in
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
-- [ ] Appearance: matugen, app icon, now-playing pill (lyric styling: see Lyrics, D114)
+- [x] Appearance: the Now playing button's switch, for the queue and the playlist page (766952a0)
+- [ ] Appearance: matugen, app icon (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)

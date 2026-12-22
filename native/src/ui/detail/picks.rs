@@ -246,7 +246,8 @@ impl DetailPage {
         if let Some(Data::Playlist(pl)) = &mut self.data {
             if pl.continuation.is_none() {
                 pl.items.push(SongItem { set_video_id: None, ..song.clone() });
-                self.landed = Some(pl.items.len() - 1);
+                let at = pl.items.len() - 1;
+                self.light(at..at + 1);
             }
         }
         self.relayout();
@@ -297,8 +298,8 @@ impl DetailPage {
         let mine = |s: &SongItem| s.video_id == video_id && s.set_video_id.is_none();
         if let Some(at) = pl.items.iter().rposition(mine) {
             self.take(at);
-            if self.landed == Some(at) {
-                self.landed = None;
+            if self.landed.contains(&at) {
+                self.landed = 0..0;
             }
         }
     }
@@ -312,6 +313,13 @@ impl DetailPage {
         if ran_out {
             self.load_picks(cx);
         }
+    }
+
+    /// The dock is up. Not while selecting, when the selection bar takes the page's foot, nor under a
+    /// row being dragged.
+    pub(super) fn docked(&self) -> bool {
+        let up = |p: &Picks| p.live() && !p.hidden && !p.in_view;
+        self.picks.as_ref().is_some_and(up) && !self.selecting && self.held.is_none()
     }
 
     pub(super) fn set_picks_hidden(&mut self, on: bool, docked: bool, cx: &mut Context<Self>) {
@@ -622,8 +630,7 @@ impl Render for Dock {
         let Some(page) = self.page.upgrade() else { return div() };
         let pg = page.read(cx);
         let Some(p) = &pg.picks else { return div() };
-        // Not while selecting: the selection bar takes the page's foot.
-        let dockable = p.live() && !p.hidden && !p.in_view && !pg.selecting;
+        let dockable = pg.docked();
         let (open, items, picked, loading) = (p.open, p.items.clone(), p.picked.clone(), p.loading);
         let now = pg.now.clone();
         let eid = cx.entity_id();

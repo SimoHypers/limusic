@@ -88,7 +88,6 @@
 		artistNames,
 		buildLines,
 		buildSingers,
-		draftKey,
 		estimateMs,
 		eventWallMs,
 		fieldText,
@@ -270,7 +269,10 @@
 			thumbnail: opened?.thumbnail ?? undefined,
 			savedAt: Date.now()
 		});
-		saveFailed = !store(draftKey(track.videoId), json);
+		api.lyricDraftWrite(track.videoId, json).then(
+			() => (saveFailed = false),
+			() => (saveFailed = true)
+		);
 	}
 
 	/** Every change to the draft lands here: on screen at once, on disk within half a second. */
@@ -417,7 +419,7 @@
 		// A fix starts over from the submission as it was sent.
 		if (fixing) return begin(fromLyrics(fixing.lines), false, fixing.singers);
 		clearTimeout(saveTimer);
-		if (track) store(draftKey(track.videoId), null);
+		if (track) api.lyricDraftWrite(track.videoId, null).catch(() => {});
 		lines = [];
 		saveFailed = false;
 		restored = false;
@@ -856,7 +858,7 @@
 				clearTimeout(saveTimer);
 				saveTimer = undefined;
 				sent = true;
-				store(draftKey(track.videoId), null);
+				api.lyricDraftWrite(track.videoId, null).catch(() => {});
 			}
 			result = m;
 			// Closed while it was on its way: the answer is still owed.
@@ -1005,32 +1007,29 @@
 				.then((r) => (rejection = r))
 				.catch(() => {});
 		}
-		const draft = fixing ? null : unpackDraft(
-			(() => {
-				try {
-					return localStorage.getItem(draftKey(track.videoId));
-				} catch {
-					return null;
-				}
-			})(),
-			track.videoId
-		);
+		const videoId = track.videoId;
 		if (fixing) begin(fromLyrics(fixing.lines), false, fixing.singers);
-		else if (draft) {
-			lines = draft.lines;
-			nextId = draft.nextId;
-			baseRevision = draft.baseRevision;
-			names = draft.singers ?? null;
-			improving = draft.improving;
-			cur = firstTodo(draft.lines);
-			tapBg = startVoice(draft.lines[cur].words);
-			restored = true;
-			mode = 'edit';
-		} else {
-			loadStart().then(() => {
-				if (mode === 'loading') mode = 'start';
-			});
-		}
+		else
+			api.lyricDraftRead(videoId)
+				.catch(() => null)
+				.then((raw) => {
+					const draft = unpackDraft(raw, videoId);
+					if (draft) {
+						lines = draft.lines;
+						nextId = draft.nextId;
+						baseRevision = draft.baseRevision;
+						names = draft.singers ?? null;
+						improving = draft.improving;
+						cur = firstTodo(draft.lines);
+						tapBg = startVoice(draft.lines[cur].words);
+						restored = true;
+						mode = 'edit';
+					} else {
+						loadStart().then(() => {
+							if (mode === 'loading') mode = 'start';
+						});
+					}
+				});
 		// Hidden to the tray is not something the page can see for itself (see `win.svelte.ts`).
 		const unVisible = api.onUiVisible((v) => {
 			visible = v;

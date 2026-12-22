@@ -641,6 +641,17 @@ fn open_settings_on(
     }
 }
 
+/// Customize sidebar from Settings, which closes: it would cover the sidebar the changes show in.
+pub(super) fn customize_sidebar(window: &mut Window, cx: &mut App) {
+    use gpui_component::WindowExt as _;
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
+    if let Some(shell) = shell {
+        let sidebar = shell.read(cx).sidebar.clone();
+        window.close_dialog(cx);
+        sidebar::customize::open(sidebar, window, cx);
+    }
+}
+
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
 pub struct Models {
@@ -719,6 +730,9 @@ pub struct Panels {
     /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461). Not the
     /// player's, but read where the rest are: the page reads it in render.
     pub blur_header: bool,
+    /// The way back to a playing row that scrolled away, on a page and in the queue
+    /// (`appearance.nowPlayingPill`).
+    pub now_pill: bool,
 }
 
 impl Default for Panels {
@@ -744,6 +758,7 @@ impl Default for Panels {
             open_on_play: true,
             artwork_bg: true,
             blur_header: false,
+            now_pill: true,
         }
     }
 }
@@ -765,6 +780,7 @@ impl Panels {
             open_on_play: db.get_setting(now::OPEN_ON_PLAY_KEY).as_deref() != Some("0"),
             artwork_bg: db.get_setting(now::ARTWORK_BG_KEY).as_deref() != Some("0"),
             blur_header: db.get_setting(detail::BLUR_HEADER_KEY).as_deref() == Some("1"),
+            now_pill: db.get_setting(detail::NOW_PILL_KEY).as_deref() != Some("0"),
             ..Default::default()
         }
     }
@@ -1030,7 +1046,8 @@ impl Shell {
         });
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| sidebar::Sidebar::new(models.clone(), me, cx));
-        let mut subs = vec![cx.observe(&panels, |this, _, cx| {
+        let mut subs = vec![cx.observe_in(&panels, window, |this, _, window, cx| {
+            covers::moved(window, cx);
             this.want_lyrics(cx);
             cx.notify();
         })];
@@ -1044,6 +1061,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
+            covers::moved(window, cx);
             this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
@@ -1589,10 +1607,14 @@ impl Render for Shell {
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         self.video(np, false, window, cx);
-        // An album's or playlist's selection bar, above the hover layer like Home's way up.
-        let select_bar = match (&page, &self.detail) {
-            (Page::Album(_) | Page::Playlist(_), Some(d)) => Some(d.read(cx).select_bar.clone()),
-            _ => None,
+        // An album's or playlist's selection bar and its way back to the playing row, above the hover
+        // layer like Home's way up.
+        let (select_bar, now_pill) = match (&page, &self.detail) {
+            (Page::Album(_) | Page::Playlist(_), Some(d)) => {
+                let d = d.read(cx);
+                (Some(d.select_bar.clone()), Some(d.now_pill.clone()))
+            }
+            _ => (None, None),
         };
         // A playlist's suggestions dock, above the hover layer as well.
         let dock = match (&page, &self.detail) {
@@ -1759,6 +1781,7 @@ impl Render for Shell {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
             .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
+            .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
             .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
             .when(np > 0., |d| {
                 d.child(

@@ -7,7 +7,12 @@ use gpui::{
     AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 use parking_lot::Mutex;
-use std::{borrow::Cow, ops, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::WgpuContext;
 
@@ -38,7 +43,18 @@ struct WgpuAtlasTextures {
     storage: WgpuAtlasStorage,
     pending_uploads: Vec<PendingUpload>,
     next_texture_generation: u64,
+    /// LIMUSIC: the last texture emptied, and when, for the next one of its size within
+    /// [`SPARE_KEEP`]. A music video empties one and fills one every frame: without this each frame
+    /// allocates GPU memory, which blocks this small make expensive.
+    spare: Option<(WgpuAtlasTexture, Instant)>,
 }
+
+/// LIMUSIC: how long an emptied texture waits for the next one of its size.
+const SPARE_KEEP: Duration = Duration::from_secs(1);
+/// LIMUSIC: the side of the first texture of a kind, and of the ones after it. The first is small: the
+/// glyphs of a page fill a tenth of a full one.
+const FIRST_SIDE: i32 = 512;
+const SIDE: i32 = 1024;
 
 pub struct WgpuTextureInfo {
     pub view: wgpu::TextureView,
@@ -61,6 +77,7 @@ impl WgpuAtlas {
             storage: WgpuAtlasStorage::default(),
             pending_uploads: Vec::new(),
             next_texture_generation: 0,
+            spare: None,
         })))
     }
 
@@ -96,6 +113,7 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            textures.spare = None;
         });
     }
 
@@ -108,6 +126,7 @@ impl WgpuAtlas {
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            textures.spare = None;
         });
     }
 }
@@ -153,6 +172,7 @@ impl AtlasBackend for WgpuAtlasTextures {
                 self.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
+                self.spare = Some((texture, Instant::now()));
             } else {
                 *texture_slot = Some(texture);
             }
@@ -190,38 +210,48 @@ impl WgpuAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> &mut WgpuAtlasTexture {
-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(1024),
-            height: DevicePixels(1024),
-        };
+        let first = self.storage[kind].textures.iter().flatten().next().is_none();
+        let side = if first { FIRST_SIDE } else { SIDE };
+        let default_size = gpui::size(DevicePixels(side), DevicePixels(side));
         let max_texture_size = self.max_texture_size as i32;
         let max_atlas_size = Size {
             width: DevicePixels(max_texture_size),
             height: DevicePixels(max_texture_size),
         };
 
-        let size = min_size.min(&max_atlas_size).max(&DEFAULT_ATLAS_SIZE);
+        let size = min_size.min(&max_atlas_size).max(&default_size);
         let format = match kind {
             AtlasTextureKind::Monochrome => wgpu::TextureFormat::R8Unorm,
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
         };
 
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("atlas"),
-            size: wgpu::Extent3d {
-                width: size.width.0 as u32,
-                height: size.height.0 as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+        let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+        let spare = self.spare.take_if(|(spare, _)| {
+            spare.format == format
+                && spare.texture.width() == width
+                && spare.texture.height() == height
         });
-
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (texture, view) = match spare {
+            Some((spare, _)) => (spare.texture, spare.view),
+            None => {
+                let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("atlas"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
+            }
+        };
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();
@@ -270,6 +300,9 @@ impl WgpuAtlasTextures {
     }
 
     fn flush_uploads(&mut self) {
+        if (self.spare.as_ref()).is_some_and(|(_, at)| at.elapsed() >= SPARE_KEEP) {
+            self.spare = None;
+        }
         for upload in self.pending_uploads.drain(..) {
             let Some(texture) = self.storage.get(upload.id) else {
                 continue;
@@ -472,8 +505,8 @@ mod tests {
             height: DevicePixels(64),
         };
         let big = Size {
-            width: DevicePixels(700),
-            height: DevicePixels(700),
+            width: DevicePixels(300),
+            height: DevicePixels(300),
         };
 
         let make_key = |image_id: usize| {

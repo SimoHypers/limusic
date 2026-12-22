@@ -28,6 +28,8 @@ tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
+# The profile's folder before Tauri runs (native.rs `hand_over`). The version tauri itself uses.
+dirs = "6"
 regex = "1"
 urlencoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "stream"] }
@@ -52,6 +54,7 @@ notify-rust = "4"
 [dev-dependencies]
 # Mock runtime for the IPC guard test (lib.rs `only_ui`).
 tauri = { version = "2", features = ["test"] }
+tempfile = "3.27"
 
 # Letting a song notification show while Limusic is frontmost (notify.rs, #94). Same objc2 that
 # mac-notification-sys and tao already pull in.

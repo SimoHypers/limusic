@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, point, prelude::*, px, uniform_list, Anchor, AnyElement, App, Context, DragMoveEvent,
+    div, point, prelude::*, px, uniform_list, Anchor, AnyElement, App, Context, Div, DragMoveEvent,
     ElementId, Entity, FontWeight, Global, Hsla, MouseButton, Pixels, ScrollStrategy,
     UniformListScrollHandle, Window,
 };
@@ -141,41 +141,41 @@ pub(super) struct Ghost {
 impl Ghost {
     /// The cover's side, and where its centre sits in the card: under the pointer.
     pub(super) const COVER: f32 = 28.;
-    const MIDDLE: f32 = 1. + 6. + Self::COVER / 2.; // border, padding, half the cover
+    pub(super) const MIDDLE: f32 = 1. + 6. + Self::COVER / 2.; // border, padding, half the cover
+}
+
+/// The card itself: the cover and the title of what is dragged.
+pub(super) fn ghost_card(song: &SongItem, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .max_w(px(260.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .p_1p5()
+        .pr_3()
+        .rounded(crate::theme::radius_lg())
+        .border_1()
+        .border_color(theme.border)
+        // Solid over the rows it passes, as the Now playing pill.
+        .bg(Hsla { a: 1., ..theme.popover })
+        .shadow_lg()
+        .child(cover(song, Ghost::COVER, crate::theme::radius_md(), 96, cx))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.popover_foreground)
+                .child(song.title.clone()),
+        )
 }
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let at = self.grab - point(px(Self::MIDDLE), px(Self::MIDDLE));
-        div().child(
-            div()
-                .absolute()
-                .left(at.x)
-                .top(at.y)
-                .max_w(px(260.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_1p5()
-                .pr_3()
-                .rounded(crate::theme::radius_lg())
-                .border_1()
-                .border_color(theme.border)
-                // Solid over the rows it passes, as the Now playing pill.
-                .bg(Hsla { a: 1., ..theme.popover })
-                .shadow_lg()
-                .child(cover(&self.song, Self::COVER, crate::theme::radius_md(), 96, cx))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.popover_foreground)
-                        .child(self.song.title.clone()),
-                ),
-        )
+        div().child(ghost_card(&self.song, cx).absolute().left(at.x).top(at.y))
     }
 }
 
@@ -377,13 +377,55 @@ struct Glide {
 /// Where a glide to `target` starts: where the list is, or a screen short of the target when the
 /// list is further away than two screens, so the glide never draws every row in between
 /// (`toPlaying`).
-fn glide_from(now: Pixels, target: Pixels, view: Pixels) -> Pixels {
+pub(super) fn glide_from(now: Pixels, target: Pixels, view: Pixels) -> Pixels {
     let gap = now - target;
     if gap.abs() > view * 2. {
         target + if gap > px(0.) { view } else { -view }
     } else {
         now
     }
+}
+
+/// The way back to the playing row once it has scrolled off (D47): solid over the rows, its arrow
+/// pointing where the row is. The queue draws it, and an album's or playlist's page.
+pub(super) fn now_pill(
+    id: &'static str,
+    above: bool,
+    go: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    motion::hovered(id, move |h, _, cx| {
+        let theme = cx.theme();
+        // Solid, whatever the theme: rows scroll under it. The hover wash is see-through,
+        // so it is mixed over the fill, never put in its place.
+        let fill = Hsla { a: 1., ..theme.popover };
+        let fg = theme.popover_foreground;
+        let pill = div()
+            .id(id)
+            // A click stays with the pill, and never also plays the row under it.
+            .occlude()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .px_3()
+            .py_1p5()
+            .rounded(theme::radius_4xl())
+            .border_1()
+            .border_color(theme.border)
+            .bg(fill.blend(theme.accent.opacity(h.t)))
+            .shadow_lg()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .child(
+                icon(if above { "ArrowUp01Icon" } else { "ArrowDown01Icon" })
+                    .size(px(14.))
+                    .text_color(fg),
+            )
+            .child(t("player.now_playing"))
+            .on_click(move |_, _, cx| go(cx));
+        h.track(pill).into_any_element()
+    })
 }
 
 impl QueueList {
@@ -915,51 +957,18 @@ impl Render for QueueList {
         }
         // The playing row is off screen: a pill offers the way back. Scrolling notifies this
         // view, so the arithmetic runs once a scroll frame.
+        let on = self.panels.read(cx).now_pill && self.drag_from.is_none();
         let away = {
             let handle = &self.scroll.0.borrow().base_handle;
             let (top, view) = (-handle.offset().y, handle.bounds().size.height);
             let y = px(ROW0 + playing as f32 * ROW);
             let above = y < top;
-            (self.drag_from.is_none() && view > px(0.) && (y + px(ROW) <= top || y >= top + view))
-                .then_some(above)
+            (on && view > px(0.) && (y + px(ROW) <= top || y >= top + view)).then_some(above)
         };
         let list_view = cx.entity().downgrade();
         let pill = away.map(|above| {
-            let id = ElementId::from("queue-pill");
-            let face = motion::hovered(id.clone(), move |h, _, cx| {
-                let theme = cx.theme();
-                // Solid, whatever the theme: rows scroll under it. The hover wash is see-through,
-                // so it is mixed over the fill, never put in its place.
-                let fill = Hsla { a: 1., ..theme.popover };
-                let fg = theme.popover_foreground;
-                let pill = div()
-                    .id(id)
-                    // A click stays with the pill, and never also plays the row under it.
-                    .occlude()
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .px_3()
-                    .py_1p5()
-                    .rounded(theme::radius_4xl())
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(fill.blend(theme.accent.opacity(h.t)))
-                    .shadow_lg()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(fg)
-                    .child(
-                        icon(if above { "ArrowUp01Icon" } else { "ArrowDown01Icon" })
-                            .size(px(14.))
-                            .text_color(fg),
-                    )
-                    .child(t("player.now_playing"))
-                    .on_click(move |_, _, cx| {
-                        list_view.update(cx, |this, cx| this.to_playing(cx)).ok();
-                    });
-                h.track(pill).into_any_element()
+            let face = now_pill("queue-pill", above, move |cx| {
+                list_view.update(cx, |this, cx| this.to_playing(cx)).ok();
             });
             // Centred by a flex row, not a half-width shift: a half pixel blurs the text (#75).
             div().absolute().left_0().right_0().bottom_3().flex().justify_center().child(face)

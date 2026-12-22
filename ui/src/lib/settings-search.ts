@@ -325,7 +325,8 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 		[
 			['settings.about.check_updates'],
 			['settings.general.update_banner', 'settings.general.update_banner_hint'],
-			['settings.about.beta', 'settings.about.beta_hint']
+			['settings.about.beta', 'settings.about.beta_hint'],
+			['try_native.title']
 		]
 	],
 	[

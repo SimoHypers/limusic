@@ -19,16 +19,17 @@ use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripB
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use image::imageops::FilterType;
 use innertube::{BrowseItem, SongItem};
-use limusic_core::state::ON_REPEAT_ID;
+use limusic_core::state::{AppState, ON_REPEAT_ID};
 use limusic_core::writes::LIKED_MUSIC_ID;
 
 use crate::model::Library;
 
+use super::detail::Source;
 use super::hover::{self, Draw, Look};
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{motion, room};
+use super::{covers, motion, room};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -197,20 +198,37 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
-        // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
-        // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
-        if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
-            st.play_tracks(items, None, source, Some(title), false, more, None).await;
-            return Ok(None);
-        }
-        let (n, from) = (items.len(), Some(title));
-        if next {
-            st.play_next(items, from).await;
-        } else {
-            st.add_to_queue(items, from, more).await;
-        }
-        Ok((!st.lt.is_guest().await).then(|| nav::queued_toast(n, next)))
+        Ok(enqueue(&st, (items, source, title, more), next).await)
     });
+}
+
+/// A page's own list in the queue, next or at the end, as a card's is.
+pub(super) fn enqueue_list(src: Source, next: bool, cx: &App) {
+    if !src.0.is_empty() {
+        nav::try_run(cx, move |st| async move { Ok(enqueue(&st, src, next).await) });
+    }
+}
+
+/// A whole list into the queue as one block. Answers the toast to show, if any.
+async fn enqueue(
+    st: &Arc<AppState>,
+    (items, source, title, more): Source,
+    next: bool,
+) -> Option<String> {
+    let guest = st.lt.is_guest().await;
+    // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
+    // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
+    if st.playback_snapshot().await["now"].is_null() && !guest {
+        st.play_tracks(items, None, source, Some(title), false, more, None).await;
+        return None;
+    }
+    let (n, from) = (items.len(), Some(title));
+    if next {
+        st.play_next(items, from).await;
+    } else {
+        st.add_to_queue(items, from, more).await;
+    }
+    (!guest).then(|| nav::queued_toast(n, next))
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
@@ -234,8 +252,18 @@ pub fn item_menu_and(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let library = library_button(item, cx);
-    item_menu_with(menu, item, library, more, window, cx)
+    item_menu_with(menu, item, library, None, more, window, cx)
 }
+
+/// What a page's own menu asks for the whole list: Play (true: shuffled), or the queue (true: next).
+#[derive(Clone, Copy)]
+pub enum Whole {
+    Play(bool),
+    Queue(bool),
+}
+
+/// Runs a [`Whole`] on the page, in the sort on screen, instead of fetching the list anew.
+pub type OnPage = Rc<dyn Fn(Whole, &mut App)>;
 
 /// A card's library button (`PlaylistMenu.svelte`): save it or take it back out. Signed in, that
 /// is the account's library; signed out, this machine's (`limusic_core::saved`), and a card saved
@@ -351,16 +379,17 @@ pub(super) fn set_in_library(card: BrowseItem, save: bool, library: Entity<Libra
     .detach();
 }
 
-/// A page's ⋮: the item's own entries, then what only the page can act on (`page`): "Save to
+/// A page's ⋮: the item's own entries, played and queued by the page itself, then what only the page can act on (`page`): "Save to
 /// playlist" for a whole album or list, the library row for a playlist.
 pub fn item_menu_then(
     menu: PopupMenu,
     item: &BrowseItem,
+    on_page: OnPage,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    item_menu_with(menu, item, None, page, window, cx)
+    item_menu_with(menu, item, None, Some(on_page), page, window, cx)
 }
 
 /// The menu of `item`, with `library` beside Share in the strip.
@@ -368,6 +397,7 @@ fn item_menu_with(
     menu: PopupMenu,
     item: &BrowseItem,
     library: Option<StripButton>,
+    on_page: Option<OnPage>,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -403,8 +433,11 @@ fn item_menu_with(
             (named("player.play_named"), "PlayIcon", false),
             (named("player.shuffle_named"), "ShuffleIcon", true),
         ] {
-            let it = item.clone();
-            let play = Rc::new(move |cx: &mut App| play_item(&it, shuffle, None, cx));
+            let (it, page) = (item.clone(), on_page.clone());
+            let play = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Play(shuffle), cx),
+                None => play_item(&it, shuffle, None, cx),
+            });
             menu = menu.item(entry(label, icon, play));
         }
         menu = menu.separator();
@@ -412,8 +445,12 @@ fn item_menu_with(
             (t("player.play_next"), "ArrowUpNarrowWideIcon", true),
             (t("player.add_to_queue"), "ArrowDownWideNarrowIcon", false),
         ] {
-            let it = item.clone();
-            menu = menu.item(entry(label, icon, Rc::new(move |cx| enqueue_item(&it, next, cx))));
+            let (it, page) = (item.clone(), on_page.clone());
+            let add = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Queue(next), cx),
+                None => enqueue_item(&it, next, cx),
+            });
+            menu = menu.item(entry(label, icon, add));
         }
     }
     if !local && item.id != ON_REPEAT_ID {
@@ -1224,7 +1261,7 @@ pub fn lead_card(
     cx: &mut App,
 ) -> AnyElement {
     let tint = tint_of(item, window, cx);
-    let lit = lit_of(item.thumbnail.as_deref(), w / LEAD_H, window, cx);
+    let lit = lit_of(item.thumbnail.as_deref(), w, LEAD_H, window, cx);
     lead(item, tint, lit, w, id.into(), cx)
 }
 
@@ -1254,8 +1291,8 @@ fn lead_face(
     let (bg, fg) = (theme.background, theme.foreground);
     let (radius, white, big) = (theme::radius_xl(), gpui::white(), h >= LEAD_H);
     let inner = if big { theme::radius_lg() } else { theme::radius_md() };
-    let pad = (h * 0.08).round();
-    let side = h - 2. * pad;
+    let side = lead_side(h);
+    let pad = (h - side) / 2.;
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
     let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
     // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
@@ -1524,7 +1561,9 @@ pub(super) fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> H
         return c;
     }
     let song = SongItem { thumbnail: Some(url.clone()), ..Default::default() };
-    let Some(Some(art)) = motion::resolve(&cover_src(&song, 400), window, cx) else { return none };
+    let Some(Some(art)) = motion::resolve(&cover_for(&song, 400, 64., 64.), window, cx) else {
+        return none;
+    };
     let c = tint(&art).unwrap_or(none);
     TINTS.with_borrow_mut(|t| {
         // shortcut: starts over past a few thousand covers, not least-recently-used; a long
@@ -1559,31 +1598,22 @@ fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
-thread_local! {
-    /// Aura cards' lights by cover and card shape (`aspect` in quarters), worked out once: a
-    /// cover's colours never change.
-    static AURAS: RefCell<HashMap<(String, u32), Arc<RenderImage>>> = RefCell::default();
+/// The side of the cover on an aura card `h` tall.
+fn lead_side(h: f32) -> f32 {
+    h - 2. * (h * 0.08).round()
 }
 
-/// The cover at `url` decoded, and its aura for a card `aspect` times as wide as tall, once it has
-/// loaded (read in the render that draws it, D51).
-fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
+/// The cover at `url` decoded for a card `w` by `h`, and its aura, once it has loaded (read in the
+/// render that draws it, D51). Twice the pixels it is drawn at: it zooms on hover (`zoomed_cover`).
+fn lit_of(url: Option<&str>, w: f32, h: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
     let url = url?;
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
-    let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
+    let side = 2. * lead_side(h);
+    let art = motion::resolve(&cover_for(&song, 400, side, side), window, cx)??;
     // Shapes a quarter apart share a light: the stretch between them does not show.
-    let key = (url.to_owned(), (aspect * 4.).round().max(1.) as u32);
-    if let Some(aura) = AURAS.with_borrow(|a| a.get(&key).cloned()) {
-        return Some((art, aura));
-    }
-    let aura = aura(&art, key.1 as f32 / 4.)?;
-    AURAS.with_borrow_mut(|a| {
-        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 64px blur.
-        if a.len() >= 512 {
-            a.clear();
-        }
-        a.insert(key, aura.clone())
-    });
+    let shape = (w / h * 4.).round().max(1.) as u32;
+    let key = covers::Key::Baked(url.to_owned().into(), shape);
+    let aura = covers::bake(&key, window, cx, || aura(&art, shape as f32 / 4.))?;
     Some((art, aura))
 }
 
@@ -1775,7 +1805,7 @@ fn photo(
             .into_any_element()
     };
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-    let Some(src) = cover_src(&song, 400) else { return none() };
+    let Some(src) = cover_for(&song, 400, w, h) else { return none() };
     img(src)
         .w(px(w))
         .h(px(h))
@@ -2136,10 +2166,10 @@ pub fn seeded_shelf(
     // Aura cards' covers and lights, and editorial cards' photographs, read in the same render.
     let lits: Vec<Option<Lit>> = match shape {
         Shape::Lead | Shape::Tiles => {
-            let aspect = w / if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
+            let h = if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
             items[shown.clone()]
                 .iter()
-                .map(|i| lit_of(i.thumbnail.as_deref(), aspect, window, cx))
+                .map(|i| lit_of(i.thumbnail.as_deref(), w, h, window, cx))
                 .collect()
         }
         _ => Vec::new(),

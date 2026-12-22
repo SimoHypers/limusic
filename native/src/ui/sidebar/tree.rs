@@ -398,8 +398,8 @@ impl Sidebar {
     /// folder's tile.
     fn songs_in(&mut self, id: &str, d: &Dragged, from: Point<Pixels>, cx: &mut Context<Self>) {
         self.spring = None;
-        let Some(song) = d.songs.first().cloned() else { return };
-        folders::put_songs(&d.songs, id, cx);
+        folders::put_songs(d.songs(), id, cx);
+        let song = d.song.clone();
         self.landing = Some(Landing { id: id.to_owned(), at: Instant::now(), from, song });
         cx.notify();
     }

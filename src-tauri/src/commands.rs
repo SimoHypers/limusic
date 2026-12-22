@@ -11,10 +11,8 @@ use innertube::{
 use tauri::{Manager, State};
 
 use crate::blocked::BlockedArtist;
-use crate::pages::{
-    db_err, local_key, local_playlist_card, metadata_client, shed_queue_context, GONE,
-};
-use crate::state::{is_local_playlist, AppState, ON_REPEAT_ID};
+use crate::pages::{local_playlist_card, metadata_client, shed_queue_context};
+use crate::state::{AppState, ON_REPEAT_ID};
 use crate::writes::{self, editable_playlist, require_login, LIKED_MUSIC_ID};
 
 type St<'a> = State<'a, Arc<AppState>>;
@@ -750,7 +748,7 @@ fn tally_data_dir(dir: &std::path::Path) -> StorageUsage {
             // Also a quarantined `limusic.corrupt-<stamp>.sqlite`.
             n if n.starts_with("limusic.") && n.contains("sqlite") => &mut u.library,
             n if n.starts_with("limusic.") => &mut u.other,
-            "cipher_cache" | "covers" | "app-icon.png" => &mut u.other,
+            "cipher_cache" | "covers" | "app-icon.png" | "lyric-drafts" => &mut u.other,
             _ => &mut u.web,
         };
         *slot += disk_size(&entry.path());
@@ -1566,25 +1564,7 @@ pub async fn move_in_playlist(
     set_video_id: String,
     before_set_video_id: Option<String>,
 ) -> Result<(), String> {
-    if is_local_playlist(&playlist_id) {
-        let row = set_video_id.parse().map_err(|_| GONE.to_string())?;
-        let before = match before_set_video_id {
-            Some(b) => Some(b.parse().map_err(|_| GONE.to_string())?),
-            None => None,
-        };
-        let key = local_key(&playlist_id)?;
-        return state
-            .db
-            .move_local_playlist_track(key, row, before, crate::db::now_secs())
-            .map_err(db_err);
-    }
-    let client = editable_playlist(&state, &playlist_id)?;
-    state
-        .it
-        .playlist_move(client, &playlist_id, &set_video_id, before_set_video_id.as_deref())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    writes::move_in_playlist(&state, &playlist_id, &[(set_video_id, before_set_video_id)]).await
 }
 
 /// `local`: keep it on this machine instead of the account (issue #251), which is the only kind
@@ -2346,6 +2326,69 @@ pub async fn limusic_my_rejection(
 ) -> Result<Option<crate::limusic::Rejection>, String> {
     let video_id = crate::lyrics::filed_id(&state, &video_id);
     Ok(crate::limusic::my_rejection(state.inner(), &video_id).await)
+}
+
+/// A lyric editor draft per song, as `<data dir>/lyric-drafts/<video id>.json`: the same files the
+/// native app reads and writes, so a draft started in one app opens in the other.
+fn lyric_draft_path(app: &tauri::AppHandle, video_id: &str) -> Result<std::path::PathBuf, String> {
+    if !crate::limusic::plausible_id(video_id) {
+        return Err("not a video id".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("lyric-drafts").join(format!("{video_id}.json")))
+}
+
+/// `None` only when there is no draft: a file that cannot be read is an error, so the move from
+/// localStorage never writes over it.
+#[tauri::command]
+pub fn lyric_draft_read(app: tauri::AppHandle, video_id: String) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(lyric_draft_path(&app, &video_id)?) {
+        Ok(json) => Ok(Some(json)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `None` deletes it. Written beside the old one and moved over it, so a crash keeps the last draft.
+#[tauri::command]
+pub fn lyric_draft_write(
+    app: tauri::AppHandle,
+    video_id: String,
+    json: Option<String>,
+) -> Result<(), String> {
+    let path = lyric_draft_path(&app, &video_id)?;
+    let Some(json) = json else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    };
+    let write = || {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, &path)
+    };
+    write().map_err(|e: std::io::Error| e.to_string())
+}
+
+/// Every stored draft as `(video id, json)`, unparsed: the UI checks each one.
+#[tauri::command]
+pub fn lyric_drafts(app: tauri::AppHandle) -> Vec<(String, String)> {
+    let Ok(dir) = app.path().app_data_dir() else { return Vec::new() };
+    std::fs::read_dir(dir.join("lyric-drafts"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let id = name.strip_suffix(".json")?;
+            let json = std::fs::read_to_string(e.path()).ok()?;
+            crate::limusic::plausible_id(id).then(|| (id.to_owned(), json))
+        })
+        .collect()
 }
 
 /// Reviewers' notes on my lyrics, newest first.

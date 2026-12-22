@@ -1206,6 +1206,7 @@ text, and earns its place against the ones there. An artist or mood header that 
 is a question first.
 
 ### D67. Album and playlist rows: marks after the title, links, the length and ⋯ always shown (2026-12-11, from the maintainer)
+"The like is a mark, not a button" is amended by D137 (2026-12-22).
 
 **Decision:** a row under the column header (`RowOpts.columns`) sets its title bold and follows it
 with the saved mark (CheckmarkCircle03 in `primary`: your playlists holding the song, the
@@ -2320,8 +2321,9 @@ still reads on; it refuses only its dev build, and only after the click; it deci
 once, which on Linux can come before the bar's watcher is up at login.
 **Binds:** anything that starts the app at login uses `autostart::ARG` and the name `limusic`; a
 new launch path that replays argv sets `LIMUSIC_RELAUNCH` or passes no arguments, or it reads as a
-login start. Code that runs once on the first main window goes in its `First` setup, not after
-`ui::open`, since the window may not exist then.
+login start. The path in the entry is `current_exe` as it comes, never canonicalized (Windows'
+`\\?\` form does not start at login). Code that runs once on the first main window goes in its
+`First` setup, not after `ui::open`, since the window may not exist then.
 
 ### D118. The tray off Linux is tray-icon on the main thread; the system title bar is a per-platform switch (2026-12-19, packet F2)
 Refines D55.
@@ -2736,6 +2738,31 @@ and macOS have the tests.
   if any of it is lost; the tests of fields, "..." and link styles sit in the vendored crates and
   run only when those are tested by themselves.
 
+### D133. A sweep follows every page, GPU blocks stay small, and only the running driver's EGL loads (2026-12-22, memory)
+Refines D51 and D78 (which swept every 8 MB of new covers).
+**Decision:** four changes. The cover cache sweeps once the covers of any page settle, not after
+8 MB of new ones. A picture made for a view that is gone (a header's wash) goes to
+`covers::release`, and a light baked from a cover is a `Key::Baked` in the same cache, so both
+leave GPUI's atlas with the next sweep. The vendored wgpu layer asks its allocator for GPU blocks of
+8 to 16 MiB instead of up to 64. The first music video's EGL loads NVIDIA's vendor alone when its
+driver runs, not Mesa's next to it.
+**Why:** measured on a GTX 1060, release builds, swap off, offline library of 1346 songs, resident
+memory without file pages (what Mission Center shows):
+- Home, an artist and six album pages, Home again 30 s later: 126 MB before, 108 now. The new build
+  with the old sweep rule read 124, and 107 after a forced sweep, so the sweep is the difference.
+- GPU after the same pages: 48 MiB at start, 80 before, 64 now. The allocator had 64 MiB reserved for
+  32 in use. Drawing every cover again to pack them closer was tried and freed nothing more.
+- A video costs the same: 145 and 210 M instructions/s with the small blocks, 167 and 201 with the
+  old ones, two runs each. Fixed blocks of 8 and 4 MiB did cost more (a texture per frame).
+- 90 s after a video, Mesa's and LLVM's 28 MB of resident pages are gone. Without file pages it stays
+  25 MB above the song before it (28 before): NVIDIA's GL keeps 12 to 18 MB in a bare C program too,
+  after its context and display are destroyed.
+**Still open:** 15 MB stays after a long list; `malloc_trim` gives 13 of it back, and a sweep only
+trims when a cover left the cache. The lights have not been counted in a live session.
+**Binds:** a picture baked by a view goes through the cover cache or `covers::release`, never a
+table of its own: GPUI keeps an image in its atlas until `drop_image`. A GPUI bump carries the
+`LIMUSIC` block sizes over with D78's edits.
+
 ### D134. Arabic is a language of the app, the layout is not mirrored, and Arabic text goes to the right edge by itself (2026-12-22, maintainer)
 **Decision:** Arabic is in the language picker, half translated as it is (English fills the rest).
 Hebrew is not. The layout stays as it is in every other language: sidebar, sliders, arrows and
@@ -2774,3 +2801,137 @@ looked at on Windows and macOS.
   under every row now (`line.rs`; upstream drew them from the left edge from the second row on).
 - A GPUI bump carries, beside D132's files, `fast/interactive_text.rs`; a kit bump the edits in
   `gpui-base`'s `input/base` and `text_wrapper.rs`. Their tests run only with those crates.
+
+### D135. A job that needs a Mac is a workflow of its own (2026-12-22, maintainer)
+**Decision:** the macOS build leaves `native.yml` for `native-macos.yml`. `mac-retry.yml`, on
+`master` with the Tauri app's workflows, re-runs a Mac job that GitHub dropped, up to seven times,
+by the workflow's name, and never one that ran and failed. The repository variable `MAC_RUNNER`
+picks the machine for every Mac job; unset, it is GitHub's `macos-15`.
+**Why:** from 2026-12-10 to 12-22 GitHub had no Mac for 22 of the 76 macOS builds of this app and the
+Tauri app's releases, and dropped each after 15 min. A run can be re-run only once all of it has finished, so inside
+`native.yml` a dropped Mac waited for Windows, and marked green Linux and Windows builds as failed.
+**Binds:**
+- A new job on a Mac goes in its own workflow, takes `runs-on` the way `native-macos.yml` does, and
+  its workflow's name goes in `mac-retry.yml`'s list. Renaming one renames it there.
+- A change to how the app is built goes in both `native.yml` and `native-macos.yml`.
+- `native-release.yml` takes its files from two runs, one for each workflow.
+
+### D136. GPU memory follows what is on screen: covers decoded for their box, textures packed, two window buffers (2026-12-22, memory)
+Refines D51, D78, D90 and D133 (whose 8 to 16 MiB blocks are now 4). Its commits say D135, the number
+it had before the merge.
+**Decision:** a cover is decoded no bigger than the box it is drawn in needs on that screen
+(`covers::net_at`, `cover_for`), on a ladder of 19 sizes that tile a 1024 texture without a rest.
+A sweep also gives up the textures of the covers on screen, so the next frame packs them side by
+side; it follows every page and player view change, not only new covers, and ends with a
+`malloc_trim` off the main thread (Linux) and the two frames the GPU layer frees textures in. In the
+vendored wgpu layer (`LIMUSIC` edits): memory blocks of 4 MiB, the smallest the allocator makes; the
+first atlas texture of a kind is 512, the rest 1024; paths are rasterized packed side by side into
+textures of their size, not the window's, and those go a second after the last path; the window has
+two buffers where the driver allows it, not three; one emptied atlas texture waits a second for the
+next of its size.
+**Why:** measured on a GTX 1060, release builds, swap off, offline, two runs each, against the
+integration branch without D133 or this. GPU MiB from the driver, RAM without file pages in MB:
+
+| | GPU 1254x774 | GPU 1080p | RAM 1254x774 |
+|---|---|---|---|
+| Home at rest | 54 to 32 | 98-106 to 44 | 132-137 to 94 |
+| Home, 7 s after a scroll | 86 to 32 | 162-170 to 44 | 130-136 to 103 |
+| Home again after a list of 1346 songs and albums | 86 to 32 | 162-170 to 44 | 132-139 to 114 |
+| A music video | 305 to 259 | | 217-233 to 205 |
+| Home, 10 s after it | 86 to 40 | | 171-184 to 163 |
+
+- Scrolling Home costs the same at 1254x774 (495 and 502 M instructions a second) and 41% less at
+  1080p (1181 and 697), where the old cache decoded covers again on every pass. The first pass after a
+  start decodes and shrinks each cover once: 534 to 795 before, 618 to 677 now, six and four runs, so
+  no difference that shows. Frame pace and draw times are the same (about 13.4 and 26.7 ms, 4.2 and 7.5,
+  median and p95), and a video costs the same (138 and 136).
+- One change off at a time in one build, one or two runs, 7 s after the scroll, GPU: whole covers +12
+  (and +20 MB of RAM), blocks of 8 to 16 MiB +16, no packing +12 to 16, a third window buffer +6 (+10
+  at 1080p). No trim: +25 MB of RAM. Window-sized path textures: +21 while a path is on screen
+  (Material You's wave), nothing without one.
+- After a sweep the last textures wait for two more frames, which an idle window does not draw: 12 MiB
+  at 1080p until the pointer moved. The sweep draws them now, then nothing.
+- `load` is the one place that makes a sweep due, a cover standing in at another size included: a
+  sweep marked due that nobody starts blocks every later one until a restart (caught in review).
+**Dropped, measured:**
+- Scroll layer tiles (64 MiB budget): no screen makes one. `list` replays its rows, and Home,
+  Library, album, artist, player, lyrics and Settings draw none.
+- 512 textures for the whole atlas, and a cover cache of 4 or 8 MB: no change past the noise. The
+  16 MB cache now holds about 140 cards' covers instead of 14.
+- `gpu-dumb-mode` in mpv (40 MiB): thin lines break up when the video is drawn small.
+  `hwdec-extra-frames` at 1 or 2 (28 MiB): it is the slack some codecs need not to stall.
+- Handing the decoder's texture to wgpu without a copy: it could save our three copies of a frame,
+  under 10 MiB of a video's 220.
+**Still there, and why:** an empty window of this app takes 23 MiB at 1254x774 and 31 at 1080p: the
+driver's own, the two buffers and 8 of ours. Home adds the glyphs and the 16 covers it shows. Glyph
+textures never shrink, and 5300 Chinese characters at list size take 4 MiB: left alone. About 20 MB
+of RAM stays after a long list, most likely GPUI's layout table, which keeps the size of the longest
+page. A music video adds about 220 on NVIDIA: 64 for the CUDA context mpv's decoder makes, about 155
+for its surfaces and mpv's textures, 4 of ours. Only decoding on the processor avoids those; that is
+a choice between memory and power, not made here.
+**Windows:** the covers, the packing and the sweeps reach it. Its GPUI layer (`gpui-fast-windows`)
+still holds the two window-sized path textures all the time, 20 bytes a pixel (40 MB at 1080p), and
+three window buffers: the same edits apply, unmeasured. macOS gets the covers and the sweeps.
+**Binds:**
+- A new picture asks for its box: `cover_for` or `net_at`, never `net` unless it is drawn at its own
+  size. One that zooms asks for twice its box, a zoom moves by whole texels (`zoomed_cover`).
+- A GPUI bump carries these edits over with D78's: `wgpu_context.rs`, `wgpu_atlas.rs`,
+  `wgpu_renderer.rs`, `fast/frame.rs` and `fast/globals.rs` with both shader files. The pixel tests
+  in that crate cover the paths and the atlas and run only there.
+
+### D137. Rows act where they are: thumbs under the pointer, moves that never wait, bulk unlikes at a walking pace (2026-12-22, packet B2: row actions and the pill)
+Amends D67's "the like is a mark, not a button"; builds D47's pill and D107's drag for the playlist page.
+**Decision:**
+- An album's or playlist's row shows like and dislike at the end of its title while the pointer is on
+  it. The hover copy draws them over a fade into the row's own colour; the page's row under it holds
+  bare hit spots that act only once the row has been lit for 100 ms (`hover::settled`), so a tap by
+  finger or a click on the way past still plays the song. The liked mark after the title stays.
+- Songs move within a playlist of yours in its own order: dragged, or with Move to the top and Move to
+  the bottom in the row's menu. Ticked rows move together. Every move shows at once and none waits:
+  moves made while a request is out go as one request after it (`writes::move_in_playlist` takes a
+  list, all or nothing), and a refusal puts back the order YouTube last took. The page closing does
+  not stop them. A pen or a finger holds a row by its number; anywhere else on it the list scrolls.
+- Remove on Liked Music takes likes back one request a song through the import's gate
+  (`writes::unlike_many`): seconds apart, none during a cooldown, fifty at most, stopping at the first
+  refusal, or when the account changes, with the rest back in the list. Several songs dropped on
+  Liked Music at once are refused.
+- What needs a whole long playlist (Scroll to bottom, Play next, Move to the bottom, a sorted queue)
+  waits in one list, `DetailPage::then`, and runs when the last page is in. That walk asks for four
+  pages at a time (`InnerTube::playlist_pages`), as the Tauri app's does.
+**Why:** rating from the list was two clicks through a menu, where the web has it on the row. The web
+locks its rows while a move is saved, moves one row at a time, and not under a filter: putting forty
+songs in order was forty waits. Liked Music has no bulk edit, and fifty ratings in a second is what
+gets an account or an address flagged.
+**Dropped:** an Undo on the toast (toasts carry only links), and a separate grip on every row for touch:
+the number is one without another column.
+**Binds:** a control that shows on a row's hover checks `hover::settled` before it acts. A bulk write
+YouTube takes one item at a time goes through `import::paced_write`, never a loop of its own. A page
+that waits for the rest of a playlist adds a `Then`. `Dragged::songs` is every song a drag carries.
+
+### D138. Customize sidebar: links, sections and buttons switched and ordered in a dialog the sidebar previews (2026-12-22, maintainer's ask, discussion #1017)
+**Decision:** Customize sidebar is a dialog with two lists, the links (Home, Search, Library, History,
+Stats, Settings) and the library's sections (D73's parts and Folders). A row is dragged into place, by
+mouse anywhere on it and by pen or finger from its grip, or moved from its right-click menu, and has a
+switch. Under them, a switch for each button (Customize itself, Discord, light or dark, Find, New
+folder, New playlist, the kind chips), and the cards hidden one by one, each with Show. Every change is
+kept and drawn at once: the dialog dims the window to about a third of the usual
+(`Dialog::overlay_dim`, a kit patch), so the sidebar behind it is the preview. It opens from the
+sidebar's header, a right-click anywhere on the sidebar, and Settings › Appearance › Interface. A
+right-click on a link or a section's heading also hides it at once, and a card's menu in the sidebar
+has Hide from sidebar; each says in a toast where it went.
+- History is new as a link and comes switched off: Library's header has it already.
+- Settings can be moved but not hidden, and the fold button is not on the list: each is a way back.
+- A hidden card leaves the whole sidebar (its pin too), and nothing else: Library and Home still list
+  it. Hiding Liked Music and On Repeat everywhere stays in Settings (D123).
+- Find still reaches everything in the library that is switched off or hidden, and a card found that
+  way offers Show in sidebar. A hidden card that was only in Recently played comes back from the
+  dialog: the library does not hold it, and it may be a playlist deleted since. A chip whose section is off goes, and one kind left has no chips. With every section off
+  the library's header goes too.
+- Reset puts the order and the switches back and leaves the hidden cards alone: they were picked one
+  by one.
+**Why:** people asked to hide the artists, On Repeat and playlists they never play (#1017, #851, #511,
+#224), and each of those as its own Settings switch would have been a page of switches with no order.
+Artists and albums switched off are not asked of YouTube either.
+**Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
+only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
+`Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.

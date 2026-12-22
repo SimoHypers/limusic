@@ -786,7 +786,8 @@ mod platform {
     //! EGL without a window: Mesa's surfaceless platform first, the default display otherwise.
     //! Loaded at run time, so a machine without libEGL still plays videos (in software).
     use std::ffi::{c_char, c_void, CStr};
-    use std::sync::OnceLock;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Once, OnceLock};
 
     type Display = *mut c_void;
     type Ptr = *mut c_void;
@@ -861,6 +862,13 @@ mod platform {
 
     impl Context {
         pub fn new() -> Result<Self, String> {
+            static VENDORS: Once = Once::new();
+            let mut first = None;
+            VENDORS.call_once(|| first = Some(with_vendors(Self::make)));
+            first.unwrap_or_else(Self::make)
+        }
+
+        fn make() -> Result<Self, String> {
             let egl = egl().ok_or("no libEGL")?;
             type PlatformDisplay = unsafe extern "C" fn(u32, Ptr, *const i32) -> Display;
             // SAFETY: EGL calls with their documented arguments, on this thread.
@@ -907,6 +915,37 @@ mod platform {
                 Ok(Context { display: d, context })
             }
         }
+    }
+
+    /// The NVIDIA driver's own EGL vendor file, when that driver is running and nobody chose the
+    /// vendors already.
+    fn nvidia_vendor() -> Option<PathBuf> {
+        let chosen = ["__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS"];
+        if chosen.iter().any(|v| std::env::var_os(v).is_some())
+            || !Path::new("/proc/driver/nvidia/version").exists()
+        {
+            return None;
+        }
+        ["/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d"]
+            .iter()
+            .map(|d| Path::new(d).join("10_nvidia.json"))
+            .find(|p| p.exists())
+    }
+
+    /// Runs the first EGL calls with only NVIDIA's vendor offered when its driver runs. glvnd
+    /// loads every vendor it is offered on the first call and keeps them until the process exits
+    /// (libmpv links libEGL, so it is never unloaded). Mesa's brings its gallium driver and LLVM,
+    /// about 25 MB resident for good, LLVM marked never to unload, and under NVIDIA's driver it
+    /// never draws: NVIDIA's vendor is asked first and serves the surfaceless display (measured,
+    /// native/DECISIONS.md D133). The variable is read once, in this call, and taken away after.
+    fn with_vendors<T>(make: impl FnOnce() -> T) -> T {
+        let Some(file) = nvidia_vendor() else { return make() };
+        // shortcut: C code reading the environment on another thread in this instant could see
+        // it change (glibc before 2.40 frees the old array). It happens once, on the first video.
+        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", &file);
+        let made = make();
+        std::env::remove_var("__EGL_VENDOR_LIBRARY_FILENAMES");
+        made
     }
 
     impl Drop for Context {

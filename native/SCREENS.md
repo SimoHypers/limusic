@@ -87,7 +87,7 @@ the pinned crate.
 | An album's or playlist's header (`routes/album`, `routes/playlist`), or a header like one (a folder's) | `detail::hero` for `page_width`, under the cover's wash (`detail::wash`): the cover at `art_side` in `art_frame` (a shadow all round and a foreground hairline over its edge), the title at `title_size` of its measured `title_width`, the maker as `byline`, each fact a `badge` in `badge_row`, the filter and sort in the tools row under it (D66) |
 | An artist's header (`routes/artist`) | `DetailPage::artist_header`: the banner over `hero_height`, cropped by `cover_at` under a content mask, the name at `name_size`, D66's `badge`s, round Play, heart, ⋯ (D71) |
 | One aura card outside a shelf (an artist's latest release) | `cards::lead_card(item, w, id, window, cx)`, `cards::LEAD_H` tall; the newest release is `artists::newest(page)` (D71) |
-| `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33); `album` on an artist's own page names the album under the title (D71) |
+| `TrackRow` | `tracks::track_row(id, song, RowOpts, From, cx, on_play)`; `compact` only where the web passes it (D33); `album` on an artist's own page names the album under the title (D71); under a column header the row shows like and dislike while the pointer is on it (D137) |
 | `PlaylistSuggestions` (a row with its own trailing action, a list's dates) | `detail/picks.rs`; a row's trailing pill is `RowOpts.add` with `tracks::pick_row` (`row_face_with` in a panel drawn in place, `in_place`), a row on a tinted card sets `RowOpts.card`. A date in a list reads in words for a week (`tracks::added_label`), the full date and time in its tooltip (D113) |
 | `TrackColumns` and a row's `columns` | `RowOpts.columns: Some(tracks::Cells)`: the row lays out as the header does (`tracks::share` for the title's 4 parts and the album's 3, fixed cells by `Col::width`, `tracks::END_W` for the length and ⋯, both always shown). The choice is `columns::chosen(cx)`, one `Set` for every list; a page shows `columns::fit(available.and(chosen), list width)` (`DetailPage::columns_header`). Such a row is the table: bold title, the saved and liked marks after it, artist and album links (D67) |
 | `SavedInPlaylists` (the saved mark) | `rating::saved_in(song, cx)` from the index `Ratings` loads; a write to a playlist calls `rating::reindex` (D67) |
@@ -95,7 +95,7 @@ the pinned crate.
 | A playlist file (`.m3u`, `.m3u8`) | `playlists::pick_file` / `import_file` (offline, the engine's `m3u`), `is_playlist_file` for a drop; export from the page's ⋮ (`playlists::owner_items`) (D108) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
-| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
+| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net_at(url, w, h)` for any other picture off the network (rule 13). Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
@@ -125,7 +125,12 @@ the pinned crate.
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
-| Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73) |
+| Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize sidebar lists it by itself (D138) |
+| A dialog whose changes show in the window behind it | `Dialog::overlay_dim(0.35)` (a kit patch): the usual dim is 80% black (D138) |
+| Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73); read `Dragged::songs`, which is every ticked song when a ticked row is dragged (D137) |
+| Rows dragged into another order in a `list` (`lib/reorder.ts`) | `detail/reorder.rs`: `Held` names the rows and the slot, `slot_at` reads it off the list, `pull_list` scrolls at the edges on a timer, `touch_layer` takes a pen's or a finger's drag (D137) |
+| The Now playing pill, a scroll that glides to a row | `queue::now_pill` for the pill; `glide_to` in `detail/playing.rs` for a `list`, `glide_from` in `queue.rs` for where it starts (D47, D137) |
+| Something that needs every page of a long playlist first (`loadAll`) | `DetailPage::once_loaded` with a `Then` (D137) |
 | A card filed in a folder, a folder's page | `folders::menu_entry` in a card's menu (cards' and the sidebar's carry it), `folders::move_to`, `nav::go(Page::Folder(id))` (D124). A folder is drawn by `folders::art` (its own picture, else its glyph, never a cover from inside, D127); songs filed in one are a `tracks::track_row` part; a page's card that drags into folders is `cards::grid_card` or `cards::list_row` in a wrapper with `on_drag(sidebar::Moved)`, as `folders::dragged` (D126) |
 | Add to shortcuts (`addPick`, `ShortcutPicker`) | `shortcuts::menu_entry(menu, item, cx)` (cards' and tracks' menus carry it); `shortcuts::open_picker` (D100) |
 | A song or card from an AI artist ("Hide AI-generated music", native only) | `ai::badge` beside the explicit mark; a list that folds them (search, another's playlist) checks `ai::stale` in `render`, drops rows with `ai::fold` and ends on `ai::fold_line`. The listener's own lists only badge (D128) |
@@ -182,8 +187,12 @@ the pinned crate.
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
    Over a page with hover surfaces it is its own small view the shell draws above the hover
    layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
-13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
-    `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
+13. **Every picture loads through the cover cache, for the box it is drawn in** (D51, D136):
+    `cover`, `cover_for(song, want, w, h)`, `covers::net_at(url, w, h)`, or `motion::resolve` on one
+    of those for one painted in a canvas, called in each render that paints it. It is decoded no
+    bigger than that box needs, so pass the size drawn, and twice it for a picture that zooms.
+    `cover_src` and `covers::net` keep the whole picture, 1.2 MB of RAM and as much video memory
+    for a 544 px cover: only for one drawn at about its own size. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
     earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
 14. **A load that mixes a network half with local data catches that error where it happens.**
@@ -857,3 +866,28 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test
   runs, and on Windows its text system shapes nothing. On Linux it works, so a test written here
   passes and then fails in CI (2026-12-22).
+- **Never keep a baked picture in a table of your own.** GPUI's atlas holds an image until
+  `drop_image`, so emptying the table frees the heap half and leaks the GPU half. Bake through
+  `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D133).
+- **The first number to read for GPU memory is what the allocator reserved, not what is in use.** 28
+  MB of textures sat in 64 MB of blocks after a scroll: one cover keeps a 1024 texture and one texture
+  keeps its block. So fewer, smaller pictures only pay once what stays is packed again (D136,
+  2026-12-22).
+- **A window-sized texture for one small thing is the thing to look for in the GPU layer.** A
+  waving seek bar cost 21 MiB at 1254x774 through the path textures (20 bytes a pixel of window);
+  packed to the size of the paths it costs under one (D136, 2026-12-22).
+- **Shrinking a picture with a cheap filter at a ratio under 2 aliases** (`imageops::thumbnail`
+  averages whole pixels only): `Triangle` is what covers use (2026-12-22).
+- **A `list` knows the heights only of rows it has drawn.** `scroll_by` over ones it has not counts
+  them as nothing, and `bounds_for_item` past a gap of them lands too high. To reach a far row,
+  `scroll_to` an item and offset worked out from the rows' own height (`show_at` in
+  `detail/playing.rs`), and use `scroll_by` only among drawn rows (2026-12-22).
+- **A list's scroll handler runs inside the list.** It is called with the list's state borrowed, so
+  reading or scrolling the same `ListState` there panics: change the view's own fields and let the
+  next `render` act on them (2026-12-22).
+- **`on_drag`'s value is made each time the row draws**, not when the drag starts. Anything dear (every
+  ticked song) goes in from the `on_drag` closure, which runs once, through a cell in the value
+  (`Dragged::take`, 2026-12-22).
+- **A touch drag is offered before the tap is known.** Claiming `TouchDragEvent` at `Started` takes the
+  tap too: on `Ended` with no travel, run the row's click yourself (`touch_layer` in
+  `detail/reorder.rs`, 2026-12-22).

@@ -1,0 +1,70 @@
+name: Retry a dropped Mac
+
+# GitHub drops a job that waited 15 min for a Mac and got none ("not acquired by Runner"), which in
+# December 2026 was about one Mac job in four. This asks again, up to seven times, without anyone
+# watching. It never re-runs a job that ran: a build that failed stays failed.
+#
+# A run can only be re-run once all of it has finished, so a job that needs a Mac belongs in a
+# workflow of its own, listed below. Otherwise the retry waits for the other systems and the drop
+# marks their run as failed.
+#
+# WHOSE MACS: every Mac job reads the repository variable MAC_RUNNER (Settings, Secrets and
+# variables, Actions, Variables): the `runs-on` label of a macOS 15, Apple Silicon machine. Unset
+# means GitHub's own macos-15. Setting it moves all of them to another provider, deleting it moves
+# them back.
+#
+# GitHub runs a `workflow_run` workflow only from the default branch, so a change here counts once it
+# is on master. It checks out nothing: the run it reacts to can be a pull request from anyone, and
+# this one has a token that can write.
+
+on:
+  workflow_run:
+    # The last two are on feat/gpui-native.
+    workflows: [Karaoke (macOS), macOS release binaries, Native app (macOS), Native release]
+    types: [completed]
+
+permissions:
+  actions: write # re-running
+  checks: read # the annotation that says a job was dropped
+
+jobs:
+  retry:
+    # A drop ends the job as cancelled and its run as failed.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Ask for a Mac again
+        run: |
+          set -euo pipefail
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          jobs="$(api "actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.runner_id)"')"
+          [ -n "$jobs" ] || { echo "No job to retry."; exit 0; }
+          while read -r id runner; do
+            # The machine first: a job that ran can print an annotation that says anything.
+            if [ "$runner" != 0 ]; then
+              echo "Job $id got a machine and did not pass: nothing to retry."; exit 0
+            fi
+            case "$(api "check-runs/$id/annotations" --jq '.[].message')" in
+              *"not acquired by Runner"*) ;;
+              *) echo "Job $id was not dropped: nothing to retry."; exit 0 ;;
+            esac
+          done <<<"$jobs"
+          # On a push or a pull request a newer run replaces this one, and re-running this one now
+          # would cancel it (they share a concurrency group).
+          about="$(api "actions/runs/$RUN" --jq '"\(.workflow_id) \(.event) \(.head_branch | @uri) \(.head_repository.id)"')"
+          read -r workflow event branch repo <<<"$about"
+          if [ "$event" != workflow_dispatch ]; then
+            newest="$(api "actions/workflows/$workflow/runs?event=$event&branch=$branch&per_page=30" \
+              --jq "[.workflow_runs[] | select(.head_repository.id == $repo) | .id] | max")"
+            if [ "$newest" != "$RUN" ]; then
+              echo "Run $newest is newer: leaving it to that one."
+              exit 0
+            fi
+          fi
+          echo "No Mac for $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN, asking again."
+          gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
