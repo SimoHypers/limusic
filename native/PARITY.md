@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (the album, playlist and
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
+the Customize sidebar merge, 2026-12-22; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
@@ -105,6 +106,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
 - [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
       out of the sidebar, Library and Home (f1ef9bc3)
+- [x] New in the native app (D138): Customize sidebar, the links, library sections and buttons
+      switched on or off and dragged into order, a History link, and Hide from sidebar on any one
+      card, with the sidebar itself as the preview (bc574c07)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with

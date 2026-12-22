@@ -2907,3 +2907,31 @@ the number is one without another column.
 **Binds:** a control that shows on a row's hover checks `hover::settled` before it acts. A bulk write
 YouTube takes one item at a time goes through `import::paced_write`, never a loop of its own. A page
 that waits for the rest of a playlist adds a `Then`. `Dragged::songs` is every song a drag carries.
+
+### D138. Customize sidebar: links, sections and buttons switched and ordered in a dialog the sidebar previews (2026-12-22, maintainer's ask, discussion #1017)
+**Decision:** Customize sidebar is a dialog with two lists, the links (Home, Search, Library, History,
+Stats, Settings) and the library's sections (D73's parts and Folders). A row is dragged into place, by
+mouse anywhere on it and by pen or finger from its grip, or moved from its right-click menu, and has a
+switch. Under them, a switch for each button (Customize itself, Discord, light or dark, Find, New
+folder, New playlist, the kind chips), and the cards hidden one by one, each with Show. Every change is
+kept and drawn at once: the dialog dims the window to about a third of the usual
+(`Dialog::overlay_dim`, a kit patch), so the sidebar behind it is the preview. It opens from the
+sidebar's header, a right-click anywhere on the sidebar, and Settings › Appearance › Interface. A
+right-click on a link or a section's heading also hides it at once, and a card's menu in the sidebar
+has Hide from sidebar; each says in a toast where it went.
+- History is new as a link and comes switched off: Library's header has it already.
+- Settings can be moved but not hidden, and the fold button is not on the list: each is a way back.
+- A hidden card leaves the whole sidebar (its pin too), and nothing else: Library and Home still list
+  it. Hiding Liked Music and On Repeat everywhere stays in Settings (D123).
+- Find still reaches everything in the library that is switched off or hidden, and a card found that
+  way offers Show in sidebar. A hidden card that was only in Recently played comes back from the
+  dialog: the library does not hold it, and it may be a playlist deleted since. A chip whose section is off goes, and one kind left has no chips. With every section off
+  the library's header goes too.
+- Reset puts the order and the switches back and leaves the hidden cards alone: they were picked one
+  by one.
+**Why:** people asked to hide the artists, On Repeat and playlists they never play (#1017, #851, #511,
+#224), and each of those as its own Settings switch would have been a page of switches with no order.
+Artists and albums switched off are not asked of YouTube either.
+**Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
+only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
+`Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.

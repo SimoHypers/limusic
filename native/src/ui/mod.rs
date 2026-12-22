@@ -638,6 +638,17 @@ fn open_settings_on(
     }
 }
 
+/// Customize sidebar from Settings, which closes: it would cover the sidebar the changes show in.
+pub(super) fn customize_sidebar(window: &mut Window, cx: &mut App) {
+    use gpui_component::WindowExt as _;
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
+    if let Some(shell) = shell {
+        let sidebar = shell.read(cx).sidebar.clone();
+        window.close_dialog(cx);
+        sidebar::customize::open(sidebar, window, cx);
+    }
+}
+
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
 pub struct Models {
