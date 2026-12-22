@@ -78,6 +78,10 @@ jobs:
               "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > crates/core/lastfm.keys
           fi
 
+      - name: Player-cipher registry
+        shell: bash
+        run: ./scripts/bake-cipher.sh
+
       - name: cargo test (native)
         working-directory: native
         run: cargo test --release

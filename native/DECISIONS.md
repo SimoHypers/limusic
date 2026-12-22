@@ -3005,3 +3005,21 @@ Ends D121's Limusic Beta; refines D129.
   line. The classic app shows that line when a switch fails.
 **Why:** 2.0 is the classic app's next version, not a second app beside it.
 **Binds:** a file the classic package installed under a name users point at stays in ours.
+
+### D142. A stable release is GitHub's Latest and still hands the classic app its own manifest (2026-12-23)
+Refines D86.
+- One workflow for both kinds (`native-release.yml`), told apart by the version: `2.0.0-beta.4` is a
+  prerelease tagged `native-v…`, `2.0.0` is tagged `v2.0.0` and becomes Latest. `update.rs` builds
+  release links the same way, and What's new lists this app's versions, 2.0 and up.
+- The channel stays the `native` prerelease, for both. Its manifest is attached to a release as
+  `native.json`. Every stable release also carries the last classic release's `latest.json`: that is
+  the address every classic install asks, and one from before 1.6.0 has to be offered 1.6.0 (D139).
+  The workflow and `channel.sh` both refuse a stable release without it.
+- `scripts/channel.sh` publishes a draft and moves the channel, and sets the rollout: the percent of
+  classic installs, per system, that are offered this app. It carries the rollout over to each new
+  version, so publishing 2.0.1 at 25% does not put it back to nobody or open it to everybody.
+- Files are named as the classic releases named theirs (`limusic_2.0.0_amd64.deb`): the AUR package
+  and AppImage managers build their links from those names, so 2.0 reaches them like any update.
+- The builds carry the player-cipher registry of the day (`scripts/bake-cipher.sh`), as the classic
+  ones did: a first start on a network that blocks GitHub's raw files still plays.
+**Binds:** Latest's `latest.json` is never this app's manifest.
