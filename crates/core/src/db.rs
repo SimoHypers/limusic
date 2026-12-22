@@ -1558,13 +1558,12 @@ impl Db {
         Ok(added)
     }
 
-    /// Reorder a track within the playlist by moving `row` before `before` (or at the end if `None`),
-    /// rewriting all positions sequentially and updating the playlist's `updated_at` timestamp.
-    pub fn move_local_playlist_track(
+    /// Move rows within the playlist, in order: each `(row, before)` goes in front of `before`, or
+    /// to the end with none. All or nothing: a row that is gone moves none of them.
+    pub fn move_local_playlist_tracks(
         &self,
         id: i64,
-        row: i64,
-        before: Option<i64>,
+        moves: &[(i64, Option<i64>)],
         now: i64,
     ) -> rusqlite::Result<()> {
         let mut conn = self.0.lock().unwrap();
@@ -1576,40 +1575,27 @@ impl Db {
             let rows = stmt.query_map([id], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<i64>>>()?
         };
-
-        let idx = match ids.iter().position(|&x| x == row) {
-            Some(i) => i,
-            None => return Err(rusqlite::Error::QueryReturnedNoRows),
-        };
-        ids.remove(idx);
-
-        match before {
-            Some(b) => {
-                let target_idx = match ids.iter().position(|&x| x == b) {
-                    Some(i) => i,
-                    None => return Err(rusqlite::Error::QueryReturnedNoRows),
-                };
-                ids.insert(target_idx, row);
-            }
-            None => {
-                ids.push(row);
-            }
+        let gone = || rusqlite::Error::QueryReturnedNoRows;
+        for (row, before) in moves {
+            let at = ids.iter().position(|x| x == row).ok_or_else(gone)?;
+            ids.remove(at);
+            let to = match before {
+                Some(b) => ids.iter().position(|x| x == b).ok_or_else(gone)?,
+                None => ids.len(),
+            };
+            ids.insert(to, *row);
         }
-
         for (pos, track_id) in ids.iter().enumerate() {
             tx.execute(
                 "UPDATE local_playlist_tracks SET pos = ?1 WHERE id = ?2",
                 rusqlite::params![pos as i64, track_id],
             )?;
         }
-
         tx.execute(
             "UPDATE local_playlists SET updated_at = ?1 WHERE id = ?2",
             rusqlite::params![now, id],
         )?;
-
-        tx.commit()?;
-        Ok(())
+        tx.commit()
     }
 
     /// Put the playlist's rows in this order (row ids). Scoped to the playlist like the removal.
@@ -2335,7 +2321,7 @@ mod tests {
         let rows = d.local_playlist_tracks(a);
         assert_eq!(rows.len(), 3);
         let id1 = rows[0].0;
-        let _id2 = rows[1].0;
+        let id2 = rows[1].0;
         let id3 = rows[2].0;
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
@@ -2343,7 +2329,7 @@ mod tests {
         );
 
         // Move the last one to the front.
-        d.move_local_playlist_track(a, id3, Some(id1), 21).unwrap();
+        d.move_local_playlist_tracks(a, &[(id3, Some(id1))], 21).unwrap();
         let rows = d.local_playlist_tracks(a);
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
@@ -2352,12 +2338,19 @@ mod tests {
         assert!(d.local_playlists()[0].first_song.as_deref().unwrap().contains("t3"));
 
         // Move the first one to the end.
-        d.move_local_playlist_track(a, id3, None, 22).unwrap();
+        d.move_local_playlist_tracks(a, &[(id3, None)], 22).unwrap();
         let rows = d.local_playlist_tracks(a);
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
             vec![song("t1").1, song("t2").1, song("t3").1]
         );
+
+        // Two at once keep the order they are given in; one that is gone moves neither.
+        let ids = |d: &Db| d.local_playlist_tracks(a).iter().map(|r| r.0).collect::<Vec<_>>();
+        d.move_local_playlist_tracks(a, &[(id2, Some(id1)), (id3, Some(id1))], 23).unwrap();
+        assert_eq!(ids(&d), [id2, id3, id1]);
+        assert!(d.move_local_playlist_tracks(a, &[(id1, Some(id2)), (999, None)], 24).is_err());
+        assert_eq!(ids(&d), [id2, id3, id1]);
     }
 
     #[test]

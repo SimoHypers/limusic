@@ -19,11 +19,12 @@ use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripB
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use image::imageops::FilterType;
 use innertube::{BrowseItem, SongItem};
-use limusic_core::state::ON_REPEAT_ID;
+use limusic_core::state::{AppState, ON_REPEAT_ID};
 use limusic_core::writes::LIKED_MUSIC_ID;
 
 use crate::model::Library;
 
+use super::detail::Source;
 use super::hover::{self, Draw, Look};
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
@@ -197,20 +198,37 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
-        // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
-        // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
-        if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
-            st.play_tracks(items, None, source, Some(title), false, more, None).await;
-            return Ok(None);
-        }
-        let (n, from) = (items.len(), Some(title));
-        if next {
-            st.play_next(items, from).await;
-        } else {
-            st.add_to_queue(items, from, more).await;
-        }
-        Ok((!st.lt.is_guest().await).then(|| nav::queued_toast(n, next)))
+        Ok(enqueue(&st, (items, source, title, more), next).await)
     });
+}
+
+/// A page's own list in the queue, next or at the end, as a card's is.
+pub(super) fn enqueue_list(src: Source, next: bool, cx: &App) {
+    if !src.0.is_empty() {
+        nav::try_run(cx, move |st| async move { Ok(enqueue(&st, src, next).await) });
+    }
+}
+
+/// A whole list into the queue as one block. Answers the toast to show, if any.
+async fn enqueue(
+    st: &Arc<AppState>,
+    (items, source, title, more): Source,
+    next: bool,
+) -> Option<String> {
+    let guest = st.lt.is_guest().await;
+    // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
+    // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
+    if st.playback_snapshot().await["now"].is_null() && !guest {
+        st.play_tracks(items, None, source, Some(title), false, more, None).await;
+        return None;
+    }
+    let (n, from) = (items.len(), Some(title));
+    if next {
+        st.play_next(items, from).await;
+    } else {
+        st.add_to_queue(items, from, more).await;
+    }
+    (!guest).then(|| nav::queued_toast(n, next))
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
@@ -234,8 +252,18 @@ pub fn item_menu_and(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let library = library_button(item, cx);
-    item_menu_with(menu, item, library, more, window, cx)
+    item_menu_with(menu, item, library, None, more, window, cx)
 }
+
+/// What a page's own menu asks for the whole list: Play (true: shuffled), or the queue (true: next).
+#[derive(Clone, Copy)]
+pub enum Whole {
+    Play(bool),
+    Queue(bool),
+}
+
+/// Runs a [`Whole`] on the page, in the sort on screen, instead of fetching the list anew.
+pub type OnPage = Rc<dyn Fn(Whole, &mut App)>;
 
 /// A card's library button (`PlaylistMenu.svelte`): save it or take it back out. Signed in, that
 /// is the account's library; signed out, this machine's (`limusic_core::saved`), and a card saved
@@ -351,16 +379,17 @@ pub(super) fn set_in_library(card: BrowseItem, save: bool, library: Entity<Libra
     .detach();
 }
 
-/// A page's ⋮: the item's own entries, then what only the page can act on (`page`): "Save to
+/// A page's ⋮: the item's own entries, played and queued by the page itself, then what only the page can act on (`page`): "Save to
 /// playlist" for a whole album or list, the library row for a playlist.
 pub fn item_menu_then(
     menu: PopupMenu,
     item: &BrowseItem,
+    on_page: OnPage,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    item_menu_with(menu, item, None, page, window, cx)
+    item_menu_with(menu, item, None, Some(on_page), page, window, cx)
 }
 
 /// The menu of `item`, with `library` beside Share in the strip.
@@ -368,6 +397,7 @@ fn item_menu_with(
     menu: PopupMenu,
     item: &BrowseItem,
     library: Option<StripButton>,
+    on_page: Option<OnPage>,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -403,8 +433,11 @@ fn item_menu_with(
             (named("player.play_named"), "PlayIcon", false),
             (named("player.shuffle_named"), "ShuffleIcon", true),
         ] {
-            let it = item.clone();
-            let play = Rc::new(move |cx: &mut App| play_item(&it, shuffle, None, cx));
+            let (it, page) = (item.clone(), on_page.clone());
+            let play = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Play(shuffle), cx),
+                None => play_item(&it, shuffle, None, cx),
+            });
             menu = menu.item(entry(label, icon, play));
         }
         menu = menu.separator();
@@ -412,8 +445,12 @@ fn item_menu_with(
             (t("player.play_next"), "ArrowUpNarrowWideIcon", true),
             (t("player.add_to_queue"), "ArrowDownWideNarrowIcon", false),
         ] {
-            let it = item.clone();
-            menu = menu.item(entry(label, icon, Rc::new(move |cx| enqueue_item(&it, next, cx))));
+            let (it, page) = (item.clone(), on_page.clone());
+            let add = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Queue(next), cx),
+                None => enqueue_item(&it, next, cx),
+            });
+            menu = menu.item(entry(label, icon, add));
         }
     }
     if !local && item.id != ON_REPEAT_ID {

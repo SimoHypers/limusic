@@ -195,6 +195,7 @@ impl Plan {
             ("openPlayerOnPlay", now::OPEN_ON_PLAY_KEY),
             ("artworkBackground", now::ARTWORK_BG_KEY),
             ("blurPlaylistHeader", detail::BLUR_HEADER_KEY),
+            ("nowPlayingPill", detail::NOW_PILL_KEY),
             ("artworkAccent", theme::ARTWORK_KEY),
             ("theaterLyrics", theater::LYRICS_KEY),
             ("theaterQueue", theater::QUEUE_KEY),

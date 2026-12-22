@@ -457,6 +457,18 @@ async fn before_youtube(state: &AppState, gen: Option<u64>, ask: Ask) -> Result<
     Ok(())
 }
 
+/// The gate for account writes outside an import that go out several in a row
+/// (`writes::unlike_many`): the same pace, breaks and cooldown. The error is the code the UI words.
+pub(crate) async fn paced_write(state: &AppState) -> Result<(), String> {
+    before_youtube(state, None, Ask::Write).await.map_err(Halt::code)
+}
+
+/// What a write behind [`paced_write`] answers when YouTube refused it. Pushback starts the
+/// cooldown the import shares.
+pub(crate) fn refused(state: &AppState, e: innertube::Error) -> String {
+    halt_for(state, e).code()
+}
+
 /// Search for one track: songs first, then videos when no song is even a plausible guess
 /// (covers, live sets and releases that never got an official upload only exist as videos; the
 /// video search answers nothing when the user hides music videos). Best first, at most six.

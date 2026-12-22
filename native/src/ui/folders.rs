@@ -1601,7 +1601,7 @@ fn folder_surface(face: Stateful<Div>, s: &Sub) -> Stateful<Div> {
             move_to(&d.what, Some(&into), cx);
         }
     })
-    .on_drop(move |d: &Dragged, _, cx| put_songs(&d.songs, &songs_into, cx))
+    .on_drop(move |d: &Dragged, _, cx| put_songs(d.songs(), &songs_into, cx))
     .on_drag(moved, |d, grab, _, cx| cx.new(|_| queue::Ghost { song: d.card.clone(), grab }))
 }
 
