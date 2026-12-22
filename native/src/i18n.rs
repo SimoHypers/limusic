@@ -243,6 +243,9 @@ mod tests {
                 stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
                 continue;
             }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue; // a test's data file
+            }
             let src = std::fs::read_to_string(&path).unwrap();
             for lit in src.split('\x22').skip(1).step_by(2) {
                 let Some((ns, rest)) = lit.split_once('.') else { continue };
