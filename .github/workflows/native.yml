@@ -6,6 +6,9 @@ name: Native app
 # the signing and publishing in a job of its own. checks.yml still runs on pull requests into the branch and keeps the Tauri
 # app honest (D1: it must behave the same at every commit).
 #
+# Linux and Windows. macOS has a run of its own, native-macos.yml, because GitHub often has no Mac
+# to give (D135): what is said below holds for it too.
+#
 # Each leg runs rustfmt or the tests, then builds limusic-native and limusic-login in release and
 # packs them the way a preview ships (D87): an AppImage (plus a .deb and an .rpm, D129), a Windows
 # setup, a macOS .dmg (plus the .app.tar.gz the updater takes). So every push proves the packaging, and testers on Windows and
@@ -19,8 +22,7 @@ name: Native app
 # only from there. From the repo root it builds into native/target/ instead, away from
 # limusic-login, which the app looks for beside itself.
 #
-# Three separate jobs, not a matrix, so a Windows failure never cancels the macOS result: neither
-# has ever built this app before (PARITY.md, Platforms).
+# Separate jobs, not a matrix, so a Windows failure never cancels the Linux result.
 
 on:
   push:
@@ -243,80 +245,4 @@ jobs:
         with:
           name: limusic-native-windows-setup
           path: limusic-native-setup.exe
-          retention-days: 14
-
-  macos:
-    # Apple Silicon only, like macos-release.yml; the runner's macOS is the floor.
-    runs-on: macos-15
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            native -> ../target
-
-      # Homebrew's libmpv, linked by its absolute path, then copied into the app with everything it
-      # links (packaging/macos/bundle.sh). LIBRARY_PATH rather than RUSTFLAGS, for the reason given
-      # in macos-release.yml. HOMEBREW_NO_AUTO_UPDATE: the formulae this job pours are the ones
-      # lavfilter.sh rebuilds against.
-      - name: mpv
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          brew install mpv dylibbundler pkgconf
-          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
-          # The rebuilt libavfilter's cache key: the FFmpeg source and the bottle it must match.
-          echo "FFMPEG_KEY=$(brew info --json=v2 ffmpeg | jq -r '.formulae[0].urls.stable.checksum')-$(brew list --versions ffmpeg | tr ' ' '-')" >> "$GITHUB_ENV"
-
-      # FFmpeg's libavfilter with rubberband, for Reverb with Speed or Pitch (#944). About ten minutes
-      # to build, so kept until Homebrew's FFmpeg moves.
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/ffmpeg-lavfilter
-          key: lavfilter-macos15-${{ env.FFMPEG_KEY }}
-
-      - name: libavfilter with rubberband
-        timeout-minutes: 20
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: native/packaging/macos/lavfilter.sh "$RUNNER_TEMP/ffmpeg-lavfilter"
-
-      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
-      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
-      - name: Last.fm keys
-        shell: bash
-        env:
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-        run: |
-          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
-            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
-              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
-          fi
-
-      - name: cargo test (native)
-        working-directory: native
-        run: cargo test --release
-
-      - name: Build limusic-login
-        run: cargo build --release -p limusic-login
-
-      - name: Build limusic-native
-        working-directory: native
-        run: cargo build --release
-
-      # dylibbundler asks on stdin when it cannot find a library and spins on EOF: the timeout ends it.
-      - name: Limusic Native.app
-        timeout-minutes: 10
-        run: native/packaging/macos/bundle.sh target/release macos
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: limusic-native-macos
-          path: macos/
           retention-days: 14

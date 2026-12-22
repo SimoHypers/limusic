@@ -3,17 +3,17 @@ name: Native release
 # A preview build of the native app (native/DECISIONS.md D86), left as a DRAFT prerelease. Nothing
 # reaches anyone until the maintainer has checked the draft and published it by hand (below).
 #
-# Takes Linux, Windows and macOS from native.yml, the same build and tests as every push to
-# feat/gpui-native, which also packs each system's installer (D87, native/packaging/). The push of
-# the release commit already ran it, so `source` reuses that run instead of building it all again:
-# a second build only asked GitHub for a second macOS runner, and in December 2026 a macOS job that
-# found none in 15 min was dropped ("not acquired by Runner"), several times in a row. It waits for
-# that run, re-runs a macOS job it dropped, and only when the commit has no such run does `build`
-# build here. Then a job that compiles and runs nothing it downloaded (so no third-party build
-# script or packed binary runs beside the signing key) names the installers for the release, signs
-# the three the updater takes with the updater key the Tauri app uses (TAURI_SIGNING_PRIVATE_KEY,
-# _PASSWORD), writes latest.json in the Tauri updater's format, and attaches all of it to the draft
-# `native-v<version>`.
+# Takes Linux and Windows from native.yml and macOS from native-macos.yml, the same builds and tests
+# as every push to feat/gpui-native, which also pack each system's installer (D87,
+# native/packaging/). The push of the release commit already ran both, so `source` reuses those runs
+# instead of building it all again: a second build only asked GitHub for a second macOS runner, and
+# in December 2026 a macOS job that found none in 15 min was dropped ("not acquired by Runner"),
+# several times in a row. It waits for them, re-runs a job that was dropped, and only what the
+# commit has no run of is built here, by `build` or `build-macos`. Then a job that compiles and runs
+# nothing it downloaded (so no third-party build script or packed binary runs beside the signing
+# key) names the installers for the release, signs the three the updater takes with the updater key
+# the Tauri app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes latest.json in the Tauri
+# updater's format, and attaches all of it to the draft `native-v<version>`.
 #
 # Why it never reaches the Tauri app's users:
 # - the release is a prerelease made with --latest=false, so `releases/latest` (the Tauri updater's
@@ -97,15 +97,26 @@ jobs:
             exit 1
           fi
 
-  # The push's own native.yml build of this commit: only `push` and `workflow_dispatch` runs on this
-  # branch, which build with the secrets (a pull_request run on the same commit has none). A build of
-  # an earlier commit counts when everything since is this file, which the build never reads (so a
-  # change to this workflow need not wait on a fresh macOS build). A finished green one is taken as
-  # is; otherwise the newest is waited for, a job GitHub dropped for want of a runner is re-run (up
-  # to five times), and a job that failed fails the release. No such run, or one cancelled for
-  # another reason (a newer push): `run` stays empty and `build` builds here.
+  # The push's own builds of this commit, a job each for native.yml's run and native-macos.yml's: only
+  # `push` and `workflow_dispatch` runs on this branch, which build with the secrets (a pull_request
+  # run on the same commit has none). A build of an earlier commit counts when everything since is
+  # this file, which the build never reads (so a change to this workflow need not wait on a fresh
+  # macOS build). A finished green one is taken as is; otherwise the newest is waited for, a job
+  # GitHub dropped for want of a runner is re-run (up to five times), and a job that failed fails the
+  # release. No such run, or one cancelled for another reason (a newer push): that output stays empty
+  # and `build` or `build-macos` builds here.
   source:
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: desktop
+            workflow: native.yml
+            files: limusic-native-linux limusic-native-linux-deb limusic-native-linux-rpm limusic-native-windows-setup
+          - system: macos
+            workflow: native-macos.yml
+            files: limusic-native-macos
     runs-on: ubuntu-24.04
     # Five drops at 15 min plus a 25 min build fit with room to spare.
     timeout-minutes: 300
@@ -114,10 +125,14 @@ jobs:
       checks: read # the annotation that says a job was dropped
       contents: read # comparing commits
     outputs:
-      run: ${{ steps.find.outputs.run }}
+      desktop: ${{ steps.find.outputs.desktop }}
+      macos: ${{ steps.find.outputs.macos }}
     env:
       GH_TOKEN: ${{ github.token }}
       BRANCH: ${{ github.ref_name }}
+      SYSTEM: ${{ matrix.system }}
+      WORKFLOW: ${{ matrix.workflow }}
+      FILES: ${{ matrix.files }}
     steps:
       - name: Find the push's build of this commit
         id: find
@@ -140,15 +155,14 @@ jobs:
             local names n
             names="$(api "actions/runs/$1/artifacts?per_page=50" \
               --jq '.artifacts[] | select(.expired | not) | .name')" || return 1
-            for n in limusic-native-linux limusic-native-linux-deb limusic-native-linux-rpm \
-              limusic-native-windows-setup limusic-native-macos; do
+            for n in $FILES; do
               grep -qx "$n" <<<"$names" || return 1
             done
           }
           run="" wait_for=""
           # A dispatch right after the push can beat the push's run into existence.
           for _ in 1 2 3 4; do
-            runs="$(api "actions/workflows/native.yml/runs?branch=$BRANCH&per_page=20" --jq '.workflow_runs[]
+            runs="$(api "actions/workflows/$WORKFLOW/runs?branch=$BRANCH&per_page=20" --jq '.workflow_runs[]
               | select((.event == "push" or .event == "workflow_dispatch")
                        and .head_repository.full_name == env.GITHUB_REPOSITORY)
               | "\(.id) \(.head_sha) \(.status) \(.conclusion)"')"
@@ -165,7 +179,7 @@ jobs:
           done
           if [ -n "$run" ]; then
             echo "Reusing $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
-            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "$SYSTEM=$run" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ -z "$wait_for" ]; then
@@ -183,7 +197,7 @@ jobs:
             fi
             if [ "$(api "actions/runs/$run" --jq .conclusion)" = success ]; then
               if has_files "$run"; then
-                echo "run=$run" >> "$GITHUB_OUTPUT"
+                echo "$SYSTEM=$run" >> "$GITHUB_OUTPUT"
               else
                 echo "The push's build has no files to pack: building here."
               fi
@@ -212,29 +226,37 @@ jobs:
             fi
             reruns=$((reruns + 1))
             echo "GitHub dropped a job for want of a runner: re-running it ($reruns of 5)."
-            gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"
+            # mac-retry.yml (on master) may have been faster, and then this is refused.
+            gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY" || echo "Not re-run from here."
             # Long enough for the run to leave `completed`, so the next look sees the new attempt.
             sleep 60
           done
 
   build:
     needs: source
-    if: needs.source.outputs.run == ''
+    if: needs.source.outputs.desktop == ''
     uses: ./.github/workflows/native.yml
     secrets: inherit
 
+  build-macos:
+    needs: source
+    if: needs.source.outputs.macos == ''
+    uses: ./.github/workflows/native-macos.yml
+    secrets: inherit
+
   draft:
-    needs: [source, build]
-    # `build` is skipped when `source` found the push's run.
+    needs: [source, build, build-macos]
+    # A build is skipped when `source` found the push's run of it.
     if: >-
       !cancelled() && needs.source.result == 'success'
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-24.04
     # A stalled upload (`gh` has no timeout of its own) fails the run instead of hanging it.
     timeout-minutes: 30
     permissions:
       contents: write
-      actions: read # the push run's artifacts
+      actions: read # the push runs' artifacts
     env:
       VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -242,7 +264,14 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
-          run-id: ${{ needs.source.outputs.run || github.run_id }}
+          run-id: ${{ needs.source.outputs.desktop || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: limusic-native-macos
+          path: dist/limusic-native-macos
+          run-id: ${{ needs.source.outputs.macos || github.run_id }}
           github-token: ${{ github.token }}
 
       # The build jobs checked what is inside each one; this checks each is what its name says,

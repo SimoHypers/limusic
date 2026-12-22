@@ -7,7 +7,7 @@
 #
 #   native/packaging/macos/lavfilter.sh <prefix>
 #
-# Builds into <prefix> unless an earlier build is there (native.yml caches it by the formula's
+# Builds into <prefix> unless an earlier build is there (native-macos.yml caches it by the formula's
 # checksum), then edits Homebrew's libmpv and libavdevice to import it: the throwaway runner's keg,
 # never a user's machine. bundle.sh then copies the rebuilt library into the app.
 set -euo pipefail

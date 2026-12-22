@@ -51,7 +51,7 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Linux on Intel or AMD graphics (music videos use VA-API there; only NVIDIA's decoder has run)
 - [x] Windows 10 and 11: builds (`native.yml`)
 - [ ] Windows: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
-- [x] macOS on Apple Silicon: builds (`native.yml`)
+- [x] macOS on Apple Silicon: builds (`native-macos.yml`)
 - [ ] macOS: starts (testers, 2026-12-15), plays, sign-in window, media keys, window buttons
 - [ ] One app at a time on Windows and macOS: built on the Tauri app's own names (470a5df5),
       waiting on a tester to confirm it

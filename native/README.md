@@ -42,11 +42,12 @@ folder) links to the download instead.
 ### Test builds
 
 Every push to `feat/gpui-native` builds the same installers for Linux, Windows and macOS. Open
-[Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), pick
-the newest green run, and download your system's file under Artifacts (you need to be signed in
-to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg),
-`limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull requests into the branch get their own builds the same
-way.
+[Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), or
+["Native app (macOS)"](https://github.com/SimoHypers/limusic/actions/workflows/native-macos.yml) for
+a Mac, pick the newest green run, and download your system's file under Artifacts (you need to be
+signed in to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg),
+`limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull
+requests into the branch get their own builds the same way.
 
 These are test builds of every change, before it reaches a preview. An Actions artifact comes as
 a zip around the file: unzip it first, then install it as above (the AppImage needs its
@@ -233,5 +234,5 @@ New feature ideas that the Tauri app doesn't have go to
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
 | `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from the web UI's packages |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |
-| `packaging/` | The installers (D87): the AppImage and .deb/.rpm scripts (D129), the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` |
+| `packaging/` | The installers (D87): the AppImage and .deb/.rpm scripts (D129), the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` and `native-macos.yml` |
 | `build.rs` | Puts the icon into the Windows exe |
