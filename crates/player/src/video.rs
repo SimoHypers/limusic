@@ -336,7 +336,10 @@ fn add_video(decks: &Arc<Decks>, deck: usize, audio: String, url: String) {
     let Some(mpv) = decks.mpv(deck).cloned() else { return };
     let decks = decks.clone();
     let _ = std::thread::Builder::new().name("mpv-video-add".into()).spawn(move || {
-        if let Err(e) = mpv.command("video-add", &[&quoted(&url), "auto"]) {
+        let want = decks.video_visible.load(Ordering::SeqCst)
+            && decks.active.load(Ordering::SeqCst) == deck;
+        let flags = if want { "select" } else { "auto" };
+        if let Err(e) = mpv.command("video-add", &[&quoted(&url), flags]) {
             tracing::warn!(deck, error = %e, "video: mpv could not open the picture");
             let _ = decks.tx.send(crate::PlayerEvent::VideoFailed(audio));
             return;
@@ -345,10 +348,14 @@ fn add_video(decks: &Arc<Decks>, deck: usize, audio: String, url: String) {
         let shown = decks.video_visible.load(Ordering::SeqCst)
             && decks.active.load(Ordering::SeqCst) == deck;
         let track = shown.then(|| newest_video_track(&mpv)).flatten();
-        let _ = match track {
-            Some(id) => mpv.set_property("vid", id),
-            None => mpv.set_property("vid", "no"),
-        };
+        let already =
+            want && shown && track.is_some() && mpv.get_property::<i64>("vid").ok() == track;
+        if !already {
+            let _ = match track {
+                Some(id) => mpv.set_property("vid", id),
+                None => mpv.set_property("vid", "no"),
+            };
+        }
         tracing::debug!(deck, ?track, "video: attached");
     });
 }
