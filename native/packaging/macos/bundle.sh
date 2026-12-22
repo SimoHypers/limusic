@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Limusic Native.app from a release build, with libmpv and everything it links inside, so it runs
+# Limusic.app from a release build, with libmpv and everything it links inside, so it runs
 # without Homebrew (native/DECISIONS.md D87). Writes the .dmg testers download and the .app.tar.gz
 # the updater swaps in whole. The regular app is bundled the same way in
 # .github/workflows/macos-release.yml: its comments give the why of every step and every guard here.
@@ -24,7 +24,7 @@ VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/native/Cargo.toml" | head
 [ -n "$VERSION" ] || { echo "::error::no version in native/Cargo.toml"; exit 1; }
 
 work="$(mktemp -d)"
-APP="$work/Limusic Native.app"
+APP="$work/Limusic.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/limusic-native" "$BIN/limusic-login" "$APP/Contents/MacOS/"
 cp "$ROOT/assets/icons/icon.icns" "$APP/Contents/Resources/icon.icns"
@@ -113,16 +113,16 @@ done)"
 
 # The updater's archive, and the same bundle unpacked from it must still verify.
 TAR="$OUT/Limusic-Native.app.tar.gz"
-(cd "$work" && COPYFILE_DISABLE=1 tar -czf "$TAR" "Limusic Native.app")
+(cd "$work" && COPYFILE_DISABLE=1 tar -czf "$TAR" "Limusic.app")
 mkdir "$work/roundtrip"
 tar -xzf "$TAR" -C "$work/roundtrip"
-codesign --verify --deep --strict "$work/roundtrip/Limusic Native.app"
-test -x "$work/roundtrip/Limusic Native.app/Contents/MacOS/limusic-native"
+codesign --verify --deep --strict "$work/roundtrip/Limusic.app"
+test -x "$work/roundtrip/Limusic.app/Contents/MacOS/limusic-native"
 
 # What testers download: the app beside a link to Applications.
 mkdir "$work/dmg"
-ditto "$APP" "$work/dmg/Limusic Native.app"
+ditto "$APP" "$work/dmg/Limusic.app"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -volname "Limusic Beta" -srcfolder "$work/dmg" -ov -format UDZO "$OUT/Limusic-Native.dmg"
+hdiutil create -volname Limusic -srcfolder "$work/dmg" -ov -format UDZO "$OUT/Limusic-Native.dmg"
 rm -rf "$work"
 ls -l "$OUT"

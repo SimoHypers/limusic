@@ -61,6 +61,7 @@ Write-Host "the classic shortcut's app id: '$(AppId $desktop)'"
 Check 'the native setup ran' ((Run (Resolve-Path $Setup).Path @('/S')) -eq 0)
 Check 'the native app starts' ((Run $new @('--self-check')) -eq 0)
 Check 'the setup left the classic app alone' (Test-Path $old)
+Check 'the Start menu entry opens the new app' ((Target $menu) -eq $new)
 
 Check 'the takeover ran' ((Run $new @('--take-over')) -eq 0)
 Check "the classic app's uninstall entry is gone" (-not (Test-Path $entry))
@@ -75,7 +76,7 @@ foreach ($link in $desktop, $pin) {
     Check "$name opens the new app" ((Target $link) -eq $new)
     Check "$name has no app id of the classic app's" (-not (AppId $link))
 }
-Check 'the classic Start menu entry is gone' (-not (Test-Path $menu) -or (Target $menu) -eq $new)
+Check 'the Start menu entry is still there' ((Target $menu) -eq $new)
 Check 'a second takeover has nothing to do' ((Run $new @('--take-over')) -eq 0)
 
 if ($failed) { exit 1 }

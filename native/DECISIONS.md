@@ -2423,6 +2423,7 @@ library list is read through `Library`, which holds the saved cards; a write tha
 in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
 
 ### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+The names went back to Limusic with D141 (2026-12-23).
 Refines D87 and D119.
 **Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
 About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
@@ -2985,3 +2986,22 @@ the theme, pins and signed-out library come from (D120).
 **Why:** nobody on the project can sit at Windows for this, and a silent uninstall has to be proved on
 every push rather than once by hand.
 **Binds:** the profile is one folder for both apps, so nothing here may delete it.
+
+### D141. Limusic again, and the packages upgrade the classic ones (2026-12-23)
+Ends D121's Limusic Beta; refines D129.
+- What a user reads says Limusic everywhere: `APP_NAME`, the `.desktop` file, the Windows setup, the
+  exe's description, the `.app` and the DMG. The ids still keep the alphas' names (D121).
+- Two of those names are the classic app's own on purpose. The Start menu entry `Limusic.lnk` replaces
+  its `limusic.lnk`, so a pinned tile opens this app; `Limusic.app` replaces its `limusic.app` when
+  dragged to Applications. So "is this the classic app?" is never asked of a path alone:
+  `classic_beside` reads the bundle's binary, and the uninstaller gives a classic app that is still
+  there its Start menu entry back.
+- The `.deb` and `.rpm` are package `limusic`: installing one upgrades the classic package in place
+  and takes the place of the betas' `limusic-native`. They keep `limusic.desktop` (pinned launchers)
+  and `/usr/bin/limusic-app` (the classic login entry) as ways into this app, plus a hidden
+  `limusic-native.desktop` for what looks an app up by its window's id.
+- A package copy can start at login now: its binary under `/usr` is what the entry names.
+- `--self-check` in an AppImage that cannot start answers with the same words as the dialog, on one
+  line. The classic app shows that line when a switch fails.
+**Why:** 2.0 is the classic app's next version, not a second app beside it.
+**Binds:** a file the classic package installed under a name users point at stays in ours.

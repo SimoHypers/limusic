@@ -90,7 +90,7 @@ jobs:
         run: cargo build --release
 
       # dylibbundler asks on stdin when it cannot find a library and spins on EOF: the timeout ends it.
-      - name: Limusic Native.app
+      - name: Limusic.app
         timeout-minutes: 10
         run: native/packaging/macos/bundle.sh target/release macos
 

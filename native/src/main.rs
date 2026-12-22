@@ -52,7 +52,7 @@ pub fn uptime() -> Option<std::time::Duration> {
 /// What users read as this app's name: window title, About, tray, notifications (D121). The ids
 /// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
 /// in place.
-pub const APP_NAME: &str = "Limusic Beta";
+pub const APP_NAME: &str = "Limusic";
 
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {

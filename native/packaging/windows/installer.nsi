@@ -1,4 +1,4 @@
-; Limusic Beta's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
+; Limusic's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
 ; no admin prompt, into %LOCALAPPDATA%\Programs\Limusic Native, with a Start menu entry and an
 ; uninstaller. Built on Linux by native.yml's windows-setup job:
 ;
@@ -16,8 +16,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 ; What users read. The folder, the exe and the uninstall key keep the alphas' names, so a setup
-; finds and updates a copy installed before the rename (D121).
-!define NAME "Limusic Beta"
+; finds and updates a copy installed before the rename (D121). The Start menu entry has the classic
+; app's file name (limusic.lnk, Windows ignores case), so it replaces that one and a pinned tile
+; stays (D141).
+!define NAME "Limusic"
 !define DIR "Limusic Native"
 !define EXE "limusic-native.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LimusicNative"
@@ -99,8 +101,9 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
-  ; The alphas' entry, which pointed at the same exe.
+  ; The alphas' and betas' entries, which pointed at the same exe.
   Delete "$SMPROGRAMS\${DIR}.lnk"
+  Delete "$SMPROGRAMS\Limusic Beta.lnk"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -132,7 +135,15 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   ; Only when empty: never a folder the user put something in.
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${NAME}.lnk"
-  Delete "$SMPROGRAMS\${DIR}.lnk"
+  ; A classic app still here (Back to the classic app) gets its Start menu entry back: ours has its
+  ; name. Its uninstall entry names the exe in quotes.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic" "DisplayIcon"
+  StrCpy $0 $0 -1 1
+  ${If} $0 != ""
+  ${AndIf} ${FileExists} "$0"
+    CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$0"
+  ${Else}
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+  ${EndIf}
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

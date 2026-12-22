@@ -1,11 +1,11 @@
 # Checks the Windows update path against a draft release, before it is published (D87): the
-# installed Limusic Native finds the draft's setup on this machine, downloads it, checks its
+# installed app finds the draft's setup on this machine, downloads it, checks its
 # signature with the real key, runs it, and comes back as the new version.
 #
 # 1. Install an older build (a test build's limusic-native-setup.exe from Actions).
 # 2. Download the draft's limusic-native-<version>-windows-x86_64-setup.exe and its .sig into one
 #    folder (drafts are visible to the repository's maintainers only).
-# 3. Quit Limusic Native and the regular Limusic, then from that folder:
+# 3. Quit Limusic, then from that folder:
 #      powershell -ExecutionPolicy Bypass -File try-update.ps1 <setup.exe> <version>
 #    The app opens; Install in the banner (about 10 s after launch) or in Settings, About updates it.
 #    Press Enter here once the new version is open, to stop the local server.
@@ -19,7 +19,7 @@ $dir = Split-Path -Parent $setupPath
 $name = Split-Path -Leaf $setupPath
 $sig = (Get-Content -Raw "$setupPath.sig").Trim()
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\Limusic Native\limusic-native.exe'
-if (-not (Test-Path $exe)) { throw "Limusic Native is not installed at $exe" }
+if (-not (Test-Path $exe)) { throw "Limusic is not installed at $exe" }
 
 # The channel's manifest, pointing at this machine. Written without a byte order mark, which the
 # app's JSON reader refuses.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Limusic Beta's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, AppRun, a
+# Limusic's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, AppRun, a
 # .desktop file and an icon, and nothing else. No library goes in: it runs on the system's libmpv 2,
 # WebKitGTK 4.1 and glibc (2.39 or newer, the build host's). A bundled library would come first on
 # the search path under everything the system loads beside it, the regular app's KI-8 and KI-9.

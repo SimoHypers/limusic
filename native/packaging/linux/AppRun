@@ -3,16 +3,22 @@
 # without libmpv 2 or a new enough glibc used to fail before the app's first line, silently when
 # started from a menu. Now it says why and what to install. appimage.sh writes the glibc the binary
 # needs in place of the marker below.
-NAME="Limusic Beta"
+NAME="Limusic"
 NEED_GLIBC=@GLIBC@
 HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 BIN="$HERE/usr/bin/limusic-native"
 
-# The classic app's test of a download (S4): the answer on stdout and stderr, no dialog.
-[ "$1" = --self-check ] && exec "$BIN" --self-check
 # Started straight away: checking first loads its 200-odd libraries twice, about 70 ms a launch.
 # Only the loader exits 127 (the app's own codes are 0, 1 and 101), so 127 means it never ran.
-"$BIN" "$@"
+# With --self-check it is the classic app testing a download (S4), which shows the loader's own line
+# if it sees one, else the last: it gets the dialog's words instead, on one line, and no dialog.
+CHECK=
+if [ "$1" = --self-check ]; then
+  CHECK=1
+  "$BIN" --self-check 2>/dev/null
+else
+  "$BIN" "$@"
+fi
 status=$?
 [ "$status" = 127 ] || exit "$status"
 out="$("$BIN" --self-check 2>&1)"
@@ -72,6 +78,10 @@ else
   msg="$(printf '%s\n\n%s' "$NAME can't start:" "$(printf '%s\n' "$out" | head -n 5)")"
 fi
 
+if [ -n "$CHECK" ]; then
+  printf '%s\n' "$(printf '%s' "$msg" | tr -s '\n' ' ')" >&2
+  exit "$status"
+fi
 printf '%s\n' "$msg" >&2
 # A KDE session gets its own dialog first; started from a terminal with no desktop, stderr is it.
 # The dialog stays open on its own, so whatever started this (the classic app's hand-over waits

@@ -327,18 +327,20 @@ pub fn classic_beside() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        let own = installed().and_then(|p| p.canonicalize().ok());
         let home = dirs::home_dir().map(|h| h.join("Applications"));
         [Some(PathBuf::from("/Applications")), home].into_iter().flatten().find_map(|dir| {
             let app = dir.join("limusic").with_extension("app");
             let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
-            let other = app.canonicalize().ok() != own;
-            (other && plist.contains("com.limusic.desktop")).then_some(app)
+            // Ours may sit at the same path: macOS ignores case, and it is Limusic.app (D141).
+            let ours = plist_exe(&plist) == Some("limusic-native");
+            (!ours && plist.contains("com.limusic.desktop")).then_some(app)
         })
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        ["/usr/bin/limusic-app", "/usr/bin/limusic"].iter().map(PathBuf::from).find(|p| p.is_file())
+        // Our own package keeps limusic-app as a link to this app (packages.sh).
+        let classic = |p: &PathBuf| p.canonicalize().is_ok_and(|p| !p.ends_with("limusic-native"));
+        ["/usr/bin/limusic-app", "/usr/bin/limusic"].iter().map(PathBuf::from).find(classic)
     }
 }
 

@@ -69,7 +69,7 @@ pub fn run() -> Result<(), String> {
 }
 
 /// The desktop, the pinned taskbar buttons and the Start menu. The Start menu's is deleted: the
-/// setup made ours there.
+/// setup makes ours there, over the classic one unless the user renamed it.
 fn adopt_shortcuts(classic: &Path, own: &Path) {
     let roaming = dirs::config_dir();
     let pins = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";

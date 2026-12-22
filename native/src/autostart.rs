@@ -31,18 +31,18 @@ pub fn at_login() -> bool {
     AT_LOGIN.load(Ordering::Relaxed)
 }
 
-/// What the entry starts: the AppImage on Linux, the binary inside the install folder or the `.app`
-/// elsewhere. `None` for a copy no installer put there: a cargo build would point the login at a
+/// What the entry starts: the AppImage or a package's binary on Linux, the binary inside the install
+/// folder or the `.app` elsewhere. `None` for a copy no installer put there: a cargo build would point the login at a
 /// build folder, and the Tauri app refuses its dev build for the same reason.
 ///
 /// Never `canonicalize` it: on Windows that gives `\\?\C:\…`, which ShellExecute does not open, and
 /// that is what starts a `Run` value at login.
 fn target() -> Option<PathBuf> {
-    let installed = crate::update::installed()?;
-    if cfg!(target_os = "linux") {
-        Some(installed)
-    } else {
-        std::env::current_exe().ok()
+    let exe = std::env::current_exe().ok()?;
+    match crate::update::installed() {
+        Some(appimage) if cfg!(target_os = "linux") => Some(appimage),
+        Some(_) => Some(exe),
+        None => (cfg!(target_os = "linux") && exe.starts_with("/usr")).then_some(exe),
     }
 }
 

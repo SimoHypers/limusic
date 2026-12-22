@@ -302,7 +302,7 @@ jobs:
           cmp -s -n 4 "$P-linux-x86_64.rpm" <(printf '\355\253\356\333') || { echo "::error::not an .rpm"; exit 1; }
           cmp -s -n 2 "$P-windows-x86_64-setup.exe" <(printf MZ) || { echo "::error::not a Windows exe"; exit 1; }
           [ "$(tail -c 512 "$P-macos-aarch64.dmg" | head -c 4)" = koly ] || { echo "::error::not a dmg"; exit 1; }
-          tar tzf "$P-macos-aarch64.app.tar.gz" | grep -x 'Limusic Native.app/Contents/MacOS/limusic-native' >/dev/null
+          tar tzf "$P-macos-aarch64.app.tar.gz" | grep -x 'Limusic.app/Contents/MacOS/limusic-native' >/dev/null
           ls -l out
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -356,7 +356,7 @@ jobs:
           fi
           printf '%s\n' "Preview build of the native app. Replace this with the release notes before publishing." > notes.md
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
-            --target "$GITHUB_SHA" --title "Limusic Native $VERSION (preview)" --notes-file notes.md
+            --target "$GITHUB_SHA" --title "Limusic $VERSION (preview)" --notes-file notes.md
           # An upload that died part way leaves its asset listed with the right name and the
           # "starter" state, and every download of it 404s (linux-release.yml has the story). Check
           # each one landed, at its size.
