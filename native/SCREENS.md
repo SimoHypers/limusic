@@ -182,7 +182,7 @@ the pinned crate.
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
    Over a page with hover surfaces it is its own small view the shell draws above the hover
    layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
-13. **Every picture loads through the cover cache, for the box it is drawn in** (D51, D135):
+13. **Every picture loads through the cover cache, for the box it is drawn in** (D51, D136):
     `cover`, `cover_for(song, want, w, h)`, `covers::net_at(url, w, h)`, or `motion::resolve` on one
     of those for one painted in a canvas, called in each render that paints it. It is decoded no
     bigger than that box needs, so pass the size drawn, and twice it for a picture that zooms.
@@ -866,10 +866,10 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D133).
 - **The first number to read for GPU memory is what the allocator reserved, not what is in use.** 28
   MB of textures sat in 64 MB of blocks after a scroll: one cover keeps a 1024 texture and one texture
-  keeps its block. So fewer, smaller pictures only pay once what stays is packed again (D135,
+  keeps its block. So fewer, smaller pictures only pay once what stays is packed again (D136,
   2026-12-22).
 - **A window-sized texture for one small thing is the thing to look for in the GPU layer.** A
   waving seek bar cost 21 MiB at 1254x774 through the path textures (20 bytes a pixel of window);
-  packed to the size of the paths it costs under one (D135, 2026-12-22).
+  packed to the size of the paths it costs under one (D136, 2026-12-22).
 - **Shrinking a picture with a cheap filter at a ratio under 2 aliases** (`imageops::thumbnail`
   averages whole pixels only): `Triangle` is what covers use (2026-12-22).

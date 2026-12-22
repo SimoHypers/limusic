@@ -505,7 +505,7 @@ impl WgpuRenderer {
                 .filter(|mode| surface_caps.present_modes.contains(mode))
                 .unwrap_or(wgpu::PresentMode::Fifo),
             // LIMUSIC: two window buffers where the driver allows it, not three: one is 6 MiB
-            // at 1254x774 and 10 at 1080p, and scrolling at 75 Hz keeps its pace (D135).
+            // at 1254x774 and 10 at 1080p, and scrolling at 75 Hz keeps its pace (D136).
             desired_maximum_frame_latency: 1,
             alpha_mode,
             view_formats: vec![],

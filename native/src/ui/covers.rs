@@ -21,7 +21,7 @@ use image::imageops::FilterType;
 use super::widgets::DiskCover;
 
 /// Decoded covers held in all, newest first; what is on screen stays even past it. About 140 cards,
-/// each decoded for its box (D135): the pages you just left find their covers ready, older ones
+/// each decoded for its box (D136): the pages you just left find their covers ready, older ones
 /// decode again from the kept downloads. 64 MB of whole covers was most of the live heap on a real
 /// Home (87 of 186 MB, heaptrack, D52).
 const KEEP: usize = 16 << 20;
@@ -66,7 +66,7 @@ pub(super) fn net(url: impl Into<SharedUri>) -> ImageSource {
 }
 
 /// The same, for a box `w` by `h` that it covers: decoded no bigger than that box needs on this
-/// screen (D135). For a picture that zooms in its frame, ask for twice the box: a zoom moves by a
+/// screen (D136). For a picture that zooms in its frame, ask for twice the box: a zoom moves by a
 /// texel at a time.
 pub(super) fn net_at(url: impl Into<SharedUri>, w: f32, h: f32) -> ImageSource {
     let url = url.into();
@@ -367,7 +367,7 @@ fn sweep(window: &mut Window, cx: &mut App) {
     // after a video (D44), until it is told to give it back, off this thread as it walks every free
     // list. The GPU layer keeps an emptied texture for a second and frees only while it draws, what
     // the last frame used one frame later: two frames an idle window would not draw by itself, 12
-    // MiB at 1080p until the pointer moved (D135).
+    // MiB at 1080p until the pointer moved (D136).
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(SETTLE + SETTLE / 2).await;

@@ -2800,8 +2800,23 @@ looked at on Windows and macOS.
 - A GPUI bump carries, beside D132's files, `fast/interactive_text.rs`; a kit bump the edits in
   `gpui-base`'s `input/base` and `text_wrapper.rs`. Their tests run only with those crates.
 
-### D135. GPU memory follows what is on screen: covers decoded for their box, textures packed, two window buffers (2026-12-22, memory)
-Refines D51, D78, D90 and D133 (whose 8 to 16 MiB blocks are now 4).
+### D135. A job that needs a Mac is a workflow of its own (2026-12-22, maintainer)
+**Decision:** the macOS build leaves `native.yml` for `native-macos.yml`. `mac-retry.yml`, on
+`master` with the Tauri app's workflows, re-runs a Mac job that GitHub dropped, up to seven times,
+by the workflow's name, and never one that ran and failed. The repository variable `MAC_RUNNER`
+picks the machine for every Mac job; unset, it is GitHub's `macos-15`.
+**Why:** from 2026-12-10 to 12-22 GitHub had no Mac for 22 of the 76 macOS builds of this app and the
+Tauri app's releases, and dropped each after 15 min. A run can be re-run only once all of it has finished, so inside
+`native.yml` a dropped Mac waited for Windows, and marked green Linux and Windows builds as failed.
+**Binds:**
+- A new job on a Mac goes in its own workflow, takes `runs-on` the way `native-macos.yml` does, and
+  its workflow's name goes in `mac-retry.yml`'s list. Renaming one renames it there.
+- A change to how the app is built goes in both `native.yml` and `native-macos.yml`.
+- `native-release.yml` takes its files from two runs, one for each workflow.
+
+### D136. GPU memory follows what is on screen: covers decoded for their box, textures packed, two window buffers (2026-12-22, memory)
+Refines D51, D78, D90 and D133 (whose 8 to 16 MiB blocks are now 4). Its commits say D135, the number
+it had before the merge.
 **Decision:** a cover is decoded no bigger than the box it is drawn in needs on that screen
 (`covers::net_at`, `cover_for`), on a ladder of 19 sizes that tile a 1024 texture without a rest.
 A sweep also gives up the textures of the covers on screen, so the next frame packs them side by
