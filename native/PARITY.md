@@ -33,7 +33,7 @@ rest as of 2026-12-12, 38e4b1e4).
 | [Search](#search) | Partial | [Save to playlist](#save-to-playlist) | Done |
 | [Library](#library) | Done | [Create and edit playlist](#create-and-edit-playlist) | Done |
 | [History](#history) | Done | [Listen Together](#listen-together) | Partial |
-| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Partial | [Spotify import](#spotify-import) | Done (not yet checked live) |
+| [Album, playlist, artist pages](#album-playlist-and-artist-pages) | Done | [Spotify import](#spotify-import) | Done (not yet checked live) |
 | [Stats](#stats) | Partial | [Lyrics editor, Limusic Lyrics](#lyrics-editor-and-limusic-lyrics) | Partial |
 | [Player bar](#player-bar) | Partial | [Discord and scrobbling](#discord-and-scrobbling) | Partial |
 | [Now playing view](#now-playing-view) | Partial | [Settings](#settings) | Partial |
@@ -310,22 +310,27 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       here over the whole list, Play waiting for it (5b0aef23)
 - [x] Column chooser: the header, pinned once it scrolls up, and its picker; one choice for every
       list, columns giving way as the list narrows (1a359b46)
-- [ ] The page menu's Play next and Add to queue in the sort on screen (they queue YouTube's order)
-- [ ] Scroll to end, beside the sort
+- [x] The page menu's Play next and Add to queue in the sort on screen, and Play and Shuffle with
+      them; past the Tauri app (D137), all of a long playlist and not only what has loaded (766952a0)
+- [x] Scroll to bottom, beside the sort: a glide that waits for the rest of a long list and gives
+      way to the wheel (766952a0)
 - [x] Past the Tauri app (D67): rows' saved-in-your-playlists mark with its card and a liked mark
       after the title, artist and album links, bold titles, the ⋯ and length always shown, the
       cells centred (09d95a77)
-- [ ] Rows' like and dislike buttons (the web reveals them on hover; ours shows the liked mark and
-      leaves rating to the menu)
+- [x] Rows' like and dislike buttons, under the pointer as on the web; the liked mark stays (766952a0,
+      D137)
 - [x] Date added's full date and time on hover; past the Tauri app (D113): recent ones read Today,
       Yesterday or the weekday, and Added by names who (746e54a6)
 - [x] Multi-select: the header's toggle, Shift ranges, Select all walking a long playlist, and
       the bar's play next, add to queue, save to playlist, remove (your playlist), play on repeat
       (8a594e6c)
-- [ ] Multi-select: Remove on Liked Music (an unlike per song, as Songs rows lack too)
-- [ ] Now playing pill on the playlist page (build it as D47 says)
+- [x] Multi-select: Remove on Liked Music, an unlike per song, paced and fifty at most (766952a0, D137)
+- [x] Now playing pill on the playlist page, and on albums; it leads to the copy that is playing when
+      a song is in the list twice (766952a0, D137)
 - [x] Edit and delete playlist (8aa6a7cc)
-- [ ] Drag to reorder
+- [x] Drag to reorder, by mouse, pen or finger; past the Tauri app (D137), ticked songs move together,
+      a filtered list too, Move to the top and bottom in the row's menu, and moves never wait for
+      each other (766952a0)
 - [x] Suggestions: the shelf at the list's foot and the corner dock with its tray; past the Tauri
       app (D113), a pick's place goes to the next suggestion, the song lands lit (746e54a6)
 - [x] Appears on, with the releases ahead of the related artists, kept for the session (746e54a6)
@@ -649,7 +654,8 @@ Windows and macOS are under [Platforms](#platforms).
       corrections in Settings; AI rows dropped where YouTube picks, folded behind one line in
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
-- [ ] Appearance: matugen, app icon, now-playing pill (lyric styling: see Lyrics, D114)
+- [x] Appearance: the Now playing button's switch, for the queue and the playlist page (766952a0)
+- [ ] Appearance: matugen, app icon (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)

@@ -1206,6 +1206,7 @@ text, and earns its place against the ones there. An artist or mood header that 
 is a question first.
 
 ### D67. Album and playlist rows: marks after the title, links, the length and ⋯ always shown (2026-12-11, from the maintainer)
+"The like is a mark, not a button" is amended by D137 (2026-12-22).
 
 **Decision:** a row under the column header (`RowOpts.columns`) sets its title bold and follows it
 with the saved mark (CheckmarkCircle03 in `primary`: your playlists holding the song, the
@@ -2876,3 +2877,31 @@ three window buffers: the same edits apply, unmeasured. macOS gets the covers an
 - A GPUI bump carries these edits over with D78's: `wgpu_context.rs`, `wgpu_atlas.rs`,
   `wgpu_renderer.rs`, `fast/frame.rs` and `fast/globals.rs` with both shader files. The pixel tests
   in that crate cover the paths and the atlas and run only there.
+
+### D137. Rows act where they are: thumbs under the pointer, moves that never wait, bulk unlikes at a walking pace (2026-12-22, packet B2: row actions and the pill)
+Amends D67's "the like is a mark, not a button"; builds D47's pill and D107's drag for the playlist page.
+**Decision:**
+- An album's or playlist's row shows like and dislike at the end of its title while the pointer is on
+  it. The hover copy draws them over a fade into the row's own colour; the page's row under it holds
+  bare hit spots that act only once the row has been lit for 100 ms (`hover::settled`), so a tap by
+  finger or a click on the way past still plays the song. The liked mark after the title stays.
+- Songs move within a playlist of yours in its own order: dragged, or with Move to the top and Move to
+  the bottom in the row's menu. Ticked rows move together. Every move shows at once and none waits:
+  moves made while a request is out go as one request after it (`writes::move_in_playlist` takes a
+  list, all or nothing), and a refusal puts back the order YouTube last took. The page closing does
+  not stop them. A pen or a finger holds a row by its number; anywhere else on it the list scrolls.
+- Remove on Liked Music takes likes back one request a song through the import's gate
+  (`writes::unlike_many`): seconds apart, none during a cooldown, fifty at most, stopping at the first
+  refusal with the rest back in the list. Several songs dropped on Liked Music at once are refused.
+- What needs a whole long playlist (Scroll to bottom, Play next, Move to the bottom, a sorted queue)
+  waits in one list, `DetailPage::then`, and runs when the last page is in. That walk asks for four
+  pages at a time (`InnerTube::playlist_pages`), as the Tauri app's does.
+**Why:** rating from the list was two clicks through a menu, where the web has it on the row. The web
+locks its rows while a move is saved, moves one row at a time, and not under a filter: putting forty
+songs in order was forty waits. Liked Music has no bulk edit, and fifty ratings in a second is what
+gets an account or an address flagged.
+**Dropped:** an Undo on the toast (toasts carry only links), and a separate grip on every row for touch:
+the number is one without another column.
+**Binds:** a control that shows on a row's hover checks `hover::settled` before it acts. A bulk write
+YouTube takes one item at a time goes through `import::paced_write`, never a loop of its own. A page
+that waits for the rest of a playlist adds a `Then`. `Dragged::songs` is every song a drag carries.
