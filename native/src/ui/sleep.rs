@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Anchor, App, Entity, Global, Hsla, Task};
+use gpui_component::button::ButtonVariants as _;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme as _;
 use serde_json::Value;
