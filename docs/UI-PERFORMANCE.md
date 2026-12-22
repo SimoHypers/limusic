@@ -239,7 +239,11 @@ for NVIDIA AppImage users until it has run in the bundled stack. `WEBKIT_FORCE_D
 turns acceleration back on in a patched build and means nothing to an unpatched one; `run()` sets it
 under NVIDIA on Wayland, which is also where the AppImage now runs on a Wayland session, and on X11
 since #936: painted in software, a music video flickers wherever the page repaints over it. That
-costs the 25 points of a core on a steady animation noted in `UI-PERF-COMPLAINTS.md`.
+costs the 25 points of a core on a steady animation noted in `UI-PERF-COMPLAINTS.md`. Independently
+of NVIDIA or forced acceleration, `symmetrize_webkit_damage` in `lib.rs` also applies on any X11
+session with WebKitGTK < 2.54.2 (NVIDIA `BufferSHM` or Mesa `BufferGBM`) to work around WebKit bug
+326202 (flipped `clipRect` on partial redraws) without adding measurable CPU on Xorg and with no
+effect on Wayland's default `EGLImage` path.
 
 ## Engine-specific CSS
 
