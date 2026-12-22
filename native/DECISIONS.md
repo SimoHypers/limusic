@@ -2799,3 +2799,62 @@ looked at on Windows and macOS.
   under every row now (`line.rs`; upstream drew them from the left edge from the second row on).
 - A GPUI bump carries, beside D132's files, `fast/interactive_text.rs`; a kit bump the edits in
   `gpui-base`'s `input/base` and `text_wrapper.rs`. Their tests run only with those crates.
+
+### D135. GPU memory follows what is on screen: covers decoded for their box, textures packed, two window buffers (2026-12-22, memory)
+Refines D51, D78, D90 and D133 (whose 8 to 16 MiB blocks are now 4).
+**Decision:** a cover is decoded no bigger than the box it is drawn in needs on that screen
+(`covers::net_at`, `cover_for`), on a ladder of 19 sizes that tile a 1024 texture without a rest.
+A sweep also gives up the textures of the covers on screen, so the next frame packs them side by
+side; it follows every page and player view change, not only new covers, and ends with a
+`malloc_trim` off the main thread (Linux) and the two frames the GPU layer frees textures in. In the
+vendored wgpu layer (`LIMUSIC` edits): memory blocks of 4 MiB, the smallest the allocator makes; the
+first atlas texture of a kind is 512, the rest 1024; paths are rasterized packed side by side into
+textures of their size, not the window's, and those go a second after the last path; the window has
+two buffers where the driver allows it, not three; one emptied atlas texture waits a second for the
+next of its size.
+**Why:** measured on a GTX 1060, release builds, swap off, offline, two runs each, against the
+integration branch without D133 or this. GPU MiB from the driver, RAM without file pages in MB:
+
+| | GPU 1254x774 | GPU 1080p | RAM 1254x774 |
+|---|---|---|---|
+| Home at rest | 54 to 36 | 98-106 to 48 | 132-137 to 95 |
+| Home, 7 s after a scroll | 86 to 36 | 162-170 to 48 | 130-136 to 100 |
+| Home again after a list of 1346 songs and albums | 86 to 36 | 162-170 to 48 | 132-139 to 124 |
+| A music video | 305 to 263 | | 217-233 to 208 |
+| Home, 10 s after it | 86 to 44 | | 171-184 to 165 |
+
+- Scrolling Home costs the same at 1254x774 (491 and 496 M instructions a second) and 41% less at
+  1080p (1181 and 697), where the old cache decoded covers again on every pass. The first pass decodes
+  and shrinks, once a cover: 534 and 620, 1056 and 837. Frame pace and draw times are the same
+  (13.4 ms and 26.7, 4.2 and 7.5, median and p95), and a video costs the same (138 and 137).
+- One change off at a time in one build, one or two runs, 7 s after the scroll, GPU: whole covers +12
+  (and +20 MB of RAM), blocks of 8 to 16 MiB +16, no packing +12 to 16, a third window buffer +6 (+10
+  at 1080p). No trim: +25 MB of RAM. Window-sized path textures: +21 while a path is on screen
+  (Material You's wave), nothing without one.
+- After a sweep the last textures wait for two more frames, which an idle window does not draw: 12 MiB
+  at 1080p until the pointer moved. The sweep draws them now, then nothing.
+**Dropped, measured:**
+- Scroll layer tiles (64 MiB budget): no screen makes one. `list` replays its rows, and Home,
+  Library, album, artist, player, lyrics and Settings draw none.
+- 512 textures for the whole atlas, and a cover cache of 4 or 8 MB: no change past the noise. The
+  16 MB cache now holds about 140 cards' covers instead of 14.
+- `gpu-dumb-mode` in mpv (40 MiB): thin lines break up when the video is drawn small.
+  `hwdec-extra-frames` at 1 or 2 (28 MiB): it is the slack some codecs need not to stall.
+- Handing the decoder's texture to wgpu without a copy: it could save our three copies of a frame,
+  under 10 MiB of a video's 220.
+**Still there, and why:** an empty window of this app takes 23 MiB at 1254x774 and 31 at 1080p: the
+driver's own, the two buffers and 8 of ours. Home adds the glyphs and the 16 covers it shows. Glyph
+textures never shrink, and 5300 Chinese characters at list size take 4 MiB: left alone. About 25 MB
+of RAM stays after a long list, most likely GPUI's layout table, which keeps the size of the longest
+page. A music video adds about 220 on NVIDIA: 64 for the CUDA context mpv's decoder makes, about 155
+for its surfaces and mpv's textures, 4 of ours. Only decoding on the processor avoids those; that is
+a choice between memory and power, not made here.
+**Windows:** the covers, the packing and the sweeps reach it. Its GPUI layer (`gpui-fast-windows`)
+still holds the two window-sized path textures all the time, 20 bytes a pixel (40 MB at 1080p), and
+three window buffers: the same edits apply, unmeasured. macOS gets the covers and the sweeps.
+**Binds:**
+- A new picture asks for its box: `cover_for` or `net_at`, never `net` unless it is drawn at its own
+  size. One that zooms asks for twice its box, a zoom moves by whole texels (`zoomed_cover`).
+- A GPUI bump carries these edits over with D78's: `wgpu_context.rs`, `wgpu_atlas.rs`,
+  `wgpu_renderer.rs`, `fast/frame.rs` and `fast/globals.rs` with both shader files. The pixel tests
+  in that crate cover the paths and the atlas and run only there.
