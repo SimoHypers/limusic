@@ -30,7 +30,9 @@ use super::hover::{self, Draw};
 use super::nav::{self, fetch};
 use super::stats::Dates;
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{button, cover, cover_src, error_state, ghost, icon, icon_button, icon_tab};
+use super::widgets::{
+    button, cover, cover_for, cover_src, error_state, ghost, icon, icon_button, icon_tab,
+};
 use super::{cards, motion, rating, room, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::model::{hidden, Library};
@@ -2021,7 +2023,7 @@ fn mosaic(songs: &[SongItem], icon_name: &str, cx: &App) -> AnyElement {
                 .rounded(r)
                 .shadow_lg()
                 .children(four.iter().enumerate().filter_map(|(i, s)| {
-                    let tile = img(cover_src(s, 400)?)
+                    let tile = img(cover_for(s, 400, side / 2., side / 2.)?)
                         .size(px(side / 2.))
                         .object_fit(gpui::ObjectFit::Cover)
                         .with_fallback(move || div().size_full().bg(muted).into_any_element());

@@ -1224,7 +1224,7 @@ pub fn lead_card(
     cx: &mut App,
 ) -> AnyElement {
     let tint = tint_of(item, window, cx);
-    let lit = lit_of(item.thumbnail.as_deref(), w / LEAD_H, window, cx);
+    let lit = lit_of(item.thumbnail.as_deref(), w, LEAD_H, window, cx);
     lead(item, tint, lit, w, id.into(), cx)
 }
 
@@ -1254,8 +1254,8 @@ fn lead_face(
     let (bg, fg) = (theme.background, theme.foreground);
     let (radius, white, big) = (theme::radius_xl(), gpui::white(), h >= LEAD_H);
     let inner = if big { theme::radius_lg() } else { theme::radius_md() };
-    let pad = (h * 0.08).round();
-    let side = h - 2. * pad;
+    let side = lead_side(h);
+    let pad = (h - side) / 2.;
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
     let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
     // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
@@ -1524,7 +1524,9 @@ pub(super) fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> H
         return c;
     }
     let song = SongItem { thumbnail: Some(url.clone()), ..Default::default() };
-    let Some(Some(art)) = motion::resolve(&cover_src(&song, 400), window, cx) else { return none };
+    let Some(Some(art)) = motion::resolve(&cover_for(&song, 400, 64., 64.), window, cx) else {
+        return none;
+    };
     let c = tint(&art).unwrap_or(none);
     TINTS.with_borrow_mut(|t| {
         // shortcut: starts over past a few thousand covers, not least-recently-used; a long
@@ -1559,14 +1561,20 @@ fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
-/// The cover at `url` decoded, and its aura for a card `aspect` times as wide as tall, once it has
-/// loaded (read in the render that draws it, D51).
-fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
+/// The side of the cover on an aura card `h` tall.
+fn lead_side(h: f32) -> f32 {
+    h - 2. * (h * 0.08).round()
+}
+
+/// The cover at `url` decoded for a card `w` by `h`, and its aura, once it has loaded (read in the
+/// render that draws it, D51). Twice the pixels it is drawn at: it zooms on hover (`zoomed_cover`).
+fn lit_of(url: Option<&str>, w: f32, h: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
     let url = url?;
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
-    let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
+    let side = 2. * lead_side(h);
+    let art = motion::resolve(&cover_for(&song, 400, side, side), window, cx)??;
     // Shapes a quarter apart share a light: the stretch between them does not show.
-    let shape = (aspect * 4.).round().max(1.) as u32;
+    let shape = (w / h * 4.).round().max(1.) as u32;
     let key = covers::Key::Baked(url.to_owned().into(), shape);
     let aura = covers::bake(&key, window, cx, || aura(&art, shape as f32 / 4.))?;
     Some((art, aura))
@@ -1760,7 +1768,7 @@ fn photo(
             .into_any_element()
     };
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-    let Some(src) = cover_src(&song, 400) else { return none() };
+    let Some(src) = cover_for(&song, 400, w, h) else { return none() };
     img(src)
         .w(px(w))
         .h(px(h))
@@ -2121,10 +2129,10 @@ pub fn seeded_shelf(
     // Aura cards' covers and lights, and editorial cards' photographs, read in the same render.
     let lits: Vec<Option<Lit>> = match shape {
         Shape::Lead | Shape::Tiles => {
-            let aspect = w / if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
+            let h = if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
             items[shown.clone()]
                 .iter()
-                .map(|i| lit_of(i.thumbnail.as_deref(), aspect, window, cx))
+                .map(|i| lit_of(i.thumbnail.as_deref(), w, h, window, cx))
                 .collect()
         }
         _ => Vec::new(),

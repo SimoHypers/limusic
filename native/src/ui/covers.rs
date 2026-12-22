@@ -12,9 +12,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Global, ImageCacheError, ImageSource, ImgResourceLoader, RenderImage, Resource, SharedUri,
-    Window,
+    App, Asset, Global, ImageCacheError, ImageSource, ImgResourceLoader, RenderImage, Resource,
+    SharedUri, Window,
 };
+
+use image::imageops::FilterType;
 
 use super::widgets::DiskCover;
 
@@ -28,11 +30,30 @@ const SETTLE: Duration = Duration::from_secs(1);
 /// A list scrolled on and on keeps covers landing: it still gets a sweep every five seconds.
 const WAITS: u32 = 5;
 
-/// Where a picture comes from: a URL, a file decoded at a size (`DiskCover`), or a card's light
-/// baked from the cover at a URL for a card shape (`bake`).
+/// The sizes a cover is decoded at, in device pixels: the smallest that covers what is drawn. Up to
+/// 1024 a whole number of them fills a row of the atlas's texture, so the least is left empty; and
+/// a card that grows by a pixel with its window keeps the cover it has.
+const STEPS: [u16; 19] = [
+    32, 42, 51, 64, 85, 102, 128, 146, 170, 204, 256, 341, 512, 1024, 1280, 1600, 1920, 2560, 3840,
+];
+
+/// A box in device pixels, on `STEPS`, that a picture is decoded to cover; `WHOLE` as it came.
+type Fit = [u16; 2];
+const WHOLE: Fit = [0, 0];
+
+fn fit(w: f32, h: f32, scale: f32) -> Fit {
+    let step = |d: f32| STEPS.into_iter().find(|s| f32::from(*s) >= d * scale).unwrap_or(0);
+    match [step(w), step(h)] {
+        [0, _] | [_, 0] => WHOLE,
+        fit => fit,
+    }
+}
+
+/// Where a picture comes from: a URL decoded for a box, a file decoded at a size (`DiskCover`), or
+/// a card's light baked from the cover at a URL for a card shape (`bake`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Key {
-    Net(SharedUri),
+    Net(SharedUri, Fit),
     Disk(Arc<Path>, u32),
     Baked(SharedUri, u32),
 }
@@ -40,7 +61,31 @@ pub(super) enum Key {
 /// A picture off the network, for `img` or `motion::resolve`. Never `img(url)`: GPUI would keep
 /// it until the app quits.
 pub(super) fn net(url: impl Into<SharedUri>) -> ImageSource {
-    src(Key::Net(url.into()))
+    src(Key::Net(url.into(), WHOLE))
+}
+
+/// The same, for a box `w` by `h` that it covers: decoded no bigger than that box needs on this
+/// screen (D135). For a picture that zooms in its frame, ask for twice the box: a zoom moves by a
+/// texel at a time.
+pub(super) fn net_at(url: impl Into<SharedUri>, w: f32, h: f32) -> ImageSource {
+    let url = url.into();
+    (move |window: &mut Window, cx: &mut App| {
+        let fit = fit(w, h, window.scale_factor());
+        load(&Key::Net(url.clone(), fit), window, cx)
+    })
+    .into()
+}
+
+/// The picture file at `path` for a box `side` square, at most `most` pixels wide.
+pub(super) fn disk_at(path: Arc<Path>, side: f32, most: u32) -> ImageSource {
+    (move |window: &mut Window, cx: &mut App| {
+        let px = match fit(side, side, window.scale_factor()) {
+            WHOLE => most,
+            [px, _] => most.min(px.into()),
+        };
+        load(&Key::Disk(path.clone(), px), window, cx)
+    })
+    .into()
 }
 
 pub(super) fn src(key: Key) -> ImageSource {
@@ -55,7 +100,7 @@ pub(super) fn load(
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
     let got = match key {
-        Key::Net(uri) => window.use_asset::<ImgResourceLoader>(&Resource::Uri(uri.clone()), cx),
+        Key::Net(uri, fit) => window.use_asset::<NetCover>(&(uri.clone(), *fit), cx),
         Key::Disk(path, px) => window.use_asset::<DiskCover>(&(path.clone(), *px), cx),
         Key::Baked(..) => cx.default_global::<Covers>().held.get(key).map(|h| Ok(h.art.clone())),
     };
@@ -69,14 +114,57 @@ pub(super) fn load(
     }
     // GPUI keeps a failure until the app quits. A 404 is final; a dropped connection gets one
     // more try (an artist's banner stayed blank all session after a reset).
-    if let (Some(Err(e)), Key::Net(uri)) = (&got, key) {
+    if let (Some(Err(e)), Key::Net(uri, fit)) = (&got, key) {
         if !matches!(e, ImageCacheError::BadStatus { .. })
             && cx.default_global::<Covers>().retried.insert(uri.clone())
         {
-            retry_soon(uri.clone(), window, cx);
+            retry_soon((uri.clone(), *fit), window, cx);
+        }
+    }
+    // The same picture at another size stands in until this one lands: a card that crosses a step
+    // as the window grows, or a page's big cover opened from its small one, never shows a hole.
+    if got.is_none() {
+        let covers = cx.default_global::<Covers>();
+        if let Some((other, art)) = covers.other_size(key) {
+            covers.drawn(&other, &art);
+            return Some(Ok(art));
         }
     }
     got
+}
+
+/// A picture off the network, decoded and shrunk to what its box needs. The download is the same
+/// for every size of it and is kept (`front`), so another size costs a decode, not a request.
+enum NetCover {}
+
+impl Asset for NetCover {
+    type Source = (SharedUri, Fit);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (uri, fit): Self::Source,
+        cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let whole = ImgResourceLoader::load(Resource::Uri(uri), cx);
+        async move { whole.await.map(|art| shrunk(art, fit)) }
+    }
+}
+
+/// `art` at the smallest size that still covers `fit`, its shape kept; as it is when it is no
+/// bigger than that, or moves.
+fn shrunk(art: Arc<RenderImage>, fit: Fit) -> Arc<RenderImage> {
+    let size = art.size(0);
+    let (w, h) = (size.width.0 as u32, size.height.0 as u32);
+    let scale = (f32::from(fit[0]) / w as f32).max(f32::from(fit[1]) / h as f32);
+    if fit == WHOLE || scale >= 1. || art.frame_count() != 1 {
+        return art;
+    }
+    let small =
+        art.as_bytes(0).and_then(|b| image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, b));
+    let Some(whole) = small else { return art };
+    let side = |d: u32| ((d as f32 * scale).round() as u32).max(1);
+    let small = image::imageops::resize(&whole, side(w), side(h), FilterType::Triangle);
+    Arc::new(RenderImage::new(vec![image::Frame::new(small)]))
 }
 
 /// The picture baked at `key` (`Key::Baked`), made by `make` when none is held; let go as covers
@@ -107,12 +195,12 @@ pub(super) fn release(art: Arc<RenderImage>, cx: &mut App) {
 /// How long a failed download waits before its one retry.
 const RETRY: Duration = Duration::from_secs(5);
 
-fn retry_soon(uri: SharedUri, window: &mut Window, cx: &mut App) {
+fn retry_soon(cover: (SharedUri, Fit), window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(RETRY).await;
             let _ = cx.update(|window, cx| {
-                cx.remove_asset::<ImgResourceLoader>(&Resource::Uri(uri));
+                cx.remove_asset::<NetCover>(&cover);
                 window.refresh();
             });
         })
@@ -165,6 +253,16 @@ impl Covers {
         !std::mem::replace(&mut self.due, true)
     }
 
+    /// The picture at `key` held at another size.
+    fn other_size(&self, key: &Key) -> Option<(Key, Arc<RenderImage>)> {
+        let same = |k: &Key| match (k, key) {
+            (Key::Net(a, _), Key::Net(b, _)) => a == b,
+            (Key::Disk(a, _), Key::Disk(b, _)) => a == b,
+            _ => false,
+        };
+        self.held.iter().find(|(k, _)| same(k)).map(|(k, h)| (k.clone(), h.art.clone()))
+    }
+
     /// True once when something released waits for a sweep and none is coming.
     fn due_for_spare(&mut self) -> bool {
         !self.spare.is_empty() && !std::mem::replace(&mut self.due, true)
@@ -203,6 +301,16 @@ impl Covers {
     }
 }
 
+/// The page or the player view changed: a sweep once the new one settles. It often brings no cover
+/// the window did not have, and the old one's memory goes all the same.
+pub(super) fn moved(window: &mut Window, cx: &mut App) {
+    let covers = cx.default_global::<Covers>();
+    covers.landed = Some(Instant::now());
+    if !std::mem::replace(&mut covers.due, true) {
+        sweep_soon(window, cx);
+    }
+}
+
 /// Once covers stop landing, finds what the window draws and lets the rest go. Each view draws
 /// again in the next frame, cached ones too, so every cover on screen passes through `load` and
 /// takes the new scan number; the frame after, before anything draws, covers without it go. A
@@ -235,26 +343,34 @@ fn sweep_soon(window: &mut Window, cx: &mut App) {
 
 fn sweep(window: &mut Window, cx: &mut App) {
     let (gone, idle) = cx.global_mut::<Covers>().spent();
+    // Covers let go leave holes, and one cover keeps its texture of 36. So those on screen give
+    // theirs up too, and the next frame, which draws every view again, puts them side by side.
+    if !(gone.is_empty() && idle.is_empty()) {
+        for held in cx.global::<Covers>().held.values() {
+            let _ = window.drop_image(held.art.clone());
+        }
+        window.refresh();
+    }
     for art in idle {
         cx.drop_image(art, Some(window));
-    }
-    if gone.is_empty() {
-        return;
     }
     for (key, art) in gone {
         cx.drop_image(art, Some(window));
         match key {
-            Key::Net(uri) => cx.remove_asset::<ImgResourceLoader>(&Resource::Uri(uri)),
+            Key::Net(uri, fit) => cx.remove_asset::<NetCover>(&(uri, fit)),
             Key::Disk(path, px) => cx.remove_asset::<DiskCover>(&(path, px)),
             Key::Baked(..) => {}
         }
     }
-    // The decoded pictures were glibc's to keep: give the pages back, as D44 does after a video.
+    // What the page before left free is glibc's to keep: give the pages back, as D44 does after a
+    // video. Off this thread: it walks every free list.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: takes no pointer; it only hands free pages back to the system.
-    unsafe {
-        malloc_trim(0);
-    }
+    cx.background_executor()
+        .spawn(async {
+            // SAFETY: takes no pointer; it only hands free pages back to the system.
+            unsafe { malloc_trim(0) };
+        })
+        .detach();
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -318,6 +434,34 @@ mod tests {
         assert!(c.held.contains_key(&light(0)));
         drop((on_screen, idle));
         assert_eq!(c.spent().1.len(), 4);
+    }
+
+    #[test]
+    fn a_cover_is_decoded_for_its_box_and_never_blown_up() {
+        // A card's 160 px, at 1x, at 2x and past the last step.
+        assert_eq!(fit(160., 160., 1.), [170, 170]);
+        assert_eq!(fit(160., 160., 2.), [341, 341]);
+        assert_eq!(fit(160., 5000., 1.), WHOLE);
+        let size = |art: &RenderImage| (art.size(0).width.0, art.size(0).height.0);
+        assert_eq!(size(&shrunk(art(400), [170, 170])), (170, 170));
+        assert_eq!(size(&shrunk(art(120), [170, 170])), (120, 120));
+        assert_eq!(size(&shrunk(art(400), WHOLE)), (400, 400));
+        // A wide picture in a square box covers it, its shape kept.
+        let wide = image::Frame::new(image::RgbaImage::new(640, 360));
+        let wide = Arc::new(RenderImage::new(vec![wide]));
+        assert_eq!(size(&shrunk(wide, [170, 170])), (302, 170));
+    }
+
+    #[test]
+    fn another_size_of_a_cover_stands_in_for_it() {
+        let mut c = Covers::default();
+        let net = |fit| Key::Net("https://c.jpg".to_owned().into(), [fit, fit]);
+        let small = art(64);
+        c.drawn(&net(64), &small);
+        let (key, got) = c.other_size(&net(170)).unwrap();
+        assert!(key == net(64) && Arc::ptr_eq(&got, &small));
+        assert!(c.other_size(&Key::Net("https://d.jpg".to_owned().into(), [64, 64])).is_none());
+        assert!(c.other_size(&Key::Baked("https://c.jpg".to_owned().into(), 64)).is_none());
     }
 
     #[test]

@@ -254,7 +254,10 @@ pub fn resolve(
     let got = match src {
         None => return Some(None),
         Some(ImageSource::Resource(gpui::Resource::Uri(u))) => {
-            super::covers::load(&super::covers::Key::Net(u.clone()), window, cx)
+            match super::covers::net(u.clone()) {
+                ImageSource::Custom(f) => f(window, cx),
+                _ => None,
+            }
         }
         Some(ImageSource::Resource(r)) => window.use_asset::<ImgResourceLoader>(r, cx),
         Some(ImageSource::Custom(f)) => f(window, cx),

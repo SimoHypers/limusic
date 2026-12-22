@@ -345,10 +345,21 @@ pub(super) fn cover_src(song: &SongItem, want: u32) -> Option<ImageSource> {
     }
 }
 
+/// The same, decoded no bigger than a box `w` by `h` needs (`covers::net_at`).
+pub(super) fn cover_for(song: &SongItem, want: u32, w: f32, h: f32) -> Option<ImageSource> {
+    match song.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(super::covers::net_at(thumb(url, want), w, h)),
+        Some(path) if Path::new(path).is_absolute() => {
+            Some(super::covers::disk_at(Arc::from(Path::new(path)), w.max(h), want))
+        }
+        _ => None,
+    }
+}
+
 /// The cover of a song at `side`, asked for at `want` px, or the placeholder.
 pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &App) -> AnyElement {
     let (bg, fg) = (cx.theme().muted, cx.theme().muted_foreground);
-    let Some(src) = cover_src(song, want) else {
+    let Some(src) = cover_for(song, want, side, side) else {
         return placeholder(px(side), radius, cx).into_any_element();
     };
     // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.

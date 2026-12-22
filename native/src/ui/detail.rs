@@ -2043,7 +2043,7 @@ impl DetailPage {
             (theme.primary, theme.primary_foreground, theme.transparent);
         // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
         let src = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
-            true => Some(super::covers::net(t)),
+            true => Some(super::covers::net_at(t, width, tall)),
             false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
         });
         let has_picture = src.is_some();

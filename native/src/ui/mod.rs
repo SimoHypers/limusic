@@ -1027,7 +1027,8 @@ impl Shell {
         });
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| sidebar::Sidebar::new(models.clone(), me, cx));
-        let mut subs = vec![cx.observe(&panels, |this, _, cx| {
+        let mut subs = vec![cx.observe_in(&panels, window, |this, _, window, cx| {
+            covers::moved(window, cx);
             this.want_lyrics(cx);
             cx.notify();
         })];
@@ -1041,6 +1042,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
+            covers::moved(window, cx);
             this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
