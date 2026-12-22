@@ -106,8 +106,12 @@ pub(super) fn load(
         Key::Baked(..) => cx.default_global::<Covers>().held.get(key).map(|h| Ok(h.art.clone())),
     };
     let covers = cx.default_global::<Covers>();
-    let due = match &got {
-        Some(Ok(art)) => covers.drawn(key, art),
+    // The same picture at another size stands in until this one lands: a card that crosses a step
+    // as the window grows, or a page's big cover opened from its small one, never shows a hole.
+    let other = if got.is_none() { covers.other_size(key) } else { None };
+    let due = match (&got, &other) {
+        (Some(Ok(art)), _) => covers.drawn(key, art),
+        (_, Some((other, art))) => covers.drawn(other, art),
         _ => covers.due_for_spare(),
     };
     if due {
@@ -122,16 +126,7 @@ pub(super) fn load(
             retry_soon((uri.clone(), *fit), window, cx);
         }
     }
-    // The same picture at another size stands in until this one lands: a card that crosses a step
-    // as the window grows, or a page's big cover opened from its small one, never shows a hole.
-    if got.is_none() {
-        let covers = cx.default_global::<Covers>();
-        if let Some((other, art)) = covers.other_size(key) {
-            covers.drawn(&other, &art);
-            return Some(Ok(art));
-        }
-    }
-    got
+    got.or(other.map(|(_, art)| Ok(art)))
 }
 
 /// A picture off the network, decoded and shrunk to what its box needs. The download is the same

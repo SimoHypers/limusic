@@ -937,7 +937,7 @@ mod platform {
     /// (libmpv links libEGL, so it is never unloaded). Mesa's brings its gallium driver and LLVM,
     /// about 25 MB resident for good, LLVM marked never to unload, and under NVIDIA's driver it
     /// never draws: NVIDIA's vendor is asked first and serves the surfaceless display (measured,
-    /// native/DECISIONS.md D132). The variable is read once, in this call, and taken away after.
+    /// native/DECISIONS.md D133). The variable is read once, in this call, and taken away after.
     fn with_vendors<T>(make: impl FnOnce() -> T) -> T {
         let Some(file) = nvidia_vendor() else { return make() };
         // shortcut: C code reading the environment on another thread in this instant could see

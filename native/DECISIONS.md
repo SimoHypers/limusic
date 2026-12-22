@@ -2832,22 +2832,25 @@ integration branch without D133 or this. GPU MiB from the driver, RAM without fi
 
 | | GPU 1254x774 | GPU 1080p | RAM 1254x774 |
 |---|---|---|---|
-| Home at rest | 54 to 36 | 98-106 to 48 | 132-137 to 95 |
-| Home, 7 s after a scroll | 86 to 36 | 162-170 to 48 | 130-136 to 100 |
-| Home again after a list of 1346 songs and albums | 86 to 36 | 162-170 to 48 | 132-139 to 124 |
-| A music video | 305 to 263 | | 217-233 to 208 |
-| Home, 10 s after it | 86 to 44 | | 171-184 to 165 |
+| Home at rest | 54 to 32 | 98-106 to 44 | 132-137 to 94 |
+| Home, 7 s after a scroll | 86 to 32 | 162-170 to 44 | 130-136 to 103 |
+| Home again after a list of 1346 songs and albums | 86 to 32 | 162-170 to 44 | 132-139 to 114 |
+| A music video | 305 to 259 | | 217-233 to 205 |
+| Home, 10 s after it | 86 to 40 | | 171-184 to 163 |
 
-- Scrolling Home costs the same at 1254x774 (491 and 496 M instructions a second) and 41% less at
-  1080p (1181 and 697), where the old cache decoded covers again on every pass. The first pass decodes
-  and shrinks, once a cover: 534 and 620, 1056 and 837. Frame pace and draw times are the same
-  (13.4 ms and 26.7, 4.2 and 7.5, median and p95), and a video costs the same (138 and 137).
+- Scrolling Home costs the same at 1254x774 (495 and 502 M instructions a second) and 41% less at
+  1080p (1181 and 697), where the old cache decoded covers again on every pass. The first pass after a
+  start decodes and shrinks each cover once: 534 to 795 before, 618 to 677 now, six and four runs, so
+  no difference that shows. Frame pace and draw times are the same (about 13.4 and 26.7 ms, 4.2 and 7.5,
+  median and p95), and a video costs the same (138 and 136).
 - One change off at a time in one build, one or two runs, 7 s after the scroll, GPU: whole covers +12
   (and +20 MB of RAM), blocks of 8 to 16 MiB +16, no packing +12 to 16, a third window buffer +6 (+10
   at 1080p). No trim: +25 MB of RAM. Window-sized path textures: +21 while a path is on screen
   (Material You's wave), nothing without one.
 - After a sweep the last textures wait for two more frames, which an idle window does not draw: 12 MiB
   at 1080p until the pointer moved. The sweep draws them now, then nothing.
+- `load` is the one place that makes a sweep due, a cover standing in at another size included: a
+  sweep marked due that nobody starts blocks every later one until a restart (caught in review).
 **Dropped, measured:**
 - Scroll layer tiles (64 MiB budget): no screen makes one. `list` replays its rows, and Home,
   Library, album, artist, player, lyrics and Settings draw none.
@@ -2859,7 +2862,7 @@ integration branch without D133 or this. GPU MiB from the driver, RAM without fi
   under 10 MiB of a video's 220.
 **Still there, and why:** an empty window of this app takes 23 MiB at 1254x774 and 31 at 1080p: the
 driver's own, the two buffers and 8 of ours. Home adds the glyphs and the 16 covers it shows. Glyph
-textures never shrink, and 5300 Chinese characters at list size take 4 MiB: left alone. About 25 MB
+textures never shrink, and 5300 Chinese characters at list size take 4 MiB: left alone. About 20 MB
 of RAM stays after a long list, most likely GPUI's layout table, which keeps the size of the longest
 page. A music video adds about 220 on NVIDIA: 64 for the CUDA context mpv's decoder makes, about 155
 for its surfaces and mpv's textures, 4 of ours. Only decoding on the processor avoids those; that is

@@ -78,10 +78,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [ ] Memory comes back down after a music video: Mesa and LLVM no longer load beside NVIDIA's EGL
       (28 MB); about 25 MB stays, 12 to 18 of it NVIDIA's own (D133)
 - [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes: artist
-      and album pages do (D133); about 25 MB stays after a list of 1346, GPUI's layout table most
+      and album pages do (D133); about 20 MB stays after a list of 1346, GPUI's layout table most
       likely (D136)
 - [x] GPU memory falls to what is on screen a few seconds after each page, scroll or player view:
-      Home at 1080p 48 MiB at rest and after browsing, was 98 and 162 (0f49c4d5, a04e673f, 608edfc5,
+      Home at 1080p 44 MiB at rest and after browsing, was 98 and 162 (0f49c4d5, a04e673f, 608edfc5,
       D136)
 - [ ] GPU memory on Windows: the GPUI layer there keeps two window-sized textures for paths and a
       third window buffer, both gone on Linux (D136)
