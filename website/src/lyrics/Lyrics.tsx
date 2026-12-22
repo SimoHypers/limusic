@@ -420,7 +420,7 @@ function TapAlong() {
 
 /* The panel's backdrop: a few of the board's covers blurred into a wash of their colours, like the
    app's player view, over a crimson glow that stands in when there are none. Static, and blurred
-   from 320 px thumbnails, so it is one raster (docs/UI-PERFORMANCE.md, blur a small source once). */
+   from 320 px thumbnails, so it is one raster. */
 const WASH = [
   { left: '-15%', top: '-35%' },
   { right: '-20%', top: '-10%' },

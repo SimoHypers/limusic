@@ -1,0 +1,98 @@
+#!/bin/sh
+# What the AppImage runtime starts (D119, D121). The image bundles no library (D87), so a system
+# without libmpv 2 or a new enough glibc used to fail before the app's first line, silently when
+# started from a menu. Now it says why and what to install. appimage.sh writes the glibc the binary
+# needs in place of the marker below.
+NAME="Limusic"
+NEED_GLIBC=@GLIBC@
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+BIN="$HERE/usr/bin/limusic-native"
+
+# Started straight away: checking first loads its 200-odd libraries twice, about 70 ms a launch.
+# Only the loader exits 127 (the app's own codes are 0, 1 and 101), so 127 means it never ran.
+# With --self-check it is the classic app testing a download (S4), which shows the loader's own line
+# if it sees one, else the last: it gets the dialog's words instead, on one line, and no dialog.
+CHECK=
+if [ "$1" = --self-check ]; then
+  CHECK=1
+  "$BIN" --self-check 2>/dev/null
+else
+  "$BIN" "$@"
+fi
+status=$?
+[ "$status" = 127 ] || exit "$status"
+out="$("$BIN" --self-check 2>&1)"
+
+# <manager> <library>: the package that brings it, when known.
+package() {
+  case "$1:$2" in
+    apt:libmpv.so.2 | zypper:libmpv.so.2) echo libmpv2 ;;
+    dnf:libmpv.so.2) echo mpv-libs ;;
+    pacman:libmpv.so.2) echo mpv ;;
+    # Arch moved to OpenSSL 4 and keeps 3 as its own package.
+    pacman:libssl.so.3 | pacman:libcrypto.so.3) echo openssl-3 ;;
+    apt:libxkbcommon-x11.so.0 | zypper:libxkbcommon-x11.so.0) echo libxkbcommon-x11-0 ;;
+    dnf:libxkbcommon-x11.so.0 | pacman:libxkbcommon-x11.so.0) echo libxkbcommon-x11 ;;
+    # RPM resolves any library by name.
+    dnf:* | zypper:*) echo "'$2()(64bit)'" ;;
+  esac
+}
+
+manager() {
+  release=/etc/os-release
+  [ -r "$release" ] || release=/usr/lib/os-release
+  ids="$([ -r "$release" ] && . "$release"; echo " $ID $ID_LIKE ")"
+  case "$ids" in
+    *" debian "* | *" ubuntu "*) echo apt ;;
+    *" fedora "* | *" rhel "*) echo dnf ;;
+    *" arch "*) echo pacman ;;
+    *suse*) echo zypper ;;
+  esac
+}
+
+install_line() {
+  case "$1" in
+    apt) echo "sudo apt install $2" ;;
+    # Silverblue, Bazzite and the like have no dnf install.
+    dnf) if [ -e /run/ostree-booted ]; then echo "rpm-ostree install --apply-live $2"; else echo "sudo dnf install $2"; fi ;;
+    pacman) echo "sudo pacman -S $2" ;;
+    zypper) echo "sudo zypper install $2" ;;
+  esac
+}
+
+have_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)"
+lib="$(printf '%s\n' "$out" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p' | head -n 1)"
+if [ -n "$have_glibc" ] && [ "$(printf '%s\n%s\n' "$NEED_GLIBC" "$have_glibc" | sort -V | head -n 1)" != "$NEED_GLIBC" ]; then
+  # First: on an old system a missing library is only the first of the loader's complaints.
+  msg="$NAME can't start: it needs glibc $NEED_GLIBC or newer, and this system has $have_glibc. A newer release of your distribution runs it."
+elif [ -n "$lib" ]; then
+  pm="$(manager)"
+  pkg="$(package "$pm" "$lib")"
+  if [ -n "$pkg" ]; then
+    msg="$(printf '%s\n\n%s\n\n%s' "$NAME can't start: this system lacks $lib." \
+      "Install it, then open $NAME again:" "$(install_line "$pm" "$pkg")")"
+  else
+    msg="$NAME can't start: this system lacks $lib. Install the package that provides it with your system's package manager, then open $NAME again."
+  fi
+else
+  msg="$(printf '%s\n\n%s' "$NAME can't start:" "$(printf '%s\n' "$out" | head -n 5)")"
+fi
+
+if [ -n "$CHECK" ]; then
+  printf '%s\n' "$(printf '%s' "$msg" | tr -s '\n' ' ')" >&2
+  exit "$status"
+fi
+printf '%s\n' "$msg" >&2
+# A KDE session gets its own dialog first; started from a terminal with no desktop, stderr is it.
+# The dialog stays open on its own, so whatever started this (the classic app's hand-over waits
+# 3 s) sees the failure at once.
+for ui in ${KDE_FULL_SESSION:+kdialog} zenity kdialog notify-send; do
+  command -v "$ui" >/dev/null 2>&1 || continue
+  case "$ui" in
+    kdialog) kdialog --title "$NAME" --error "$msg" ;;
+    zenity) zenity --error --no-markup --width=460 --title="$NAME" --text="$msg" ;;
+    notify-send) notify-send -u critical -a "$NAME" "$NAME" "$msg" ;;
+  esac >/dev/null 2>&1 &
+  break
+done
+exit "$status"

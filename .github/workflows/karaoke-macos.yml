@@ -1,0 +1,79 @@
+name: Karaoke (macOS)
+
+# Nobody here can run a Mac, so this is the only check of the macOS-only karaoke code (the CoreML
+# backend) and of the macOS runtime download.
+#
+# Only when the karaoke crate changes: GitHub runs short of Macs, and as a job in checks.yml this
+# asked for one on every push while nothing it tests had changed. Cargo.lock is left out on purpose,
+# since every version bump touches it; macos-release.yml builds the crate with the lock that ships.
+# Run it by hand after bumping one of the crate's dependencies.
+
+on:
+  push:
+    branches: [master, dev]
+    paths:
+      - crates/karaoke/**
+      - .github/workflows/karaoke-macos.yml
+  pull_request:
+    paths:
+      - crates/karaoke/**
+      - .github/workflows/karaoke-macos.yml
+  workflow_dispatch:
+
+concurrency:
+  group: karaoke-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # MAC_RUNNER: see mac-retry.yml. A pull request from a fork stays on GitHub's own Macs.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo test -p karaoke
+        run: cargo test -p karaoke
+
+      - name: Real runtime download and load
+        run: cargo test -p karaoke --test real_runtime_download -- --ignored --nocapture
+
+      # This step is informational until we have seen the numbers on the runner (the runner is a
+      # VM, its GPU is not guaranteed).
+      - name: CoreML against the CPU
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo test -p karaoke --test coreml_parity -- --ignored --nocapture 2>&1 | tee coreml.log
+
+      - name: CoreML node placement
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo test -p karaoke --test coreml_probe -- --ignored --nocapture 2>&1 | tee coreml_probe.log
+
+      - name: CoreML summary
+        if: always()
+        run: |
+          echo "### CoreML against the CPU" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f coreml.log ]; then
+            grep '^COREML_SUMMARY' coreml.log || echo "no summary, see the step log"
+          else
+            echo "no summary, see the step log"
+          fi >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### CoreML node placement" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f coreml_probe.log ]; then
+            grep '^COREML_PROBE' coreml_probe.log || echo "no probe output"
+          else
+            echo "no probe output"
+          fi >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

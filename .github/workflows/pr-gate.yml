@@ -53,10 +53,21 @@ jobs:
               } catch { /* not an issue in this repo */ }
             }
             const lines = pr.additions + pr.deletions;
+            const files = (await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 })).map(f => f.filename);
+            // native/PARITY.md is an agreed list too: a PR that ticks an item there skips the issue
+            // rules. The open-PR cap still holds.
+            const parity = files.includes('native/PARITY.md');
+            // The Tauri app, whose last release is 1.6.0. Its files are gone from dev, so such a PR
+            // comes from an old fork.
+            const classic = files.some(f => f.startsWith('ui/') || f.startsWith('src-tauri/'));
 
             let reason = null;
-            if (others >= MAX_OPEN) {
+            if (classic) {
+              reason = 'it changes the old Tauri app, which ended with 1.6.0. Limusic is the native app in `native/` now: please check whether it still needs this change there.';
+            } else if (others >= MAX_OPEN) {
               reason = `you already have ${others} other PRs open here. Please wait until those are reviewed before opening another one.`;
+            } else if (parity) {
+              // nothing more to check
             } else if (!accepted && !triaged) {
               reason = "it doesn't link an issue we've agreed on.";
             } else if (!accepted && lines > MAX_LINES) {

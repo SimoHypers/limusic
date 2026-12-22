@@ -3,8 +3,8 @@
 //! YouTube sends no id for a home shelf that survives a change of language: `shelfId` is a fresh
 //! UUID on every response and the tracking params are the same for every shelf. Three are told
 //! apart by where their "More" button goes. The rest only by title, so this holds YouTube's own
-//! wording for each in every language the app sends as `hl` (`ui/src/lib/locales/index.ts`),
-//! captured from live signed-in feeds on 2026-10-15 and again on 2026-12-07.
+//! wording for each in every language the app sends as `hl` (`CATALOGS` in native/src/i18n.rs),
+//! captured from live signed-in feeds on 2026-10-15 and again on 2026-12-07 (Arabic on 2026-12-22).
 //!
 //! That second capture was forced by a rename: YouTube reworded "Quick picks" to a localized
 //! "Song mixes" everywhere, and only English and German were known here, so every other language
@@ -33,6 +33,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "listen_again",
         &[
             "Listen again",              // en
+            "الاستماع مجددًا",             // ar
             "Слушайте отново",           // bg
             "Poslechnout znovu",         // cs
             "Noch mal anhören",          // de
@@ -64,6 +65,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "listen_together",
         &[
             "Listen together",   // en
+            "لنستمع معًا",        // ar
             "Gemeinsam anhören", // de
         ],
     ),
@@ -72,6 +74,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         &[
             "Quick picks",               // en
             "Song mixes",                // en, renamed by 2026-11-15
+            "ميكسات الأغاني",             // ar
             "Миксове по песни",          // bg
             "Mixy skladeb",              // cs
             "Schnellauswahl",            // de
@@ -147,6 +150,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "community",
         &[
             "From the community",             // en
+            "من إنشاء أفراد المنتدى",         // ar
             "От общността",                   // bg
             "Od komunity",                    // cs
             "Aus der Community",              // de
@@ -175,6 +179,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "forgotten",
         &[
             "Forgotten favorites",                             // en
+            "محتوى مفضّل لم تستمع إليه مؤخرًا",                  // ar
             "Любими за преоткриване",                          // bg
             "Dříve oblíbené",                                  // cs
             "Vergessene Favoriten",                            // de
@@ -247,6 +252,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "trending",
         &[
             "Trending songs for you",          // en
+            "أغانٍ رائجة مقترَحة لك",            // ar
             "Brani di tendenza per te",        // it
             "Músicas em alta para você",       // pt-BR
             "Melodii în tendințe pentru tine", // ro
@@ -271,6 +277,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "new_releases",
         &[
             "New releases",                      // en
+            "إصدارات جديدة",                     // ar
             "Нова музика",                       // bg
             "Novinky",                           // cs
             "Neuerscheinungen",                  // de
@@ -301,6 +308,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "mixed_for_you",
         &[
             "Mixed for you",                    // en
+            "أغانٍ تناسب ذوقك",                  // ar
             "Миксове за вас",                   // bg
             "Mixy pro vás",                     // cs
             "Empfohlene Mixe",                  // de
@@ -331,6 +339,7 @@ const BY_TITLE: &[(&str, &[&str])] = &[
         "daily_discover",
         &[
             "Your daily discover",          // en
+            "اقتراحات يومية",               // ar
             "Ежедневните ви открития",      // bg
             "Vaše denní objevování",        // cs
             "Deine Empfehlungen des Tages", // de
@@ -377,6 +386,11 @@ const BY_TITLE: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// `name` as the static name of one of these kinds, when it is one: a cached feed read back.
+pub(super) fn known(name: &str) -> Option<&'static str> {
+    BY_MORE.iter().map(|&(_, k)| k).chain(BY_TITLE.iter().map(|&(k, _)| k)).find(|k| *k == name)
+}
+
 /// A title as it gets compared: lowercased, and every run of whitespace collapsed to one space.
 /// YouTube's localized titles carry non-breaking spaces ("Od\u{a0}komunity"), which are a different
 /// byte but the same word.
@@ -413,6 +427,7 @@ mod tests {
     fn the_song_mixes_rename_is_known_in_every_locale() {
         for title in [
             "Song mixes",                // en
+            "ميكسات الأغاني",             // ar
             "Миксове по песни",          // bg
             "Mixy skladeb",              // cs
             "Song-Mixe",                 // de
