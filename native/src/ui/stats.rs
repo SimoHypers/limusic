@@ -32,7 +32,7 @@ use super::hover::{self, Draw};
 use super::library::changed;
 use super::nav::{self, fetch, Page};
 use super::tracks::{self, Hi, RowOpts};
-use super::widgets::{button, cover_src, icon};
+use super::widgets::{button, cover_for, cover_src, icon};
 use super::{cards, motion, room, skeleton, toast};
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -984,7 +984,7 @@ fn avatar(f: &ArtistFace, side: f32, cx: &App) -> Div {
     let (bg, fg) = (theme.muted, theme.muted_foreground);
     let want = if side > 64. { 400 } else { 120 };
     let src = |url: &Option<String>| {
-        cover_src(&SongItem { thumbnail: url.clone(), ..Default::default() }, want)
+        cover_for(&SongItem { thumbnail: url.clone(), ..Default::default() }, want, side, side)
     };
     let silhouette = move || {
         div()

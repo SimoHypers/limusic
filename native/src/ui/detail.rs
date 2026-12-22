@@ -191,6 +191,13 @@ impl DetailPage {
         .detach();
         // Only a change of shuffle mode redraws the header, not every track start or append.
         cx.observe(queue, |this, _, cx| this.read_shuffle(cx)).detach();
+        // The header's wash is GPUI's to keep in its atlas until dropped: the page going takes it.
+        cx.on_release(|this, cx| {
+            for art in this.wash.take().map(|(_, art)| art).into_iter().chain(this.spent.take()) {
+                super::covers::release(art, cx);
+            }
+        })
+        .detach();
         // Only a change to this playlist's update redraws the page, not every import event.
         let imports = super::import::model(cx);
         cx.observe(&imports, |this, m, cx| {
@@ -2036,7 +2043,7 @@ impl DetailPage {
             (theme.primary, theme.primary_foreground, theme.transparent);
         // The banner as YouTube sends it, as the web does: `thumb` would ask for a square crop.
         let src = a.thumbnail.clone().and_then(|t| match t.starts_with("http") {
-            true => Some(super::covers::net(t)),
+            true => Some(super::covers::net_at(t, width, tall)),
             false => cover_src(&SongItem { thumbnail: Some(t), ..Default::default() }, 1200),
         });
         let has_picture = src.is_some();

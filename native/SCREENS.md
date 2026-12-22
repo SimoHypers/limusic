@@ -95,7 +95,7 @@ the pinned crate.
 | A playlist file (`.m3u`, `.m3u8`) | `playlists::pick_file` / `import_file` (offline, the engine's `m3u`), `is_playlist_file` for a drop; export from the page's ⋮ (`playlists::owner_items`) (D108) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
 | Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
-| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net(url)` for any other picture off the network. Never `img(path)` or `img(url)` (D18, D51) |
+| Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net_at(url, w, h)` for any other picture off the network (rule 13). Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
 | Three-stop gradient | Two two-stop `linear_gradient`s (`detail::fade`); GPUI takes two stops |
@@ -182,8 +182,12 @@ the pinned crate.
     custom `hover`/`active` (they replace the fill, and the accent is see-through).
    Over a page with hover surfaces it is its own small view the shell draws above the hover
    layer (`home::BackToTop`, `select::SelectBar`): inside the page, a lit copy under it covers it.
-13. **Every picture loads through the cover cache** (D51): `cover_src`, `covers::net`, or
-    `motion::resolve` for one painted in a canvas, called in each render that paints it. The cache
+13. **Every picture loads through the cover cache, for the box it is drawn in** (D51, D136):
+    `cover`, `cover_for(song, want, w, h)`, `covers::net_at(url, w, h)`, or `motion::resolve` on one
+    of those for one painted in a canvas, called in each render that paints it. It is decoded no
+    bigger than that box needs, so pass the size drawn, and twice it for a picture that zooms.
+    `cover_src` and `covers::net` keep the whole picture, 1.2 MB of RAM and as much video memory
+    for a 544 px cover: only for one drawn at about its own size. The cache
     frees the texture and the decoded picture of what no frame drew, so a cover kept from an
     earlier render and painted again is either kept as an `Arc` on purpose (a crossfade) or a bug.
 14. **A load that mixes a network half with local data catches that error where it happens.**
@@ -857,3 +861,15 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test
   runs, and on Windows its text system shapes nothing. On Linux it works, so a test written here
   passes and then fails in CI (2026-12-22).
+- **Never keep a baked picture in a table of your own.** GPUI's atlas holds an image until
+  `drop_image`, so emptying the table frees the heap half and leaks the GPU half. Bake through
+  `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D133).
+- **The first number to read for GPU memory is what the allocator reserved, not what is in use.** 28
+  MB of textures sat in 64 MB of blocks after a scroll: one cover keeps a 1024 texture and one texture
+  keeps its block. So fewer, smaller pictures only pay once what stays is packed again (D136,
+  2026-12-22).
+- **A window-sized texture for one small thing is the thing to look for in the GPU layer.** A
+  waving seek bar cost 21 MiB at 1254x774 through the path textures (20 bytes a pixel of window);
+  packed to the size of the paths it costs under one (D136, 2026-12-22).
+- **Shrinking a picture with a cheap filter at a ratio under 2 aliases** (`imageops::thumbnail`
+  averages whole pixels only): `Triangle` is what covers use (2026-12-22).

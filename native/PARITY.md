@@ -8,7 +8,7 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Arabic in the picker and right-aligned paragraphs, at the
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
 mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
@@ -75,10 +75,18 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       (05506d35, D51)
 - [x] Less memory at start and while playing (D78): Vulkan alone at start, a 16 MB cover cache,
       mpv without its Lua scripts; a video's contexts go 5 s after it leaves the screen (ef0b9e8e)
-- [ ] Memory comes back down after a music video (about 100 MB stays: the EGL and Mesa libraries
-      mpv loads, and driver pages)
-- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes
-- [ ] GPU memory falls to what is on screen once browsing stops, not only after new covers load
+- [ ] Memory comes back down after a music video: Mesa and LLVM no longer load beside NVIDIA's EGL
+      (28 MB); about 25 MB stays, 12 to 18 of it NVIDIA's own (D133)
+- [ ] Memory comes back down after long lists (Liked songs), artist pages and song changes: artist
+      and album pages do (D133); about 20 MB stays after a list of 1346, GPUI's layout table most
+      likely (D136)
+- [x] GPU memory falls to what is on screen a few seconds after each page, scroll or player view:
+      Home at 1080p 44 MiB at rest and after browsing, was 98 and 162 (0f49c4d5, a04e673f, 608edfc5,
+      D136)
+- [ ] GPU memory on Windows: the GPUI layer there keeps two window-sized textures for paths and a
+      third window buffer, both gone on Linux (D136)
+- [ ] A music video's GPU memory on NVIDIA, about 220 MiB of it the driver's decoder: only decoding on
+      the processor avoids it (D136)
 
 ### Shell and navigation
 
