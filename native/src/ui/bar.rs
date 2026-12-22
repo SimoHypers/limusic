@@ -118,6 +118,14 @@ fn slider_w(card_w: f32) -> Option<f32> {
     (w >= 48.).then_some(w)
 }
 
+/// The slider's width with the sleep timer's button (32 and its gap) right of it, the devices' button
+/// counted too: `None` in a card where the two do not fit, which leaves the timer out.
+fn slider_by_timer_w(card_w: f32) -> Option<f32> {
+    let side = (card_w - 24. - 32.) / 3.25;
+    let w = (side - 32. - 4. - 3. * 12. - 2. * 32. - 92.).min(100.).floor();
+    (w >= 48.).then_some(w)
+}
+
 /// What an episode's transport keeps in a card `card_w` wide: repeat, then previous and next. The
 /// transport gets its share of the card (the web's `flex-[1.5]`, [`slider_w`]'s sums); the whole
 /// row (the speed chip, play and six buttons) takes 280 px of it, without repeat 240. The speed
@@ -270,6 +278,7 @@ impl PlayerBar {
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         // The devices button names the device the bar controls.
         cx.observe(&super::devices::model(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&super::sleep::model(cx), |_, _, cx| cx.notify()).detach();
         // Karaoke's dot: redrawn only when it changes, not on each progress step.
         cx.observe(&super::karaoke::model(cx), |this, _, cx| {
             let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
@@ -667,8 +676,11 @@ impl Render for PlayerBar {
         });
         // The card's width as the shell lays it out.
         let (_, card_w, _) = card_now(window, cx);
+        // A timer that is set keeps its button in any card, or it could not be turned off.
+        let by_timer = slider_by_timer_w(card_w);
+        let timer = by_timer.is_some() || super::sleep::running(cx);
         let (heart_room, slider, save_room) =
-            (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
+            (card_w >= HEART_W, by_timer.or(slider_w(card_w)), card_w >= SAVE_W);
 
         // The old cover stays until the new one has loaded, then fades over it.
         // Material You's `[data-player-art]` is 14px round (D130).
@@ -1210,6 +1222,8 @@ impl Render for PlayerBar {
             .justify_end()
             .gap_3()
             .when(!remote, |d| d.child(volume_group))
+            // It pauses this computer, so not while the bar is another device's.
+            .when(!remote && timer, |d| d.child(super::sleep::bar_button(cx)))
             // Right of the level, which hangs out to the left of the speaker.
             .child(super::devices::bar_button(cx))
             .child(views);
@@ -1329,6 +1343,15 @@ mod tests {
         assert_eq!(slider_w(1120.), Some(100.));
         assert_eq!(slider_w(753.), Some(62.));
         assert_eq!(slider_w(640.), None);
+    }
+
+    #[test]
+    fn the_sleep_timer_takes_from_the_slider_and_leaves_before_it() {
+        use super::{slider_by_timer_w, slider_w};
+        assert_eq!(slider_by_timer_w(1120.), Some(99.));
+        assert_eq!(slider_by_timer_w(1000.), Some(62.));
+        // A middling card: the slider alone.
+        assert_eq!((slider_by_timer_w(753.), slider_w(753.)), (None, Some(62.)));
     }
 
     #[test]

@@ -659,6 +659,8 @@ Windows and macOS are under [Platforms](#platforms).
       between devices, the bar as another device's remote, history shared, the share question;
       beyond the web, a computer can enter a code so several computers and phones share one link,
       and an offline device says when it was last seen (D99, 4cde8649)
+- [x] New in the native app: a sleep timer in the player bar, pausing after 5 to 60 minutes or at the
+      end of the track (Windows only looked at; Linux and macOS waiting on a tester)
 - [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
       `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary

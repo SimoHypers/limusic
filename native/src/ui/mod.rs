@@ -58,6 +58,7 @@ mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sky;
+mod sleep;
 mod sort;
 mod stats;
 mod suggest;
@@ -163,6 +164,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
     together::init(cx);
     devices::init(cx);
+    sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
     karaoke::init(&state, cx);
@@ -287,6 +289,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
+                    sleep::on_event(&name, &v, cx);
                     output::on_event(&name, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
