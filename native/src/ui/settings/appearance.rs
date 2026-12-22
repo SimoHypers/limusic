@@ -415,6 +415,13 @@ impl Settings {
                 |p, on| p.blur_header = on,
                 cx,
             ),
+            Row::new("settings.themes.sidebar").hint("settings.themes.sidebar_hint").control(
+                rows::outline(
+                    "sidebar-customize",
+                    t("settings.themes.sidebar_customize"),
+                    |_, window, cx| crate::ui::customize_sidebar(window, cx),
+                ),
+            ),
             self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
             self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
         ];

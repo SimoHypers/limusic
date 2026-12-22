@@ -211,6 +211,8 @@ pub(crate) struct DialogProps {
     overlay: bool,
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
+    // LIMUSIC: see `Dialog::overlay_dim`.
+    overlay_dim: f32,
     keyboard: bool,
     entrance: DialogEntrance,
 }
@@ -225,6 +227,7 @@ impl Default for DialogProps {
             overlay: true,
             keyboard: true,
             overlay_visible: false,
+            overlay_dim: 1.,
             close_button: true,
             overlay_closable: true,
             entrance: DialogEntrance::default(),
@@ -527,6 +530,13 @@ impl Dialog {
         self
     }
 
+    /// LIMUSIC: how much of the theme's overlay dims what is behind, defaults to `1.`: a dialog
+    /// whose changes show in the window behind it lets it be seen.
+    pub fn overlay_dim(mut self, dim: f32) -> Self {
+        self.props.overlay_dim = dim;
+        self
+    }
+
     /// Set the overlay closable of the dialog, defaults to `true`.
     ///
     /// When the overlay is clicked, the dialog will be closed.
@@ -680,6 +690,7 @@ impl RenderOnce for Dialog {
             .motion
             .map_or(1.0, |motion| motion.visibility.clamp(0., 1.));
         let fade_overlay = closing && self.props.overlay_visible;
+        let dim = overlay_color(true, cx).opacity(self.props.overlay_dim);
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
@@ -726,7 +737,7 @@ impl RenderOnce for Dialog {
                     .w(view_size.width)
                     .h(view_size.height)
                     .when(fade_overlay, |this| {
-                        this.child(div().absolute().inset_0().bg(overlay_color(true, cx)))
+                        this.child(div().absolute().inset_0().bg(dim))
                     })
                     .child(
                         self.base
@@ -744,7 +755,7 @@ impl RenderOnce for Dialog {
                                         .size_full()
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
-                                            overlay.bg(overlay_color(true, cx))
+                                            overlay.bg(dim)
                                         }),
                                 )
                             })
