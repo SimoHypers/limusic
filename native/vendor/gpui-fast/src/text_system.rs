@@ -1,10 +1,12 @@
 // Modified by Longbridge for gpui-fast.
+mod bidi; // LIMUSIC
 mod font_fallbacks;
 mod font_features;
 mod line;
 mod line_layout;
 mod line_wrapper;
 
+pub use bidi::*;
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use line::*;
@@ -852,7 +854,7 @@ impl WindowTextSystem {
         font_size: Pixels,
         runs: &[TextRun],
         force_width: Option<Pixels>,
-    ) -> Arc<LineLayout> {
+    ) -> Arc<PlacedLine> {
         let mut last_run = None::<&TextRun>;
         let mut font_runs = self.font_runs_buffer.take();
         font_runs.clear();

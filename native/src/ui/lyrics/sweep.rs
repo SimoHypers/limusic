@@ -380,7 +380,7 @@ fn clear() -> HighlightStyle {
 }
 
 /// One glyph as the text painted it: its pen position on the baseline, the top of its row, and its
-/// advance.
+/// letter's room from there.
 struct Glyph {
     at: Point<Pixels>,
     top: Pixels,
@@ -428,7 +428,12 @@ fn glyphs(layout: &TextLayout, align: TextAlign) -> (Vec<Glyph>, Pixels, Pixels)
                 y += lh;
             }
             prev = g.position.x;
-            let next = flat.get(n + 1).map_or(lay.width, |(_, _, _, h)| h.position.x);
+            // A letter's dots and marks are glyphs of their own, over it: its room ends at the
+            // next letter's.
+            let next = flat[n + 1..]
+                .iter()
+                .find(|(_, _, _, h)| h.index != g.index)
+                .map_or(lay.width, |(_, _, _, h)| h.position.x);
             out.push(Glyph {
                 at: point(x, y + pad + lay.ascent + g.position.y),
                 top: y,

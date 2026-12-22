@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Settings › Appearance, the Player bar,
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (text that reads from the right, everywhere, at the
+right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
 mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
 shortcuts and Settings › Appearance at the zoom merge, 2026-12-18; Home and History rechecked at
@@ -107,8 +108,10 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
 - [x] Titlebar entry: Listen Together (b0a1861f)
 - [x] Titlebar entry: Discord, with whether the Discord app is connected, and Last.fm (c2538068, D77)
 - [x] New playlist button (8aa6a7cc)
-- [ ] Arabic and Hebrew that wrap over several lines: the lines come out in the wrong order, or do
-      not wrap at all (D131). One-line text is right.
+- [x] Past the Tauri app: Arabic and Hebrew text, on one line, wrapped, cut short and in text
+      fields, reads the same way on every system, by its own first letter (02d7a90e, a2fe38ee, D132; not yet
+      seen on Windows and macOS)
+- [ ] An interface that reads from the right, for Arabic and Hebrew: the layout is not mirrored yet
 - [x] Long translations stay in their space: Settings titles wrap before their control, the
       sidebar's chips wrap, labels beside a count or a button are cut, wide tab bars scroll (b341b122)
 - [x] Command palette (18ffbefd)

@@ -51,10 +51,16 @@ fn parse(json: &str) -> Value {
 /// Pick the language: the `locale` setting the web UI writes, else English. Settings calls it
 /// again to switch, and the window then redraws every view.
 pub fn init(locale: Option<&str>) {
-    let active = locale
-        .filter(|l| *l != "en")
-        .and_then(|l| CATALOGS.iter().find(|(id, _)| *id == l))
-        .map(|(_, json)| parse(json));
+    // A debug build draws any catalog file, registered or not, and leaves the setting alone:
+    // `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json cargo run`.
+    let file = std::env::var_os("LIMUSIC_CATALOG").filter(|_| cfg!(debug_assertions));
+    let active = match file {
+        Some(path) => Some(parse(&std::fs::read_to_string(path).expect("LIMUSIC_CATALOG"))),
+        None => locale
+            .filter(|l| *l != "en")
+            .and_then(|l| CATALOGS.iter().find(|(id, _)| *id == l))
+            .map(|(_, json)| parse(json)),
+    };
     let mut c = CATALOG.write().unwrap();
     let en = c.take().map_or_else(|| parse(CATALOGS[0].1), |c| c.en);
     *c = Some(Catalogs { en, active });

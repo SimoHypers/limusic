@@ -2675,6 +2675,7 @@ shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button 
 own shape turns off. Not built yet: Matugen (listed in PARITY.md).
 
 ### D131. Right-to-left text on Windows is laid out from the right, in the vendored Windows backend (2026-12-21, #1018)
+Where its runs go, its "Still wrong" and its test are superseded by D132 (2026-12-22).
 **Decision:** the vendored `gpui-fast-windows` (D94) places each glyph run DirectWrite draws at
 the origin DirectWrite gives it. A run with an odd bidi level (Arabic, Hebrew) starts at its right
 edge and its glyphs, which DirectWrite hands in text order, go leftwards from there; they are then
@@ -2691,3 +2692,47 @@ and each line reordered on its own (UAX #9, L2).
 **Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
 `right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
 lost.
+
+### D132. Text with Arabic or Hebrew in it is placed by us, on every platform, in the direction of its first letter (2026-12-22, #1018)
+**Decision:** GPUI treats the order of glyphs on screen as the order of the text. A line with a
+right-to-left character in it now goes through `vendor/gpui-fast/src/text_system/bidi.rs`
+(`PlacedLine`, marked `LIMUSIC`): it takes the glyphs the platform shaped, in whatever order they
+come, breaks the text into rows in the order it is read, and puts each row in reading order by
+itself (UAX #9, L1 and L2, from the `unicode-bidi` crate the Linux backend already had). Carets,
+clicks, selections, link areas, underlines and "..." read their places from there. A line without
+such a character is found out once, as it is shaped, and keeps GPUI's own path untouched.
+- **A paragraph reads in the direction of its first strong letter, left to right without one**
+  (UAX #9 P2 and P3), on all three platforms. `gpui::reads_right_to_left` is the rule. It was
+  Linux's already and is CoreText's documented default; DirectWrite is told (`SetReadingDirection`).
+- Text fields: `gpui-base` 0.9.1 is vendored too (`vendor/gpui-base`). A selection is one piece per
+  stretch of text that reads one way, every row of a wrapped line keeps the line's direction, and
+  the Left and Right keys go the way they point in a right-to-left line, words and Shift included.
+  Home is where the line starts, its right edge.
+- Linux: the dots and vowel marks some fonts draw as glyphs of their own go where the font puts
+  them (they sat at the letter's left edge), and a number that opens a right-to-left line is drawn
+  (cosmic-text 0.19 left it out: "3 دقات" showed "دقات").
+**Why:** titles, comments and lyrics are data, in another language than the interface as often as
+not, so the interface's language says nothing about them; the first letter does, and it is what
+Android and the web's `dir="auto"` go by. Forcing left to right, as Windows did, put the "(Remix)"
+of an Arabic title at the wrong end. Placing the glyphs in one shared step, instead of patching each
+backend's order, is what makes the three agree.
+**Cost:** nothing that can be measured for left-to-right text (release build, i5-8400, best of 12
+runs, before and after): shaping a 60-letter English label for the first time 47.7 and 47.0 µs,
+one already shaped 0.76 and 0.75 µs, wrapping a 700-letter paragraph at a new width 39.5 and
+39.3 µs, a frame that lays out and paints 500 labels 1.23 and 1.23 ms (0.6% more instructions).
+An Arabic label costs 118 µs the first time (it was 81) and a 600-letter Arabic paragraph 226 µs
+per new width (48, for rows that were wrong).
+**Not done:** rows stay on the left edge of their box in the left-to-right interface, and a long
+right-to-left text in a one-line field shows its end first, both until the interface
+mirrors. Selecting right-to-left text in the kit's `TextView` (release notes only) still follows
+GPUI's order. Looked at on Linux only: Windows and macOS have the tests.
+**Binds:**
+- Never read a line's glyphs as text order, and never take "the next glyph" as the next letter:
+  ask `x_for_index`, `stretches`, `index_for_x`, or go by each glyph's `index`.
+- A translated string that opens with a Latin word or a name reads left to right in an Arabic
+  interface. When one is registered, put U+200F in front of the interface's own strings.
+- A GPUI bump carries `bidi.rs` and the edits in `line.rs`, `line_layout.rs`, `elements/text.rs`,
+  `fast/text.rs`, `fast/truncation.rs`, the Linux and the Windows shaper; a kit bump re-vendors
+  `gpui-base` with `gpui-component`. `native/src/bidi_tests.rs` runs on all three in CI and fails
+  if any of it is lost; the tests of fields, "..." and link styles sit in the vendored crates and
+  run only when those are tested by themselves.

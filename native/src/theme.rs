@@ -982,37 +982,4 @@ mod tests {
             }
         }
     }
-
-    /// Arabic reads from the right (#1018: GPUI's Windows layout drew every run left to right,
-    /// so Arabic and Hebrew came out backwards). Not on macOS: CoreText lays it out there, was
-    /// never affected, and this was not run on it.
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn right_to_left_text_reads_from_the_right() {
-        // Fonts that draw Arabic on a stock install and on the CI runners.
-        let family = if cfg!(windows) { "Segoe UI" } else { "DejaVu Sans" };
-        let text_system = gpui_platform::current_platform(true).text_system();
-        let font_id = text_system.font_id(&gpui::font(family)).unwrap();
-        let text = "\u{639}\u{631}\u{628}\u{64a} (Remix) 2026";
-        let run = gpui::FontRun { len: text.len(), font_id };
-        let layout = text_system.layout_line(text, px(16.), &[run]);
-        let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
-        let x = |index| glyphs.iter().find(|glyph| glyph.index == index).unwrap().position.x;
-        let (first, last, latin) = (0, text.find('\u{64a}').unwrap(), text.find('R').unwrap());
-        assert!(x(first) > x(last), "{glyphs:?}");
-        // Every glyph stays on the line and keeps its own character.
-        assert!(glyphs.iter().all(|g| g.position.x >= px(0.) && g.position.x < layout.width));
-        let mut indices: Vec<_> = glyphs.iter().map(|glyph| glyph.index).collect();
-        indices.sort();
-        indices.dedup();
-        assert_eq!(indices.len(), text.chars().count(), "{glyphs:?}");
-        // Windows keeps the paragraph left to right, as the web does without `dir="auto"`;
-        // cosmic-text turns a line that opens in Arabic into a right-to-left one.
-        if cfg!(windows) {
-            assert!(x(first) < x(latin), "{glyphs:?}");
-            assert!(glyphs.is_sorted_by_key(|glyph| glyph.position.x), "{glyphs:?}");
-        } else {
-            assert!(x(first) > x(latin), "{glyphs:?}");
-        }
-    }
 }

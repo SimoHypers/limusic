@@ -3041,8 +3041,6 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3e9ae5237737cfd110d0ff513fcd9c20f97d98ebabd0a73164068177f0aca4f"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3193,6 +3191,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.18",
  "ttf-parser",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg 0.46.0",
@@ -4905,7 +4904,9 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gpui-fast",
+ "gpui-fast-apple",
  "gpui-fast-platform",
+ "gpui-fast-windows",
  "gpui-pre-http-client",
  "image",
  "innertube",

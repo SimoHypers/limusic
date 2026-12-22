@@ -121,6 +121,12 @@ embed-resource = "3"
 # draws, but logs "no text will be rendered" and every label comes out blank.
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["font-kit"] }
 
+# The text systems by themselves, for bidi_tests.rs: GPUI's own copies, nothing new.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_windows = { package = "gpui-fast-windows", version = "=0.1.15" }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { package = "gpui-fast-apple", version = "=0.1.15", features = ["font-kit"] }
+
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
 opt-level = 1
@@ -148,6 +154,10 @@ strip = "symbols"
 # them over.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# The kit's text fields with right-to-left text (DECISIONS.md D132): the selection is painted where
+# the characters are, and the Left and Right keys follow the text. Marked `LIMUSIC`; a kit bump
+# re-vendors it along with gpui-component.
+gpui-base = { path = "vendor/gpui-base" }
 # GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
