@@ -1,6 +1,7 @@
 // Catalogs are plain JSON so Weblate can read and write them directly; see CONTRIBUTING.md.
 // English is the source of truth and the only complete one: `t()` falls back to it per key, so a
 // half-finished catalog renders English for what it is missing rather than a raw key.
+import ar from './ar.json';
 import bg from './bg.json';
 import cs from './cs.json';
 import de from './de.json';
@@ -59,7 +60,8 @@ export type LocaleId =
 	| 'sq'
 	| 'et'
 	| 'th'
-	| 'bg';
+	| 'bg'
+	| 'ar';
 
 export interface LocaleInfo {
 	id: LocaleId;
@@ -76,6 +78,7 @@ export interface LocaleInfo {
 
 export const LOCALES: LocaleInfo[] = [
 	{ id: 'en', nativeLabel: 'English', englishLabel: 'English' },
+	{ id: 'ar', nativeLabel: 'العربية', englishLabel: 'Arabic' },
 	{ id: 'bg', nativeLabel: 'Български', englishLabel: 'Bulgarian' },
 	{ id: 'cs', nativeLabel: 'Čeština', englishLabel: 'Czech' },
 	{ id: 'de', nativeLabel: 'Deutsch', englishLabel: 'German' },
@@ -135,5 +138,6 @@ export const translations: Record<LocaleId, DeepPartial<Translations>> = {
 	sq,
 	et,
 	th,
-	bg
+	bg,
+	ar
 };

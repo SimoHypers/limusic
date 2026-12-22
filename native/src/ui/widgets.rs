@@ -1,0 +1,874 @@
+//! Small pieces every view draws with: icons, covers, the icon button, the range slider, times.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::motion;
+use crate::theme;
+use gpui::{
+    canvas, div, img, prelude::*, px, relative, svg, AnyElement, App, Asset, Bounds, ClickEvent,
+    Corners, Div, Entity, Font, FontFeatures, FontStyle, FontWeight, Hsla, ImageCacheError,
+    ImageSource, MouseButton, ObjectFit, Pixels, RenderImage, SharedString, TextRun, Window,
+};
+use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_component::slider::SliderState;
+use gpui_component::tab::Tab;
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use innertube::SongItem;
+
+use super::tracks::Hi;
+use crate::i18n::t;
+
+pub(super) fn icon(name: &str) -> gpui::Svg {
+    svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none()
+}
+
+/// YouTube's explicit mark (`ExplicitIcon.svelte`): "E" in a rounded square, in the muted colour
+/// the web gives it. The web draws it itself because the HugeIcons free set has none, so the asset
+/// is that drawing.
+pub(super) fn explicit_mark(size: f32, colour: Hsla) -> gpui::Svg {
+    icon("ExplicitIcon").size(px(size)).text_color(colour)
+}
+
+/// Google's art at `px`, as the web UI's `thumb()` asks for it: `=w<n>-h<n>` or `=s<n>`.
+pub(super) fn thumb(url: &str, px: u32) -> String {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    if let Some(at) = url.find("=w") {
+        let rest = &url[at + 2..];
+        let w = digits(rest);
+        if w > 0 && rest[w..].starts_with("-h") {
+            let h = digits(&rest[w + 2..]);
+            if h > 0 {
+                return format!("{}=w{px}-h{px}{}", &url[..at], &rest[w + 2 + h..]);
+            }
+        }
+    }
+    if let Some(at) = url.find("=s") {
+        let rest = &url[at + 2..];
+        let n = digits(rest);
+        if n > 0 {
+            return format!("{}=s{px}{}", &url[..at], &rest[n..]);
+        }
+    }
+    url.to_owned()
+}
+
+/// A broadcast's LIVE pill (`LiveBadge.svelte`), where the seek row would be: a stream has no
+/// length and the app does not seek in one. 16 px tall, the seek row's height, so nothing around
+/// it moves when a broadcast starts or ends. `on_art`: drawn over a video, where the theme's red
+/// on a tint of itself loses to the picture, so it goes white on a dark veil.
+pub(super) fn live_badge(cx: &App, on_art: bool) -> Div {
+    let danger = cx.theme().danger;
+    let (bg, ink) = if on_art {
+        (gpui::black().opacity(0.35), gpui::white())
+    } else {
+        (danger.opacity(0.15), danger)
+    };
+    div()
+        .flex_none()
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .rounded(theme::radius_4xl())
+        .px_2()
+        .text_size(px(11.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink)
+        .bg(bg)
+        .child(div().flex_none().size(px(6.)).rounded_full().bg(danger))
+        .child(t("player.live").to_uppercase())
+}
+
+/// m:ss, or h:mm:ss from an hour; 0:00 for nothing yet.
+pub(super) fn clock(secs: f64) -> String {
+    let s = if secs.is_finite() { secs.max(0.) as u64 } else { 0 };
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// The artist line (`ArtistLine.svelte`): each artist with a channel links to its page (lit and
+/// underlined under the pointer), the rest is plain text; with no linked runs, `song.artists`. A
+/// line too long for its box is cut at the end. `fade`: the line's colour, from which a link
+/// fades to the foreground under the pointer, not underlined (the player bar, D72).
+pub(super) fn artist_line(id: &'static str, song: &SongItem, fade: Option<Hsla>, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(artist_copy(id, song, true, fade, cx))
+}
+
+/// One copy of the artist line. `live` false is the inert copy the scroll carries behind the
+/// first (`Marquee.svelte`'s trailing span): its links stay out of the tab order, as there.
+pub(super) fn artist_copy(
+    id: &'static str,
+    song: &SongItem,
+    live: bool,
+    fade: Option<Hsla>,
+    cx: &App,
+) -> Div {
+    let line = div().min_w_0().flex().whitespace_nowrap();
+    let runs = &song.artist_runs;
+    if !live {
+        return line.child(song.artists.clone());
+    }
+    if !runs.iter().any(|r| r.id.is_some()) {
+        return line.child(div().min_w_0().truncate().child(song.artists.clone()));
+    }
+    let fg = cx.theme().foreground;
+    line.children(runs.iter().enumerate().map(|(i, r)| {
+        let d = div().id((id, i)).child(r.text.clone());
+        let d = if i + 1 == runs.len() { d.min_w_0().truncate() } else { d.flex_none() };
+        let Some(artist) = r.id.clone() else { return d.into_any_element() };
+        let d = d
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                super::nav::go(super::nav::Page::Artist(artist.clone()), cx)
+            });
+        match fade {
+            Some(rest) => super::motion::hovered((id, i), move |h, _, _| {
+                h.track(d).text_color(super::motion::mix(rest, fg, h.t)).into_any_element()
+            })
+            .into_any_element(),
+            None => d.hover(move |s| s.text_color(fg).underline()).into_any_element(),
+        }
+    }))
+}
+
+/// Blank space between a scrolling line and the copy chasing it, in px (`Marquee.svelte`'s GAP).
+const MARQUEE_GAP: f32 = 40.;
+/// The scroll's speed, px a second; the web sets each pass's duration from it.
+const MARQUEE_SPEED: f32 = 30.;
+/// Passes before it rests. The web runs three: an endless animation leaves every other repaint
+/// running at the refresh rate (layout.css).
+const MARQUEE_PASSES: f32 = 3.;
+/// The longest gap between two of a scroll's frames that counts toward its passes: a window that
+/// was hidden, or a frame that came late, picks up where it was instead of leaping.
+const MARQUEE_MAX_GAP: Duration = Duration::from_millis(250);
+
+/// A line that scrolls itself while it is wider than its box (`Marquee.svelte`): one way, its
+/// trailing copy landing exactly where the first started, three passes and then rest. A line that
+/// fits draws plain and asks for no frame; under reduced motion nothing moves either.
+#[derive(Default)]
+pub(super) struct Scroll {
+    /// The width its box was drawn at, from the last frame: 0 before the first one.
+    box_w: Rc<Cell<f32>>,
+    /// The line's own width, shaped once per text and size.
+    shaped: RefCell<(u64, f32)>,
+    /// The track the line was last drawn for, and the line in motion with the seconds it has
+    /// moved and when it was last drawn. A new track clears the run: its title scrolls from the
+    /// start even when it reads exactly as the last one did.
+    token: Cell<Option<u64>>,
+    run: RefCell<Option<(u64, f32, Instant)>>,
+    /// The next step's frame is already asked for.
+    queued: Rc<Cell<bool>>,
+}
+
+impl Scroll {
+    /// The line `text`: `fit` draws it when it fits its box, `copy` draws the two copies when it
+    /// scrolls (both inert: the caller makes the strip they sit in the click target). `token` says
+    /// what the line is about (the track): a new one starts the pass over, so a line that reads the
+    /// same on a later visit scrolls again (`Marquee.svelte` remounts on the text).
+    pub(super) fn line(
+        &self,
+        text: &str,
+        token: u64,
+        size: f32,
+        weight: FontWeight,
+        window: &mut Window,
+        cx: &App,
+        fit: impl FnOnce() -> AnyElement,
+        copy: impl Fn(bool) -> AnyElement,
+    ) -> Div {
+        // Before anything else, so a track whose title happens to fit still resets the pass the
+        // next track starts.
+        if self.token.replace(Some(token)) != Some(token) {
+            self.run.take();
+        }
+        let text_w = self.width(text, size, weight, window, cx);
+        let box_w = self.box_w.get();
+        let moving = !super::motion::still(cx) && box_w > 0. && text_w > box_w + 1.;
+        let dx =
+            if moving { self.advance(super::motion::hash(text), text_w, window, cx) } else { 0. };
+        let measured = self.box_w.clone();
+        let clip = div().relative().min_w_0().overflow_hidden().child(
+            canvas(
+                move |b, window, _| {
+                    let w = f32::from(b.size.width);
+                    // The line was drawn for last frame's width: judge the overflow again.
+                    if measured.replace(w) != w {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+        if !moving {
+            return clip.child(fit());
+        }
+        let tail_w = px(text_w + 2.);
+        clip.child(
+            div()
+                .relative()
+                .left(px(-dx))
+                .w(px(text_w))
+                .flex()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(div().flex_none().w(tail_w).whitespace_nowrap().child(copy(true)))
+                .child(
+                    div()
+                        .absolute()
+                        .left_full()
+                        .ml(px(MARQUEE_GAP))
+                        .w(tail_w)
+                        .whitespace_nowrap()
+                        .child(copy(false)),
+                ),
+        )
+    }
+
+    /// How far along its pass the line is, in px. The pass is its own width plus the gap, so the
+    /// copy behind it arrives where it started and the wrap is invisible. Its clock runs only
+    /// while the window draws it and picks up where it was when the window shows again: a long
+    /// title scrolls its passes once a track, not each time the window comes back. Every frame
+    /// repaints the whole window on the GPU (a tester's integrated graphics sat at 70% while a
+    /// title scrolled at the refresh rate), so the line lands on whole screen pixels and asks for
+    /// its next frame when it has moved one.
+    fn advance(&self, key: u64, text_w: f32, window: &mut Window, cx: &App) -> f32 {
+        let pass = (text_w + MARQUEE_GAP) / MARQUEE_SPEED;
+        let now = Instant::now();
+        let played = {
+            let mut run = self.run.borrow_mut();
+            let played = match *run {
+                Some((k, played, at)) if k == key => {
+                    played + now.duration_since(at).min(MARQUEE_MAX_GAP).as_secs_f32()
+                }
+                _ => 0.,
+            };
+            *run = Some((key, played, now));
+            played
+        };
+        if played >= pass * MARQUEE_PASSES {
+            return 0.;
+        }
+        let scale = window.scale_factor();
+        if window.is_visible() && !self.queued.replace(true) {
+            let (view, queued) = (window.current_view(), self.queued.clone());
+            let step = Duration::from_secs_f32(1. / (MARQUEE_SPEED * scale));
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(step).await;
+                    queued.set(false);
+                    let _ = cx.update(|_, cx| cx.notify(view));
+                })
+                .detach();
+        }
+        ((played % pass) * MARQUEE_SPEED * scale).round() / scale
+    }
+
+    /// The line's width in px, shaped once for each text and size: the drawn text never wraps.
+    fn width(
+        &self,
+        text: &str,
+        size: f32,
+        weight: FontWeight,
+        window: &mut Window,
+        cx: &App,
+    ) -> f32 {
+        let family = cx.theme().font_family.clone();
+        let key = super::motion::hash((text, size.to_bits(), weight.0.to_bits(), family.as_str()));
+        let cached = *self.shaped.borrow();
+        if cached.0 == key && cached.1 > 0. {
+            return cached.1;
+        }
+        let line = text.replace('\n', " ");
+        let run = TextRun {
+            len: line.len(),
+            font: Font {
+                family,
+                weight,
+                style: FontStyle::Normal,
+                features: FontFeatures::default(),
+                fallbacks: None,
+            },
+            ..Default::default()
+        };
+        let width = window.text_system().shape_line(line.into(), px(size), &[run], None).width();
+        let width = f32::from(width);
+        *self.shaped.borrow_mut() = (key, width);
+        width
+    }
+}
+
+/// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
+pub(super) fn placeholder(side: Pixels, radius: Pixels, cx: &App) -> Div {
+    let theme = cx.theme();
+    logo_square(side, radius, theme.muted, theme.muted_foreground)
+}
+
+fn logo_square(side: Pixels, radius: Pixels, bg: Hsla, fg: Hsla) -> Div {
+    div()
+        .size(side)
+        .flex_none()
+        .rounded(radius)
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon("LogoMark").size(side * 0.75).text_color(fg.opacity(0.2)))
+}
+
+/// Where a song's cover comes from, asked for at `want` px: Google's CDN, or for a local file, a path
+/// on this disk.
+pub(super) fn cover_src(song: &SongItem, want: u32) -> Option<ImageSource> {
+    match song.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(super::covers::net(thumb(url, want))),
+        Some(path) if Path::new(path).is_absolute() => {
+            Some(super::covers::src(super::covers::Key::Disk(Arc::from(Path::new(path)), want)))
+        }
+        _ => None,
+    }
+}
+
+/// The same, decoded no bigger than a box `w` by `h` needs (`covers::net_at`).
+pub(super) fn cover_for(song: &SongItem, want: u32, w: f32, h: f32) -> Option<ImageSource> {
+    match song.thumbnail.as_deref() {
+        Some(url) if url.starts_with("http") => Some(super::covers::net_at(thumb(url, want), w, h)),
+        Some(path) if Path::new(path).is_absolute() => {
+            Some(super::covers::disk_at(Arc::from(Path::new(path)), w.max(h), want))
+        }
+        _ => None,
+    }
+}
+
+/// The cover of a song at `side`, asked for at `want` px, or the placeholder.
+pub(super) fn cover(song: &SongItem, side: f32, radius: Pixels, want: u32, cx: &App) -> AnyElement {
+    let (bg, fg) = (cx.theme().muted, cx.theme().muted_foreground);
+    let Some(src) = cover_for(song, want, side, side) else {
+        return placeholder(px(side), radius, cx).into_any_element();
+    };
+    // A download that fails (Google's CDN resets the odd one) shows the placeholder, not a hole.
+    img(src)
+        .size(px(side))
+        .flex_none()
+        .rounded(radius)
+        .object_fit(gpui::ObjectFit::Cover)
+        .with_fallback(move || logo_square(px(side), radius, bg, fg).into_any_element())
+        .into_any_element()
+}
+
+/// A decoded cover zoomed `zoom` times about its centre inside its own frame, which stays put (the
+/// web's `group-hover:scale-105` under `overflow-hidden`). GPUI snaps every element to whole pixels,
+/// so a cover grown as an element steps a pixel at a time (the 4% lean it had was three visible
+/// jumps out and three back); zoomed inside its picture it moves a texel of the decoded image at a
+/// time, about a third of a pixel at 400 px drawn at 144, and reads as smooth.
+pub(super) fn zoomed_cover(
+    art: Arc<RenderImage>,
+    side: f32,
+    radius: Pixels,
+    zoom: f32,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |frame, _, window, _| {
+            let fit = ObjectFit::Cover.get_bounds(frame, art.size(0));
+            let grown = Bounds::centered_at(fit.center(), fit.size.map(|d| d * zoom));
+            let _ = window.paint_image(frame, grown, Corners::all(radius), art.clone(), 0, false);
+        },
+    )
+    .size(px(side))
+    .flex_none()
+    .into_any_element()
+}
+
+/// A cover file decoded at the size it is asked for: the scan keeps a local file's art as the
+/// full-size picture, megabytes once decoded. Loaded through `covers` (D18, D51).
+pub(super) enum DiskCover {}
+
+impl Asset for DiskCover {
+    type Source = (Arc<Path>, u32);
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(
+        (path, px): Self::Source,
+        _cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        async move { Ok(Arc::new(RenderImage::new(vec![image::Frame::new(shrink(&path, px)?)]))) }
+    }
+}
+
+/// The picture at `path`, cropped to a `px` square when it is bigger, in the BGRA GPUI draws (its
+/// own decoder swaps the same way).
+fn shrink(path: &Path, px: u32) -> Result<image::RgbaImage, ImageCacheError> {
+    let decoded = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(anyhow::Error::from)?;
+    let shrunk = if decoded.width() <= px && decoded.height() <= px {
+        decoded
+    } else {
+        decoded.resize_to_fill(px, px, image::imageops::FilterType::Triangle)
+    };
+    let mut bgra = shrunk.into_rgba8();
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Ok(bgra)
+}
+
+/// `ErrorState.svelte`: what went wrong in plain words, and a Try again that calls `retry`.
+// shortcut: no retry by itself when the connection comes back (`whenBackOnline`), only the button.
+pub(super) fn error_state(
+    id: impl Into<gpui::ElementId>,
+    msg: &str,
+    cx: &App,
+    retry: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let theme = cx.theme();
+    let offline = super::toast::is_unreachable(msg);
+    let (title, body) = if offline {
+        (t("errors.offline_title"), t("errors.offline_body"))
+    } else {
+        (t("errors.generic_title"), msg.to_owned())
+    };
+    div()
+        .py_6()
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(
+            div().mt_0p5().flex_none().rounded_full().bg(theme.muted).p_2().child(
+                icon(if offline { "NoInternetIcon" } else { "Alert02Icon" })
+                    .size_5()
+                    .text_color(theme.muted_foreground),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(
+                    div().max_w(px(448.)).text_sm().text_color(theme.muted_foreground).child(body),
+                )
+                .child(
+                    button(id)
+                        .outline()
+                        .small()
+                        .mt_3()
+                        .icon(Icon::new(Hi("Refresh01Icon")))
+                        .label(t("common.try_again"))
+                        .on_click(move |_, window, cx| retry(window, cx)),
+                ),
+        )
+}
+
+/// A kit tab with its icon before the label, `gap` apart, as the web's tab triggers draw them (its
+/// own `gap-1.5`, the player's `gap-2` or `gap-2.5`). The kit's `.icon()` makes an icon-only tab
+/// and drops the label.
+pub(super) fn icon_tab(icon_name: &'static str, label: String, gap: f32) -> Tab {
+    Tab::new().cursor_pointer().aria_label(label.clone()).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(gap))
+            .child(Icon::new(Hi(icon_name)).size_4())
+            .child(label),
+    )
+}
+
+/// Every dialog's presentation: centred, as the web's flex wrapper puts it, fading in as it
+/// settles a few pixels (the kit's default slides down from the window's top edge), on the web's
+/// `bg-popover` with its faint `ring-foreground/5` edge.
+pub(super) fn dialog(
+    d: gpui_component::dialog::Dialog,
+    _: &mut gpui::Window,
+    cx: &App,
+) -> gpui_component::dialog::Dialog {
+    use gpui_component::dialog::DialogEntrance;
+    let theme = cx.theme();
+    d.centered()
+        .entrance(DialogEntrance::FadeSlide)
+        .bg(theme.popover)
+        .border_color(theme.foreground.opacity(0.05))
+}
+
+/// A dialog's Cancel and its own action (`Dialog.Footer`, shadcn's default size), drawn as the
+/// last child of the dialog's view: a kit `Dialog` renders no buttons of its own.
+pub(super) fn dialog_footer(
+    ok: String,
+    off: bool,
+    on_ok: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> Div {
+    dialog_footer_icon(ok, None, off, on_ok)
+}
+
+/// `dialog_footer` with an icon on the confirm button.
+pub(super) fn dialog_footer_icon(
+    ok: String,
+    ok_icon: Option<&'static str>,
+    off: bool,
+    on_ok: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> Div {
+    use gpui_component::{Disableable as _, WindowExt as _};
+    div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            button("dialog-cancel")
+                .outline()
+                .label(t("common.cancel"))
+                .h(px(36.))
+                .px_3()
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+        .child(
+            button("dialog-ok")
+                .primary()
+                .when_some(ok_icon, |b, name| b.icon(Icon::new(Hi(name))))
+                .label(ok)
+                .h(px(36.))
+                .px_3()
+                .disabled(off)
+                .when(off, |b| b.cursor_default())
+                .on_click(on_ok),
+        )
+}
+
+/// A kit button with the pointer over it: the kit keeps the arrow for every button but links, and
+/// the web gives every enabled button the pointer in one base rule (#257). A disabled one sets the
+/// arrow back with `.when(off, |b| b.cursor_default())`. Its corners are the web button's
+/// `rounded-4xl`: a pill at the default roundness, following the setting; a caller can override.
+pub(super) fn button(id: impl Into<gpui::ElementId>) -> Button {
+    // Material You's `[data-slot='button']`: 20px corners that squeeze to 10 while pressed (D130).
+    Button::new(id).cursor_pointer().rounded(theme::radius_4xl()).squeeze(Some((px(20.), px(10.))))
+}
+
+/// A filter chip (`chipClass` on Home and Search): tinted at rest, the primary when on.
+pub(super) fn chip(id: impl Into<gpui::ElementId>, label: String, on: bool, cx: &App) -> Button {
+    let fg = cx.theme().foreground;
+    // The kit draws a custom colour at a fifth of itself: the resting fill is set on the button.
+    let tint = ButtonCustomVariant::new(cx)
+        .color(cx.theme().transparent)
+        .foreground(fg.opacity(0.75))
+        .hover(fg.opacity(0.1))
+        .active(fg.opacity(0.1));
+    button(id)
+        .map(|b| if on { b.primary() } else { b.custom(tint).bg(fg.opacity(0.05)) })
+        .label(label)
+        .h_8()
+        .px(px(14.))
+        .flex_none()
+        .font_weight(gpui::FontWeight::MEDIUM)
+}
+
+/// shadcn's ghost button in `color`: no fill, `muted` on hover (half of it in dark). Every ghost
+/// button takes it: the kit's own ghost hovers with `accent`, which here is the rows' tinted wash.
+pub(super) fn ghost(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    let hover = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(color)
+        .hover(hover)
+        .active(theme.muted)
+}
+
+/// A labelled button that deletes, removes or clears what the listener made or kept (D125): its
+/// text and icon in `danger`, no fill, a faint red wash under the pointer. The step that commits
+/// it (a dialog's OK, an armed second click) is the kit's filled `.danger()`.
+pub(super) fn danger(cx: &App) -> ButtonCustomVariant {
+    let theme = cx.theme();
+    ButtonCustomVariant::new(cx)
+        .color(theme.transparent)
+        .foreground(theme.danger)
+        .hover(theme.danger.opacity(0.1))
+        .active(theme.danger.opacity(0.16))
+}
+
+/// The same for an icon alone, such as the bin on every row of a list (D125): `color` at rest, so
+/// a column of them is not a column of red, and `danger` with its wash under the pointer.
+pub(super) fn danger_icon(color: Hsla, cx: &App) -> ButtonCustomVariant {
+    danger(cx).foreground(color).hover_foreground(cx.theme().danger)
+}
+
+/// The web UI's ghost icon button (`size="icon-sm"`), from the kit: a 32px box, the icon at
+/// `icon_px` in `color`, a tooltip saying what it does. It keeps its click (and the press before
+/// it) to itself, so the bar or card under it does not also take it. A caller can still turn it
+/// into another variant (`.primary()`, `.secondary()`) or size.
+pub(super) fn icon_button(
+    id: impl Into<gpui::ElementId>,
+    name: &'static str,
+    icon_px: f32,
+    label: String,
+    color: Hsla,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    button(id)
+        .custom(ghost(color, cx))
+        .icon(Icon::new(Hi(name)))
+        // The kit draws a button's icon at 3/4 of the button's size: ask for that, then set the
+        // box back to 32px.
+        .with_size(px(icon_px / 0.75))
+        .size(px(32.))
+        .tooltip(label)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |ev, window, cx| {
+            cx.stop_propagation();
+            on_click(ev, window, cx)
+        })
+}
+
+/// The app's range input (`input.range` in layout.css): a 4px track filled with the primary color
+/// up to the value, a 12px thumb that shows on hover and while `held`. Holds its presses, like a
+/// button. Material You's (D130): a 6px track in primary and secondary, its thumb a 4x18 pill ringed
+/// in the card's colour, always there, growing under the pointer and while held.
+pub(super) fn range(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    cx: &App,
+) -> AnyElement {
+    range_in(id, state, disabled, held, true, false, cx)
+}
+
+/// [`range`] over a picture when `art` (`.range.on-art`): the rest of the track is white at 35%.
+/// Without `thumb` there is none to place, so a value that moves on its own (the seek on its clock)
+/// changes no layout, only the fill's paint.
+pub(super) fn range_in(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    thumb: bool,
+    art: bool,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let material = theme::extra(cx).material;
+    let fill = theme.primary;
+    let rest = if art {
+        gpui::white().opacity(0.35)
+    } else if material {
+        theme.secondary
+    } else {
+        theme.muted
+    };
+    let pct = state.read(cx).percentage().end;
+    if !material {
+        let knob = (!disabled && thumb).then(|| {
+            SliderThumb::new(state)
+                .absolute()
+                .top(px(-4.))
+                .left(relative(pct))
+                .ml(px(-6.))
+                .size(px(12.))
+                .rounded_full()
+                .bg(fill)
+                // Opacity, not `invisible()`: GPUI drops group hover while a drag is on, and a
+                // hidden element registers no listeners, so the thumb lost its own drag.
+                .opacity(if held { 1. } else { 0. })
+                .group_hover(id, |s| s.opacity(1.))
+        });
+        return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
+    }
+    // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
+    let track = if art { 4. } else { 6. };
+    let ring = Hsla { a: 1., ..theme::extra(cx).card };
+    let state = state.clone();
+    motion::hovered(id, move |hover, window, cx| {
+        let press = motion::follow(
+            motion::key(id, "press"),
+            held,
+            motion::HOVER,
+            motion::material_curve(),
+            false,
+            window,
+            cx,
+        );
+        let grow = hover.follow("grow", motion::HOVER, motion::material_curve(), false, window, cx);
+        // `scaleY(1.12)` under the pointer, `scaleX(1.35) scaleY(1.18)` held; the ring is a 2px
+        // `box-shadow` round it.
+        let (w, h) = (4. * (1. + 0.35 * press), 18. * (1. + 0.12 * grow.max(press) + 0.06 * press));
+        let knob = (!disabled && thumb).then(|| {
+            SliderThumb::new(&state)
+                .absolute()
+                .top(px((track - h) / 2. - 2.))
+                .left(relative(pct))
+                .ml(px(-w / 2. - 2.))
+                .w(px(w + 4.))
+                .h(px(h + 4.))
+                .rounded_full()
+                .border_2()
+                .border_color(ring)
+                .bg(fill)
+        });
+        hover
+            .track(body(id, &state, disabled, track, fill, rest, pct, knob).id(id))
+            .into_any_element()
+    })
+    .into_any_element()
+}
+
+/// shadcn's `<Slider>` (Settings, the sound effects): [`range`], but Material You's (D130) is a
+/// 12px secondary track filled in primary, its thumb a 6x22 primary pill bordered in the card's
+/// colour.
+pub(super) fn slider(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    held: bool,
+    cx: &App,
+) -> AnyElement {
+    if !theme::extra(cx).material {
+        return range(id, state, disabled, held, cx);
+    }
+    let theme = cx.theme();
+    let pct = state.read(cx).percentage().end;
+    let knob = (!disabled).then(|| {
+        SliderThumb::new(state)
+            .absolute()
+            .top(px(-5.))
+            .left(relative(pct))
+            .ml(px(-3.))
+            .w(px(6.))
+            .h(px(22.))
+            .rounded_full()
+            .border_2()
+            .border_color(Hsla { a: 1., ..theme::extra(cx).card })
+            .bg(theme.primary)
+    });
+    body(id, state, disabled, 12., theme.primary, theme.secondary, pct, knob).into_any_element()
+}
+
+/// A range's slider: the track at `track` px, filled to `pct`, and its thumb, if any.
+#[allow(clippy::too_many_arguments)]
+fn body(
+    id: &'static str,
+    state: &Entity<SliderState>,
+    disabled: bool,
+    track: f32,
+    fill: Hsla,
+    rest: Hsla,
+    pct: f32,
+    knob: Option<SliderThumb>,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(16.))
+        .group(id)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Slider::new(state)
+                .disabled(disabled)
+                .size_full()
+                .flex()
+                .items_center()
+                .when(!disabled, |s| s.cursor_pointer())
+                .child(
+                    SliderTrack::new(state)
+                        .disabled(disabled)
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .child(
+                            SliderIndicator::new(state)
+                                .relative()
+                                .w_full()
+                                .h(px(track))
+                                .rounded_full()
+                                .bg(rest)
+                                .child(
+                                    // GPUI snaps a quad to whole pixels, so a fill in whole steps
+                                    // hops a pixel at a time. It is painted to the pixel it ends
+                                    // in at the share it covers of it, then to the pixel before in
+                                    // full over that, and glides (D72).
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |b, _, window, _| {
+                                            let sf = window.scale_factor();
+                                            let end = f32::from(b.size.width) * pct * sf;
+                                            let r = Corners::all(b.size.height / 2.);
+                                            let pill = |w: f32, c: Hsla| {
+                                                let at = gpui::size(px(w / sf), b.size.height);
+                                                gpui::fill(Bounds::new(b.origin, at), c)
+                                                    .corner_radii(r)
+                                            };
+                                            let part = end - end.floor();
+                                            if part > 0. {
+                                                window.paint_quad(pill(
+                                                    end.ceil(),
+                                                    fill.opacity(part),
+                                                ));
+                                            }
+                                            if end >= 1. {
+                                                window.paint_quad(pill(end.floor(), fill));
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                                )
+                                .children(knob),
+                        ),
+                ),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clock, shrink, thumb};
+
+    #[test]
+    fn a_big_disk_cover_comes_back_as_a_small_bgra_square() {
+        let path = std::env::temp_dir().join(format!("limusic-shrink-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(1600, 800, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let big = shrink(&path, 400).unwrap();
+        image::RgbaImage::from_pixel(100, 60, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+        let small = shrink(&path, 400).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!((big.dimensions(), small.dimensions()), ((400, 400), (100, 60)));
+        assert_eq!(big.get_pixel(200, 200).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn thumb_resizes_google_art_only() {
+        assert_eq!(
+            thumb("https://lh3.x/a=w60-h60-l90-rj", 120),
+            "https://lh3.x/a=w120-h120-l90-rj"
+        );
+        assert_eq!(thumb("https://yt3.x/a=s88-c-k", 120), "https://yt3.x/a=s120-c-k");
+        assert_eq!(
+            thumb("https://i.ytimg.com/vi/x/hq.jpg", 120),
+            "https://i.ytimg.com/vi/x/hq.jpg"
+        );
+        assert_eq!(clock(125.9), "2:05");
+        assert_eq!(clock(3725.), "1:02:05");
+        assert_eq!(clock(f64::NAN), "0:00");
+    }
+}

@@ -1,0 +1,20 @@
+// The exe's icon: GPUI loads icon 1 for the window and the taskbar (gpui-pre-windows, load_icon).
+// icon.ico is the Tauri app's, found through build.rs's include path.
+1 ICON "icon.ico"
+
+// The name Task Manager, the volume mixer and the startup list show; without it, the exe's file name.
+1 VERSIONINFO
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Limusic Beta"
+      VALUE "ProductName", "Limusic Beta"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

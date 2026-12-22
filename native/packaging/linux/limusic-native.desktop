@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limusic Beta
+GenericName=Music Player
+Comment=The new Limusic, in beta
+Exec=limusic-native
+Icon=limusic-native
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=limusic-native

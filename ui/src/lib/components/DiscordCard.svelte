@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A faithful mock of Discord's "Listening to…" activity card, driven by the same config object
-	// `src-tauri/src/discord.rs` builds the real payload from. It is the whole point of the Discord
+	// `crates/core/src/discord.rs` builds the real payload from. It is the whole point of the Discord
 	// settings tab: the options below it are abstract ("line 2 shows the album") until you can see
 	// what your friends will read.
 	//

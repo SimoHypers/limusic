@@ -1,0 +1,132 @@
+; Limusic Beta's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
+; no admin prompt, into %LOCALAPPDATA%\Programs\Limusic Native, with a Start menu entry and an
+; uninstaller. Built on Linux by native.yml's windows-setup job:
+;
+;   makensis -DVERSION=<version> -DSRC=<the build's folder> -DICON=<icon.ico> -DOUT=<setup.exe> installer.nsi
+;
+; The app updates itself by running the next setup with /S /UPDATE and quitting (native/src/update.rs):
+; the setup waits until the app has exited, installs over it, and starts it again.
+;
+; It never touches the profile, which the regular Limusic app shares.
+
+Unicode true
+ManifestDPIAware true
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+; What users read. The folder, the exe and the uninstall key keep the alphas' names, so a setup
+; finds and updates a copy installed before the rename (D121).
+!define NAME "Limusic Beta"
+!define DIR "Limusic Native"
+!define EXE "limusic-native.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LimusicNative"
+
+Name "${NAME}"
+OutFile "${OUT}"
+BrandingText "${NAME} ${VERSION}"
+InstallDir "$LOCALAPPDATA\Programs\${DIR}"
+InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
+
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Var Update
+
+; The running app's exe cannot be opened for writing. An update starts the setup just before the
+; app quits, so a silent run waits up to 30 s for it; run by hand with the app open, it asks.
+!macro WAIT_FOR_APP un
+Function ${un}WaitForApp
+  StrCpy $R0 0
+  loop:
+    IfFileExists "$INSTDIR\${EXE}" 0 free
+    ClearErrors
+    FileOpen $R1 "$INSTDIR\${EXE}" a
+    IfErrors busy
+    FileClose $R1
+    Goto free
+  busy:
+    IfSilent wait
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close ${NAME}, then press Retry." IDRETRY loop
+    Quit
+  wait:
+    IntOp $R0 $R0 + 1
+    ; Still running: leave everything as it was.
+    IntCmp $R0 60 0 +3 0
+      SetErrorLevel 2
+      Quit
+    Sleep 500
+    Goto loop
+  free:
+FunctionEnd
+!macroend
+!insertmacro WAIT_FOR_APP ""
+!insertmacro WAIT_FOR_APP "un."
+
+Function .onInit
+  StrCpy $Update 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+FunctionEnd
+
+; Every file of the build, here and in the uninstaller below: a new one goes in both lists.
+Section
+  Call WaitForApp
+  SetOutPath "$INSTDIR"
+  File "${SRC}\limusic-native.exe"
+  File "${SRC}\limusic-login.exe"
+  File "${SRC}\libmpv-2.dll"
+  ; Both exes need the Visual C++ runtime, which a clean Windows lacks: app-local, as Microsoft allows.
+  File "${SRC}\vcruntime140.dll"
+  File "${SRC}\vcruntime140_1.dll"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
+  ; The alphas' entry, which pointed at the same exe.
+  Delete "$SMPROGRAMS\${DIR}.lnk"
+
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${NAME}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Limusic"
+  WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "https://github.com/SimoHypers/limusic"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
+  WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" $0
+
+  ${If} $Update == 1
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
+SectionEnd
+
+Section "Uninstall"
+  Call un.WaitForApp
+  Delete "$INSTDIR\limusic-native.exe"
+  Delete "$INSTDIR\limusic-login.exe"
+  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\vcruntime140.dll"
+  Delete "$INSTDIR\vcruntime140_1.dll"
+  Delete "$INSTDIR\uninstall.exe"
+  ; Only when empty: never a folder the user put something in.
+  RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\${NAME}.lnk"
+  Delete "$SMPROGRAMS\${DIR}.lnk"
+  DeleteRegKey HKCU "${UNINST_KEY}"
+SectionEnd
