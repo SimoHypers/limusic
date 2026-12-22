@@ -724,9 +724,6 @@ export function buildLines(lines: EdLine[]): LyricLine[] {
 
 // --- Drafts -----------------------------------------------------------------------------------
 
-export const DRAFT_PREFIX = 'lyrics_draft:';
-export const draftKey = (videoId: string) => `${DRAFT_PREFIX}${videoId}`;
-
 export const packDraft = (d: Draft): string => JSON.stringify(d);
 
 const isMs = (v: unknown): v is number | undefined =>
@@ -787,14 +784,12 @@ export function unpackDraft(json: string | null, videoId: string): Draft | null 
 	return out;
 }
 
-/** Enumerate all valid stored drafts from storage key/value pairs, sorted most recent first. */
+/** Every valid draft among `[videoId, json]` pairs, most recent first. */
 export function listDrafts(entries: Iterable<[string, string | null]>): DraftSummary[] {
 	const enc = new TextEncoder();
 	const drafts: DraftSummary[] = [];
-	for (const [key, raw] of entries) {
-		if (!key.startsWith(DRAFT_PREFIX) || !raw) continue;
-		const videoId = key.slice(DRAFT_PREFIX.length);
-		if (!videoId) continue;
+	for (const [videoId, raw] of entries) {
+		if (!videoId || !raw) continue;
 		const d = unpackDraft(raw, videoId);
 		if (!d) continue;
 		const lyricLines = d.lines.filter((l) => !l.gap && l.words.length > 0);

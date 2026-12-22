@@ -37,7 +37,7 @@
 	import { limusic } from '$lib/limusic.svelte';
 	import { REPORT_REASONS, creditNames, feedbackErrorKey, nextVote, withVote } from '$lib/limusic';
 	import { link } from '$lib/link.svelte';
-	import { draftKey, unpackDraft, wordsTimed } from '$lib/lyricsedit';
+	import { unpackDraft, wordsTimed } from '$lib/lyricsedit';
 
 	let {
 		lyrics,
@@ -220,13 +220,11 @@
 	const improving = $derived(!!lyrics && lyricsKind(lyrics) === 'words');
 	/** A draft of this song left in the editor: how far it got. Read when the picker opens. */
 	let draft = $state<{ done: number; total: number } | null>(null);
-	function readDraft() {
-		let d = null;
-		try {
-			d = unpackDraft(localStorage.getItem(draftKey(track.videoId)), track.videoId);
-		} catch {
-			// No storage: no draft to offer.
-		}
+	async function readDraft() {
+		const videoId = track.videoId;
+		const raw = await api.lyricDraftRead(videoId).catch(() => null);
+		if (videoId !== track.videoId) return;
+		const d = unpackDraft(raw, videoId);
 		const sung = d?.lines.filter((l) => l.words.length) ?? [];
 		draft = d ? { done: sung.filter(wordsTimed).length, total: sung.length } : null;
 	}

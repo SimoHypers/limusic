@@ -1538,7 +1538,8 @@
 		"clear_title": "Wyczyścić historię słuchania?",
 		"clear_desc": "Spowoduje to zapomnienie każdego odtworzenia policzonego na tym urządzeniu, więc statystyki zaczną się od nowa, a „W pętli” się opróżni. Historia w YouTube Music nie jest ruszana.",
 		"clear_confirm": "Wyczyść historię",
-		"cleared": "Historia słuchania wyczyszczona"
+		"cleared": "Historia słuchania wyczyszczona",
+		"on_linked": "Liczone z tego co sluchasz w Limusic, na tym komputerze i jakimkolwiek połączonym urządzeniu z którym udostępniłeś swoją historię. Zostaje na twoich urządzeniach."
 	},
 	"columns": {
 		"label": "Kolumny",
@@ -2144,6 +2145,7 @@
 		"card_song": "Piosenka roku",
 		"card_minutes": "minut odsłuchanych",
 		"empty_title": "Jeszcze nie ma nic, do czego można wrócić",
-		"empty": "Słuchaj muzyki w Limusic a twój Recap z {year} tutaj sie wypełni."
+		"empty": "Słuchaj muzyki w Limusic a twój Recap z {year} tutaj sie wypełni.",
+		"active_days_of": "z {count}"
 	}
 }

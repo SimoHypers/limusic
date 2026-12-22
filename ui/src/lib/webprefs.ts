@@ -3,7 +3,7 @@
 // carries under Settings and what a restore writes back.
 //
 // An allow list, not everything localStorage holds: the mood-art covers and the page cache rebuild
-// themselves, `lyrics_draft:*` is unsaved work in the lyric editor, and the rest is where this
+// themselves, `lyrics_draft:*` was the lyric editor's drafts (files now), and the rest is where this
 // session got to. Each key is written by the module named beside it, and `webprefs.check.ts` fails
 // once a key stops being written anywhere, which is what renaming one looks like from here.
 export const WEB_PREF_KEYS = [

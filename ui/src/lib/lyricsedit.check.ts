@@ -15,7 +15,6 @@ import {
 	buildLines,
 	buildSingers,
 	cleanName,
-	draftKey,
 	listDrafts,
 	estimateMs,
 	eventWallMs,
@@ -513,7 +512,6 @@ ok(same(namesFromArtists(['v1', 'v2'], ['Lady Gaga', 'Bruno Mars']), { v1: 'Lady
 ok(same(namesFromArtists(['v1', 'v3'], ['A', 'B']), { v1: 'A' }), 'by number: no third artist, no name');
 ok(same(namesFromArtists(['v1', 'v2'], ['A']), {}), 'one artist cannot name two singers');
 ok(same(namesFromArtists(['v1', 'v2'], ['A', 'x'.repeat(101)]), { v1: 'A' }), 'a name the service would refuse is left out');
-ok(draftKey('abc') === 'lyrics_draft:abc', 'one key per song');
 
 const packed = packDraft({
 	v: 1,
@@ -552,10 +550,10 @@ ok(unpackDraft(legacyJson, 'legacy1')?.title === undefined, 'legacy drafts witho
 
 const listed = listDrafts([
 	['other_key', packed],
-	[draftKey(''), packed],
-	[draftKey('corrupt'), '{bad json'],
-	[draftKey('legacy1'), legacyJson],
-	[draftKey('song1'), packed]
+	['', packed],
+	['corrupt', '{bad json'],
+	['legacy1', legacyJson],
+	['song1', packed]
 ]);
 ok(
 	listed.length === 2 &&
@@ -568,7 +566,7 @@ ok(
 		listed[1].totalLines === 1 &&
 		listed[1].timedLines === 0 &&
 		listed[1].sizeBytes > 0,
-	'listDrafts ignores invalid keys, counts lyric lines only, measures bytes, and sorts newest first'
+	'listDrafts skips another song or a broken draft, counts lyric lines only, measures bytes, and sorts newest first'
 );
 
 console.log('ok');

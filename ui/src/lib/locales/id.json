@@ -493,7 +493,9 @@
 			"theater_clock_format_24": "24 jam",
 			"cover_lyric_romanized": "Lirik romanisasi di bawah sampul",
 			"cover_lyric_romanized_hint": "Baris lirik di bawah sampul menampilkan romanisasi alih-alih aksara aslinya, untuk lagu yang memilikinya. Tab lirik tetap memiliki tombol Romanisasi tersendiri. Hanya untuk tata letak baru.",
-			"cover_lyric": "Baris lirik di bawah artwork"
+			"cover_lyric": "Baris lirik di bawah artwork",
+			"cover_lyric_hint": "Menampilkan baris yang dinyanyikan di antara sampul dan judul lagunya, untuk lagu dengan lirik tersinkron. Mengetuk itu membuka tampilan lirik secara penuh. Hanya untuk tata letak baru.",
+			"player_album": "Album dan tahun di bawah judul lagu"
 		},
 		"playback": {
 			"audio_quality": "Kualitas audio",
@@ -803,7 +805,14 @@
 			"unlink": "Putuskan",
 			"unlink_title": "Putuskan {name}?",
 			"unlink_desc": "Perangkat itu tidak lagi dapat mengendalikan komputer ini. Anda dapat menghubungkannya lagi dengan kode baru.",
-			"unreachable": "Tidak dapat mencapai server. Periksa koneksi, VPN atau firewall, kemudian coba lagi."
+			"unreachable": "Tidak dapat mencapai server. Periksa koneksi, VPN atau firewall, kemudian coba lagi.",
+			"share": "Bagikan riwayat dan penelusuran",
+			"share_hint": "Berfungsi saat diaktifkan di kedua perangkat. Riwayat putar dan pencarian terbarumu akan tersinkornisasi dua arah selama kedua aplikasi terbuka.",
+			"share_off_there": "Tidak aktif di {name}. Aktifkan di perangkat tersebut juga.",
+			"share_title": "Bagikan dengan {name}?",
+			"share_message": "Riwayat mendengarkan dan pencarian terbarumu akan dibagikan antara komputer ini dan {name} ketika kedua aplikasi terbuka, sehingga statistik menghitung keduanya. Hanya setujui untuk perangkatmu sendiri. Kamu bisa merubah ini nanti di Perangkat.",
+			"share_not_now": "Nanti saja",
+			"share_yes": "Bagikan"
 		},
 		"search": {
 			"placeholder": "Cari pengaturan",
@@ -1502,7 +1511,8 @@
 		"clear_title": "Hapus riwayat mendengar?",
 		"clear_desc": "Hal ini menghapus setiap putaran yang dihitung pada perangkat ini, sehingga statistik Anda dimulai dari awal dan On Repeat dikosongkan. Riwayat YouTube Music Anda tidak disentuh.",
 		"clear_confirm": "Hapus riwayat",
-		"cleared": "Riwayat mendengar telah dihapus"
+		"cleared": "Riwayat mendengar telah dihapus",
+		"on_linked": "Dihitung dari yang kamu putar di Limusic, di komputer ini dan di perangkat tertaut mana pun yang berbagi riwayat denganmu. Data ini tetap tersimpan di perangkatmu."
 	},
 	"columns": {
 		"label": "Kolom",
@@ -1887,5 +1897,112 @@
 		"start_sources": "Sumber lainnya",
 		"start_sources_hint": "Lirik yang tersedia di setiap sumber untuk lagu ini. Mulai dari yang paling cocok dengan yang dinyanyikan.",
 		"start_lines": "{count} baris"
+	},
+	"recap": {
+		"banner_title": "Kilas balik {year} kamu telah tiba",
+		"banner_body": "Lagu, artis, dan jam dengar yang mewarnai tahunmu di Limusic.",
+		"open": "Buka Kilas Balik",
+		"title": "Kilas Balik {year}",
+		"close": "Tutup Kilas Balik",
+		"previous": "Sebelumnya",
+		"next": "Selanjutnya",
+		"go_to": "Slide {n}",
+		"sound_on": "Mainkan soundtracknya",
+		"sound_off": "Bisukan sountracknya",
+		"volume": "volume soundtrack",
+		"intro_kicker": "Kilas Balik Limusic",
+		"intro_title": "Kilas balik tahunmu.",
+		"intro_partial": "Terhitung sejak pertama kali kamu memutar lagu, Limusic mencatatnya pada tanggal {date}.",
+		"intro_sticker": "{count} lagu",
+		"start": "Ayo mulai",
+		"first_kicker": "Hari pertama",
+		"first_lead": "Semua ini dimulai dari",
+		"time_lead": "Tahun ini kamu mendengarkan musik selama",
+		"time_repeat": "Cukup lama untuk memutar \"{song}\" {count} kali berturut-turut.",
+		"time_hours": "Itu {hours} musik.",
+		"active_days": "Hari dengan musik",
+		"active_days_of": "dari {count}",
+		"every_day": "Setiap hari.",
+		"longest_streak": "Rekor beruntun terpanjang",
+		"biggest_day": "Hari terbesar",
+		"biggest_day_hint": "Apa yang terjadi di hari itu?",
+		"guess_kicker": "Pertanyaan singkat",
+		"guess_title": "Lagu mana yang paling sering kamu putar tahun ini?",
+		"guess_right": "Tepat sekali. Kamu memang paling tahu seleramu.",
+		"guess_wrong": "Tidak tepat! Yang benar adalah ini.",
+		"guess_reveal": "Lihat lagu",
+		"song_kicker": "Lagu terbaik tahun ini",
+		"song_lead": "Yang terus kamu putar",
+		"song_fact": "{plays}, {time} dengan satu lagu ini.",
+		"song_grid": "Hari per hari",
+		"song_days": "Dimainkan di {days}",
+		"song_streak": "{days} berturut-turut di puncaknya",
+		"runners_up": "Yang sering diputar ulang juga",
+		"artist_kicker": "Artis teratas",
+		"artist_lead": "Kamu enggak pernah bosen dengerin",
+		"artist_fact": "{time} bersama, mencakup {percent} dari semua yang kamu putar.",
+		"album_kicker": "Yang paling sering diputar",
+		"album_lead": "Album terbaik kamu tahun ini",
+		"share_line": {
+			"morning": "{percent} aktivitas mendengarkanmu terjadi di pagi hari.",
+			"afternoon": "{percent} aktivitas mendengarkanmu terjadi di siang hari.",
+			"evening": "{percent} aktivitas mendengarkanmu terjadi di sore hari.",
+			"night": "{percent} aktivitas mendengarkanmu terjadi di malam hari."
+		},
+		"weekday_line": "Hari paling aktifmu dalam seminggu: {day}.",
+		"peak_hour": "Jam tersibukmu",
+		"part_songs": {
+			"morning": "Lagu pendamping pagimu",
+			"afternoon": "Lagu pendamping siangmu",
+			"evening": "Lagu pendamping soremu",
+			"night": "Lagu pendamping malammu"
+		},
+		"persona_line": {
+			"morning": "Kopi di satu tangan, musik di tangan lainnya.",
+			"afternoon": "Musikmu paling ramai diputar setelah makan siang.",
+			"evening": "Golden hour, musik istimewa.",
+			"night": "Saat dunia mulai sunyi, musikmu dimulai."
+		},
+		"type_kicker": "Tipe pendengarmu",
+		"types": {
+			"loyalist": {
+				"name": "Sang Pengabdi Setia",
+				"line": "Begitu ketemu artis yang kamu suka, kamu bakal setia. {artist} mengisi {percent} dari tahunmu.",
+				"meaning": "Begitu menemukan artis yang mereka suka, mereka bakal terus setia. Satu artis mengisi minimal seperempat dari waktu mendengarkanmu tahun ini."
+			},
+			"replayer": {
+				"name": "Sang Pengulang",
+				"line": "Mengapa mencari lagu favorit baru jika yang lama masih terasa pas? \"{song}\": {plays}.",
+				"meaning": "Sang Pengulang tau apa yang mereka cintai dan terus memutar itu lagi. Beberapa lagu terus kembali menemani sepanjang tahun."
+			},
+			"explorer": {
+				"name": "Sang Penjelajah",
+				"line": "{songs} lagu berbeda. Kamu tak pernah berhenti menjelajah.",
+				"meaning": "Sang Penjelajah selalu memburu lagu baru. Sebagian besar lagu yang kamu putar hanya didengarkan sekali atau dua kali."
+			},
+			"curator": {
+				"name": "Sang Kurator",
+				"line": "{artists} artis dan {songs} lagu, terangkai dengan seimbang.",
+				"meaning": "Sang Kurator selalu menjaga keseimbangan. Tidak ada satu artis atau lagu yang mendominasi tahunmu."
+			}
+		},
+		"type_means": "Makna dibaliknya",
+		"type_all": "Keempat tipe pendengar",
+		"outro_kicker": "Sekian kilas balik tahun {year}",
+		"outro_title": "Bawa pulang ceritamu",
+		"outro_body": "Bagikan kartu mu, atau simpan lagu-lagu terbaikmu sebagai playlist.",
+		"save_image": "Simpan gambar",
+		"copy_image": "Salin gambar",
+		"saved": "Gambar kilas balik tersimpan",
+		"copied": "Gambar kilas balik tersalin",
+		"save_playlist": "Simpan lagu-lagu terbaik sebagai playlist",
+		"play_top": "Mainkan lagu-lagu terbaikmu",
+		"playlist_name": "Lagu-lagu terbaikku di {year}",
+		"again": "Tonton kembali",
+		"card_alt": "Kartu kilas balikmu",
+		"card_song": "Lagu terbaik tahun ini",
+		"card_minutes": "menit mendengarkan",
+		"empty_title": "Belum ada kilas balik saat ini",
+		"empty": "Mulai putar musik di Limusic agar kilas balik {year}-mu terisi di sini."
 	}
 }

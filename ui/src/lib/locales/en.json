@@ -2623,6 +2623,19 @@
 		"error_bad_file": "That file is not a Limusic backup, or it is damaged.",
 		"error_too_new": "That backup was made by a newer version of Limusic."
 	},
+	"try_native": {
+		"banner": "The new Limusic is in beta. Faster and lighter, and you can come back any time.",
+		"try": "Try it",
+		"not_now": "Not now",
+		"title": "Try the new Limusic",
+		"hint": "Version {version}, in beta: faster and lighter, with your library, settings and accounts. It takes this app's place until you pick Back to the classic app in its Settings.",
+		"hint_download": "Version {version}, in beta. This install can't switch by itself: download it and run it beside this one.",
+		"download": "Download",
+		"downloading": "Downloading the new Limusic, {percent}%",
+		"installing": "Installing the new Limusic",
+		"self_check_failed": "The new Limusic doesn't run on this system yet, so nothing was changed. It said: {error}",
+		"failed": "Couldn't switch to the new Limusic: {error}"
+	},
 	"recovery": {
 		"crashed": "Limusic's window stopped responding and was reloaded. Your music kept playing.",
 		"unresponsive": "Limusic's window stopped responding and was reloaded. Your music kept playing."
