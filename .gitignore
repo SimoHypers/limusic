@@ -13,7 +13,9 @@ rustypipe_reports/
 # Local tool state
 /.freebuff/
 
-# Last.fm API credentials — read by src-tauri/build.rs, never committed (public repo).
+# Last.fm API credentials, read by crates/core/build.rs, never committed (public repo). The old path
+# stays: a checkout from before the move still has the file there.
+/crates/core/lastfm.keys
 /src-tauri/lastfm.keys
 
 # Local design notes & tooling — kept out of the public repo
