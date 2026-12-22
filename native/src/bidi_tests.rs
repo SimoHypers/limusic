@@ -261,3 +261,19 @@ fn a_selection_is_as_many_pieces_as_the_text_has_directions() {
     assert!((row.width() - line.width()).abs() < px(0.01));
     assert!(left(&row, 0) > left(&row, 6) && left(&row, 6) > left(&row, text.len() - 1));
 }
+
+/// The mark `i18n::init` puts before an Arabic string that opens with a Latin word: it turns the
+/// line around and takes no room, whatever font the system finds it in.
+#[test]
+fn a_right_to_left_mark_turns_the_line_and_draws_nothing() {
+    let shaper = Shaper::new();
+    let text = format!("Last.fm {ARABIC}.");
+    let marked = shaper.line(&format!("\u{200f}{text}"));
+    let plain = shaper.line(&text);
+    assert!(!gpui::reads_right_to_left(&plain.text) && gpui::reads_right_to_left(&marked.text));
+    assert!((marked.width() - plain.width()).abs() < px(0.5), "{:?}", marked.width());
+    let at = |line: &ShapedLine, c| left(line, line.text.find(c).unwrap());
+    assert!(at(&marked, "Last") > at(&marked, ARABIC), "the Latin word comes first, on the right");
+    assert!(at(&marked, ".fm") > at(&marked, "Last"), "and still reads to the right in itself");
+    assert_eq!(left(&marked, marked.text.len() - 1), px(0.), "the full stop ends the line");
+}

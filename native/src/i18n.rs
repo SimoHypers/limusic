@@ -35,6 +35,7 @@ const CATALOGS: &[(&str, &str)] = &[
     ("et", include_str!("../../ui/src/lib/locales/et.json")),
     ("th", include_str!("../../ui/src/lib/locales/th.json")),
     ("bg", include_str!("../../ui/src/lib/locales/bg.json")),
+    ("ar", include_str!("../../ui/src/lib/locales/ar.json")),
 ];
 
 struct Catalogs {
@@ -52,18 +53,38 @@ fn parse(json: &str) -> Value {
 /// again to switch, and the window then redraws every view.
 pub fn init(locale: Option<&str>) {
     // A debug build draws any catalog file, registered or not, and leaves the setting alone:
-    // `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json cargo run`.
+    // `LIMUSIC_CATALOG=../ui/src/lib/locales/he.json cargo run`.
     let file = std::env::var_os("LIMUSIC_CATALOG").filter(|_| cfg!(debug_assertions));
-    let active = match file {
+    let mut active = match file {
         Some(path) => Some(parse(&std::fs::read_to_string(path).expect("LIMUSIC_CATALOG"))),
         None => locale
             .filter(|l| *l != "en")
             .and_then(|l| CATALOGS.iter().find(|(id, _)| *id == l))
             .map(|(_, json)| parse(json)),
     };
+    if let Some(active) = &mut active {
+        keep_direction(active);
+    }
     let mut c = CATALOG.write().unwrap();
     let en = c.take().map_or_else(|| parse(CATALOGS[0].1), |c| c.en);
     *c = Some(Catalogs { en, active });
+}
+
+/// Puts a right-to-left mark (U+200F, which draws nothing) before each Arabic string that opens
+/// with a Latin word or a `{placeholder}`: text reads in the direction of its first letter
+/// (DECISIONS.md D132), so "Last.fm غير متصل" would read from the left. A string with no Arabic in
+/// it, and English where the catalog has nothing, stay as they are.
+fn keep_direction(v: &mut Value) {
+    match v {
+        Value::Object(m) => m.values_mut().for_each(keep_direction),
+        Value::String(s)
+            if !gpui::reads_right_to_left(s)
+                && s.split_whitespace().any(gpui::reads_right_to_left) =>
+        {
+            s.insert(0, '\u{200F}');
+        }
+        _ => {}
+    }
 }
 
 /// The language the window speaks, as the `locale` setting stores it.
@@ -170,6 +191,44 @@ mod tests {
         assert_eq!(listed.len(), CATALOGS.len());
         assert_eq!(current(Some("pt-BR")), "pt-BR");
         assert_eq!(current(Some("xx")), "en");
+    }
+
+    #[test]
+    fn arabic_that_opens_with_a_latin_word_reads_from_the_right() {
+        // Every string of a catalog, with its key.
+        fn strings(v: &Value, key: &str, out: &mut Vec<(String, String)>) {
+            match v {
+                Value::Object(m) => {
+                    m.iter().for_each(|(k, v)| strings(v, &format!("{key}.{k}"), out))
+                }
+                Value::String(s) => out.push((key.into(), s.clone())),
+                _ => {}
+            }
+        }
+        let mut changed = 0;
+        for (id, json) in CATALOGS {
+            let (mut raw, mut read) = (Vec::new(), Vec::new());
+            let mut v = parse(json);
+            strings(&v, "", &mut raw);
+            keep_direction(&mut v);
+            strings(&v, "", &mut read);
+            for ((key, before), (_, after)) in raw.iter().zip(&read) {
+                if before != after {
+                    assert_eq!(*id, "ar", "{key}");
+                    assert_eq!(*after, format!("\u{200F}{before}"), "{key}");
+                    assert!(gpui::reads_right_to_left(after), "{key}: {before}");
+                    changed += 1;
+                } else if before.chars().any(|c| matches!(c, '\u{621}'..='\u{64a}')) {
+                    assert!(gpui::reads_right_to_left(after), "{key}: {before}");
+                }
+            }
+        }
+        assert!(changed > 10, "{changed}");
+        // What the catalog leaves in English, or empty, is not its to turn around.
+        let mut v = serde_json::json!({ "a": "Last.fm.", "b": "", "c": "{count}", "d": "عربي." });
+        let before = v.clone();
+        keep_direction(&mut v);
+        assert_eq!(v, before);
     }
 
     /// Every key this app names (a `"ns.key"` literal whose first part is one of en.json's top

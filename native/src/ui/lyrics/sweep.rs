@@ -271,7 +271,7 @@ fn spans(
     let mut out = Vec::new();
     let mut under = Vec::new();
     for (w, r) in words.iter().zip(&ranges) {
-        let rtl = super::is_rtl(&w.text);
+        let rtl = gpui::reads_right_to_left(&w.text);
         let held = if (sung || glow) && ink.fade.is_none() { letters(w) } else { None };
         let Some(held) = held else {
             if sung {
@@ -398,7 +398,7 @@ fn glyphs(layout: &TextLayout, align: TextAlign) -> (Vec<Glyph>, Pixels, Pixels)
     let mut out = Vec::new();
     let mut font_size = px(0.);
     let mut y = b.origin.y;
-    for wl in layout.line_layouts() {
+    for (wl, align) in layout.line_layouts().into_iter().zip(layout.line_aligns(align)) {
         let lay = &wl.unwrapped_layout;
         font_size = lay.font_size;
         let pad = (lh - lay.ascent - lay.descent) / 2.;
