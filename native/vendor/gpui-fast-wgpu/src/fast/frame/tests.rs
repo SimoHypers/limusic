@@ -76,7 +76,8 @@ fn scene(x: f32, y: f32, as_paths: bool) -> Scene {
 /// How many path rasterization passes `fast::frame` draws `scene` in.
 fn path_passes(scene: &Scene) -> usize {
     let (mut vertices, mut sprites, mut batches) = (Vec::new(), Vec::new(), Vec::new());
-    super::plan_paths(scene, &mut vertices, &mut sprites, &mut batches);
+    let mut packer = super::PathPacker::new([64.; 2]);
+    super::plan_paths(scene, &mut vertices, &mut sprites, &mut batches, &mut packer);
     batches.iter().filter(|batch| batch.group.is_some()).count()
 }
 
@@ -111,8 +112,8 @@ fn multisampled_paths_on_whole_pixels_draw_as_quads_do() {
         let path_scene = scene(x, y, true);
         assert_eq!(
             path_passes(&path_scene),
-            2,
-            "each path in a pass of its own"
+            1,
+            "overlapping paths side by side in one pass"
         );
         let paths = renderer.render_scene_to_image(&path_scene, target).unwrap();
         let quads = renderer

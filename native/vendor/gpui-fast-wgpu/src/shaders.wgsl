@@ -1113,6 +1113,8 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
 
 struct PathSprite {
     bounds: Bounds,
+    // LIMUSIC: from where the path shows to where it is in the intermediate texture.
+    shift: vec2<f32>,
 }
 
 
@@ -1127,9 +1129,9 @@ fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     let sprite = load_path_sprite(instance_id);
     // Don't apply content mask because it was already accounted for when rasterizing the path.
     let device_position = to_device_position(unit_vertex, sprite.bounds);
-    // For screen-space intermediate texture, convert screen position to texture coordinates
     let screen_position = sprite.bounds.origin + unit_vertex * sprite.bounds.size;
-    let texture_coords = screen_position / globals.viewport_size;
+    // LIMUSIC: the intermediate texture holds the paths alone, not the whole viewport.
+    let texture_coords = (screen_position + sprite.shift) / vec2<f32>(textureDimensions(t_sprite));
 
     var out = PathVarying();
     out.position = device_position;

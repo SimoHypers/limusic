@@ -77,6 +77,7 @@ fn rounded_overflow_frame_cost(cx: &mut gpui::TestAppContext) {
                         &mut harness,
                         scene,
                         &view,
+                        gpui::size(DevicePixels(side as i32), DevicePixels(side as i32)),
                         wgpu::Color::WHITE,
                     )
                     .unwrap();
@@ -1001,7 +1002,6 @@ impl Harness {
     ) -> Vec<u8> {
         let (width, height) = (size.width.0 as u32, size.height.0 as u32);
         self.write_globals(width, height);
-        self.ensure_path_targets(size);
         self.atlas.before_frame();
 
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1025,7 +1025,7 @@ impl Harness {
             b: clear.b as f64,
             a: clear.a as f64,
         };
-        crate::fast::frame::record_into(self, scene, &view, clear).expect("frame recorded");
+        crate::fast::frame::record_into(self, scene, &view, size, clear).expect("frame recorded");
         read_back(&self.device, &self.queue, &texture, self.format)
     }
 
@@ -1060,7 +1060,9 @@ impl Harness {
         if self
             .path_targets
             .as_ref()
-            .is_some_and(|targets| targets.size == size)
+            .is_some_and(|targets| {
+                targets.size.width >= size.width && targets.size.height >= size.height
+            })
         {
             return;
         }
@@ -1102,6 +1104,21 @@ impl FrameHost for Harness {
         Ok(())
     }
 
+    fn reserve_paths(&mut self, width: u32, height: u32) {
+        self.ensure_path_targets(device_size(width as i32, height as i32));
+        let size = self.path_targets.as_ref().expect("made above").size;
+        let globals = GlobalParams {
+            viewport_size: [size.width.0 as f32, size.height.0 as f32],
+            premultiplied_alpha: 0,
+            pad: 0,
+        };
+        self.queue.write_buffer(
+            &self.globals_buffer,
+            self.path_globals_offset,
+            bytemuck::bytes_of(&globals),
+        );
+    }
+
     fn target(&self) -> Result<FrameTarget<'_>> {
         let path_targets = self.path_targets.as_ref();
         Ok(FrameTarget {
@@ -1121,7 +1138,6 @@ impl FrameHost for Harness {
             gamma_offset: self.gamma_offset,
             gamma_size: size_of::<GammaParams>() as u64,
             format: self.format,
-            path_sample_count: self.rendering_params.path_sample_count,
             premultiplied_alpha: false,
         })
     }

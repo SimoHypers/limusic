@@ -21,13 +21,11 @@
 //! With storage buffers all of the frame's instance data, path vertices and
 //! path sprites included, goes through one staging buffer; bind groups are kept by
 //! [`BindGroupCache`]; pass state is set only when it changes; and path
-//! batches are rasterized in groups: consecutive batches that don't come near
-//! each other share one rasterization pass, the first group's before the main
-//! pass begins. Each batch's pixels in the intermediate texture are then the
-//! same as if it had been rasterized alone into the cleared texture, so the
-//! image is the same. A frame whose path batches don't overlap is drawn in two
-//! passes; one whose batches all overlap still saves a pass, and every
-//! `write_buffer` and bind group of its paths.
+//! batches are rasterized in groups, in one pass each, the first group's before
+//! the main pass begins. LIMUSIC: a group is what fits side by side in the
+//! intermediate texture ([`PathPacker`]), nearly always all of a scene's
+//! batches, overlapping or not, so the texture is the size of the paths and a
+//! frame is drawn in two passes.
 //!
 //! The recording borrows the GPU objects it draws with through
 //! [`FrameHost`], so the pixel tests' surfaceless harness records frames
@@ -36,7 +34,9 @@
 use std::ops::Range;
 
 use anyhow::{Context as _, Result};
-use gpui::{AtlasTextureId, Bounds, PrimitiveBatch, ScaledPixels, Scene};
+use gpui::{
+    AtlasTextureId, Bounds, DevicePixels, Point, PrimitiveBatch, ScaledPixels, Scene, Size, point,
+};
 
 use crate::WgpuAtlas;
 use crate::fast::bind_groups::BindGroupCache;
@@ -48,15 +48,11 @@ use crate::wgpu_renderer::{
     WgpuRendererCore,
 };
 
-/// How far apart, in device pixels, path batches must be to share the
-/// intermediate texture. Rasterization is clipped to each path's bounds, and
-/// the intermediate texture is sampled with linear filtering at texel
-/// centers, so a pixel is plenty; two leave room for rounding.
-const PATH_BATCH_MARGIN: f32 = 2.;
-
-/// Past this many path batches in a group, checking that a batch overlaps
-/// none of them costs more than the render passes it would save.
-const MAX_GROUP_PATH_BATCHES: usize = 64;
+/// LIMUSIC: what is left around a path batch in the intermediate texture, in
+/// device pixels. Rasterization is clipped to each path's bounds, and the
+/// texture is sampled with linear filtering at texel centers, so a pixel is
+/// plenty.
+const PATH_BATCH_MARGIN: f32 = 1.;
 
 /// The renderer's state that outlives a frame.
 #[derive(Default)]
@@ -91,7 +87,6 @@ pub(crate) struct FrameTarget<'a> {
     pub(crate) gamma_size: u64,
     /// The format of the frame's texture, which tiles share.
     pub(crate) format: wgpu::TextureFormat,
-    pub(crate) path_sample_count: u32,
     pub(crate) premultiplied_alpha: bool,
 }
 
@@ -108,6 +103,8 @@ pub(crate) trait FrameHost {
     fn instance_data_alignment(&self) -> u64;
     /// Makes the instance buffer hold at least `size` bytes.
     fn reserve_instance_data(&mut self, size: u64) -> Result<()>;
+    /// LIMUSIC: makes the path textures hold `width` by `height`.
+    fn reserve_paths(&mut self, width: u32, height: u32);
     fn target(&self) -> Result<FrameTarget<'_>>;
     fn write_instance_texture(&self, _offset: u64, _data: &[u8]) {
         unreachable!("the storage-buffer host does not write an instance texture")
@@ -134,6 +131,10 @@ impl FrameHost for WgpuRendererCore {
         Ok(())
     }
 
+    fn reserve_paths(&mut self, width: u32, height: u32) {
+        WgpuRendererCore::reserve_paths(self, width, height);
+    }
+
     fn target(&self) -> Result<FrameTarget<'_>> {
         let resources = self.resources();
         let instance_data = match &resources.instance_data {
@@ -157,18 +158,16 @@ impl FrameHost for WgpuRendererCore {
             gamma_offset: self.gamma_offset,
             gamma_size: size_of::<crate::wgpu_renderer::GammaParams>() as u64,
             format: self.target_format,
-            path_sample_count: self.rendering_params.path_sample_count,
             premultiplied_alpha: self.fast_frame.globals.premultiplied_alpha(),
         })
     }
 }
 
 /// A non-empty `PrimitiveBatch::Paths`: its vertices and sprites in the
-/// frame's path uploads, and the bounds everything it draws stays within.
+/// frame's path uploads.
 pub(crate) struct PathBatch {
     vertices: Range<u32>,
     sprites: Range<u32>,
-    bounds: Bounds<ScaledPixels>,
     /// For the first batch of a group, the vertices of the whole group,
     /// rasterized together before the batch is drawn.
     group: Option<Range<u32>>,
@@ -213,12 +212,85 @@ pub(crate) struct DrawGraph<'a> {
     uploads: &'a [SceneUpload],
 }
 
+/// LIMUSIC: where a frame's path batches go in the intermediate texture, and
+/// how big it has to be. As published each batch was rasterized where it
+/// shows, so the texture was the window's size and batches that overlap took a
+/// pass each. Here they lie side by side in rows, a texture the size of the
+/// paths alone and one pass for them all.
+pub(crate) struct PathPacker {
+    /// What the scene is drawn into: a row is no wider, a pass no taller.
+    pub(crate) viewport: [f32; 2],
+    next: [f32; 2],
+    row: f32,
+    pub(crate) used: [f32; 2],
+}
+
+impl PathPacker {
+    pub(crate) fn new(viewport: [f32; 2]) -> Self {
+        Self {
+            viewport,
+            next: [0.; 2],
+            row: 0.,
+            used: [0.; 2],
+        }
+    }
+
+    /// The next batches start over, in a pass of their own.
+    fn restart(&mut self) {
+        (self.next, self.row) = ([0.; 2], 0.);
+    }
+
+    /// Where a batch covering `bounds` goes, as the shift from where it shows,
+    /// and whether that takes a new pass. A batch reaching past the viewport is
+    /// alone in its pass, only its part in the viewport in the texture.
+    fn place(&mut self, bounds: Bounds<ScaledPixels>) -> (Point<ScaledPixels>, bool) {
+        let [width, height] = self.viewport;
+        let from = [bounds.origin.x.0, bounds.origin.y.0].map(|v| v.floor() - PATH_BATCH_MARGIN);
+        let to = [
+            bounds.origin.x.0 + bounds.size.width.0,
+            bounds.origin.y.0 + bounds.size.height.0,
+        ]
+        .map(|v| v.ceil() + PATH_BATCH_MARGIN);
+        let shift = |at: [f32; 2], from: [f32; 2]| {
+            point(ScaledPixels(at[0] - from[0]), ScaledPixels(at[1] - from[1]))
+        };
+        let size = [to[0] - from[0], to[1] - from[1]];
+        if size[0] > width || size[1] > height {
+            let from = from.map(|v| v.max(0.));
+            let size = [to[0].min(width) - from[0], to[1].min(height) - from[1]];
+            self.grow(size);
+            // Nothing after it fits in what is left of its pass.
+            self.next = [0., height];
+            self.row = 0.;
+            return (shift([0.; 2], from), true);
+        }
+        if self.next[0] + size[0] > width {
+            self.next = [0., self.next[1] + self.row];
+            self.row = 0.;
+        }
+        let full = self.next[1] + size[1] > height;
+        if full {
+            self.restart();
+        }
+        let at = self.next;
+        self.next[0] += size[0];
+        self.row = self.row.max(size[1]);
+        self.grow([at[0] + size[0], at[1] + size[1]]);
+        (shift(at, from), full)
+    }
+
+    fn grow(&mut self, size: [f32; 2]) {
+        self.used = [self.used[0].max(size[0]), self.used[1].max(size[1])];
+    }
+}
+
 fn plan_scene<'a>(
     scene: &'a Scene,
     scenes: &mut Vec<PlannedScene<'a>>,
     vertices: &mut Vec<PathRasterizationVertex>,
     sprites: &mut Vec<PathSprite>,
     mut path_batches: Vec<PathBatch>,
+    packer: &mut PathPacker,
 ) -> usize {
     let mut groups = Vec::new();
     for sprite in &scene.polychrome_sprites {
@@ -226,13 +298,13 @@ fn plan_scene<'a>(
             continue;
         };
         let child = frame.content.scene().expect("rounded clip content");
-        let content = plan_scene(child, scenes, vertices, sprites, Vec::new());
+        let content = plan_scene(child, scenes, vertices, sprites, Vec::new(), packer);
         groups.push(GroupPlan {
             texture: sprite.tile.texture_id.index,
             content,
         });
     }
-    plan_paths(scene, vertices, sprites, &mut path_batches);
+    plan_paths(scene, vertices, sprites, &mut path_batches, packer);
     let index = scenes.len();
     scenes.push(PlannedScene {
         scene,
@@ -250,9 +322,10 @@ pub(crate) fn record_frame(
     renderer: &mut WgpuRendererCore,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
+    size: Size<DevicePixels>,
     clear_color: wgpu::Color,
 ) -> Result<Option<wgpu::SubmissionIndex>> {
-    record_into(renderer, scene, frame_view, clear_color).map(Some)
+    record_into(renderer, scene, frame_view, size, clear_color).map(Some)
 }
 
 /// Records `scene` into `frame_view`, cleared to `clear` first, and submits it.
@@ -260,6 +333,7 @@ pub(crate) fn record_into(
     host: &mut impl FrameHost,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
+    size: Size<DevicePixels>,
     clear: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
     // The state is taken for the frame so that it can change while the host
@@ -267,7 +341,7 @@ pub(crate) fn record_into(
     // which tells the frame's alpha mode by them.
     let mut state = std::mem::take(host.frame_state());
     std::mem::swap(&mut state.globals, &mut host.frame_state().globals);
-    let result = record_with(host, &mut state, scene, frame_view, clear);
+    let result = record_with(host, &mut state, scene, frame_view, size, clear);
     std::mem::swap(&mut state.globals, &mut host.frame_state().globals);
     *host.frame_state() = state;
     result
@@ -278,6 +352,7 @@ fn record_with(
     state: &mut FrameState,
     scene: &Scene,
     frame_view: &wgpu::TextureView,
+    size: Size<DevicePixels>,
     clear: wgpu::Color,
 ) -> Result<wgpu::SubmissionIndex> {
     state.bind_groups.begin_frame();
@@ -292,23 +367,34 @@ fn record_with(
     let mut sprites = std::mem::take(&mut state.sprites);
     let mut scenes = Vec::with_capacity(rasters.len() + 1);
     let mut raster_indices = Vec::with_capacity(rasters.len());
+    let mut paths_size = [0f32; 2];
     for raster in &rasters {
+        let side = scene.layers.frames[raster.layer].tile_size as f32;
+        let mut packer = PathPacker::new([side; 2]);
         raster_indices.push(plan_scene(
             &raster.scene,
             &mut scenes,
             &mut vertices,
             &mut sprites,
             Vec::new(),
+            &mut packer,
         ));
+        paths_size = [0, 1].map(|i| paths_size[i].max(packer.used[i]));
     }
     let path_batches = std::mem::take(&mut state.path_batches);
+    let mut packer = PathPacker::new([size.width.0 as f32, size.height.0 as f32]);
     plan_scene(
         scene,
         &mut scenes,
         &mut vertices,
         &mut sprites,
         path_batches,
+        &mut packer,
     );
+    paths_size = [0, 1].map(|i| paths_size[i].max(packer.used[i]));
+    if !vertices.is_empty() {
+        host.reserve_paths(paths_size[0] as u32, paths_size[1] as u32);
+    }
 
     let result = upload(host, &state.bind_groups, &scenes, &vertices, &sprites)
         .with_context(|| {
@@ -357,10 +443,12 @@ fn plan_paths(
     vertices: &mut Vec<PathRasterizationVertex>,
     sprites: &mut Vec<PathSprite>,
     path_batches: &mut Vec<PathBatch>,
+    packer: &mut PathPacker,
 ) {
     if scene.paths.is_empty() {
         return;
     }
+    packer.restart();
     let mut group_start = path_batches.len();
     for batch in scene.batches() {
         let PrimitiveBatch::Paths(range) = batch else {
@@ -373,11 +461,15 @@ fn plan_paths(
 
         let first_vertex = vertices.len() as u32;
         let mut union = first_path.clipped_bounds();
+        for path in &paths[1..] {
+            union = union.union(&path.clipped_bounds());
+        }
+        let (shift, new_pass) = packer.place(union);
         for path in paths {
-            let bounds = path.clipped_bounds();
-            union = union.union(&bounds);
+            let mut bounds = path.clipped_bounds();
+            bounds.origin = bounds.origin + shift;
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
-                xy_position: v.xy_position,
+                xy_position: v.xy_position + shift,
                 st_position: v.st_position,
                 color: path.color,
                 bounds,
@@ -388,24 +480,22 @@ fn plan_paths(
         if paths.last().map(|p| &p.order) == Some(&first_path.order) {
             sprites.extend(paths.iter().map(|p| PathSprite {
                 bounds: p.clipped_bounds(),
+                shift,
             }));
         } else {
-            sprites.push(PathSprite { bounds: union });
+            sprites.push(PathSprite {
+                bounds: union,
+                shift,
+            });
         }
 
-        let near = union.dilate(ScaledPixels(PATH_BATCH_MARGIN));
-        let group = &path_batches[group_start..];
-        if group.is_empty()
-            || group.len() >= MAX_GROUP_PATH_BATCHES
-            || group.iter().any(|batch| near.intersects(&batch.bounds))
-        {
+        if new_pass {
             close_group(&mut path_batches[group_start..]);
             group_start = path_batches.len();
         }
         path_batches.push(PathBatch {
             vertices: first_vertex..vertices.len() as u32,
             sprites: first_sprite..sprites.len() as u32,
-            bounds: union,
             group: None,
         });
     }
@@ -633,11 +723,7 @@ fn record(
             clear: Some(clear),
             label: "main_pass",
             globals: target.globals_bind_group,
-            path_targets: PathTargets {
-                globals: target.path_globals_bind_group,
-                intermediate: target.path_intermediate_view,
-                msaa: target.path_msaa_view,
-            },
+            path_targets: PathTargets::of(target),
             graph: &graph,
         },
     );
@@ -659,13 +745,23 @@ pub(crate) struct SceneDraw<'a> {
     pub(crate) graph: &'a DrawGraph<'a>,
 }
 
-/// What a scene's paths are rasterized with: the globals and the
-/// intermediate texture, both sized like the texture the scene is drawn into.
+/// What a scene's paths are rasterized with: the intermediate texture and the
+/// globals of its size (LIMUSIC: the frame's one pair, for tiles too).
 #[derive(Clone, Copy)]
 pub(crate) struct PathTargets<'a> {
     pub(crate) globals: &'a wgpu::BindGroup,
     pub(crate) intermediate: Option<&'a wgpu::TextureView>,
     pub(crate) msaa: Option<&'a wgpu::TextureView>,
+}
+
+impl<'a> PathTargets<'a> {
+    pub(crate) fn of(target: &FrameTarget<'a>) -> Self {
+        Self {
+            globals: target.path_globals_bind_group,
+            intermediate: target.path_intermediate_view,
+            msaa: target.path_msaa_view,
+        }
+    }
 }
 
 struct DrawStep<'a> {
