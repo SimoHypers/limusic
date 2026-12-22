@@ -313,11 +313,15 @@ impl WgpuContext {
         );
         let backend = WgpuBackend::Native(adapter.get_info().backend);
 
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+        crate::fast::dynamic_textures::init_upload_platform(&device, &queue, color_texture_format);
+
         Self {
             instance,
             adapter,
-            device: Arc::new(device),
-            queue: Arc::new(queue),
+            device,
+            queue,
             backend,
             dual_source_blending,
             color_texture_format,

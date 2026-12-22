@@ -2367,6 +2367,7 @@ impl WgpuRenderer {
         let context = ctx_ref.as_ref().expect("context should exist");
 
         self.state = RendererState::Released;
+        crate::fast::dynamic_textures::handle_device_lost(context);
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;

@@ -22,6 +22,7 @@
 
 use anyhow::{Context as _, Result};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{
         Arc,
@@ -31,8 +32,8 @@ use std::{
 
 use crate::fast::layers::scene::LAYER_TILE_TEXTURE_BASE;
 use crate::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, Pixels, PolychromeSprite,
-    TileId, Window, point,
+    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, Corners, DevicePixels, Pixels,
+    PolychromeSprite, TileId, Window, point,
 };
 
 /// Bytes per pixel of a dynamic texture: BGRA8, matching the scene's
@@ -345,6 +346,7 @@ pub(crate) fn mark_written(texture: DynamicTexture) -> Result<()> {
 pub(crate) fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
+    corner_radii: Corners<Pixels>,
     texture: DynamicTexture,
 ) -> Result<()> {
     window.invalidator.debug_assert_paint();
@@ -365,13 +367,16 @@ pub(crate) fn paint(
             size: texture_size,
         },
     };
+    let corner_radii = corner_radii
+        .clamp_radii_for_quad_size(bounds.size)
+        .scale(window.scale_factor());
     window.next_frame.scene.insert_primitive(PolychromeSprite {
         order: 0,
         pad: painted_version(texture.id),
         grayscale: false.into(),
         bounds: window.snap_bounds(bounds),
         content_mask: window.snapped_content_mask(),
-        corner_radii: Default::default(),
+        corner_radii,
         tile,
         opacity: window.element_opacity(),
     });
@@ -458,7 +463,17 @@ impl Window {
         bounds: Bounds<Pixels>,
         texture: DynamicTexture,
     ) -> Result<()> {
-        paint(self, bounds, texture)
+        paint(self, bounds, Corners::default(), texture)
+    }
+
+    /// LIMUSIC: paints a dynamic texture clipped to rounded corners.
+    pub fn paint_dynamic_texture_rounded(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        texture: DynamicTexture,
+    ) -> Result<()> {
+        paint(self, bounds, corner_radii, texture)
     }
 
     /// Releases a mutable texture and its GPU memory.
@@ -477,12 +492,12 @@ fn live_size(id: DynamicTextureId) -> Result<crate::Size<DevicePixels>> {
 
 /// Validates a sub-region against the texture's size and returns its rows
 /// tightly packed.
-fn validate_region(
+fn validate_region<'a>(
     texture_size: crate::Size<DevicePixels>,
     bounds: Bounds<DevicePixels>,
-    bytes: &[u8],
+    bytes: &'a [u8],
     bytes_per_row: u32,
-) -> Result<Vec<u8>> {
+) -> Result<Cow<'a, [u8]>> {
     // i64 arithmetic: the caller's bounds are untrusted, and the i32 sums of
     // origin and size must not wrap before they are compared.
     let (origin_x, origin_y) = (bounds.origin.x.0 as i64, bounds.origin.y.0 as i64);
@@ -527,14 +542,19 @@ fn checked_payload_len(height: usize, stride: usize, row_bytes: usize) -> Result
         .context("dynamic texture payload size overflow")
 }
 
-/// Repacks strided rows into tightly packed rows.
-fn pack_rows(bytes: &[u8], stride: usize, row_bytes: usize, height: usize) -> Vec<u8> {
-    let mut packed = Vec::with_capacity(row_bytes * height);
+/// Repacks strided rows into tightly packed rows, borrowing directly when rows
+/// already have no padding.
+fn pack_rows(bytes: &[u8], stride: usize, row_bytes: usize, height: usize) -> Cow<'_, [u8]> {
+    let total = row_bytes * height;
+    if stride == row_bytes {
+        return Cow::Borrowed(&bytes[..total]);
+    }
+    let mut packed = Vec::with_capacity(total);
     for row in 0..height {
         let start = row * stride;
         packed.extend_from_slice(&bytes[start..start + row_bytes]);
     }
-    packed
+    Cow::Owned(packed)
 }
 
 #[cfg(test)]
