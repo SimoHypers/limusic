@@ -251,7 +251,11 @@ for run in "$RUN_LINUX" "$RUN_WIN" "$RUN_MAC"; do
     CI_OK=0
     continue
   fi
-  gh run watch "$run" --repo "$REPO" --exit-status || CI_OK=0
+  until gh run watch "$run" --repo "$REPO" --exit-status; do
+    # A macOS job GitHub had no Mac for is asked for again by mac-retry.yml: watch that attempt too.
+    sleep 60
+    [ "$(gh api "repos/$REPO/actions/runs/$run" --jq .status)" != completed ] || { CI_OK=0; break; }
+  done
 done
 
 echo "==> Verifying the published release…"
