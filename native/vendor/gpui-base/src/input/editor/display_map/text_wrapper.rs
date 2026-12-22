@@ -967,6 +967,8 @@ pub(crate) struct LineLayout {
     /// Whether any run of this line carries a background color, so [`Self::paint_background`]
     /// can skip the glyph walk for the common case of a line without highlights.
     has_background: bool,
+    /// LIMUSIC: whether this is an empty line in text that reads right to left.
+    empty_right_to_left: bool,
 }
 
 impl LineLayout {
@@ -979,7 +981,15 @@ impl LineLayout {
             whitespace_chars: Vec::new(),
             whitespace_indicators: None,
             has_background: false,
+            empty_right_to_left: false,
         }
+    }
+
+    /// LIMUSIC: record that the line has no text of its own to tell its direction by, and follows
+    /// text that reads right to left.
+    pub(crate) fn empty_right_to_left(mut self, right_to_left: bool) -> Self {
+        self.empty_right_to_left = right_to_left;
+        self
     }
 
     /// Record whether any run of this line carries a background color.
@@ -1080,9 +1090,8 @@ impl LineLayout {
         let mut acc_len = 0;
         let mut offset_y = px(0.);
 
-        let x_offset = last_layout.alignment_offset(self.longest_width);
-
         for (i, line) in self.wrapped_lines.iter().enumerate() {
+            let x_offset = last_layout.alignment_offset(self, line.width);
             let is_last = i + 1 == self.wrapped_lines.len();
 
             let matches = if line.len == 0 {
@@ -1114,9 +1123,11 @@ impl LineLayout {
 
     /// LIMUSIC: whether the line reads right to left.
     pub(crate) fn right_to_left(&self) -> bool {
-        self.wrapped_lines
-            .first()
-            .is_some_and(InputLine::right_to_left)
+        self.empty_right_to_left
+            || self
+                .wrapped_lines
+                .first()
+                .is_some_and(InputLine::right_to_left)
     }
 
     /// Get the closest index for the given x in this line layout.
@@ -1126,10 +1137,10 @@ impl LineLayout {
     /// reports the caret affinity that a wrap boundary needs.
     pub(crate) fn closest_index_for_x(&self, x: Pixels, last_layout: &LastLayout) -> usize {
         let mut acc_len = 0;
-        let x_offset = last_layout.alignment_offset(self.longest_width);
-        let x = x - x_offset;
+        let field_x = x;
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
+            let x = field_x - last_layout.alignment_offset(self, line.width);
             let line_indent = self.line_indent(i);
             // LIMUSIC: right of a right-to-left line is before its first letter, not after its last.
             if x <= line_indent + line.width || line.right_to_left() {
@@ -1152,11 +1163,11 @@ impl LineLayout {
     ) -> Option<(usize, usize, Pixels)> {
         let mut offset = 0;
         let mut line_top = px(0.);
-        let x_offset = last_layout.alignment_offset(self.longest_width);
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let line_bottom = line_top + last_layout.line_height;
             if pos.y >= line_top && pos.y < line_bottom {
+                let x_offset = last_layout.alignment_offset(self, line.width);
                 return Some((i, offset, pos.x - x_offset - self.line_indent(i)));
             }
 
@@ -1842,6 +1853,7 @@ mod tests {
             cursor_bounds: None,
             text_align: TextAlign::Left,
             content_width: px(0.),
+            right_edge: None,
         }
     }
 
@@ -2149,6 +2161,7 @@ mod tests {
             cursor_bounds: None,
             text_align: TextAlign::Left,
             content_width: px(0.),
+            right_edge: None,
         };
 
         assert_eq!(
