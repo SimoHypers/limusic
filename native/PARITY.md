@@ -60,7 +60,8 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       macOS keeps its first window minimum (D103)
 - [ ] A minimized window during a music video on X11, Windows and macOS (D44)
 - [ ] Tray, launch at login (and into the tray) and the system title bar on Windows and macOS:
-      built (59e7e396), never run (D117, D118)
+      built (59e7e396), never run (D117, D118). Launch at login on Windows did not start in beta.2
+      (a tester, 2026-12-22: the entry held a `\\?\` path); fixed, waiting on a tester
 
 ## Foundation and shell
 
