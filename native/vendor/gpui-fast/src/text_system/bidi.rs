@@ -230,6 +230,14 @@ impl PlacedLine {
         })
     }
 
+    /// How wide the text on `row` is, in a line that has right-to-left text.
+    pub(crate) fn row_width(&self, row: usize) -> Pixels {
+        self.bidi
+            .as_ref()
+            .and_then(|bidi| bidi.rows.get(row))
+            .map_or(self.width, |row| row.right - row.left)
+    }
+
     pub(crate) fn bidi(&self) -> Option<&Bidi> {
         self.bidi.as_deref()
     }
