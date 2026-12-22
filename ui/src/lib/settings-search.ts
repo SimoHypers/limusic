@@ -66,6 +66,22 @@ const TABLE: [SettingsTab, K | null, Row[]][] = [
 			['settings.general.system_titlebar', 'settings.general.system_titlebar_hint']
 		]
 	],
+	[
+		'general',
+		'settings.sections.titlebar',
+		[
+			['settings.general.titlebar_logo', 'settings.general.titlebar_logo_hint'],
+			['settings.general.titlebar_nav', 'settings.general.titlebar_nav_hint'],
+			['settings.general.titlebar_title', 'settings.general.titlebar_title_hint'],
+			['settings.general.titlebar_account', 'settings.general.titlebar_account_hint'],
+			['settings.general.titlebar_link', 'settings.general.titlebar_link_hint'],
+			['settings.general.titlebar_listen_together', 'settings.general.titlebar_listen_together_hint'],
+			['settings.general.titlebar_discord', 'settings.general.titlebar_discord_hint'],
+			['settings.general.titlebar_lastfm', 'settings.general.titlebar_lastfm_hint'],
+			['settings.general.titlebar_theater', 'settings.general.titlebar_theater_hint'],
+			['settings.general.titlebar_mini', 'settings.general.titlebar_mini_hint']
+		]
+	],
 
 	[
 		'themes',
