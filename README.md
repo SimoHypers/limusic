@@ -112,7 +112,7 @@ Discord.
 - Adaptive colors from the playing cover
 - Material You, or your wallpaper's colors through Matugen, wallust or pywal
 - A custom app icon
-- Twenty-six languages, more on [Weblate](https://hosted.weblate.org/projects/limusic/)
+- Twenty-seven languages, more on [Weblate](https://hosted.weblate.org/projects/limusic/)
 
 </td>
 </tr>
@@ -299,7 +299,7 @@ who host it free for libre projects.
   <img src="https://hosted.weblate.org/widget/limusic/ui/multi-auto.svg" alt="Translation status">
 </a>
 
-Twenty-six languages ship in the app today, and the badge above shows everything
+Twenty-seven languages ship in the app today, and the badge above shows everything
 else in flight.
 
 **Translate on Weblate, not in a pull request.** Weblate keeps its own copy of

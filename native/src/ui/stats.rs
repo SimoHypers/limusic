@@ -5,6 +5,7 @@
 //! Rust counts (`limusic_core::stats`); this owns the calendar, the system's local one, as
 //! `stats.ts` does for the web. Its functions are at the bottom, with `stats.check.ts`'s cases.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::fmt::Write as _;
@@ -750,10 +751,16 @@ fn activity(s: &Stats, range: Range, dates: &Dates, rise: f32, cx: &App) -> AnyE
     let thin = n > 40;
     let r = px(if thin { 2. } else { 5. });
     let fill = if thin { 0.8 } else { 0.7 };
-    // A label every few bars, counted back from today so the newest is always named.
-    let step = n.div_ceil(if monthly { 12 } else { 7 }).max(1);
     let years =
         chart.first().zip(chart.last()).is_some_and(|(a, b)| a.date.year() != b.date.year());
+    // A label every few bars, counted back from today so the newest is always named. A month
+    // written whole with its year needs the room of two.
+    let labels = match (monthly, years && whole_names(dates.loc)) {
+        (true, true) => 6,
+        (true, false) => 12,
+        (false, _) => 7,
+    };
+    let step = n.div_ceil(labels).max(1);
     let plot = div().h(px(PLOT_H)).flex().children(chart.iter().enumerate().map(|(i, b)| {
         let strong = peak.is_none_or(|p| p == i);
         let (date, secs, dates) = (b.date, b.secs, *dates);
@@ -1250,9 +1257,10 @@ fn heatmap(hours: &[i64], dates: &Dates, vw: f32, cx: &App) -> Div {
         primary.opacity(0.75),
         primary,
     ];
+    let day_w = px(if whole_names(dates.loc) { 56. } else { DAY_W });
     let label = |text: String| {
         div()
-            .w(px(DAY_W))
+            .w(day_w)
             .flex_none()
             .pr_2()
             .text_xs()
@@ -1286,7 +1294,7 @@ fn heatmap(hours: &[i64], dates: &Dates, vw: f32, cx: &App) -> Div {
         div().flex().items_center().gap(gap).child(label(dates.weekday(d, false))).child(cells)
     });
     // Each label sits under six cells (and the five gaps between them), as `col-span-6` puts it.
-    let clock = div().pt_1().flex().gap(gap).child(div().w(px(DAY_W)).flex_none()).children(
+    let clock = div().pt_1().flex().gap(gap).child(div().w(day_w).flex_none()).children(
         [0u32, 6, 12, 18].map(|h| {
             div()
                 .flex_1()
@@ -1715,11 +1723,22 @@ impl Dates {
     }
 }
 
+/// Whether a language writes its days and months whole where others shorten them. Arabic does:
+/// glibc cuts its names to their first letters, which nobody writes.
+fn whole_names(loc: Locale) -> bool {
+    matches!(loc, Locale::ar_EG)
+}
+
 /// `d` in `f`, or the ISO date should chrono fail to write it. Runs of spaces close up: some of
 /// glibc's short names are padded ("nov  ").
 fn render(d: NaiveDate, f: &str, loc: Locale) -> String {
+    let f = if whole_names(loc) {
+        Cow::Owned(f.replace("%b", "%B").replace("%a", "%A"))
+    } else {
+        Cow::Borrowed(f)
+    };
     let mut s = String::new();
-    if write!(s, "{}", d.format_localized(f, loc)).is_err() {
+    if write!(s, "{}", d.format_localized(&f, loc)).is_err() {
         s = d.format("%Y-%m-%d").to_string();
     }
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1753,6 +1772,7 @@ fn locale(lang: &str) -> Locale {
         "et" => "et_EE",
         "th" => "th_TH",
         "bg" => "bg_BG",
+        "ar" => "ar_EG",
         _ => "en_US",
     };
     Locale::try_from(id).unwrap_or(Locale::en_US)
@@ -1879,5 +1899,10 @@ mod tests {
             ]
         );
         assert_eq!(Dates::new("de").hour(9), "09:00");
+        let ar = Dates::new("ar");
+        assert_eq!(ar.full(d), "22 نوفمبر 2026");
+        assert_eq!(ar.medium(d), ar.full(d));
+        assert_eq!(ar.month_short(d, false), "نوفمبر");
+        assert_eq!(ar.weekday(0, false), "الأحد");
     }
 }

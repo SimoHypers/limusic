@@ -157,11 +157,6 @@ fn line_at(lines: &[LyricLine], ms: f64) -> isize {
     at
 }
 
-/// Text in a right-to-left script: its words run from the right.
-fn is_rtl(s: &str) -> bool {
-    s.chars().any(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'))
-}
-
 /// How the words are drawn: lit in the foreground, unsung in the foreground 55% of the way to the
 /// background, mixed in Oklab (`DIM` in lyricmotion.ts), both opaque. With the accent colour on,
 /// lit is the theme's primary a fifth of the way to the foreground, so it reads on any theme and
@@ -778,7 +773,7 @@ impl Render for LyricsView {
                     // size's do: growing, a line moves nothing around it.
                     let k = if still { 1. } else { motion::lerp(0.96, 1., on) };
                     let far = v.far;
-                    let right = far || is_rtl(text);
+                    let right = far || gpui::reads_right_to_left(text);
                     // The line being sung takes the accent; a line lit by the pointer stays plain.
                     let plain = motion::mix(muted, fg, lit_t);
                     let color = if on > 0. && ink.lit != fg {
@@ -962,7 +957,7 @@ impl Render for LyricsView {
                     div()
                         .w_full()
                         .when(expanded, |d| d.max_w(px(768.)).mx_auto())
-                        .when(is_rtl(text), |d| d.text_right())
+                        .when(gpui::reads_right_to_left(text), |d| d.text_right())
                         .child(text.to_owned())
                         .children(line.romanized.as_deref().filter(|_| show_rom).map(|r| {
                             div()
@@ -1229,7 +1224,6 @@ mod tests {
         assert_eq!(sweep::progress(&w, 0.), 0.);
         let ink = Ink::new(gpui::black(), gpui::white(), true, false);
         assert!(sweep::busy(&[w.clone()], 1999., &ink) && !sweep::busy(&[w], 2100., &ink));
-        assert!(is_rtl("نمشي معًا") && !is_rtl("Morning light"));
     }
 
     /// Lines 48 px apart, glides started one after another as fast lines come: at every moment
