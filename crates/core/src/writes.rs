@@ -124,6 +124,9 @@ async fn rate_with(
 /// The most songs [`unlike_many`] takes at once.
 pub const UNLIKE_MAX: usize = 50;
 
+/// What [`unlike_many`] answers when someone else was signed in, or nobody, before it was done.
+pub const SWITCHED: &str = "switched";
+
 /// Take the like back off several songs (Remove over ticked rows of Liked Music, which YouTube
 /// edits only through ratings: one request a song). They go through the import's gate, a few
 /// seconds apart and none while YouTube is pushing back, so clearing out a list never looks like a
@@ -136,10 +139,18 @@ pub async fn unlike_many(
         Ok(client) => client,
         Err(e) => return (video_ids, Some(e)),
     };
+    // The songs wait minutes for their turn, and a switch meanwhile would unlike them on the other
+    // account.
+    let who = || {
+        let cookie = state.it.cookie();
+        (state.it.data_sync_id(), cookie.as_deref().and_then(crate::db::account_key))
+    };
+    let account = who();
     // The caller keeps to the cap; anything past it stays liked rather than going out.
     let mut left = video_ids.split_off(video_ids.len().min(UNLIKE_MAX));
     for (i, id) in video_ids.iter().enumerate() {
         let sent = match crate::import::paced_write(state).await {
+            Ok(()) if who() != account => Err(SWITCHED.to_owned()),
             Ok(()) => rate_with(state, client, id, Rating::Indifferent)
                 .await
                 .map_err(|e| crate::import::refused(state, e)),

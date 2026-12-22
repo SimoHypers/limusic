@@ -1087,8 +1087,12 @@ impl DetailPage {
         let job = limusic_core::rt::spawn(async move { writes::unlike_many(&st, sent).await });
         cx.spawn(async move |this, cx| {
             let (left, why) = job.await.unwrap_or_else(|e| (ids, Some(e.to_string())));
+            // The likes and the library are another account's by now: theirs stay as they are.
+            let switched = why.as_deref() == Some(writes::SWITCHED);
             cx.update(|cx| {
-                super::rating::show(&left, Rating::Like, cx);
+                if !switched {
+                    super::rating::show(&left, Rating::Like, cx);
+                }
                 super::rating::reindex(cx);
                 let _ = this.update(cx, |this, cx| {
                     this.removing = false;
@@ -1106,12 +1110,14 @@ impl DetailPage {
                 });
                 let (st, library) = (nav::state(cx), cx.global::<nav::Ui>().library.clone());
                 library.update(cx, |l, cx| {
-                    if l.bump_track_count(&st, LIKED_MUSIC_ID, left.len() as i64 - n as i64) {
+                    let gone = n as i64 - left.len() as i64;
+                    if !switched && l.bump_track_count(&st, LIKED_MUSIC_ID, -gone) {
                         cx.notify();
                     }
                 });
                 match why {
                     None => super::toast::success(cx, t("toasts.removed_from_liked")),
+                    Some(_) if switched => super::toast::error(cx, t("selection.unlike_switched")),
                     Some(e) => {
                         let e = super::import::error_text(&e, cx);
                         super::toast::error(cx, e)
@@ -1300,7 +1306,7 @@ impl DetailPage {
     /// is not where the bottom is.
     fn run_then(&mut self, failed: bool, cx: &mut Context<Self>) {
         let rest = matches!(&self.data, Some(Data::Playlist(p)) if p.continuation.is_some());
-        if self.then.is_empty() || (!failed && (rest || !self.ready())) {
+        if self.then.is_empty() || (!failed && (rest || self.resorting || !self.ready())) {
             return;
         }
         for then in std::mem::take(&mut self.then) {
@@ -1475,7 +1481,7 @@ impl DetailPage {
                                 this.select_all = false;
                                 this.held = None;
                                 this.relayout();
-                                if this.sorting() || this.walk {
+                                if this.sorting() || this.walk || !this.then.is_empty() {
                                     this.walk = true;
                                     this.load_more(cx);
                                 }
@@ -1499,6 +1505,8 @@ impl DetailPage {
                     self.walk = true;
                     self.load_more(cx);
                 }
+                // What waited on the request this pick replaced.
+                self.play_pending(false, cx);
             }
         }
         cx.notify();

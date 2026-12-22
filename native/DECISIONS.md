@@ -2892,7 +2892,8 @@ Amends D67's "the like is a mark, not a button"; builds D47's pill and D107's dr
   not stop them. A pen or a finger holds a row by its number; anywhere else on it the list scrolls.
 - Remove on Liked Music takes likes back one request a song through the import's gate
   (`writes::unlike_many`): seconds apart, none during a cooldown, fifty at most, stopping at the first
-  refusal with the rest back in the list. Several songs dropped on Liked Music at once are refused.
+  refusal, or when the account changes, with the rest back in the list. Several songs dropped on
+  Liked Music at once are refused.
 - What needs a whole long playlist (Scroll to bottom, Play next, Move to the bottom, a sorted queue)
   waits in one list, `DetailPage::then`, and runs when the last page is in. That walk asks for four
   pages at a time (`InnerTube::playlist_pages`), as the Tauri app's does.

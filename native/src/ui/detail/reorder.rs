@@ -7,7 +7,7 @@
 //! refuses); a row held at an edge keeps the list scrolling, long lists loading as they go.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -42,7 +42,8 @@ pub(super) struct Moves {
     /// Made while a request is in the air: they go out together after it.
     queue: Rc<RefCell<Vec<Move>>>,
     pub(super) sending: bool,
-    /// The songs in the order YouTube last took, to go back to if it refuses the next.
+    /// The songs in the order YouTube last took, to go back to if it refuses the next. Those that
+    /// came in since (a page, a song added) follow, as they came ([`record`]).
     settled: Vec<Option<String>>,
 }
 
@@ -270,8 +271,9 @@ impl DetailPage {
         let moves = rows.iter().filter_map(|&i| Some((handles[i].clone()?, next.clone())));
         self.moves.queue.borrow_mut().extend(moves);
         if !self.moves.sending {
-            self.moves.settled = handles;
+            self.moves.settled.clear();
         }
+        record(&mut self.moves.settled, &handles);
         self.permute(&order);
         let at = order.iter().position(|i| rows.contains(i)).unwrap_or(0);
         self.light(at..at + rows.len());
@@ -320,7 +322,9 @@ impl DetailPage {
                 match job.await.unwrap_or_else(|e| Err(e.to_string())) {
                     Ok(()) => {
                         let _ = this.update(cx, |this, _| {
-                            this.moves.settled = after.unwrap_or_default();
+                            let settled = &mut this.moves.settled;
+                            let was = std::mem::replace(settled, after.unwrap_or_default());
+                            record(settled, &was);
                         });
                         if is_local_playlist(&id) {
                             // Its cover is its first song's.
@@ -354,7 +358,7 @@ impl DetailPage {
         .detach();
     }
 
-    /// Back to the order YouTube has; songs it has not placed (a page that came in since) stay last.
+    /// Back to the order YouTube has; songs nothing has moved since they came in stay last.
     fn settle(&mut self, cx: &mut Context<Self>) {
         let was: std::collections::HashMap<_, _> =
             self.moves.settled.iter().enumerate().map(|(at, h)| (h, at)).collect();
@@ -465,9 +469,28 @@ pub(super) fn touch_layer(page: WeakEntity<DetailPage>) -> impl IntoElement {
     .size_full()
 }
 
+/// The songs of `seen` that `settled` lacks, after the ones it has, in the order given.
+fn record(settled: &mut Vec<Option<String>>, seen: &[Option<String>]) {
+    let have: HashSet<_> = settled.iter().cloned().collect();
+    settled.extend(seen.iter().filter(|h| !have.contains(*h)).cloned());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_move_leaves_songs_that_came_in_meanwhile_as_they_came() {
+        let songs = |s: &str| s.chars().map(|c| Some(c.to_string())).collect::<Vec<_>>();
+        // B went before A; C and D came in while that was sent, and D goes before C.
+        let mut settled = songs("AB");
+        record(&mut settled, &songs("BACD"));
+        assert_eq!(settled, songs("ABCD"), "what a refusal of the first goes back to");
+        // YouTube took the first.
+        let was = std::mem::replace(&mut settled, songs("BA"));
+        record(&mut settled, &was);
+        assert_eq!(settled, songs("BACD"), "and of the second");
+    }
 
     #[test]
     fn moved_rows_land_together_in_front_of_the_place() {
