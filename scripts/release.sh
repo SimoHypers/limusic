@@ -28,6 +28,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REPO="SimoHypers/limusic"
+# Once 2.0.0 is out, master is the new app's: LIMUSIC_RELEASE_BRANCH=classic for a fix to this one.
+# Its workflows mark it Latest, so then put 2.x back (RELEASING.md, section 9).
+BRANCH="${LIMUSIC_RELEASE_BRANCH:-master}"
 KEY="${TAURI_SIGNING_PRIVATE_KEY_FILE:-$HOME/.tauri/limusic.key}"
 NOTES="${1:-See the commit history for changes.}"
 
@@ -82,11 +85,11 @@ CARGO_VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
 git diff --quiet && git diff --cached --quiet \
   || die "uncommitted changes to tracked files. Commit or stash them first"
 
-# THE rule. `gh release create` creates the tag from whatever the REMOTE master points at, so
+# THE rule. `gh release create` creates the tag from whatever the REMOTE branch points at, so
 # releasing without pushing tags code the binaries were not built from.
-git fetch --quiet origin master
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] \
-  || die "HEAD ($(git rev-parse --short HEAD)) is not origin/master ($(git rev-parse --short origin/master)). Run: git push origin master"
+git fetch --quiet origin "$BRANCH"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$BRANCH")" ] \
+  || die "HEAD ($(git rev-parse --short HEAD)) is not origin/$BRANCH ($(git rev-parse --short "origin/$BRANCH")). Run: git push origin $BRANCH"
 
 ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
   || die "$TAG is already published. Bump the version"
@@ -99,13 +102,13 @@ git fetch --quiet origin master
 # A release is compared with releases only, so a 1.0.3 fix can ship while 1.1.0-rc.1 is out. A
 # rolled-back release counts although it was demoted to a prerelease: it is its tag that decides,
 # not the flag. An RC is compared with everything, so it lands above whatever the beta channel
-# already holds. The `beta` pointer's own tag is not a version and is skipped.
+# already holds. The `beta` pointer's own tag is not a version and is skipped, and v2. is the new app.
 HIGHEST=""
 while read -r v; do
   [ "$RC" = 1 ] || [[ "$v" != *-* ]] || continue
   if [ -z "$HIGHEST" ] || semver_gt "$v" "$HIGHEST"; then HIGHEST="$v"; fi
 done < <(gh release list --repo "$REPO" --limit 50 --json tagName --jq '.[].tagName' \
-  | sed -n 's/^v\([0-9]\)/\1/p')
+  | sed -n 's/^v\(1\.\)/\1/p')
 [ -z "$HIGHEST" ] || semver_gt "$VERSION" "$HIGHEST" \
   || die "$VERSION is not above the newest published release (${HIGHEST:-none}). Installed users would never be prompted"
 
@@ -165,6 +168,7 @@ PRE=(); [ "$RC" = 0 ] || PRE=(--prerelease)
 gh release create "$TAG" \
   --repo "$REPO" \
   --title "$TAG" \
+  --target "$BRANCH" \
   --notes "$NOTES" \
   --latest=false \
   "${PRE[@]}" \
