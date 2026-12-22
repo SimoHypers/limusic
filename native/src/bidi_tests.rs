@@ -30,6 +30,13 @@ struct Shaper {
 
 impl Shaper {
     fn new() -> Self {
+        // Not the platform's own: macOS makes one on the main thread only, which no test runs on,
+        // and a headless one on Windows shapes nothing.
+        #[cfg(target_os = "macos")]
+        let platform: Arc<dyn PlatformTextSystem> = Arc::new(gpui_apple::AppleTextSystem::new());
+        #[cfg(windows)]
+        let platform = gpui_windows::text_system().unwrap();
+        #[cfg(target_os = "linux")]
         let platform = gpui_platform::current_platform(true).text_system();
         let window = WindowTextSystem::new(Arc::new(TextSystem::new(platform.clone())));
         Shaper { platform, window }

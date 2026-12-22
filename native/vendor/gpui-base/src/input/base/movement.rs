@@ -46,28 +46,30 @@ impl<M: InputModeKind> InputBaseState<M> {
         offset == self.cursor() && self.cursor_line_end_affinity
     }
 
-    /// LIMUSIC: whether the line the cursor is on reads right to left, so that the Left keys go on
-    /// in its text and the Right keys go back.
-    pub(super) fn reads_right_to_left(&self) -> bool {
-        let row = self.text.offset_to_point(self.cursor()).row;
-        !self.masked && gpui::reads_right_to_left(&self.text.slice_line(row).to_string())
+    /// LIMUSIC: whether a Right key, or else a Left one, takes a caret at `offset` on in the text.
+    /// In a line that reads right to left it is the Left key that does.
+    fn goes_on(&self, offset: usize, right: bool) -> bool {
+        let row = self.text.offset_to_point(offset).row;
+        let right_to_left =
+            !self.masked && gpui::reads_right_to_left(&self.text.slice_line(row).to_string());
+        right != right_to_left
     }
 
     /// LIMUSIC: the character boundary a Left or a Right key takes a caret at `offset` to.
     pub(super) fn boundary_towards(&self, offset: usize, right: bool) -> usize {
-        if right == self.reads_right_to_left() {
-            self.previous_boundary(offset)
-        } else {
+        if self.goes_on(offset, right) {
             self.next_boundary(offset)
+        } else {
+            self.previous_boundary(offset)
         }
     }
 
     /// LIMUSIC: the word boundary a Left or a Right key takes a caret at `offset` to.
     pub(super) fn word_towards(&self, offset: usize, right: bool) -> usize {
-        if right == self.reads_right_to_left() {
-            self.previous_start_of_word_at(offset)
-        } else {
+        if self.goes_on(offset, right) {
             self.next_end_of_word_at(offset)
+        } else {
+            self.previous_start_of_word_at(offset)
         }
     }
 
@@ -316,53 +318,28 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reads_right_to_left() {
-            self.move_forward(window, cx);
-        } else {
-            self.move_back(window, cx);
-        }
+        self.move_towards(false, window, cx);
     }
 
-    fn move_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // With a lone cursor at the very start there is nowhere to move.
+    pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_towards(true, window, cx);
+    }
+
+    /// LIMUSIC: a Left or a Right key, for each cursor by the line it is on.
+    fn move_towards(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // With a lone cursor at the very start (or end) there is nowhere to move.
         // Propagate the keystroke so an ancestor (e.g. a navigable command
         // palette) can act on it. This is harmless when nothing is bound there.
         // With multiple cursors the others can still move, so only the
         // single-cursor case propagates.
-        if self.selections.is_single() && self.active_selection().is_empty() && self.cursor() == 0 {
-            cx.propagate();
-            return;
-        }
-
-        self.move_all_cursors(
-            |s, sel| {
-                let offset = if sel.is_empty() {
-                    s.previous_boundary(sel.cursor_offset())
-                } else {
-                    sel.start
-                };
-                (offset, s.preferred_column_for(offset), false)
-            },
-            None,
-            window,
-            cx,
-        );
-    }
-
-    pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reads_right_to_left() {
-            self.move_back(window, cx);
+        let edge = if self.goes_on(self.cursor(), right) {
+            self.text.len()
         } else {
-            self.move_forward(window, cx);
-        }
-    }
-
-    fn move_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Mirror `left`: a lone cursor at the end of the text has nowhere to
-        // move, so let the keystroke bubble to an ancestor.
+            0
+        };
         if self.selections.is_single()
             && self.active_selection().is_empty()
-            && self.cursor() == self.text.len()
+            && self.cursor() == edge
         {
             cx.propagate();
             return;
@@ -371,9 +348,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.move_all_cursors(
             |s, sel| {
                 let offset = if sel.is_empty() {
-                    s.next_boundary(sel.cursor_offset())
-                } else {
+                    s.boundary_towards(sel.cursor_offset(), right)
+                } else if s.goes_on(sel.cursor_offset(), right) {
                     sel.end
+                } else {
+                    sel.start
                 };
                 (offset, s.preferred_column_for(offset), false)
             },

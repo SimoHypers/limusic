@@ -12690,9 +12690,30 @@ mod tests {
                     let pieces = corners(4..10);
                     assert_eq!(pieces.len(), 2, "{pieces:?}");
                     assert!(pieces[0].top_right.x < pieces[1].top_left.x);
+                    assert_eq!(crate::input::element::outlines(&pieces).count(), 2);
                 });
             },
         );
+    }
+
+    /// LIMUSIC: with a cursor in a Hebrew line and one in an English line, each key takes both the
+    /// way it points.
+    #[gpui::test]
+    fn each_cursor_goes_the_way_its_own_line_reads(cx: &mut TestAppContext) {
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        setup_cursors(&mut cx, &view.input, "\u{5d0}\u{5d1}|\u{5d2}\nab|c");
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| state.focus(window, cx));
+        });
+        for (key, expected) in [
+            ("left", "\u{5d0}\u{5d1}\u{5d2}|\na|bc"),
+            ("right", "\u{5d0}\u{5d1}|\u{5d2}\nab|c"),
+            ("right", "\u{5d0}|\u{5d1}\u{5d2}\nabc|"),
+        ] {
+            cx.simulate_keystrokes(key);
+            assert_cursors(&mut cx, &view.input, expected);
+        }
     }
 
     #[test]

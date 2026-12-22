@@ -844,3 +844,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Look at a screen in a language the picker does not offer yet:** a debug build started with
   `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json` draws that file's strings. Dates and what YouTube
   sends keep following the language in Settings (2026-12-22).
+- **A test that shapes text asks the text system itself, not a headless platform** (`Shaper::new` in
+  `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test
+  runs, and on Windows its text system shapes nothing. On Linux it works, so a test written here
+  passes and then fails in CI (2026-12-22).

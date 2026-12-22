@@ -1092,9 +1092,7 @@ impl<M: InputModeKind> TextElement<M> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        // LIMUSIC: an outline takes in one stretch of each row. A row with right-to-left text can
-        // have several, so each one after a row's first starts an outline of its own.
-        for corners in corners.chunk_by(|a, b| a.top_left.y != b.top_left.y) {
+        for corners in outlines(&corners) {
             let points = frame_outline_points(corners);
             builder.move_to(origin + *points.first()?);
             for point in points.iter().skip(1) {
@@ -1217,24 +1215,27 @@ impl<M: InputModeKind> TextElement<M> {
                     };
                     let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
                     let corners = pad_frame_corners(&corners, px(1.));
-                    let points = frame_outline_points(&corners)
-                        .into_iter()
-                        .map(|point| origin + point)
-                        .collect::<Vec<_>>();
-                    let (stroke_width, points) =
-                        snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-                    let Some(first) = points.first().copied() else {
-                        continue;
-                    };
-                    let mut builder = gpui::PathBuilder::stroke(stroke_width);
-                    builder.move_to(first);
-                    for point in points.iter().skip(1) {
-                        builder.line_to(*point);
-                    }
-                    builder.close();
-                    if let Ok(path) = builder.build() {
-                        frames.push((path, color));
+                    for corners in outlines(&corners) {
+                        let points = frame_outline_points(corners)
+                            .into_iter()
+                            .map(|point| origin + point)
+                            .collect::<Vec<_>>();
+                        let (stroke_width, points) =
+                            snap_frame_outline(&points, px(1.), window.scale_factor());
+                        let points =
+                            clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                        let Some(first) = points.first().copied() else {
+                            continue;
+                        };
+                        let mut builder = gpui::PathBuilder::stroke(stroke_width);
+                        builder.move_to(first);
+                        for point in points.iter().skip(1) {
+                            builder.line_to(*point);
+                        }
+                        builder.close();
+                        if let Ok(path) = builder.build() {
+                            frames.push((path, color));
+                        }
                     }
                 }
             }
@@ -3019,6 +3020,15 @@ fn print_points_as_svg_path(
             println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
         }
     }
+}
+
+/// LIMUSIC: the parts of a range that are outlined on their own. An outline takes in one stretch of
+/// each row. A row with right-to-left text can have several, so each one after a row's first starts
+/// an outline of its own.
+pub(super) fn outlines(
+    corners: &[Corners<Point<Pixels>>],
+) -> impl Iterator<Item = &[Corners<Point<Pixels>>]> {
+    corners.chunk_by(|a, b| a.top_left.y != b.top_left.y)
 }
 
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {
