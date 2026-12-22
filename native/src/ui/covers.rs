@@ -4,7 +4,7 @@
 //! next sweep (drawn again, it is uploaded again in the same frame) and stays decoded while the
 //! newest ones fit in `KEEP`: a page you go back to finds its covers ready, and memory stops
 //! growing however long you browse. A sweep follows every page once its covers settle, so the
-//! GPU holds what is on screen once browsing stops (D132).
+//! GPU holds what is on screen once browsing stops (D133).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

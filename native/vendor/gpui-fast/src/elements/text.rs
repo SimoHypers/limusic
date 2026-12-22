@@ -841,10 +841,13 @@ impl TextLayout {
 
         for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
             let mut seen = 0;
-            for boundary in wrapped.layout.wrap_boundaries.iter() {
-                let index = wrapped.layout.unwrapped_layout.runs[boundary.run_ix].glyphs
-                    [boundary.glyph_ix]
-                    .index;
+            for (row, boundary) in wrapped.layout.wrap_boundaries.iter().enumerate() {
+                // LIMUSIC: a row of right-to-left text does not start with its leftmost glyph.
+                let line = &wrapped.layout.unwrapped_layout;
+                let index = line.bidi().map_or_else(
+                    || line.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index,
+                    |bidi| bidi.text_range(row).end,
+                );
 
                 accumulator.push_str(&wrapped.text[seen..index]);
                 accumulator.push('\n');

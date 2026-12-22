@@ -696,6 +696,27 @@ impl CosmicTextSystemState {
         font_size: Pixels,
         font_runs: &[FontRun],
     ) -> LineLayout {
+        // LIMUSIC: cosmic-text leaves out the number a right-to-left line opens with ("3 دقات"
+        // came out as "دقات"). Not when an invisible right-to-left mark opens it.
+        if opens_with_number_in_right_to_left(text) {
+            const MARK: &str = "\u{200F}";
+            let mut font_runs = SmallVec::<[FontRun; 4]>::from_slice(font_runs);
+            if let Some(first) = font_runs.iter_mut().find(|run| run.len > 0) {
+                first.len += MARK.len();
+                let mut layout =
+                    self.layout_line_no_separators(&format!("{MARK}{text}"), font_size, &font_runs);
+                for run in &mut layout.runs {
+                    run.glyphs.retain_mut(|glyph| {
+                        let kept = glyph.index >= MARK.len();
+                        glyph.index = glyph.index.saturating_sub(MARK.len());
+                        kept
+                    });
+                }
+                layout.runs.retain(|run| !run.glyphs.is_empty());
+                layout.len = text.len();
+                return layout;
+            }
+        }
         let mut attrs_list = AttrsList::new(&Attrs::new());
         let mut offs = 0;
         for run in font_runs {
@@ -814,9 +835,17 @@ impl CosmicTextSystemState {
                 continue;
             }
 
+            // LIMUSIC: Arabic and Hebrew fonts draw vowel marks, and often the dots of a letter, as
+            // glyphs of their own moved over it, which GPUI left at the letter's left edge.
+            // Left-to-right text stays where it was.
+            let offset = if glyph.level.is_rtl() {
+                point(glyph.x_offset, -glyph.y_offset) * glyph.font_size
+            } else {
+                point(0., 0.)
+            };
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
-                position: point(glyph.x.into(), glyph.y.into()),
+                position: point((glyph.x + offset.x).into(), (glyph.y + offset.y).into()),
                 index: glyph.start,
                 is_emoji,
             };
@@ -926,6 +955,12 @@ impl CosmicTextSystemState {
 #[inline(always)]
 fn is_paragraph_separator(character: char) -> bool {
     unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::B
+}
+
+/// LIMUSIC: whether `text` reads right to left but starts with a character that does not.
+fn opens_with_number_in_right_to_left(text: &str) -> bool {
+    gpui::reads_right_to_left(text)
+        && unicode_bidi::ParagraphBidiInfo::new(text, None).levels[0].is_ltr()
 }
 
 fn contains_paragraph_separator(text: &str) -> bool {

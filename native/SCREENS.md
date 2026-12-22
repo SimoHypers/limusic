@@ -19,9 +19,9 @@ why.
 
 | Crate | Version | Source to grep |
 |---|---|---|
-| GPUI | `gpui-fast` 0.1.15 (D81) | `~/.cargo/registry/src/index.crates.io-*/gpui-fast-0.1.15/src` |
+| GPUI | `gpui-fast` 0.1.15 (D81), vendored (`LIMUSIC`, D103, D132) | `native/vendor/gpui-fast/src` |
 | GPUI Kit | `gpui-component` 0.9.1, vendored, tabs patched (`LIMUSIC`) | `native/vendor/gpui-component/src` |
-| gpui-base | 0.9.1 (motion, transitions, unstyled slider) | `~/.cargo/registry/src/index.crates.io-*/gpui-base-0.9.1/src` |
+| gpui-base | 0.9.1 (motion, transitions, unstyled slider, text fields), vendored (`LIMUSIC`, D132) | `native/vendor/gpui-base/src` |
 
 gpui-kit.com and Longbridge's skills describe gpui-kit 0.12 (`gpui_kit::*`, `open_dialog`,
 `push_notification` on newer types). Names moved. Grep every method you have not seen in
@@ -834,6 +834,20 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   box starts 2 px in, so an offset worked out from the outer edge lands that much too low and too
   far right (Material You's switch thumb, 2026-12-22). A round thumb centred in an even box also
   takes an even size: quads snap to whole pixels, and an odd one sits off centre.
+- **A glyph's place in a line is not its letter's place in the text.** In Arabic and Hebrew the next
+  glyph can be the letter before, or a dot over the same one. Painting text by hand (the lyric
+  sweep), go by `glyph.index` and give a letter the room up to the next glyph with another index
+  (D132, 2026-12-22).
+- **Which way a text reads is the text's own, not the interface's:** `gpui::reads_right_to_left`
+  (its first letter). Never set a direction or an alignment on a title because of the language of
+  the app (D132, 2026-12-22).
+- **Look at a screen in a language the picker does not offer yet:** a debug build started with
+  `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json` draws that file's strings. Dates and what YouTube
+  sends keep following the language in Settings (2026-12-22).
+- **A test that shapes text asks the text system itself, not a headless platform** (`Shaper::new` in
+  `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test
+  runs, and on Windows its text system shapes nothing. On Linux it works, so a test written here
+  passes and then fails in CI (2026-12-22).
 - **Never keep a baked picture in a table of your own.** GPUI's atlas holds an image until
   `drop_image`, so emptying the table frees the heap half and leaks the GPU half. Bake through
-  `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D132).
+  `covers::bake` (made from a cover) or hand it to `covers::release` when its view goes (D133).

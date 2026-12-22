@@ -6,6 +6,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+#[cfg(test)]
+mod bidi_tests;
 mod front;
 mod hotkeys;
 mod i18n;

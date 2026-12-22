@@ -1,8 +1,8 @@
 // Modified by Longbridge for gpui-fast.
 use crate::{
-    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
-    WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+    App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, PlacedLine, Point,
+    RenderGlyphParams, Result, SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window,
+    WrapBoundary, WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -44,7 +44,7 @@ pub struct DecorationRun {
 pub struct ShapedLine {
     #[deref]
     #[deref_mut]
-    pub(crate) layout: Arc<LineLayout>,
+    pub(crate) layout: Arc<PlacedLine>,
     /// The text that was shaped for this line.
     pub text: SharedString,
     pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
@@ -94,14 +94,26 @@ impl ShapedLine {
     /// as text b (e.g. rendering invisibles).
     pub fn with_len(mut self, len: usize) -> Self {
         let layout = self.layout.as_ref();
-        self.layout = Arc::new(LineLayout {
-            font_size: layout.font_size,
-            width: layout.width,
-            ascent: layout.ascent,
-            descent: layout.descent,
-            runs: layout.runs.clone(),
-            len,
-        });
+        self.layout = Arc::new(
+            LineLayout {
+                font_size: layout.font_size,
+                width: layout.width,
+                ascent: layout.ascent,
+                descent: layout.descent,
+                runs: layout.runs.clone(),
+                len,
+            }
+            .into(),
+        );
+        self
+    }
+
+    /// LIMUSIC: the line as a row of a paragraph that reads right to left, or left to right,
+    /// which its own first letter may not tell.
+    pub fn in_paragraph(mut self, right_to_left: bool) -> Self {
+        if self.layout.right_to_left() != right_to_left {
+            self.layout = Arc::new(self.layout.in_paragraph(&self.text, right_to_left));
+        }
         self
     }
 
@@ -192,7 +204,7 @@ impl ShapedLine {
     ///   split into two with adjusted lengths.
     /// - `font_size`, `ascent`, and `descent` are copied to both halves.
     pub fn split_at(&self, byte_index: usize) -> (ShapedLine, ShapedLine) {
-        let (left_layout, right_layout) = self.layout.split_at(byte_index);
+        let (left_layout, right_layout) = self.layout.split_at(&self.text, byte_index);
 
         // Partition decoration runs. A run straddling the boundary is split into two.
         let mut left_decorations = SmallVec::new();
@@ -361,14 +373,17 @@ impl<'a> ShapedLineCursor<'a> {
         self.byte_index = byte_index;
         self.x_offset = next_x;
         ShapedLine {
-            layout: Arc::new(LineLayout {
-                font_size: self.line.layout.font_size,
-                width: next_x - previous_x,
-                ascent: self.line.layout.ascent,
-                descent: self.line.layout.descent,
-                runs,
-                len: byte_index - previous_index,
-            }),
+            layout: Arc::new(
+                LineLayout {
+                    font_size: self.line.layout.font_size,
+                    width: next_x - previous_x,
+                    ascent: self.line.layout.ascent,
+                    descent: self.line.layout.descent,
+                    runs,
+                    len: byte_index - previous_index,
+                }
+                .into(),
+            ),
             text: SharedString::new(&self.line.text[previous_index..byte_index]),
             decoration_runs: decorations,
         }
@@ -549,8 +564,11 @@ fn paint_line(
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
-        let mut decoration_runs = decoration_runs.iter();
+        let all_decoration_runs = decoration_runs;
+        let mut decoration_runs = all_decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        // LIMUSIC: right-to-left text steps back through the runs, so where one starts counts too.
+        let mut run_start = 0;
         let mut run_end = 0;
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
@@ -595,7 +613,7 @@ fn paint_line(
                             underline_style,
                             window,
                         );
-                        if glyph.index < run_end {
+                        if glyph.index >= run_start && glyph.index < run_end {
                             underline_origin.x = origin.x;
                             underline_origin.y += line_height;
                         } else {
@@ -613,7 +631,7 @@ fn paint_line(
                             glyph_origin.x - strikethrough_origin.x,
                             strikethrough_style,
                         );
-                        if glyph.index < run_end {
+                        if glyph.index >= run_start && glyph.index < run_end {
                             strikethrough_origin.x = origin.x;
                             strikethrough_origin.y += line_height;
                         } else {
@@ -636,6 +654,10 @@ fn paint_line(
                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
                     None;
                 let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
+                if glyph.index < run_start {
+                    decoration_runs = all_decoration_runs.iter();
+                    (run_start, run_end) = (0, 0);
+                }
                 if glyph.index >= run_end {
                     let mut style_run = decoration_runs.next();
 
@@ -650,12 +672,16 @@ fn paint_line(
 
                     if let Some(style_run) = style_run {
                         let style_run_start = run_end;
+                        run_start = run_end;
                         if let Some((_, underline_style, underline_range)) = &mut current_underline
                         {
                             if style_run.underline.as_ref() != Some(underline_style) {
                                 finished_underline = current_underline.take();
                             } else {
-                                underline_range.end = style_run_start + style_run.len as usize;
+                                underline_range.start = underline_range.start.min(style_run_start);
+                                underline_range.end = underline_range
+                                    .end
+                                    .max(style_run_start + style_run.len as usize);
                             }
                         }
                         if let Some(run_underline) = style_run.underline.as_ref() {
@@ -820,8 +846,11 @@ fn paint_line_background(
         wrap_boundaries,
     );
     window.paint_layer(line_bounds, |window| {
-        let mut decoration_runs = decoration_runs.iter();
+        let all_decoration_runs = decoration_runs;
+        let mut decoration_runs = all_decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        // LIMUSIC: right-to-left text steps back through the runs, so where one starts counts too.
+        let mut run_start = 0;
         let mut run_end = 0;
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
         let text_system = cx.text_system().clone();
@@ -858,7 +887,7 @@ fn paint_line_background(
                             },
                             *background_color,
                         ));
-                        if glyph.index < run_end {
+                        if glyph.index >= run_start && glyph.index < run_end {
                             background_origin.x = origin.x;
                             background_origin.y += line_height;
                         } else {
@@ -879,6 +908,10 @@ fn paint_line_background(
                 prev_glyph_position = glyph.position;
 
                 let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
+                if glyph.index < run_start {
+                    decoration_runs = all_decoration_runs.iter();
+                    (run_start, run_end) = (0, 0);
+                }
                 if glyph.index >= run_end {
                     let mut style_run = decoration_runs.next();
 
@@ -892,6 +925,7 @@ fn paint_line_background(
                     }
 
                     if let Some(style_run) = style_run {
+                        run_start = run_end;
                         if let Some((_, background_color)) = &mut current_background
                             && style_run.background_color.as_ref() != Some(background_color)
                         {
@@ -1046,7 +1080,7 @@ mod tests {
             .collect();
 
         ShapedLine {
-            layout: Arc::new(LineLayout {
+            layout: Arc::new(PlacedLine::from(LineLayout {
                 font_size: px(16.0),
                 width: px(width),
                 ascent: px(12.0),
@@ -1056,7 +1090,7 @@ mod tests {
                     glyphs: shaped_glyphs,
                 }],
                 len: text.len(),
-            }),
+            })),
             text: SharedString::new(text),
             decoration_runs: SmallVec::from(decorations.to_vec()),
         }
@@ -1434,6 +1468,64 @@ mod tests {
         });
     }
 
+    /// LIMUSIC: the letters of a link in a wrapped right-to-left line are painted out of text
+    /// order, and keep the link's style.
+    #[gpui::test]
+    fn right_to_left_text_keeps_its_styles(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            UnderlineHandlerTestView(Rc::new(|window, cx| {
+                // Three words of three letters, the middle one a link. Two of them fit a row.
+                let word = "\u{5d0}\u{5d1}\u{5d2}";
+                let text = SharedString::from(format!("{word} {word} {word}"));
+                let run = |len, link: bool| TextRun {
+                    len,
+                    font: font(".ZedMono"),
+                    color: black(),
+                    underline: link.then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(black()),
+                        wavy: false,
+                    }),
+                    ..TextRun::default()
+                };
+                let runs = [run(7, false), run(6, true), run(7, false)];
+                let letter = window
+                    .text_system()
+                    .shape_line(text.clone(), px(10.), &runs, None)
+                    .width
+                    / 11.;
+                let line = window
+                    .text_system()
+                    .shape_text(text, px(10.), &runs, Some(letter * 8.), None)
+                    .unwrap()
+                    .remove(0);
+                assert_eq!(line.wrap_boundaries.len(), 1);
+                let mut links = Vec::new();
+                paint_line(
+                    point(px(0.), px(0.)),
+                    &line.unwrapped_layout,
+                    px(20.),
+                    TextAlign::Left,
+                    None,
+                    &line.decoration_runs,
+                    &line.wrap_boundaries,
+                    window,
+                    cx,
+                    &mut |range, origin, width, _, _| links.push((range, origin.x, width)),
+                )
+                .unwrap();
+                // The first row reads from the right, so its second word stands at its left.
+                let [(range, x, width)] = &links[..] else {
+                    panic!("one link: {links:?}");
+                };
+                assert_eq!((range.clone(), *x), (7..13, px(0.)));
+                assert!((*width - letter * 3.).abs() < px(0.01), "{width:?}");
+            }))
+        });
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
     #[test]
     fn test_split_at_invariants() {
         // Split "abcdef" at every possible byte index and verify structural invariants.
@@ -1492,7 +1584,7 @@ mod tests {
         //   run B (FontId 1): glyphs at bytes 3,4,5  positions 30,40,50
         // Successive splits simulate the incremental splitting done during wrap.
         let line = ShapedLine {
-            layout: Arc::new(LineLayout {
+            layout: Arc::new(PlacedLine::from(LineLayout {
                 font_size: px(16.0),
                 width: px(60.0),
                 ascent: px(12.0),
@@ -1546,7 +1638,7 @@ mod tests {
                     },
                 ],
                 len: 6,
-            }),
+            })),
             text: "abcdef".into(),
             decoration_runs: SmallVec::new(),
         };
@@ -1711,14 +1803,14 @@ mod tests {
             glyph.position.x = width;
             width += advance;
         }
-        line.layout = Arc::new(LineLayout {
+        line.layout = Arc::new(PlacedLine::from(LineLayout {
             font_size: layout.font_size,
             width,
             ascent: layout.ascent,
             descent: layout.descent,
             runs,
             len: layout.len,
-        });
+        }));
         line
     }
 
@@ -1738,7 +1830,7 @@ mod tests {
     #[test]
     fn test_cursor_preserves_shaping_metadata_across_runs() {
         let line = ShapedLine {
-            layout: Arc::new(LineLayout {
+            layout: Arc::new(PlacedLine::from(LineLayout {
                 font_size: px(16.0),
                 width: px(50.0),
                 ascent: px(12.0),
@@ -1786,7 +1878,7 @@ mod tests {
                     },
                 ],
                 len: 10,
-            }),
+            })),
             text: "a😀bcdef".into(),
             decoration_runs: SmallVec::new(),
         };
