@@ -2320,8 +2320,9 @@ still reads on; it refuses only its dev build, and only after the click; it deci
 once, which on Linux can come before the bar's watcher is up at login.
 **Binds:** anything that starts the app at login uses `autostart::ARG` and the name `limusic`; a
 new launch path that replays argv sets `LIMUSIC_RELAUNCH` or passes no arguments, or it reads as a
-login start. Code that runs once on the first main window goes in its `First` setup, not after
-`ui::open`, since the window may not exist then.
+login start. The path in the entry is `current_exe` as it comes, never canonicalized (Windows'
+`\\?\` form does not start at login). Code that runs once on the first main window goes in its
+`First` setup, not after `ui::open`, since the window may not exist then.
 
 ### D118. The tray off Linux is tray-icon on the main thread; the system title bar is a per-platform switch (2026-12-19, packet F2)
 Refines D55.
