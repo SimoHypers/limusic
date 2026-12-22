@@ -1,10 +1,12 @@
 //! The new Limusic, from this side (D119 in `native/DECISIONS.md`, on `feat/gpui-native`).
 //!
-//! Settings > About and a one-time banner offer the native app's beta. Try it has this app's own
-//! updater install it from the `native` channel (the same signing key; its installer keys are the
-//! ones the plugin tries first) and starts it: in this app's place on Linux (the AppImage) and
-//! macOS (the `.app`), beside it on Windows. From then on every launch of this app is handed to the
-//! native one, until its Back to the classic app deletes `native_front`.
+//! It is this app's next update. The update check asks the `native` channel first and offers what is
+//! there like any update, to the share of installs its manifest's `rollout` names. Update has this
+//! app's own updater install it (the same signing key; its installer keys are the ones the plugin
+//! tries first) and starts it: in this app's place on Linux (the AppImage) and macOS (the `.app`),
+//! beside it on Windows. From then on every launch of this app is handed to the native one, until its
+//! Back to the classic app deletes `native_front`. While the channel holds a beta, Settings > About
+//! has a Try row for it too.
 //!
 //! The contract with the native app, which changes in both at once:
 //! - `limusic-native --self-check` prints its version and exits. A missing library stops it at
@@ -22,6 +24,11 @@ use std::time::{Duration, Instant};
 
 pub const FRONT_KEY: &str = "native_front";
 pub const EXE_KEY: &str = "native_exe";
+/// This install's place in the rollout, 0 to 99, drawn once.
+const SLOT_KEY: &str = "native_rollout_slot";
+/// The last version Update got onto this machine, run or refused: the quiet check does not offer it
+/// again to someone who came back from it, or whose system cannot run it. A newer one is offered.
+const TRIED_KEY: &str = "native_tried";
 const SWITCH: &str = "LIMUSIC_SWITCH";
 /// The native app's update channel: a prerelease holding nothing but this file.
 const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
@@ -45,7 +52,7 @@ fn manifest_url() -> String {
     format!("{MANIFEST}?t={}", crate::db::now_secs())
 }
 
-/// What Settings > About and the banner offer.
+/// What the update check and Settings > About offer.
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
@@ -53,23 +60,53 @@ pub struct Offer {
     /// The installer itself, for a build that cannot switch by itself and links to it instead.
     url: String,
     can_switch: bool,
+    /// The quiet update check may offer it here. Pressing Check for updates does not wait for it.
+    due: bool,
 }
 
-fn offer(manifest: &serde_json::Value, key: &str, can_switch: bool) -> Option<Offer> {
+/// This install, as the rollout sees it.
+struct Install {
+    beta: bool,
+    slot: u64,
+    tried: Option<String>,
+    can_switch: bool,
+}
+
+/// The manifest's `rollout` holds, per installer key, the percent of installs the update is offered
+/// to: `{"rollout": {"windows-x86_64-nsis": 25}}`. None there means nobody yet. The beta channel does
+/// not wait for it, and is the only one offered a beta.
+fn offer(manifest: &serde_json::Value, key: &str, here: Install) -> Option<Offer> {
     let version = manifest["version"].as_str()?.trim_start_matches('v').to_owned();
     let url = manifest["platforms"][key]["url"].as_str()?.to_owned();
-    Some(Offer { version, url, can_switch })
+    let percent = manifest["rollout"][key].as_u64().unwrap_or(0);
+    let due = here.tried.as_deref() != Some(&*version)
+        && (here.beta || (!version.contains('-') && here.slot < percent));
+    Some(Offer { version, url, can_switch: here.can_switch, due })
 }
 
-/// Whether Try it can do the whole job: this updater installs here (the AppImage, Windows, macOS)
+/// This install's slot, drawn the first time it is asked for.
+fn slot(db: &crate::db::Db) -> u64 {
+    use rand::Rng;
+    let kept = db.get_setting(SLOT_KEY).and_then(|s| s.parse().ok()).filter(|s| *s < 100);
+    kept.unwrap_or_else(|| {
+        let drawn = rand::thread_rng().gen_range(0..100u64);
+        db.set_setting(SLOT_KEY, &drawn.to_string());
+        drawn
+    })
+}
+
+/// Whether Update can do the whole job: this updater installs here (the AppImage, Windows, macOS)
 /// and this is not a dev build. A package's binary or a dev build gets the download instead.
 fn can_switch(app: &tauri::AppHandle) -> bool {
     !tauri::is_dev() && crate::commands::can_self_update(app.clone())
 }
 
-/// The native beta this system can take, or none when the channel has no build for it.
+/// The native app this system can take, or none when the channel has no build for it.
 #[tauri::command]
-pub async fn native_offer(app: tauri::AppHandle) -> Result<Option<Offer>, String> {
+pub async fn native_offer(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, std::sync::Arc<crate::state::AppState>>,
+) -> Result<Option<Offer>, String> {
     let Some(key) = key() else { return Ok(None) };
     let manifest: serde_json::Value = crate::http::client()
         .get(manifest_url())
@@ -82,10 +119,17 @@ pub async fn native_offer(app: tauri::AppHandle) -> Result<Option<Offer>, String
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(offer(&manifest, key, can_switch(&app)))
+    let db = &state.db;
+    let here = Install {
+        beta: db.get_setting("update_channel").as_deref() == Some("beta"),
+        slot: slot(db),
+        tried: db.get_setting(TRIED_KEY),
+        can_switch: can_switch(&app),
+    };
+    Ok(offer(&manifest, key, here))
 }
 
-/// Why Try it stopped. `self_check`: the download does not run on this system (`detail` is the
+/// Why Update stopped. `self_check`: the download does not run on this system (`detail` is the
 /// loader's line), and nothing was replaced.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,7 +144,7 @@ impl<E: std::fmt::Display> From<E> for Failure {
     }
 }
 
-/// Try it: download the native build (progress as `native-progress`, in percent), check it runs
+/// Update to it: download the native build (progress as `native-progress`, in percent), check it runs
 /// here, install it through the updater and start it, then quit. On Windows the plugin quits for
 /// us once the native setup is running, and the setup starts the app when it is done.
 #[tauri::command]
@@ -159,6 +203,7 @@ pub async fn try_native(
             || {},
         )
         .await?;
+    state.db.set_setting(TRIED_KEY, update.version.trim_start_matches('v'));
     // 100 also when the size was unknown: the UI reads it as "installing".
     let _ = app.emit("native-progress", 100);
 
@@ -439,6 +484,10 @@ fn rows() -> Option<(String, Option<String>)> {
 mod tests {
     use super::*;
 
+    fn install(beta: bool, slot: u64, tried: Option<&str>) -> Install {
+        Install { beta, slot, tried: tried.map(str::to_owned), can_switch: true }
+    }
+
     #[test]
     fn the_offer_is_this_systems_installer() {
         let m = serde_json::json!({
@@ -448,14 +497,61 @@ mod tests {
             }
         });
         assert_eq!(
-            offer(&m, "linux-x86_64-appimage", true),
+            offer(&m, "linux-x86_64-appimage", install(true, 0, None)),
             Some(Offer {
                 version: "2.0.0-beta.1".into(),
                 url: "https://x/n.AppImage".into(),
-                can_switch: true
+                can_switch: true,
+                due: true
             })
         );
-        assert_eq!(offer(&m, "windows-x86_64-nsis", true), None, "no build, no offer");
+        assert_eq!(
+            offer(&m, "windows-x86_64-nsis", install(true, 0, None)),
+            None,
+            "no build, no offer"
+        );
+    }
+
+    #[test]
+    fn the_quiet_offer_follows_the_rollout() {
+        let manifest = |version: &str, rollout: serde_json::Value| {
+            serde_json::json!({
+                "version": version,
+                "rollout": rollout,
+                "platforms": { "windows-x86_64-nsis": { "url": "u" } },
+            })
+        };
+        let due = |m: &serde_json::Value, here| offer(m, "windows-x86_64-nsis", here).unwrap().due;
+        let quarter = manifest("2.0.0", serde_json::json!({ "windows-x86_64-nsis": 25 }));
+        assert!(due(&quarter, install(false, 24, None)));
+        assert!(!due(&quarter, install(false, 25, None)));
+        assert!(due(&quarter, install(true, 99, None)), "the beta channel does not wait");
+        assert!(!due(&quarter, install(true, 0, Some("2.0.0"))), "came back from it, or refused");
+        assert!(due(&quarter, install(false, 0, Some("2.0.0-beta.4"))), "a newer one is offered");
+        let all = manifest("2.0.0", serde_json::json!({ "windows-x86_64-nsis": 100 }));
+        assert!(due(&all, install(false, 99, None)));
+        // No dial, another system's dial, or a dial that is no number: nobody.
+        for rollout in [
+            serde_json::Value::Null,
+            serde_json::json!({ "darwin-aarch64-app": 100 }),
+            serde_json::json!({ "windows-x86_64-nsis": "100" }),
+        ] {
+            assert!(!due(&manifest("2.0.0", rollout), install(false, 0, None)));
+        }
+        let beta = manifest("2.0.0-beta.4", serde_json::json!({ "windows-x86_64-nsis": 100 }));
+        assert!(!due(&beta, install(false, 0, None)), "a beta is for the beta channel");
+        assert!(due(&beta, install(true, 99, None)));
+    }
+
+    #[test]
+    fn an_install_keeps_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::Db::open(&dir.path().join("t.sqlite")).unwrap();
+        let first = slot(&db);
+        assert!(first < 100);
+        assert_eq!(slot(&db), first);
+        db.set_setting(SLOT_KEY, "7");
+        assert_eq!(slot(&db), 7);
     }
 
     #[test]

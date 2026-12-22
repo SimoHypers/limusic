@@ -1,8 +1,8 @@
-// The new Limusic's beta (D119 on feat/gpui-native): offered once by a banner, and for good in
-// Settings > About. Try it has Rust install it in this app's place through the updater
-// (src-tauri/src/native.rs) and start it, and this app quits.
+// The new Limusic (D119 on feat/gpui-native). It is this app's next update: updater.svelte.ts offers
+// it in the update banner and under Check for updates, and Update runs `switchToNative`, which has
+// Rust install it in this app's place (src-tauri/src/native.rs) and start it, and this app quits.
+// While its channel holds a beta, Settings > About has a Try row for it too.
 import {
-	getSettings,
 	moveLyricDrafts,
 	nativeOffer,
 	onNativeProgress,
@@ -10,26 +10,24 @@ import {
 	tryNative,
 	type NativeOffer
 } from './api';
+import { syncBackupWebPrefs } from './automatic-backup';
 import { t } from './i18n.svelte';
 import { toast } from './player.svelte';
 import { updateState } from './updater.svelte';
 
-/** Set once the banner was answered either way: it never comes back. */
-const ANSWERED = 'limusic:nativeOfferAnswered';
-
 export const nativeState = $state({
 	offer: null as NativeOffer | null,
-	banner: false,
-	/** Download percent while Try it runs; 100 is the install. */
+	/** Download percent while the switch runs; 100 is the install. */
 	progress: null as number | null,
 	error: ''
 });
 
 let asked: Promise<void> | null = null;
 
-/** Asks the channel once per run; the banner and Settings share the answer. A failure asks again
- *  next time. */
-export function loadNativeOffer(): Promise<void> {
+/** Asks the channel, or reuses this run's answer: Settings does, an update check asks again (the
+ *  app stays open for days). A failure asks again next time. */
+export function loadNativeOffer(again = false): Promise<void> {
+	if (again) asked = null;
 	asked ??= nativeOffer()
 		.then((o) => void (nativeState.offer = o))
 		.catch((e) => {
@@ -39,32 +37,17 @@ export function loadNativeOffer(): Promise<void> {
 	return asked;
 }
 
-/** At startup, after the update check: the banner, until answered, where Try it does the whole
- *  job. Update banners switched off keep this one off too. */
-export async function offerNativeOnce() {
-	if (localStorage.getItem(ANSWERED)) return;
-	if ((await getSettings()).update_banner === 'false') return;
-	await loadNativeOffer();
-	nativeState.banner = !!nativeState.offer?.canSwitch;
-}
-
-export function notNow() {
-	localStorage.setItem(ANSWERED, '1');
-	nativeState.banner = false;
-}
-
-/** What Try it is doing, or '' when it is not running. */
+/** What the switch is doing, or '' when it is not running. */
 export function nativeStatus(): string {
 	const p = nativeState.progress;
 	if (p === null) return '';
 	return p >= 100 ? t('try_native.installing') : t('try_native.downloading', { percent: p });
 }
 
-/** Try it: on success this app quits (on Windows the native setup takes over). */
+/** Install the new Limusic: on success this app quits (on Windows the native setup takes over). */
 export async function switchToNative() {
 	const offer = nativeState.offer;
 	if (!offer || nativeState.progress !== null || updateState.installing) return;
-	localStorage.setItem(ANSWERED, '1');
 	if (!offer.canSwitch) {
 		openExternal(offer.url).catch((e) => toast.error(t('toasts.browser_failed', { error: String(e) })));
 		return;
@@ -76,6 +59,9 @@ export async function switchToNative() {
 	const unlisten = await onNativeProgress((p) => (nativeState.progress = p));
 	try {
 		await moveLyricDrafts();
+		// What the new app takes the theme, the pins and the light or dark choice from. Synced at
+		// every start and change too, so a failure here only costs what changed since.
+		await syncBackupWebPrefs().catch((e) => console.error('web preferences', e));
 		await tryNative();
 	} catch (e) {
 		const f = e as { selfCheck?: boolean; detail?: string };

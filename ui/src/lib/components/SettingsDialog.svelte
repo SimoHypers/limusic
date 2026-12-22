@@ -60,6 +60,7 @@
 		openDownloadPage,
 		recheckForUpdates
 	} from '$lib/updater.svelte';
+	import { isPrerelease } from '$lib/version';
 	import { loadNativeOffer, nativeState, nativeStatus, switchToNative } from '$lib/native.svelte';
 	import { getVersion } from '@tauri-apps/api/app';
 	import { t, tEn, setLocale, currentLocale, LOCALES, type TranslationKey } from '$lib/i18n.svelte';
@@ -509,13 +510,17 @@
 		library: 'settings.hotkeys.section_library',
 		window: 'settings.hotkeys.section_window'
 	} as const;
+	// Only while the new Limusic is a beta, and not when it is already this machine's update.
+	const nativeRow = $derived(
+		!!nativeState.offer && isPrerelease(nativeState.offer.version) && !updateState.available?.native
+	);
 	// Rows this machine never shows, the same tests as the markup below.
 	const unavailable = $derived(
 		new Set<string>([
 			...(IS_MAC ? ['settings.playback.auto_pause_other_audio'] : []),
 			...(systemTitlebarFixed ? ['settings.general.system_titlebar'] : []),
 			...(betaAvailable ? [] : ['settings.about.beta']),
-			...(nativeState.offer ? [] : ['try_native.title']),
+			...(nativeRow ? [] : ['try_native.title']),
 			...(karaokeAvailability.gpuSupported ? [] : ['karaoke.settings.device'])
 		])
 	);
@@ -1408,10 +1413,16 @@
 									desc: updateState.available && !updateState.canInstall
 										? `${availableMessage(updateState.available)} ${t('settings.about.update_packaged')}`
 										: updateState.available
-											? availableMessage(updateState.available)
+											? (updateState.available.native && nativeStatus()) ||
+												availableMessage(updateState.available)
 											: t('settings.about.up_to_date'),
 									control: updateButton,
-									below: updateResult && !updateState.available ? updateAlert : undefined
+									below:
+										updateState.available?.native && nativeState.error
+											? nativeAlert
+											: updateResult && !updateState.available
+												? updateAlert
+												: undefined
 								})}
 								{@render row({
 									title: t('settings.general.update_banner'),
@@ -1427,7 +1438,7 @@
 										tall: true
 									})}
 								{/if}
-								{#if nativeState.offer}
+								{#if nativeRow && nativeState.offer}
 									{@render row({
 										title: t('try_native.title'),
 										desc:

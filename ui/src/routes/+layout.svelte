@@ -76,7 +76,7 @@
 		checkForUpdatesQuiet,
 		QUIET_INTERVAL_MS
 	} from '$lib/updater.svelte';
-	import { nativeState, nativeStatus, notNow, offerNativeOnce, switchToNative } from '$lib/native.svelte';
+	import { nativeState, nativeStatus } from '$lib/native.svelte';
 
 	// SvelteKit's `snapshot` keys a saved scroll to the *history entry*: two visits to the same URL
 	// each restore the position they left at, where a URL→scroll Map would collapse both onto the
@@ -228,8 +228,7 @@
 		}
 		// First: it reveals the window (see initWin).
 		const teardownWin = initWin();
-		// The new Limusic's banner waits for the update check, which takes the same spot first.
-		checkForUpdatesQuiet().then(offerNativeOnce);
+		checkForUpdatesQuiet();
 		void moveLyricDrafts();
 		// Repeat while the app stays open: ✕ hides to tray by default, so this component can stay
 		// mounted for days and a mount-only check would never see a release published in between.
@@ -307,7 +306,8 @@
 />
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
-<ModeWatcher />
+<!-- The key is the package's default, named because webprefs.ts carries it. -->
+<ModeWatcher modeStorageKey="mode-watcher-mode" />
 
 <!-- The mini player is the whole window when it is the window: no titlebar, no sidebar, no routes,
      and no toasts (a banner would cover most of a 560x180 widget). -->
@@ -483,11 +483,14 @@
 			class="pointer-events-none fixed inset-x-0 bottom-24 z-[100] flex justify-center px-4"
 		>
 			<div
-				class="pointer-events-auto flex items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
+				class="pointer-events-auto flex max-w-xl items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
 			>
-				<span>{availableMessage(updateState.available)}</span>
+				<span class="min-w-0">
+					{(updateState.available.native && (nativeState.error || nativeStatus())) ||
+						availableMessage(updateState.available)}
+				</span>
 				{#if updateState.canInstall}
-					<Button size="sm" onclick={installUpdate} disabled={updateState.installing}>
+					<Button size="sm" class="shrink-0" onclick={installUpdate} disabled={updateState.installing}>
 						{updateState.installing ? t('common.loading') : t('settings.about.install_update')}
 					</Button>
 				{:else}
@@ -504,29 +507,6 @@
 						onclick={() => (updateState.available = null)}
 					>
 						<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-					</Button>
-				{/if}
-			</div>
-		</div>
-	{/if}
-
-	{#if nativeState.banner && !updateState.available}
-		<div
-			transition:fly={{ y: 16, duration: 220, easing: cubicOut }}
-			class="pointer-events-none fixed inset-x-0 bottom-24 z-[100] flex justify-center px-4"
-		>
-			<div
-				class="pointer-events-auto flex max-w-xl items-center gap-3 rounded-lg border bg-card px-4 py-2 text-sm shadow-lg"
-			>
-				<span class="min-w-0">{nativeState.error || nativeStatus() || t('try_native.banner')}</span>
-				{#if !nativeState.error}
-					<Button size="sm" class="shrink-0" onclick={switchToNative} disabled={nativeState.progress !== null || updateState.installing}>
-						{t('try_native.try')}
-					</Button>
-				{/if}
-				{#if nativeState.progress === null}
-					<Button variant="ghost" size="sm" class="shrink-0" onclick={notNow}>
-						{nativeState.error ? t('common.close') : t('try_native.not_now')}
 					</Button>
 				{/if}
 			</div>

@@ -635,9 +635,10 @@ export const checkBetaUpdate = () =>
 	invoke<ConstructorParameters<typeof import('@tauri-apps/plugin-updater').Update>[0] | null>(
 		'check_beta_update'
 	);
-/** The new Limusic's beta for this system (native.rs, D119): `null` when its channel has none.
- *  `canSwitch` false (a package or dev build): offer `url`, the installer, as a download. */
-export type NativeOffer = { version: string; url: string; canSwitch: boolean };
+/** The new Limusic for this system (native.rs, D119): `null` when its channel has none.
+ *  `canSwitch` false (a package or dev build): offer `url`, the installer, as a download.
+ *  `due`: the quiet update check may offer it here (the rollout has reached this install). */
+export type NativeOffer = { version: string; url: string; canSwitch: boolean; due: boolean };
 export const nativeOffer = () => invoke<NativeOffer | null>('native_offer');
 /** Install the new Limusic in this app's place and start it; this app quits on success. Rejects
  *  with `{ selfCheck, detail }`: `selfCheck` when the download does not run here, nothing replaced. */
