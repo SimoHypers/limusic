@@ -841,3 +841,6 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Which way a text reads is the text's own, not the interface's:** `gpui::reads_right_to_left`
   (its first letter). Never set a direction or an alignment on a title because of the language of
   the app (D132, 2026-12-22).
+- **Look at a screen in a language the picker does not offer yet:** a debug build started with
+  `LIMUSIC_CATALOG=../ui/src/lib/locales/ar.json` draws that file's strings. Dates and what YouTube
+  sends keep following the language in Settings (2026-12-22).
