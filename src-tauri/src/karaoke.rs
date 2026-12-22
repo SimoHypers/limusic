@@ -629,11 +629,12 @@ struct KaraokeStream<'a> {
     entry: Option<Arc<StreamEntry>>,
     started: Instant,
     made: usize,
+    frames: usize,
 }
 
 impl<'a> KaraokeStream<'a> {
     fn new(ctx: &'a Ctx, video_id: &'a str) -> Self {
-        Self { ctx, video_id, entry: None, started: Instant::now(), made: 0 }
+        Self { ctx, video_id, entry: None, started: Instant::now(), made: 0, frames: 0 }
     }
 
     /// The job ended without finishing: tell a reader waiting on unwritten bytes, and playback.
@@ -680,6 +681,7 @@ impl StreamSink for KaraokeStream<'_> {
         let first =
             ((pos * karaoke::stream::SAMPLE_RATE as f64) as usize).min(frames.saturating_sub(1));
         wav.set_start(first);
+        self.frames = frames;
         let entry = Arc::new(StreamEntry {
             video_id: self.video_id.to_string(),
             wav,
@@ -691,6 +693,31 @@ impl StreamSink for KaraokeStream<'_> {
         self.started = Instant::now();
         tracing::debug!(target: "app_lib::karaoke", video_id = %self.video_id, from_s = pos, "karaoke stream start");
         first
+    }
+
+    fn focus(&self) -> Box<dyn Fn() -> usize + Send> {
+        // Follows the playhead while this song is the one playing, so a seek back to a part that
+        // isn't made yet is made next; one prepared ahead (or skipped away from) goes from the top.
+        let app = self.ctx.app.clone();
+        let streams = self.ctx.streams.clone();
+        let video_id = self.video_id.to_string();
+        let frames = self.frames;
+        let wav = self.entry.as_ref().map(|e| e.wav.clone());
+        Box::new(move || {
+            if locked(&streams.current).as_deref() != Some(video_id.as_str()) {
+                return 0;
+            }
+            let pos = app
+                .try_state::<Arc<crate::state::AppState>>()
+                .map_or(0.0, |st| st.current_position());
+            let frame = ((pos * karaoke::stream::SAMPLE_RATE as f64) as usize)
+                .min(frames.saturating_sub(1));
+            // Work goes here next: what lies ahead of it is waited for, not served as silence.
+            if let Some(wav) = &wav {
+                wav.move_start_to(frame);
+            }
+            frame
+        })
     }
 
     fn write(&mut self, at: usize, left: &[f32], right: &[f32]) {
