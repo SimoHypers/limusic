@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Limusic Beta's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, AppRun, a
+# Limusic's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, AppRun, a
 # .desktop file and an icon, and nothing else. No library goes in: it runs on the system's libmpv 2,
 # WebKitGTK 4.1 and glibc (2.39 or newer, the build host's). A bundled library would come first on
 # the search path under everything the system loads beside it, the regular app's KI-8 and KI-9.
@@ -33,7 +33,7 @@ glibc="$(grep -aoE 'GLIBC_2\.[0-9]+(\.[0-9]+)?' "$BIN/limusic-native" | cut -d_ 
 sed "s/@GLIBC@/$glibc/" "$HERE/AppRun" > "$app/AppRun"
 chmod 755 "$app/AppRun"
 cp "$HERE/limusic-native.desktop" "$app/"
-cp "$HERE/../../../src-tauri/icons/128x128@2x.png" "$app/limusic-native.png"
+cp "$HERE/../../../assets/icons/128x128@2x.png" "$app/limusic-native.png"
 ln -s limusic-native.png "$app/.DirIcon"
 
 mksquashfs "$app" "$work/fs" -root-owned -noappend -comp zstd -no-progress >/dev/null

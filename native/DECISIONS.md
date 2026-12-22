@@ -41,6 +41,7 @@ conflict: keep both and renumber the later one.
 ## Decisions
 
 ### D1. A second app on GPUI over a shared engine, not a piece-by-piece swap (2026-11-21, maintainer 2026-12-01)
+The Tauri app ended with 1.6.0 and this is the only app (D139, 2026-12-23).
 **Decision:** build a native GPUI front-end next to the Tauri app, on one engine crate. It ships as
 an opt-in beta and grows until the Tauri window can go.
 **Why:** measured against the Tauri app: about 2.5x less memory (the WebKit web process is most of
@@ -99,6 +100,7 @@ cost 55% of a core. A cached view lays out as its own root, so 100% heights need
 probe: frame gap p50/p95 and render time).
 
 ### D7. Look and strings come from the web UI's own files (2026-12-02)
+The files moved into this app's own folders: `theme.css`, `locales/` (D139, 2026-12-23).
 Its last "Binds" sentence (theme change rebuilds every view) is superseded by D13 (2026-12-02).
 **Decision:** colors, radius and fonts are read out of `ui/src/routes/layout.css` at build time
 (presets in cascade order: `:root`, `.dark`, `.theme-X`, `.dark.theme-X`); fonts are static TTFs
@@ -133,7 +135,7 @@ lyric line scale) live in one module every view uses. The aim is to look better 
 app: effects cut there for WebKitGTK's cost (hover fades, cover crossfades, smooth scrolling,
 lyric scaling, a blurred-cover room, artwork palettes) are back on the table here.
 **Why:** GPUI draws on the GPU; WebKitGTK spends about 6x Chromium's time on style and layout
-(`docs/UI-PERFORMANCE.md`). The maintainer wants the freedom used.
+(`docs/UI-PERFORMANCE.md` in the history). The maintainer wants the freedom used.
 **Binds:** D6 still holds for each effect: its own small view, measured before it stays. Order of
 work proposed (maintainer to confirm): swap hand-built controls for the kit's, fill M3's gaps, add the
 motion module and do a motion pass, then the effects the Tauri app cannot afford.
@@ -819,6 +821,7 @@ notifications, autostart, system titlebar, updater, Contributing, Hotkeys, Devic
 karaoke, ambient light, lyric sources, matugen, artwork accent, app icon, zoom, diagnostics.
 
 ### D50. The port is open for testing and contributions; its test builds are not a beta (2026-12-04, maintainer)
+The branch was merged into `dev`, where pull requests go now (D139, 2026-12-23).
 "No signing, updater, `latest.json` or release" is superseded by D86 (2026-12-15).
 **Decision:** `feat/gpui-native` is public, with a draft PR into `dev` that tracks it and carries
 PARITY.md as its body. It is never merged piece by piece. Contributions are PRs into the branch,
@@ -2097,6 +2100,7 @@ in-app shortcut's code, and says what it did on the card. Anything that must not
 from another app opens with `focus: false` and, on Wayland, `KeyboardInteractivity::None`.
 
 ### D105. The beta ships once the beta work and the platform checks are done, not at full parity (2026-12-18, maintainer)
+Keyboard focus moved from stable's gate to 2.1 (D139, 2026-12-23).
 Supersedes D36's gate.
 **Decision:** what was left of the parity list on 2026-12-18 was split into a beta part and a later
 part. The beta part: Home's own sections, See all and Edit Home; the detail pages' Suggestions,
@@ -2419,6 +2423,7 @@ library list is read through `Library`, which holds the saved cards; a write tha
 in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
 
 ### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+The names went back to Limusic with D141 (2026-12-23).
 Refines D87 and D119.
 **Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
 About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
@@ -2935,3 +2940,86 @@ Artists and albums switched off are not asked of YouTube either.
 **Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
 only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
 `Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.
+
+### D139. One app: the Tauri app ends, this is Limusic (2026-12-23, maintainer)
+Refines D105 and D122 (what stable waits for) and D119 (the switch); D1's "the Tauri app behaves the
+same at every commit" ends with it, and so does D50's branch.
+**Decision:** the Tauri app's code (`ui/`, `src-tauri/`) leaves `dev`, and this app lives there. The
+Tauri app's last release is 1.6.0, cut from the `classic` branch. 2.0.0 is that app's next normal
+update, offered to a growing share of its users, and support for the Tauri app ends two weeks after
+the last of them is offered it.
+- What 2.0 waits for is short: it starts, plays, signs in, and a moved profile keeps its library,
+  settings and look. Keyboard focus, which D105 asked of a stable release, is the first item of 2.1;
+  the rest of PARITY.md follows.
+- What the app read out of the Tauri app's folders is its own now: `locales/` (the languages, listed
+  once in `i18n.rs`), `native/src/theme.css` (only the rules `theme.rs` reads), `assets/icons/`,
+  `crates/core/cipher_configs.json` and `crates/core/lastfm.keys`.
+- `src-tauri/icons/128x128.png` stays, alone. Every released copy, the phone app's included, loads it
+  from `master` for Discord.
+- The root `Cargo.toml`'s version is the app's: the engine tells it to lyrics and scrobbling services
+  and writes it into backups. `native-release.yml` refuses to release when the two files differ.
+- The three Tauri release workflows stay until support ends: they build the tag they are given, so a
+  fix to the last 1.6 can still ship.
+**Why:** two apps meant every bug, pull request and translation twice, and most of the reports were
+about web engines this app does not have. Beta users on all three systems report good performance and
+stable playback.
+**Dropped:** a second installer offered from a banner as the way to move people (D119's Try row stays
+for who wants it now): people who just waited for an update do not want another one.
+**Binds:** a change to the engine answers to this app only. The profile's format still has to open what
+1.6.0 wrote. Nobody may go from 1.5.0 straight here: only 1.6.0 writes `auto_backup_web_prefs`, where
+the theme, pins and signed-out library come from (D120).
+
+### D140. On Windows the new app uninstalls the classic one, on its second good start (2026-12-23)
+`takeover.rs`. The setup installs beside the classic app, so people would keep two Limusics.
+- The app does it, not the setup, and only once an earlier start kept its window up for 20 s
+  (`native_ran`). A copy that cannot start leaves the classic app working. Back to the classic app
+  clears the mark.
+- A beta does it only where the classic app already hands its launches over (`native_front`, D119): a
+  beta installed by hand beside a classic app still in use is somebody trying it. A stable build
+  always does.
+- Every shortcut to the classic exe on the desktop and the taskbar is written anew, found by where it
+  points, before the uninstaller runs. That one gets `/S /UPDATE`: without `/UPDATE` it deletes the
+  shortcuts, the taskbar pin and the login entry.
+- An install for all users (needs admin) and an `.msi` stay. Their launches still come to us.
+- `limusic-native --take-over` does it with no window, for the test in `native.yml`
+  (`packaging/windows/test-takeover.ps1`), which installs the real 1.5.0 first.
+**Why:** nobody on the project can sit at Windows for this, and a silent uninstall has to be proved on
+every push rather than once by hand.
+**Binds:** the profile is one folder for both apps, so nothing here may delete it.
+
+### D141. Limusic again, and the packages upgrade the classic ones (2026-12-23)
+Ends D121's Limusic Beta; refines D129.
+- What a user reads says Limusic everywhere: `APP_NAME`, the `.desktop` file, the Windows setup, the
+  exe's description, the `.app` and the DMG. The ids still keep the alphas' names (D121).
+- Two of those names are the classic app's own on purpose. The Start menu entry `Limusic.lnk` replaces
+  its `limusic.lnk`, so a pinned tile opens this app; `Limusic.app` replaces its `limusic.app` when
+  dragged to Applications. So "is this the classic app?" is never asked of a path alone:
+  `classic_beside` reads the bundle's binary, and the uninstaller gives a classic app that is still
+  there its Start menu entry back.
+- The `.deb` and `.rpm` are package `limusic`: installing one upgrades the classic package in place
+  and takes the place of the betas' `limusic-native`. They keep `limusic.desktop` (pinned launchers)
+  and `/usr/bin/limusic-app` (the classic login entry) as ways into this app, plus a hidden
+  `limusic-native.desktop` for what looks an app up by its window's id.
+- A package copy can start at login now: its binary under `/usr` is what the entry names.
+- `--self-check` in an AppImage that cannot start answers with the same words as the dialog, on one
+  line. The classic app shows that line when a switch fails.
+**Why:** 2.0 is the classic app's next version, not a second app beside it.
+**Binds:** a file the classic package installed under a name users point at stays in ours.
+
+### D142. A stable release is GitHub's Latest and still hands the classic app its own manifest (2026-12-23)
+Refines D86.
+- One workflow for both kinds (`native-release.yml`), told apart by the version: `2.0.0-beta.4` is a
+  prerelease tagged `native-v…`, `2.0.0` is tagged `v2.0.0` and becomes Latest. `update.rs` builds
+  release links the same way, and What's new lists this app's versions, 2.0 and up.
+- The channel stays the `native` prerelease, for both. Its manifest is attached to a release as
+  `native.json`. Every stable release also carries the last classic release's `latest.json`: that is
+  the address every classic install asks, and one from before 1.6.0 has to be offered 1.6.0 (D139).
+  The workflow and `channel.sh` both refuse a stable release without it.
+- `scripts/channel.sh` publishes a draft and moves the channel, and sets the rollout: the percent of
+  classic installs, per system, that are offered this app. It carries the rollout over to each new
+  version, so publishing 2.0.1 at 25% does not put it back to nobody or open it to everybody.
+- Files are named as the classic releases named theirs (`limusic_2.0.0_amd64.deb`): the AUR package
+  and AppImage managers build their links from those names, so 2.0 reaches them like any update.
+- The builds carry the player-cipher registry of the day (`scripts/bake-cipher.sh`), as the classic
+  ones did: a first start on a network that blocks GitHub's raw files still plays.
+**Binds:** Latest's `latest.json` is never this app's manifest.

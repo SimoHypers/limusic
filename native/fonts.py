@@ -1,7 +1,7 @@
-# The web UI's fonts for the native app. @fontsource ships them as variable woff2 files split by
+# The app's fonts. @fontsource ships them as variable woff2 files split by
 # script, which GPUI's text system cannot load, so this pins each weight the app uses to a static
-# TTF and merges the script subsets back into one file per weight. Run from the repo root once
-# `ui/node_modules` is installed, with fontTools and brotli available:
+# TTF and merges the script subsets back into one file per weight. Run from the repo root after
+# `cd native && pnpm install`, with fontTools and brotli available:
 #   python3 native/fonts.py
 # Writes native/assets/fonts/<Family>-<weight>.ttf and each family's OFL. Commit what it writes.
 import pathlib
@@ -26,7 +26,7 @@ FONTS = [
         ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext', 'greek', 'vietnamese'],
         [400, 500, 600, 700],
     ),
-    # The preset themes' faces (layout.css `.theme-*`), each both body and heading there.
+    # The preset themes' faces (theme.css `.theme-*`), each both body and heading there.
     (
         'montserrat',
         'montserrat',
@@ -42,7 +42,7 @@ FONTS = [
 
 OUT.mkdir(parents=True, exist_ok=True)
 for package, prefix, family, subsets, weights in FONTS:
-    files = ROOT / 'ui' / 'node_modules' / '@fontsource-variable' / package / 'files'
+    files = ROOT / 'native' / 'node_modules' / '@fontsource-variable' / package / 'files'
     # The OFL travels with the font.
     shutil.copy(files.parent / 'LICENSE', OUT / f'OFL-{family.replace(" ", "")}.txt')
     for weight in weights:

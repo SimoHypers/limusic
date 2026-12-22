@@ -1,6 +1,6 @@
-//! The preview builds update themselves (D86, D87). Each native release is a prerelease of its own
-//! (`native-v<version>`), and the permanent `native` prerelease holds the channel's `latest.json`,
-//! in the Tauri updater's format and signed with its key. The release workflow
+//! The app updates itself (D86, D87, D142). A beta is a prerelease of its own (`native-v<version>`), a
+//! stable release is GitHub's Latest (`v<version>`), and the permanent `native` prerelease holds the
+//! one channel's `latest.json`, in the Tauri updater's format and signed with its key. The release workflow
 //! (`.github/workflows/native-release.yml`) ships each system's installer, and an update arrives in
 //! the shape the copy was installed in: on Linux the AppImage, renamed over the running one; on
 //! macOS the `.app`, swapped whole; on Windows the setup, run silently once this copy has quit.
@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
-/// The channel's manifest: the `native` prerelease, moved to each native release as it is published.
+/// The channel's manifest: the `native` prerelease, moved to each release as it is published. Not
+/// the Latest release's own `latest.json`: that one is the classic app's (D142).
 const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
-/// The Tauri app's updater key (`src-tauri/tauri.conf.json`): every Limusic build is signed with it.
+/// The Tauri app's updater key: every Limusic build is signed with it.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0MENDMzA1NUFGMDI0NTQKUldSVUpQQmFCY01NbENPbW9XOTRvVU9YQ2lCQytOU2RyeDhHNFhkWHlNc1dITkFmbkd1ZTBlM1gK";
 /// Beside the AppImage or the `.app`, what the update is written or unpacked into before the swap.
 #[cfg_attr(windows, allow(dead_code))]
@@ -38,6 +39,9 @@ pub const CLASSIC_PAGE: &str = "https://github.com/SimoHypers/limusic/releases/l
 pub const FRONT_KEY: &str = "native_front";
 /// What starts this copy, for that hand-over: the AppImage, the `.app` or the exe.
 pub const EXE_KEY: &str = "native_exe";
+/// Set by the first start whose window stayed up, on Windows: the next one retires the classic app
+/// (takeover.rs). Back to the classic app deletes it, so a return here has to prove itself again.
+pub const RAN_KEY: &str = "native_ran";
 /// Set by a launch from the classic app: the pid of the copy to wait for (`wait_for_switch`).
 const SWITCH: &str = "LIMUSIC_SWITCH";
 /// `limusic-native --start-after <pid> <program> [args]`: Back to the classic app's waiter on
@@ -65,8 +69,16 @@ impl Update {
     }
 }
 
+/// A beta's tag is `native-v<version>`, a stable release's `v<version>` (native-release.yml).
 pub fn release_page(version: &str) -> String {
-    format!("https://github.com/SimoHypers/limusic/releases/tag/native-v{version}")
+    let kind = if version.contains('-') { "native-v" } else { "v" };
+    format!("https://github.com/SimoHypers/limusic/releases/tag/{kind}{version}")
+}
+
+/// The version a release's tag names, when it is one of this app's: the classic app's end at 1.x.
+fn tag_version(tag: &str) -> Option<&str> {
+    let version = tag.strip_prefix("native-v").or_else(|| tag.strip_prefix('v'))?;
+    (semver::Version::parse(version).ok()?.major >= 2).then_some(version)
 }
 
 /// The manifest's key for this system's installer, as the Tauri updater names them. The bare
@@ -154,14 +166,14 @@ pub async fn release_notes(need: Option<String>) -> Result<Vec<Notes>, String> {
     Ok(notes)
 }
 
-/// The `native-v` releases in GitHub's list, drafts left out. The permanent `native` prerelease
-/// (the manifest's home) has no version and drops out with the Tauri app's `v` tags.
+/// This app's releases in GitHub's list, drafts left out. The permanent `native` prerelease (the
+/// manifest's home) has no version and drops out with the classic app's.
 fn native_notes(list: &serde_json::Value) -> Vec<Notes> {
     let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
     list.iter()
         .filter(|r| !r["draft"].as_bool().unwrap_or(false))
         .filter_map(|r| {
-            let version = r["tag_name"].as_str()?.strip_prefix("native-v")?;
+            let version = tag_version(r["tag_name"].as_str()?)?;
             let date = r["published_at"].as_str().and_then(|d| d.split('T').next());
             Some(Notes {
                 version: version.to_owned(),
@@ -320,31 +332,34 @@ pub fn launch_path() -> Option<PathBuf> {
 pub fn classic_beside() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        classic_windows()
+        classic_windows(true).filter(|exe| exe.is_file())
     }
     #[cfg(target_os = "macos")]
     {
-        let own = installed().and_then(|p| p.canonicalize().ok());
         let home = dirs::home_dir().map(|h| h.join("Applications"));
         [Some(PathBuf::from("/Applications")), home].into_iter().flatten().find_map(|dir| {
             let app = dir.join("limusic").with_extension("app");
             let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
-            let other = app.canonicalize().ok() != own;
-            (other && plist.contains("com.limusic.desktop")).then_some(app)
+            // Ours may sit at the same path: macOS ignores case, and it is Limusic.app (D141).
+            let ours = plist_exe(&plist) == Some("limusic-native");
+            (!ours && plist.contains("com.limusic.desktop")).then_some(app)
         })
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        ["/usr/bin/limusic-app", "/usr/bin/limusic"].iter().map(PathBuf::from).find(|p| p.is_file())
+        // Our own package keeps limusic-app as a link to this app (packages.sh).
+        let classic = |p: &PathBuf| p.canonicalize().is_ok_and(|p| !p.ends_with("limusic-native"));
+        ["/usr/bin/limusic-app", "/usr/bin/limusic"].iter().map(PathBuf::from).find(classic)
     }
 }
 
 /// The classic setup's uninstall entry names its exe (`DisplayIcon`, quoted), for a per-user
-/// install and then a per-machine one.
+/// install and then, with `all_users`, a per-machine one. The entry is the last thing its
+/// uninstaller deletes, so the exe may be gone already.
 // shortcut: an .msi install keeps its entry under a product code and is not found; Back then
 // downloads the setup, which installs beside it. Look the code up if .msi users ask.
 #[cfg(windows)]
-fn classic_windows() -> Option<PathBuf> {
+pub fn classic_windows(all_users: bool) -> Option<PathBuf> {
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
     };
@@ -352,7 +367,8 @@ fn classic_windows() -> Option<PathBuf> {
     let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic");
     // Split so the icon test does not read it as one of ours.
     let value = wide(concat!("Display", "Icon"));
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+    let roots = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE];
+    roots.into_iter().take(1 + usize::from(all_users)).find_map(|root| {
         let mut buf = [0u16; 1024];
         let mut len = std::mem::size_of_val(&buf) as u32;
         let status = unsafe {
@@ -370,8 +386,7 @@ fn classic_windows() -> Option<PathBuf> {
             return None;
         }
         let text = String::from_utf16_lossy(&buf[..len as usize / 2]);
-        let exe = PathBuf::from(text.trim_end_matches('\0').trim().trim_matches('"'));
-        exe.is_file().then_some(exe)
+        Some(PathBuf::from(text.trim_end_matches('\0').trim().trim_matches('"')))
     })
 }
 
@@ -674,7 +689,11 @@ mod tests {
 
     #[test]
     fn notes_keep_only_native_releases() {
+        assert!(release_page("2.0.0-beta.4").ends_with("/tag/native-v2.0.0-beta.4"));
+        assert!(release_page("2.0.0").ends_with("/tag/v2.0.0"));
         let list = serde_json::json!([
+            { "tag_name": "v2.0.0", "draft": false,
+              "published_at": "2026-12-26T10:00:00Z", "body": "Stable" },
             { "tag_name": "native-v2.0.0-alpha.6", "draft": false,
               "published_at": "2026-12-17T10:00:00Z", "body": "New" },
             { "tag_name": "native", "draft": false, "body": "manifest" },
@@ -686,6 +705,7 @@ mod tests {
         assert_eq!(
             notes,
             vec![
+                Notes { version: "2.0.0".into(), date: "2026-12-26".into(), body: "Stable".into() },
                 Notes {
                     version: "2.0.0-alpha.6".into(),
                     date: "2026-12-17".into(),

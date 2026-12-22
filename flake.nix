@@ -17,10 +17,14 @@
           pkgs = import nixpkgs { inherit system; };
           linuxPackages = with pkgs; [
             gtk3
-            libayatana-appindicator
             dbus
             mpv
-            librsvg
+            libxkbcommon
+            wayland
+            fontconfig
+            freetype
+            vulkan-loader
+            xorg.libxcb
             openssl
             pkg-config
             glib-networking
@@ -30,11 +34,8 @@
           default = pkgs.mkShell {
             packages = with pkgs; [
               cargo
-              nodejs
-              pnpm
               rustc
               rustfmt
-              cargo-tauri
             ] ++ linuxPackages;
 
             shellHook = ''

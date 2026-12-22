@@ -165,8 +165,6 @@ pub struct AppState {
     auto_pause_gen: AtomicU64,
     /// The sleep timer, if one is set ([`Self::set_sleep_timer`]).
     sleep_timer: std::sync::Mutex<Option<SleepTimer>>,
-    /// Bumped whenever the sleep timer changes, so a superseded countdown does nothing.
-    sleep_gen: AtomicU64,
     /// The UI shows another linked device's playback (`link_remote_refresh`): its track, position
     /// and queue reach the windows instead of ours, and the playback methods control it.
     remote_on: AtomicBool,
@@ -863,7 +861,6 @@ impl AppState {
             auto_paused: AtomicBool::new(false),
             auto_pause_gen: AtomicU64::new(0),
             sleep_timer: std::sync::Mutex::new(None),
-            sleep_gen: AtomicU64::new(0),
             remote_on: AtomicBool::new(false),
             remote_gen: AtomicU64::new(0),
             remote_sent: std::sync::Mutex::default(),
@@ -2453,8 +2450,12 @@ impl AppState {
                 let q = self.queue.lock().await;
                 let _ = self.player.set_loop_file(self.loops_file(q.repeat));
             }
-            self.emit_own("playback-state", "paused");
-            self.media_set_playing(false);
+            // The next track starts from its beginning, now or after a restart.
+            self.latest_position.store(0f64.to_bits(), Ordering::SeqCst);
+            self.flush_position();
+            if let Some(item) = self.current_item().await {
+                self.announce_waiting(&item, false);
+            }
             self.lt_on_play_state(false).await;
             self.emit_queue().await;
             self.persist_queue().await;
@@ -3187,6 +3188,11 @@ impl AppState {
         // then would gaplessly play the wrong song. Verify the slot still holds the same track.
         if q.items.get(next_idx).map(|i| i.video_id != next_video).unwrap_or(true) {
             tracing::debug!(index = next_idx, "queue changed during lookahead resolve — dropped");
+            return;
+        }
+        // Set while this resolved: the timer clears what is primed under this same lock.
+        if self.sleeps_at_track_end() {
+            self.unpin_karaoke(PinSlot::Next);
             return;
         }
         // Another prime already claimed this slot while we resolved. Two run concurrently at the
@@ -4322,7 +4328,8 @@ impl AppState {
     /// Set the sleep timer, replacing any running one: pause after `minutes`, or with
     /// `end_of_track` when the playing track ends. Neither (or zero minutes) turns it off.
     pub async fn set_sleep_timer(self: &Arc<Self>, minutes: Option<u32>, end_of_track: bool) {
-        let generation = self.sleep_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        // A guest's tracks end when the host's do, and the next one comes from there.
+        let end_of_track = end_of_track && !self.lt.is_guest().await;
         let timer = if end_of_track {
             Some(SleepTimer::EndOfTrack)
         } else {
@@ -4353,11 +4360,17 @@ impl AppState {
             let me = self.clone();
             crate::rt::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(at.saturating_sub(unix_ms()))).await;
-                if me.sleep_gen.load(Ordering::SeqCst) != generation {
-                    return;
+                {
+                    // Checked and cleared under one lock: a timer set just now is not this one's.
+                    let mut now = me.sleep_timer.lock().unwrap();
+                    if *now != timer {
+                        return;
+                    }
+                    *now = None;
                 }
-                *me.sleep_timer.lock().unwrap() = None;
                 tracing::info!("sleep timer: pausing");
+                // Paused for another app's sound (`apply_external_audio`): it stays paused after.
+                me.auto_paused.store(false, Ordering::Relaxed);
                 if !me.player.is_idle() && !me.player.is_paused() {
                     let _ = me.player.pause();
                 }
@@ -4391,7 +4404,6 @@ impl AppState {
             return false;
         }
         *timer = None;
-        self.sleep_gen.fetch_add(1, Ordering::SeqCst);
         true
     }
 
@@ -5211,22 +5223,26 @@ impl AppState {
             let _ = self.player.set_loop_file(true);
         }
         if let Some(item) = self.current_item().await {
-            // Restored, not playing — announce the track but leave playback paused. Declare the
-            // paused state *first*: mpv reports `pause: false` while idle at boot, so a track
-            // announced before this would briefly look like it was playing (and put a presence card
-            // up for a song nobody started).
-            self.media_set_playing(false);
-            self.emit_now_playing(&item, "restored", live);
+            self.announce_waiting(&item, live);
             // The stored rating is as old as the database: a like made on another device since
             // has never been seen here (issue #93).
             self.refresh_from_next(&item.video_id, self.generation.load(Ordering::SeqCst));
-            self.emit_own("playback-state", "paused");
-            // mpv has nothing loaded until play, so it reports neither: the bar gets the saved
-            // position and the row's own length from here.
-            self.emit_own("position", serde_json::json!({ "position": self.current_position() }));
-            self.emit_own("duration", serde_json::json!({ "duration": row_secs(&item) }));
         }
         self.emit_queue().await;
+    }
+
+    /// Show `item` as the current track with nothing playing: Play loads it.
+    fn announce_waiting(&self, item: &SongItem, live: bool) {
+        // Declare the paused state *first*: mpv reports `pause: false` while idle at boot, so a
+        // track announced before this would briefly look like it was playing (and put a presence
+        // card up for a song nobody started).
+        self.media_set_playing(false);
+        self.emit_now_playing(item, "restored", live);
+        self.emit_own("playback-state", "paused");
+        // mpv has nothing loaded until play, so it reports neither: the bar gets the saved
+        // position and the row's own length from here.
+        self.emit_own("position", serde_json::json!({ "position": self.current_position() }));
+        self.emit_own("duration", serde_json::json!({ "duration": row_secs(item) }));
     }
 
     /// Starts the restored queue when playback on startup is enabled.
@@ -6799,6 +6815,10 @@ impl AppState {
             }
             q.repeat = serde_json::from_value(serde_json::Value::String(repeat.into()))
                 .unwrap_or(RepeatMode::Off);
+            // Set before joining: the room's tracks end when the host's do.
+            if self.take_sleep_at_track_end() {
+                self.emit_sleep_timer();
+            }
             let _ = self.player.set_loop_file(self.loops_file(q.repeat));
         }
         self.emit_queue().await;

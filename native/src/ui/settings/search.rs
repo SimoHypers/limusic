@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn every_key_is_in_en_json() {
         let en: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../ui/src/lib/locales/en.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../locales/en.json")).unwrap();
         let has =
             |k: &str| k.split('.').try_fold(&en, |v, p| v.get(p)).is_some_and(|v| v.is_string());
         for e in entries() {

@@ -3,7 +3,7 @@
 //! YouTube sends no id for a home shelf that survives a change of language: `shelfId` is a fresh
 //! UUID on every response and the tracking params are the same for every shelf. Three are told
 //! apart by where their "More" button goes. The rest only by title, so this holds YouTube's own
-//! wording for each in every language the app sends as `hl` (`ui/src/lib/locales/index.ts`),
+//! wording for each in every language the app sends as `hl` (`CATALOGS` in native/src/i18n.rs),
 //! captured from live signed-in feeds on 2026-10-15 and again on 2026-12-07 (Arabic on 2026-12-22).
 //!
 //! That second capture was forced by a rename: YouTube reworded "Quick picks" to a localized

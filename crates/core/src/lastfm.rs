@@ -37,7 +37,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use crate::state::AppState;
 
 /// The API key and secret a release build baked in: `build.rs` turns the gitignored
-/// `src-tauri/lastfm.keys` into compile-time env, so they are never in source (the repo is
+/// `crates/core/lastfm.keys` into compile-time env, so they are never in source (the repo is
 /// public). Registered at <https://www.last.fm/api/account/create>. A build without them is what
 /// distro packages get, and [`KEYS`] is how those get credentials at runtime instead.
 const BAKED_KEY: &str = match option_env!("LIMUSIC_LASTFM_API_KEY") {
@@ -176,7 +176,7 @@ const ERR_TEMP_UNAVAILABLE: i64 = 16;
 
 /// How scrobbling behaves, from the Scrobbling settings tab (#327, #404). One JSON blob in the
 /// `lastfm_config` setting, the same pattern as `discord_rpc_config`: a new knob is a field here,
-/// a field in `ui/src/lib/scrobble.ts`, and a control in the tab. Missing or unparseable fields
+/// and a control in the tab. Missing or unparseable fields
 /// fall back to [`Default`], which is exactly how Limusic scrobbled before the tab existed.
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(default)]

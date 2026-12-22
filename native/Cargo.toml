@@ -3,13 +3,12 @@ name = "limusic-native"
 version = "2.0.0-beta.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
+description = "Limusic: the app's window, on GPUI, over the engine in crates/core"
 publish = false
 
-# Its own workspace and lockfile: in the app's workspace, GPUI's dependencies move about 35 packages
-# the Tauri app also builds (futures, icu, wasm-bindgen, toml). The lockfile started as a copy of the
-# app's, so the engine here builds on the same versions where GPUI allows. Same target dir as the
-# app (.cargo/config.toml), so one `cargo clean` covers both.
+# Its own workspace and lockfile, from when the Tauri app shared the engine and GPUI's dependencies
+# would have moved about 35 of its packages. Same target dir as the engine (.cargo/config.toml), so
+# one `cargo clean` covers both. The version here and the root Cargo.toml's are bumped together.
 [workspace]
 
 [dependencies]
@@ -97,11 +96,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# The taskbar thumbnail toolbar (taskbar.rs): ITaskbarList3 is COM, which windows-sys lacks. The
-# version GPUI's Windows backend already pulls in, as the Tauri app uses.
+# The taskbar thumbnail toolbar (taskbar.rs) and shortcuts (takeover.rs): COM, which windows-sys
+# lacks. The version GPUI's Windows backend already pulls in.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    # Reading where a shortcut points (takeover.rs) names a type from here.
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

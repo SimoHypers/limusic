@@ -10,8 +10,8 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::ActiveTheme as _;
 use serde_json::Value;
 
-use super::nav;
 use super::widgets::{button, ghost, icon};
+use super::{nav, together};
 use crate::i18n::{t, tf};
 
 /// What the menu offers, in minutes.
@@ -116,17 +116,20 @@ fn set(minutes: Option<u32>, end_of_track: bool, cx: &mut App) {
     nav::run(cx, move |st| Box::pin(async move { st.set_sleep_timer(minutes, end_of_track).await }))
 }
 
-fn menu(mut m: PopupMenu, timer: Timer) -> PopupMenu {
+fn menu(mut m: PopupMenu, timer: Timer, guest: bool) -> PopupMenu {
     m = m.label(timer.label(now_ms()));
     for n in MINUTES {
         let label = tf("player.sleep_timer_minutes", &[("minutes", &n.to_string())]);
         m = m.item(PopupMenuItem::new(label).on_click(move |_, _, cx| set(Some(n), false, cx)));
     }
-    m = m.item(
-        PopupMenuItem::new(t("player.sleep_timer_end_of_track"))
-            .checked(timer == Timer::EndOfTrack)
-            .on_click(|_, _, cx| set(None, true, cx)),
-    );
+    // A Listen Together guest's tracks end and start with the host's.
+    if !guest {
+        m = m.item(
+            PopupMenuItem::new(t("player.sleep_timer_end_of_track"))
+                .checked(timer == Timer::EndOfTrack)
+                .on_click(|_, _, cx| set(None, true, cx)),
+        );
+    }
     if timer != Timer::Off {
         m = m.separator().item(
             PopupMenuItem::new(t("player.sleep_timer_off"))
@@ -148,7 +151,9 @@ pub fn bar_button(cx: &App) -> impl IntoElement {
         .tooltip(timer.label(now_ms()))
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(div().flex_none().child(icon("Moon02Icon").size(px(18.)).text_color(ink)))
-        .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, _, _| menu(m, timer))
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |m, _, cx| {
+            menu(m, timer, together::model(cx).read(cx).is_guest())
+        })
 }
 
 #[cfg(test)]

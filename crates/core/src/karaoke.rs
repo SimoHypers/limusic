@@ -371,7 +371,7 @@ impl KaraokeEngine {
     /// `Err((reason key, detail))`.
     fn spawn_worker(&self) -> Result<(), (&'static str, String)> {
         // ONNX Runtime first: on Windows nothing may touch `ort` before it is loaded by full path.
-        let rt = crate::karaoke_runtime::ensure(&self.ctx.app, &self.ctx.models)
+        let rt = crate::karaoke_runtime::ensure(&self.ctx.models)
             .map_err(|e| (e.key(), e.to_string()))?;
         self.ctx.cache.prepare().map_err(|e| ("load_failed", format!("cache directory: {e}")))?;
         let ctx = self.ctx.clone();

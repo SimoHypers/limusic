@@ -17,6 +17,8 @@ mod pointer;
 mod probe;
 mod signin;
 #[cfg(windows)]
+mod takeover;
+#[cfg(windows)]
 mod taskbar;
 mod theme;
 mod tray;
@@ -50,7 +52,7 @@ pub fn uptime() -> Option<std::time::Duration> {
 /// What users read as this app's name: window title, About, tray, notifications (D121). The ids
 /// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
 /// in place.
-pub const APP_NAME: &str = "Limusic Beta";
+pub const APP_NAME: &str = "Limusic";
 
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
@@ -85,6 +87,15 @@ fn main() {
     #[cfg(windows)]
     if first.as_deref() == Some(std::ffi::OsStr::new(update::START_AFTER)) {
         update::start_after(std::env::args_os().skip(2));
+        return;
+    }
+    // The classic app's removal by itself, for native.yml's test of it: no window, no profile.
+    #[cfg(windows)]
+    if first.as_deref() == Some(std::ffi::OsStr::new("--take-over")) {
+        if let Err(e) = takeover::run() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
         return;
     }
     let data_dir = data_dir();
@@ -187,11 +198,15 @@ fn main() {
         // Inside the running app: Windows and macOS make the icon on the main thread, whose event
         // loop must already be turning.
         tray::init(state.clone(), tx.clone());
+        #[cfg(windows)]
+        let st = state.clone();
         let shown = ui::open(state, rx, cx);
         // The window is up, or the app is in the tray: a restored queue may start now (Settings ▸
         // Resume playback on open), as the Tauri app does when it starts hidden.
         limusic_core::state::UI_MOUNTED.notify_one();
         if shown {
+            #[cfg(windows)]
+            takeover::after_start(st);
             cx.activate(true);
         }
     });

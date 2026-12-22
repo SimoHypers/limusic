@@ -4,7 +4,7 @@
 
 # Limusic
 
-**A native desktop YouTube Music client. Rust + Tauri, ad-free, no Electron.**
+**A native desktop YouTube Music client. Rust and GPUI, ad-free, no Electron.**
 
 <p align="center">
   <a href="https://github.com/SimoHypers/limusic/releases/latest"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/SimoHypers/limusic/total?style=for-the-badge&label=DOWNLOADS&color=a4c400"></a>
@@ -18,7 +18,6 @@
   <img alt="Linux" src="https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logoColor=white">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=for-the-badge&logo=apple&logoColor=white">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri_2-24C8D8?style=for-the-badge&logo=tauri&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white">
 </p>
 
@@ -110,8 +109,7 @@ Discord.
 
 - Accent palettes, custom colors and fonts
 - Adaptive colors from the playing cover
-- Material You, or your wallpaper's colors through Matugen, wallust or pywal
-- A custom app icon
+- Material You, from your accent or the playing cover
 - Twenty-seven languages, more on [Weblate](https://hosted.weblate.org/projects/limusic/)
 
 </td>
@@ -146,12 +144,11 @@ Discord.
 | Platform | File | Notes |
 |---|---|---|
 | Windows | `-setup.exe` | Self-updating |
-| Windows | `.msi` | Plain installer, no auto-update |
-| Linux | `.AppImage` | Self-updating, libmpv bundled. Needs glibc 2.39+ (Ubuntu 24.04+, Debian 13+, Fedora 40+) |
-| Linux (Ubuntu/Debian) | `.deb` | No self-update. Needs Ubuntu 24.04+ / Debian 13+; apt pulls libmpv and webkit2gtk in for you |
-| Linux (Fedora/RHEL) | `.rpm` | Needs `mpv-libs` installed (`sudo dnf install mpv-libs`). No updates, redownload each release |
+| Linux | `.AppImage` | Self-updating. Needs glibc 2.39+ (Ubuntu 24.04+, Debian 13+, Fedora 40+), libmpv 2 and WebKitGTK 4.1 from your distribution; without libmpv it says which package to install |
+| Linux (Ubuntu/Debian) | `.deb` | No self-update. Needs Ubuntu 24.04+ / Debian 13+; apt pulls the rest in for you |
+| Linux (Fedora) | `.rpm` | No self-update. Needs Fedora 40+; dnf pulls the rest in for you |
 | macOS 15+ (Apple Silicon) | `.dmg` | Self-updating. Unsigned, so the first launch needs `xattr -dr com.apple.quarantine /Applications/limusic.app` |
-| macOS (Intel) | none | Build from source, see [docs/BUILD-PLATFORMS.md](docs/BUILD-PLATFORMS.md) |
+| macOS (Intel) | none | Build from source, see [native/README.md](native/README.md#macos-apple-silicon). Untested |
 
 Community-maintained repositories, packaged and updated by their maintainers rather than by this project:
 
@@ -191,9 +188,9 @@ pair in three places and takes the first that has both:
    line. That is `~/.config/com.limusic.desktop/lastfm.keys` on Linux,
    `~/Library/Application Support/com.limusic.desktop/lastfm.keys` on macOS, and
    `%APPDATA%\com.limusic.desktop\lastfm.keys` on Windows.
-3. `src-tauri/lastfm.keys` at build time, which is how official release builds carry them.
+3. `crates/core/lastfm.keys` at build time, which is how official release builds carry them.
 
-Building from source? Either write the file in `src-tauri/` before building, and the values
+Building from source? Either write the file in `crates/core/` before building, and the values
 are compiled in, or skip the rebuild by putting the same file in the config directory
 afterwards. Without any of them everything else still builds and runs, and the Last.fm
 button says where it looked for the file. The values are read at startup, so a file added while
@@ -318,16 +315,13 @@ code change too, see [CONTRIBUTING.md](CONTRIBUTING.md#translations).
 
 ## Building from Source
 
-Fedora:
-
 ```bash
-sudo dnf install mpv-libs mpv-libs-devel webkit2gtk4.1-devel \
-  gcc gcc-c++ make openssl-devel librsvg2-devel
-cd ui && pnpm install && cd ..
-cargo tauri build
+cargo build -p limusic-login    # the sign-in window
+cd native && cargo run          # the app
 ```
 
-Windows and macOS instructions live in [docs/BUILD-PLATFORMS.md](docs/BUILD-PLATFORMS.md).
+What to install first on Linux, Windows and macOS is in
+[native/README.md](native/README.md#build-it-yourself).
 
 ---
 
@@ -337,12 +331,14 @@ Windows and macOS instructions live in [docs/BUILD-PLATFORMS.md](docs/BUILD-PLAT
   official client identities and falling back between them when one fails.
 - YouTube's stream URLs are protected by obfuscated JavaScript (the signature
   cipher and the `n` parameter) and by BotGuard attestation. Limusic runs that
-  JavaScript where it expects to run, in a real webview, hidden, and never lets
-  any of it touch the UI process.
+  JavaScript in V8, with no page and no browser around it.
 - Audio goes through libmpv: gapless transitions, an on-disk cache, and
   loudness normalization from YouTube's own metadata.
-- The UI is a SvelteKit SPA that only ever talks to the Rust core. It never
-  contacts YouTube itself.
+- The window is drawn on the graphics card with
+  [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the UI framework of the Zed
+  editor. It only ever talks to the Rust core and never contacts YouTube itself.
+- Google's sign-in page is the one web page left. It opens in a small program of its own that
+  quits when you're signed in.
 
 ---
 

@@ -1,18 +1,17 @@
 # Rules for AI coding tools working in `native/`
 
-You are working on Limusic's native front-end: a GPUI app (`native/`) over the engine the Tauri
-app also uses (`crates/core`). It lives on the `feat/gpui-native` branch until it reaches feature
-parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checklist item each.
+You are working on Limusic's window: a GPUI app (`native/`) over the engine in `crates/core`. Pull
+requests go into `dev`, one change each.
 
 ## Read first, in this order
 
 1. `native/README.md`: build, run, contributing.
 2. `native/PARITY.md`: what is built and what is left. Work on one unchecked item.
-3. `native/SCREENS.md`, whole, before writing any UI code. It maps each Svelte component to the
-   native helper that already draws it and lists the rules every screen follows.
+3. `native/SCREENS.md`, whole, before writing any UI code. It lists the helpers that already draw
+   things and the rules every screen follows.
 4. `native/DECISIONS.md` only when a rule in SCREENS.md needs its why (the `D` numbers).
-5. The Svelte source of the screen you are porting (`ui/src/routes`, `ui/src/lib/components`). It
-   is the spec.
+5. For an item PARITY.md takes from the old Tauri app: its Svelte source, which is only in the
+   history (`git show v1.6.0-rc.5:ui/src/lib/components/<Name>.svelte`).
 
 ## Never
 
@@ -21,10 +20,9 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
   examples use names that do not exist here. Grep the pinned source for every method you have not
   already seen in `native/src`.
 - Bump, add or swap a dependency as part of another change. Ask in the PR first.
-- Copy engine logic into `native/`. It belongs in `crates/core` (D1, D2), and the Tauri app must
-  behave the same after your change.
+- Copy engine logic into `native/`. It belongs in `crates/core` (D1, D2).
 - Hardcode a colour, a user-facing string or an icon (D7). Theme tokens read in `render`;
-  `t("key")` with the English text added to `ui/src/lib/locales/en.json` only (the other locale
+  `t("key")` with the English text added to `locales/en.json` only (the other locale
   files belong to Weblate); HugeIcons through `native/icons.mjs`.
 - Use `Button::new` (use `widgets::button`), `img(path)` on a file from disk or `img(url)` (use
   `widgets::cover_src` or `covers::net`, D51), `Tab::icon()` (use `widgets::icon_tab`),
@@ -42,8 +40,7 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
 
 - `cargo fmt --check` and `cargo test`, run inside `native/`, pass. If you touched `crates/`, run
   `cargo test -p limusic-core` from the repo root too.
-- You ran the app and looked at what you built next to the same screen in the Tauri app (D21),
-  in every layout it appears in (new and classic player, tabbed and untabbed, theater mode).
+- You ran the app and looked at what you built, in every layout it appears in (new and classic player, tabbed and untabbed, theater mode).
 - Nothing runs out of its box or past the window, at full size and at the 640x620 minimum, in a
   long language as well as English (SCREENS.md rules 18 and 19).
 - Hover surfaces and scrolling were checked with `LIMUSIC_FRAME_PROBE=1` and stay under about
@@ -51,8 +48,7 @@ parity with the Tauri app. Pull requests go into `feat/gpui-native`, one checkli
 - The item is ticked in `native/PARITY.md` with the commit. A new decision that binds later work
   has its entry in `native/DECISIONS.md`; a new trap or cheaper way has its line in SCREENS.md
   section 7.
-- The PR says which item, what was checked on which system, and every visible difference from the
-  Tauri app with the reason for it.
+- The PR says which item, and what was checked on which system.
 
 ## Commands
 

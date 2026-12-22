@@ -4,7 +4,7 @@
 //! the few things only a window can do. The Tauri app forwards each event to `app.emit_str` under
 //! the same name, so the Svelte UI sees exactly the bytes it always did.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use innertube::SongItem;
@@ -41,10 +41,6 @@ pub trait Frontend: Send + Sync + 'static {
     /// protocol scope).
     fn allow_file(&self, _path: &Path) {}
     fn allow_dir(&self, _path: &Path) {}
-    /// Where the installed app keeps its bundled resources.
-    fn resource_dir(&self) -> Option<PathBuf> {
-        None
-    }
 }
 
 /// The engine's handle on its front-end. Cheap to clone.

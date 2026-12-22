@@ -19,7 +19,6 @@ name: Retry a dropped Mac
 
 on:
   workflow_run:
-    # The last two are on feat/gpui-native.
     workflows: [Karaoke (macOS), macOS release binaries, Native app (macOS), Native release]
     types: [completed]
 

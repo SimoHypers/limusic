@@ -1,20 +1,13 @@
-# Limusic on GPUI
+# Limusic, the app
 
-A second front-end for Limusic, drawn with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (the UI
-framework Zed is built on) instead of a webview. It runs on the same engine as the app you have (`crates/core`):
-the same playback, accounts, library and settings.
+The window of Limusic, drawn with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (the UI
+framework Zed is built on) over the engine in `crates/core`: playback, accounts, library, settings.
 
-It is optional and separate. It lives on the `feat/gpui-native` branch, it is not part of any
-release, and nothing changes for people using the regular app. It grows here until it does
-everything the Tauri app does. At that point we measure the two again and decide what comes next.
+It replaced the Tauri app in 2.0. That one's code is in the history, up to the last `v1.6.0` tag,
+and the documents here still say where a screen came from ("the Tauri app", "the web UI").
 
-**Why:** on Linux, against the Tauri app, it uses about half the memory and about a third of the
-CPU while scrolling, hovering and playing (D1 and D36 in [DECISIONS.md](DECISIONS.md)). On
-Windows it would also drop WebView2, which shows up as its own group of processes in Task Manager
-(#678).
-
-**Where it stands:** [PARITY.md](PARITY.md) lists everything that is built and everything left.
-Testers run it on Windows 10 and 11, macOS and Linux; reports from Windows and macOS help most.
+[PARITY.md](PARITY.md) lists everything that is built and what is still missing. Reports from
+Windows and macOS help most: nobody on the project develops there.
 
 - [Try it](#try-it)
 - [What to test](#what-to-test)
@@ -35,19 +28,19 @@ folder) links to the download instead.
 
 | System | What to do |
 |---|---|
-| Windows 10 or 11 (x64) | Run `limusic-native-…-windows-x86_64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic Beta to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
-| macOS 15 or later (Apple Silicon) | Open `limusic-native-…-macos-aarch64.dmg` and drag Limusic Native to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic Native.app"` once before the first start. |
-| Linux (x86_64, glibc 2.39 or newer) | The AppImage updates itself: `chmod +x limusic-native-…-linux-x86_64.AppImage` and run it, from a folder you can write to such as `~/Applications`. It needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. Or install `limusic-native-…-linux-x86_64.deb` (Ubuntu 24.04, Debian 13 or newer: `sudo apt install ./limusic-native-…deb`) or `.rpm` (Fedora 40 or newer: `sudo dnf install ./limusic-native-…rpm`), which bring those libraries with them. A package does not update itself: the app tells you when a new one is out, and you install it the same way. |
+| Windows 10 or 11 (x64) | Run `limusic_…_x64-setup.exe`. SmartScreen will warn about an unknown app: More info, Run anyway. It installs for your user only, without an admin prompt, and adds Limusic to the Start menu. The sign-in window needs WebView2, which Windows 10 and 11 already have. |
+| macOS 15 or later (Apple Silicon) | Open `limusic_…_aarch64.dmg` and drag Limusic to Applications. It is not signed with an Apple certificate, so run `xattr -dr com.apple.quarantine "/Applications/Limusic.app"` once before the first start. |
+| Linux (x86_64, glibc 2.39 or newer) | The AppImage updates itself: `chmod +x limusic_…_amd64.AppImage` and run it, from a folder you can write to such as `~/Applications`. It needs libmpv 2 and WebKitGTK 4.1 (for the sign-in window); started without libmpv, it says which package to install. Or install `limusic_…_amd64.deb` (Ubuntu 24.04, Debian 13 or newer: `sudo apt install ./limusic_…_amd64.deb`) or `.rpm` (Fedora 40 or newer: `sudo dnf install ./limusic-….rpm`), which bring those libraries with them. A package does not update itself: the app tells you when a new one is out, and you install it the same way. |
 
 ### Test builds
 
-Every push to `feat/gpui-native` builds the same installers for Linux, Windows and macOS. Open
+Every push to `dev` builds the same installers for Linux, Windows and macOS. Open
 [Actions, "Native app"](https://github.com/SimoHypers/limusic/actions/workflows/native.yml), or
 ["Native app (macOS)"](https://github.com/SimoHypers/limusic/actions/workflows/native-macos.yml) for
 a Mac, pick the newest green run, and download your system's file under Artifacts (you need to be
 signed in to GitHub): `limusic-native-windows-setup`, `limusic-native-macos` (the .dmg),
 `limusic-native-linux` (the AppImage), `limusic-native-linux-deb` or `limusic-native-linux-rpm`. Pull
-requests into the branch get their own builds the same way.
+requests get their own builds the same way.
 
 These are test builds of every change, before it reaches a preview. An Actions artifact comes as
 a zip around the file: unzip it first, then install it as above (the AppImage needs its
@@ -56,11 +49,9 @@ preview does.
 
 ### Before you run it
 
-- **It uses your real Limusic profile:** library, accounts, history, settings. It does not change
-  the database format (it is the same as 1.5.0), and settings only it has are saved under their own
-  `native_` names, so the regular app keeps working as before.
-- **Quit Limusic first.** The two apps never run at the same time: start one while the other is
-  open and the open one comes to the front instead.
+- **It uses your real Limusic profile:** library, accounts, history, settings.
+- **Quit Limusic first.** Two copies never run at the same time: start one while another is open and
+  the open one comes to the front instead.
 - **To keep your profile out of it** on Linux, give it a separate folder:
   `XDG_DATA_HOME=$HOME/limusic-native-test LIMUSIC_MULTI=1 ./limusic-native`. You start signed
   out with an empty library.
@@ -76,10 +67,10 @@ The most useful reports right now are from Windows and macOS. Even "it doesn't o
 4. Play a music video (the Song/Video switch on the player view).
 5. Media keys and your system's now-playing controls.
 6. The window: drag, resize, maximize, minimize, close; on a high-DPI screen, is the text sharp?
-7. Anything that looks broken compared with the regular app. [PARITY.md](PARITY.md) says what is
+7. Anything that looks broken. [PARITY.md](PARITY.md) says what is
    not built yet, so check there before reporting something as missing.
 
-**Where to report:** in the pull request's conversation, or on Discord. Say your system, the
+**Where to report:** the bug form, or Discord. Say your system, the
 version from Settings, About (a test build ends in its commit, such as `+22c54427`), your graphics
 card, what you did and what happened. Attach the log if something failed:
 `limusic-native.log` in
@@ -98,7 +89,7 @@ You need Rust (stable, through [rustup](https://rustup.rs)) and git. The first b
 ```bash
 git clone https://github.com/SimoHypers/limusic.git
 cd limusic
-git switch feat/gpui-native
+git switch dev
 ```
 
 Build the sign-in helper from the repo root, then run the app from `native/`. Both land in the same
@@ -184,28 +175,22 @@ rebuilds everything.
 
 ## Contributing
 
-The work happens in pull requests into `feat/gpui-native`. That branch is merged into `dev` as a
-whole once it reaches parity, never piece by piece.
-
-1. **Pick one unchecked item** in [PARITY.md](PARITY.md) and say in the pull request's
-   conversation that you're taking it, so two people don't build the same screen.
-2. **Branch from `feat/gpui-native`** and open your pull request against it, not `master` or
-   `dev`. One item per pull request. If yours builds on another open pull request, say "depends
-   on #N" in the description.
-3. **Read [SCREENS.md](SCREENS.md) before drawing anything.** It maps each Svelte component to the
-   helper that already draws it natively, and lists the rules every screen follows. Most of the
-   time a new screen costs is spent rediscovering what that file says.
-4. **The design is the Tauri app.** Its Svelte source in `ui/src` is the spec: spacing, type,
-   states, transitions. Match it, and do better where something is clearly better (D39).
-5. **In the pull request:** which item it is, what you checked and on which system, a cropped
-   screenshot next to the Tauri app's for anything visual, and tick the item in PARITY.md.
+1. **Pick one unchecked item** in [PARITY.md](PARITY.md) and say on Discord or in a draft pull
+   request that you're taking it, so two people don't build the same screen. A bug needs its issue
+   first (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+2. **Branch from `dev`** and open your pull request against it, not `master`. One item per pull
+   request. If yours builds on another open pull request, say "depends on #N" in the description.
+3. **Read [SCREENS.md](SCREENS.md) before drawing anything.** It lists the helpers that already
+   draw things, and the rules every screen follows. Most of the time a new screen costs is spent
+   rediscovering what that file says.
+4. **In the pull request:** which item it is, what you checked and on which system, a cropped
+   screenshot for anything visual, and tick the item in PARITY.md.
 
 Rules that hold for every change:
 
-- Engine logic lives in `crates/core`, shared with the Tauri app, and the Tauri app behaves the
-  same after your change (D1, D2).
+- Engine logic lives in `crates/core`, never in the window (D1, D2).
 - No hardcoded colours, strings or icons (D7). Colours come from the theme, text goes through
-  `t("key")` with the English string added to `ui/src/lib/locales/en.json` (only that file; the
+  `t("key")` with the English string added to `locales/en.json` (only that file; the
   other languages come from Weblate), icons are HugeIcons exported with `native/icons.mjs`.
 - GPUI and GPUI Kit are pinned exactly (D4); both are vendored with a few patches marked
   `LIMUSIC` (D37, D103). Don't bump either one as part of another change. Their online docs describe
@@ -217,22 +202,21 @@ Rules that hold for every change:
 - Pull requests that bundle several unrelated changes, or that were generated and never run, are
   closed. Using an AI tool is fine; [AGENTS.md](AGENTS.md) is written for it.
 
-New feature ideas that the Tauri app doesn't have go to
-[Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas), as for the main app.
+New feature ideas go to [Ideas](https://github.com/SimoHypers/limusic/discussions/categories/ideas).
 
 ## Files in this folder
 
 | File | What it is |
 |---|---|
 | [PARITY.md](PARITY.md) | What is built and what is left, area by area |
-| [SCREENS.md](SCREENS.md) | How to build a screen: Svelte to native, the helpers, the rules, lessons learned |
+| [SCREENS.md](SCREENS.md) | How to build a screen: the helpers, the rules, lessons learned |
 | [DECISIONS.md](DECISIONS.md) | Every design and architecture decision, numbered (the "D" references everywhere) |
 | [AGENTS.md](AGENTS.md) | The same rules, written for AI coding tools (Claude Code reads it through `CLAUDE.md`) |
-| `src/` | The app. `ui/` holds the screens, `theme.rs` reads the look from the web UI's CSS |
+| `src/` | The app. `ui/` holds the screens, `theme.rs` reads the themes from `theme.css` |
 | `vendor/gpui-component` | GPUI Kit 0.9.1 with the tab patches (D37) |
 | `vendor/gpui-fast` | GPUI 0.1.15 with the zoom (D103) |
 | `assets/` | Fonts (OFL, licences beside them) and HugeIcons exported to SVG (MIT, `LICENSE-HugeIcons.md`) |
-| `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from the web UI's packages |
+| `fonts.py`, `icons.mjs` | Regenerate the fonts and icons from their npm packages (`package.json`, needs Node and pnpm) |
 | `libmpv-windows.ps1` | Fetches libmpv for a Windows build |
 | `packaging/` | The installers (D87): the AppImage and .deb/.rpm scripts (D129), the Windows setup (NSIS) and the macOS bundle scripts, run by `native.yml` and `native-macos.yml` |
 | `build.rs` | Puts the icon into the Windows exe |

@@ -1,6 +1,6 @@
-//! The web UI's themes (`ui/src/routes/layout.css`), as the gpui-component theme every view reads
-//! its colors from. The presets are read out of layout.css itself, in its cascade order, so a
-//! color changed there changes here on the next build. Never a color literal in a view.
+//! The themes (`theme.css`), as the gpui-component theme every view reads its colors from. The
+//! presets are read out of that file in cascade order, so a color changed there changes here on the
+//! next build. Never a color literal in a view.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use std::sync::RwLock;
 use gpui::{px, App, Global, Hsla, Pixels, SharedString};
 use gpui_component::{oklch, Theme, ThemeConfig, ThemeMode};
 
-const CSS: &str = include_str!("../../ui/src/routes/layout.css");
+const CSS: &str = include_str!("theme.css");
 
 /// The presets the native app draws, in the web UI's picker order (`THEMES` in theme.svelte.ts).
 /// The labels are names, the same in every language there too.
@@ -103,7 +103,6 @@ fn alpha(c: Hsla, a: f32) -> Hsla {
 fn rule<'a>(selector: &str, out: &mut Vec<(&'a str, &'a str)>, css: &'a str) {
     let mut lines = css.lines();
     while let Some(line) = lines.next() {
-        // `:root,` opens the default block on the line above `.theme-default {`.
         if line.trim_end() != format!("{selector} {{") {
             continue;
         }

@@ -1,4 +1,4 @@
-//! `t()` over the web UI's catalogs (`ui/src/lib/locales`), with its rules: dot paths, English for
+//! `t()` over the catalogs in `locales/`, with three rules: dot paths, English for
 //! anything the active catalog lacks or leaves blank, `{name}` interpolation. New keys go in
 //! `en.json` only; the other catalogs belong to Weblate.
 
@@ -6,36 +6,51 @@ use std::sync::RwLock;
 
 use serde_json::Value;
 
-/// The registered languages (`LOCALES` in `locales/index.ts`) and their catalog files. A test holds
-/// this to index.ts, so a locale registered there and not here fails the build's tests.
-const CATALOGS: &[(&str, &str)] = &[
-    ("en", include_str!("../../ui/src/lib/locales/en.json")),
-    ("es", include_str!("../../ui/src/lib/locales/es.json")),
-    ("fr", include_str!("../../ui/src/lib/locales/fr.json")),
-    ("tr", include_str!("../../ui/src/lib/locales/tr.json")),
-    ("pt-PT", include_str!("../../ui/src/lib/locales/pt.json")),
-    ("pt-BR", include_str!("../../ui/src/lib/locales/pt_BR.json")),
-    ("id", include_str!("../../ui/src/lib/locales/id.json")),
-    ("ro", include_str!("../../ui/src/lib/locales/ro.json")),
-    ("ko", include_str!("../../ui/src/lib/locales/ko.json")),
-    ("ru", include_str!("../../ui/src/lib/locales/ru.json")),
-    ("uk", include_str!("../../ui/src/lib/locales/uk.json")),
-    ("zh-Hant", include_str!("../../ui/src/lib/locales/zh_Hant.json")),
-    ("pl", include_str!("../../ui/src/lib/locales/pl.json")),
-    ("de", include_str!("../../ui/src/lib/locales/de.json")),
-    ("it", include_str!("../../ui/src/lib/locales/it.json")),
-    ("ja", include_str!("../../ui/src/lib/locales/ja.json")),
-    ("vi", include_str!("../../ui/src/lib/locales/vi.json")),
-    ("zh-Hans", include_str!("../../ui/src/lib/locales/zh_Hans.json")),
-    ("ta", include_str!("../../ui/src/lib/locales/ta.json")),
-    ("hu", include_str!("../../ui/src/lib/locales/hu.json")),
-    ("ml", include_str!("../../ui/src/lib/locales/ml.json")),
-    ("cs", include_str!("../../ui/src/lib/locales/cs.json")),
-    ("sq", include_str!("../../ui/src/lib/locales/sq.json")),
-    ("et", include_str!("../../ui/src/lib/locales/et.json")),
-    ("th", include_str!("../../ui/src/lib/locales/th.json")),
-    ("bg", include_str!("../../ui/src/lib/locales/bg.json")),
-    ("ar", include_str!("../../ui/src/lib/locales/ar.json")),
+/// The languages in the picker, in its order: id, own name, English name, catalog. The English name
+/// is not translated on purpose: somebody who landed in a script they cannot read finds their way
+/// out by it.
+///
+/// The files are named by Weblate's codes (`pt_BR`), the ids are BCP-47 (`pt-BR`). The id is also
+/// what goes to YouTube as `hl`: one it does not know answers 400 to every browse, not English
+/// (#274), so check a new id against music.youtube.com before adding it here.
+const CATALOGS: &[(&str, &str, &str, &str)] = &[
+    ("en", "English", "English", include_str!("../../locales/en.json")),
+    ("ar", "العربية", "Arabic", include_str!("../../locales/ar.json")),
+    ("bg", "Български", "Bulgarian", include_str!("../../locales/bg.json")),
+    ("cs", "Čeština", "Czech", include_str!("../../locales/cs.json")),
+    ("de", "Deutsch", "German", include_str!("../../locales/de.json")),
+    ("es", "Español", "Spanish", include_str!("../../locales/es.json")),
+    ("et", "Eesti", "Estonian", include_str!("../../locales/et.json")),
+    ("fr", "Français", "French", include_str!("../../locales/fr.json")),
+    ("hu", "Magyar", "Hungarian", include_str!("../../locales/hu.json")),
+    ("id", "Bahasa Indonesia", "Indonesian", include_str!("../../locales/id.json")),
+    ("it", "Italiano", "Italian", include_str!("../../locales/it.json")),
+    ("ja", "日本語", "Japanese", include_str!("../../locales/ja.json")),
+    ("ko", "한국어", "Korean", include_str!("../../locales/ko.json")),
+    ("ml", "മലയാളം", "Malayalam", include_str!("../../locales/ml.json")),
+    ("pl", "Polski", "Polish", include_str!("../../locales/pl.json")),
+    (
+        "pt-BR",
+        "Português (Brasil)",
+        "Portuguese (Brazil)",
+        include_str!("../../locales/pt_BR.json"),
+    ),
+    (
+        "pt-PT",
+        "Português (Portugal)",
+        "Portuguese (Portugal)",
+        include_str!("../../locales/pt.json"),
+    ),
+    ("ro", "Română", "Romanian", include_str!("../../locales/ro.json")),
+    ("ru", "Русский", "Russian", include_str!("../../locales/ru.json")),
+    ("sq", "Shqip", "Albanian", include_str!("../../locales/sq.json")),
+    ("ta", "தமிழ்", "Tamil", include_str!("../../locales/ta.json")),
+    ("th", "ภาษาไทย", "Thai", include_str!("../../locales/th.json")),
+    ("tr", "Türkçe", "Turkish", include_str!("../../locales/tr.json")),
+    ("uk", "Українська", "Ukrainian", include_str!("../../locales/uk.json")),
+    ("vi", "Tiếng Việt", "Vietnamese", include_str!("../../locales/vi.json")),
+    ("zh-Hans", "简体中文", "Chinese (Simplified)", include_str!("../../locales/zh_Hans.json")),
+    ("zh-Hant", "繁體中文", "Chinese (Traditional)", include_str!("../../locales/zh_Hant.json")),
 ];
 
 struct Catalogs {
@@ -53,20 +68,20 @@ fn parse(json: &str) -> Value {
 /// again to switch, and the window then redraws every view.
 pub fn init(locale: Option<&str>) {
     // A debug build draws any catalog file, registered or not, and leaves the setting alone:
-    // `LIMUSIC_CATALOG=../ui/src/lib/locales/he.json cargo run`.
+    // `LIMUSIC_CATALOG=../locales/he.json cargo run`.
     let file = std::env::var_os("LIMUSIC_CATALOG").filter(|_| cfg!(debug_assertions));
     let mut active = match file {
         Some(path) => Some(parse(&std::fs::read_to_string(path).expect("LIMUSIC_CATALOG"))),
         None => locale
             .filter(|l| *l != "en")
-            .and_then(|l| CATALOGS.iter().find(|(id, _)| *id == l))
-            .map(|(_, json)| parse(json)),
+            .and_then(|l| CATALOGS.iter().find(|c| c.0 == l))
+            .map(|c| parse(c.3)),
     };
     if let Some(active) = &mut active {
         keep_direction(active);
     }
     let mut c = CATALOG.write().unwrap();
-    let en = c.take().map_or_else(|| parse(CATALOGS[0].1), |c| c.en);
+    let en = c.take().map_or_else(|| parse(CATALOGS[0].3), |c| c.en);
     *c = Some(Catalogs { en, active });
 }
 
@@ -90,23 +105,12 @@ fn keep_direction(v: &mut Value) {
 /// The language the window speaks, as the `locale` setting stores it.
 pub fn current(setting: Option<&str>) -> &'static str {
     let id = setting.unwrap_or("en");
-    CATALOGS.iter().find(|(l, _)| *l == id).map_or("en", |(l, _)| l)
+    CATALOGS.iter().find(|c| c.0 == id).map_or("en", |c| c.0)
 }
 
-/// Every language, as the web UI's picker lists them: (id, own name, English name).
+/// Every language, as the picker lists them: (id, own name, English name).
 pub fn locales() -> Vec<(&'static str, &'static str, &'static str)> {
-    const INDEX: &str = include_str!("../../ui/src/lib/locales/index.ts");
-    let field = |line: &'static str, key: &str| {
-        let at = line.find(&format!("{key}: '"))? + key.len() + 3;
-        line[at..].split('\'').next()
-    };
-    INDEX
-        .lines()
-        .filter(|l| l.contains("nativeLabel:"))
-        .filter_map(|l| {
-            Some((field(l, "id")?, field(l, "nativeLabel")?, field(l, "englishLabel")?))
-        })
-        .collect()
+    CATALOGS.iter().map(|&(id, own, english, _)| (id, own, english)).collect()
 }
 
 fn lookup<'a>(catalog: &'a Value, key: &str) -> Option<&'a str> {
@@ -149,8 +153,8 @@ pub fn coverage(id: &str) -> f32 {
         }
     }
     static ALL: std::sync::LazyLock<Vec<(&'static str, f32)>> = std::sync::LazyLock::new(|| {
-        let en = count(&parse(CATALOGS[0].1), false).max(1) as f32;
-        CATALOGS.iter().map(|(id, json)| (*id, count(&parse(json), true) as f32 / en)).collect()
+        let en = count(&parse(CATALOGS[0].3), false).max(1) as f32;
+        CATALOGS.iter().map(|c| (c.0, count(&parse(c.3), true) as f32 / en)).collect()
     });
     ALL.iter().find(|(l, _)| *l == id).map_or(1., |(_, c)| c.min(1.))
 }
@@ -182,13 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn every_registered_language_has_its_catalog() {
-        let listed = locales();
-        assert!(listed.len() >= 20 && listed[0] == ("en", "English", "English"));
-        for (id, _, _) in &listed {
-            assert!(CATALOGS.iter().any(|(c, _)| c == id), "{id} has no catalog in CATALOGS");
-        }
-        assert_eq!(listed.len(), CATALOGS.len());
+    fn a_language_is_found_by_its_id() {
+        assert_eq!(locales()[0], ("en", "English", "English"));
         assert_eq!(current(Some("pt-BR")), "pt-BR");
         assert_eq!(current(Some("xx")), "en");
     }
@@ -206,7 +205,7 @@ mod tests {
             }
         }
         let mut changed = 0;
-        for (id, json) in CATALOGS {
+        for (id, _, _, json) in CATALOGS {
             let (mut raw, mut read) = (Vec::new(), Vec::new());
             let mut v = parse(json);
             strings(&v, "", &mut raw);
@@ -235,7 +234,7 @@ mod tests {
     /// sections) is in en.json: a typo would draw the raw key, in every language.
     #[test]
     fn every_key_used_is_in_en_json() {
-        let en = parse(CATALOGS[0].1);
+        let en = parse(CATALOGS[0].3);
         let sections: Vec<&str> = en.as_object().unwrap().keys().map(String::as_str).collect();
         let mut stack = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
         let mut checked = 0;

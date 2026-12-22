@@ -8,9 +8,9 @@ name: Native app (macOS)
 
 on:
   push:
-    branches: [feat/gpui-native]
+    branches: [dev]
   pull_request:
-    branches: [feat/gpui-native]
+    branches: [dev]
   workflow_dispatch:
   workflow_call:
 
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   macos:
-    # Apple Silicon only, like macos-release.yml; the runner's macOS is the floor, so MAC_RUNNER
+    # Apple Silicon only; the runner's macOS is the floor, so MAC_RUNNER
     # (mac-retry.yml, on master) must be a macOS 15 machine too. A fork's stays on GitHub's own Macs.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 120
@@ -75,8 +75,12 @@ jobs:
         run: |
           if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
             printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
-              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > crates/core/lastfm.keys
           fi
+
+      - name: Player-cipher registry
+        shell: bash
+        run: ./scripts/bake-cipher.sh
 
       - name: cargo test (native)
         working-directory: native
@@ -90,7 +94,7 @@ jobs:
         run: cargo build --release
 
       # dylibbundler asks on stdin when it cannot find a library and spins on EOF: the timeout ends it.
-      - name: Limusic Native.app
+      - name: Limusic.app
         timeout-minutes: 10
         run: native/packaging/macos/bundle.sh target/release macos
 

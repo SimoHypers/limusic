@@ -1775,8 +1775,7 @@ mod tests {
 
     #[test]
     fn presets_compile_and_name_a_label() {
-        let en: Value =
-            serde_json::from_str(include_str!("../../../../ui/src/lib/locales/en.json")).unwrap();
+        let en: Value = serde_json::from_str(include_str!("../../../../locales/en.json")).unwrap();
         for (id, field, find, replace) in PRESETS {
             assert!(FIELDS.contains(field), "{id}: {field}");
             let rule = json!({ "field": field, "find": find, "replace": replace });

@@ -1,10 +1,13 @@
 name: Native release
 
-# A preview build of the native app (native/DECISIONS.md D86), left as a DRAFT prerelease. Nothing
-# reaches anyone until the maintainer has checked the draft and published it by hand (below).
+# A release of the app (native/DECISIONS.md D86, D142), left as a DRAFT. Nothing reaches anyone until
+# the maintainer has checked the draft and published it with scripts/channel.sh.
+#
+# The version says which kind: `2.0.0-beta.4` is a prerelease tagged `native-v2.0.0-beta.4`, `2.0.0`
+# is a stable release tagged `v2.0.0` that becomes GitHub's Latest.
 #
 # Takes Linux and Windows from native.yml and macOS from native-macos.yml, the same builds and tests
-# as every push to feat/gpui-native, which also pack each system's installer (D87,
+# as every push to dev, which also pack each system's installer (D87,
 # native/packaging/). The push of the release commit already ran both, so `source` reuses those runs
 # instead of building it all again: a second build only asked GitHub for a second macOS runner, and
 # in December 2026 a macOS job that found none in 15 min was dropped ("not acquired by Runner"),
@@ -12,37 +15,35 @@ name: Native release
 # commit has no run of is built here, by `build` or `build-macos`. Then a job that compiles and runs
 # nothing it downloaded (so no third-party build script or packed binary runs beside the signing
 # key) names the installers for the release, signs the three the updater takes with the updater key
-# the Tauri app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes latest.json in the Tauri
-# updater's format, and attaches all of it to the draft `native-v<version>`.
+# the classic app uses (TAURI_SIGNING_PRIVATE_KEY, _PASSWORD), writes the channel's manifest in the
+# Tauri updater's format, and attaches all of it to the draft.
 #
-# Why it never reaches the Tauri app's users:
-# - the release is a prerelease made with --latest=false, so `releases/latest` (the Tauri updater's
-#   latest.json, the website's download links) never moves to it;
-# - its tag starts with `native-v`; the Tauri release workflows only build the tag they are given;
-# - the native app reads only the `native` pointer prerelease's latest.json (native/src/update.rs),
-#   which nothing here touches: publishing moves it.
+# Two manifests, never to be mixed up:
+# - `native.json` is this app's. Installed copies read it from the permanent `native` prerelease, as
+#   latest.json; publishing puts it there. It carries only the installers' keys
+#   (linux-x86_64-appimage, windows-x86_64-nsis, darwin-aarch64-app). The bare linux-x86_64 /
+#   windows-x86_64 / darwin-aarch64 keys stay out: test builds from before the installers read those
+#   and could not install what they would point at. The classic app reads it too, with the `rollout`
+#   scripts/channel.sh adds.
+# - `latest.json`, on a stable release only, is the last classic release's own, copied. Every classic
+#   install asks releases/latest/download/latest.json, which a stable release here becomes. One from
+#   before 1.6.0 must be offered that version and nothing else: only 1.6.0 leaves the theme, the pins
+#   and the signed-out library where this app finds them (D139). Without the file they would be
+#   offered nothing, ever again.
 #
-# What a tester downloads, and what an installed copy updates from (native/src/update.rs):
-# - Linux: the AppImage, both. The updater renames the new one over the running one. The .deb and
-#   the .rpm (D129) are only downloaded: a package copy cannot replace itself, so its banner opens
-#   the release page. They are not signed and not in latest.json.
+# The files keep the names the classic releases gave them (limusic_<version>_amd64.deb, ...): the AUR
+# package and AppImage managers build their download links from those.
+# - Linux: the AppImage, to download and for the updater, which renames the new one over the running
+#   one. The .deb and the .rpm (D129) are only downloaded: a package copy cannot replace itself, so
+#   its banner opens the release page. They are not signed and not in the manifest.
 # - Windows: the setup, both. The updater runs it silently once the app has quit.
 # - macOS: the .dmg to download; the .app.tar.gz for the updater, which swaps the .app whole.
-# latest.json carries only the installers' keys (linux-x86_64-appimage, windows-x86_64-nsis,
-# darwin-aarch64-app). The bare linux-x86_64 / windows-x86_64 / darwin-aarch64 keys stay out: test
-# builds from before the installers read those and could not install what they would point at.
 #
-# Run, with native/Cargo.toml's version already bumped to it and pushed:
-#   gh workflow run native-release.yml --ref feat/gpui-native -f version=2.0.0-alpha.1
+# Run, with native/Cargo.toml's and Cargo.toml's versions already bumped to it and pushed:
+#   gh workflow run native-release.yml --ref dev -f version=2.0.0-beta.4
 #
 # Publish, once the draft's builds were checked and its notes written:
-#   V=2.0.0-alpha.1
-#   gh release edit native-v$V --draft=false --prerelease --latest=false
-#   gh release download native-v$V -p latest.json -D /tmp/native-$V
-#   gh release upload native /tmp/native-$V/latest.json --clobber
-# Only the last command offers it to installed copies. The first time, create the pointer:
-#   gh release create native --prerelease --latest=false --target feat/gpui-native \
-#     --title "Native preview channel" --notes "The native preview builds' update channel. Not a release."
+#   scripts/channel.sh publish 2.0.0-beta.4
 #
 # There is no rollback: the app only takes a newer version than its own, so a broken build is fixed
 # by publishing the next one.
@@ -51,13 +52,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version to release, as native/Cargo.toml has it (e.g. 2.0.0-alpha.1)
+        description: The version to release, as native/Cargo.toml has it (e.g. 2.0.0-beta.4)
         required: true
         type: string
   # GitHub dispatches only a workflow it has seen, and one living on a branch other than the
   # default is seen only through an event like this push. Every job skips on it.
   push:
-    branches: [feat/gpui-native]
+    branches: [dev]
     paths: [.github/workflows/native-release.yml]
 
 concurrency:
@@ -92,8 +93,14 @@ jobs:
             echo "::error::native/Cargo.toml says $APP, not $VERSION. Bump it, push, and run again."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/native-v$VERSION" >/dev/null; then
-            echo "::error::native-v$VERSION is already published. Releases only go forward: bump the version."
+          # The engine's own version: lyrics and scrobbling services and backups are told it.
+          ENGINE="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ "$ENGINE" != "$VERSION" ]; then
+            echo "::error::Cargo.toml (the workspace version) says $ENGINE, not $VERSION. Bump both."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/native-v$VERSION" "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::$VERSION is already published. Releases only go forward: bump the version."
             exit 1
           fi
 
@@ -260,7 +267,24 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
+      # The last classic release, whose latest.json a stable release carries.
+      CLASSIC: 1.6.0
     steps:
+      - name: Names
+        run: |
+          case "$VERSION" in
+            *-*) echo "TAG=native-v$VERSION" ;;
+            *) echo "TAG=v$VERSION"; echo STABLE=1 ;;
+          esac >> "$GITHUB_ENV"
+          {
+            echo "APPIMAGE=out/limusic_${VERSION}_amd64.AppImage"
+            echo "DEB=out/limusic_${VERSION}_amd64.deb"
+            echo "RPM=out/limusic-$VERSION-1.x86_64.rpm"
+            echo "SETUP=out/limusic_${VERSION}_x64-setup.exe"
+            echo "DMG=out/limusic_${VERSION}_aarch64.dmg"
+            echo "APPTAR=out/limusic_${VERSION}_aarch64.app.tar.gz"
+          } >> "$GITHUB_ENV"
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
@@ -282,21 +306,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          P="out/limusic-native-$VERSION"
-          mv dist/limusic-native-linux/limusic-native-x86_64.AppImage "$P-linux-x86_64.AppImage"
-          mv dist/limusic-native-linux-deb/limusic-native-x86_64.deb "$P-linux-x86_64.deb"
-          mv dist/limusic-native-linux-rpm/limusic-native-x86_64.rpm "$P-linux-x86_64.rpm"
-          mv dist/limusic-native-windows-setup/limusic-native-setup.exe "$P-windows-x86_64-setup.exe"
-          mv dist/limusic-native-macos/Limusic-Native.dmg "$P-macos-aarch64.dmg"
-          mv dist/limusic-native-macos/Limusic-Native.app.tar.gz "$P-macos-aarch64.app.tar.gz"
-          cmp -s -n 4 "$P-linux-x86_64.AppImage" <(printf '\177ELF') \
-            && cmp -s -i 8:0 -n 3 "$P-linux-x86_64.AppImage" <(printf 'AI\002') \
+          mv dist/limusic-native-linux/limusic-native-x86_64.AppImage "$APPIMAGE"
+          mv dist/limusic-native-linux-deb/limusic-native-x86_64.deb "$DEB"
+          mv dist/limusic-native-linux-rpm/limusic-native-x86_64.rpm "$RPM"
+          mv dist/limusic-native-windows-setup/limusic-native-setup.exe "$SETUP"
+          mv dist/limusic-native-macos/Limusic-Native.dmg "$DMG"
+          mv dist/limusic-native-macos/Limusic-Native.app.tar.gz "$APPTAR"
+          cmp -s -n 4 "$APPIMAGE" <(printf '\177ELF') \
+            && cmp -s -i 8:0 -n 3 "$APPIMAGE" <(printf 'AI\002') \
             || { echo "::error::not an AppImage"; exit 1; }
-          cmp -s -n 21 "$P-linux-x86_64.deb" <(printf '!<arch>\ndebian-binary') || { echo "::error::not a .deb"; exit 1; }
-          cmp -s -n 4 "$P-linux-x86_64.rpm" <(printf '\355\253\356\333') || { echo "::error::not an .rpm"; exit 1; }
-          cmp -s -n 2 "$P-windows-x86_64-setup.exe" <(printf MZ) || { echo "::error::not a Windows exe"; exit 1; }
-          [ "$(tail -c 512 "$P-macos-aarch64.dmg" | head -c 4)" = koly ] || { echo "::error::not a dmg"; exit 1; }
-          tar tzf "$P-macos-aarch64.app.tar.gz" | grep -x 'Limusic Native.app/Contents/MacOS/limusic-native' >/dev/null
+          cmp -s -n 21 "$DEB" <(printf '!<arch>\ndebian-binary') || { echo "::error::not a .deb"; exit 1; }
+          cmp -s -n 4 "$RPM" <(printf '\355\253\356\333') || { echo "::error::not an .rpm"; exit 1; }
+          cmp -s -n 2 "$SETUP" <(printf MZ) || { echo "::error::not a Windows exe"; exit 1; }
+          [ "$(tail -c 512 "$DMG" | head -c 4)" = koly ] || { echo "::error::not a dmg"; exit 1; }
+          tar tzf "$APPTAR" | grep -x 'Limusic.app/Contents/MacOS/limusic-native' >/dev/null
           ls -l out
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -316,41 +339,52 @@ jobs:
           fi
           npm install -g "@tauri-apps/cli@2.11.5"
           # The three the updater takes; the .dmg is only downloaded.
-          for f in out/*.AppImage out/*-setup.exe out/*.app.tar.gz; do
+          for f in "$APPIMAGE" "$SETUP" "$APPTAR"; do
             tauri signer sign "$f"
             [ -f "$f.sig" ] || { echo "::error::tauri signer made no .sig for $f"; exit 1; }
           done
 
-      - name: latest.json
+      - name: native.json
         run: |
           set -euo pipefail
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/native-v$VERSION"
-          P="out/limusic-native-$VERSION"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           entry() {
             jq -n --arg url "$base/$(basename "$1")" --rawfile sig "$1.sig" '{url: $url, signature: ($sig | rtrimstr("\n"))}'
           }
           jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson linux "$(entry "$P-linux-x86_64.AppImage")" \
-            --argjson windows "$(entry "$P-windows-x86_64-setup.exe")" \
-            --argjson mac "$(entry "$P-macos-aarch64.app.tar.gz")" \
+            --argjson linux "$(entry "$APPIMAGE")" \
+            --argjson windows "$(entry "$SETUP")" \
+            --argjson mac "$(entry "$APPTAR")" \
             '{version: $v, notes: "", pub_date: $date,
               platforms: {"linux-x86_64-appimage": $linux, "windows-x86_64-nsis": $windows,
                           "darwin-aarch64-app": $mac}}' \
-            > out/latest.json
-          cat out/latest.json
+            > out/native.json
+          cat out/native.json
+
+      # Refused rather than released without it: see the header.
+      - name: latest.json (the classic app's, stable only)
+        if: env.STABLE
+        run: |
+          set -euo pipefail
+          gh release download "v$CLASSIC" --repo "$GITHUB_REPOSITORY" -p latest.json -D out
+          jq -e --arg v "$CLASSIC" '(.version | ltrimstr("v")) == $v and
+            (["linux-x86_64", "windows-x86_64", "darwin-aarch64"] - (.platforms | keys) == [])' out/latest.json \
+            || { echo "::error::v$CLASSIC's latest.json is not a whole $CLASSIC manifest"; exit 1; }
 
       - name: Draft release
         run: |
           set -euo pipefail
-          TAG="native-v$VERSION"
           # A draft an earlier run of this version left: drafts can share a tag name, so it goes
           # first rather than sitting beside the new one.
           if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
           fi
-          printf '%s\n' "Preview build of the native app. Replace this with the release notes before publishing." > notes.md
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
-            --target "$GITHUB_SHA" --title "Limusic Native $VERSION (preview)" --notes-file notes.md
+          printf '%s\n' "Replace this with the release notes before publishing." > notes.md
+          # Never Latest here: channel.sh makes a stable one that as it publishes it.
+          kind=(--prerelease) title="Limusic $VERSION (preview)"
+          if [ -n "${STABLE:-}" ]; then kind=() title="Limusic $VERSION"; fi
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --draft "${kind[@]}" --latest=false \
+            --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
           # An upload that died part way leaves its asset listed with the right name and the
           # "starter" state, and every download of it 404s (linux-release.yml has the story). Check
           # each one landed, at its size.

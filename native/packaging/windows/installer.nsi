@@ -1,4 +1,4 @@
-; Limusic Beta's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
+; Limusic's Windows setup (native/DECISIONS.md D87): installs for the current user only, so
 ; no admin prompt, into %LOCALAPPDATA%\Programs\Limusic Native, with a Start menu entry and an
 ; uninstaller. Built on Linux by native.yml's windows-setup job:
 ;
@@ -7,7 +7,8 @@
 ; The app updates itself by running the next setup with /S /UPDATE and quitting (native/src/update.rs):
 ; the setup waits until the app has exited, installs over it, and starts it again.
 ;
-; It never touches the profile, which the regular Limusic app shares.
+; It never touches the profile, which the classic Limusic app shares, nor the classic app itself: this
+; app uninstalls that one once it has proved it runs (native/src/takeover.rs, D140).
 
 Unicode true
 ManifestDPIAware true
@@ -15,8 +16,10 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 ; What users read. The folder, the exe and the uninstall key keep the alphas' names, so a setup
-; finds and updates a copy installed before the rename (D121).
-!define NAME "Limusic Beta"
+; finds and updates a copy installed before the rename (D121). The Start menu entry has the classic
+; app's file name (limusic.lnk, Windows ignores case), so it replaces that one and a pinned tile
+; stays (D141).
+!define NAME "Limusic"
 !define DIR "Limusic Native"
 !define EXE "limusic-native.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LimusicNative"
@@ -90,13 +93,17 @@ Section
   File "${SRC}\limusic-login.exe"
   File "${SRC}\libmpv-2.dll"
   ; Both exes need the Visual C++ runtime, which a clean Windows lacks: app-local, as Microsoft allows.
+  ; The msvcp140 two are for karaoke's ONNX Runtime (crates/karaoke/src/runtime.rs).
   File "${SRC}\vcruntime140.dll"
   File "${SRC}\vcruntime140_1.dll"
+  File "${SRC}\msvcp140.dll"
+  File "${SRC}\msvcp140_1.dll"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
-  ; The alphas' entry, which pointed at the same exe.
+  ; The alphas' and betas' entries, which pointed at the same exe.
   Delete "$SMPROGRAMS\${DIR}.lnk"
+  Delete "$SMPROGRAMS\Limusic Beta.lnk"
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -123,10 +130,20 @@ Section "Uninstall"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\vcruntime140_1.dll"
+  Delete "$INSTDIR\msvcp140.dll"
+  Delete "$INSTDIR\msvcp140_1.dll"
   Delete "$INSTDIR\uninstall.exe"
   ; Only when empty: never a folder the user put something in.
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${NAME}.lnk"
-  Delete "$SMPROGRAMS\${DIR}.lnk"
+  ; A classic app still here (Back to the classic app) gets its Start menu entry back: ours has its
+  ; name. Its uninstall entry names the exe in quotes.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic" "DisplayIcon"
+  StrCpy $0 $0 -1 1
+  ${If} $0 != ""
+  ${AndIf} ${FileExists} "$0"
+    CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$0"
+  ${Else}
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+  ${EndIf}
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd
