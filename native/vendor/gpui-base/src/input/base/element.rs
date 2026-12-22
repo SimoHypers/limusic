@@ -2684,6 +2684,8 @@ impl<M: InputModeKind> TextElement<M> {
         // This is separate from the visible_text offset because runs from highlight_lines
         // only cover visible (non-folded) lines.
         let mut run_offset = 0;
+        // LIMUSIC: how the visible line before this one reads.
+        let mut above_right_to_left = None;
 
         for (vi, &buffer_line) in last_layout.visible_buffer_lines.iter().enumerate() {
             let line_text: String = display_text.slice_line(buffer_line).into();
@@ -2698,15 +2700,16 @@ impl<M: InputModeKind> TextElement<M> {
             let mut line_has_background = false;
             // LIMUSIC: every row reads in the direction of the line it is a part of, and an empty
             // line in that of the text above it, so the caret stays on its side after Enter.
-            let right_to_left = if line_text.is_empty() {
-                (0..buffer_line)
+            let right_to_left = match above_right_to_left {
+                Some(above) if line_text.is_empty() => above,
+                None if line_text.is_empty() => (0..buffer_line)
                     .rev()
                     .map(|row| display_text.slice_line(row))
                     .find(|line| line.len() > 0)
-                    .is_some_and(|line| gpui::reads_right_to_left(&line.to_string()))
-            } else {
-                gpui::reads_right_to_left(&line_text)
+                    .is_some_and(|line| gpui::reads_right_to_left(&line.to_string())),
+                _ => gpui::reads_right_to_left(&line_text),
             };
+            above_right_to_left = Some(right_to_left);
 
             for range in &line_item.wrapped_lines {
                 let line_runs = runs_for_range(runs, run_offset, &range);
