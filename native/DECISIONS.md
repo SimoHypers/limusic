@@ -2763,8 +2763,9 @@ element covers both, where a rule on each screen would be forgotten on the next 
 **Not done:** the Tauri app shares the list and the setting, so it offers Arabic too, and picks it by
 itself on an Arabic system. It keeps its paragraphs on the left, and a sentence that opens with a
 Latin word in the order of an English one. YouTube's Home sections are told apart by their titles
-(`home_shelves.rs` in `crates/innertube`), and the Arabic ones are not captured yet: in Arabic, Edit
-Home does not recognise them. Not looked at on Windows and macOS.
+(`home_shelves.rs` in `crates/innertube`): ten kinds are known in Arabic, the ones the feed carried
+on 2026-12-22 (albums for you, featured playlists, fresh finds and music videos were not in it). Not
+looked at on Windows and macOS.
 **Binds:**
 - No `text_right()` because a text is Arabic, and none because the app is: the text element knows.
   Painting text by hand, take the alignment from `TextLayout::line_aligns`.

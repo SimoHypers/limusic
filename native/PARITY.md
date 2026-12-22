@@ -9,7 +9,7 @@ same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR
 Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Arabic in the picker and right-aligned paragraphs, at the
-Arabic branch, 2026-12-22; text that reads from the right, everywhere, at the
+Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
 mini player and Theater mode's seek and volume at the Material You merge, 2026-12-22; Keyboard shortcuts,
 Settings and System integration rechecked at the global hotkeys merge, 2026-12-18; Shell, Keyboard
