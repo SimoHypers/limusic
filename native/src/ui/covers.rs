@@ -20,9 +20,10 @@ use image::imageops::FilterType;
 
 use super::widgets::DiskCover;
 
-/// Decoded covers held in all, newest first; what is on screen stays even past it. About a page of
-/// cards: the page you just left finds its covers ready, older ones decode again from the kept
-/// downloads. 64 MB was most of the live heap on a real Home (87 of 186 MB, heaptrack, D52).
+/// Decoded covers held in all, newest first; what is on screen stays even past it. About 140 cards,
+/// each decoded for its box (D135): the pages you just left find their covers ready, older ones
+/// decode again from the kept downloads. 64 MB of whole covers was most of the live heap on a real
+/// Home (87 of 186 MB, heaptrack, D52).
 const KEEP: usize = 16 << 20;
 /// How long no new cover may land before a sweep: a page still loading, or a list scrolling to new
 /// rows, is left alone until it settles, for at most `WAITS` of these.
@@ -362,13 +363,25 @@ fn sweep(window: &mut Window, cx: &mut App) {
             Key::Baked(..) => {}
         }
     }
-    // What the page before left free is glibc's to keep: give the pages back, as D44 does after a
-    // video. Off this thread: it walks every free list.
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    cx.background_executor()
-        .spawn(async {
-            // SAFETY: takes no pointer; it only hands free pages back to the system.
-            unsafe { malloc_trim(0) };
+    // The frame after this one lets go of the last page's memory. Then glibc keeps what is free, as
+    // after a video (D44), until it is told to give it back, off this thread as it walks every free
+    // list. The GPU layer keeps an emptied texture for a second and frees only while it draws, what
+    // the last frame used one frame later: two frames an idle window would not draw by itself, 12
+    // MiB at 1080p until the pointer moved (D135).
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(SETTLE + SETTLE / 2).await;
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            cx.background_executor()
+                .spawn(async {
+                    // SAFETY: takes no pointer; it only hands free pages back to the system.
+                    unsafe { malloc_trim(0) };
+                })
+                .await;
+            for _ in 0..2 {
+                let _ = cx.update(|window, _| window.refresh());
+                cx.background_executor().timer(SETTLE / 5).await;
+            }
         })
         .detach();
 }
