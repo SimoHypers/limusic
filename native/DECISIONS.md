@@ -3023,3 +3023,14 @@ Refines D86.
 - The builds carry the player-cipher registry of the day (`scripts/bake-cipher.sh`), as the classic
   ones did: a first start on a network that blocks GitHub's raw files still plays.
 **Binds:** Latest's `latest.json` is never this app's manifest.
+
+### D143. A profile that never saw 1.6 is read from WebKit's own file (2026-12-23)
+Refines D120 and D139.
+The updater takes everyone through 1.6.0, which copies the web app's theme, pins and signed-out
+library into the database. A `.deb`, an `.rpm`, the AUR package or a download from the website does
+not: 1.5.0 is replaced by 2.0 directly. When the copy is missing, `ui/carry.rs` reads the same keys
+from the webview's localStorage file, read only: one SQLite table on Linux and macOS.
+Windows' webview keeps a LevelDB, which is not read: a second library for people who both skipped the
+updater and set a theme. They get the default look; accounts, library and settings are in the
+database and always come over.
+**Binds:** the key list is the Tauri app's last (`WEB_PREF_KEYS`), and 1.6.0 was its last release.
