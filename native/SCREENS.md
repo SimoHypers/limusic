@@ -125,6 +125,8 @@ the pinned crate.
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
+| Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize sidebar lists it by itself (D138) |
+| A dialog whose changes show in the window behind it | `Dialog::overlay_dim(0.35)` (a kit patch): the usual dim is 80% black (D138) |
 | Songs dragged somewhere (`draggable` rows) | `tracks::track_row` is a drag source of `sidebar::Dragged`; a target takes that type with `drag_over` and `on_drop` (D73); read `Dragged::songs`, which is every ticked song when a ticked row is dragged (D137) |
 | Rows dragged into another order in a `list` (`lib/reorder.ts`) | `detail/reorder.rs`: `Held` names the rows and the slot, `slot_at` reads it off the list, `pull_list` scrolls at the edges on a timer, `touch_layer` takes a pen's or a finger's drag (D137) |
 | The Now playing pill, a scroll that glides to a row | `queue::now_pill` for the pill; `glide_to` in `detail/playing.rs` for a `list`, `glide_from` in `queue.rs` for where it starts (D47, D137) |

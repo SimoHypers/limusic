@@ -984,7 +984,7 @@
 			"hide_on_repeat": "Hide On Repeat",
 			"hide_on_repeat_hint": "Keeps On Repeat out of the sidebar, Library and Home.",
 			"sidebar": "Sidebar",
-			"sidebar_hint": "Choose which links, buttons and library sections it shows, and in what order.",
+			"sidebar_hint": "Customize which links, buttons and library sections it shows, and in what order.",
 			"sidebar_customize": "Customize",
 			"player_album": "Album and year under the title",
 			"player_album_hint": "Shows the song's album and release year after the artists. Clicking the album opens it. New layout only.",

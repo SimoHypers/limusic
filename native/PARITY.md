@@ -105,6 +105,9 @@ macOS (2026-12-15); reports from both are still the most useful help: see "What 
       dropped on a playlist, play and pause on a cover, the playing playlist marked (653883bb)
 - [x] New in the native app (D123): Hide Liked Music and Hide On Repeat in Settings, keeping them
       out of the sidebar, Library and Home (f1ef9bc3)
+- [x] New in the native app (D138): Customize sidebar, the links, library sections and buttons
+      switched on or off and dragged into order, a History link, and Hide from sidebar on any one
+      card, with the sidebar itself as the preview (bc574c07)
 - [x] Collapse the sidebar to icons, and always under 1024 px (653883bb)
 - [x] Past the Tauri app (D124): folders of playlists, albums and artists, and folders in folders,
       as a tree in the sidebar that unfolds row by row, a page of their own, drag in and out with
