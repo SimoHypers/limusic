@@ -36,6 +36,18 @@ pub enum Error {
     InvalidParams,
 }
 
+/// One audio output mpv can play to, from its `audio-device-list` property.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AudioDevice {
+    /// mpv's own name (`coreaudio/…`, `wasapi/…) — the value `audio-device` takes. Stable per
+    /// device, so it is what a saved preference stores rather than the description, which a user
+    /// can rename in the OS.
+    pub name: String,
+    /// The label the OS gives it ("MacBook Pro Speakers"). Not unique: two identical USB DACs
+    /// report the same one.
+    pub description: String,
+}
+
 /// Events pumped from mpv's event thread. context/14 §player surface.
 #[derive(Debug, Clone)]
 pub enum PlayerEvent {
@@ -67,6 +79,11 @@ pub enum PlayerEvent {
     /// Kept apart from [`PlayerEvent::TrackFailed`] because the two want opposite handling, see
     /// `AppState::on_audio_device_lost`.
     AudioDeviceLost,
+    /// The outputs mpv can play to changed: a device was plugged in, removed, or the OS
+    /// re-enumerated them on waking. Carries the new list so nothing has to read the property
+    /// back on the core lock. Only the live deck publishes it (both observe it, and both see the
+    /// same devices).
+    AudioDevicesChanged(Vec<AudioDevice>),
     /// The crossfade preload deck failed to open the *next* track (dead or 403 URL). Kept apart
     /// from [`PlayerEvent::TrackFailed`] because reporting it as that would skip the track the
     /// user is hearing; what is owed is evicting the next track's cached URL, see
@@ -118,6 +135,43 @@ fn is_ao_init_failed(e: &libmpv2::Error) -> bool {
         libmpv2::Error::Raw(code) => *code == mpv_error::AoInitFailed,
         _ => false,
     }
+}
+
+/// The description mpv gives a device it cannot name. A paired Bluetooth headset that is switched
+/// off still enumerates on CoreAudio, and mpv lists it as `Unknown` while nothing can be played to
+/// it.
+const UNNAMED_DEVICE: &str = "Unknown";
+
+/// Whether mpv can play to an entry. It cannot name — so cannot open — a device that has gone, and
+/// an entry with no description at all is the same. Those are not offered and not chosen, so a saved
+/// device that went away lands on the system default instead of an output the app would keep
+/// re-applying. The choice stays saved and is taken up again the moment mpv names the device again.
+fn playable(description: &str) -> bool {
+    let description = description.trim();
+    !description.is_empty() && !description.eq_ignore_ascii_case(UNNAMED_DEVICE)
+}
+
+/// mpv's `audio-device-list` node as name/description pairs. An entry without a name is dropped:
+/// `audio-device` could not be set to it.
+fn audio_devices(node: &MpvNode) -> Vec<AudioDevice> {
+    let Some(items) = node.clone().array() else {
+        return Vec::new();
+    };
+    items
+        .filter_map(|item| {
+            let mut name = None;
+            let mut description = None;
+            for (key, value) in item.map()? {
+                match key.as_str() {
+                    "name" => name = value.str().map(str::to_string),
+                    "description" => description = value.str().map(str::to_string),
+                    _ => {}
+                }
+            }
+            let device = AudioDevice { name: name?, description: description.unwrap_or_default() };
+            playable(&device.description).then_some(device)
+        })
+        .collect()
 }
 
 /// The player. Wraps `Arc<Mpv>` (Send+Sync); an event loop runs on a dedicated OS thread per deck
@@ -189,6 +243,10 @@ struct Decks {
     speed_bits: AtomicU64,
     a: Arc<Mpv>,
     b: OnceLock<Arc<Mpv>>,
+    /// The output the app chose, by mpv's own name, or `auto`. Kept here because the second deck is
+    /// built on the first preload, long after the switch that chose it, and a deck that opens on the
+    /// system default would fade the next track in over the speakers the user moved away from.
+    audio_device: Mutex<Option<String>>,
     /// Which deck the app is listening to. Events from the other one are dropped.
     active: AtomicUsize,
     /// Crossfade length in milliseconds; 0 is off.
@@ -438,6 +496,9 @@ fn spawn_deck_events(mpv: &Arc<Mpv>, deck: usize, decks: Arc<Decks>) -> Result<(
     ev.observe_property("idle-active", Format::Flag, 3)?;
     ev.observe_property("path", Format::String, 4)?;
     ev.observe_property("paused-for-cache", Format::Flag, 5)?;
+    // The outputs the OS offers. Event-driven, not polled: a plug, an unplug or a wake that
+    // re-enumerates CoreAudio/WASAPI/PipeWire moves the list, and mpv says so.
+    ev.observe_property("audio-device-list", Format::Node, 6)?;
     std::thread::Builder::new()
         .name(format!("mpv-events-{deck}"))
         .spawn(move || event_loop(ev, deck, decks))
@@ -473,6 +534,7 @@ impl Player {
             speed_bits: AtomicU64::new(1.0_f64.to_bits()),
             a: a.clone(),
             b: OnceLock::new(),
+            audio_device: Mutex::new(None),
             active: AtomicUsize::new(0),
             crossfade_ms: AtomicU64::new(0),
             manual_fade_ms: AtomicU64::new(0),
@@ -519,6 +581,13 @@ impl Player {
             // has no context here and so shows nothing, rather than a window of mpv's own.
             if let Err(e) = video::embed(&m, wid) {
                 tracing::warn!(error = %e, "video: the crossfade deck refused the video window");
+            }
+        }
+        // Before the deck plays anything: the output the app is on, not the system default. A
+        // crossfade into a deck opened on the default is heard at the next transition.
+        if let Some(device) = self.decks.audio_device.lock().ok().and_then(|d| d.clone()) {
+            if let Err(e) = m.set_property("audio-device", device.as_str()) {
+                tracing::warn!(error = %e, device = %device, "the crossfade deck refused the audio output");
             }
         }
         spawn_deck_events(&m, deck, self.decks.clone())?;
@@ -1037,6 +1106,36 @@ impl Player {
         Ok(())
     }
 
+    /// The outputs mpv can play to right now. Reads the property on mpv's core lock, so it belongs
+    /// in a command handler rather than the event pump (see the note in [`event_loop`]).
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.mpv()
+            .get_property::<MpvNode>("audio-device-list")
+            .map(|node| audio_devices(&node))
+            .unwrap_or_default()
+    }
+
+    /// Route audio to one output, by mpv's own device name; `None` is the system default. Both
+    /// decks are written: the crossfade deck is what fades the next track in, and it has to come
+    /// in on the same output as the one going out. Every deck that exists is attempted even when
+    /// one refuses, since the refusal leaves that deck on the old output and the error hands the
+    /// whole switch back for a retry. The choice is remembered for the deck built later.
+    pub fn set_audio_device(&self, device: Option<&str>) -> Result<(), Error> {
+        let value = device.unwrap_or("auto");
+        if let Ok(mut chosen) = self.decks.audio_device.lock() {
+            *chosen = Some(value.to_owned());
+        }
+        let mut failure = None;
+        for deck in 0..2 {
+            let Some(mpv) = self.decks.mpv(deck) else { continue };
+            if let Err(e) = mpv.set_property("audio-device", value) {
+                tracing::warn!(deck, device = value, "the deck refused the audio output");
+                failure.get_or_insert(e);
+            }
+        }
+        failure.map_or(Ok(()), |e| Err(Error::Mpv(e)))
+    }
+
     fn apply_headers(&self, headers: &HashMap<String, String>) -> Result<(), Error> {
         set_headers(self.mpv(), headers)
     }
@@ -1485,6 +1584,13 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         p.clone_into(&mut path);
                         None
                     }
+                    // The outputs on offer changed. Both decks observe it and see the same list,
+                    // so only the live one speaks, like every other event here.
+                    Event::PropertyChange {
+                        name: "audio-device-list",
+                        change: PropertyData::Node(node),
+                        ..
+                    } => live().then(|| PlayerEvent::AudioDevicesChanged(audio_devices(&node))),
                     // A load, a seek, or a gapless start: the buffering that follows is expected.
                     Event::PlaybackRestart => {
                         starve.restart(std::time::Instant::now());
@@ -2201,6 +2307,40 @@ mod tests {
         std::fs::write(&asset, &embedded[..44]).unwrap();
         p.set_playback_params(0.8, 0, reverb(3)).unwrap();
         assert!(std::fs::read(&asset).unwrap() == embedded, "truncated IR was not repaired");
+    }
+
+    #[test]
+    fn a_device_mpv_cannot_name_is_not_offered() {
+        assert!(super::playable("MacBook Pro Speakers"));
+        assert!(!super::playable(""));
+        assert!(!super::playable("   "));
+        assert!(!super::playable("Unknown"));
+        assert!(!super::playable("unknown"));
+    }
+
+    /// The crossfade deck is built on the first preload, long after the switch that chose the
+    /// output, so it has to be handed the choice: opened on the system default, it fades the next
+    /// track in over whatever the machine is playing to, and the user hears the fade land
+    /// somewhere they did not pick. Drives a real libmpv and reads the property back out; nothing
+    /// is played, so no audio device is opened.
+    #[test]
+    fn a_deck_built_later_carries_the_chosen_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).expect("libmpv");
+        p.set_audio_device(Some("coreaudio/BuiltInSpeakerDevice")).unwrap();
+        p.idle_mpv().expect("the crossfade deck");
+        let later = p.decks.mpv(1).expect("deck b");
+        assert_eq!(
+            later.get_property::<String>("audio-device").unwrap(),
+            "coreaudio/BuiltInSpeakerDevice",
+            "the deck built later came in on the system default"
+        );
+        // And the other way: back to the default on every deck that exists.
+        p.set_audio_device(None).unwrap();
+        for deck in 0..2 {
+            let mpv = p.decks.mpv(deck).expect("deck");
+            assert_eq!(mpv.get_property::<String>("audio-device").unwrap(), "auto");
+        }
     }
 
     /// Everything above is string-building; this drives a real libmpv and reads `af` back out of
