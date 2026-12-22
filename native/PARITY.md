@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (the album, playlist and
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
+the Customize sidebar merge, 2026-12-22; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,

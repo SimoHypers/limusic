@@ -2923,8 +2923,9 @@ has Hide from sidebar; each says in a toast where it went.
 - Settings can be moved but not hidden, and the fold button is not on the list: each is a way back.
 - A hidden card leaves the whole sidebar (its pin too), and nothing else: Library and Home still list
   it. Hiding Liked Music and On Repeat everywhere stays in Settings (D123).
-- Find still reaches everything switched off or hidden, and a card found that way offers Show in
-  sidebar. A chip whose section is off goes, and one kind left has no chips. With every section off
+- Find still reaches everything in the library that is switched off or hidden, and a card found that
+  way offers Show in sidebar. A hidden card that was only in Recently played comes back from the
+  dialog: the library does not hold it, and it may be a playlist deleted since. A chip whose section is off goes, and one kind left has no chips. With every section off
   the library's header goes too.
 - Reset puts the order and the switches back and leaves the hidden cards alone: they were picked one
   by one.
