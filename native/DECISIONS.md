@@ -2967,3 +2967,21 @@ for who wants it now): people who just waited for an update do not want another 
 **Binds:** a change to the engine answers to this app only. The profile's format still has to open what
 1.6.0 wrote. Nobody may go from 1.5.0 straight here: only 1.6.0 writes `auto_backup_web_prefs`, where
 the theme, pins and signed-out library come from (D120).
+
+### D140. On Windows the new app uninstalls the classic one, on its second good start (2026-12-23)
+`takeover.rs`. The setup installs beside the classic app, so people would keep two Limusics.
+- The app does it, not the setup, and only once an earlier start kept its window up for 20 s
+  (`native_ran`). A copy that cannot start leaves the classic app working. Back to the classic app
+  clears the mark.
+- A beta does it only where the classic app already hands its launches over (`native_front`, D119): a
+  beta installed by hand beside a classic app still in use is somebody trying it. A stable build
+  always does.
+- Every shortcut to the classic exe on the desktop and the taskbar is written anew, found by where it
+  points, before the uninstaller runs. That one gets `/S /UPDATE`: without `/UPDATE` it deletes the
+  shortcuts, the taskbar pin and the login entry.
+- An install for all users (needs admin) and an `.msi` stay. Their launches still come to us.
+- `limusic-native --take-over` does it with no window, for the test in `native.yml`
+  (`packaging/windows/test-takeover.ps1`), which installs the real 1.5.0 first.
+**Why:** nobody on the project can sit at Windows for this, and a silent uninstall has to be proved on
+every push rather than once by hand.
+**Binds:** the profile is one folder for both apps, so nothing here may delete it.

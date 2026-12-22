@@ -697,5 +697,8 @@ Windows and macOS are under [Platforms](#platforms).
       notifications, menu entries, installer, bundle name) over the alphas' ids; the AppImage
       started without libmpv or on too old a glibc says which package to install instead of
       failing silently, checked on Debian 13 with and without libmpv2
+- [x] New in the native app (D140): on Windows it uninstalls the classic app on its second good
+      start, keeping the profile, launch at login, desktop shortcuts and taskbar pins; proved on
+      every push against the real 1.5.0 setup
 - [ ] The switch both ways checked on Windows and macOS (classic to native and back), and on Linux
       with a classic package installed

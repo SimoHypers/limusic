@@ -156,13 +156,15 @@ pub const NATIVE_KEYS: [&str; 71] = [
 /// The native app's rows that are where it got to or a cache, never carried: recent searches and
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
 /// the version it last ran as, the sound output picked, which names this computer's hardware,
-/// which app takes the classic app's launches and from where (D119), a path on this computer, and
+/// which app takes the classic app's launches and from where (D119), a path on this computer,
+/// whether it ran well enough here to retire the classic app (Windows), and
 /// when it took over the Tauri app's look on this profile (D120), and when the AI filter last
 /// checked its lists.
-pub const NATIVE_INTERNAL_KEYS: [&str; 11] = [
+pub const NATIVE_INTERNAL_KEYS: [&str; 12] = [
     "native_ai_checked_at",
     "native_front",
     "native_exe",
+    "native_ran",
     "native_recents",
     "native_recent_searches",
     "native_last_playlist",

@@ -75,6 +75,12 @@ pub fn set(on: bool) -> Result<(), String> {
     res.map_err(|e| e.to_string())
 }
 
+/// Whether the system holds a login entry of ours, whatever the switch says.
+#[cfg(windows)]
+pub fn is_on() -> bool {
+    entry().is_some_and(|e| e.is_enabled().unwrap_or(false))
+}
+
 /// At launch, off the main thread: an entry that exists is pointed at this copy (an AppImage that
 /// moved, the Tauri app's binary when this one is in use now), and the switch is set to what the
 /// system holds, so a login item removed in the system's own settings reads off. A switch that says

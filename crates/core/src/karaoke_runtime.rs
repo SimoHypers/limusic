@@ -4,7 +4,6 @@
 //! On every platform the runtime is downloaded on first use together with the model (see
 //! karaoke_model.rs), verified (SHA-256) and loaded by full path; nothing is bundled.
 
-use crate::host::App;
 use crate::karaoke_model::ModelManager;
 use karaoke::runtime::{RuntimeReady, Unavailable};
 
@@ -63,7 +62,7 @@ fn load_windows_runtime(
     Err(Unavailable::LoadFailed("windows runtime on a non-windows target".into()))
 }
 
-pub fn ensure(app: &App, models: &ModelManager) -> Result<RuntimeReady, Unavailable> {
+pub fn ensure(models: &ModelManager) -> Result<RuntimeReady, Unavailable> {
     use std::sync::OnceLock;
 
     static LOADED: OnceLock<RuntimeReady> = OnceLock::new();
@@ -77,7 +76,8 @@ pub fn ensure(app: &App, models: &ModelManager) -> Result<RuntimeReady, Unavaila
     let dir = models.runtime_dir().to_path_buf();
 
     let started = std::time::Instant::now();
-    let vc_dir = app.resource_dir().map(|d| d.join("vcruntime"));
+    // The setup puts the VC++ runtime beside the exe (native/packaging/windows/installer.nsi).
+    let vc_dir = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf()));
     let rt = if cfg!(windows) {
         load_windows_runtime(&dir, vc_dir.as_deref())?
     } else {

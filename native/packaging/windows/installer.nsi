@@ -7,7 +7,8 @@
 ; The app updates itself by running the next setup with /S /UPDATE and quitting (native/src/update.rs):
 ; the setup waits until the app has exited, installs over it, and starts it again.
 ;
-; It never touches the profile, which the regular Limusic app shares.
+; It never touches the profile, which the classic Limusic app shares, nor the classic app itself: this
+; app uninstalls that one once it has proved it runs (native/src/takeover.rs, D140).
 
 Unicode true
 ManifestDPIAware true
@@ -90,8 +91,11 @@ Section
   File "${SRC}\limusic-login.exe"
   File "${SRC}\libmpv-2.dll"
   ; Both exes need the Visual C++ runtime, which a clean Windows lacks: app-local, as Microsoft allows.
+  ; The msvcp140 two are for karaoke's ONNX Runtime (crates/karaoke/src/runtime.rs).
   File "${SRC}\vcruntime140.dll"
   File "${SRC}\vcruntime140_1.dll"
+  File "${SRC}\msvcp140.dll"
+  File "${SRC}\msvcp140_1.dll"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
@@ -123,6 +127,8 @@ Section "Uninstall"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\vcruntime140.dll"
   Delete "$INSTDIR\vcruntime140_1.dll"
+  Delete "$INSTDIR\msvcp140.dll"
+  Delete "$INSTDIR\msvcp140_1.dll"
   Delete "$INSTDIR\uninstall.exe"
   ; Only when empty: never a folder the user put something in.
   RMDir "$INSTDIR"

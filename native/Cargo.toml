@@ -96,11 +96,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# The taskbar thumbnail toolbar (taskbar.rs): ITaskbarList3 is COM, which windows-sys lacks. The
-# version GPUI's Windows backend already pulls in, as the Tauri app uses.
+# The taskbar thumbnail toolbar (taskbar.rs) and shortcuts (takeover.rs): COM, which windows-sys
+# lacks. The version GPUI's Windows backend already pulls in.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    # Reading where a shortcut points (takeover.rs) names a type from here.
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

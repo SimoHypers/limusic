@@ -200,8 +200,10 @@ jobs:
         shell: pwsh
         run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-native.exe
 
-      # Both exes import the Visual C++ runtime, which a clean Windows lacks. Taken from Visual
-      # Studio's redistributable folder, which is meant for shipping beside an app.
+      # Both exes import the Visual C++ runtime, and karaoke's ONNX Runtime also the msvcp140 two;
+      # a clean Windows has none of them. Taken from Visual Studio's redistributable folder, which
+      # is meant for shipping beside an app. The minimum is VC_RUNTIME_MIN in
+      # crates/karaoke/src/runtime.rs: an older one here turns karaoke off for everyone.
       - name: Package
         shell: pwsh
         run: |
@@ -210,7 +212,13 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           if (-not $crt) { throw "no Visual C++ redistributable folder under $vs" }
-          Copy-Item "$($crt.FullName)\vcruntime140.dll", "$($crt.FullName)\vcruntime140_1.dll" limusic-native\
+          foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
+            $v = (Get-Item "$($crt.FullName)\$dll").VersionInfo
+            if ([version]"$($v.FileMajorPart).$($v.FileMinorPart)" -lt [version]'14.44') {
+              throw "$dll is $($v.FileVersion), older than 14.44"
+            }
+            Copy-Item "$($crt.FullName)\$dll" limusic-native\
+          }
           Get-ChildItem limusic-native
 
       - uses: actions/upload-artifact@v4
@@ -254,3 +262,21 @@ jobs:
           name: limusic-native-windows-setup
           path: limusic-native-setup.exe
           retention-days: 14
+
+  # The new app retires the classic one on Windows (native/src/takeover.rs), against the real 1.5.0
+  # setup. Goes with the classic app's last release workflows.
+  windows-takeover:
+    needs: windows-setup
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: limusic-native-windows-setup
+          path: setup
+
+      - name: Take over from 1.5.0
+        shell: pwsh
+        run: ./native/packaging/windows/test-takeover.ps1 -Setup setup/limusic-native-setup.exe

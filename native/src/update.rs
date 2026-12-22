@@ -38,6 +38,9 @@ pub const CLASSIC_PAGE: &str = "https://github.com/SimoHypers/limusic/releases/l
 pub const FRONT_KEY: &str = "native_front";
 /// What starts this copy, for that hand-over: the AppImage, the `.app` or the exe.
 pub const EXE_KEY: &str = "native_exe";
+/// Set by the first start whose window stayed up, on Windows: the next one retires the classic app
+/// (takeover.rs). Back to the classic app deletes it, so a return here has to prove itself again.
+pub const RAN_KEY: &str = "native_ran";
 /// Set by a launch from the classic app: the pid of the copy to wait for (`wait_for_switch`).
 const SWITCH: &str = "LIMUSIC_SWITCH";
 /// `limusic-native --start-after <pid> <program> [args]`: Back to the classic app's waiter on
@@ -320,7 +323,7 @@ pub fn launch_path() -> Option<PathBuf> {
 pub fn classic_beside() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        classic_windows()
+        classic_windows(true).filter(|exe| exe.is_file())
     }
     #[cfg(target_os = "macos")]
     {
@@ -340,11 +343,12 @@ pub fn classic_beside() -> Option<PathBuf> {
 }
 
 /// The classic setup's uninstall entry names its exe (`DisplayIcon`, quoted), for a per-user
-/// install and then a per-machine one.
+/// install and then, with `all_users`, a per-machine one. The entry is the last thing its
+/// uninstaller deletes, so the exe may be gone already.
 // shortcut: an .msi install keeps its entry under a product code and is not found; Back then
 // downloads the setup, which installs beside it. Look the code up if .msi users ask.
 #[cfg(windows)]
-fn classic_windows() -> Option<PathBuf> {
+pub fn classic_windows(all_users: bool) -> Option<PathBuf> {
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
     };
@@ -352,7 +356,8 @@ fn classic_windows() -> Option<PathBuf> {
     let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\limusic");
     // Split so the icon test does not read it as one of ours.
     let value = wide(concat!("Display", "Icon"));
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+    let roots = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE];
+    roots.into_iter().take(1 + usize::from(all_users)).find_map(|root| {
         let mut buf = [0u16; 1024];
         let mut len = std::mem::size_of_val(&buf) as u32;
         let status = unsafe {
@@ -370,8 +375,7 @@ fn classic_windows() -> Option<PathBuf> {
             return None;
         }
         let text = String::from_utf16_lossy(&buf[..len as usize / 2]);
-        let exe = PathBuf::from(text.trim_end_matches('\0').trim().trim_matches('"'));
-        exe.is_file().then_some(exe)
+        Some(PathBuf::from(text.trim_end_matches('\0').trim().trim_matches('"')))
     })
 }
 

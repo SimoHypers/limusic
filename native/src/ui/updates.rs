@@ -245,7 +245,9 @@ fn back(cx: &mut App) {
 /// The classic app's next start is its own (no hand-over back to us), then it starts once we quit.
 /// Linux and macOS: a failure here still leaves the classic build in place for the next launch.
 fn hand_back(target: &std::path::Path, setup: bool, cx: &mut App) {
-    super::nav::state(cx).db.delete_setting(update::FRONT_KEY);
+    let db = &super::nav::state(cx).db;
+    db.delete_setting(update::FRONT_KEY);
+    db.delete_setting(update::RAN_KEY);
     match update::start_after_exit(target, setup) {
         Ok(()) => cx.quit(),
         Err(e) => cx.update_global::<Updates, _>(|u, _| {
