@@ -4,7 +4,7 @@ name: Native release
 # reaches anyone until the maintainer has checked the draft and published it by hand (below).
 #
 # Takes Linux and Windows from native.yml and macOS from native-macos.yml, the same builds and tests
-# as every push to feat/gpui-native, which also pack each system's installer (D87,
+# as every push to dev, which also pack each system's installer (D87,
 # native/packaging/). The push of the release commit already ran both, so `source` reuses those runs
 # instead of building it all again: a second build only asked GitHub for a second macOS runner, and
 # in December 2026 a macOS job that found none in 15 min was dropped ("not acquired by Runner"),
@@ -33,7 +33,7 @@ name: Native release
 # builds from before the installers read those and could not install what they would point at.
 #
 # Run, with native/Cargo.toml's version already bumped to it and pushed:
-#   gh workflow run native-release.yml --ref feat/gpui-native -f version=2.0.0-alpha.1
+#   gh workflow run native-release.yml --ref dev -f version=2.0.0-alpha.1
 #
 # Publish, once the draft's builds were checked and its notes written:
 #   V=2.0.0-alpha.1
@@ -41,7 +41,7 @@ name: Native release
 #   gh release download native-v$V -p latest.json -D /tmp/native-$V
 #   gh release upload native /tmp/native-$V/latest.json --clobber
 # Only the last command offers it to installed copies. The first time, create the pointer:
-#   gh release create native --prerelease --latest=false --target feat/gpui-native \
+#   gh release create native --prerelease --latest=false --target dev \
 #     --title "Native preview channel" --notes "The native preview builds' update channel. Not a release."
 #
 # There is no rollback: the app only takes a newer version than its own, so a broken build is fixed
@@ -57,7 +57,7 @@ on:
   # GitHub dispatches only a workflow it has seen, and one living on a branch other than the
   # default is seen only through an event like this push. Every job skips on it.
   push:
-    branches: [feat/gpui-native]
+    branches: [dev]
     paths: [.github/workflows/native-release.yml]
 
 concurrency:
@@ -90,6 +90,12 @@ jobs:
           APP="$(sed -n 's/^version = "\(.*\)"$/\1/p' native/Cargo.toml | head -1)"
           if [ "$APP" != "$VERSION" ]; then
             echo "::error::native/Cargo.toml says $APP, not $VERSION. Bump it, push, and run again."
+            exit 1
+          fi
+          # The engine's own version: lyrics and scrobbling services and backups are told it.
+          ENGINE="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ "$ENGINE" != "$VERSION" ]; then
+            echo "::error::Cargo.toml (the workspace version) says $ENGINE, not $VERSION. Bump both."
             exit 1
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/native-v$VERSION" >/dev/null; then

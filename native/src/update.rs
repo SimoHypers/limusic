@@ -18,7 +18,7 @@ use base64::Engine as _;
 
 /// The channel's manifest: the `native` prerelease, moved to each native release as it is published.
 const MANIFEST: &str = "https://github.com/SimoHypers/limusic/releases/download/native/latest.json";
-/// The Tauri app's updater key (`src-tauri/tauri.conf.json`): every Limusic build is signed with it.
+/// The Tauri app's updater key: every Limusic build is signed with it.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk0MENDMzA1NUFGMDI0NTQKUldSVUpQQmFCY01NbENPbW9XOTRvVU9YQ2lCQytOU2RyeDhHNFhkWHlNc1dITkFmbkd1ZTBlM1gK";
 /// Beside the AppImage or the `.app`, what the update is written or unpacked into before the swap.
 #[cfg_attr(windows, allow(dead_code))]

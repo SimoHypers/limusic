@@ -122,7 +122,7 @@ export default function DriftWall({
       place()
       raf = requestAnimationFrame(frame)
     }
-    // Only while the wall is on screen (docs/UI-PERFORMANCE.md, the rAF rule).
+    // Only while the wall is on screen.
     const io = new IntersectionObserver(([e]) => {
       cancelAnimationFrame(raf)
       last = null

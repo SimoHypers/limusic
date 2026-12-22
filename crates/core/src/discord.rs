@@ -64,8 +64,9 @@ const ALBUM_URL: &str = "https://music.youtube.com/browse/";
 const REPO_URL: &str = "https://github.com/SimoHypers/limusic";
 /// The small "provider badge" Discord draws in the corner of the artwork, the way Spotify's and
 /// Apple Music's cards do (issue #226). Served straight from the repo so there is no asset to
-/// register in the Discord developer portal and nothing to keep in sync at release time; if this
-/// path ever moves, the badge silently stops rendering and nothing else breaks.
+/// register in the Discord developer portal and nothing to keep in sync at release time; every
+/// released copy, the Tauri app's and the phone's included, loads this path from master: the file
+/// stays there, alone in its old folder, or the badge goes from all of them.
 const BADGE_URL: &str =
     "https://raw.githubusercontent.com/SimoHypers/limusic/master/src-tauri/icons/128x128.png";
 

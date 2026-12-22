@@ -27,7 +27,7 @@ work="$(mktemp -d)"
 APP="$work/Limusic Native.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/limusic-native" "$BIN/limusic-login" "$APP/Contents/MacOS/"
-cp "$ROOT/src-tauri/icons/icon.icns" "$APP/Contents/Resources/icon.icns"
+cp "$ROOT/assets/icons/icon.icns" "$APP/Contents/Resources/icon.icns"
 sed "s/@VERSION@/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 

@@ -6,10 +6,10 @@ fn main() {
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=packaging/windows/limusic-native.rc");
-        println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+        println!("cargo:rerun-if-changed=../assets/icons/icon.ico");
         embed_resource::compile(
             "packaging/windows/limusic-native.rc",
-            embed_resource::ParamsIncludeDirs(["../src-tauri/icons"]),
+            embed_resource::ParamsIncludeDirs(["../assets/icons"]),
         )
         .manifest_optional()
         .unwrap();

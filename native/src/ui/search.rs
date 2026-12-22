@@ -1436,7 +1436,7 @@ fn tile(
     static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
         Arc::new(gpui::Image::from_bytes(
             gpui::ImageFormat::Png,
-            include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
+            include_bytes!("../../../assets/icons/64x64.png").to_vec(),
         ))
     });
     let theme = cx.theme();

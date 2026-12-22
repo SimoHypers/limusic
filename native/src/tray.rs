@@ -65,7 +65,7 @@ mod imp {
 
     /// The bundled 64 px icon, as StatusNotifierItem wants it: ARGB32 in network byte order.
     static ICON: LazyLock<Vec<Icon>> = LazyLock::new(|| {
-        let png = include_bytes!("../../src-tauri/icons/64x64.png");
+        let png = include_bytes!("../../assets/icons/64x64.png");
         let Ok(img) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
             return Vec::new();
         };
@@ -240,7 +240,7 @@ mod imp {
     /// anything else unfiltered (half of the Tauri app's #225), so it is resampled to that; macOS
     /// gets it at 16 pt, the size of the menu bar's own items, sharp on Retina.
     fn icon() -> Result<Icon, String> {
-        let png = include_bytes!("../../src-tauri/icons/64x64.png");
+        let png = include_bytes!("../../assets/icons/64x64.png");
         let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
             .map_err(|e| e.to_string())?
             .to_rgba8();

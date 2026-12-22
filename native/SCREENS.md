@@ -1,15 +1,15 @@
 # Building a native (GPUI) screen
 
-The design already exists: the Tauri app. The job is to carry a Svelte screen into GPUI with the
-helpers we already have, then do better where GPUI allows it (D39). Most of the cost of a native
-screen has been rediscovering what this file says. Read it whole; it replaces reading
+Most screens were carried over from the Tauri app, whose Svelte source is only in the history now
+(`git show v1.6.0-rc.5:ui/src/...`), so this file still maps its parts to the helpers that draw them
+here. Most of the cost of a screen has been rediscovering what this file says. Read it whole; it replaces reading
 [DECISIONS.md](DECISIONS.md) front to back. Open a D entry there only when a rule below needs its
 why.
 
 ## 1. Read, in this order
 
-1. The Svelte source of the screen (`ui/src/routes/...`, `ui/src/lib/components/...`). It is the
-   spec: spacing, type, states, transitions. Note what to copy and what to improve (D39).
+1. For something the Tauri app had and this one lacks: its Svelte source, from the history (above).
+   Spacing, type, states and transitions start there. Note what to copy and what to improve (D39).
 2. The nearest finished native screen. Search (`ui/search.rs`) is the model page: a `list` of a
    `Row` enum, a skeleton, an error state, shelves, a grid, a baked backdrop, a pinned field.
    Detail pages (`ui/detail.rs`) for headers, Library (`ui/library.rs`) for tabs and grids.
@@ -104,7 +104,7 @@ the pinned crate.
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
-| `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
+| `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `locales/en.json`; a test holds native to it |
 | The app's name where it says which app this is (a window title, About, the tray, a notification) | `crate::APP_NAME`, Limusic Beta through the beta; never a literal, never `t()`. The sidebar's wordmark is the brand and stays Limusic (D121) |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
 | `transition-colors` hover on a card or row | The hover layer (rule 3): a card through `cards::surface` (`hover::report_card`, 320 ms light, 700 ms zoom, D69), a row through `hover::report` (150 ms) |
@@ -303,7 +303,6 @@ place where this file was wrong? If yes, write it in the same session, where it 
 | This file was wrong or missing a helper | Fix section 3 or 4 directly |
 | A decision that binds every later screen (a convention, an architecture rule, a maintainer's call) | A D entry in DECISIONS.md **and** its line in section 3 or 4 |
 | A smaller finding: a cheaper way to draw something, less CPU or memory, a GPUI or kit trap in our pinned version, what an effect measured | One entry in the lessons below |
-| A web-UI (Svelte/WebKit) perf finding | `docs/UI-PERFORMANCE.md` |
 
 A lesson is one to three lines: what to do, why, the number if measured, and where it came from
 (D entry or log date). Say what to do, not the story. When a lesson turns out to bind every
@@ -382,7 +381,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A handler that needs the `Window` subscribes with `cx.subscribe_in(&entity, window, ..)`**; plain
   `subscribe` gives none (Settings sliders and fields).
 - **Search marks are `StyledText::with_highlights`** over the row title, never a split into spans.
-- **A web icon built in `ui/src/lib/shuffleIcons.ts` (dynamic shuffle, suggested) is not in the
+- **A web icon built in `shuffleIcons.ts` (dynamic shuffle, suggested) is not in the
   package, so `icons.mjs` cannot export it**: rebuild it from the same HugeIcons paths with the
   script's attribute rules (`DynamicShuffleIcon.svg`, 2026-12-04).
 - **`Keystroke::parse` takes a `&'static str`**: a test building keys with `format!` leaks them
@@ -860,7 +859,7 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **Arabic writes days and months whole.** A label that counts on "Mon" or "Nov" being short needs
   room for it: `whole_names` in `stats.rs` (2026-12-22).
 - **Look at a screen in a language the picker does not offer yet:** a debug build started with
-  `LIMUSIC_CATALOG=../ui/src/lib/locales/he.json` draws that file's strings. Dates and what YouTube
+  `LIMUSIC_CATALOG=../locales/he.json` draws that file's strings. Dates and what YouTube
   sends keep following the language in Settings (2026-12-22).
 - **A test that shapes text asks the text system itself, not a headless platform** (`Shaper::new` in
   `src/bidi_tests.rs`). `current_platform(true)` panics off the main thread on macOS, where no test

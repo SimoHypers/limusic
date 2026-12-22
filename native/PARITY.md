@@ -1,11 +1,11 @@
-# Native app: parity checklist
+# What the app does, and what it still lacks
 
-What the GPUI app (`native/`) does next to the Tauri app. The goal is every feature of the Tauri
-app; once that is reached, the resource comparison runs again and we decide what comes next
-(D36 in [DECISIONS.md](DECISIONS.md)).
+The app (`native/`) next to the Tauri app it replaced in 2.0 (D139 in [DECISIONS.md](DECISIONS.md)).
+What is unchecked here is the work for 2.1 and later, keyboard focus first.
 
-**Taking an item:** say which one in the PR's conversation first, so two people don't build the
-same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
+**Taking an item:** say which one on Discord or in a draft PR first, so two people don't build the
+same screen. One item per PR, opened into `dev`. Tick it in your PR with the commit: a PR that
+touches this list needs no issue.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
@@ -26,7 +26,7 @@ rest as of 2026-12-12, 38e4b1e4).
 
 | Area | Status | Area | Status |
 |---|---|---|---|
-| [Platforms](#platforms) | Linux only | [Music videos](#music-videos) | Done on Linux |
+| [Platforms](#platforms) | Linux; Windows and macOS through beta users | [Music videos](#music-videos) | Done on Linux |
 | [Engine, cipher, playback](#engine-cipher-playback) | Done | [Theater mode](#theater-mode) | Partial |
 | [Accounts and sign-in](#accounts-and-sign-in) | Done | [Mini player](#mini-player) | Partial |
 | [Shell and navigation](#shell-and-navigation) | Partial | [Comments](#comments) | Done (a tab only, D79) |
@@ -44,8 +44,8 @@ rest as of 2026-12-12, 38e4b1e4).
 
 ## Platforms
 
-Everything below was built and checked on Linux. Testers have run it on Windows 10 and 11 and on
-macOS (2026-12-15); reports from both are still the most useful help: see "What to test" in
+Everything below was built and checked on Linux. Beta users on Windows and macOS report it starts,
+plays and stays stable (2026-12-22); reports from both are still the most useful help: see "What to test" in
 [README.md](README.md).
 
 - [x] Linux on Wayland (Hyprland, NVIDIA)

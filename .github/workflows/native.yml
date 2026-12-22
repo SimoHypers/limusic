@@ -1,22 +1,21 @@
 name: Native app
 
-# The GPUI front-end (native/) on its branch, feat/gpui-native, while it grows toward parity with
-# the Tauri app (native/DECISIONS.md D50). Not a release: nothing here signs, publishes or touches a
-# latest.json. native-release.yml calls this same build for the preview releases (D86) and does
-# the signing and publishing in a job of its own. checks.yml still runs on pull requests into the branch and keeps the Tauri
-# app honest (D1: it must behave the same at every commit).
+# The app (native/), built, tested and packed on every push to dev and every pull request into it.
+# Not a release: nothing here signs, publishes or touches a latest.json. native-release.yml calls
+# this same build for the releases (D86) and does the signing and publishing in a job of its own.
+# checks.yml tests the engine beside it.
 #
 # Linux and Windows. macOS has a run of its own, native-macos.yml, because GitHub often has no Mac
 # to give (D135): what is said below holds for it too.
 #
 # Each leg runs rustfmt or the tests, then builds limusic-native and limusic-login in release and
-# packs them the way a preview ships (D87): an AppImage (plus a .deb and an .rpm, D129), a Windows
-# setup, a macOS .dmg (plus the .app.tar.gz the updater takes). So every push proves the packaging, and testers on Windows and
-# macOS (where nobody on the project can build) can try a push or a pull request. README.md in
+# packs them the way a release ships (D87): an AppImage (plus a .deb and an .rpm, D129), a Windows
+# setup, a macOS .dmg (plus the .app.tar.gz the updater takes). So every push proves the packaging,
+# and testers on Windows and macOS (where nobody on the project can build) can try a push or a pull
+# request. README.md in
 # native/ tells them how to run each one. The scripts are in native/packaging/.
 #
-# Release, not dev: testers compare memory and CPU with the regular app. `cargo test --release`
-# shares the compiled dependencies with the build after it, so the tests cost little extra.
+# Release, not dev: testers read memory and CPU off it. `cargo test --release` shares the compiled dependencies with the build after it, so the tests cost little extra.
 #
 # Every native step runs inside native/: cargo reads native/.cargo/config.toml (target-dir ../target)
 # only from there. From the repo root it builds into native/target/ instead, away from
@@ -26,14 +25,14 @@ name: Native app
 
 on:
   push:
-    branches: [feat/gpui-native]
+    branches: [dev]
   pull_request:
-    branches: [feat/gpui-native]
+    branches: [dev]
   workflow_dispatch:
   workflow_call:
 
 # The workflow's name in the group: called from native-release.yml it runs under that one's name,
-# so a push to the branch during a release never cancels the release's builds, nor the reverse.
+# so a push to dev during a release never cancels the release's builds, nor the reverse.
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -77,7 +76,7 @@ jobs:
             sleep 60
           done
 
-      # The root rustfmt job in checks.yml does not reach native/: it is a separate workspace.
+      # checks.yml's rustfmt job does not reach native/: it is a separate workspace.
       - name: cargo fmt --check (native)
         working-directory: native
         run: cargo fmt --check
@@ -92,7 +91,7 @@ jobs:
         run: |
           if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
             printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
-              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > crates/core/lastfm.keys
           fi
 
       - name: cargo test (native)
@@ -174,7 +173,7 @@ jobs:
         run: |
           if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
             printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
-              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > src-tauri/lastfm.keys
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > crates/core/lastfm.keys
           fi
 
       - name: cargo test (native)
@@ -184,6 +183,10 @@ jobs:
           $env:PATH = "${{ github.workspace }}\.libmpv;$env:PATH"
           cargo test --release
 
+      # The engine's one crate with code of its own for Windows (DirectML, the VC++ runtime check).
+      - name: cargo test (karaoke)
+        run: cargo test --release -p karaoke
+
       # One cargo call per step: pwsh only fails a step on its last command's exit code.
       - name: Build limusic-login
         run: cargo build --release -p limusic-login
@@ -191,6 +194,11 @@ jobs:
       - name: Build limusic-native
         working-directory: native
         run: cargo build --release
+
+      # A DLL the exe loads at start is one every user's machine must have (#436).
+      - name: Import table check
+        shell: pwsh
+        run: ./scripts/check-windows-imports.ps1 -Exe target/release/limusic-native.exe
 
       # Both exes import the Visual C++ runtime, which a clean Windows lacks. Taken from Visual
       # Studio's redistributable folder, which is meant for shipping beside an app.
@@ -237,7 +245,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' native/Cargo.toml | head -1)"
-          makensis -V2 -DVERSION="$VERSION" -DSRC="$PWD/build" -DICON="$PWD/src-tauri/icons/icon.ico" \
+          makensis -V2 -DVERSION="$VERSION" -DSRC="$PWD/build" -DICON="$PWD/assets/icons/icon.ico" \
             -DOUT="$PWD/limusic-native-setup.exe" native/packaging/windows/installer.nsi
           ls -l limusic-native-setup.exe
 

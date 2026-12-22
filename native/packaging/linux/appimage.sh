@@ -33,7 +33,7 @@ glibc="$(grep -aoE 'GLIBC_2\.[0-9]+(\.[0-9]+)?' "$BIN/limusic-native" | cut -d_ 
 sed "s/@GLIBC@/$glibc/" "$HERE/AppRun" > "$app/AppRun"
 chmod 755 "$app/AppRun"
 cp "$HERE/limusic-native.desktop" "$app/"
-cp "$HERE/../../../src-tauri/icons/128x128@2x.png" "$app/limusic-native.png"
+cp "$HERE/../../../assets/icons/128x128@2x.png" "$app/limusic-native.png"
 ln -s limusic-native.png "$app/.DirIcon"
 
 mksquashfs "$app" "$work/fs" -root-owned -noappend -comp zstd -no-progress >/dev/null

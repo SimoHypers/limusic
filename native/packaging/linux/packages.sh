@@ -17,7 +17,7 @@ BIN="$(cd "$1" && pwd)"
 mkdir -p "$2"
 OUT="$(cd "$2" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ICONS="$HERE/../../../src-tauri/icons"
+ICONS="$HERE/../../../assets/icons"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$HERE/../../Cargo.toml" | head -n 1)"
 # semver's prerelease hyphen is a tilde in both formats, which sorts it before the release:
 # 2.0.0~beta.9 < 2.0.0~beta.10 < 2.0.0. A hyphen would be a Debian revision and is refused by rpm.
