@@ -1185,7 +1185,7 @@ impl Render for MiniPlayer {
                             false,
                             self.volume_held,
                             true,
-                            true,
+                            Some(cx.theme().primary),
                             cx,
                         )),
                 )
@@ -1256,7 +1256,15 @@ impl Render for MiniPlayer {
                         .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
                         .into_any_element()
                 } else {
-                    range_in("mini-seek", &self.seek, !can_seek, self.seeking, true, true, cx)
+                    range_in(
+                        "mini-seek",
+                        &self.seek,
+                        !can_seek,
+                        self.seeking,
+                        true,
+                        Some(primary),
+                        cx,
+                    )
                 })
                 .child(square(
                     "mini-next",

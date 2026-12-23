@@ -829,6 +829,7 @@ impl Chrome {
         cx.observe(&seek, |_, _, cx| cx.notify()).detach();
         cx.observe(&volume, |_, _, cx| cx.notify()).detach();
         // Karaoke's dot on the lyrics button: redrawn only when it changes, not on each progress.
+        cx.observe(&super::sleep::model(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&super::karaoke::model(cx), |this, _, cx| {
             let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
             let dot = super::karaoke::dot(now.as_deref(), cx);
@@ -1380,6 +1381,9 @@ impl Render for Chrome {
                 move |_, window, cx| video::set_cinema(!cinema, &videos, window, cx),
             )
         });
+        let remote = super::devices::model(cx).read(cx).remote();
+        let sleep =
+            if remote { None } else { super::sleep::pill("theater-sleep", g.wide, window, cx) };
         let right = div()
             .flex_1()
             .min_w_0()
@@ -1387,6 +1391,7 @@ impl Render for Chrome {
             .items_center()
             .justify_end()
             .gap_3()
+            .children(sleep)
             .children(pill)
             .child(volume_group)
             .children(cinema_button);

@@ -2935,3 +2935,22 @@ Artists and albums switched off are not asked of YouTube either.
 **Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
 only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
 `Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.
+### D145. The sleep timer lives in the ⋮ menu and shows in the bar only while it runs (2026-12-23, #1023)
+Refines D72.
+- **Where:** Sleep timer is an entry of the player's ⋮ menus (the bar, the player view, theater),
+  ticked while one runs, as the tempo dialog is. A moon always in the bar was the first version: a
+  button used once a night, taking its room from the volume all day. Running, a pill with the
+  minutes left sits at the end of the transport's row, over the song's length, out of the flow so
+  nothing moves as it comes and goes. Its fill drains with the time. A card too narrow for its words
+  shows the moon alone, then a dot on the ⋮ button (`bar::pill_words`): a timer that will stop the
+  music is never out of sight, and the menu ticks it and opens it.
+- **The panel** (`sleep::Panel`) is one view, in a dialog from a menu and in a popover from the pill:
+  the time left in big type over the playing cover's light (`cards::lit_of`), the hour the music
+  stops, a slider to two hours in steps of five minutes, four lengths a click each, and the end of
+  the song with its cover. A choice takes at once: there is no Start. Running, the lengths give
+  way to ten minutes more and Turn off.
+- **The end is a fade.** The engine brings the sound down over the timer's last ten seconds
+  (`Player::duck`, which holds the sound under the listener's level without changing it), then
+  pauses and lets go. Put off or turned off meanwhile, the sound comes back up at once.
+**Binds:** what scales the sound for a while goes through `Player::duck`, never `set_volume`, which
+is the listener's own level and is saved.
