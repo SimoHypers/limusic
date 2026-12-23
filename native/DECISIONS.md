@@ -2935,3 +2935,51 @@ Artists and albums switched off are not asked of YouTube either.
 **Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
 only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
 `Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.
+
+### D145. The sleep timer lives in the ⋮ menu and shows in the bar only while it runs (2026-12-23, #1023)
+Refines D72.
+- **Where:** Sleep timer is an entry of the player's ⋮ menus (the bar, the player view, theater),
+  ticked while one runs, as the tempo dialog is. A moon always in the bar was the first version: a
+  button used once a night, taking its room from the volume all day. Running, a pill with the
+  minutes left sits at the end of the transport's row, over the song's length, out of the flow so
+  nothing moves as it comes and goes. Its fill drains with the time. A card too narrow for its words
+  shows the moon alone, then a dot on the ⋮ button (`bar::pill_words`): a timer that will stop the
+  music is never out of sight, and the menu ticks it and opens it.
+- **The panel** (`sleep::Panel`) is one view, in a dialog from a menu and in a popover from the pill:
+  the time left in big type over the playing cover's light (`cards::lit_of`), the hour the music
+  stops, a slider to two hours in steps of five minutes, four lengths a click each, and the end of
+  the song with its cover. A choice takes at once: there is no Start. Running, the lengths give
+  way to ten minutes more and Turn off.
+- **The end is a fade.** The engine brings the sound down over the timer's last ten seconds
+  (`Player::duck`, which holds the sound under the listener's level without changing it), then
+  pauses and lets go. Put off or turned off meanwhile, the sound comes back up at once.
+**Binds:** what scales the sound for a while goes through `Player::duck`, never `set_volume`, which
+is the listener's own level and is saved.
+
+### D147. A picked app icon is worn everywhere the system shows one, and what starts the app wears it too (2026-12-23, maintainer's ask, #173)
+**Decision:** the icon is the Tauri app's file, `<data dir>/app-icon.png`, and its being there is the
+whole setting: a picture picked in either app is worn by both, with nothing to import. The first
+launch here gives it to the places below. `appicon.rs` owns all of it:
+- **In the app and the tray**, everywhere, at once.
+- **Every window** (`appicon::dress`): the taskbar and Alt-Tab on Windows, `_NET_WM_ICON` on X11,
+  `xdg-toplevel-icon-v1` on Wayland where the compositor has it. GPUI had no call for a window's
+  icon: `Window::set_icon` is ours, in the vendored `gpui-fast` and `gpui-fast-linux`.
+- **What starts the app** (`appicon::sync`, at launch and on a change), so the icon stays once it
+  quits. Windows 11 draws a taskbar button, Start and the desktop from the shortcut and not from
+  the window, which is why the Tauri app's icon never reached that taskbar (#299): the listener's
+  shortcuts to this exe get an `.ico`. On Linux the icon goes in the user's own icon theme folder,
+  over the package's, and an AppImage's launcher entry gets its `Icon=` line pointed at it, the old
+  one kept in `X-Limusic-Icon=`.
+- **macOS:** the Dock while the app runs, inset as the Dock's own icons are. The bundle on disk is
+  not touched: its signature covers the icon, and a broken one stops the app from opening.
+
+Reset puts every one of them back. A shortcut the listener gave an icon of its own in Windows, and a
+launcher entry that is a link, are left alone. Any format the app can read is taken (the Tauri app:
+PNG only), of any shape, kept at 512 px at the most; a file that is no picture changes nothing.
+**Why:** the icon was one of the most loved settings of the Tauri app and is among the most asked for
+here. A window's icon alone is half the feature: most people see the app through its launcher.
+**Dropped:** an icon for the exe itself, which every update replaces, and for the `.app` on disk; the
+Discord card and the installers keep Limusic's own.
+**Binds:** a new window calls `appicon::dress(window)` as it opens and sets `crate::APP_ID`. The app's
+logo in the app is `appicon::logo()`, never the bundled file. The systems cache an icon by its path,
+so a file one of them points at has the picture's stamp in its name.

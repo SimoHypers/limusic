@@ -32,8 +32,9 @@ use windows::Win32::UI::Shell::{
     THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, GetSystemMetrics, IsWindowVisible, PostMessageW, RegisterWindowMessageW,
-    HICON, ICONINFO, SM_CXSMICON, SM_CYSMICON, WM_COMMAND, WM_NCDESTROY,
+    CreateIconIndirect, DestroyIcon, GetSystemMetrics, IsWindowVisible, PostMessageW,
+    RegisterWindowMessageW, SendMessageW, HICON, ICONINFO, ICON_BIG, ICON_SMALL, SM_CXICON,
+    SM_CXSMICON, SM_CYSMICON, SYSTEM_METRICS_INDEX, WM_COMMAND, WM_NCDESTROY, WM_SETICON,
 };
 
 use crate::i18n::t;
@@ -246,6 +247,77 @@ fn button(id: u32, icon: HICON, key: &str) -> THUMBBUTTON {
     b
 }
 
+// --- the window's own icon (#173) ---------------------------------------------------------------
+
+/// The picked icon as handles every window shares, made once for each picture.
+struct Worn {
+    stamp: String,
+    /// `ICON_BIG`, `ICON_SMALL`.
+    now: [HICON; 2],
+    before: [HICON; 2],
+}
+
+thread_local! {
+    static WORN: RefCell<Worn> =
+        const { RefCell::new(Worn { stamp: String::new(), now: [NO_ICON; 2], before: [NO_ICON; 2] }) };
+}
+
+const NO_ICON: HICON = HICON(std::ptr::null_mut());
+
+/// Give this window the user's icon (its stamp and picture), for Alt-Tab, the title bar and the
+/// taskbar where Windows asks the window (`appicon::shell` has the rest), or with `None` the exe's,
+/// which is its class's. Resampled to the sizes Windows asks for: it stretches any other unfiltered
+/// (#225). On the UI thread.
+pub fn set_icon(window: &Window, icon: Option<(&str, &image::RgbaImage)>) {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let hwnd = HWND(h.hwnd.get() as _);
+    let stamp = icon.map_or("", |(stamp, _)| stamp);
+    // Never one picked: the window is left as Windows made it.
+    if stamp.is_empty() && WORN.with_borrow(|worn| worn.stamp.is_empty()) {
+        return;
+    }
+    let now = WORN.with_borrow_mut(|worn| {
+        if worn.stamp != stamp {
+            let made = icon.map_or([NO_ICON; 2], |(_, img)| {
+                [SM_CXICON, SM_CXSMICON].map(|size| picture(img, size).unwrap_or(NO_ICON))
+            });
+            // A window still wears the pair being replaced until its own call here, so that one is
+            // freed on the change after this.
+            for old in std::mem::replace(&mut worn.before, std::mem::replace(&mut worn.now, made)) {
+                if old != NO_ICON {
+                    let _ = unsafe { DestroyIcon(old) };
+                }
+            }
+            worn.stamp = stamp.into();
+        }
+        worn.now
+    });
+    for (which, icon) in [ICON_BIG, ICON_SMALL].into_iter().zip(now) {
+        // SAFETY: this thread's own live window, and handles kept until no window has them.
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, Some(WPARAM(which as _)), Some(LPARAM(icon.0 as _)))
+        };
+    }
+}
+
+fn picture(img: &image::RgbaImage, size: SYSTEM_METRICS_INDEX) -> Option<HICON> {
+    let side = unsafe { GetSystemMetrics(size) }.max(16);
+    let pixels: Vec<u32> = crate::appicon::fit(img, side as u32)
+        .pixels()
+        .map(|px| {
+            let [r, g, b, a] = px.0.map(u32::from);
+            let pm = |c: u32| c * a / 255;
+            a << 24 | pm(r) << 16 | pm(g) << 8 | pm(b)
+        })
+        .collect();
+    let icon = icon_from_bgra(&pixels, side, side);
+    if icon.is_none() {
+        tracing::warn!(side, "app icon: could not build the HICON");
+    }
+    icon
+}
+
 // --- icons: the Tauri app's (src-tauri/src/taskbar.rs) -------------------------------------------
 //
 // Drawn at startup instead of shipped as .ico resources: four flat glyphs at ~16px, scaled to
@@ -300,6 +372,14 @@ fn make_icon(w: i32, h: i32, glyph: Glyph) -> Option<HICON> {
             let a = (hits * 255 / (SS * SS)) as u32;
             pixels[(py * w + px) as usize] = a << 24 | a << 16 | a << 8 | a;
         }
+    }
+    icon_from_bgra(&pixels, w, h)
+}
+
+/// A 32bpp alpha icon from premultiplied pixels, `0xAARRGGBB` each.
+fn icon_from_bgra(pixels: &[u32], w: i32, h: i32) -> Option<HICON> {
+    if pixels.len() != (w * h) as usize {
+        return None;
     }
     let mut bmi = BITMAPINFO::default();
     bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;

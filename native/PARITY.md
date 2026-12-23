@@ -10,7 +10,7 @@ Ticked items carry the commit that built them; a bare tick predates the list.
 
 Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Lyrics editor and Limusic Lyrics at
 the review fixes merge, 2026-12-23; Shell and Settings › Appearance at
-the Customize sidebar merge, 2026-12-22; the album, playlist and
+the app icon merge, 2026-12-23; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
@@ -668,7 +668,12 @@ Windows and macOS are under [Platforms](#platforms).
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
 - [x] Appearance: the Now playing button's switch, for the queue and the playlist page (766952a0)
-- [ ] Appearance: matugen, app icon (lyric styling: see Lyrics, D114)
+- [x] Appearance: app icon (D147, 276f33b4): one picked in the Tauri app is worn from the first launch.
+      Beyond the Tauri app: any picture format and shape, the Start menu, desktop and pinned taskbar
+      shortcuts on Windows, the launcher on Linux, Wayland windows, the logo in the app, and all of
+      it kept after the app quits; found by Settings' search. Windows and macOS waiting on a
+      tester
+- [ ] Appearance: matugen (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
@@ -686,6 +691,9 @@ Windows and macOS are under [Platforms](#platforms).
       between devices, the bar as another device's remote, history shared, the share question;
       beyond the web, a computer can enter a code so several computers and phones share one link,
       and an offline device says when it was last seen (D99, 4cde8649)
+- [x] New in the native app: a sleep timer in the player's ⋮ menus, up to two hours or to the end of
+      the song, fading out before it pauses, with a pill counting down in the bar and theater while
+      it runs (D145, #1023; macOS waiting on a tester)
 - [ ] While the bar shows another device, its song has no album, year or artist links: the link
       sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
       computer has them, from YouTube's own row

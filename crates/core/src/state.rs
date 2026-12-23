@@ -74,6 +74,24 @@ struct Listen {
     last_pos: Option<f64>,
 }
 
+/// How long the sleep timer takes to bring the music down before it pauses it, in milliseconds.
+const SLEEP_FADE_MS: u64 = 10_000;
+
+/// The sound's amplitude `left` milliseconds before the sleep timer pauses it: squared, so the ear
+/// hears it leave evenly instead of all at the end.
+fn sleep_gain(left: u64) -> f64 {
+    (left as f64 / SLEEP_FADE_MS as f64).min(1.).powi(2)
+}
+
+/// When the sleep timer pauses playback.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SleepTimer {
+    /// At this Unix time, in milliseconds.
+    At(u64),
+    /// When the playing track ends, instead of moving on to the next.
+    EndOfTrack,
+}
+
 /// How long other media must play before the music pauses, and how long it must stay quiet before
 /// the music resumes. The gap absorbs the status blip when another player switches tracks: YouTube
 /// waits 8 s before autoplaying the next video and reads "not playing" for all of it, so the resume
@@ -154,6 +172,10 @@ pub struct AppState {
     /// Bumped on every state change and settings change; a delayed action runs only if it is
     /// still the latest.
     auto_pause_gen: AtomicU64,
+    /// The `generation` the sleep timer last paused in: a start still on its way then stays paused.
+    slept: AtomicU64,
+    /// The sleep timer, if one is set ([`Self::set_sleep_timer`]).
+    sleep_timer: std::sync::Mutex<Option<SleepTimer>>,
     /// The UI shows another linked device's playback (`link_remote_refresh`): its track, position
     /// and queue reach the windows instead of ours, and the playback methods control it.
     remote_on: AtomicBool,
@@ -853,6 +875,8 @@ impl AppState {
             external_audio: AtomicBool::new(false),
             auto_paused: AtomicBool::new(false),
             auto_pause_gen: AtomicU64::new(0),
+            slept: AtomicU64::new(u64::MAX),
+            sleep_timer: std::sync::Mutex::new(None),
             remote_on: AtomicBool::new(false),
             remote_gen: AtomicU64::new(0),
             remote_sent: std::sync::Mutex::default(),
@@ -2395,7 +2419,7 @@ impl AppState {
         if self.lt.is_guest().await {
             return; // the host drives track changes for guests; don't auto-advance locally
         }
-        let (has_next, primed) = {
+        let (has_next, primed, sleep) = {
             let mut q = self.queue.lock().await;
             // The file that ended is the one the queue left: advancing would skip the track being
             // loaded, which `start_current` starts when it is ready. mpv has nothing after the old
@@ -2404,15 +2428,42 @@ impl AppState {
                 tracing::info!("track ended while the next one loads, waiting for it");
                 return;
             }
+            let primed = next_index(q.items.len(), q.current, q.repeat)
+                .is_some_and(|next| q.lookahead_loaded == Some(next));
+            // Nothing is primed while the timer waits for the end, so a primed next track means
+            // mpv was already fading into it when the timer was set: the timer is that track's.
+            let sleep = !primed && self.take_sleep_at_track_end();
             match next_index(q.items.len(), q.current, q.repeat) {
                 Some(next) => {
-                    let primed = q.lookahead_loaded == Some(next);
                     q.seek_to(next);
-                    (true, primed)
+                    (true, primed, sleep)
                 }
-                None => (false, false),
+                None => (false, false, sleep),
             }
         };
+        if sleep {
+            // The sleep timer's "end of track": nothing was primed, so mpv is idle now. The queue
+            // points at the next track, which Play loads (`resume_or_toggle` on an idle player).
+            tracing::info!("sleep timer: stopped at the end of the track");
+            {
+                let mut q = self.queue.lock().await;
+                // The ended track's. The next one's are its row's until it loads.
+                q.duration = 0.0;
+                q.live = false;
+                let _ = self.player.set_loop_file(self.loops_file(q.repeat));
+            }
+            // The next track starts from its beginning, now or after a restart.
+            self.latest_position.store(0f64.to_bits(), Ordering::SeqCst);
+            self.flush_position();
+            if let Some(item) = self.current_item().await {
+                self.announce_waiting(&item, false);
+            }
+            self.lt_on_play_state(false).await;
+            self.emit_queue().await;
+            self.persist_queue().await;
+            self.emit_sleep_timer();
+            return;
+        }
         if !has_next {
             // Try autoplay before declaring the queue dead (the early trigger usually already
             // extended it; this is the fallback when that didn't land in time). Off the pump:
@@ -2844,8 +2895,10 @@ impl AppState {
         let gain = self.track_gain(data.loudness_db);
         let in_place = seek.is_some()
             && self.queue.lock().await.starved.as_ref().is_some_and(|(id, _)| *id == item.video_id);
-        // The reload is the same play: a pause pressed while its link resolved stays a pause.
-        let resume = !(in_place && self.player.is_paused());
+        // The reload is the same play: a pause pressed while its link resolved stays a pause. So
+        // does the sleep timer's, on whatever was on its way.
+        let slept = self.slept.load(Ordering::SeqCst) == gen;
+        let resume = !((in_place || slept) && self.player.is_paused());
         let faded = match if in_place {
             self.player.load(&play_u, &data.headers, gain, seek, data.live).map(|()| false)
         } else {
@@ -2979,6 +3032,10 @@ impl AppState {
         // A guest plays whatever the host announces next, and a primed entry would let mpv move on
         // by itself into a track the room may not be playing.
         if self.lt.is_guest().await {
+            return;
+        }
+        // Stopping at the end of this track: nothing may follow it in mpv's playlist.
+        if self.sleeps_at_track_end() {
             return;
         }
         for _ in 0..3 {
@@ -3137,6 +3194,11 @@ impl AppState {
         // then would gaplessly play the wrong song. Verify the slot still holds the same track.
         if q.items.get(next_idx).map(|i| i.video_id != next_video).unwrap_or(true) {
             tracing::debug!(index = next_idx, "queue changed during lookahead resolve — dropped");
+            return;
+        }
+        // Set while this resolved: the timer clears what is primed under this same lock.
+        if self.sleeps_at_track_end() {
+            self.unpin_karaoke(PinSlot::Next);
             return;
         }
         // Another prime already claimed this slot while we resolved. Two run concurrently at the
@@ -4299,6 +4361,108 @@ impl AppState {
         }
     }
 
+    /// Set the sleep timer, replacing any running one: fade out and pause `at` that Unix time in
+    /// milliseconds, or with `end_of_track` when the playing track ends. Neither turns it off.
+    pub async fn set_sleep_timer(self: &Arc<Self>, at: Option<u64>, end_of_track: bool) {
+        // A guest's tracks end when the host's do, and the next one comes from there.
+        let end_of_track = end_of_track && !self.lt.is_guest().await;
+        let timer =
+            if end_of_track { Some(SleepTimer::EndOfTrack) } else { at.map(SleepTimer::At) };
+        let was = std::mem::replace(&mut *self.sleep_timer.lock().unwrap(), timer);
+        let at_end = timer == Some(SleepTimer::EndOfTrack);
+        if at_end != (was == Some(SleepTimer::EndOfTrack)) {
+            let mut q = self.queue.lock().await;
+            // Repeat one loops the file in mpv, so it would never end.
+            let _ = self.player.set_loop_file(self.loops_file(q.repeat));
+            if at_end {
+                // Drop the primed next track, so mpv stops at the end of this one instead of
+                // moving on by itself. Mid-crossfade the track fading in plays on: its end is the
+                // one the timer waits for.
+                if self.player.drop_next() {
+                    q.lookahead_loaded = None;
+                }
+            } else {
+                drop(q);
+                let me = self.clone();
+                let gen = self.generation.load(Ordering::SeqCst);
+                crate::rt::spawn(async move { me.prime_lookahead(gen).await });
+            }
+        }
+        if let Some(SleepTimer::At(at)) = timer {
+            let me = self.clone();
+            crate::rt::spawn(async move {
+                let left = || at.saturating_sub(unix_ms());
+                tokio::time::sleep(Duration::from_millis(left().saturating_sub(SLEEP_FADE_MS)))
+                    .await;
+                let mut ducked = false;
+                while left() > 0 && *me.sleep_timer.lock().unwrap() == timer {
+                    me.player.duck(sleep_gain(left()));
+                    ducked = true;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                // Checked and cleared under one lock: a timer set just now is not this one's.
+                let ours = {
+                    let mut now = me.sleep_timer.lock().unwrap();
+                    let ours = *now == timer;
+                    if ours {
+                        *now = None;
+                    }
+                    ours
+                };
+                if !ours {
+                    // Put off or turned off while the music was going down: back up.
+                    if ducked {
+                        me.player.duck(1.);
+                    }
+                    return;
+                }
+                tracing::info!("sleep timer: pausing");
+                // Paused for another app's sound (`apply_external_audio`): it stays paused after.
+                me.auto_paused.store(false, Ordering::Relaxed);
+                // Idle too: between two songs the next one is on its way, and loads paused.
+                me.slept.store(me.generation.load(Ordering::SeqCst), Ordering::SeqCst);
+                if !me.player.is_paused() {
+                    let _ = me.player.pause();
+                }
+                me.player.duck(1.);
+                me.emit_sleep_timer();
+            });
+        }
+        self.emit_sleep_timer();
+    }
+
+    /// The sleep timer for the UI: `{ "endsAt": unix ms }`, `{ "endOfTrack": true }` or null.
+    pub fn sleep_timer_json(&self) -> serde_json::Value {
+        match *self.sleep_timer.lock().unwrap() {
+            Some(SleepTimer::At(at)) => serde_json::json!({ "endsAt": at }),
+            Some(SleepTimer::EndOfTrack) => serde_json::json!({ "endOfTrack": true }),
+            None => serde_json::Value::Null,
+        }
+    }
+
+    fn emit_sleep_timer(&self) {
+        let _ = self.app.emit("sleep-timer", self.sleep_timer_json());
+    }
+
+    fn sleeps_at_track_end(&self) -> bool {
+        *self.sleep_timer.lock().unwrap() == Some(SleepTimer::EndOfTrack)
+    }
+
+    /// Clear an "end of track" sleep timer, saying whether there was one.
+    fn take_sleep_at_track_end(&self) -> bool {
+        let mut timer = self.sleep_timer.lock().unwrap();
+        if *timer != Some(SleepTimer::EndOfTrack) {
+            return false;
+        }
+        *timer = None;
+        true
+    }
+
+    /// Whether mpv should loop the playing file: repeat one, unless the sleep timer stops at its end.
+    fn loops_file(&self, repeat: RepeatMode) -> bool {
+        repeat == RepeatMode::One && !self.sleeps_at_track_end()
+    }
+
     /// Apply the card layout from the settings tab (the `discord_rpc_config` blob). The presence
     /// thread re-pushes at once, so the tab's preview and the real card stay in step.
     pub fn set_discord_config(&self, json: &str) {
@@ -5106,26 +5270,30 @@ impl AppState {
             q.radio = radio;
             q.live = live;
         }
-        if repeat == RepeatMode::One {
+        if self.loops_file(repeat) {
             let _ = self.player.set_loop_file(true);
         }
         if let Some(item) = self.current_item().await {
-            // Restored, not playing — announce the track but leave playback paused. Declare the
-            // paused state *first*: mpv reports `pause: false` while idle at boot, so a track
-            // announced before this would briefly look like it was playing (and put a presence card
-            // up for a song nobody started).
-            self.media_set_playing(false);
-            self.emit_now_playing(&item, "restored", live);
+            self.announce_waiting(&item, live);
             // The stored rating is as old as the database: a like made on another device since
             // has never been seen here (issue #93).
             self.refresh_from_next(&item.video_id, self.generation.load(Ordering::SeqCst));
-            self.emit_own("playback-state", "paused");
-            // mpv has nothing loaded until play, so it reports neither: the bar gets the saved
-            // position and the row's own length from here.
-            self.emit_own("position", serde_json::json!({ "position": self.current_position() }));
-            self.emit_own("duration", serde_json::json!({ "duration": row_secs(&item) }));
         }
         self.emit_queue().await;
+    }
+
+    /// Show `item` as the current track with nothing playing: Play loads it.
+    fn announce_waiting(&self, item: &SongItem, live: bool) {
+        // Declare the paused state *first*: mpv reports `pause: false` while idle at boot, so a
+        // track announced before this would briefly look like it was playing (and put a presence
+        // card up for a song nobody started).
+        self.media_set_playing(false);
+        self.emit_now_playing(item, "restored", live);
+        self.emit_own("playback-state", "paused");
+        // mpv has nothing loaded until play, so it reports neither: the bar gets the saved
+        // position and the row's own length from here.
+        self.emit_own("position", serde_json::json!({ "position": self.current_position() }));
+        self.emit_own("duration", serde_json::json!({ "duration": row_secs(item) }));
     }
 
     /// Starts the restored queue when playback on startup is enabled.
@@ -5315,7 +5483,7 @@ impl AppState {
                     // A promoted guest keeps the room's repeat, which it plays on with.
                     if let Some(own) = q.own_repeat.take().filter(|_| left) {
                         q.repeat = own;
-                        let _ = self.player.set_loop_file(own == RepeatMode::One);
+                        let _ = self.player.set_loop_file(self.loops_file(own));
                     }
                 }
                 self.emit_queue().await;
@@ -5900,7 +6068,7 @@ impl AppState {
         {
             let mut q = self.queue.lock().await;
             q.repeat = next(q.repeat);
-            let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
+            let _ = self.player.set_loop_file(self.loops_file(q.repeat));
         }
         self.emit_queue().await; // carries the new repeat state to the UI
         self.persist_queue().await;
@@ -6698,7 +6866,11 @@ impl AppState {
             }
             q.repeat = serde_json::from_value(serde_json::Value::String(repeat.into()))
                 .unwrap_or(RepeatMode::Off);
-            let _ = self.player.set_loop_file(q.repeat == RepeatMode::One);
+            // Set before joining: the room's tracks end when the host's do.
+            if self.take_sleep_at_track_end() {
+                self.emit_sleep_timer();
+            }
+            let _ = self.player.set_loop_file(self.loops_file(q.repeat));
         }
         self.emit_queue().await;
     }
@@ -7888,6 +8060,12 @@ fn resolve_turn(
     busy.entry(video_id.to_owned()).or_default().clone()
 }
 
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -7903,6 +8081,14 @@ mod tests {
         LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn the_sleep_timer_fades_from_the_listeners_level_to_nothing() {
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS), 1.);
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS * 9), 1.);
+        assert_eq!(super::sleep_gain(super::SLEEP_FADE_MS / 2), 0.25);
+        assert_eq!(super::sleep_gain(0), 0.);
+    }
 
     /// Add account must not carry the signed-in account's channel onto the new one: forced through
     /// `account_menu` with the other account's cookie, YouTube answers 400. Its own choice, the

@@ -157,7 +157,7 @@ fn options(
         // The card rounds its own corners.
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("limusic-native".into()),
+        app_id: Some(crate::APP_ID.into()),
         // The widget is almost never the focused window: no 30 fps cap (D101).
         inactive_frame_interval: None,
         ..Default::default()
@@ -208,6 +208,7 @@ fn build(models: Models, zoom: f32) -> impl FnOnce(&mut Window, &mut App) -> Ent
         });
         #[cfg(windows)]
         no_border(window);
+        crate::appicon::dress(window);
         cx.new(|cx| MiniPlayer::new(models, window, cx))
     }
 }
@@ -1185,7 +1186,7 @@ impl Render for MiniPlayer {
                             false,
                             self.volume_held,
                             true,
-                            true,
+                            Some(cx.theme().primary),
                             cx,
                         )),
                 )
@@ -1256,7 +1257,15 @@ impl Render for MiniPlayer {
                         .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
                         .into_any_element()
                 } else {
-                    range_in("mini-seek", &self.seek, !can_seek, self.seeking, true, true, cx)
+                    range_in(
+                        "mini-seek",
+                        &self.seek,
+                        !can_seek,
+                        self.seeking,
+                        true,
+                        Some(primary),
+                        cx,
+                    )
                 })
                 .child(square(
                     "mini-next",
