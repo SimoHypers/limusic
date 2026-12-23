@@ -1,5 +1,5 @@
 name: Something is broken
-description: Report a bug. Two questions, the rest is optional.
+description: Report a bug. Three questions, the rest is optional.
 labels: [bug]
 body:
   - type: textarea
@@ -26,8 +26,10 @@ body:
     id: version
     attributes:
       label: Which version of Limusic?
-      description: Settings, About tab. Skip this if you cannot find it.
-      placeholder: "0.4.6"
+      description: Settings, About tab. If the app does not open, the version in the file you downloaded.
+      placeholder: "2.0.0"
+    validations:
+      required: true
 
   - type: textarea
     id: system

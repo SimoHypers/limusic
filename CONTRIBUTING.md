@@ -20,6 +20,12 @@ Thanks for wanting to help. This is a small project, so this is short.
   where people can upvote them. Issues are for bugs only. Phone app bugs
   belong in the [Android repo](https://github.com/SimoHypers/limusic-android/issues).
 - **PRs are reviewed once a week.** Silence for a few days is normal, not a no.
+- **The app is `native/`**, a [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+  window over the engine in `crates/`. [native/README.md](native/README.md) says how to build it and
+  how a screen is made; [native/PARITY.md](native/PARITY.md) lists what is still missing. An
+  unchecked item there needs no issue: say on Discord or in a draft PR that you're taking it.
+- **The old Tauri app is closed.** Its last release is 1.6.0. PRs that change it (`ui/`,
+  `src-tauri/`) are closed automatically.
 
 ## Reporting a bug well
 
@@ -32,24 +38,21 @@ a no to the bug: a new report with the details gets looked at like any other.
 
 ## Getting set up
 
-Prerequisites and the build are in the [README](README.md#building-from-source).
-Windows and macOS specifics live in [docs/BUILD-PLATFORMS.md](docs/BUILD-PLATFORMS.md).
-
-Run the app with hot reload:
+The packages to install and the build, per system, are in
+[native/README.md](native/README.md#build-it-yourself). In short:
 
 ```bash
-cargo tauri dev
+cargo build -p limusic-login   # the sign-in window, from the repo root
+cd native && cargo run         # the app
 ```
-
-That is `cargo tauri`, not `pnpm tauri`: the CLI is the Rust one
-(`cargo install tauri-cli`), and `ui/package.json` has no tauri script.
 
 ## Formatting
 
 Run it, don't fight it:
 
 ```bash
-cargo fmt --all
+cargo fmt --all            # the engine
+cd native && cargo fmt     # the app, its own workspace
 ```
 
 `rustfmt.toml` is committed, so `cargo fmt` matches the existing style and
@@ -60,16 +63,12 @@ with you, so please open an issue instead of committing the churn.
 Keep formatting out of feature commits either way. A reformat of unrelated files
 buries the real change and makes review much harder.
 
-The frontend has no Prettier config, so switch off format-on-save for `ui/`
-rather than letting your editor restyle the files you open (quotes, trailing
-commas). Match the style of the file you are in.
-
 ## Tests
 
 ```bash
-cargo test --all                                        # everything, no network
-cargo test -p limusic-app --lib -- --ignored --nocapture   # hits live lyrics APIs
-cd ui && pnpm check                                     # svelte-check + types
+cargo test --all                                            # the engine, no network
+cd native && cargo test                                     # the app
+cargo test -p limusic-core --lib -- --ignored --nocapture   # hits live lyrics APIs
 ```
 
 Tests that talk to the network are `#[ignore]`d so the default run works
@@ -97,7 +96,7 @@ same `LIBRARY_PATH` as the build or they fail to link with
 export LIBRARY_PATH="$(brew --prefix)/lib:$LIBRARY_PATH"
 ```
 
-See [docs/BUILD-PLATFORMS.md](docs/BUILD-PLATFORMS.md) for the rest of the macOS
+See [native/README.md](native/README.md#macos-apple-silicon) for the rest of the macOS
 setup.
 
 ## Pull requests
@@ -128,7 +127,7 @@ setup.
 
 ## Translations
 
-Translations live in `ui/src/lib/locales/` as nested JSON, one file per language,
+Translations live in `locales/` as nested JSON, one file per language,
 with `en.json` as the source of truth.
 
 **Use [Weblate](https://hosted.weblate.org/projects/limusic/) rather than editing
@@ -145,27 +144,23 @@ Two things to know:
 - A missing key is not a bug. Anything a catalog does not have falls back to
   English at runtime, so a partial translation is safe to ship.
 
-Adding a new language: Weblate creates the JSON file, then import it in
-`ui/src/lib/locales/index.ts` and add the locale to `LocaleId`, `LOCALES` and
-`translations` there so the picker offers it.
+Adding a new language: Weblate creates the JSON file, then it needs one line in
+`CATALOGS` in `native/src/i18n.rs` so the picker offers it.
 
 ## House conventions
 
-- **Icons: [HugeIcons](https://hugeicons.com) only** (`@hugeicons/svelte` plus
-  `@hugeicons/core-free-icons`). Not Lucide, not a second icon set, not inline
-  SVGs. Every icon draws at stroke 2 (one rule in `layout.css`); don't pass
-  `strokeWidth` unless an icon really needs a different weight.
-- **UI primitives: shadcn-svelte** before hand-rolling a component.
-- **The frontend never talks to YouTube.** Everything YouTube-shaped stays
-  behind the Rust command boundary; the UI goes through Tauri commands and
-  events only.
-- **Colours come from theme tokens** (`--foreground`, `--muted-foreground`, and
-  friends), never hardcoded hex or rgb. There are light and dark themes, and a
-  hardcoded white is invisible in half of them.
-- **Visual effects follow [docs/UI-PERFORMANCE.md](docs/UI-PERFORMANCE.md).**
-  Read it before adding a blur, shadow, hover animation or `backdrop-filter`.
-  Linux, Windows and macOS run three different webviews, and an effect that is
-  free on your machine can make the app lag on someone else's.
+- **Icons: [HugeIcons](https://hugeicons.com) only**, exported at stroke 2 with
+  `native/icons.mjs`. Not Lucide, not a second icon set.
+- **Read [native/SCREENS.md](native/SCREENS.md) before drawing anything.** It lists
+  the helpers that already draw buttons, rows, cards and covers, and the rules
+  every screen follows, the ones that keep it fast included.
+- **The UI never talks to YouTube.** Everything YouTube-shaped lives in
+  `crates/innertube` and `crates/core`, and `crates/innertube` knows nothing about
+  the UI or the system.
+- **Colours come from theme tokens** (`native/src/theme.css`), never hardcoded hex
+  or rgb. There are light and dark themes, and a hardcoded white is invisible in
+  half of them.
+- **Text goes through `t("key")`**, with the English in `locales/en.json`.
 
 ## A note on scope
 

@@ -1,0 +1,14 @@
+{
+	"name": "limusic-native-assets",
+	"private": true,
+	"description": "What icons.mjs and fonts.py read. The app itself needs no Node.",
+	"devDependencies": {
+		"@fontsource-variable/dm-sans": "^5.3.0",
+		"@fontsource-variable/google-sans": "^5.3.2",
+		"@fontsource-variable/ibm-plex-sans": "^5.2.8",
+		"@fontsource-variable/montserrat": "^5.3.0",
+		"@fontsource-variable/outfit": "^5.3.0",
+		"@fontsource-variable/oxanium": "^5.2.8",
+		"@hugeicons/core-free-icons": "^4.3.5"
+	}
+}

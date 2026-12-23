@@ -1,0 +1,105 @@
+name: Native app (macOS)
+
+# The macOS half of native.yml, whose header says what a build does and why. A run of its own
+# because GitHub often has no Mac to give and drops the job after 15 min (D135): Linux and Windows
+# are then green without it, and mac-retry.yml (on master) re-runs this one by its name until a Mac
+# turns up. A run can only be re-run once all of it has finished, so inside native.yml that waited
+# for Windows too.
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+  workflow_call:
+
+# Like native.yml's group, under another name: native-release.yml can call both in one run.
+concurrency:
+  group: native-macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # Apple Silicon only; the runner's macOS is the floor, so MAC_RUNNER
+    # (mac-retry.yml, on master) must be a macOS 15 machine too. A fork's stays on GitHub's own Macs.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            native -> ../target
+
+      # Homebrew's libmpv, linked by its absolute path, then copied into the app with everything it
+      # links (packaging/macos/bundle.sh). LIBRARY_PATH rather than RUSTFLAGS, for the reason given
+      # in macos-release.yml. HOMEBREW_NO_AUTO_UPDATE: the formulae this job pours are the ones
+      # lavfilter.sh rebuilds against.
+      - name: mpv
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install mpv dylibbundler pkgconf
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+          # The rebuilt libavfilter's cache key: the FFmpeg source and the bottle it must match.
+          echo "FFMPEG_KEY=$(brew info --json=v2 ffmpeg | jq -r '.formulae[0].urls.stable.checksum')-$(brew list --versions ffmpeg | tr ' ' '-')" >> "$GITHUB_ENV"
+
+      # FFmpeg's libavfilter with rubberband, for Reverb with Speed or Pitch (#944). About ten minutes
+      # to build, so kept until Homebrew's FFmpeg moves.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-lavfilter
+          key: lavfilter-macos15-${{ env.FFMPEG_KEY }}
+
+      - name: libavfilter with rubberband
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: native/packaging/macos/lavfilter.sh "$RUNNER_TEMP/ffmpeg-lavfilter"
+
+      # Last.fm's keys, baked the way the release workflows bake them (crates/core/build.rs reads
+      # this file). Empty on a pull request from a fork: that build has no Last.fm, as a dev build.
+      - name: Last.fm keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+        run: |
+          if [ -n "$LASTFM_API_KEY" ] && [ -n "$LASTFM_API_SECRET" ]; then
+            printf 'LIMUSIC_LASTFM_API_KEY=%s\nLIMUSIC_LASTFM_API_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_API_SECRET" > crates/core/lastfm.keys
+          fi
+
+      - name: Player-cipher registry
+        shell: bash
+        run: ./scripts/bake-cipher.sh
+
+      - name: cargo test (native)
+        working-directory: native
+        run: cargo test --release
+
+      - name: Build limusic-login
+        run: cargo build --release -p limusic-login
+
+      - name: Build limusic-native
+        working-directory: native
+        run: cargo build --release
+
+      # dylibbundler asks on stdin when it cannot find a library and spins on EOF: the timeout ends it.
+      - name: Limusic.app
+        timeout-minutes: 10
+        run: native/packaging/macos/bundle.sh target/release macos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: limusic-native-macos
+          path: macos/
+          retention-days: 14

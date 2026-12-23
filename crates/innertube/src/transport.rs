@@ -9,6 +9,7 @@ use serde::Serialize;
 use sha1::{Digest, Sha1};
 use tokio::sync::{watch, Notify};
 
+use crate::ailist::{Ai, AiList};
 use crate::blocklist::BlockList;
 use crate::clients::YouTubeClient;
 use crate::models::context::Locale;
@@ -133,6 +134,43 @@ pub fn cookie_sapisid(cookie: &str) -> Option<&str> {
     })
 }
 
+/// A sign-in window's cookie store as the `Cookie` header YouTube gets, from `(domain, name,
+/// value)` triples: the youtube.com cookies only, HttpOnly and secure ones included.
+///
+/// Domains are matched by hand rather than through the webview's own "cookies for this URL":
+/// WKWebView compares the cookie's domain to the host with `==`, so `.youtube.com` never matched
+/// music.youtube.com and macOS got an empty jar. Anything outside youtube.com is dropped, google.com
+/// included: a cookie for a domain we don't send to doesn't belong in the header. On a name
+/// collision the most specific domain wins, the way a browser resolves one.
+pub fn youtube_cookie_header<'a>(
+    cookies: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> String {
+    let mut cookies: Vec<_> = cookies
+        .into_iter()
+        .map(|(domain, name, value)| (domain.trim_start_matches('.'), name, value))
+        .filter(|(domain, ..)| *domain == "youtube.com" || domain.ends_with(".youtube.com"))
+        .collect();
+    // Shortest domain first, so the most specific is inserted last and wins.
+    cookies.sort_by_key(|(domain, ..)| domain.len());
+    let mut jar = std::collections::BTreeMap::new();
+    for (_, name, value) in cookies {
+        jar.insert(name, value);
+    }
+    jar.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+}
+
+/// Same cookies, whatever order they came out in. The stored header is rebuilt by two different
+/// paths (a sign-in window's export sorts, the transport's rotation merge appends), so comparing
+/// the strings would report a change on every launch.
+pub fn same_jar(a: &str, b: &str) -> bool {
+    let pairs = |s: &str| {
+        let mut v: Vec<String> = s.split(';').map(|kv| kv.trim().to_owned()).collect();
+        v.sort();
+        v
+    };
+    pairs(a) == pairs(b)
+}
+
 /// Apply `Set-Cookie` response values to a `Cookie` request header, returning the new header only
 /// when something actually changed. Existing names keep their position; new ones go on the end.
 ///
@@ -203,6 +241,8 @@ pub struct InnerTube {
     /// change reaches every clone. A `RwLock` rather than an atomic because it is a set, and the
     /// same reasoning as `session` applies: reads are quick and never held across an `.await`.
     blocked: Arc<RwLock<BlockList>>,
+    /// "Hide AI-generated music" (`ailist`). Empty, so off, until the app pushes one in.
+    ai: Arc<RwLock<AiList>>,
     /// Pinged whenever a signed-in request comes back rejected (401/403, or a 200 carrying the
     /// logged-out browse state). The app listens and re-mints the cookie; this crate stays pure,
     /// so it only raises the flag. `notify_one` stores a permit, so a single listener that is
@@ -246,6 +286,7 @@ impl InnerTube {
             session: Arc::new(RwLock::new(session)),
             hide_videos: Arc::new(AtomicBool::new(false)),
             blocked: Arc::new(RwLock::new(BlockList::default())),
+            ai: Arc::new(RwLock::new(AiList::default())),
             session_rejected: Arc::new(Notify::new()),
             heal: Arc::new(watch::Sender::new(HealState::default())),
             cookie_changed: Arc::new(Notify::new()),
@@ -326,6 +367,35 @@ impl InnerTube {
 
     pub(crate) fn blocked(&self) -> std::sync::RwLockReadGuard<'_, BlockList> {
         self.blocked.read().unwrap()
+    }
+
+    /// Replace the AI filter: the downloaded lists plus the user's own marks, or an empty list
+    /// when the setting is off.
+    pub fn set_ai(&self, list: AiList) {
+        *self.ai.write().unwrap() = list;
+    }
+
+    pub(crate) fn ai(&self) -> std::sync::RwLockReadGuard<'_, AiList> {
+        self.ai.read().unwrap()
+    }
+
+    /// The AI filter's verdict on a row, for the screens that badge or fold rows themselves
+    /// (search, playlists, the library) rather than losing them at the fetch.
+    pub fn ai_song(&self, s: &crate::SongItem) -> Ai {
+        self.ai().song(s)
+    }
+
+    pub fn ai_card(&self, c: &crate::BrowseItem) -> Ai {
+        self.ai().card(c)
+    }
+
+    pub fn ai_artist(&self, id: Option<&str>, name: &str) -> Ai {
+        self.ai().artist(id, name)
+    }
+
+    /// Entries in the downloaded lists and their newest build time.
+    pub fn ai_stats(&self) -> (usize, u64) {
+        self.ai().stats()
     }
 
     // --- session accessors (context/15) -----------------------------------------------------
@@ -1143,6 +1213,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.sapisid().as_deref(), Some("secret123"));
+    }
+
+    #[test]
+    fn keeps_the_youtube_jar_and_drops_everything_else() {
+        // `.youtube.com` is where the auth cookies actually live, and the domain WKWebView refuses
+        // to match against music.youtube.com.
+        let header = youtube_cookie_header([
+            (".youtube.com", "SAPISID", "abc"),
+            (".youtube.com", "SID", "def"),
+            ("music.youtube.com", "VISITOR_INFO1_LIVE", "xyz"),
+            (".google.com", "SAPISID", "notthisone"),
+            ("", "nodomain", "1"),
+            ("notyoutube.com", "X", "1"),
+        ]);
+        assert_eq!(header, "SAPISID=abc; SID=def; VISITOR_INFO1_LIVE=xyz");
+        // What a sign-in waits on: no SAPISID means it hasn't completed.
+        assert_eq!(cookie_sapisid(&header), Some("abc"));
+    }
+
+    #[test]
+    fn the_most_specific_domain_wins_a_name_collision() {
+        let header = youtube_cookie_header([
+            ("music.youtube.com", "PREF", "specific"),
+            (".youtube.com", "PREF", "broad"),
+        ]);
+        assert_eq!(header, "PREF=specific");
+    }
+
+    #[test]
+    fn a_reordered_jar_is_not_a_fresher_one() {
+        // Calling a reorder "changed" would re-sign-in on every launch; missing a real rotation
+        // would leave the session dead.
+        assert!(same_jar("SAPISID=a; SID=b", "SID=b; SAPISID=a"));
+        assert!(!same_jar("SAPISID=a; __Secure-3PSIDTS=new", "SAPISID=a; __Secure-3PSIDTS=old"));
     }
 
     #[tokio::test]

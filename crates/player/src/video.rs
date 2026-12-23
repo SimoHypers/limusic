@@ -90,9 +90,7 @@ impl Player {
     /// Whether anyone can see the picture. Off, mpv decodes no video at all; back on, it picks the
     /// track up again at the current position, already in step.
     pub fn set_video_visible(&self, on: bool) {
-        if self.decks.video_visible.swap(on, Ordering::SeqCst) != on {
-            apply_vid(&self.decks);
-        }
+        set_visible(&self.decks, on);
     }
 
     /// Draw the picture into the native window `wid` (mpv's `wid`, an HWND on Windows) with mpv's
@@ -150,6 +148,19 @@ impl Player {
             get_proc_address,
             display,
             wake,
+        }
+    }
+}
+
+/// See [`Player::set_video_visible`].
+pub(crate) fn set_visible(decks: &Decks, on: bool) {
+    if decks.video_visible.swap(on, Ordering::SeqCst) != on {
+        apply_vid(decks);
+        // Paused, mpv decodes nothing for a track just selected, so the picture would stay away
+        // until playback goes on. A seek to where it stands brings the frame.
+        let mpv = decks.mpv(decks.active.load(Ordering::SeqCst));
+        if let Some(m) = mpv.filter(|m| on && m.get_property::<bool>("pause").unwrap_or(false)) {
+            let _ = m.command("seek", &["0", "relative+exact"]);
         }
     }
 }
@@ -245,7 +256,7 @@ fn screenshot_shrunk(mpv: &libmpv2::Mpv, max_width: usize) -> Option<(usize, usi
 /// A `bgr0` image averaged down by the power of two that brings it to at most `max_width` wide
 /// (the same halving the Linux GPU chain does, so the glow looks the same), as RGBA rows
 /// bottom-up. Every source pixel counts: a sparse sample of a frame shimmers.
-fn shrink(
+pub(crate) fn shrink(
     src: &[u8],
     w: usize,
     h: usize,

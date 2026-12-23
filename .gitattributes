@@ -1,0 +1,3 @@
+# Third-party code and exported assets on the GPUI branch: collapsed in GitHub's diff view.
+native/vendor/** linguist-vendored linguist-generated
+native/assets/** linguist-generated

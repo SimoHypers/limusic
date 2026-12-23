@@ -1,0 +1,3 @@
+# Build into the app's target dir: one place to clean.
+[build]
+target-dir = "../target"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limusic
+GenericName=Music Player
+Comment=Desktop YouTube Music client
+Exec=limusic-native
+Icon=limusic-native
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=limusic-native
