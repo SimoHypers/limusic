@@ -719,6 +719,13 @@ the same in D44's build and later ones: 295 M user instructions/s (62 M on the S
 thread 93 M, mpv-frames 28 M. Per frame the window's draw is about 3M cycles (0.8 ms then, 2.7 ms
 at 1.1 GHz). Not a regression. CPU costs are compared in instructions (`perf stat -e
 instructions:u`), not in percent of a core.
+**Correction (2026-12-23):** the picture went black after a seek in a video paused for over a second,
+and on coming back to the player with one paused, until playback went on. "Nothing painted for a
+second" is every pause, so the frame a seek brought turned the decoding off and on again, and a video
+track selected while paused brings no frame: mpv only asks for its last picture again, which it does
+not have. The second is counted from the first frame nobody painted now (`video::overdue`), a deck
+shown while paused seeks to where it stands (`set_visible`), and a redraw is no frame while none has
+gone out (`take_redraw`).
 **Binds:** anything over the picture is drawn by `Picture` (the wheel's level, the classic corner's
 buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame update never
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
