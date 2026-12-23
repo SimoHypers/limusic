@@ -714,81 +714,98 @@ pub(crate) fn parse_episode_item(node: &Value) -> Option<SongItem> {
 }
 
 /// " • 1 hr 4 min" → "1:04:00", " • 4 min 37 sec" → "4:37", " • 55 min" → "55:00": the colon
-/// form every other row uses. Issue #955.
+/// form every other row uses.
 ///
 /// Two numbers are either hours and minutes or, under an hour, minutes and seconds (live
-/// 2026-12-10: "4 min 37 sec", "18 min"). The units are localized, so the word after the first
-/// number decides: an hour word makes it h:mm, anything else m:ss.
+/// 2026-12-10: "4 min 37 sec", "18 min"). The units are localized, so an hour word anywhere in
+/// the row makes it h:mm[:ss], anything else m:ss. It is looked for anywhere rather than only
+/// after the first number because the word carries a comma or a joining particle in many locales
+/// ("1 Std., 25 Min.", "1 год і 25 хв") and comes before the number in Sinhala
+/// ("පැය 1 සහ මිනි 25"). Issue #955, #958.
 /// shortcut: an hour word missing from [`HOUR_WORDS`] shows "1 hr 4 min" as "1:04"; the player's
 /// own duration corrects it on play. Add the word when a locale reports it.
 fn episode_duration(text: &str) -> Option<String> {
-    // (number, the unit word that follows it), e.g. [(4, "min"), (37, "sec")]. Japanese writes no
-    // spaces ("1時間4分"), so a unit is whatever sits between one number and the next.
-    let mut parts = Vec::new();
-    let mut rest = text.trim_start_matches(|c: char| !c.is_ascii_digit());
-    while !rest.is_empty() {
-        let (num, after) =
-            rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
-        let (unit, next) =
-            after.split_at(after.find(|c: char| c.is_ascii_digit()).unwrap_or(after.len()));
-        parts.push((num.parse::<u32>().ok()?, unit.trim().trim_end_matches('.').to_lowercase()));
-        rest = next;
-    }
-    let hour = |u: &str| HOUR_WORDS.contains(&u);
-    match &parts[..] {
-        [(h, u)] if hour(u) => Some(format!("{h}:00:00")),
-        [(m, _)] => Some(format!("{m}:00")),
-        [(h, u), (m, _)] if hour(u) => Some(format!("{h}:{m:02}:00")),
-        [(m, _), (s, _)] => Some(format!("{m}:{s:02}")),
-        [(h, _), (m, _), (s, _)] => Some(format!("{h}:{m:02}:{s:02}")),
+    let n: Vec<u32> =
+        text.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok()).collect();
+    // Split on digits too: east-Asian locales glue the unit to the number ("2시간 49분").
+    // Whole tokens, not substrings: Tamil writes its hour as "ம." and its minutes as "நிமி.",
+    // which contains that letter.
+    let hourly = text
+        .split(|c: char| !c.is_alphanumeric() || c.is_numeric())
+        .any(|w| HOUR_WORDS.contains(&w.to_lowercase().as_str()));
+    match n[..] {
+        [h] if hourly => Some(format!("{h}:00:00")),
+        [m] => Some(format!("{m}:00")),
+        [h, m, s] => Some(format!("{h}:{m:02}:{s:02}")),
+        [h, m] if hourly => Some(format!("{h}:{m:02}:00")),
+        [m, s] => Some(format!("{m}:{s:02}")),
         _ => None,
     }
 }
 
-/// The hour unit in the languages the UI ships, lowercased with any trailing dot dropped, in the
-/// short form YouTube writes durations in ("hr", "Std.", "時間").
+/// The hour unit in the languages the UI ships, lowercased, in the short form YouTube writes
+/// durations in ("hr", "Std.", "時間").
 const HOUR_WORDS: &[&str] = &[
     "h",
     "hr",
     "hrs",
     "hour",
     "hours",
+    "hora",
+    "horas",
+    "heure",
+    "heures",
     "std",
+    "stunde",
+    "stunden",
     "ч",
     "час",
     "часа",
     "часов",
     "год",
+    "години",
     "س",
     "ساعة",
     "ساعات",
+    "שע",
     "שע׳",
     "שעה",
     "שעות",
+    "שעתיים",
     "時間",
     "時",
+    "时",
     "小时",
     "小時",
     "시간",
     "t",
     "tim",
     "tunti",
+    "tuntia",
     "tund",
+    "timme",
+    "timmar",
     "ó",
     "óra",
     "godz",
+    "godzina",
+    "godziny",
     "sa",
     "saat",
+    "j",
+    "jam",
     "ore",
     "ora",
+    "oră",
     "orë",
     "oras",
-    "jam",
     "giờ",
+    "tiếng",
     "ชม",
     "ชั่วโมง",
     "മ",
     "മണിക്കൂർ",
+    "ம",
     "மணி",
     "ம.நே",
     "පැය",
@@ -1348,6 +1365,7 @@ mod tests {
     use serde_json::json;
 
     // #955: under an hour the two numbers are minutes and seconds, and were read as h:mm.
+    // #958: over an hour the hour word can sit behind a comma or a particle, or before the number.
     #[test]
     fn episode_duration_tells_minutes_from_hours() {
         for (text, want) in [
@@ -1360,8 +1378,30 @@ mod tests {
             (" • 4 Min. 37 Sek.", "4:37"),
             (" • 1時間4分", "1:04:00"),
             (" • 4分37秒", "4:37"),
+            (" • 1시간 25분", "1:25:00"),
             (" • 1 h 4 min", "1:04:00"),
             (" • 4 min 37 s", "4:37"),
+            // Real durationText strings per language from #958.
+            (" • 1 Std., 25 Min.", "1:25:00"),
+            (" • 1 tiếng 25 phút", "1:25:00"),
+            (" • 1 س و25 د", "1:25:00"),
+            (" • 1 год і 25 хв", "1:25:00"),
+            (" • 1 godz. i 25 min", "1:25:00"),
+            (" • 1 j, 25 mnt", "1:25:00"),
+            (" • 1 ó és 25 p", "1:25:00"),
+            (" • 1 ч и 25 мин", "1:25:00"),
+            (" • 1 oră, 25 min.", "1:25:00"),
+            (" • 1 orë e 25 min.", "1:25:00"),
+            (" • පැය 1 සහ මිනි 25", "1:25:00"),
+            (" • 1 ம. 25 நிமி.", "1:25:00"),
+            (" • 1 h, 25 min", "1:25:00"),
+            (" • 1 hr, 25 min", "1:25:00"),
+            // Exactly one hour.
+            (" • 1 tiếng", "1:00:00"),
+            (" • 1 j", "1:00:00"),
+            (" • 1 oră", "1:00:00"),
+            (" • 1 ம.", "1:00:00"),
+            (" • පැය 1", "1:00:00"),
         ] {
             assert_eq!(episode_duration(text).as_deref(), Some(want), "{text}");
         }
