@@ -98,6 +98,15 @@ fn alpha(c: Hsla, a: f32) -> Hsla {
     Hsla { a: c.a * a, ..c }
 }
 
+/// The hover wash of rows, cards and menu items: a tenth of the accent over `bg`. The neutral presets
+/// (AMOLED, Caffeine, Breeze) have one so near their background that a tenth of it cannot be seen;
+/// the text's colour washes there.
+fn hover_wash(accent: Hsla, bg: Hsla, fg: Hsla) -> Hsla {
+    let (a, b) = (accent.to_rgb(), bg.to_rgb());
+    let apart = (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs());
+    alpha(if apart < 0.2 { fg } else { accent }, 0.1)
+}
+
 /// The `--name: value` lines of the rule whose selector is exactly `selector`, in order. A rule
 /// can be split across two blocks with the same selector (`.dark` is): both count.
 fn rule<'a>(selector: &str, out: &mut Vec<(&'a str, &'a str)>, css: &'a str) {
@@ -785,7 +794,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (c("background"), c("foreground"), c("secondary"), c("muted"), c("input"));
     let primary = accent.unwrap_or_else(|| c("primary"));
     let primary_fg = accent.map_or_else(|| c("primary-foreground"), on_accent);
-    let wash = alpha(accent.unwrap_or_else(|| c("accent")), 0.1);
+    let wash = hover_wash(accent.unwrap_or_else(|| c("accent")), bg, fg);
     let mut cfg = ThemeConfig::default();
     cfg.name = preset.into();
     cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
@@ -899,6 +908,26 @@ mod tests {
     fn alpha_scales_a_translucent_color() {
         let border = Hsla { h: 0., s: 0., l: 1., a: 0.1 };
         assert!((alpha(border, 0.6).a - 0.06).abs() < 1e-6);
+    }
+
+    /// Over every preset's page, the hover moves some channel by at least 5 steps of 255: AMOLED's
+    /// moved 3 (#1027).
+    #[test]
+    fn a_hovered_row_can_be_seen_in_every_preset() {
+        for (id, _) in PRESETS {
+            for dark in [false, true] {
+                let all = tokens(id, dark);
+                let vars = Vars { tokens: &all, set: &[] };
+                let c = |name: &str| vars.color(name).unwrap();
+                let bg = c("background");
+                let lit = bg.blend(hover_wash(c("accent"), bg, c("foreground"))).to_rgb();
+                let bg = bg.to_rgb();
+                let moved = [(lit.r, bg.r), (lit.g, bg.g), (lit.b, bg.b)]
+                    .iter()
+                    .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+                assert!(moved * 255. >= 5., "{id} dark={dark}: {}", moved * 255.);
+            }
+        }
     }
 
     #[test]

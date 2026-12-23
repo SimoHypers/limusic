@@ -254,7 +254,9 @@ the pinned crate.
     `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
     `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
-    100% too: a fixed `px` height that relied on the window's real size shows it first.
+    100% too: a fixed `px` height that relied on the window's real size shows it first. Things that
+    fill a width exactly go in `grid().grid_cols(n)`, never `flex_wrap()`: at 90% their sizes round to
+    a pixel more than the width and the last one drops to a row of its own (#1025).
 22. **A list of the library's playlists, the recents or Home's feed drops what `model::hidden`
     names** (D123): Liked Music and On Repeat once Settings hides them. `home::recents` already
     does; a list read once and kept compares `model::hiding()` in its library observer and reads
