@@ -175,3 +175,6 @@ gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Marked
 # `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast = { path = "vendor/gpui-fast" }
+# The media keys' crate on Linux (MPRIS) without its 10 ms poll: 100 wakeups a second for as long as the
+# app ran, playing or not (DECISIONS.md D144). Marked `LIMUSIC`.
+souvlaki = { path = "vendor/souvlaki" }
