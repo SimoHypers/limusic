@@ -191,6 +191,8 @@ pub struct DetailPage {
     landed: Range<usize>,
     landings: u32,
     land_t: f32,
+    /// How far select mode is in (0..1): the rows make room for their boxes, and take it back.
+    boxes: f32,
     /// Yours to change, and in the order its rows can be moved in. Read once a draw, for the rows.
     own: bool,
     movable: bool,
@@ -324,6 +326,7 @@ impl DetailPage {
             landed: 0..0,
             landings: 0,
             land_t: 1.,
+            boxes: 0.,
             own: false,
             movable: false,
             held: None,
@@ -1477,7 +1480,7 @@ impl DetailPage {
                                 this.fetched = Some(ask);
                                 this.more_failed = false;
                                 // Ticks name places in the old list; a Select all walking it stops.
-                                this.picked.clear();
+                                this.picked = Selection::default();
                                 this.select_all = false;
                                 this.held = None;
                                 this.relayout();
@@ -2168,7 +2171,7 @@ impl DetailPage {
             .font_weight(FontWeight::MEDIUM)
             .text_color(muted)
             // The rows carry a box in front in select mode, so the labels step right with them.
-            .when(self.selecting, |d| d.child(div().flex_none().w_4()))
+            .when(self.boxes > 0., |d| d.child(select::box_slot(self.boxes)))
             .child(
                 tracks::share(div().flex().items_center().gap_3(), 4.)
                     .child(div().flex_none().w_5().text_center().child("#"))
@@ -2728,7 +2731,12 @@ impl DetailPage {
                     Some(yours) => tracks::From::Playlist(yours),
                     None => tracks::From::List,
                 };
-                let selecting = self.selecting;
+                let near = |at: Option<usize>| match self.rows.get(at?) {
+                    Some(Row::Track(j)) => Some(*j),
+                    _ => None,
+                };
+                let (above, below) = (near(ix.checked_sub(1)), near(ix.checked_add(1)));
+                let pick = (self.boxes > 0.).then(|| self.picked.tick(i, above, below, self.boxes));
                 // Its place on screen, the sort and the filter applied: the number it wears. The
                 // songs start under the column header.
                 let n = ix.saturating_sub(2);
@@ -2772,7 +2780,7 @@ impl DetailPage {
                                     hide_thumb: album,
                                     active: self.now.as_deref() == Some(song.video_id.as_str()),
                                     wide: window.viewport_size().width >= px(1024.),
-                                    select: selecting.then_some(ticked),
+                                    select: pick,
                                     columns: cells,
                                     ..Default::default()
                                 },
@@ -3770,6 +3778,12 @@ impl Render for DetailPage {
         let id = SharedString::from(format!("landed-{}", cx.entity_id()));
         self.land_t =
             motion::arrive(id, self.landings, motion::CARD_ZOOM, &motion::enter(cx), window, cx);
+        let id = SharedString::from(format!("boxes-{}", cx.entity_id()));
+        let (dur, ease) = (motion::normal(cx), motion::enter(cx));
+        self.boxes = motion::follow(id, self.selecting, dur, ease, true, window, cx);
+        if self.picked.fading() {
+            window.request_animation_frame();
+        }
         self.own = self.mine(cx);
         self.movable = self.reorderable(cx);
         if !cx.has_active_drag() && self.held.as_ref().is_some_and(|h| !h.touch) {
@@ -3885,7 +3899,7 @@ fn column_picker(page: &Entity<DetailPage>, cx: &mut App) -> AnyElement {
                 .cursor_pointer()
                 .hover(move |s| s.bg(accent))
                 .child(c.label())
-                .child(select::check(chosen.has(c), cx))
+                .child(select::check(f32::from(chosen.has(c)), cx))
                 .on_click(move |_, window, cx| {
                     columns::toggle(c, cx);
                     page.update(cx, |_, cx| cx.notify());

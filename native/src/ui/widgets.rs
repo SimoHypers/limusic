@@ -296,23 +296,33 @@ impl Scroll {
         if cached.0 == key && cached.1 > 0. {
             return cached.1;
         }
-        let line = text.replace('\n', " ");
-        let run = TextRun {
-            len: line.len(),
-            font: Font {
-                family,
-                weight,
-                style: FontStyle::Normal,
-                features: FontFeatures::default(),
-                fallbacks: None,
-            },
-            ..Default::default()
-        };
-        let width = window.text_system().shape_line(line.into(), px(size), &[run], None).width();
-        let width = f32::from(width);
+        let width = text_width(text, size, weight, window, cx);
         *self.shaped.borrow_mut() = (key, width);
         width
     }
+}
+
+/// How wide `text` is on one line, in px, in the app's font.
+pub(super) fn text_width(
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let line = text.replace('\n', " ");
+    let run = TextRun {
+        len: line.len(),
+        font: Font {
+            family: cx.theme().font_family.clone(),
+            weight,
+            style: FontStyle::Normal,
+            features: FontFeatures::default(),
+            fallbacks: None,
+        },
+        ..Default::default()
+    };
+    f32::from(window.text_system().shape_line(line.into(), px(size), &[run], None).width())
 }
 
 /// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).

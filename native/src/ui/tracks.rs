@@ -18,6 +18,7 @@ use super::columns::{Col, Set};
 use super::hover::{self, Draw, Look};
 use super::motion;
 use super::nav::{self, Page};
+use super::select::{self, Tick};
 use super::widgets::*;
 use crate::i18n::{t, tf};
 use crate::theme;
@@ -48,6 +49,17 @@ pub enum From {
     Bar,
     /// A row of Library ▸ Songs that can leave it: the menu takes it out through the page.
     Library(Rc<dyn Fn(&mut App)>),
+}
+
+/// `top` painted over `under`, see-through where both are.
+fn over(under: Hsla, top: Hsla) -> Hsla {
+    let a = top.a + under.a * (1. - top.a);
+    if a <= 0. {
+        return under;
+    }
+    let (u, t) = (gpui::Rgba::from(under), gpui::Rgba::from(top));
+    let mix = |u: f32, t: f32| (t * top.a + u * under.a * (1. - top.a)) / a;
+    gpui::Rgba { r: mix(u.r, t.r), g: mix(u.g, t.g), b: mix(u.b, t.b), a }.into()
 }
 
 /// The ticked songs, read when they are wanted, never each time a row draws.
@@ -428,9 +440,10 @@ pub struct RowOpts {
     pub wide: bool,
     /// A queue row: a track dynamic shuffle lined up wears its mark before the artist.
     pub queue: bool,
-    /// Select mode, and whether this row is ticked: a box leads the row, a ticked one is tinted,
-    /// and the number stays put under the pointer (a click ticks it, it does not play).
-    pub select: Option<bool>,
+    /// Select mode: a box leads the row (in the queue it takes the number's place), a ticked row is
+    /// tinted, in one shape with the ticked ones beside it, and the number stays put under the
+    /// pointer (a click ticks it, it does not play).
+    pub select: Option<Tick>,
     /// Under a column header (album and playlist pages): the row lays out as the header does
     /// (`columns`), one cell per column, and decides the plays and the length by them.
     pub columns: Option<Cells>,
@@ -567,6 +580,10 @@ pub(super) fn row_face_with(
     let table = opts.columns.is_some();
     // In select mode the row keeps its number under the pointer: a click ticks, it does not play.
     let play_t = if opts.select.is_some() { 0. } else { t };
+    let pick = opts.select.unwrap_or_default();
+    // The queue's column has no room for a box beside the number, so one gives way to the other.
+    let boxed = if opts.queue { pick.shown } else { 0. };
+    let rest = (1. - play_t) * (1. - boxed);
     let centred = || div().absolute().inset_0().flex().items_center().justify_center();
     let number = opts.index.map(|ix| {
         let lit = opts.active;
@@ -579,13 +596,11 @@ pub(super) fn row_face_with(
             .text_xs()
             .text_color(if lit { primary } else { muted })
             // Kept in the flow, invisible on the playing row: it sizes the column.
-            .child(
-                div().when(lit, |d| d.invisible()).opacity(1. - play_t).child((ix + 1).to_string()),
-            )
+            .child(div().when(lit, |d| d.invisible()).opacity(rest).child((ix + 1).to_string()))
             .when(lit, |d| {
                 d.child(
                     centred()
-                        .opacity(1. - play_t)
+                        .opacity(rest)
                         .child(icon("VolumeHighIcon").size(px(14.)).text_color(primary)),
                 )
             })
@@ -593,6 +608,9 @@ pub(super) fn row_face_with(
                 d.child(centred().opacity(play_t).child(
                     icon("PlayIcon").size(px(14.)).text_color(if lit { primary } else { muted }),
                 ))
+            })
+            .when(boxed > 0., |d| {
+                d.child(centred().opacity(boxed).child(select::check(pick.on, cx)))
             })
     });
     let duration = song.duration.clone().unwrap_or_default();
@@ -700,6 +718,14 @@ pub(super) fn row_face_with(
                     false => d.child(div().min_w_0().truncate().child(second)),
                 }),
         );
+    let radius = if theme::extra(cx).material { 14. } else { f32::from(theme::radius_lg()) };
+    // Ticked rows side by side are one shape: no corners where they meet.
+    let corner = |beside: f32| px(radius * (1. - pick.on * beside));
+    let (top, bottom) = (corner(pick.above), corner(pick.below));
+    // A ticked row is tinted (`bg-primary/15`) over the hover wash, so a tick shows at once on the
+    // row under the pointer.
+    let lit = wash.opacity(t);
+    let fill = over(base.map_or(lit, |b| b.blend(lit)), primary.opacity(0.15 * pick.on));
     div()
         .id(id.clone())
         // A uniform_list lays a row out as its own root: without this it is as wide as its text,
@@ -710,17 +736,17 @@ pub(super) fn row_face_with(
         .flex()
         .items_center()
         .gap_3()
-        .rounded(if theme::extra(cx).material { px(14.) } else { theme::radius_lg() })
+        .rounded_tl(top)
+        .rounded_tr(top)
+        .rounded_bl(bottom)
+        .rounded_br(bottom)
         .when(live, |d| d.cursor_pointer())
-        // A ticked row is tinted (`bg-primary/15`), the hover wash over it.
-        .map(|d| match (base, opts.select == Some(true)) {
-            (Some(b), true) => d.bg(b.blend(primary.opacity(0.15)).blend(wash.opacity(t))),
-            (Some(b), false) => d.bg(b.blend(wash.opacity(t))),
-            (None, true) => d.bg(primary.opacity(0.15).blend(wash.opacity(t))),
-            (None, false) if t > 0. => d.bg(wash.opacity(t)),
-            (None, false) => d,
-        })
-        .children(opts.select.map(|on| super::select::check(on, cx)))
+        .when(fill.a > 0., |d| d.bg(fill))
+        .children(
+            opts.select
+                .filter(|_| !opts.queue)
+                .map(|pick| select::box_slot(pick.shown).child(select::check(pick.on, cx))),
+        )
         .child(
             div()
                 .relative()
