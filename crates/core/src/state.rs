@@ -1790,7 +1790,7 @@ impl AppState {
                     }
                 }
                 if !had_album {
-                    self.announce_album(&q, &video_id);
+                    self.announce_album(&q);
                 }
                 // Shuffle on → the radio hydration is part of the queue: snapshot it as the
                 // "original" order, then shuffle the upcoming tracks. (Runs before the lookahead
@@ -2936,6 +2936,8 @@ impl AppState {
                         data.is_episode,
                         data.thumbnail.as_deref(),
                     );
+                    // The other way: a `/next` reply may have filled in the row during the resolve.
+                    adopt_details(&mut item, qi);
                 }
             }
         }
@@ -3916,7 +3918,7 @@ impl AppState {
                         learned |= adopt_details(item, seed);
                     }
                     if !had_album {
-                        me.announce_album(q, &video_id);
+                        me.announce_album(q);
                     }
                     learned
                 };
@@ -4012,7 +4014,7 @@ impl AppState {
                     }
                 }
                 if !had_album {
-                    me.announce_album(q, &video_id);
+                    me.announce_album(q);
                 }
                 (twins, details)
             };
@@ -4033,17 +4035,22 @@ impl AppState {
 
     /// The playing track learned its album after Last.fm, Discord and the OS media widget were
     /// told it has none. Takes the locked queue, so it can't overtake the next track's `set_track`
-    /// / `set_metadata`.
-    fn announce_album(&self, q: &QueueState, video_id: &str) {
-        let playing = q.items.get(q.current).filter(|i| i.video_id == video_id);
-        let Some(album) = playing.and_then(|i| i.album.as_deref()) else { return };
-        if let Some(m) = &self.media {
+    /// / `set_metadata`. Not while the track loads: they still show the one before it, and
+    /// `start_current` announces it with what its row learned meanwhile.
+    fn announce_album(&self, q: &QueueState) {
+        if self.current_loading() {
+            return;
+        }
+        let Some(playing) = q.items.get(q.current) else { return };
+        let Some(album) = playing.album.as_deref() else { return };
+        // The widget keeps a linked device's song while the windows show it, as `emit_now_playing`.
+        if let Some(m) = self.media.as_ref().filter(|_| !self.showing_remote()) {
             m.set_album(album);
         }
         if let Some(d) = &self.discord {
-            d.set_album(video_id, album);
+            d.set_album(&playing.video_id, album);
         }
-        self.lastfm.set_album(video_id, album);
+        self.lastfm.set_album(&playing.video_id, album);
     }
 
     fn emit_now_playing(&self, item: &SongItem, stream_client: &str, live: bool) {
