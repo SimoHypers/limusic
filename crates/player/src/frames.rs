@@ -39,10 +39,8 @@ const MAX: (f64, f64) = (1280., 720.);
 /// The glow's picture: halved down to at most this wide, a few times a second.
 const GLOW_MAX_W: u32 = 128;
 const GLOW_EVERY: Duration = Duration::from_millis(250);
-/// How often the video's own size is re-read once known (it only changes with the file).
-const SIZE_EVERY: Duration = Duration::from_secs(15);
-const SIZE_RETRY: Duration = Duration::from_millis(500);
-const MAX_POOL: usize = 3;
+/// How often the video's own size is read again (it only changes with the file).
+const SIZE_EVERY: Duration = Duration::from_secs(2);
 
 /// One picture of the video: BGRA, rows top first, every alpha 255.
 pub struct VideoFrame {
@@ -71,7 +69,6 @@ struct Shared {
     /// Never held by mpv's update callback, which only takes `ctl` (a `vid` change can wait on
     /// mpv's video thread, and that thread calls the callback).
     vis: Mutex<()>,
-    pool: Mutex<Vec<Vec<u8>>>,
 }
 
 #[derive(Default)]
@@ -103,18 +100,6 @@ impl Shared {
         };
         set_visible(&self.decks, on);
     }
-
-    fn take_buf(&self, len: usize) -> Vec<u8> {
-        let mut pool = self.pool.lock().unwrap();
-        if let Some(mut buf) = pool.pop() {
-            buf.clear();
-            if buf.capacity() < len {
-                buf.reserve_exact(len - buf.capacity());
-            }
-            return buf;
-        }
-        Vec::with_capacity(len)
-    }
 }
 
 impl Player {
@@ -140,7 +125,6 @@ impl Player {
             ctl: Mutex::default(),
             cv: Condvar::new(),
             vis: Mutex::new(()),
-            pool: Mutex::new(Vec::new()),
         });
         let weak = Arc::downgrade(&shared);
         let _ = self.decks.on_new_deck.set(Box::new(move || {
@@ -181,18 +165,6 @@ impl VideoFrames {
     pub fn set_glow(&self, on: bool) {
         self.shared.ctl.lock().unwrap().glow = on;
     }
-
-    /// Returns a frame buffer to the pool so the render thread avoids reallocating per frame.
-    pub fn recycle(&self, mut bgra: Vec<u8>) {
-        if bgra.capacity() == 0 {
-            return;
-        }
-        bgra.clear();
-        let mut pool = self.shared.pool.lock().unwrap();
-        if pool.len() < MAX_POOL {
-            pool.push(bgra);
-        }
-    }
 }
 
 /// The render thread: contexts up, frames out until the picture has been off screen for the grace
@@ -204,7 +176,6 @@ fn run(s: Arc<Shared>) {
         off_thread(&s, |s| s.sync_visible());
         out.pump(&s);
         drop(out);
-        s.pool.lock().unwrap().clear();
         // glibc keeps what the frames and the contexts freed, and its arenas only shrink from the
         // top: about 40 MB more resident after every video, until exit (measured, D44).
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -391,9 +362,8 @@ impl Out {
             if glow {
                 self.last_glow = Some(Instant::now());
             }
-            let immediate = !have || !fresh;
             let frame = match &mut self.gl {
-                Some(gl) => gl.render(ctx, target, glow, immediate, s),
+                Some(gl) => gl.render(ctx, target, glow, &s.on_glow),
                 None => self.render_sw(ctx, target, glow, s),
             };
             // No `report_swap`: once reported, mpv waits for a report after every frame, and a
@@ -408,9 +378,7 @@ impl Out {
     /// `dwidth` x `dheight` of the deck's video (its display size), re-read now and then off this
     /// thread; the last answer meanwhile, none until the first.
     fn video_size(&mut self, s: &Arc<Shared>, deck: usize) -> Option<(u32, u32)> {
-        let known = (*self.video.lock().unwrap()).filter(|(_, d)| *d == deck).map(|(v, _)| v);
-        let interval = if known.is_some() { SIZE_EVERY } else { SIZE_RETRY };
-        let stale = self.asked.is_none_or(|(d, at)| d != deck || at.elapsed() >= interval);
+        let stale = self.asked.is_none_or(|(d, at)| d != deck || at.elapsed() >= SIZE_EVERY);
         if stale {
             self.asked = Some((deck, Instant::now()));
             let slot = self.video.clone();
@@ -420,7 +388,8 @@ impl Out {
                 *slot.lock().unwrap() = read("dwidth").zip(read("dheight")).map(|v| (v, deck));
             });
         }
-        known
+        let known = *self.video.lock().unwrap();
+        known.filter(|(_, d)| *d == deck).map(|(v, _)| v)
     }
 
     fn render_sw(
@@ -430,8 +399,7 @@ impl Out {
         glow: bool,
         s: &Shared,
     ) -> Option<VideoFrame> {
-        let mut bgra = s.take_buf(w as usize * h as usize * 4);
-        bgra.resize(w as usize * h as usize * 4, 0);
+        let mut bgra = vec![0u8; w as usize * h as usize * 4];
         let mut size = [w as i32, h as i32];
         let mut stride = w as usize * 4;
         let mut params = [
@@ -588,22 +556,13 @@ impl GlFns {
     }
 }
 
-struct GlTarget {
-    fbo: u32,
-    rb: u32,
-    pbos: [u32; 2],
-    syncs: [*const c_void; 2],
-    ready: [bool; 2],
-    write: usize,
-    size: (u32, u32),
-}
-
-/// An offscreen GL context with the framebuffer mpv draws into, double-buffered pack buffers for
-/// async readback, and the glow's chain of halving framebuffers.
+/// An offscreen GL context with the framebuffer mpv draws into, the buffer it is read back
+/// through, and the glow's chain of halving framebuffers.
 struct Gl {
     // Before `context`: its names are freed while the context is still current.
     fns: GlFns,
-    target: Option<GlTarget>,
+    /// `(framebuffer, renderbuffer, pack buffer)` and the size they were made for.
+    target: Option<(u32, u32, u32, (u32, u32))>,
     /// The glow's levels, `(framebuffer, renderbuffer, w, h)`, largest first.
     levels: Vec<(u32, u32, u32, u32)>,
     /// A glow blit is waiting to be read back, a frame after it was made.
@@ -620,17 +579,12 @@ impl Gl {
 
     fn free_target(&mut self) {
         let gl = &self.fns;
-        if let Some(t) = self.target.take() {
-            // SAFETY: names and syncs made in this context, which is current on this thread.
+        if let Some((fbo, rb, pbo, _)) = self.target.take() {
+            // SAFETY: names made in this context, which is current on this thread.
             unsafe {
-                for sync in t.syncs {
-                    if !sync.is_null() {
-                        (gl.DeleteSync)(sync);
-                    }
-                }
-                (gl.DeleteFramebuffers)(1, &t.fbo);
-                (gl.DeleteRenderbuffers)(1, &t.rb);
-                (gl.DeleteBuffers)(2, t.pbos.as_ptr());
+                (gl.DeleteFramebuffers)(1, &fbo);
+                (gl.DeleteRenderbuffers)(1, &rb);
+                (gl.DeleteBuffers)(1, &pbo);
             }
         }
         for (fbo, rb, ..) in self.levels.drain(..) {
@@ -659,36 +613,26 @@ impl Gl {
         (fbo, rb)
     }
 
-    /// The target, the pack buffers and the glow chain for a `w` x `h` picture.
+    /// The target, the pack buffer and the glow chain for a `w` x `h` picture.
     fn resize(&mut self, w: u32, h: u32) -> u32 {
-        if let Some(t) = &self.target {
-            if t.size == (w, h) {
-                return t.fbo;
+        if let Some((fbo, _, _, at)) = self.target {
+            if at == (w, h) {
+                return fbo;
             }
         }
         self.free_target();
         let (fbo, rb) = self.framebuffer(w, h);
         let gl = &self.fns;
-        let mut pbos = [0u32; 2];
-        let n = w as isize * h as isize * 4;
+        let mut pbo = 0;
         // SAFETY: plain object creation in the current context.
         unsafe {
-            (gl.GenBuffers)(2, pbos.as_mut_ptr());
-            for &pbo in &pbos {
-                (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, pbo);
-                (gl.BufferData)(GL_PIXEL_PACK_BUFFER, n, std::ptr::null(), GL_STREAM_READ);
-            }
+            (gl.GenBuffers)(1, &mut pbo);
+            (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, pbo);
+            let n = w as isize * h as isize * 4;
+            (gl.BufferData)(GL_PIXEL_PACK_BUFFER, n, std::ptr::null(), GL_STREAM_READ);
             (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, 0);
         }
-        self.target = Some(GlTarget {
-            fbo,
-            rb,
-            pbos,
-            syncs: [std::ptr::null(); 2],
-            ready: [false; 2],
-            write: 0,
-            size: (w, h),
-        });
+        self.target = Some((fbo, rb, pbo, (w, h)));
         // Halving, so every pixel counts towards the glow: one blit that far down would skip
         // most of them and shimmer.
         let (mut lw, mut lh) = (w, h);
@@ -700,15 +644,13 @@ impl Gl {
         fbo
     }
 
-    /// One frame: mpv draws, alpha is set to 1, and readback runs through a two-PBO pipeline so
-    /// steady playback reads the previous frame's completed PBO without stalling on the GPU.
+    /// One frame: mpv draws, alpha is set to 1, the frame comes back through the pack buffer.
     fn render(
         &mut self,
         ctx: *mut sys::mpv_render_context,
         (w, h): (u32, u32),
         glow: bool,
-        immediate: bool,
-        s: &Shared,
+        on_glow: &Sink,
     ) -> Option<VideoFrame> {
         // The last glow blit, finished on the GPU long ago, so this read costs no stall.
         if std::mem::take(&mut self.glow_pending) {
@@ -722,7 +664,7 @@ impl Gl {
                     let at = bgra.as_mut_ptr().cast();
                     (gl.ReadPixels)(0, 0, lw as i32, lh as i32, GL_BGRA, GL_UNSIGNED_BYTE, at);
                 }
-                (s.on_glow)(VideoFrame { width: lw, height: lh, bgra });
+                on_glow(VideoFrame { width: lw, height: lh, bgra });
             }
         }
         let fbo = self.resize(w, h);
@@ -741,18 +683,10 @@ impl Gl {
         if unsafe { sys::mpv_render_context_render(ctx, params.as_mut_ptr()) } < 0 {
             return None;
         }
-        let gl = &self.fns;
-        let t = self.target.as_mut()?;
-        let w_idx = t.write;
-        let r_idx = 1 - w_idx;
-        let w_pbo = t.pbos[w_idx];
+        let (gl, pbo) = (&self.fns, self.target.map_or(0, |t| t.2));
         let n = w as usize * h as usize * 4;
         // SAFETY: the context is current and every name is one of its own.
-        unsafe {
-            if !t.syncs[w_idx].is_null() {
-                (gl.DeleteSync)(t.syncs[w_idx]);
-                t.syncs[w_idx] = std::ptr::null();
-            }
+        let sync = unsafe {
             // mpv may leave a scissor on, and its alpha is not ours to trust.
             (gl.Disable)(GL_SCISSOR_TEST);
             (gl.BindFramebuffer)(GL_FRAMEBUFFER, fbo);
@@ -761,7 +695,7 @@ impl Gl {
             (gl.Clear)(GL_COLOR_BUFFER_BIT);
             (gl.ColorMask)(1, 1, 1, 1);
             (gl.BindFramebuffer)(GL_READ_FRAMEBUFFER, fbo);
-            (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, w_pbo);
+            (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, pbo);
             (gl.PixelStorei)(GL_PACK_ALIGNMENT, 4);
             (gl.ReadPixels)(
                 0,
@@ -773,9 +707,9 @@ impl Gl {
                 std::ptr::null_mut(),
             );
             (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, 0);
-            t.syncs[w_idx] = (gl.FenceSync)(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-            t.ready[w_idx] = true;
+            let sync = (gl.FenceSync)(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             (gl.Flush)();
+            sync
         };
         if glow && !self.levels.is_empty() {
             let mut src = (fbo, w, h);
@@ -804,49 +738,30 @@ impl Gl {
             }
             self.glow_pending = true;
         }
-        let t = self.target.as_mut()?;
-        t.write = r_idx;
-        let read_idx = if t.ready[r_idx] {
-            r_idx
-        } else if immediate {
-            w_idx
-        } else {
-            return None;
-        };
-        t.ready[read_idx] = false;
-        let sync = std::mem::replace(&mut t.syncs[read_idx], std::ptr::null());
-        let r_pbo = t.pbos[read_idx];
-        // Polled with a sleep rather than waited on: a driver may spin in a blocking wait. With
-        // two PBOs, the previous frame's fence is usually already signaled on the first check.
+        // Polled with a sleep rather than waited on: a driver may spin in a blocking wait. The read
+        // lands within a millisecond or two of the GPU finishing it.
         let waited = Instant::now();
-        let done = if sync.is_null() {
-            false
-        } else {
-            loop {
-                // SAFETY: a live fence.
-                match unsafe { (gl.ClientWaitSync)(sync, 0, 0) } {
-                    GL_ALREADY_SIGNALED | GL_CONDITION_SATISFIED => break true,
-                    GL_WAIT_FAILED => break false,
-                    _ if waited.elapsed() > Duration::from_millis(250) => break false,
-                    _ => std::thread::sleep(Duration::from_millis(1)),
-                }
+        let done = loop {
+            // SAFETY: a live fence.
+            match unsafe { (gl.ClientWaitSync)(sync, 0, 0) } {
+                GL_ALREADY_SIGNALED | GL_CONDITION_SATISFIED => break true,
+                GL_WAIT_FAILED => break false,
+                _ if waited.elapsed() > Duration::from_millis(250) => break false,
+                _ => std::thread::sleep(Duration::from_millis(1)),
             }
         };
         let mut frame = None;
         // SAFETY: the fence is ours; the buffer holds n bytes, mapped only for the copy.
         unsafe {
-            if !sync.is_null() {
-                (gl.DeleteSync)(sync);
-            }
-            (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, r_pbo);
+            (gl.DeleteSync)(sync);
+            (gl.BindBuffer)(GL_PIXEL_PACK_BUFFER, pbo);
             let p = if done {
                 (gl.MapBufferRange)(GL_PIXEL_PACK_BUFFER, 0, n as isize, GL_MAP_READ_BIT)
             } else {
                 std::ptr::null_mut()
             };
             if !p.is_null() {
-                let mut bgra = s.take_buf(n);
-                bgra.extend_from_slice(std::slice::from_raw_parts(p as *const u8, n));
+                let bgra = std::slice::from_raw_parts(p as *const u8, n).to_vec();
                 (gl.UnmapBuffer)(GL_PIXEL_PACK_BUFFER);
                 frame = Some(VideoFrame { width: w, height: h, bgra });
             }

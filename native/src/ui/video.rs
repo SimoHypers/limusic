@@ -14,12 +14,12 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, point, prelude::*, px, size, App, Bounds, Context, Corners, DevicePixels, Div,
-    DynamicTexture, Entity, MouseButton, Pixels, RenderImage, Window,
+    canvas, div, prelude::*, px, App, Bounds, Context, Corners, DevicePixels, Div, DynamicTexture,
+    Entity, MouseButton, Pixels, Window,
 };
 use gpui_component::ActiveTheme as _;
 use innertube::SongItem;
@@ -35,7 +35,7 @@ use crate::theme;
 
 /// Frames arriving while nothing has painted the picture for this long mean the window is not
 /// drawing (minimized, hidden): mpv stops decoding until it paints again.
-const UNSEEN: Duration = Duration::from_secs(3);
+const UNSEEN: Duration = Duration::from_secs(1);
 
 /// What the player view knows about the video, beside the playback model.
 pub struct Videos {
@@ -151,8 +151,7 @@ pub fn init(
     let newest: Arc<Mutex<Option<VideoFrame>>> = Arc::default();
     let glow: room::VideoGlow = Arc::default();
     let wake = Arc::new(tokio::sync::Notify::new());
-    let recycle: Arc<OnceLock<VideoFrames>> = Arc::new(OnceLock::new());
-    let (slot, w, rec) = (newest.clone(), wake.clone(), recycle.clone());
+    let (slot, w) = (newest.clone(), wake.clone());
     let (glow_slot, gw) = (glow.clone(), wake.clone());
     // The window's own display connection, for VA-API (unverified here: this box decodes with
     // NVDEC). GPUI on X11 talks XCB, which mpv cannot use, so only Wayland's goes over.
@@ -170,10 +169,7 @@ pub fn init(
         display,
         move |f| {
             // The newest only: one the window had no time to take is never uploaded.
-            let dropped = slot.lock().unwrap().replace(f);
-            if let (Some(old), Some(vf)) = (dropped, rec.get()) {
-                vf.recycle(old.bgra);
-            }
+            *slot.lock().unwrap() = Some(f);
             w.notify_one();
         },
         move |f| {
@@ -181,7 +177,6 @@ pub fn init(
             gw.notify_one();
         },
     );
-    let _ = recycle.set(frames.clone());
     let music_videos = state.db.get_setting("music_videos").as_deref() == Some("true");
     let videos = cx.new(|_| Videos {
         music_videos,
@@ -231,33 +226,41 @@ pub fn on_event(videos: &Entity<Videos>, name: &str, id: Option<&str>, cx: &mut 
     }
 }
 
-/// A frame as GPUI's picture (fallback when the platform has no dynamic texture backend).
-fn picture(f: VideoFrame) -> Option<Arc<RenderImage>> {
-    let img = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
-}
+/// The GPU texture a song's frames go into, one after the other, and their size.
+type Texture = (DynamicTexture, (u32, u32));
 
-#[derive(Clone)]
-enum FrameTex {
-    Dynamic(DynamicTexture, (u32, u32)),
-    Atlas(Arc<RenderImage>),
+/// `frame` into `texture`, or into a new one when there is none, when the size changed or when the
+/// old one went with a lost GPU device.
+fn upload(frame: &VideoFrame, texture: &mut Option<Texture>, window: &mut Window) {
+    let at = (frame.width, frame.height);
+    let size = gpui::size(DevicePixels(at.0 as i32), DevicePixels(at.1 as i32));
+    let row = frame.width * 4;
+    if let Some((t, _)) = texture.filter(|(_, was)| *was == at) {
+        let all = Bounds { origin: Default::default(), size };
+        if window.update_dynamic_texture(t, all, &frame.bgra, row).is_ok() {
+            return;
+        }
+    }
+    if let Some((old, _)) = texture.take() {
+        old.remove();
+    }
+    match window.create_dynamic_texture(size, &frame.bgra, row) {
+        Ok(t) => *texture = Some((t, at)),
+        Err(e) => tracing::warn!(error = %e, "video: no texture for the picture"),
+    }
 }
 
 /// The picture, drawn by the shell above the now-playing view at the box the stage (or
 /// fullscreen) left for it.
 pub struct Picture {
     frames: VideoFrames,
-    /// The newest raw frame waiting to upload into the GPU texture on render.
-    pending: Option<VideoFrame>,
-    /// The active GPU texture, and when frames for the playing song started (the fade in).
-    tex: Option<FrameTex>,
+    /// The newest frame, until it is drawn.
+    waiting: Option<VideoFrame>,
+    /// What shows, and when frames for the playing song started (the fade in).
+    texture: Option<Texture>,
     came: Instant,
     /// The last song's last frame, fading out over the new song's cover, and since when.
-    leaving: Option<(FrameTex, Instant)>,
-    /// Atlas pictures (fallback path only) dropped on the next render.
-    spent: Vec<Arc<RenderImage>>,
-    /// False if the platform does not support dynamic textures.
-    dynamic_ok: bool,
+    leaving: Option<(Texture, Instant)>,
     showing: Option<String>,
     /// Where the stage's box is, and where fullscreen puts the picture (window coordinates), as
     /// last laid out; `None` while there is no box.
@@ -271,20 +274,6 @@ pub struct Picture {
     /// the frame, which covers the stage), until this ends. Held here, not by the stage: a
     /// rebuild of the views replaces the stage and keeps this.
     level: Option<gpui::Task<()>>,
-}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        if let Some(f) = self.pending.take() {
-            self.frames.recycle(f.bgra);
-        }
-        if let Some(FrameTex::Dynamic(t, _)) = self.tex.take() {
-            t.remove();
-        }
-        if let Some((FrameTex::Dynamic(t, _), _)) = self.leaving.take() {
-            t.remove();
-        }
-    }
 }
 
 impl Picture {
@@ -306,12 +295,10 @@ impl Picture {
         let showing = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
         Picture {
             frames,
-            pending: None,
-            tex: None,
+            waiting: None,
+            texture: None,
             came: Instant::now(),
             leaving: None,
-            spent: Vec::new(),
-            dynamic_ok: true,
             showing,
             stage_at: Rc::default(),
             full_at: Rc::default(),
@@ -319,19 +306,6 @@ impl Picture {
             room: gpui::WeakEntity::new_invalid(),
             queue,
             level: None,
-        }
-    }
-
-    fn release_tex(&mut self, tex: FrameTex, window: Option<&mut Window>) {
-        match tex {
-            FrameTex::Dynamic(t, _) => t.remove(),
-            FrameTex::Atlas(art) => {
-                if let Some(w) = window {
-                    let _ = w.drop_image(art);
-                } else {
-                    self.spent.push(art);
-                }
-            }
         }
     }
 
@@ -349,12 +323,10 @@ impl Picture {
 
     /// The song changed: what shows fades out, the next frames fade in.
     fn leave(&mut self) {
-        if let Some(f) = self.pending.take() {
-            self.frames.recycle(f.bgra);
-        }
-        if let Some(old) = self.tex.take() {
-            if let Some((older, _)) = self.leaving.replace((old, Instant::now())) {
-                self.release_tex(older, None);
+        self.waiting = None;
+        if let Some(old) = self.texture.take() {
+            if let Some(((older, _), _)) = self.leaving.replace((old, Instant::now())) {
+                older.remove();
             }
         }
     }
@@ -364,87 +336,29 @@ impl Picture {
         if self.painted.get().elapsed() > UNSEEN {
             self.frames.show(None);
         }
-        if let Some(old) = self.pending.replace(frame) {
-            self.frames.recycle(old.bgra);
-        }
+        self.waiting = Some(frame);
         cx.notify();
     }
 
-    fn upload_pending(&mut self, window: &mut Window) {
-        let Some(frame) = self.pending.take() else { return };
-        let first = self.tex.is_none();
-        let (w, h) = (frame.width, frame.height);
-        let stride = w * 4;
-        if self.dynamic_ok {
-            let dev_size = size(DevicePixels(w as i32), DevicePixels(h as i32));
-            if let Some(FrameTex::Dynamic(tex, cur)) = self.tex {
-                if cur == (w, h) {
-                    let bounds =
-                        Bounds { origin: point(DevicePixels(0), DevicePixels(0)), size: dev_size };
-                    match window.update_dynamic_texture(tex, bounds, &frame.bgra, stride) {
-                        Ok(()) => {
-                            self.frames.recycle(frame.bgra);
-                            return;
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, "video: dynamic texture update failed");
-                            if let Some(old) = self.tex.take() {
-                                self.release_tex(old, Some(window));
-                            }
-                        }
-                    }
-                } else if let Some(old) = self.tex.take() {
-                    self.release_tex(old, Some(window));
-                }
-            } else if let Some(old) = self.tex.take() {
-                self.release_tex(old, Some(window));
-            }
-            match window.create_dynamic_texture(dev_size, &frame.bgra, stride) {
-                Ok(tex) => {
-                    self.tex = Some(FrameTex::Dynamic(tex, (w, h)));
-                    if first {
-                        self.came = Instant::now();
-                    }
-                    self.frames.recycle(frame.bgra);
-                    return;
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "video: dynamic textures unavailable, using atlas");
-                    self.dynamic_ok = false;
-                }
-            }
-        }
-        if let Some(art) = picture(frame) {
-            if let Some(old) = self.tex.replace(FrameTex::Atlas(art)) {
-                self.release_tex(old, Some(window));
-            }
-            if first {
-                self.came = Instant::now();
-            }
-        }
-    }
-
-    /// Nobody can see the picture: mpv stops decoding and GPU textures are freed immediately.
+    /// Nobody can see the picture: mpv stops decoding it, its GPU memory goes, and it fades in again
+    /// when it is back.
     pub fn hide(&mut self) {
         self.frames.show(None);
-        if let Some(f) = self.pending.take() {
-            self.frames.recycle(f.bgra);
-        }
-        if let Some(old) = self.tex.take() {
-            self.release_tex(old, None);
-        }
-        if let Some((old, _)) = self.leaving.take() {
-            self.release_tex(old, None);
+        self.waiting = None;
+        for (t, _) in self.texture.take().into_iter().chain(self.leaving.take().map(|(t, _)| t)) {
+            t.remove();
         }
     }
 }
 
 impl Render for Picture {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for old in self.spent.drain(..) {
-            let _ = window.drop_image(old);
+        if let Some(frame) = self.waiting.take() {
+            if self.texture.is_none() {
+                self.came = Instant::now();
+            }
+            upload(&frame, &mut self.texture, window);
         }
-        self.upload_pending(window);
         let ease = motion::enter(cx);
         let still = motion::still(cx);
         let part = |since: Instant| {
@@ -455,38 +369,26 @@ impl Render for Picture {
                 ease.sample(p)
             }
         };
-        let shown = self.tex.as_ref().map(|f| (f.clone(), part(self.came)));
-        let leaving = self.leaving.as_ref().map(|(f, at)| (f.clone(), 1. - part(*at)));
-        if leaving.as_ref().is_some_and(|(_, a)| *a <= 0.) {
-            if let Some((old, _)) = self.leaving.take() {
-                self.release_tex(old, Some(window));
-            }
+        let shown = self.texture.map(|(t, _)| (t, part(self.came)));
+        let leaving = self.leaving.map(|((t, _), at)| (t, 1. - part(at)));
+        if let Some((old, _)) = leaving.filter(|(_, a)| *a <= 0.) {
+            self.leaving = None;
+            old.remove();
         }
         if shown.as_ref().is_some_and(|(_, a)| *a < 1.) || self.leaving.is_some() {
             window.request_animation_frame();
         }
         let (stage, full) = (self.stage_at.clone(), self.full_at.clone());
         let (frames, painted) = (self.frames.clone(), self.painted.clone());
-        let layer = |art: Option<(FrameTex, f32)>| {
+        let layer = |picture: Option<(DynamicTexture, f32)>| {
             let (stage, full) = (stage.clone(), full.clone());
-            art.filter(|(_, a)| *a > 0.).map(move |(art, a)| {
+            picture.filter(|(_, a)| *a > 0.).map(move |(texture, a)| {
                 div().absolute().size_0().opacity(a).child(
                     canvas(
                         |_, _, _| {},
                         move |_, _, window, _| {
                             if let Some((b, corners)) = place(&stage, &full) {
-                                match &art {
-                                    FrameTex::Dynamic(tex, _) => {
-                                        if let Err(e) =
-                                            window.paint_dynamic_texture_rounded(b, corners, *tex)
-                                        {
-                                            tracing::warn!(error = %e, "video: paint failed");
-                                        }
-                                    }
-                                    FrameTex::Atlas(img) => {
-                                        room::stretch_round(window, b, b, img.clone(), corners);
-                                    }
-                                }
+                                let _ = window.paint_dynamic_texture_rounded(b, corners, texture);
                             }
                         },
                     )

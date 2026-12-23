@@ -347,6 +347,7 @@ pub(crate) fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     corner_radii: Corners<Pixels>,
+    crop: i32,
     texture: DynamicTexture,
 ) -> Result<()> {
     window.invalidator.debug_assert_paint();
@@ -363,8 +364,8 @@ pub(crate) fn paint(
         tile_id: TileId(texture.id.0),
         padding: 0,
         bounds: Bounds {
-            origin: point(DevicePixels(0), DevicePixels(0)),
-            size: texture_size,
+            origin: point(DevicePixels(crop), DevicePixels(crop)),
+            size: texture_size.map(|side| DevicePixels(side.0 - 2 * crop)),
         },
     };
     let corner_radii = corner_radii
@@ -463,17 +464,18 @@ impl Window {
         bounds: Bounds<Pixels>,
         texture: DynamicTexture,
     ) -> Result<()> {
-        paint(self, bounds, Corners::default(), texture)
+        paint(self, bounds, Corners::default(), 0, texture)
     }
 
-    /// LIMUSIC: paints a dynamic texture clipped to rounded corners.
+    /// LIMUSIC: `paint_dynamic_texture` with rounded corners and the outermost texels cut off: the
+    /// DirectX sampler wraps around, so stretched, each edge would show some of the opposite one.
     pub fn paint_dynamic_texture_rounded(
         &mut self,
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
         texture: DynamicTexture,
     ) -> Result<()> {
-        paint(self, bounds, corner_radii, texture)
+        paint(self, bounds, corner_radii, 1, texture)
     }
 
     /// Releases a mutable texture and its GPU memory.
@@ -748,7 +750,8 @@ mod tests {
         let texture = create(texture_size, &packed_bytes(8, 8), 32).expect("created");
 
         let inside = bounds_at((0, 0), 4, 4);
-        let packed = validate_region(texture_size, inside, &packed_bytes(4, 4), 16)
+        let bytes = packed_bytes(4, 4);
+        let packed = validate_region(texture_size, inside, &bytes, 16)
             .expect("a region inside the texture is accepted");
         assert_eq!(packed.len(), 4 * 4 * BYTES_PER_PIXEL);
 

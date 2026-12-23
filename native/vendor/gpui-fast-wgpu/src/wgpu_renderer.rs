@@ -531,6 +531,7 @@ impl WgpuRenderer {
             surface.configure(&context.device, &surface_config);
         }
 
+        crate::fast::dynamic_textures::upload_to(context);
         let surface_format = surface_config.format;
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
@@ -2367,7 +2368,6 @@ impl WgpuRenderer {
         let context = ctx_ref.as_ref().expect("context should exist");
 
         self.state = RendererState::Released;
-        crate::fast::dynamic_textures::handle_device_lost(context);
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;
