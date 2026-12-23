@@ -9,7 +9,8 @@ HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 BIN="$HERE/usr/bin/limusic-native"
 
 # Started straight away: checking first loads its 200-odd libraries twice, about 70 ms a launch.
-# Only the loader exits 127 (the app's own codes are 0, 1 and 101), so 127 means it never ran.
+# Only the loader exits 127 (the app's own codes are 0, 1 and 101), so 127 means it never ran: a
+# library is missing. A glibc too old is a 1 from the loader, told apart by asking for its version.
 # With --self-check it is the classic app testing a download (S4), which shows the loader's own line
 # if it sees one, else the last: it gets the dialog's words instead, on one line, and no dialog.
 CHECK=
@@ -20,7 +21,16 @@ else
   "$BIN" "$@"
 fi
 status=$?
-[ "$status" = 127 ] || exit "$status"
+have_glibc=
+old_glibc() {
+  have_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)"
+  [ -n "$have_glibc" ] && [ "$(printf '%s\n%s\n' "$NEED_GLIBC" "$have_glibc" | sort -V | head -n 1)" != "$NEED_GLIBC" ]
+}
+if [ "$status" != 127 ] && ! { [ "$status" = 1 ] && old_glibc; }; then
+  # Whatever else stopped the check, in its own words, silenced above.
+  [ -z "$CHECK" ] || [ "$status" = 0 ] || "$BIN" --self-check >/dev/null
+  exit "$status"
+fi
 out="$("$BIN" --self-check 2>&1)"
 
 # <manager> <library>: the package that brings it, when known.
@@ -60,9 +70,8 @@ install_line() {
   esac
 }
 
-have_glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | cut -d' ' -f2)"
 lib="$(printf '%s\n' "$out" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p' | head -n 1)"
-if [ -n "$have_glibc" ] && [ "$(printf '%s\n%s\n' "$NEED_GLIBC" "$have_glibc" | sort -V | head -n 1)" != "$NEED_GLIBC" ]; then
+if old_glibc; then
   # First: on an old system a missing library is only the first of the loader's complaints.
   msg="$NAME can't start: it needs glibc $NEED_GLIBC or newer, and this system has $have_glibc. A newer release of your distribution runs it."
 elif [ -n "$lib" ]; then

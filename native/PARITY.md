@@ -728,6 +728,6 @@ Windows and macOS are under [Platforms](#platforms).
       failing silently, checked on Debian 13 with and without libmpv2
 - [x] New in the native app (D140): on Windows it uninstalls the classic app on its second good
       start, keeping the profile, launch at login, desktop shortcuts and taskbar pins; proved on
-      every push against the real 1.5.0 setup
+      every push against the real 1.5.0 setup (be0110ac)
 - [ ] The switch both ways checked on Windows and macOS (classic to native and back), and on Linux
       with a classic package installed

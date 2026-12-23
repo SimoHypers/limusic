@@ -61,7 +61,7 @@ pub fn run() -> Result<(), String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
     // Read before the uninstaller runs, written after, whatever that version of it does.
     let at_login = crate::autostart::is_on();
-    adopt_shortcuts(&classic, &own);
+    adopt_shortcuts(&classic, &own)?;
     uninstall(&classic)?;
     if at_login {
         crate::autostart::set(true)?;
@@ -71,8 +71,10 @@ pub fn run() -> Result<(), String> {
 }
 
 /// The desktop, the pinned taskbar buttons and the Start menu. The Start menu's is deleted: the
-/// setup makes ours there, over the classic one unless the user renamed it.
-fn adopt_shortcuts(classic: &Path, own: &Path) {
+/// setup makes ours there, over the classic one unless the user renamed it. One that cannot be
+/// changed (a desktop Windows guards against ransomware) stops the takeover: the classic app it
+/// opens hands over to this one, and without it the shortcut would open nothing.
+fn adopt_shortcuts(classic: &Path, own: &Path) -> Result<(), String> {
     let roaming = dirs::config_dir();
     let pins = r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar";
     let menu = r"Microsoft\Windows\Start Menu\Programs";
@@ -82,16 +84,15 @@ fn adopt_shortcuts(classic: &Path, own: &Path) {
     }
     for link in links(dirs::desktop_dir()).chain(links(roaming.as_ref().map(|d| d.join(pins)))) {
         if points_at(&link, classic) {
-            if let Err(e) = write_link(&link, own) {
-                tracing::warn!("could not repoint {}: {e}", link.display());
-            }
+            write_link(&link, own).map_err(|e| format!("{}: {e}", link.display()))?;
         }
     }
     for link in links(roaming.map(|d| d.join(menu))) {
         if points_at(&link, classic) {
-            let _ = std::fs::remove_file(&link);
+            std::fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
         }
     }
+    Ok(())
 }
 
 fn links(dir: Option<PathBuf>) -> impl Iterator<Item = PathBuf> {

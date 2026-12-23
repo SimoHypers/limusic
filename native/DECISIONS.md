@@ -3040,9 +3040,11 @@ The updater takes everyone through 1.6.0, which copies the web app's theme, pins
 library into the database. A `.deb`, an `.rpm`, the AUR package or a download from the website does
 not: 1.5.0 is replaced by 2.0 directly. When the copy is missing, `ui/carry.rs` reads the same keys
 from the webview's localStorage file, read only: one SQLite table on Linux and macOS.
-Windows' webview keeps a LevelDB, which is not read: a second library for people who both skipped the
-updater and set a theme. They get the default look; accounts, library and settings are in the
-database and always come over.
+Windows' webview keeps a LevelDB, which is not read, so someone there who downloads the setup over
+1.5.0 gets the default look, no pins, and signed out not the albums and playlists they saved. Their
+files stay, and the carry is not marked done. Accounts, listening history, local playlists and the
+engine's settings are in the database and always come over. So what we tell people on 1.x is to
+update inside the app, which goes through 1.6.0.
 **Binds:** the key list is the Tauri app's last (`WEB_PREF_KEYS`), and 1.6.0 was its last release.
 
 ### D144. Nothing runs that nobody sees: media keys wait, the search box and the themes are built once, no scroll layers (2026-12-23, performance)

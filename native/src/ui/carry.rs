@@ -94,10 +94,11 @@ fn webview_files(data_dir: &Path) -> Vec<PathBuf> {
         "linux" => vec![data_dir.join("localstorage/tauri_localhost_0.localstorage")],
         "macos" => {
             // .../WebsiteData/<store>/<hash>/<hash>/LocalStorage/localstorage.sqlite3, the folders
-            // between changing with the macOS version.
-            let Some(home) = dirs::home_dir() else { return vec![] };
+            // between changing with the macOS version. Beside Application Support, which holds the
+            // profile, so a test's folder has none.
+            let Some(library) = data_dir.ancestors().nth(2) else { return vec![] };
             let mut found = vec![];
-            let mut dirs = vec![(home.join("Library/WebKit/com.limusic.desktop"), 0)];
+            let mut dirs = vec![(library.join("WebKit/com.limusic.desktop"), 0)];
             while let Some((dir, depth)) = dirs.pop() {
                 for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
                 {

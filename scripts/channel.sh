@@ -33,7 +33,15 @@ upload() {
     echo "(dry run: nothing uploaded)"
     return
   fi
-  gh release upload native "$work/latest.json" --repo "$REPO" --clobber
+  # --clobber deletes the old file before it sends the new one, and with none there nobody is offered
+  # anything and this script cannot read the channel again.
+  for _ in 1 2 3; do
+    gh release upload native "$work/latest.json" --repo "$REPO" --clobber && return
+    sleep 5
+  done
+  local kept="$PWD/channel-kept/latest.json"
+  mkdir -p "${kept%/*}" && cp "$work/latest.json" "$kept"
+  die "THE CHANNEL MAY BE EMPTY. Run until it works: gh release upload native $kept --repo $REPO --clobber"
 }
 
 publish() {

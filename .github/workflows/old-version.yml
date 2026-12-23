@@ -28,7 +28,7 @@ jobs:
             const issue = { ...context.repo, issue_number: context.issue.number };
             await github.rest.issues.createComment({ ...issue, body: [
               `Thanks for the report. Limusic ${version} is the old app, which doesn't get fixes anymore. 2.0 is a new one, and many of the old bugs can't happen there.`,
-              'Could you update and see if this still happens? Settings, About, Check for updates offers it, or download it from the [releases page](https://github.com/SimoHypers/limusic/releases/latest). Your library, accounts and settings come along.',
+              'Could you update and see if this still happens? Use Settings, About, Check for updates. If it offers 1.6.0 first, take that one and check again: it brings your library, accounts and settings over to 2.0.',
               "If it's still there, tell us the new version here and we'll look at it.",
             ].join('\n\n') });
             await github.rest.issues.addLabels({ ...issue, labels: ['needs-info'] });
