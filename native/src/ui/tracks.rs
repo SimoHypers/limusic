@@ -11,7 +11,7 @@ use gpui::{
     FontWeight, Global, Hsla, MouseButton, SharedString, Window,
 };
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripButton};
-use gpui_component::{ActiveTheme as _, Icon, IconNamed};
+use gpui_component::{ActiveTheme as _, Icon, IconNamed, Side};
 use innertube::{BrowseItem, Rating, SongItem};
 
 use super::columns::{Col, Set};
@@ -122,11 +122,12 @@ pub fn track_menu(
     if !matches!(from, From::Picked(..)) {
         menu = super::folders::menu_entry(menu, &card, window, cx);
     }
-    // The player's own menus (`linksOnly`) reach the effects too, ticked while one is on: the
-    // bar has no button of its own for them (D72).
+    // The player's own menus (`linksOnly`) reach the effects and the sleep timer too, ticked while
+    // on: the bar has no button of its own for them (D72).
     if matches!(from, From::Bar) {
         let on = super::effects::effects_on(cx.global::<nav::Ui>().playback.read(cx));
-        menu = menu.item(
+        // On the right: a row with an icon has no room for a tick on the left, and drew none.
+        menu = menu.check_side(Side::Right).item(
             PopupMenuItem::new(t("dialogs.tempo_pitch.title"))
                 .icon(Icon::new(Hi("PreferenceVerticalIcon")))
                 .checked(on)
@@ -134,6 +135,17 @@ pub fn track_menu(
                     super::effects::open(window, cx)
                 }),
         );
+        // It pauses this computer, so not while the bar is another device's.
+        if !super::devices::model(cx).read(cx).remote() {
+            menu = menu.item(
+                PopupMenuItem::new(t("player.sleep_timer"))
+                    .icon(Icon::new(Hi("Moon02Icon")))
+                    .checked(super::sleep::running(cx))
+                    .on_click(|_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        super::sleep::open(window, cx)
+                    }),
+            );
+        }
     }
     menu = artist_rows(menu.separator(), song, window, cx);
     if let Some(id) = song.album_id.clone().filter(|_| !local) {
