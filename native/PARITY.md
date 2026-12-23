@@ -445,6 +445,8 @@ Theater mode opens from the titlebar, as in the Tauri app.
       6a2c2f41; D44)
 - [x] Fullscreen is theater mode's cinema (D48)
 - [x] A paused video keeps its picture through a seek and on coming back to the player (70a701979, D44)
+- [x] A video plays through one GPU texture: 9% less work for the main thread, 10 MB less RAM and GPU
+      memory (552d97454, D146)
 
 Windows and macOS are under [Platforms](#platforms).
 

@@ -3084,3 +3084,37 @@ the two ways could live side by side:
 - What a view asks for on every frame is parsed or read once, not in `render`.
 - A GPUI bump carries `fast/layers/mod.rs` over. Try the layers again when a page turns out to use
   them. souvlaki 0.9 still polls and brings new Windows and macOS code, so it is a change of its own.
+
+### D146. A video's frames go into one GPU texture (2026-12-23, performance, from #1026)
+Refines D44, which made a new picture of every frame. D145 belongs to the sleep timer (#1023).
+**Decision:** `Picture` keeps one of gpui-fast's dynamic textures per video and writes each frame into
+it: a new one when the size changes, on a new song (the last one fades out over it) and after a lost GPU
+device; none while nobody sees the picture. gpui-fast had this for DirectX and Metal, its wgpu layer has it
+now (`fast/dynamic_textures.rs`, marked `LIMUSIC`).
+**Why:** measured offline, 720p on the stage at 1080p, GTX 1060; the cycles in one process, switching back and
+forth, the memory in two launches each:
+
+| | A picture a frame | One texture |
+|---|---|---|
+| H.264 at 30 fps, main thread, M cycles a second | 249 | 227 |
+| The same, whole app | 334 | 313 |
+| VP9 at 24 fps, main thread | 229 | 208 |
+| The same, whole app | 301 | 277 |
+| RAM while it plays, MB | 143 to 147 | 133 to 136 |
+| GPU memory while it plays, MB | 291 | 281 |
+
+What is on screen is the same picture, paused on one frame and compared.
+- wgpu's uploads follow the device of the last window made or recovered (`upload_to`), not the first
+  device made: where Vulkan is only software, that first one is thrown away for GL, and a texture on it
+  ended the app at the first frame.
+- `paint_dynamic_texture_rounded` cuts the outermost texels off, as `room::stretch_round` does. The
+  DirectX sampler wraps around, so without that each edge blends in the opposite one: seen with
+  gpui-fast's own Windows backend under Wine.
+**Dropped, measured:**
+- A second pack buffer for the readback: every picture a frame late (33 ms at 30 fps), and the frame
+  thread costs the same.
+- Reusing the frames' buffers: no page faults and the same cycles without it, on Linux. Windows was not
+  measured.
+**Binds:** a picture that changes many times a second goes in a dynamic texture, not in a new
+`RenderImage` each time. A GPUI bump carries both `dynamic_textures.rs` over. A new renderer calls
+`upload_to` for each window.
