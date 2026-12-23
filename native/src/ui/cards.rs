@@ -1605,7 +1605,13 @@ fn lead_side(h: f32) -> f32 {
 
 /// The cover at `url` decoded for a card `w` by `h`, and its aura, once it has loaded (read in the
 /// render that draws it, D51). Twice the pixels it is drawn at: it zooms on hover (`zoomed_cover`).
-fn lit_of(url: Option<&str>, w: f32, h: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
+pub(super) fn lit_of(
+    url: Option<&str>,
+    w: f32,
+    h: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Lit> {
     let url = url?;
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
     let side = 2. * lead_side(h);
