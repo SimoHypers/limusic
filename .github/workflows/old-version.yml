@@ -1,0 +1,34 @@
+name: Report from the old app
+
+# A bug report whose version is 1.x is about the Tauri app, which ended with 1.6.0: ask its author to
+# try 2.0, where many of those bugs cannot happen. The report stays open.
+#
+# `issues` workflows run from the default branch, so this is live once a 2.x release is on master.
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  ask:
+    if: contains(github.event.issue.body, '### Which version of Limusic?')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            // The form's answer sits under its label. "v1.5.0", "1.6.0-rc.5", "Limusic 1.4.0".
+            const answer = context.payload.issue.body.split('### Which version of Limusic?')[1].split('###')[0];
+            const version = answer.match(/(?<![\d.])\d+\.\d+(\.\d+)?/)?.[0];
+            if (!version || Number(version.split('.')[0]) > 1) return;
+            const issue = { ...context.repo, issue_number: context.issue.number };
+            await github.rest.issues.createComment({ ...issue, body: [
+              `Thanks for the report. Limusic ${version} is the old app, which doesn't get fixes anymore. 2.0 is a new one, and many of the old bugs can't happen there.`,
+              'Could you update and see if this still happens? Settings, About, Check for updates offers it, or download it from the [releases page](https://github.com/SimoHypers/limusic/releases/latest). Your library, accounts and settings come along.',
+              "If it's still there, tell us the new version here and we'll look at it.",
+            ].join('\n\n') });
+            await github.rest.issues.addLabels({ ...issue, labels: ['needs-info'] });
