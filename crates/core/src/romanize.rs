@@ -13,14 +13,17 @@
 //!   `좋아해` reads "joahae" and `한국말` "hangungmal" rather than letter by letter.
 //! - **Chinese:** Hanyu Pinyin with tone marks, one syllable per character.
 //! - **Cyrillic, Greek, Georgian, Armenian:** `any_ascii`, whose tables are good for alphabets.
+//! - **Hindi, Tamil and the other scripts of India:** `indic.rs`, our own (`any_ascii` drops vowels
+//!   that are pronounced, "zindagi" comes out "imdgi").
 //!
-//! Deliberately not covered: the Indic scripts (`any_ascii` drops vowels that are pronounced,
-//! "zindagi" comes out "imdgi"), Thai (no spaces between words, so one unreadable run per line) and
+//! Deliberately not covered: Thai (no spaces between words, so one unreadable run per line) and
 //! the abjads (Arabic, Hebrew), where a transliteration without the unwritten vowels reads nothing
 //! like the song. A wrong reading is worse than none.
 //!
 //! Runs on every `get_lyrics` answer and is never cached, so a better engine applies to songs that
 //! were cached before it.
+
+mod indic;
 
 use std::sync::LazyLock;
 
@@ -138,7 +141,7 @@ fn readings<S: AsRef<str>>(texts: &[S]) -> Vec<Option<String>> {
 /// look-alike letter inside a Latin word (see `classes`), so an English line stays unread.
 fn has_reading(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
-    classes(&chars).iter().any(|c| !matches!(c, Class::Keep | Class::Punct))
+    indic::has(text) || classes(&chars).iter().any(|c| !matches!(c, Class::Keep | Class::Punct))
 }
 
 /// Each char's class, with an alphabet run that touches a Latin letter kept as it is: that is a
@@ -205,6 +208,7 @@ fn class(c: char) -> Class {
 fn romanize_line(line: &str, japanese: bool) -> String {
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
+    let chars: Vec<char> = indic::read(&chars).concat().chars().collect();
     let classes = classes(&chars);
     let mut i = 0;
     while i < chars.len() {
@@ -377,7 +381,9 @@ fn word_readings_in(lines: &[Vec<String>], song_japanese: bool) -> Vec<Vec<Optio
             } else {
                 let read =
                     |w: &String| if has_reading(w) { romanize_line(w, false) } else { w.clone() };
-                words.iter().map(|w| vec![Piece::Text(read(w))]).collect()
+                // Over the whole line first: these letters sound by their neighbours, and a word
+                // here can be a syllable.
+                indic::read_words(words).iter().map(|w| vec![Piece::Text(read(w))]).collect()
             };
             // The kana a word opens with, for the っ that ends the word before it.
             let opens: Vec<Option<String>> = pieces
@@ -836,6 +842,31 @@ mod tests {
         };
         fill(&mut l);
         assert_eq!(l.lines[0].romanized_words, None);
+    }
+
+    #[test]
+    fn a_hindi_line_sweeps_by_its_syllables() {
+        use crate::lyrics::LyricLine;
+        let ws = ["Oh ", "धड़", "कन ", "ज़िं", "दगी"];
+        let words = (0..).step_by(100).zip(ws).map(|(ms, w)| LyricWord {
+            text: w.into(),
+            start_ms: ms,
+            end_ms: ms + 100,
+            bg: false,
+        });
+        let line = LyricLine {
+            time_ms: Some(0),
+            text: ws.concat(),
+            words: Some(words.collect()),
+            ..Default::default()
+        };
+        let mut l = Lyrics { lines: vec![line], synced: true, ..Default::default() };
+        fill(&mut l);
+        assert_eq!(l.lines[0].romanized.as_deref(), Some("Oh dhadkan zindagi"));
+        let timed = l.lines[0].romanized_words.as_ref().unwrap();
+        let texts: Vec<&str> = timed.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["Oh ", "dhad", "kan ", "zin", "dagi"]);
+        assert_eq!((timed[3].start_ms, timed[3].end_ms), (300, 400));
     }
 
     #[test]
