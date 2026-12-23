@@ -555,7 +555,9 @@
 			"player_album": "Album và năm phát hành dưới tiêu đề",
 			"player_album_hint": "Hiển thị album và năm phát hành của bài hát sau tên nghệ sĩ. Nhấp vào album để mở album đó. Chỉ áp dụng cho bố cục mới.",
 			"lyrics_anim_pop": "Nảy",
-			"lyrics_anim_slide": "Trượt"
+			"lyrics_anim_slide": "Trượt",
+			"match": "Đồng bộ với thiết bị khác của tôi",
+			"match_hint": "Lấy giao diện của điện thoại đã liên kết và đổi theo nó. Bật tính năng này trên điện thoại ấy và các thay đổi trên thiết bị này sẽ được đồng bộ trên điện thoại kia."
 		},
 		"playback": {
 			"audio_quality": "Chất lượng âm thanh",
@@ -613,7 +615,8 @@
 			"auto_pause_other_audio_hint": "Tạm dừng khi một ứng dụng khác, như tab trình duyệt hoặc trình phát video, đang phát nội dung, và tiếp tục khi ứng dụng đó dừng. Âm thanh thông báo và game không được tính.",
 			"lyrics_prefer_words": "Ưu tiên lời bài hát hiện từng chữ",
 			"lyrics_prefer_words_hint": "Lời hát hiện từng chữ từ bất kì nguồn nào được ưu tiên hơn nguồn ở trên nó. Khi mở một bài lần đầu tiên, lời bài hát của nó có thể mất thêm vài giây để xuất hiện.",
-			"crossfade_lyrics_paused": "Tạm dừng khi bạn sửa hoặc kiểm duyệt lời bài hát để phần cuối bài không bị cắt ngắn."
+			"crossfade_lyrics_paused": "Tạm dừng khi bạn sửa hoặc kiểm duyệt lời bài hát để phần cuối bài không bị cắt ngắn.",
+			"lyrics_whole_line": "Làm nổi bật các dòng"
 		},
 		"hotkeys": {
 			"title": "Phím nóng toàn cục",
@@ -895,7 +898,13 @@
 			"more": "Thêm",
 			"unlink": "Hủy liên kết",
 			"unlink_title": "Hủy liên kết {name}?",
-			"unlink_desc": "Máy đó không còn có thể điều khiển máy tính này nữa. Bạn có thể liên kết nó lại bằng một mã mới."
+			"unlink_desc": "Máy đó không còn có thể điều khiển máy tính này nữa. Bạn có thể liên kết nó lại bằng một mã mới.",
+			"share": "Chia sẻ lịch sử và lịch sử tìm kiếm",
+			"share_hint": "Tính năng này hoạt động trên cả hai thiết bị khi được bật trên cả hai thiết bị. Các nội dung bạn phát và các tìm kiếm gần đây sẽ được đồng bộ khi cả hai bên đều mở ứng dụng.",
+			"share_title": "Chia sẻ với {name}?",
+			"share_message": "Lịch sử nghe và các tìm kiếm gần đây của bạn sẽ được chia sẻ giữa máy tính này và {name} khi cả hai ứng dụng đang mở, nên số liệu thống kê sẽ tính cho cả hai. Chỉ nên chọn có với thiết bị của bạn. Bạn có thể thay đổi cài đặt này sau trong mục Thiết bị.",
+			"share_not_now": "Không phải bây giờ",
+			"share_yes": "Chia sẻ"
 		}
 	},
 	"dialogs": {
@@ -1519,7 +1528,8 @@
 		"clear_desc": "Điều này sẽ xoá toàn bộ lượt nghe trên thiết bị này. Mọi thứ sẽ bắt đầu lại từ đầu và danh sách Phát lại sẽ trống không. Lịch sử nghe trên YouTube Music của bạn sẽ không bị ảnh hưởng.",
 		"clear_confirm": "Xoá lịch sử",
 		"cleared": "Lịch sử nghe đã bị xoá",
-		"on_device": "Được đếm trên thiết bị này từ những gì bạn phát trong Limusic. Không có dữ liệu nào được gửi đi."
+		"on_device": "Được đếm trên thiết bị này từ những gì bạn phát trong Limusic. Không có dữ liệu nào được gửi đi.",
+		"on_linked": "Dựa trên những gì bạn phát trong Limusic, trên máy tính này và trên bất kỳ thiết bị được liên kết nào mà bạn chia sẻ lịch sử phát. Dữ liệu này chỉ được lưu trên thiết bị của bạn."
 	},
 	"comments": {
 		"title": "Bình luận",
