@@ -104,6 +104,7 @@ the pinned crate.
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
+| The app's own logo in the app, or a new window | `img(crate::appicon::logo())`, never the bundled picture: the listener may have picked their own (D147). A window that opens calls `crate::appicon::dress(window)` and takes `crate::APP_ID` as its `app_id` |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `ui/src/lib/locales/en.json`; a test holds native to it |
 | The app's name where it says which app this is (a window title, About, the tray, a notification) | `crate::APP_NAME`, Limusic Beta through the beta; never a literal, never `t()`. The sidebar's wordmark is the brand and stays Limusic (D121) |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
@@ -895,3 +896,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A touch drag is offered before the tap is known.** Claiming `TouchDragEvent` at `Started` takes the
   tap too: on `Ended` with no travel, run the row's click yourself (`touch_layer` in
   `detail/reorder.rs`, 2026-12-22).
+- **What a Wayland window sets on its toplevel waits for the next commit.** An icon is
+  double buffered: after `Window::set_icon` outside a draw, call `cx.refresh_windows()`, or nothing
+  shows until something else redraws (D147, 2026-12-23).
+- **A picture scaled with its alpha apart gets a dark outline**: clear pixels are mostly black, and
+  the filter mixes them in. `appicon::fit` multiplies the colour by its alpha first (2026-12-23).

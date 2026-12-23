@@ -661,7 +661,12 @@ Windows and macOS are under [Platforms](#platforms).
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
 - [x] Appearance: the Now playing button's switch, for the queue and the playlist page (766952a0)
-- [ ] Appearance: matugen, app icon (lyric styling: see Lyrics, D114)
+- [x] Appearance: app icon (D147, 276f33b4): one picked in the Tauri app is worn from the first launch.
+      Beyond the Tauri app: any picture format and shape, the Start menu, desktop and pinned taskbar
+      shortcuts on Windows, the launcher on Linux, Wayland windows, the logo in the app, and all of
+      it kept after the app quits; found by Settings' search. Windows and macOS waiting on a
+      tester
+- [ ] Appearance: matugen (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
