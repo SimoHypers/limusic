@@ -2286,5 +2286,18 @@
 	"recovery": {
 		"crashed": "La fenêtre de Limusic a cessé de répondre et a été rechargée. Votre musique a continué d'être lue.",
 		"unresponsive": "La fenêtre de Limusic a cessé de répondre et a été rechargée. Votre musique a continué d'être lue."
+	},
+	"try_native": {
+		"banner": "La nouvelle version de Limusic est en bêta. Plus rapide et plus légère, et vous pouvez revenir à tout moment.",
+		"try": "Essayer",
+		"not_now": "Pas maintenant",
+		"title": "Essayez le nouveau Limusic",
+		"hint": "Version {version}, en version bêta : plus rapide et plus légère, elle conserve votre bibliothèque, vos paramètres et vos comptes. Elle remplace l’application actuelle jusqu’à ce que vous choisissiez de revenir à l’application classique dans ses paramètres.",
+		"hint_download": "Version {version}, en version bêta. Cette installation ne peut pas basculer automatiquement : téléchargez-la et exécutez-la en parallèle de celle-ci.",
+		"download": "Télécharger",
+		"downloading": "Téléchargement du nouveau Limusic, {percent}%",
+		"installing": "Installation du nouveau Limusic",
+		"self_check_failed": "La nouvelle version de Limusic n'est pas encore compatible avec ce système, donc rien n'a été modifié. Ça dit : {error}",
+		"failed": "Impossible de passer à la nouvelle version de Limusic : {erreur}"
 	}
 }
