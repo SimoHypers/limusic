@@ -891,3 +891,8 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A touch drag is offered before the tap is known.** Claiming `TouchDragEvent` at `Started` takes the
   tap too: on `Ended` with no travel, run the row's click yourself (`touch_layer` in
   `detail/reorder.rs`, 2026-12-22).
+- **`ListState::reset` is for a list that starts over.** It goes back to the top, so a queue reset for
+  each row that left threw its reader there on every decision. Tell the list what changed with
+  `splice`. When rows leave and come in at several places at once (a poll), splice each one: one
+  splice across all of them moves the reader to its start (`relist` in `review/model.rs`),
+  and a row put in at the very top needs a `scroll_to` back to 0 to be seen (2026-12-23).

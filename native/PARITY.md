@@ -591,6 +591,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
       edit's changes marked in place, "Worth a look" checks, five seconds to undo a decision,
       combinable reject reasons, keys; opened from Contributing (D93; 4ea6d3cc)
+- [x] Review page: the queue stays where it was scrolled through decisions, polls and a fix; a
+      reported lyric opens again instead of saying another reviewer decided it (26f33117)
+- [x] Hindi, Marathi, Nepali, Punjabi, Gujarati, Bengali, Odia, Tamil, Telugu, Kannada and Malayalam
+      lyrics get a romanized line, for reviewers and in the player (`romanize/indic.rs`, 32139f8e)
+- [x] Contributing draws a skeleton until the service says who is signed in, never the signed-out
+      page (26f33117)
 - [ ] Review page: the blurred cover behind the header the web page has
 
 ### Discord and scrobbling
