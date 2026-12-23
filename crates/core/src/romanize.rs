@@ -97,7 +97,13 @@ fn time_reading(
     let mut out = Vec::new();
     for (w, part) in words.iter().zip(parts) {
         let from = at;
-        for c in part.as_deref().unwrap_or(w.text.trim()).chars().filter(|c| c.is_alphanumeric()) {
+        let said = match part {
+            Some(p) => p,
+            // Letters the word next to it already says: the த் of பார்|த்|தேன்.
+            None if indic::has(&w.text) => "",
+            None => w.text.trim(),
+        };
+        for c in said.chars().filter(|c| c.is_alphanumeric()) {
             at = skip(at);
             if at == r.len() || !r[at].to_lowercase().eq(c.to_lowercase()) {
                 return None;
@@ -844,17 +850,15 @@ mod tests {
         assert_eq!(l.lines[0].romanized_words, None);
     }
 
-    #[test]
-    fn a_hindi_line_sweeps_by_its_syllables() {
-        use crate::lyrics::LyricLine;
-        let ws = ["Oh ", "धड़", "कन ", "ज़िं", "दगी"];
+    /// A line cut into `ws`, 100 ms each: its reading, and the reading's own timed words.
+    fn swept(ws: &[&str]) -> (String, Vec<(String, u64)>) {
         let words = (0..).step_by(100).zip(ws).map(|(ms, w)| LyricWord {
-            text: w.into(),
+            text: w.to_string(),
             start_ms: ms,
             end_ms: ms + 100,
             bg: false,
         });
-        let line = LyricLine {
+        let line = crate::lyrics::LyricLine {
             time_ms: Some(0),
             text: ws.concat(),
             words: Some(words.collect()),
@@ -862,11 +866,21 @@ mod tests {
         };
         let mut l = Lyrics { lines: vec![line], synced: true, ..Default::default() };
         fill(&mut l);
-        assert_eq!(l.lines[0].romanized.as_deref(), Some("Oh dhadkan zindagi"));
-        let timed = l.lines[0].romanized_words.as_ref().unwrap();
-        let texts: Vec<&str> = timed.iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(texts, ["Oh ", "dhad", "kan ", "zin", "dagi"]);
-        assert_eq!((timed[3].start_ms, timed[3].end_ms), (300, 400));
+        let line = l.lines.remove(0);
+        let timed = line.romanized_words.unwrap_or_default();
+        (line.romanized.unwrap(), timed.into_iter().map(|w| (w.text, w.start_ms)).collect())
+    }
+
+    #[test]
+    fn an_indian_line_sweeps_by_its_syllables() {
+        let (line, timed) = swept(&["Oh ", "धड़", "कन ", "ज़िं", "दगी"]);
+        assert_eq!(line, "Oh dhadkan zindagi");
+        let want = [("Oh ", 0), ("dhad", 100), ("kan ", 200), ("zin", 300), ("dagi", 400)];
+        assert_eq!(timed, want.map(|(w, ms)| (w.to_string(), ms)));
+        // The one in the middle is not said, and the rest keep their times.
+        let (line, timed) = swept(&["பார்", "த்", "தேன்"]);
+        assert_eq!(line, "paarthen");
+        assert_eq!(timed, [("paar", 0), ("then", 200)].map(|(w, ms)| (w.to_string(), ms)));
     }
 
     #[test]

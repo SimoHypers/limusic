@@ -13,6 +13,7 @@
 const BENGALI: u32 = 1;
 const GURMUKHI: u32 = 2;
 const GUJARATI: u32 = 3;
+const ODIA: u32 = 4;
 const TAMIL: u32 = 5;
 const MALAYALAM: u32 = 8;
 
@@ -124,13 +125,28 @@ fn sounds(script: u32, word: &[char]) -> Vec<(usize, Sound)> {
     let mut s: Vec<(usize, Sound)> = Vec::new();
     for (i, &c) in word.iter().enumerate() {
         let Some((_, off)) = letter(c) else { continue };
+        // Some signs can be typed as two halves: ெ then ா is ொ.
+        let whole = match (s.last().map(|l| l.1), off) {
+            (Some(Vowel(0x0E | E)), 0x3E) | (Some(Vowel(0x0E)), 0x42) => Some(0x13),
+            (Some(Vowel(0x0E | E)), 0x56) => Some(0x10),
+            (Some(Vowel(0x0E | E)), 0x57) => Some(0x14),
+            (Some(Vowel(0x07)), 0x55) => Some(0x08),
+            _ => None,
+        };
+        if let Some(v) = whole {
+            s.pop();
+            s.push((i, Vowel(v)));
+            continue;
+        }
         let open = s.last().is_some_and(|l| l.1 == UNWRITTEN);
         let mut consonant = |c: u8| s.extend([(i, Consonant(c)), (i, UNWRITTEN)]);
         match off {
             // Letters only some scripts have, at the end of their block.
             0x4E if script == BENGALI => s.push((i, Consonant(T))),
             0x70 if script == BENGALI => consonant(R),
-            0x71 if script == BENGALI => consonant(V),
+            0x71 if script == BENGALI || script == ODIA => consonant(V),
+            // Marathi's ॲ, the ऍ of other Hindi keyboards.
+            0x72 if script == 0 => s.push((i, Vowel(0x0D))),
             // ਤੂੰ and ਨੂੰ are "tu" and "nu": at the end after a long u it is not said.
             0x70 if script == GURMUKHI => {
                 if i + 1 < word.len() || s.last().map(|l| l.1) != Some(Vowel(0x0A)) {
@@ -434,6 +450,22 @@ mod tests {
             ("ಕನ್ನಡ ಪ್ರೀತಿ", "kannada preeti"),
             ("എന്റെ ഞങ്ങൾ അത് കണ്ടു", "ente njangal athu kandu"),
         ]);
+    }
+
+    #[test]
+    fn a_sign_typed_in_two_halves_reads_as_the_whole_one() {
+        check(&[
+            ("\u{BAA}\u{BC6}\u{BBE} \u{BAA}\u{BCA}", "po po"),
+            ("\u{BAA}\u{BC6}\u{BD7} \u{BAA}\u{BCC}", "pau pau"),
+            ("\u{995}\u{9C7}\u{9BE} \u{995}\u{9CB}", "ko ko"),
+            ("\u{C95}\u{CC6}\u{CC2}\u{CD5} \u{C95}\u{CCB}", "ko ko"),
+            ("\u{C95}\u{CC6}\u{CD6} \u{C95}\u{CC8}", "kai kai"),
+        ]);
+    }
+
+    #[test]
+    fn letters_one_language_adds_are_read() {
+        check(&[("\u{B71}ାର", "vaara"), ("\u{972}प", "ep")]);
     }
 
     #[test]

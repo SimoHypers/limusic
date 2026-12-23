@@ -313,6 +313,7 @@ impl ReviewPage {
         if let Some(rev) = FIXED.take() {
             let at = self.items.iter().position(|i| i.revision == rev);
             model::without(&mut self.items, rev);
+            self.relist();
             self.decided += 1;
             if self.open.as_ref().is_some_and(|o| o.revision == rev) {
                 self.open_after(at.unwrap_or(0), cx);
