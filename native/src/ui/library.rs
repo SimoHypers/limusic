@@ -2018,8 +2018,9 @@ fn mosaic(songs: &[SongItem], icon_name: &str, cx: &App) -> AnyElement {
             div()
                 .size(px(side))
                 .flex_none()
-                .flex()
-                .flex_wrap()
+                // Not a wrap: scaled, two tiles can round to a pixel more than the square.
+                .grid()
+                .grid_cols(2)
                 .rounded(r)
                 .shadow_lg()
                 .children(four.iter().enumerate().filter_map(|(i, s)| {

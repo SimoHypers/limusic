@@ -38,8 +38,9 @@ fn card_w(side: f32) -> Div {
 
 /// A grid of `n` cards (`.card-grid`) across `width`, cut as the grid itself is.
 pub fn grid(n: usize, width: f32) -> Div {
-    let w = fill(width, columns(width));
-    div().flex().flex_wrap().gap_4().children((0..n).map(|_| card_w(w)))
+    let cols = columns(width);
+    let w = fill(width, cols);
+    div().grid().grid_cols(cols as u16).gap_4().children((0..n).map(|_| card_w(w)))
 }
 
 /// Home's Top picks: a heading over a row of tall cards.

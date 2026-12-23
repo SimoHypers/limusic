@@ -33,6 +33,13 @@ use crate::lyrics::{LyricWord, Lyrics};
 /// Fill `romanized` on every line that needs one. Lines already in Latin script get nothing, so an
 /// English chorus in a K-pop song is not printed twice.
 pub fn fill(lyrics: &mut Lyrics) {
+    if misplaced(lyrics) {
+        tracing::info!("romanize: the readings that came with the lyrics sit under other lines");
+        for line in &mut lyrics.lines {
+            line.romanized = None;
+            line.romanized_words = None;
+        }
+    }
     // Apple's reading or ours, never both in one song: they spell differently, and the mix reads
     // as a bug. Apple leaves its Latin lines out, which is also what this does.
     if !lyrics.lines.iter().any(|l| l.romanized.is_some()) {
@@ -43,6 +50,51 @@ pub fn fill(lyrics: &mut Lyrics) {
         }
     }
     time_readings(lyrics);
+}
+
+/// Whether the readings that came with the lyrics are other lines': some copies count a backing voice
+/// as a line in one list and not in the other, and every reading after it sits a line too low (#973).
+/// A reading counts when it is not the engine's for its own line but is for another. One that spells
+/// differently everywhere (Jyutping, where the engine reads Mandarin) is left alone.
+fn misplaced(lyrics: &Lyrics) -> bool {
+    if !lyrics.lines.iter().any(|l| l.romanized.is_some()) {
+        return false;
+    }
+    let texts: Vec<&str> = lyrics.lines.iter().map(|l| l.text.as_str()).collect();
+    let ours: Vec<Vec<[char; 2]>> =
+        readings(&texts).iter().map(|r| pairs(r.as_deref().unwrap_or_default())).collect();
+    let moved = lyrics.lines.iter().zip(&ours).filter(|(line, own)| {
+        let theirs = pairs(line.romanized.as_deref().unwrap_or_default());
+        !own.is_empty()
+            && alike(&theirs, own) < 0.4
+            && ours.iter().any(|other| alike(&theirs, other) > 0.7)
+    });
+    moved.count() >= 3
+}
+
+/// The letter pairs of a reading, sorted, for [`alike`].
+fn pairs(reading: &str) -> Vec<[char; 2]> {
+    let letters: Vec<char> = any_ascii::any_ascii(reading)
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let mut pairs: Vec<[char; 2]> = letters.windows(2).map(|w| [w[0], w[1]]).collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+/// How much of two readings is the same, 0 to 1: the letter pairs they share (Dice).
+fn alike(a: &[[char; 2]], b: &[[char; 2]]) -> f32 {
+    let (mut i, mut j, mut shared) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => (i, j, shared) = (i + 1, j + 1, shared + 1),
+        }
+    }
+    2. * shared as f32 / (a.len() + b.len()).max(1) as f32
 }
 
 /// A word-synced line's reading, timed by its words so it sweeps with them the way Apple's does.
@@ -728,6 +780,34 @@ mod tests {
         ] {
             assert_eq!(korean(hangul), want, "{hangul}");
         }
+    }
+
+    /// Readings that slid a line down are the engine's to redo (#973); ones that are only spelled
+    /// another way, or in place, are kept. Invented lines.
+    #[test]
+    fn readings_under_the_wrong_line_are_dropped() {
+        let lines =
+            ["朝の駅で待つ", "青い傘を買った", "猫が二匹いる", "窓を開けて", "海まで歩こう"];
+        let own = readings(&lines);
+        let song = |given: &[&str]| {
+            let mut l = Lyrics::default();
+            for (text, r) in lines.iter().zip(given) {
+                l.lines.push(crate::lyrics::LyricLine {
+                    text: (*text).into(),
+                    romanized: Some((*r).into()),
+                    ..Default::default()
+                });
+            }
+            l
+        };
+        let own: Vec<&str> = own.iter().map(|r| r.as_deref().unwrap()).collect();
+        let mut slid = song(&["oh", own[0], own[1], own[2], own[3]]);
+        fill(&mut slid);
+        let after: Vec<&str> = slid.lines.iter().map(|l| l.romanized.as_deref().unwrap()).collect();
+        assert_eq!(after, own);
+
+        assert!(!misplaced(&song(&own)));
+        assert!(!misplaced(&song(&["zi1 hou2", "ce1 zaam6", "maau1 zai2", "coeng1", "hoi2 bin1"])));
     }
 
     #[test]
