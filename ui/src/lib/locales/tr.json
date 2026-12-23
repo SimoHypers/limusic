@@ -1594,7 +1594,8 @@
 		"busiest_hour": "En yoğun saat",
 		"share": "Dinlemelerinizin {percent} kadarını oluşturuyor",
 		"when": "Dinlediğiniz zamanlar",
-		"on_device": "Bu cihazda, Limusic'te dinlediklerinizden hesaplanır. Herhangi bir yere bir şey gönderilmez."
+		"on_device": "Bu cihazda, Limusic'te dinlediklerinizden hesaplanır. Herhangi bir yere bir şey gönderilmez.",
+		"on_linked": "Bu bilgisayar ve geçmişi paylaştığınız bağlı cihazlardaki oynatmalar baz alınarak hesaplandı. Veriler cihazlarınızda saklanır."
 	},
 	"columns": {
 		"title": "Başlık",
@@ -2123,7 +2124,8 @@
 		"title": "Şarkı sözleri takımı",
 		"search": "İsimle bir katkıcıyı bul",
 		"staff": "Görevli",
-		"top_hint": "Şarkı sözleri onaylanmış kişiler, önce en iyi kayıtlar. Denetimci adayı olarak uygun kişiler."
+		"top_hint": "Şarkı sözleri onaylanmış kişiler, önce en iyi kayıtlar. Denetimci adayı olarak uygun kişiler.",
+		"top": "En çok katkıda bulunanlar"
 	},
 	"recap": {
 		"title": "{year} Özeti",
@@ -2179,7 +2181,9 @@
 				"name": "Kaşif"
 			},
 			"replayer": {
-				"line": "Eskisi dururken neden yeni bir şarkı arayayım ki? “{song}”: {plays}"
+				"line": "Eskisi dururken neden yeni bir şarkı arayayım ki? “{song}”: {plays}",
+				"name": "Tekrarcı",
+				"meaning": "Tekrarcılar neyi sevdiklerini bilirler ve onu sürekli dinlerler. Bazı şarkıları yıl boyunca sürekli tekrar dinledin."
 			}
 		},
 		"card_minutes": "dakika dinlendi",
@@ -2273,5 +2277,18 @@
 		"unit_credentials_one": "anahtar",
 		"not_in_file": "Bu dosyada yok",
 		"picked": "{n}/{total} seçildi"
+	},
+	"try_native": {
+		"banner": "Yeni Limusic beta aşamasında. Hızlı ve hafif, istediğiniz zaman geri dönebilirsiniz.",
+		"try": "Deneyin",
+		"not_now": "Şimdi değil",
+		"title": "Yeni Limusic'i deneyin",
+		"hint": "{version} beta aşamasında: daha hızlı ve daha hafif; kütüphaneniz, ayarlarınız ve hesaplarınızla birlikte. Ayarlar bölümünden “Klasik uygulamaya geri dön” seçeneğine tıklayana kadar bu uygulama, mevcut uygulamanın yerini alır.",
+		"hint_download": "{version} sürümü beta aşamasında. Bu kurulum kendi kendine geçiş yapamaz: programı indirin ve mevcut sürümün yanında çalıştırın.",
+		"installing": "Yeni Limusic yükleniyor",
+		"self_check_failed": "Yeni Limusic henüz bu sistemde çalışmıyor, bu yüzden hiçbir değişiklik yapılmadı. Sebep: {error}",
+		"failed": "Yeni Limusic'e geçiş yapılamadı: {error}",
+		"download": "İndir",
+		"downloading": "Yeni Limusic indiriliyor, {percent}%"
 	}
 }
