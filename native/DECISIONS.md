@@ -3034,3 +3034,46 @@ Windows' webview keeps a LevelDB, which is not read: a second library for people
 updater and set a theme. They get the default look; accounts, library and settings are in the
 database and always come over.
 **Binds:** the key list is the Tauri app's last (`WEB_PREF_KEYS`), and 1.6.0 was its last release.
+
+### D144. Nothing runs that nobody sees: media keys wait, the search box and the themes are built once, no scroll layers (2026-12-23, performance)
+Refines D78 and D133. Numbers D139 to D143 belong to the move to one codebase.
+**Decision:**
+- souvlaki is vendored (`native/vendor/souvlaki`, 0.8.3) for one edit: its MPRIS thread sleeps until
+  there is something to say, where it woke every 10 ms.
+- The title bar's search box is drawn as a cached view.
+- theme.css is parsed once (`theme::RULES`), not once per rule each time a palette is asked for.
+- gpui-fast's scroll layers are off (`GPUI_SCROLL_LAYERS=1` turns them on). Holding hover still while
+  the wheel turns is a part of its own and stays.
+**Why:** measured offline at 1080p, release builds, and in one process switching back and forth where
+the two ways could live side by side:
+
+| | Before | After |
+|---|---|---|
+| Wakeups a second at rest | 267 | 169, the NVIDIA driver's and the probe's own |
+| Playing on Home, main thread, M instructions a second | 43.9 | 36.9 |
+| Player view with word-synced lyrics, the same | 240 | 205 |
+| Scrolling Settings › Appearance, M cycles a frame | 47.3 | 16.1 |
+| The same, frames a second on a 75 Hz screen | 66 | 75 |
+| Scrolling Home, M cycles a frame | 21.3 | 16.8 |
+| Scrolling a list of songs, the same | 11.6 | 9.5 |
+| Scrolling an album, the same | 17.5 | 14.4 |
+| Scrolling the queue, the same | 18.5 | 16.1 |
+
+- A text field writes to its own state as it draws. A view that is not cached counts any change to what
+  it read as a reason to draw again, so the search box was built anew on every frame anything moved.
+- The Appearance page asks for eight palettes a frame, for its chips. Each read the whole stylesheet
+  four times over and made a new string for every line of it: more than half the page's time.
+- D136 found that no screen of ours is ever drawn from the layers' tiles. Keeping track of them was
+  the 13 to 21% above. Lyrics and Settings cost the same either way.
+**Dropped, measured:**
+- wgpu's check of indirect draws, which we never make: 0.4 MB and 1 to 2 ms at start, not worth
+  another vendored edit.
+- Drawing with the window hidden: nothing to win, 0 frames and 1.2% of one core while playing.
+- 14 MB of the RAM read at start in the tables of D133 and D136 is the NVIDIA driver's shader
+  compiler, loaded only while its cache on disk is empty. An installed app has it for its first
+  launch, a probe with a new profile had it every time. Home at rest reads 86 to 88 MB without it.
+**Binds:**
+- A text field that stays on screen outside a page goes in a cached view.
+- What a view asks for on every frame is parsed or read once, not in `render`.
+- A GPUI bump carries `fast/layers/mod.rs` over. Try the layers again when a page turns out to use
+  them. souvlaki 0.9 still polls and brings new Windows and macOS code, so it is a change of its own.

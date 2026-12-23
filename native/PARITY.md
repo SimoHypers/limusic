@@ -86,6 +86,9 @@ plays and stays stable (2026-12-22); reports from both are still the most useful
 - [x] GPU memory falls to what is on screen a few seconds after each page, scroll or player view:
       Home at 1080p 44 MiB at rest and after browsing, was 98 and 162 (0f49c4d5, a04e673f, 608edfc5,
       D136)
+- [x] Less work at rest, while playing and in a scroll: the media keys wait instead of polling, the
+      search box and the theme's stylesheet are not read again on every frame, no scroll layers
+      (eb45cf6c4, 8f93ac1e1, fdb70fa9d, abb3dcb65, D144)
 - [ ] GPU memory on Windows: the GPUI layer there keeps two window-sized textures for paths and a
       third window buffer, both gone on Linux (D136)
 - [ ] A music video's GPU memory on NVIDIA, about 220 MiB of it the driver's decoder: only decoding on

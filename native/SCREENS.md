@@ -172,7 +172,10 @@ the pinned crate.
    which kills its listeners (D29). `motion::reveal` is for non-interactive things only. An element
    styled by `group_hover` has an `.id()`.
 7. **A view notifies only when what it draws changed** (D27). An observer that notifies on every
-   playback tick redraws its view four times a second.
+   playback tick redraws its view four times a second. A text field that stays on screen outside a
+   page goes in a cached view (`AnyView::cached`): it changes its own state as it draws, so uncached
+   it is built again on every frame anything moves. Nothing `render` calls parses a file or a
+   stylesheet: read it once and keep it (D144).
 8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
    `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
    `theme::apply`'s config, never per screen (D11).
@@ -219,8 +222,8 @@ the pinned crate.
     engine is gpui-fast: a view whose inputs did not change is drawn from the last frame, and it
     sees an entity change only through `entity.update(..)` with a notify. A `RefCell` or `Cell`
     reached through `read(cx)` and changed in place leaves the screen showing the old state until
-    a hover or scroll redraws it. `GPUI_SCROLL_LAYERS=0` turns gpui-fast's scroll layers off for a
-    run, to tell whether a scroll glitch is theirs.
+    a hover or scroll redraws it. gpui-fast's scroll layers are off (D144); `GPUI_SCROLL_LAYERS=1`
+    turns them on for a run.
 18. **Every translated word has somewhere to go when it runs long.** GPUI takes a text's minimum
     width as its whole line, not the web's longest word (`fast/layout.rs` measures min-content
     unwrapped), so text beside anything in a flex row never shrinks: it runs under the control
