@@ -22,6 +22,7 @@
 
 use anyhow::{Context as _, Result};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{
         Arc,
@@ -31,8 +32,8 @@ use std::{
 
 use crate::fast::layers::scene::LAYER_TILE_TEXTURE_BASE;
 use crate::{
-    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, DevicePixels, Pixels, PolychromeSprite,
-    TileId, Window, point,
+    AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, Corners, DevicePixels, Pixels,
+    PolychromeSprite, TileId, Window, point,
 };
 
 /// Bytes per pixel of a dynamic texture: BGRA8, matching the scene's
@@ -345,11 +346,15 @@ pub(crate) fn mark_written(texture: DynamicTexture) -> Result<()> {
 pub(crate) fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
+    corner_radii: Corners<Pixels>,
+    crop: i32,
     texture: DynamicTexture,
 ) -> Result<()> {
     window.invalidator.debug_assert_paint();
 
     let texture_size = live_size(texture.id)?;
+    // LIMUSIC: a texture of one or two texels a side keeps them.
+    let crop = crop.min((texture_size.width.0.min(texture_size.height.0) - 1) / 2);
 
     // Every consumer resolves a sprite of this texture through its atlas
     // texture id — the dynamic range the renderer checks first — and never
@@ -361,17 +366,20 @@ pub(crate) fn paint(
         tile_id: TileId(texture.id.0),
         padding: 0,
         bounds: Bounds {
-            origin: point(DevicePixels(0), DevicePixels(0)),
-            size: texture_size,
+            origin: point(DevicePixels(crop), DevicePixels(crop)),
+            size: texture_size.map(|side| DevicePixels(side.0 - 2 * crop)),
         },
     };
+    let corner_radii = corner_radii
+        .clamp_radii_for_quad_size(bounds.size)
+        .scale(window.scale_factor());
     window.next_frame.scene.insert_primitive(PolychromeSprite {
         order: 0,
         pad: painted_version(texture.id),
         grayscale: false.into(),
         bounds: window.snap_bounds(bounds),
         content_mask: window.snapped_content_mask(),
-        corner_radii: Default::default(),
+        corner_radii,
         tile,
         opacity: window.element_opacity(),
     });
@@ -458,7 +466,18 @@ impl Window {
         bounds: Bounds<Pixels>,
         texture: DynamicTexture,
     ) -> Result<()> {
-        paint(self, bounds, texture)
+        paint(self, bounds, Corners::default(), 0, texture)
+    }
+
+    /// LIMUSIC: `paint_dynamic_texture` with rounded corners and the outermost texels cut off: the
+    /// DirectX sampler wraps around, so stretched, each edge would show some of the opposite one.
+    pub fn paint_dynamic_texture_rounded(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        texture: DynamicTexture,
+    ) -> Result<()> {
+        paint(self, bounds, corner_radii, 1, texture)
     }
 
     /// Releases a mutable texture and its GPU memory.
@@ -477,12 +496,12 @@ fn live_size(id: DynamicTextureId) -> Result<crate::Size<DevicePixels>> {
 
 /// Validates a sub-region against the texture's size and returns its rows
 /// tightly packed.
-fn validate_region(
+fn validate_region<'a>(
     texture_size: crate::Size<DevicePixels>,
     bounds: Bounds<DevicePixels>,
-    bytes: &[u8],
+    bytes: &'a [u8],
     bytes_per_row: u32,
-) -> Result<Vec<u8>> {
+) -> Result<Cow<'a, [u8]>> {
     // i64 arithmetic: the caller's bounds are untrusted, and the i32 sums of
     // origin and size must not wrap before they are compared.
     let (origin_x, origin_y) = (bounds.origin.x.0 as i64, bounds.origin.y.0 as i64);
@@ -527,14 +546,19 @@ fn checked_payload_len(height: usize, stride: usize, row_bytes: usize) -> Result
         .context("dynamic texture payload size overflow")
 }
 
-/// Repacks strided rows into tightly packed rows.
-fn pack_rows(bytes: &[u8], stride: usize, row_bytes: usize, height: usize) -> Vec<u8> {
-    let mut packed = Vec::with_capacity(row_bytes * height);
+/// Repacks strided rows into tightly packed rows, borrowing directly when rows
+/// already have no padding.
+fn pack_rows(bytes: &[u8], stride: usize, row_bytes: usize, height: usize) -> Cow<'_, [u8]> {
+    let total = row_bytes * height;
+    if stride == row_bytes {
+        return Cow::Borrowed(&bytes[..total]);
+    }
+    let mut packed = Vec::with_capacity(total);
     for row in 0..height {
         let start = row * stride;
         packed.extend_from_slice(&bytes[start..start + row_bytes]);
     }
-    packed
+    Cow::Owned(packed)
 }
 
 #[cfg(test)]
@@ -728,7 +752,8 @@ mod tests {
         let texture = create(texture_size, &packed_bytes(8, 8), 32).expect("created");
 
         let inside = bounds_at((0, 0), 4, 4);
-        let packed = validate_region(texture_size, inside, &packed_bytes(4, 4), 16)
+        let bytes = packed_bytes(4, 4);
+        let packed = validate_region(texture_size, inside, &bytes, 16)
             .expect("a region inside the texture is accepted");
         assert_eq!(packed.len(), 4 * 4 * BYTES_PER_PIXEL);
 

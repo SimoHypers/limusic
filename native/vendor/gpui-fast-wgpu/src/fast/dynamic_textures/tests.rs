@@ -2,8 +2,9 @@
 use std::sync::{Arc, Weak};
 
 use gpui::{
-    AppContext as _, Context, DevicePixels, IntoElement, ParentElement as _,
-    PlatformHeadlessRenderer as _, Render, Styled as _, Window, canvas, div, px, size,
+    AppContext as _, Bounds, Context, DevicePixels, DynamicTexture, DynamicTexturePlatform as _,
+    IntoElement, ParentElement as _, PlatformHeadlessRenderer as _, Render, Styled as _, Window,
+    canvas, div, px, size,
 };
 
 use crate::wgpu_renderer::WgpuRendererCore;
@@ -232,4 +233,32 @@ fn gpu_written_textures_are_owned_clipped_and_context_local(cx: &mut gpui::TestA
             pixel(&image, scale, 24., 40., [0, 0, 255, 255]);
         })
         .unwrap();
+}
+
+/// LIMUSIC: a context turned down for another, or lost, takes its textures along.
+#[test]
+fn uploads_follow_the_device_the_windows_draw_with() {
+    let (first, _) = WgpuContext::create_headless().expect("GPU required");
+    let (second, _) = WgpuContext::create_headless().expect("second GPU device");
+    let size = size(DevicePixels(2), DevicePixels(2));
+    let all = Bounds {
+        origin: Default::default(),
+        size,
+    };
+    let id = DynamicTexture::new_gpu(size).unwrap().id();
+    super::upload_to(&first);
+    let platform = super::UPLOADS.get().unwrap();
+    platform.create_texture(id, size, &[0; 16]).unwrap();
+    // Another window on the same device.
+    super::upload_to(&first);
+    platform.update_texture(id, all, &[0; 16]).unwrap();
+    assert!(super::uploaded_view(id, &first.device).is_some());
+    assert!(super::uploaded_view(id, &second.device).is_none());
+
+    super::upload_to(&second);
+    assert!(super::uploaded_view(id, &second.device).is_none());
+    assert!(platform.update_texture(id, all, &[0; 16]).is_err());
+    platform.create_texture(id, size, &[0; 16]).unwrap();
+    assert!(super::uploaded_view(id, &second.device).is_some());
+    assert!(super::uploaded_view(id, &first.device).is_none());
 }

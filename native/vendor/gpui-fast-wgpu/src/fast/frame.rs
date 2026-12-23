@@ -1088,7 +1088,10 @@ fn polychrome_bind_group(
     texture_id: AtlasTextureId,
 ) -> Option<wgpu::BindGroup> {
     if let Some(id) = gpui::DynamicTextureId::from_atlas_texture_id(texture_id) {
-        let view = target.dynamic_textures.view(id)?;
+        let view = target
+            .dynamic_textures
+            .view(id)
+            .or_else(|| crate::fast::dynamic_textures::uploaded_view(id, target.device))?;
         return Some(texture_bind_group("dynamic_texture_bind_group", &view));
     }
     atlas_bind_group(target.atlas, texture_bind_group, texture_id)
