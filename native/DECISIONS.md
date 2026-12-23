@@ -3106,7 +3106,8 @@ forth, the memory in two launches each:
 What is on screen is the same picture, paused on one frame and compared.
 - wgpu's uploads follow the device of the last window made or recovered (`upload_to`), not the first
   device made: where Vulkan is only software, that first one is thrown away for GL, and a texture on it
-  ended the app at the first frame.
+  ended the app at the first frame. A window still on another device skips the sprite. Compare devices
+  by address: wgpu's `==` takes the first ones of two instances for the same.
 - `paint_dynamic_texture_rounded` cuts the outermost texels off, as `room::stretch_round` does. The
   DirectX sampler wraps around, so without that each edge blends in the opposite one: seen with
   gpui-fast's own Windows backend under Wine.
