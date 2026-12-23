@@ -25,9 +25,18 @@ pub enum Msg {
     OpenLink(Vec<String>),
     /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
     Hotkey(crate::hotkeys::News),
+    /// A song started and `track_notifications` is on: the window decides whether it notifies.
+    Notify {
+        title: String,
+        artists: String,
+        even_focused: bool,
+    },
     /// The tray's Quit and Restart.
     Quit,
     Restart,
+    /// The tray's menu wants relabelling on the main thread (Windows and macOS, `tray::sync`).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    TrayMenu,
 }
 
 /// What a launch's arguments ask of the running app: a `--hotkey <action>` a desktop bound runs
@@ -65,6 +74,11 @@ impl Frontend for NativeFront {
     #[cfg(windows)]
     fn now_playing(&self, item: Option<&innertube::SongItem>) {
         crate::taskbar::set_loaded(item.is_some());
+    }
+
+    fn notify_track(&self, title: &str, artists: &str, even_focused: bool) {
+        let (title, artists) = (title.to_owned(), artists.to_owned());
+        let _ = self.0.send(Msg::Notify { title, artists, even_focused });
     }
 
     fn tray_playing(&self, playing: bool) {
@@ -171,11 +185,13 @@ macro_rules! icons {
 // own logo (`LogoMark.svelte`), the cover placeholder.
 icons!(
     Add01Icon,
+    AiAudioIcon,
     Alert02Icon,
     AlertCircleIcon,
     ArrowAllDirectionIcon,
     ArrowDown01Icon,
     ArrowDown02Icon,
+    ArrowDownBigIcon,
     ArrowDownRight01Icon,
     ArrowDownWideNarrowIcon,
     ArrowExpand01Icon,
@@ -210,6 +226,7 @@ icons!(
     Coffee02Icon,
     ComputerIcon,
     ComputerPhoneSyncIcon,
+    ComputerSettingsIcon,
     Copy01Icon,
     CopyIconFlip,
     CrownIcon,
@@ -232,21 +249,36 @@ icons!(
     FavouriteIcon,
     File01Icon,
     FavouriteIconFill,
+    FileExportIcon,
     FileImportIcon,
     FilterHorizontalIcon,
     FireIcon,
     Flag02Icon,
+    Folder01Icon,
+    FolderAddIcon,
+    FolderEditIcon,
+    FolderLibraryIcon,
     FolderOpenIcon,
+    FolderRemoveIcon,
+    FolderTransferIcon,
+    FolderUpIcon,
     FullScreenIcon,
+    GoBackward5SecIcon,
     GoBackward10SecIcon,
     GoBackward15SecIcon,
+    GoBackward30SecIcon,
+    GoBackward60SecIcon,
+    GoForward5SecIcon,
     GoForward10SecIcon,
     GoForward15SecIcon,
+    GoForward30SecIcon,
+    GoForward60SecIcon,
     Globe02Icon,
     GridViewIcon,
     GuitarIcon,
     HardDriveIcon,
     HeadphonesIcon,
+    HighlighterIcon,
     HistoryIcon,
     Home01Icon,
     HourglassIcon,
@@ -257,6 +289,7 @@ icons!(
     Key01Icon,
     KeyboardIcon,
     LastFmIcon,
+    LayerAddIcon,
     LibraryIcon,
     Link01Icon,
     Link04Icon,
@@ -325,6 +358,7 @@ icons!(
     SmileIcon,
     Sorting01Icon,
     SparklesIcon,
+    Speaker01Icon,
     SpotifyIcon,
     SquareArrowRightDoubleIcon,
     SquareIcon,
@@ -348,8 +382,10 @@ icons!(
     Tick02Icon,
     Timer01Icon,
     TranslateIcon,
+    Tv01Icon,
     Undo02Icon,
     Unlink04Icon,
+    UsbIcon,
     UserBlock01Icon,
     UserCheck01Icon,
     UserCircleIcon,
@@ -371,6 +407,12 @@ icons!(
     VolumeMute02Icon,
     Vynil02Icon,
     Vynil03Icon,
+    ArrowDownDoubleIcon,
+    ArrowUpDoubleIcon,
+    DashboardSquareEditIcon,
+    DragDropVerticalIcon,
+    ViewOffSlashIcon,
+    YoutubeIcon,
 );
 
 pub struct Assets;

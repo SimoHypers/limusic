@@ -226,8 +226,9 @@ pub(super) struct Editor {
     preview: Option<Entity<super::lyrics::LyricsView>>,
     sheet: UniformListScrollHandle,
     spot: Rc<Cell<Option<Spot>>>,
-    /// The word lit at the last draw, so the tick redraws only when it changes.
-    lit: Option<usize>,
+    /// The lead word and the background word lit at the last draw, so the tick redraws only when
+    /// they change.
+    lit: [Option<usize>; 2],
     /// The song was the one playing at the last look.
     was_on: bool,
     /// A reviewer fixing a submission before approving it: its lines are the start, sending is
@@ -284,7 +285,7 @@ impl Editor {
                 InputEvent::PressEnter { .. } => {
                     this.commit_field(cx);
                     this.text_open = false;
-                    window.blur(cx);
+                    super::focus_shell(window, cx);
                     cx.notify();
                 }
                 InputEvent::Blur => {
@@ -392,7 +393,7 @@ impl Editor {
             preview: None,
             sheet: UniformListScrollHandle::new(),
             spot,
-            lit: None,
+            lit: [None; 2],
             was_on: false,
             fixing,
             pending_jump: None,
@@ -401,6 +402,18 @@ impl Editor {
         };
         // The editor's hold on crossfade (#694): a loop that wraps must not fade into the next song.
         engine(&state, |st| Box::pin(async move { st.set_crossfade_hold(true).await }));
+        // Never played here (plays inside the editor are not counted): YouTube's row brings the
+        // cover, once per open.
+        if ed.song.thumbnail.is_none() {
+            let (st, id) = (state.clone(), ed.song.video_id.clone());
+            let job = async move { limusic_core::pages::song(&st, &id).await };
+            nav::fetch(cx, job, |this: &mut Editor, row, cx| {
+                if let Some(row) = row {
+                    fill(&mut this.song, row);
+                    cx.notify();
+                }
+            });
+        }
         if let Some(f) = ed.fixing.clone() {
             ed.begin(model::from_lyrics(&f.lines), false, f.singers, cx);
         } else if let Some(d) = read_draft(&state, &ed.song.video_id) {
@@ -1014,6 +1027,12 @@ impl Editor {
         self.taps.len()
     }
 
+    /// A take is under way and its words are not all tapped: the line's old timings stay saved
+    /// until the take ends, but showing them would compete with the taps.
+    fn retaking(&self) -> bool {
+        self.tap_count() > 0 && self.tap_count() < self.pass.as_ref().map_or(0, Vec::len)
+    }
+
     /// The loop around the current line, when it has a start.
     fn range(&self, cx: &App) -> Option<model::Range> {
         let line = self.lines.get(self.cur)?;
@@ -1138,13 +1157,17 @@ impl Editor {
         cx.notify();
     }
 
-    /// The word sung now on the current line, to light it.
-    fn lit_word(&self, cx: &App) -> Option<usize> {
-        let line = self.lines.get(self.cur)?;
+    /// The lead word and the background word sung now on the current line, to light them:
+    /// background vocals run over the lead, so one of each can be sung at once.
+    fn lit_word(&self, cx: &App) -> [Option<usize>; 2] {
+        let line = self.lines.get(self.cur).filter(|_| !self.retaking());
         let pos = self.position_ms(cx) as Ms;
-        line.words
-            .iter()
-            .position(|w| matches!((w.start, w.end), (Some(s), Some(e)) if pos >= s && pos < e))
+        let at = |bg: bool| {
+            line?.words.iter().position(|w| {
+                w.bg == bg && matches!((w.start, w.end), (Some(s), Some(e)) if pos >= s && pos < e)
+            })
+        };
+        [at(false), at(true)]
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -1531,7 +1554,7 @@ impl Editor {
             if key == "escape" {
                 self.field_for = None;
                 self.text_open = false;
-                window.blur(cx);
+                super::focus_shell(window, cx);
                 cx.notify();
                 return true;
             }
@@ -1633,12 +1656,22 @@ pub(super) struct DraftInfo {
     pub done: usize,
     pub total: usize,
     pub saved_at: i64,
+    /// An edit of the live lyric, not a new one.
+    pub improving: bool,
+    /// The live revision the draft began from: `None` when nothing was live.
+    pub base_revision: Option<i64>,
+    /// Nothing stands between it and Send.
+    pub ready: bool,
 }
 
 impl DraftInfo {
     fn of(d: model::Draft) -> DraftInfo {
         let (done, total) = model::progress(&d.lines);
+        let ready = model::missing(&d.lines).ready();
         DraftInfo {
+            improving: d.improving,
+            base_revision: d.base_revision,
+            ready,
             song: Song {
                 video_id: d.video_id,
                 title: d.title,
@@ -1674,6 +1707,38 @@ pub(super) fn drafts(st: &AppState) -> Vec<DraftInfo> {
     out
 }
 
+/// The song of each draft in `ids` (drafts the Tauri app saved before it kept the song): from
+/// this device's history, else one `next`. Ten lookups a pass, one at a time.
+pub(super) async fn find_songs(
+    st: Arc<AppState>,
+    ids: Vec<String>,
+) -> Vec<(String, innertube::SongItem)> {
+    let (mut out, mut asked) = (Vec::new(), 0);
+    for id in ids {
+        let song = match limusic_core::pages::heard(&st, &id) {
+            Some(s) => Some(s),
+            // shortcut: the rest wait for the next visit; a pacing gate if drafts number hundreds.
+            None if asked < 10 => {
+                asked += 1;
+                limusic_core::pages::song(&st, &id).await
+            }
+            None => None,
+        };
+        out.extend(song.filter(|s| !s.title.is_empty()).map(|s| (id, s)));
+    }
+    out
+}
+
+/// Writes `song` into its draft so it is looked up once. On the UI thread, as the editor's own
+/// writes are, so neither lands over the other; the lines and `savedAt` stay as they were.
+pub(super) fn name_draft(st: &AppState, video_id: &str, song: &innertube::SongItem) {
+    let Some(path) = draft_path(st, video_id) else { return };
+    let text = std::fs::read_to_string(&path).ok();
+    let Some(mut v) = text.and_then(|t| serde_json::from_str(&t).ok()) else { return };
+    model::name(&mut v, &song.title, &song.artists, song.thumbnail.as_deref());
+    let _ = write_draft(&path, &v.to_string());
+}
+
 pub(super) fn delete_draft(st: &AppState, video_id: &str) {
     if let Some(p) = draft_path(st, video_id) {
         let _ = std::fs::remove_file(p);
@@ -1705,10 +1770,32 @@ pub(super) fn open(song: Song, cx: &mut App) {
 /// The song the page for `video_id` is for: the one asked for, the one playing, or the draft's.
 pub(super) fn song_for(video_id: &str, st: &AppState, playback: &Playback) -> Option<Song> {
     if let Some(s) = OPENING.with_borrow_mut(|o| o.take()).filter(|s| s.video_id == video_id) {
-        return Some(s);
+        return Some(heard(s, st));
     }
     if let Some(s) = Song::playing(playback).filter(|s| s.video_id == video_id) {
         return Some(s);
     }
-    read_draft(st, video_id).map(|d| DraftInfo::of(d).song)
+    read_draft(st, video_id).map(|d| heard(DraftInfo::of(d).song, st))
+}
+
+/// What this device last played the song as fills what its opener left out (`fill`).
+fn heard(mut s: Song, st: &AppState) -> Song {
+    let gaps =
+        s.title.is_empty() || s.thumbnail.is_none() || s.album.is_none() || s.duration.is_none();
+    if let Some(row) = gaps.then(|| limusic_core::pages::heard(st, &s.video_id)).flatten() {
+        fill(&mut s, row);
+    }
+    s
+}
+
+/// The song's own row fills what its opener left out: a lyric from the service's list comes with
+/// no cover, album or length, and the lyrics lookup matches on the last two.
+fn fill(s: &mut Song, row: innertube::SongItem) {
+    if s.title.is_empty() {
+        s.title = row.title;
+        s.artists = row.artists;
+    }
+    s.thumbnail = s.thumbnail.take().or(row.thumbnail);
+    s.album = s.album.take().or(row.album);
+    s.duration = s.duration.or(row.duration.as_deref().map(clock_secs).filter(|d| *d > 0.));
 }

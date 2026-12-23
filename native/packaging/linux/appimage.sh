@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Limusic Native's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, a .desktop file
-# and an icon, and nothing else. No library goes in: it runs on the system's libmpv 2, WebKitGTK 4.1
-# and glibc (2.39 or newer, the build host's). A bundled library would come first on the search
-# path under everything the system loads beside it, the regular app's KI-8 and KI-9.
+# Limusic's AppImage (native/DECISIONS.md D87): the app, its sign-in helper, AppRun, a
+# .desktop file and an icon, and nothing else. No library goes in: it runs on the system's libmpv 2,
+# WebKitGTK 4.1 and glibc (2.39 or newer, the build host's). A bundled library would come first on
+# the search path under everything the system loads beside it, the regular app's KI-8 and KI-9.
 #
 #   native/packaging/linux/appimage.sh <folder holding limusic-native and limusic-login> <out.AppImage>
 #
@@ -26,11 +26,14 @@ echo "$RUNTIME_SHA256  $runtime" | sha256sum -c --quiet -
 app="$work/AppDir"
 mkdir -p "$app/usr/bin"
 install -m 755 "$BIN/limusic-native" "$BIN/limusic-login" "$app/usr/bin/"
-# The runtime starts AppRun. Through the link the app is still usr/bin/limusic-native to itself, so
-# it finds limusic-login beside it.
-ln -s usr/bin/limusic-native "$app/AppRun"
+# The runtime starts AppRun, which starts the app and, when the system cannot load it, says what
+# is missing (D121). The newest glibc symbol version the binary asks for is what the system needs.
+glibc="$(grep -aoE 'GLIBC_2\.[0-9]+(\.[0-9]+)?' "$BIN/limusic-native" | cut -d_ -f2 | sort -Vu | tail -n 1)"
+[ -n "$glibc" ] || { echo "no glibc version found in limusic-native" >&2; exit 1; }
+sed "s/@GLIBC@/$glibc/" "$HERE/AppRun" > "$app/AppRun"
+chmod 755 "$app/AppRun"
 cp "$HERE/limusic-native.desktop" "$app/"
-cp "$HERE/../../../src-tauri/icons/128x128@2x.png" "$app/limusic-native.png"
+cp "$HERE/../../../assets/icons/128x128@2x.png" "$app/limusic-native.png"
 ln -s limusic-native.png "$app/.DirIcon"
 
 mksquashfs "$app" "$work/fs" -root-owned -noappend -comp zstd -no-progress >/dev/null

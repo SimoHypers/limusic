@@ -22,7 +22,7 @@ use crate::theme;
 
 /// The Tauri app keeps these in the webview's localStorage (`limusic:effect-presets`); here they
 /// are a setting of our own in the same shape (D5).
-const PRESETS_KEY: &str = "native_effect_presets";
+pub(super) const PRESETS_KEY: &str = "native_effect_presets";
 const NAME_MAX: usize = 80;
 
 /// What you hear: the session's tempo, pitch and reverb.
@@ -141,8 +141,40 @@ fn here(s: Sound, room: bool) -> Sound {
     Sound { speed: if room { 1. } else { s.speed }, ..s }
 }
 
+/// Apply `next` now: shown at once, sent to the engine, and on a refusal put back to what the
+/// engine actually plays. The dialog and the episode's speed chip (`episode.rs`) both set it here.
+pub(super) fn apply(playback: &Entity<Playback>, next: Sound, cx: &mut App) {
+    let next = here(next, Effects::in_room(cx));
+    playback.update(cx, |p, cx| {
+        (p.speed, p.semitones, p.reverb) = (next.speed, next.semitones, next.reverb);
+        cx.notify();
+    });
+    let st = nav::state(cx);
+    let job = rt::spawn(async move {
+        let got = st.set_playback_params(next.speed, next.semitones, next.reverb).await;
+        got.map_err(|e| (e, st.player.playback_params()))
+    });
+    let playback = playback.clone();
+    cx.spawn(async move |cx| {
+        let Ok(Err((e, (speed, semitones, reverb)))) = job.await else { return };
+        let _ = cx.update(|cx| {
+            playback.update(cx, |p, cx| {
+                (p.speed, p.semitones, p.reverb) = (speed, semitones, reverb);
+                cx.notify();
+            });
+            toast::error(cx, e);
+        });
+    })
+    .detach();
+}
+
 /// The saved presets, or `Err` when what is stored cannot be read: saving is then off, so it can
 /// never overwrite them (`readEffectPresets`).
+/// Whether a stored list of presets is one this app takes whole (the Tauri app's carried over).
+pub(super) fn presets_valid(raw: &str) -> bool {
+    read_presets(Some(raw)).is_ok()
+}
+
 fn read_presets(raw: Option<&str>) -> Result<Vec<Preset>, ()> {
     let Some(raw) = raw else { return Ok(Vec::new()) };
     let all: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|_| ())?;
@@ -485,31 +517,8 @@ impl Effects {
         together::model(cx).read(cx).in_room()
     }
 
-    /// Apply `next` now: shown at once, sent to the engine, and on a refusal put back to what the
-    /// engine actually plays.
     fn commit(&mut self, next: Sound, cx: &mut Context<Self>) {
-        let next = here(next, Self::in_room(cx));
-        self.playback.update(cx, |p, cx| {
-            (p.speed, p.semitones, p.reverb) = (next.speed, next.semitones, next.reverb);
-            cx.notify();
-        });
-        let st = nav::state(cx);
-        let job = rt::spawn(async move {
-            let got = st.set_playback_params(next.speed, next.semitones, next.reverb).await;
-            got.map_err(|e| (e, st.player.playback_params()))
-        });
-        let playback = self.playback.clone();
-        cx.spawn(async move |_, cx| {
-            let Ok(Err((e, (speed, semitones, reverb)))) = job.await else { return };
-            let _ = cx.update(|cx| {
-                playback.update(cx, |p, cx| {
-                    (p.speed, p.semitones, p.reverb) = (speed, semitones, reverb);
-                    cx.notify();
-                });
-                toast::error(cx, e);
-            });
-        })
-        .detach();
+        apply(&self.playback, next, cx);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -689,6 +698,7 @@ impl Effects {
                                     let _ = me2.update(cx, |this, cx| this.delete(&name, cx));
                                 },
                             )
+                            .custom(widgets::danger_icon(muted, cx))
                             .size(px(20.)),
                         ),
                 ),
@@ -865,7 +875,7 @@ impl Effects {
         ];
         div()
             .flex()
-            .child(widgets::range(IDS[k], &self.knobs[k], disabled, true, cx))
+            .child(widgets::slider(IDS[k], &self.knobs[k], disabled, true, cx))
             .into_any_element()
     }
 

@@ -272,18 +272,28 @@ impl Settings {
         );
         let theme = cx.theme();
         let (fg, muted, input) = (theme.foreground, theme.muted_foreground, theme.input);
+        // Material You's trigger (`[data-slot='select-trigger']`): a muted fill with no border, and
+        // not a button's squeeze (D130). The kit draws a custom colour at a fifth: the fill is set
+        // on the button.
+        let material = crate::theme::extra(cx).material;
+        let (fill, edge, lit) = if material {
+            (theme.muted, theme.transparent, theme.muted.blend(fg.opacity(0.06)))
+        } else {
+            (input.opacity(0.3), input, input.opacity(0.5))
+        };
         let variant = ButtonCustomVariant::new(cx)
-            .color(input.opacity(0.3))
+            .color(if material { theme.transparent } else { fill })
             .foreground(fg)
-            .hover(input.opacity(0.5))
-            .active(input.opacity(0.5));
+            .hover(lit)
+            .active(lit);
         let trigger = widgets::button(motion::key(id, "select"))
             .custom(variant)
+            .when(material, |b| b.bg(fill).squeeze(None))
             .h_9()
             .w(px(192.))
             .px_3()
             .border_1()
-            .border_color(input)
+            .border_color(edge)
             .child(
                 div()
                     .w_full()
@@ -492,7 +502,7 @@ impl Settings {
         static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
             Arc::new(gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
-                include_bytes!("../../../../src-tauri/icons/64x64.png").to_vec(),
+                include_bytes!("../../../../assets/icons/64x64.png").to_vec(),
             ))
         });
         let c = |hex: u32| -> Hsla { rgb(hex).into() };

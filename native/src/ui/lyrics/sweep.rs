@@ -57,6 +57,9 @@ pub struct Ink {
     pub in_out: Easing,
     /// The heading family, whose outlines the halo is drawn from.
     pub family: SharedString,
+    /// Whole words: each lights over this many ms from when it is reached, on `ease_out`, in place
+    /// of the sweep, and no held note crests or glows ("Word" highlight, and guessed timings).
+    pub fade: Option<f64>,
 }
 
 impl Ink {
@@ -71,6 +74,7 @@ impl Ink {
             ease_out: curve(0., 0., 0.58, 1.),
             in_out: curve(0.42, 0., 0.58, 1.),
             family: theme::heading(),
+            fade: None,
         }
     }
 }
@@ -132,15 +136,25 @@ pub fn progress(w: &LyricWord, ms: f64) -> f32 {
     ((ms - start) / (end - start)).clamp(0., 1.) as f32
 }
 
-/// The words of a line are being sung, or a held note in them still crests or glows: the line
-/// needs every frame.
-pub fn busy(words: &[LyricWord], ms: f64) -> bool {
+/// The words of a line are being sung, a word still fades in, or a held note in them still
+/// crests or glows: the line needs every frame.
+pub fn busy(words: &[LyricWord], ms: f64, ink: &Ink) -> bool {
     let Some(a) = words.first() else { return false };
     // The last to end, not the last listed: background vocals can outlast the lead.
     let end = words.iter().map(|w| w.end_ms).max().unwrap_or(a.end_ms);
-    let tail =
-        if words.iter().any(|w| letters(w).is_some()) { HALO_HOLD_MS + HALO_OUT_MS } else { 50. };
-    ms >= a.start_ms as f64 - 50. && ms <= end as f64 + tail
+    let tail = match ink.fade {
+        Some(fade) => fade.max(50.),
+        None if words.iter().any(|w| letters(w).is_some()) => HALO_HOLD_MS + HALO_OUT_MS,
+        None => 50.,
+    };
+    until_busy(words, ms).is_none() && ms <= end as f64 + tail
+}
+
+/// How many song ms until `words` start to be [`busy`], if they have yet to: a run asks for no
+/// frames before then, and the position ticks redraw nothing, so it has to wake itself.
+pub fn until_busy(words: &[LyricWord], ms: f64) -> Option<f64> {
+    let start = words.first()?.start_ms as f64 - 50.;
+    (ms < start).then(|| start - ms)
 }
 
 /// How far into its crest a held letter is at `ms`: 0 to 1 at 40% and back to 0, on the crest's
@@ -177,6 +191,8 @@ enum Show {
     Lit,
     /// Not reached yet: the dim ink.
     Dim,
+    /// A whole word lighting: the dim ink mixed this far toward the lit one.
+    Tint(f32),
     /// Being sung: left clear, and painted over lit up to the singer by `p`.
     Sweep(f32),
     /// A held letter cresting: left clear, and painted over as its own outline moving, `k` into the
@@ -210,7 +226,15 @@ struct Glow {
 }
 
 /// What a word not split into letters shows at `ms`.
-fn inked(w: &LyricWord, ms: f64) -> Show {
+fn inked(w: &LyricWord, ms: f64, ink: &Ink) -> Show {
+    if let Some(fade) = ink.fade {
+        let t = ((ms - w.start_ms as f64) / fade.max(1.)).clamp(0., 1.) as f32;
+        return match t {
+            t if t >= 1. => Show::Lit,
+            t if t <= 0. => Show::Dim,
+            t => Show::Tint(ink.ease_out.sample(t)),
+        };
+    }
     let p = progress(w, ms);
     match p > 0. && p < 1. {
         true => Show::Sweep(p),
@@ -247,11 +271,11 @@ fn spans(
     let mut out = Vec::new();
     let mut under = Vec::new();
     for (w, r) in words.iter().zip(&ranges) {
-        let rtl = super::is_rtl(&w.text);
-        let held = if sung || glow { letters(w) } else { None };
+        let rtl = gpui::reads_right_to_left(&w.text);
+        let held = if (sung || glow) && ink.fade.is_none() { letters(w) } else { None };
         let Some(held) = held else {
             if sung {
-                out.push(Span { range: r.clone(), show: inked(w, ms), rtl });
+                out.push(Span { range: r.clone(), show: inked(w, ms, ink), rtl });
             }
             continue;
         };
@@ -292,6 +316,7 @@ pub fn run(
         match s.show {
             Show::Lit => marks.push((s.range.clone(), tint(ink.lit))),
             Show::Dim => marks.push((s.range.clone(), tint(ink.dim))),
+            Show::Tint(t) => marks.push((s.range.clone(), tint(oklab_mix(ink.dim, ink.lit, t)))),
             Show::Sweep(p) => {
                 marks.push((s.range.clone(), clear()));
                 over.push(Over { range: s.range.clone(), p, crest: None, rtl: s.rtl });
@@ -355,7 +380,7 @@ fn clear() -> HighlightStyle {
 }
 
 /// One glyph as the text painted it: its pen position on the baseline, the top of its row, and its
-/// advance.
+/// letter's room from there.
 struct Glyph {
     at: Point<Pixels>,
     top: Pixels,
@@ -373,7 +398,7 @@ fn glyphs(layout: &TextLayout, align: TextAlign) -> (Vec<Glyph>, Pixels, Pixels)
     let mut out = Vec::new();
     let mut font_size = px(0.);
     let mut y = b.origin.y;
-    for wl in layout.line_layouts() {
+    for (wl, align) in layout.line_layouts().into_iter().zip(layout.line_aligns(align)) {
         let lay = &wl.unwrapped_layout;
         font_size = lay.font_size;
         let pad = (lh - lay.ascent - lay.descent) / 2.;
@@ -403,7 +428,12 @@ fn glyphs(layout: &TextLayout, align: TextAlign) -> (Vec<Glyph>, Pixels, Pixels)
                 y += lh;
             }
             prev = g.position.x;
-            let next = flat.get(n + 1).map_or(lay.width, |(_, _, _, h)| h.position.x);
+            // A letter's dots and marks are glyphs of their own, over it: its room ends at the
+            // next letter's.
+            let next = flat[n + 1..]
+                .iter()
+                .find(|(_, _, _, h)| h.index != g.index)
+                .map_or(lay.width, |(_, _, _, h)| h.position.x);
             out.push(Glyph {
                 at: point(x, y + pad + lay.ascent + g.position.y),
                 top: y,
@@ -800,7 +830,31 @@ mod tests {
         let going = halo(&l, &note, 2150. + 600., &ink);
         assert!(going > 0. && going < 0.5, "letting go, ease-out: {going}");
         assert_eq!(halo(&l, &note, 2150. + 1200., &ink), 0.);
-        assert!(busy(&[note.clone()], 3000.) && !busy(&[note], 3400.));
+        assert!(busy(&[note.clone()], 3000., &ink) && !busy(&[note.clone()], 3400., &ink));
+        // Not yet sung: idle, with the wait to its first word less the 50 ms lead.
+        assert!(!busy(&[note.clone()], 900., &ink));
+        assert_eq!(until_busy(&[note.clone()], 900.), Some(50.));
+        assert_eq!(until_busy(&[note], 950.), None);
+    }
+
+    /// The Word highlight: a word lights whole over the fade from when it is reached, a held note
+    /// is no longer split into letters and glows no halo, and the line wants frames until the last
+    /// word's fade is done.
+    #[test]
+    fn whole_words_fade_in_and_hold_no_note() {
+        let ink = Ink { fade: Some(150.), ..ink() };
+        let words = nezabud(2);
+        let refs: Vec<&LyricWord> = words.iter().collect();
+        // 19715 + 75: "обезболы," halfway into its fade, the next word not reached.
+        let (_, spans, halos) = spans(&refs, 19790., true, true, &ink);
+        let shows: Vec<Show> = spans.iter().map(|s| s.show).collect();
+        assert_eq!(shows.len(), 4, "one span a word, held notes included");
+        assert_eq!((shows[0], shows[1], shows[3]), (Show::Lit, Show::Lit, Show::Dim));
+        assert!(matches!(shows[2], Show::Tint(t) if t > 0.5 && t < 1.), "{:?}", shows[2]);
+        assert!(halos.is_empty(), "no halo under a whole word");
+        let last = &words[3];
+        assert!(busy(&words, last.end_ms as f64 + 100., &ink));
+        assert!(!busy(&words, last.end_ms as f64 + 200., &ink));
     }
 
     #[test]

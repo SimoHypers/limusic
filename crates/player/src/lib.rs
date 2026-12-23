@@ -167,6 +167,16 @@ impl Default for Reverb {
     }
 }
 
+/// One way out of this computer for the sound, as mpv lists it (`audio-device-list`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// mpv's name for it (`pipewire/alsa_output.pci-0000_00_1f.3.analog-stereo`,
+    /// `wasapi/{0.0.0.00000000}.{guid}`): what [`Player::set_audio_device`] takes.
+    pub name: String,
+    /// What the system calls it ("Built-in Audio Analog Stereo").
+    pub description: String,
+}
+
 const REVERB_DECAYS: [f64; 6] = [0.4, 0.7, 1.1, 1.8, 3.2, 1.8];
 
 const REVERB_PRESETS: [(&str, &[u8]); 6] = [
@@ -208,6 +218,8 @@ struct Decks {
     /// The volume slider's percent, so a fade can scale the user's own level instead of
     /// overwriting it.
     volume: AtomicI64,
+    /// How far [`Player::duck`] holds the sound under that level, as an amplitude (f64 bits).
+    duck: AtomicU64,
     /// A track is loaded and paused on the idle deck, waiting to be faded in. Published by the
     /// idle deck's own `FileLoaded`, never by `preload`: `loadfile` returns long before mpv has
     /// the stream open, and a fade into a deck that is still opening plays silence over the
@@ -253,6 +265,16 @@ struct Decks {
     /// The native window mpv draws the picture into, 0 for none (the render API). See
     /// [`Player::set_video_window`].
     wid: AtomicI64,
+    /// The output the listener picked (`auto` for the system's default), `None` until a front-end
+    /// picks one: until then nothing here touches mpv's `audio-device`. See
+    /// [`Player::set_audio_device`].
+    audio_device: Mutex<Option<String>>,
+    /// Deck a watches `audio-device-list` from the first pick on, so an output plugged in or out
+    /// is followed ([`follow_audio_device`]). Not before: the watch opens a connection to the
+    /// sound server of its own.
+    devices_watched: std::sync::Once,
+    /// Told when the outputs change or the sound moves to another one.
+    on_devices: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Decks {
@@ -270,6 +292,10 @@ impl Decks {
 
     fn idle_deck(&self) -> usize {
         1 - self.active.load(Ordering::SeqCst)
+    }
+
+    fn ducked(&self) -> f64 {
+        f64::from_bits(self.duck.load(Ordering::Relaxed))
     }
 
     fn crossfade_secs(&self) -> f64 {
@@ -384,12 +410,16 @@ fn new_mpv(cache_dir: &str) -> Result<Mpv, Error> {
     // turns into a skip). Seeking in a long stream is where that bites, because a seek past
     // the cached range opens a *fresh* request and gets no second chance. Issue #188.
     //
-    // The retries are deliberately bounded. `reconnect_delay_max=5` alone means the loop is
-    // infinite (ffmpeg's `reconnect_max_retries` defaults to -1 = unlimited), and a connection
-    // that keeps dying at the same byte offset then hangs the demuxer forever: the app's log
-    // shows "Will reconnect at ..." with repeated audio underruns and never a track-failed
-    // event, so its retry-with-a-fresh-URL recovery never runs and playback is silently dead.
-    // A handful of attempts surfaces the error and lets the app re-resolve (issue #188 followup).
+    // The retries are bounded by `reconnect_delay_max=2`: ffmpeg waits 0 s, 1 s, 3 s... between
+    // attempts and gives up once the next wait would pass the max, so a connection that dies at
+    // the same byte gets two reconnects and then an error instead of "Will reconnect at ..."
+    // forever (issue #188 followup). `reconnect_max_retries` and `reconnect_delay_total_max` only
+    // matter if that max is ever raised. They are FFmpeg 7.1+, so the AppImage's 6.1 logs "Could
+    // not set AVOption" for both (and for `tls_verify`, which mpv adds itself and which goes
+    // unused on the proxy's plain HTTP) and is bounded all the same. An mpv built with libcurl
+    // (0.42+) reads HTTP itself, ignores all of these, and gives up after five quick retries.
+    // Either way mpv ends the file as a normal EOF, so the app gets TrackEnded, not TrackFailed.
+    // `a_connection_dying_at_the_same_byte_ends_the_track` checks this.
     //
     // `short_seek_size=1` disables ffmpeg's "soft-seek" optimization. When a seek lands within
     // `short_seek` bytes of the end of the current response range, the HTTP reader drains the
@@ -493,6 +523,7 @@ impl Player {
             manual_fade_paused: AtomicBool::new(false),
             manual_fade_url: Mutex::new(None),
             volume: AtomicI64::new(100),
+            duck: AtomicU64::new(1f64.to_bits()),
             preloaded: AtomicBool::new(false),
             preload_gen: AtomicU64::new(0),
             preload_armed: AtomicU64::new(0),
@@ -508,6 +539,9 @@ impl Player {
             video_visible: AtomicBool::new(false),
             on_new_deck: OnceLock::new(),
             wid: AtomicI64::new(0),
+            audio_device: Mutex::new(None),
+            devices_watched: std::sync::Once::new(),
+            on_devices: OnceLock::new(),
         });
         spawn_deck_events(&a, 0, decks.clone())?;
         Ok(Player { decks, events: Some(rx) })
@@ -534,8 +568,18 @@ impl Player {
                 tracing::warn!(error = %e, "video: the crossfade deck refused the video window");
             }
         }
+        // The output deck a plays through, when one was picked: a deck is born on `auto`. Copied
+        // and published under the pick's lock, which [`follow_audio_device`] holds while it moves
+        // the decks, so a pick made meanwhile reaches this deck too.
+        let pick = self.decks.audio_device.lock().unwrap();
+        if pick.is_some() {
+            if let Ok(d) = self.decks.a.get_property::<String>("audio-device") {
+                let _ = m.set_property("audio-device", d.as_str());
+            }
+        }
         spawn_deck_events(&m, deck, self.decks.clone())?;
         let _ = self.decks.b.set(m);
+        drop(pick);
         if let Some(wake) = self.decks.on_new_deck.get() {
             wake();
         }
@@ -887,6 +931,20 @@ impl Player {
         Ok(())
     }
 
+    /// [`Self::clear_playlist`] for a track that should be the last one heard. False when nothing
+    /// was dropped: mid-fade with nothing held back, the lookahead the app knows of can be the
+    /// very track fading in, whose `TrackEnded` it has not handled yet.
+    pub fn drop_next(&self) -> bool {
+        {
+            let mut pending = self.decks.pending.lock().unwrap();
+            if self.decks.fading.load(Ordering::Acquire) {
+                return pending.take().is_some();
+            }
+        }
+        let _ = self.clear_playlist();
+        true
+    }
+
     /// Stop playback outright and empty the playlist: mpv goes idle and stays there.
     ///
     /// Not [`Self::clear_playlist`], which keeps the entry mpv is on. This exists for the audio
@@ -1011,16 +1069,74 @@ impl Player {
     /// onto a 60 dB loudness range instead (see [`perceptual_to_mpv`]), so steps stay roughly
     /// the same size and the bottom of the slider is actually quiet rather than just near-floor.
     pub fn set_volume(&self, volume: i64) -> Result<(), Error> {
-        self.mpv().set_property("volume", perceptual_to_mpv(volume))?;
+        self.mpv().set_property("volume", fade_volume(volume, self.decks.ducked()))?;
         // Remembered because a crossfade scales it on both decks, and because the deck that
         // fades in is not the one this was last set on.
         self.decks.volume.store(volume, Ordering::Relaxed);
         Ok(())
     }
 
+    /// Hold the sound at `amp` (0 to 1, an amplitude) of the listener's level, which stays as set
+    /// and as read; 1 lets go. A crossfade under way takes it at its next step.
+    pub fn duck(&self, amp: f64) {
+        self.decks.duck.store(amp.to_bits(), Ordering::Relaxed);
+        // Under the lock a fade ends under: either `finish_fade` reads this, or it is written here.
+        let _swap = self.decks.pending.lock().unwrap();
+        if !self.is_crossfading() {
+            // Not through `set_volume`, which would store back a level the listener just changed.
+            let _ = self.mpv().set_property("volume", fade_volume(self.volume(), amp));
+        }
+    }
+
     /// Current volume level (0-100).
     pub fn volume(&self) -> i64 {
         self.decks.volume.load(Ordering::Relaxed)
+    }
+
+    /// The outputs of the sound system in use (PipeWire, WASAPI, Core Audio), without mpv's
+    /// `auto`, which is the system's default. Empty when mpv cannot list them.
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        let mpv = self.mpv();
+        let driver = mpv.get_property::<String>("current-ao").ok();
+        device_list(mpv).map_or_else(Vec::new, |all| outputs(&all, driver.as_deref()))
+    }
+
+    /// Play through `name` (one of [`Self::audio_devices`]), or the system's default with `None`.
+    /// The pick holds while its output is unplugged: the sound goes to the system's default
+    /// meanwhile and comes back when it is plugged in again, where an mpv told to use a missing
+    /// output would have nothing to play through. Only a pick changes the output, so a front-end
+    /// that never calls this plays exactly as before. Returns at once, so a window can call it:
+    /// the decks move on a thread of their own, to the latest pick whatever order those run in.
+    pub fn set_audio_device(&self, name: Option<&str>) {
+        *self.decks.audio_device.lock().unwrap() = Some(name.unwrap_or("auto").to_owned());
+        let a = &self.decks.a;
+        self.decks.devices_watched.call_once(|| {
+            // Raw: the deck's `EventContext` lives on its event thread. mpv allows this from any
+            // thread, and the change arrives there as an event ([`event_loop`]).
+            let rc = unsafe {
+                libmpv2_sys::mpv_observe_property(
+                    a.ctx.as_ptr(),
+                    DEVICES_REPLY,
+                    c"audio-device-list".as_ptr(),
+                    libmpv2::mpv_format::String,
+                )
+            };
+            if rc < 0 {
+                tracing::warn!(rc, "mpv will not report outputs plugged in or out");
+            }
+        });
+        follow_soon(&self.decks);
+    }
+
+    /// The output picked with [`Self::set_audio_device`], `None` for the system's default.
+    pub fn audio_device(&self) -> Option<String> {
+        self.decks.audio_device.lock().unwrap().clone().filter(|d| d != "auto")
+    }
+
+    /// `f` runs, on a thread of its own, whenever the outputs change or the sound moves to another
+    /// one. Once; a second call is ignored.
+    pub fn on_audio_devices(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.decks.on_devices.set(Box::new(f));
     }
 
     /// Route the audio bytes through a proxy (the app's `proxy` setting). Call before the first
@@ -1526,6 +1642,12 @@ fn event_loop(mut ev: EventContext, deck: usize, decks: Arc<Decks>) {
                         idle = i;
                         None
                     }
+                    // An output plugged in or out (watched once a front-end picked one). Off this
+                    // thread: following it sets properties on both decks.
+                    Event::PropertyChange { name: "audio-device-list", .. } => {
+                        follow_soon(&decks);
+                        None
+                    }
                     // mpv's own log, at whatever level `request_mpv_log` asked for. Its `prefix`
                     // is the subsystem ("mkv", "ffmpeg/demuxer", "cplayer"), which is the part
                     // that says where a stall is.
@@ -1663,6 +1785,93 @@ const MIN_MANUAL_FADE: f64 = 0.2;
 /// Properties a fresh deck has to inherit from the one playing. mpv keeps these per instance, so
 /// a preload that skipped them would stream past the user's proxy, without their headers, at 1x,
 /// with no loudness gain and no pitch shift.
+/// The observer id of deck a's `audio-device-list` (the deck's own are 0 to 5).
+const DEVICES_REPLY: u64 = 6;
+
+/// mpv's `audio-device-list`, every driver's outputs; `None` when it could not be read.
+fn device_list(mpv: &Mpv) -> Option<Vec<AudioDevice>> {
+    let list = mpv.get_property::<MpvNode>("audio-device-list").ok()?.array()?;
+    Some(
+        list.filter_map(|entry| {
+            let (mut name, mut description) = (None, None);
+            for (k, v) in entry.map()? {
+                match k.as_str() {
+                    "name" => name = v.str().map(str::to_owned),
+                    "description" => description = v.str().map(str::to_owned),
+                    _ => {}
+                }
+            }
+            let name = name?;
+            let description = description.filter(|d| !d.is_empty()).unwrap_or(name.clone());
+            Some(AudioDevice { name, description })
+        })
+        .collect(),
+    )
+}
+
+/// The outputs worth offering out of mpv's list: those of the driver playing (`current-ao`), or
+/// of the first driver that lists any while nothing has played. mpv lists every driver it was
+/// built with, so PipeWire's two outputs came with the same two again through PulseAudio and 30
+/// ALSA plugins; `auto` and a driver's bare "Default" entry are the system's default, which the
+/// front-end offers itself.
+// shortcut: on a system with ALSA alone its plugins (rate converters, upmix) are listed too;
+// filter them when someone runs without PipeWire or PulseAudio.
+fn outputs(all: &[AudioDevice], driver: Option<&str>) -> Vec<AudioDevice> {
+    let prefix = |d: &AudioDevice| d.name.split_once('/').map(|(p, _)| p.to_owned());
+    let listed = |p: &str| all.iter().any(|d| prefix(d).as_deref() == Some(p));
+    let Some(driver) =
+        driver.filter(|d| listed(d)).map(str::to_owned).or_else(|| all.iter().find_map(prefix))
+    else {
+        return Vec::new();
+    };
+    all.iter().filter(|d| prefix(d).as_deref() == Some(driver.as_str())).cloned().collect()
+}
+
+/// The output to play through for the pick `wanted`: itself while it is there, else the system's
+/// default.
+fn device_target<'a>(wanted: &'a str, present: &[AudioDevice]) -> &'a str {
+    if present.iter().any(|d| d.name == wanted) {
+        wanted
+    } else {
+        "auto"
+    }
+}
+
+/// [`follow_audio_device`] on a thread of its own: it sets properties on both decks.
+fn follow_soon(decks: &Arc<Decks>) {
+    let decks = decks.clone();
+    let _ = std::thread::Builder::new()
+        .name("mpv-outputs".into())
+        .spawn(move || follow_audio_device(&decks));
+}
+
+/// Put every deck on the output the pick asks for now, and tell the front-end. Nothing without a
+/// pick, and nothing when the list cannot be read (a pick is never dropped on a failed read). The
+/// pick stays locked until the decks are moved, so two of these in flight cannot leave them on the
+/// older pick.
+fn follow_audio_device(decks: &Decks) {
+    let pick = decks.audio_device.lock().unwrap();
+    let Some(wanted) = pick.as_deref() else { return };
+    let mpv = decks.active_mpv();
+    let Some(all) = device_list(mpv) else { return };
+    // Against every driver's list, not the one playing: a pick that comes back after the sound
+    // fell back to another driver is still found.
+    let to = device_target(wanted, &all);
+    for deck in [Some(&decks.a), decks.b.get()].into_iter().flatten() {
+        // Setting it reopens the output (mpv's `reload_audio_output`), a short gap: only on a
+        // change.
+        if deck.get_property::<String>("audio-device").ok().as_deref() != Some(to) {
+            if let Err(e) = deck.set_property("audio-device", to) {
+                tracing::warn!(error = %e, "mpv refused the output");
+            }
+        }
+    }
+    drop(pick);
+    if let Some(f) = decks.on_devices.get() {
+        f();
+    }
+}
+
 const INHERITED: [&str; 5] = ["user-agent", "http-header-fields", "http-proxy", "speed", "af"];
 
 /// The per-track headers, on `mpv`. A manual change sets them on the deck it is fading into.
@@ -1899,7 +2108,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         // Nothing is being heard, so there is nothing to ramp: get the old track off the output
         // and leave the new one paused at full level, where it was loaded.
         tracing::info!(from, "switching decks to a paused track");
-        if let Some(url) = finish_fade(decks, &out, &incoming, true) {
+        if let Some(url) = finish_fade(decks, &out, &incoming, None) {
             preload_pending(decks, url);
         }
         return;
@@ -1909,14 +2118,12 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
     let spawned = std::thread::Builder::new().name("mpv-crossfade".into()).spawn(move || {
         let (decks, out, incoming) = (ramp, fade_out, fade_in);
         let started = std::time::Instant::now();
-        let mut cancelled = false;
-        loop {
+        let full = loop {
             std::thread::sleep(FADE_STEP);
             // A pause, a seek or a skip landed. Stop writing volumes: by now one of these decks
             // is holding a track nobody asked for.
             if decks.fade_gen.load(Ordering::SeqCst) != gen {
-                cancelled = true;
-                break;
+                break None;
             }
             // How far along the fade should be by now, read off the clock rather than counted in
             // steps. A volume write can stall behind the deck's audio thread (400 ms measured,
@@ -1925,15 +2132,16 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
             let done = ramp_progress(started.elapsed(), fade);
             let turn = done * std::f64::consts::FRAC_PI_2;
             let vol = decks.volume.load(Ordering::Relaxed);
-            let _ = out.set_property("volume", fade_volume(vol, turn.cos()));
-            let _ = incoming.set_property("volume", fade_volume(vol, turn.sin()));
+            let duck = decks.ducked();
+            let _ = out.set_property("volume", fade_volume(vol, turn.cos() * duck));
+            let _ = incoming.set_property("volume", fade_volume(vol, turn.sin() * duck));
             if done >= 1.0 {
-                break;
+                break Some(duck);
             }
-        }
+        };
         // A lookahead that arrived mid-fade was held back rather than loaded over the track that
         // was still fading out. Now there is a free deck for it.
-        if let Some(url) = finish_fade(&decks, &out, &incoming, cancelled) {
+        if let Some(url) = finish_fade(&decks, &out, &incoming, full) {
             preload_pending(&decks, url);
         }
     });
@@ -1943,7 +2151,7 @@ fn start_crossfade(decks: &Arc<Decks>, from: usize, t: Transition) {
         // over instead of fading, rather than playing the rest of the song at the silence it was
         // preloaded with.
         tracing::warn!(error = %e, "couldn't spawn the crossfade thread");
-        if let Some(url) = finish_fade(decks, &out, &incoming, true) {
+        if let Some(url) = finish_fade(decks, &out, &incoming, None) {
             preload_pending(decks, url);
         }
     }
@@ -1965,9 +2173,10 @@ fn preload_pending(decks: &Arc<Decks>, url: String) {
 /// End a fade, however it ended. Stops the deck that was going out and puts its volume back where
 /// the user has it, so it is ready to be the next preload.
 ///
-/// A `cancelled` fade also has to bring the *incoming* deck up to full level: it was cut mid-ramp
-/// and it is the one the user is listening to. Without that, skipping one second into a five
-/// second fade leaves the new track at a third of its volume, swelling for the next four seconds.
+/// `full` is the [`Player::duck`] the ramp left the *incoming* deck at full level under, None for a
+/// fade cut short. That one has to be brought up here: it was cut mid-ramp and it is the one the
+/// user is listening to. Without that, skipping one second into a five second fade leaves the new
+/// track at a third of its volume, swelling for the next four seconds.
 ///
 /// Returns a lookahead that arrived mid-fade, if one did. Clearing `fading` and taking `pending`
 /// happen under the same lock that [`Player::enqueue`] reads `fading` under, so a URL can't slip
@@ -1976,15 +2185,16 @@ fn finish_fade(
     decks: &Decks,
     out: &Arc<Mpv>,
     incoming: &Arc<Mpv>,
-    cancelled: bool,
+    full: Option<f64>,
 ) -> Option<String> {
     let vol = decks.volume.load(Ordering::Relaxed);
     let _ = out.command("stop", &[]);
     let _ = out.set_property("volume", perceptual_to_mpv(vol));
-    if cancelled {
-        let _ = incoming.set_property("volume", perceptual_to_mpv(vol));
-    }
     let mut pending = decks.pending.lock().unwrap();
+    let duck = decks.ducked();
+    if full != Some(duck) {
+        let _ = incoming.set_property("volume", fade_volume(vol, duck));
+    }
     decks.fading.store(false, Ordering::Release);
     pending.take()
 }
@@ -2101,7 +2311,8 @@ mod tests {
         }
     }
     use super::{
-        af_chain, is_ao_init_failed, loadfile_args, loop_wrapped, perceptual_to_mpv, quoted,
+        af_chain, fade_volume, is_ao_init_failed, loadfile_args, loop_wrapped, perceptual_to_mpv,
+        quoted,
     };
 
     #[test]
@@ -2241,16 +2452,9 @@ mod tests {
         // Without this ffmpeg soft-seeks (drains the response body) instead of opening a new
         // connection, which stalls a deep seek in a long stream (issue #188).
         assert!(lavf.contains("short_seek_size=1"), "soft-seek guard missing: {lavf}");
-        // The retries have to be *bounded*. `reconnect_delay_max=5` alone is an infinite loop
-        // (ffmpeg's `reconnect_max_retries` defaults to -1): a connection that dies at the same
-        // byte offset hangs the demuxer forever and the app's track-failed recovery never runs
-        // (issue #188: "Will reconnect at ..." with audio underruns and no error). A cap is what
-        // turns that into an error the app can recover from instead of a silent stall.
-        assert!(lavf.contains("reconnect_max_retries"), "retry cap missing: {lavf}");
-        assert!(
-            !lavf.contains("reconnect_max_retries=-1"),
-            "retry cap must not be unlimited: {lavf}"
-        );
+        // What bounds the retries on every FFmpeg, the AppImage's 6.1 included (issue #188):
+        // see `new_mpv` and `a_connection_dying_at_the_same_byte_ends_the_track`.
+        assert!(lavf.contains("reconnect_delay_max=2"), "retry bound missing: {lavf}");
 
         // The proxy has to reach the audio bytes, not just the API calls (#241), and a proxy mpv
         // takes but ffmpeg ignores is worse than none: it looks applied and streams direct.
@@ -2900,6 +3104,49 @@ mod tests {
     }
 
     #[test]
+    fn the_last_track_drops_what_waits_behind_a_fade_but_not_the_fade() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        assert!(p.drop_next());
+        p.decks.fading.store(true, super::Ordering::Release);
+        assert!(!p.drop_next(), "the lookahead may be the track fading in");
+        *p.decks.pending.lock().unwrap() = Some("next".into());
+        assert!(p.drop_next());
+        assert!(p.decks.pending.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_fade_that_ends_as_the_duck_lifts_leaves_the_new_track_at_full_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        p.set_volume(80).unwrap();
+        p.duck(0.5);
+        // The ramp's last step, then a duck lifted before the fade is over.
+        p.decks.fading.store(true, super::Ordering::Release);
+        p.duck(1.);
+        let live = p.mpv().clone();
+        super::finish_fade(&p.decks, &p.idle_mpv().unwrap(), &live, Some(0.5));
+        let heard = live.get_property::<f64>("volume").unwrap();
+        assert!((heard - perceptual_to_mpv(80)).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_ducked_sound_keeps_the_listeners_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = super::Player::new(dir.path().to_str().unwrap()).unwrap();
+        let heard = || p.mpv().get_property::<f64>("volume").unwrap();
+        p.set_volume(80).unwrap();
+        p.duck(0.5);
+        assert!((heard() - fade_volume(80, 0.5)).abs() < 0.01);
+        // Changed on the way down: the new level, as far down as it was.
+        p.set_volume(40).unwrap();
+        assert!((heard() - fade_volume(40, 0.5)).abs() < 0.01);
+        p.duck(1.);
+        assert!((heard() - perceptual_to_mpv(40)).abs() < 0.01);
+        assert_eq!(p.volume(), 40);
+    }
+
+    #[test]
     fn volume_curve() {
         let db = |s| 60.0 * (perceptual_to_mpv(s) / 100.0).log10();
         assert_eq!(perceptual_to_mpv(0), 0.0); // hard mute, not just very quiet
@@ -2911,6 +3158,51 @@ mod tests {
         // Monotonic, and finer steps at the loud end than the quiet one.
         assert!((1..=100).all(|s| perceptual_to_mpv(s) > perceptual_to_mpv(s - 1)));
         assert!(db(100) - db(99) < db(2) - db(1));
+    }
+
+    /// mpv's list as this desktop gives it (PipeWire, mpv 0.42), trimmed.
+    fn listed() -> Vec<super::AudioDevice> {
+        [
+            ("auto", "Autoselect device"),
+            ("pipewire", "Default (pipewire)"),
+            ("pipewire/alsa_output.analog-stereo", "Built-in Audio Analog Stereo"),
+            ("pipewire/alsa_output.hdmi-stereo", "GP106 Digital Stereo (HDMI)"),
+            ("pulse/alsa_output.analog-stereo", "Built-in Audio Analog Stereo"),
+            ("alsa", "Default (alsa)"),
+            ("alsa/lavrate", "Rate Converter Plugin"),
+            ("jack", "Default (jack)"),
+        ]
+        .into_iter()
+        .map(|(n, d)| super::AudioDevice { name: n.into(), description: d.into() })
+        .collect()
+    }
+
+    #[test]
+    fn only_the_driver_playing_offers_its_outputs() {
+        let names = |driver| {
+            super::outputs(&listed(), driver).into_iter().map(|d| d.name).collect::<Vec<_>>()
+        };
+        let pw = ["pipewire/alsa_output.analog-stereo", "pipewire/alsa_output.hdmi-stereo"];
+        // Nothing played yet: the first driver with outputs, without `auto` or its bare default.
+        assert_eq!(names(None), pw);
+        assert_eq!(names(Some("pipewire")), pw);
+        // mpv fell back to PulseAudio: its outputs, not PipeWire's.
+        assert_eq!(names(Some("pulse")), ["pulse/alsa_output.analog-stereo"]);
+        // A null output (the crossfade deck before its fade) lists nothing of its own.
+        assert_eq!(names(Some("null")), pw);
+        assert!(super::outputs(&[], None).is_empty());
+    }
+
+    #[test]
+    fn an_unplugged_pick_plays_through_the_default_until_it_is_back() {
+        let all = listed();
+        let hdmi = "pipewire/alsa_output.hdmi-stereo";
+        assert_eq!(super::device_target(hdmi, &all), hdmi);
+        assert_eq!(super::device_target("pipewire/bluez_output.headphones", &all), "auto");
+        assert_eq!(super::device_target("auto", &all), "auto");
+        // Found through any driver, so a pick returns even when the sound fell back to another.
+        let pulse = "pulse/alsa_output.analog-stereo";
+        assert_eq!(super::device_target(pulse, &all), pulse);
     }
 
     #[test]
@@ -2968,6 +3260,90 @@ mod tests {
 
         p.pause().unwrap();
         until(|e| matches!(e, PlayerEvent::Paused(true)));
+    }
+
+    /// A connection that dies at the same byte every time must end the track, not reconnect
+    /// forever (#188). The AppImage's FFmpeg 6.1 has no `reconnect_max_retries`, so run this
+    /// against its libs too: `LD_LIBRARY_PATH=<extracted AppImage>/usr/lib cargo test -p player
+    /// a_connection_dying`.
+    #[test]
+    fn a_connection_dying_at_the_same_byte_ends_the_track() {
+        use super::{Player, PlayerEvent};
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        // Ten seconds of 8 kHz silence, cut after about one. Like the audio proxy: a length, byte
+        // ranges, and every connection (the first and each reconnect) closed at `DROP`.
+        const DROP: usize = 16_000;
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::new(&mut wav, spec).unwrap();
+        (0..80_000).for_each(|_| w.write_sample(0i16).unwrap());
+        w.finalize().unwrap();
+        let wav = Arc::new(wav.into_inner());
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.wav", server.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        std::thread::spawn(move || {
+            for mut conn in server.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut head = Vec::new();
+                let mut byte = [0u8];
+                while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let start = head
+                    .split("range: bytes=")
+                    .nth(1)
+                    .and_then(|r| r.split('-').next()?.parse::<usize>().ok());
+                let from = start.unwrap_or(0);
+                let total = wav.len();
+                let status = if start.is_some() { "206 Partial Content" } else { "200 OK" };
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 {status}\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n\
+                     Content-Length: {}\r\nContent-Range: bytes {from}-{}/{total}\r\n\r\n",
+                    total - from,
+                    total - 1,
+                );
+                let _ = conn.write_all(wav.get(from..DROP).unwrap_or_default());
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Player::new(dir.path().to_str().unwrap()).expect("libmpv");
+        p.mpv().set_property("ao", "null").unwrap();
+        let mut rx = p.take_events().unwrap();
+        p.load(&url, &Default::default(), None, None, false).unwrap();
+        let _ = p.play();
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            match rx.try_recv() {
+                Ok(e @ (PlayerEvent::TrackEnded | PlayerEvent::TrackFailed(_))) => break e,
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "still reconnecting after 20 s, {} requests",
+                requests.load(Ordering::SeqCst)
+            );
+        };
+        // Three through ffmpeg's reader (the first, then reconnects after 0 and 1 s; the next wait,
+        // 3 s, is past `reconnect_delay_max=2`), six through an mpv built with libcurl.
+        let n = requests.load(Ordering::SeqCst);
+        assert!(n <= 8, "{n} requests before {ended:?}");
     }
 
     /// A resume rides `loadfile`'s `start=`, whose position in the argument list moved in mpv

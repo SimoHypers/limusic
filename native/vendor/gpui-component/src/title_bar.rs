@@ -44,6 +44,8 @@ pub struct TitleBar {
     style: StyleRefinement,
     children: SmallVec<[AnyElement; 1]>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
+    // LIMUSIC: whether to draw the window buttons (see `window_controls`).
+    window_controls: bool,
 }
 
 impl TitleBar {
@@ -53,7 +55,15 @@ impl TitleBar {
             style: StyleRefinement::default(),
             children: SmallVec::new(),
             on_close_window: None,
+            window_controls: true,
         }
+    }
+
+    // LIMUSIC: a Windows window made with the system's caption reports nothing that says so, so
+    // the app tells the bar to leave out its own buttons (Linux reads the decorations below).
+    pub fn window_controls(mut self, show: bool) -> Self {
+        self.window_controls = show;
+        self
     }
 
     /// Returns the default title bar options for compatible with the [`crate::TitleBar`].
@@ -405,8 +415,10 @@ impl RenderOnce for TitleBar {
                         })
                         .children(self.children),
                 )
-                .child(WindowControls {
-                    on_close_window: self.on_close_window,
+                .when(self.window_controls, |this| {
+                    this.child(WindowControls {
+                        on_close_window: self.on_close_window,
+                    })
                 }),
         )
     }

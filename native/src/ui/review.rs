@@ -155,6 +155,8 @@ pub(super) struct ReviewPage {
     load_error: Option<String>,
     filter: Filter,
     queue: ListState,
+    /// The revisions `queue` has rows for, `None` for the one that loads more.
+    listed: Vec<Option<i64>>,
     open: Option<QueueItem>,
     detail: Option<Arc<Revision>>,
     detail_error: Option<String>,
@@ -264,6 +266,7 @@ impl ReviewPage {
             load_error: None,
             filter: Filter::All,
             queue: ListState::new(0, ListAlignment::Top, px(600.)),
+            listed: Vec::new(),
             open: None,
             detail: None,
             detail_error: None,
@@ -310,6 +313,7 @@ impl ReviewPage {
         if let Some(rev) = FIXED.take() {
             let at = self.items.iter().position(|i| i.revision == rev);
             model::without(&mut self.items, rev);
+            self.relist();
             self.decided += 1;
             if self.open.as_ref().is_some_and(|o| o.revision == rev) {
                 self.open_after(at.unwrap_or(0), cx);
@@ -412,7 +416,10 @@ impl ReviewPage {
                     let a = a.filter(|a| !a.anonymous);
                     this.allowed = a.as_ref().is_some_and(|a| a.can_review);
                     this.lead = a.is_some_and(|a| matches!(a.role.as_str(), "admin" | "lead"));
-                    if this.allowed {
+                    if this.allowed && !this.items.is_empty() {
+                        // Back from the editor: the pages already loaded stay.
+                        this.refresh(cx);
+                    } else if this.allowed {
                         this.load(false, cx);
                     } else {
                         this.loading = false;
@@ -514,18 +521,19 @@ impl ReviewPage {
         (0..self.items.len()).filter(|&i| self.filter.takes(&self.items[i].kind)).collect()
     }
 
+    /// The rows again, the list kept where it is scrolled.
     fn relist(&mut self) {
-        let n = self.visible().len() + usize::from(self.next.is_some());
-        if n != self.queue.item_count() {
-            self.queue.reset(n);
-        } else {
-            self.queue.remeasure();
-        }
+        let mut rows: Vec<Option<i64>> =
+            self.visible().into_iter().map(|i| Some(self.items[i].revision)).collect();
+        rows.extend(self.next.map(|_| None));
+        model::relist(&self.queue, &self.listed, &rows);
+        self.listed = rows;
     }
 
     fn set_filter(&mut self, f: Filter, cx: &mut Context<Self>) {
         self.filter = f;
-        self.queue.reset(self.visible().len() + usize::from(self.next.is_some()));
+        self.relist();
+        self.queue.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
         cx.notify();
     }
 
@@ -607,7 +615,7 @@ impl ReviewPage {
                 }
                 match r {
                     // The list was a few seconds old and another reviewer got there first.
-                    Ok(r) if !model::reviewable(&r.kind, &r.status) => this.gone(id, cx),
+                    Ok(r) if !model::reviewable(&item, &r.status) => this.gone(id, cx),
                     Ok(r) => {
                         this.detail = Some(Arc::new(r));
                         this.prepare(cx);
@@ -931,7 +939,11 @@ impl ReviewPage {
         self.relist();
         let reason = p.reason.clone().unwrap_or_default();
         self.reason.update(cx, |s, cx| s.set_value(reason, window, cx));
+        let back = self.listed.iter().position(|r| *r == Some(p.row.revision));
         self.open_item(p.row, cx);
+        if let Some(at) = back {
+            self.queue.scroll_to_reveal_item(at);
+        }
         self.rejecting = p.verdict == Verdict::Reject;
         cx.notify();
     }

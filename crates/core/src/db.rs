@@ -373,6 +373,9 @@ impl Db {
         if let Err(e) = listen_origin(&mut conn) {
             tracing::warn!(error = %e, "adding the play origin failed, will retry");
         }
+        if let Err(e) = listen_received_once(&mut conn) {
+            tracing::warn!(error = %e, "folding plays synced twice failed, will retry");
+        }
         // The lyric editor played through the counted player, so every loop over a line while
         // syncing added to the song's time and the Recap filled up with the songs being synced.
         // One play can't be heard for longer than the song, so cap the rows already written.
@@ -1066,14 +1069,19 @@ impl Db {
         )
     }
 
-    /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play it sent
-    /// before keeps its longest time, and a song this device knows keeps its own metadata. False
-    /// when nothing was saved, so the caller doesn't move its cursor past the batch.
+    /// Plays a linked device sent, as `(video_id, played_at, secs, song_json)`. A play already
+    /// received, from this device id or an older one (`listen_received_once`), keeps its longest
+    /// time, and a song this device knows keeps its own metadata. False when nothing was saved, so
+    /// the caller doesn't move its cursor past the batch.
     pub fn save_received_listens(
         &self,
         origin: &str,
         plays: &[(String, i64, i64, String)],
     ) -> bool {
+        // '' is this device's own plays.
+        if origin.is_empty() {
+            return false;
+        }
         let mut conn = self.0.lock().unwrap();
         let Ok(tx) = conn.transaction() else { return false };
         let saved = plays.iter().try_for_each(|(video_id, played_at, secs, json)| {
@@ -1083,7 +1091,7 @@ impl Db {
             )?;
             tx.execute(
                 "INSERT INTO listens(origin, video_id, played_at, secs) VALUES(?1, ?2, ?3, ?4)
-                 ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                 ON CONFLICT DO UPDATE SET secs = max(secs, excluded.secs)",
                 rusqlite::params![origin, video_id, played_at, secs],
             )
             .map(drop)
@@ -1211,6 +1219,19 @@ impl Db {
         }
     }
 
+    /// The song `video_id` as the `SongItem` JSON it was last played as, if it ever was here.
+    pub fn heard_song(&self, video_id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row("SELECT song_json FROM listen_songs WHERE video_id = ?1", [video_id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     /// Every song heard off the album `album_id`, as the `SongItem` JSON it was last played as. All
     /// that is left of an album YouTube took down is what we kept of it (#797).
     pub fn album_listens(&self, album_id: &str) -> Vec<String> {
@@ -1229,14 +1250,35 @@ impl Db {
     pub fn move_listens(&self, moves: &[(String, String, String)]) {
         let mut conn = self.0.lock().unwrap();
         let Ok(tx) = conn.transaction() else { return };
-        let moved = moves.iter().try_for_each(|(from, to, json)| {
-            tx.execute("UPDATE listens SET video_id = ?2 WHERE video_id = ?1", [from, to])?;
-            tx.execute(
-                "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
-                [to, json],
-            )?;
-            tx.execute("DELETE FROM listen_songs WHERE video_id = ?1", [from]).map(drop)
-        });
+        // Two rows are one play when they start in the same second and are both ours or both
+        // received (`listens_play`, `listens_received`): fold those into the `to` row first.
+        let same = "o.played_at = listens.played_at
+            AND (o.origin = listens.origin OR (o.origin != '' AND listens.origin != ''))";
+        let moved =
+            moves.iter().filter(|(from, to, _)| from != to).try_for_each(|(from, to, json)| {
+                tx.execute(
+                    &format!(
+                        "UPDATE listens SET secs = max(secs, (SELECT max(o.secs) FROM listens o
+                         WHERE o.video_id = ?1 AND {same}))
+                     WHERE video_id = ?2 AND EXISTS (SELECT 1 FROM listens o
+                         WHERE o.video_id = ?1 AND {same})"
+                    ),
+                    [from, to],
+                )?;
+                tx.execute(
+                    &format!(
+                    "DELETE FROM listens WHERE video_id = ?1 AND EXISTS (SELECT 1 FROM listens o
+                         WHERE o.video_id = ?2 AND {same})"
+                ),
+                    [from, to],
+                )?;
+                tx.execute("UPDATE listens SET video_id = ?2 WHERE video_id = ?1", [from, to])?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO listen_songs(video_id, song_json) VALUES(?1, ?2)",
+                    [to, json],
+                )?;
+                tx.execute("DELETE FROM listen_songs WHERE video_id = ?1", [from]).map(drop)
+            });
         // A failure drops `tx`, which rolls the whole move back.
         if moved.is_ok() {
             let _ = tx.commit();
@@ -1348,6 +1390,7 @@ impl Db {
         let _ = conn.execute("DELETE FROM playlist_track WHERE playlist_id = ?1", [playlist_id]);
         let _ = crate::recents::forget_in(&conn, playlist_id);
         let _ = crate::shortcuts::forget_in(&conn, playlist_id);
+        let _ = crate::folders::forget_in(&conn, playlist_id);
     }
 
     /// Drop every playlist the crawl no longer saw: deleted, unsaved, or no longer owned. An
@@ -1515,13 +1558,12 @@ impl Db {
         Ok(added)
     }
 
-    /// Reorder a track within the playlist by moving `row` before `before` (or at the end if `None`),
-    /// rewriting all positions sequentially and updating the playlist's `updated_at` timestamp.
-    pub fn move_local_playlist_track(
+    /// Move rows within the playlist, in order: each `(row, before)` goes in front of `before`, or
+    /// to the end with none. All or nothing: a row that is gone moves none of them.
+    pub fn move_local_playlist_tracks(
         &self,
         id: i64,
-        row: i64,
-        before: Option<i64>,
+        moves: &[(i64, Option<i64>)],
         now: i64,
     ) -> rusqlite::Result<()> {
         let mut conn = self.0.lock().unwrap();
@@ -1533,40 +1575,27 @@ impl Db {
             let rows = stmt.query_map([id], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<i64>>>()?
         };
-
-        let idx = match ids.iter().position(|&x| x == row) {
-            Some(i) => i,
-            None => return Err(rusqlite::Error::QueryReturnedNoRows),
-        };
-        ids.remove(idx);
-
-        match before {
-            Some(b) => {
-                let target_idx = match ids.iter().position(|&x| x == b) {
-                    Some(i) => i,
-                    None => return Err(rusqlite::Error::QueryReturnedNoRows),
-                };
-                ids.insert(target_idx, row);
-            }
-            None => {
-                ids.push(row);
-            }
+        let gone = || rusqlite::Error::QueryReturnedNoRows;
+        for (row, before) in moves {
+            let at = ids.iter().position(|x| x == row).ok_or_else(gone)?;
+            ids.remove(at);
+            let to = match before {
+                Some(b) => ids.iter().position(|x| x == b).ok_or_else(gone)?,
+                None => ids.len(),
+            };
+            ids.insert(to, *row);
         }
-
         for (pos, track_id) in ids.iter().enumerate() {
             tx.execute(
                 "UPDATE local_playlist_tracks SET pos = ?1 WHERE id = ?2",
                 rusqlite::params![pos as i64, track_id],
             )?;
         }
-
         tx.execute(
             "UPDATE local_playlists SET updated_at = ?1 WHERE id = ?2",
             rusqlite::params![now, id],
         )?;
-
-        tx.commit()?;
-        Ok(())
+        tx.commit()
     }
 
     /// Put the playlist's rows in this order (row ids). Scoped to the playlist like the removal.
@@ -1838,6 +1867,33 @@ fn listen_origin(conn: &mut Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// A linked device gets a new id each time the link is made again, and resends its whole history
+/// under it, so the same play arrived once per link and the stats counted it that many times.
+/// Received plays are one row per `(video_id, played_at)` whatever device id brought them, the
+/// longest kept. Own plays stay apart: the same song can start in the same second on two devices.
+/// Done once the index exists; one transaction, so a failure leaves the table as it was.
+fn listen_received_once(conn: &mut Connection) -> rusqlite::Result<()> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'listens_received')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "DELETE FROM listens WHERE origin != '' AND id NOT IN (
+             SELECT id FROM (
+                 SELECT id, row_number() OVER (
+                     PARTITION BY video_id, played_at ORDER BY secs DESC, id DESC) AS n
+                 FROM listens WHERE origin != '')
+             WHERE n = 1);
+         CREATE UNIQUE INDEX listens_received ON listens(video_id, played_at) WHERE origin != '';",
+    )?;
+    tx.commit()
+}
+
 /// #396: fold On Repeat's old `plays` table into `listens` + `listen_songs` and drop it. Nothing to
 /// do once it's gone, which is every launch but the first (see the call in `open`).
 fn migrate_plays(conn: &mut Connection) -> rusqlite::Result<()> {
@@ -1946,6 +2002,15 @@ mod tests {
 
     fn db() -> Db {
         Db::open(std::path::Path::new(":memory:")).unwrap()
+    }
+
+    #[test]
+    fn a_song_played_here_is_found_by_its_id_as_last_played() {
+        let d = db();
+        assert_eq!(d.heard_song("a"), None);
+        d.record_listen("a", "{\"a\":1}", 100, 0);
+        d.record_listen("a", "{\"a\":2}", 200, 0);
+        assert_eq!(d.heard_song("a").as_deref(), Some("{\"a\":2}"));
     }
 
     #[test]
@@ -2075,6 +2140,90 @@ mod tests {
             .is_err());
     }
 
+    /// A relinked device resends its history under a new id: each play stays one row, the longest,
+    /// and rows already doubled by older releases fold on open. Own plays never merge.
+    #[test]
+    fn a_relinked_device_counts_each_play_once() {
+        let d = db();
+        d.record_listen("a", "{}", 100, 30);
+        let play = |id: &str, at, secs| (id.to_string(), at, secs, "{}".to_string());
+        d.save_received_listens("old-id", &[play("a", 100, 20), play("b", 200, 50)]);
+        d.save_received_listens("new-id", &[play("a", 100, 25), play("b", 200, 60)]);
+        assert!(!d.save_received_listens("", &[play("c", 300, 5)]), "never as our own");
+        let rows = |c: &Connection| -> Vec<(String, String, i64, i64)> {
+            all(
+                c,
+                "SELECT origin, video_id, played_at, secs FROM listens ORDER BY video_id, origin",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+        };
+        let conn = d.0.lock().unwrap();
+        assert_eq!(
+            rows(&conn),
+            vec![
+                ("".into(), "a".into(), 100, 30),
+                ("old-id".into(), "a".into(), 100, 25),
+                ("old-id".into(), "b".into(), 200, 60),
+            ]
+        );
+        drop(conn);
+
+        // What an older release left: the same plays under two ids.
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE listens (id INTEGER PRIMARY KEY, video_id TEXT NOT NULL,
+                 played_at INTEGER NOT NULL, secs INTEGER NOT NULL);",
+        )
+        .unwrap();
+        listen_origin(&mut c).unwrap();
+        c.execute_batch(
+            "INSERT INTO listens(origin, video_id, played_at, secs) VALUES
+                 ('', 'a', 100, 30), ('x', 'a', 100, 20), ('y', 'a', 100, 40), ('z', 'a', 100, 40),
+                 ('x', 'b', 200, 50), ('y', 'b', 300, 50);",
+        )
+        .unwrap();
+        listen_received_once(&mut c).unwrap();
+        listen_received_once(&mut c).unwrap();
+        assert_eq!(
+            rows(&c),
+            vec![
+                ("".into(), "a".into(), 100, 30),
+                ("z".into(), "a".into(), 100, 40),
+                ("x".into(), "b".into(), 200, 50),
+                ("y".into(), "b".into(), 300, 50),
+            ]
+        );
+    }
+
+    /// Moving a song onto its new id when both already hold the same play: one row, the longest,
+    /// and the move still happens. Our own play and a received one stay two plays.
+    #[test]
+    fn moving_plays_folds_the_same_play() {
+        let d = db();
+        d.record_listen("old", "{}", 100, 30);
+        d.record_listen("new", "{}", 100, 10);
+        let play = |id: &str, at, secs| (id.to_string(), at, secs, "{}".to_string());
+        d.save_received_listens("phone", &[play("old", 100, 20), play("old", 300, 5)]);
+        d.save_received_listens("tablet", &[play("new", 100, 50)]);
+        d.move_listens(&[("old".into(), "new".into(), "{}".into())]);
+        let conn = d.0.lock().unwrap();
+        let rows: Vec<(String, String, i64, i64)> = all(
+            &conn,
+            "SELECT origin, video_id, played_at, secs FROM listens ORDER BY played_at, origin",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        );
+        assert_eq!(
+            rows,
+            vec![
+                ("".into(), "new".into(), 100, 30),
+                ("tablet".into(), "new".into(), 100, 50),
+                ("phone".into(), "new".into(), 300, 5),
+            ]
+        );
+    }
+
     #[test]
     fn playlist_index_replaces_patches_and_prunes() {
         let d = db();
@@ -2172,7 +2321,7 @@ mod tests {
         let rows = d.local_playlist_tracks(a);
         assert_eq!(rows.len(), 3);
         let id1 = rows[0].0;
-        let _id2 = rows[1].0;
+        let id2 = rows[1].0;
         let id3 = rows[2].0;
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
@@ -2180,7 +2329,7 @@ mod tests {
         );
 
         // Move the last one to the front.
-        d.move_local_playlist_track(a, id3, Some(id1), 21).unwrap();
+        d.move_local_playlist_tracks(a, &[(id3, Some(id1))], 21).unwrap();
         let rows = d.local_playlist_tracks(a);
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
@@ -2189,12 +2338,19 @@ mod tests {
         assert!(d.local_playlists()[0].first_song.as_deref().unwrap().contains("t3"));
 
         // Move the first one to the end.
-        d.move_local_playlist_track(a, id3, None, 22).unwrap();
+        d.move_local_playlist_tracks(a, &[(id3, None)], 22).unwrap();
         let rows = d.local_playlist_tracks(a);
         assert_eq!(
             rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
             vec![song("t1").1, song("t2").1, song("t3").1]
         );
+
+        // Two at once keep the order they are given in; one that is gone moves neither.
+        let ids = |d: &Db| d.local_playlist_tracks(a).iter().map(|r| r.0).collect::<Vec<_>>();
+        d.move_local_playlist_tracks(a, &[(id2, Some(id1)), (id3, Some(id1))], 23).unwrap();
+        assert_eq!(ids(&d), [id2, id3, id1]);
+        assert!(d.move_local_playlist_tracks(a, &[(id1, Some(id2)), (999, None)], 24).is_err());
+        assert_eq!(ids(&d), [id2, id3, id1]);
     }
 
     #[test]

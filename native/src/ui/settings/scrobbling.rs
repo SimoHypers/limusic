@@ -515,7 +515,8 @@ impl Settings {
         let fill = if pb.duration > 0. { (pb.position / pb.duration * 320.) as i64 } else { -1 };
         let mut h = DefaultHasher::new();
         let id = pb.now.as_ref().map(|s| s.video_id.as_str());
-        (id, pb.duration as i64, fill, at.is_some_and(|at| pb.position >= at)).hash(&mut h);
+        (id, pb.duration as i64, fill, at.is_some_and(|at| self.state.lastfm.heard() >= at))
+            .hash(&mut h);
         h.finish()
     }
 
@@ -708,7 +709,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap_3()
-            .child(widgets::range(id, state, false, true, cx))
+            .child(widgets::slider(id, state, false, true, cx))
             .child(
                 div()
                     .w(px(40.))
@@ -1152,7 +1153,8 @@ impl Settings {
                             let _ = view.update(cx, |this, cx| this.remove_rule(i, cx));
                         }
                     },
-                );
+                )
+                .custom(widgets::danger_icon(muted, cx));
                 let input = |s: &Entity<InputState>| {
                     Input::new(s).rounded(theme::radius_4xl()).font_family(mono.clone()).text_xs()
                 };
@@ -1327,17 +1329,20 @@ impl Settings {
                                     .child(to),
                             ),
                     )
-                    .child(widgets::icon_button(
-                        ("scrob-edit-remove", i),
-                        "Cancel01Icon",
-                        15.,
-                        t("settings.scrobbling.edit_remove"),
-                        muted,
-                        cx,
-                        move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| this.remove_edit(i, cx));
-                        },
-                    ))
+                    .child(
+                        widgets::icon_button(
+                            ("scrob-edit-remove", i),
+                            "Cancel01Icon",
+                            15.,
+                            t("settings.scrobbling.edit_remove"),
+                            muted,
+                            cx,
+                            move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| this.remove_edit(i, cx));
+                            },
+                        )
+                        .custom(widgets::danger_icon(muted, cx)),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -1531,7 +1536,7 @@ impl Settings {
         } else {
             match at {
                 None => (duration > 0.).then(|| t("settings.scrobbling.status_short")),
-                Some(at) if position >= at => {
+                Some(at) if self.state.lastfm.heard() >= at => {
                     Some(tf("settings.scrobbling.status_done", &[("time", &clock(at))]))
                 }
                 Some(at) => Some(tf("settings.scrobbling.status_at", &[("time", &clock(at))])),
@@ -1628,7 +1633,7 @@ impl Settings {
     /// Editing one track (#404): what it scrobbles as from now on, or that it never does.
     fn editor(&self, song: &SongItem, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
         let skip = self.scrob.skip;
         let fields = EDIT_ORDER.iter().zip(self.scrob.draft.iter()).map(|(k, input)| {
@@ -1711,7 +1716,7 @@ impl Settings {
                     .children(own.map(|i| {
                         div().ml_auto().child(
                             widgets::button("scrob-remove")
-                                .custom(widgets::ghost(danger, cx))
+                                .custom(widgets::danger(cx))
                                 .px_3()
                                 .label(t("settings.scrobbling.edit_remove"))
                                 .on_click(move |_, _, cx| {
@@ -1770,8 +1775,7 @@ mod tests {
 
     #[test]
     fn presets_compile_and_name_a_label() {
-        let en: Value =
-            serde_json::from_str(include_str!("../../../../ui/src/lib/locales/en.json")).unwrap();
+        let en: Value = serde_json::from_str(include_str!("../../../../locales/en.json")).unwrap();
         for (id, field, find, replace) in PRESETS {
             assert!(FIELDS.contains(field), "{id}: {field}");
             let rule = json!({ "field": field, "find": find, "replace": replace });

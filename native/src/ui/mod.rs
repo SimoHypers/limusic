@@ -9,12 +9,15 @@
 //! little more than cached children.
 
 mod account;
+mod ai;
 mod artists;
 mod autoscroll;
 mod backup;
 mod bar;
 mod bell;
 mod cards;
+pub mod carry;
+mod changelog;
 mod columns;
 mod comments;
 mod covers;
@@ -22,6 +25,8 @@ mod detail;
 mod devices;
 mod editor;
 mod effects;
+mod episode;
+mod folders;
 mod grid;
 mod history;
 mod home;
@@ -37,6 +42,7 @@ pub mod motion;
 pub mod nav;
 mod now;
 mod osd;
+mod output;
 mod palette;
 mod picker;
 mod playlists;
@@ -52,6 +58,7 @@ mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sky;
+mod sleep;
 mod sort;
 mod stats;
 mod suggest;
@@ -63,6 +70,7 @@ mod topbar;
 mod tracks;
 mod updates;
 mod video;
+mod wave;
 mod widgets;
 mod zoom;
 
@@ -113,7 +121,9 @@ pub(super) fn foot(cx: &App) -> f32 {
 /// The side panels' width (`w-80`).
 const PANEL_W: f32 = 320.;
 
-pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) {
+/// Open the app over the engine: its models, then the main window, or only the tray when the
+/// system started it at login with Start minimized on (`start_hidden`). Whether a window opened.
+pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) -> bool {
     // What happened before the window listened, then only what changes after: drop the events
     // already queued, since the snapshot is at least as new as each of them. A link handed in
     // before the window existed is no snapshot, and is kept until the shell is up: the native
@@ -129,12 +139,17 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let playback = cx.new(|_| Playback::from_snapshot(&pb));
     let queue = cx.new(|_| Queue::from_snapshot(&q));
     let lyrics = cx.new(|_| NowLyrics::default());
-    let library = cx.new(|_| Library::default());
+    let library = cx.new(|_| {
+        let mut l = Library { saved: limusic_core::saved::list(&state.db), ..Default::default() };
+        l.merge_saved();
+        l
+    });
     library.update(cx, |l, cx| l.load(&state, cx));
 
     crate::theme::apply_saved(&state.db, cx);
     let nav = nav::new_nav(cx);
     let panels = cx.new(|_| Panels::load(&state.db));
+    crate::model::load_hidden(&state.db);
     let hover = cx.new(|_| hover::HoverLayer::new());
     cx.set_global(Ui {
         state: state.clone(),
@@ -149,12 +164,16 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
     together::init(cx);
     devices::init(cx);
+    sleep::init(cx);
+    output::init(&state, cx);
+    episode::init(&state, cx);
     karaoke::init(&state, cx);
     topbar::init(&state, cx);
     updates::init(&state, cx);
     backup::init(&state, cx);
     bell::init(&state, &library, cx);
     shortcuts::init(&state, cx);
+    folders::init(&state, cx);
     hotkeys::init(&state, cx);
     zoom::init(cx);
 
@@ -166,13 +185,23 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         library: library.clone(),
     };
     let (st, pb, q) = (state.clone(), playback.clone(), queue.clone());
-    let video = move |window: &mut Window, cx: &mut App| video::init(&st, &pb, &q, window, cx);
-    let window = main_window(models, WindowBounds::Windowed(bounds), video, cx)
-        .expect("could not open the window");
-    // A sign-in left waiting for its channel when the app last closed.
-    // Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held root.
-    let main = gpui::AnyWindowHandle::from(window);
-    let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
+    let video: First = Box::new(move |window, cx| video::init(&st, &pb, &q, window, cx));
+    let bounds = WindowBounds::Windowed(bounds);
+    let hidden = start_hidden(&state);
+    if hidden {
+        // As if ✕ had closed it into the tray: the first `show_main` makes it, there.
+        cx.set_global(Main {
+            window: None,
+            models,
+            tray: Some(bounds),
+            first: Some(video),
+            _shell: None,
+        });
+        wait_for_tray(cx);
+    } else {
+        let window = main_window(models, bounds, video, cx).expect("could not open the window");
+        first_shown(window, cx);
+    }
 
     // A link the app was started with, once there is a shell to open it in.
     for args in handed {
@@ -203,10 +232,14 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                 Msg::Raise => show_main(cx),
                 Msg::OpenLink(args) => open_link_args(args, cx),
                 Msg::Hotkey(news) => hotkeys::on_news(news, cx),
+                Msg::Notify { title, artists, even_focused } => {
+                    crate::notify::track_changed(&title, &artists, even_focused, cx)
+                }
                 Msg::Quit => cx.quit(),
                 // The relaunch waits for this process to end, so it finds the single-instance
                 // name free.
                 Msg::Restart => cx.restart(),
+                Msg::TrayMenu => crate::tray::sync(),
                 Msg::Event(name, json) => {
                     let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                     playback.update(cx, |p, cx| {
@@ -241,8 +274,12 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                         });
                         cx.set_global(rating::Ratings::load(&state.db));
                     }
-                    if name.starts_with("video-") {
-                        video::on_event(&video::videos(cx), &name, v.as_str(), cx);
+                    // No video model until the first window: a start in the tray makes it later.
+                    // shortcut: a video that fails before that window is not marked failed;
+                    // keep such events in `Main` if its stage is ever seen waiting.
+                    let videos = cx.try_global::<video::Handle>().map(|h| h.videos.clone());
+                    if let Some(videos) = videos.filter(|_| name.starts_with("video-")) {
+                        video::on_event(&videos, &name, v.as_str(), cx);
                     }
                     if name == "rating" {
                         if let Some(id) = v["videoId"].as_str() {
@@ -252,10 +289,15 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
+                    sleep::on_event(&name, &v, cx);
+                    output::on_event(&name, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
                     import::on_event(&name, &v, cx);
                     backup::on_event(&name, &v, cx);
+                    if name == limusic_core::aifilter::CHANGED {
+                        ai::changed(cx);
+                    }
                     if name == "lyrics-updated" {
                         if let Some(now) = playback.read(cx).now.clone() {
                             if v.as_str() == Some(now.video_id.as_str()) {
@@ -266,6 +308,52 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                 }
             });
         }
+    })
+    .detach();
+    !hidden
+}
+
+/// What the main window's first opening does before its views are made (the video output, which
+/// needs a window), kept in [`Main`] while the app starts in the tray.
+type First = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// After the first main window opened: a sign-in left waiting for its channel when the app last
+/// closed. Untyped, as in `toast::show`: a dialog opened in a typed handle's update reads the held
+/// root.
+fn first_shown(window: WindowHandle<Root>, cx: &mut App) {
+    let main = gpui::AnyWindowHandle::from(window);
+    let _ = main.update(cx, |_, window, cx| account::want_channel(window, cx));
+}
+
+/// Stay in the tray: the system started the app at login and Settings ▸ General ▸ Launch to tray
+/// on startup is on (D117). Opening the app any other way always shows the window.
+fn start_hidden(state: &AppState) -> bool {
+    crate::autostart::at_login()
+        && state.db.get_setting("start_minimized").as_deref() == Some("true")
+}
+
+/// Started in the tray, which needs an icon to come back from. On macOS the Dock is always one. A
+/// Linux bar that starts after the app at login registers the icon a moment later, so this waits
+/// for it a while; with no icon by then, the window opens, rather than leave the app running with
+/// no way back but a second launch (#232).
+fn wait_for_tray(cx: &mut App) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        for _ in 0..50 {
+            if crate::tray::available() {
+                return;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+        }
+        tracing::warn!("tray: no icon 10 s after a hidden start; showing the window");
+        // Unless it came back meanwhile (a second launch, the Dock): no need to pull it forward.
+        cx.update(|cx| {
+            if cx.global::<Main>().tray.is_some() {
+                show_main(cx)
+            }
+        });
     })
     .detach();
 }
@@ -291,16 +379,25 @@ fn main_window(
     init: impl FnOnce(&mut Window, &mut App),
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Root>> {
+    let system = system_frame(&nav::state(cx).db);
     let options = WindowOptions {
         window_bounds: Some(bounds),
         titlebar: Some(TitlebarOptions {
-            title: Some("Limusic".into()),
+            title: Some(crate::APP_NAME.into()),
+            // Windows draws its own caption only when this is off (Use system title bar).
+            appears_transparent: !system,
             ..TitleBar::title_bar_options()
         }),
-        // The app draws its own titlebar, as the Tauri app does (`decorations: false`). A
-        // compositor that insists on drawing one gets the kit's bar without window buttons.
-        window_decorations: Some(gpui::WindowDecorations::Client),
-        app_id: Some("limusic-native".into()),
+        // The app draws its own titlebar, as the Tauri app does (`decorations: false`), unless
+        // Settings hands the frame to the desktop. A compositor that insists on drawing one, or
+        // grants it, gets the kit's bar without window buttons; one that refuses it (GNOME) keeps
+        // the app's.
+        window_decorations: Some(if system {
+            gpui::WindowDecorations::Server
+        } else {
+            gpui::WindowDecorations::Client
+        }),
+        app_id: Some(crate::APP_ID.into()),
         // The app's hard floor (#703), in the window's own pixels: the zoom grows it on screen.
         window_min_size: Some(zoom::FLOOR),
         // GPUI caps an unfocused window at 30 fps; lyrics and video watched beside another app
@@ -317,6 +414,7 @@ fn main_window(
         // Every main window, since the tray and the mini player build it again.
         #[cfg(windows)]
         crate::taskbar::attach(window, nav::state(cx));
+        crate::appicon::dress(window);
         // ✕ from the desktop (a WM shortcut, a compositor's own frame).
         window.on_window_should_close(cx, |window, cx| {
             close_main(window, cx);
@@ -332,7 +430,9 @@ fn main_window(
     if let Some(shell) = made {
         let keys = keys::init(shell.downgrade(), cx);
         let shell = Some((shell, keys));
-        cx.set_global(Main { window: Some(window), models: keep, tray: None, _shell: shell });
+        let main =
+            Main { window: Some(window), models: keep, tray: None, first: None, _shell: shell };
+        cx.set_global(main);
         // A device's share question that came while there was no window to ask in.
         devices::reask(cx);
     }
@@ -353,6 +453,11 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
         cx.quit();
         return;
     }
+    stash_main(window, cx);
+}
+
+/// Close the main window and keep where it was, for [`show_main`] to open it again there.
+fn stash_main(window: &mut Window, cx: &mut App) {
     // A fullscreen window comes back as a window: theater mode, its reason, is gone.
     let at = match window.window_bounds() {
         WindowBounds::Fullscreen(b) => WindowBounds::Windowed(b),
@@ -366,6 +471,43 @@ pub(crate) fn close_main(window: &mut Window, cx: &mut App) {
     window.remove_window();
 }
 
+/// Settings ▸ General ▸ Use system title bar. Never on macOS, where the traffic lights are the
+/// frame and there is nothing to choose, as in the Tauri app.
+pub(crate) fn system_frame(db: &limusic_core::db::Db) -> bool {
+    !cfg!(target_os = "macos") && db.get_setting("system_titlebar").as_deref() == Some("true")
+}
+
+/// The main window takes the frame Settings now asks for (D118). Linux asks the compositor in
+/// place; Windows sets it only when a window is made, so there the window closes and opens again
+/// where it was, with Settings back on General. Deferred: the switch that asks is inside the
+/// window's own update.
+pub(crate) fn reframe_main(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(main) = cx.global::<Main>().window else { return };
+        let system = system_frame(&nav::state(cx).db);
+        let _ = main.update(cx, |_, window, cx| {
+            if cfg!(windows) {
+                stash_main(window, cx);
+            } else {
+                window.request_decorations(if system {
+                    gpui::WindowDecorations::Server
+                } else {
+                    gpui::WindowDecorations::Client
+                });
+                // The bar and Settings read what was granted.
+                window.refresh();
+            }
+        });
+        if cfg!(windows) {
+            show_main(cx);
+            // Untyped, as in `first_shown`: the dialog reads the root a typed update holds.
+            if let Some(main) = cx.global::<Main>().window.map(gpui::AnyWindowHandle::from) {
+                let _ = main.update(cx, |_, window, cx| open_settings(window, cx));
+            }
+        }
+    });
+}
+
 /// Bring the main window back from the tray, the Dock or the mini player, or forward when it is
 /// open: the tray, the Dock icon on macOS, a second launch, an MPRIS Raise
 /// (`tray::show_main` in the Tauri app).
@@ -376,10 +518,22 @@ pub(crate) fn show_main(cx: &mut App) {
         return;
     }
     let Some(at) = main.tray else { return mini::back(cx) };
-    match main_window(main.models.clone(), at, |_, _| {}, cx) {
+    let models = main.models.clone();
+    let opening = main.first.is_some();
+    // Taken only once the window is being built, so a window that fails to open leaves it for
+    // the next try.
+    let init = |window: &mut Window, cx: &mut App| {
+        if let Some(first) = cx.global_mut::<Main>().first.take() {
+            first(window, cx)
+        }
+    };
+    match main_window(models, at, init, cx) {
         Ok(window) => {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
+            if opening {
+                first_shown(window, cx);
+            }
         }
         // Still in the tray, which can try again.
         Err(e) => tracing::error!("tray: the main window would not open again: {e:#}"),
@@ -408,10 +562,22 @@ pub(crate) struct Main {
     models: Models,
     /// Where the window was when ✕ closed it into the tray, while it is there.
     tray: Option<WindowBounds>,
+    /// The first window's setup, while the app started in the tray has not opened one yet.
+    first: Option<First>,
     _shell: Option<(Entity<Shell>, Subscription)>,
 }
 
 impl Global for Main {}
+
+/// A field let go of: focus goes back to the shell, never to nothing. With nothing focused a key
+/// reaches only the kit's root, not the shell's key-down, and the lyric editor's F/J tap was lost
+/// after Enter in its line field until a click.
+pub(super) fn focus_shell(window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Ui>().shell.as_ref().and_then(|s| s.upgrade()) {
+        let focus = shell.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    }
+}
 
 /// Settings over the main window, from a view that has no way to the shell (the lyrics footer).
 pub(super) fn open_settings(window: &mut Window, cx: &mut App) {
@@ -476,6 +642,17 @@ fn open_settings_on(
     }
 }
 
+/// Customize sidebar from Settings, which closes: it would cover the sidebar the changes show in.
+pub(super) fn customize_sidebar(window: &mut Window, cx: &mut App) {
+    use gpui_component::WindowExt as _;
+    let shell = cx.try_global::<Main>().and_then(|m| m._shell.as_ref()).map(|(s, _)| s.clone());
+    if let Some(shell) = shell {
+        let sidebar = shell.read(cx).sidebar.clone();
+        window.close_dialog(cx);
+        sidebar::customize::open(sidebar, window, cx);
+    }
+}
+
 /// The engine's state as the window sees it, kept current by the event pump in [`open`].
 #[derive(Clone)]
 pub struct Models {
@@ -483,6 +660,17 @@ pub struct Models {
     pub queue: Entity<Queue>,
     pub lyrics: Entity<NowLyrics>,
     pub library: Entity<Library>,
+}
+
+/// Hands the cards what plays (`cards::set_now`).
+fn mark_now(playback: &Entity<Playback>, queue: &Entity<Queue>, cx: &mut App) {
+    let (song, album) = playback
+        .read(cx)
+        .now
+        .as_ref()
+        .map_or((None, None), |s| (Some(s.video_id.clone()), s.album_id.clone()));
+    let from = sidebar::playing_from(queue.read(cx)).and_then(|(id, _)| id);
+    cards::set_now(cards::Now { song, album, from }, cx);
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -526,6 +714,8 @@ pub struct Panels {
     pub theater_queue: bool,
     /// The stage's album and year line (`appearance.playerAlbum`).
     pub album: bool,
+    /// The line being sung under the stage's cover (`appearance.coverLyric`).
+    pub cover: bool,
     /// A click on empty space closes the player view, and one on the bar toggles it
     /// (`appearance.emptyClickTogglesPlayer`).
     pub empty_click: bool,
@@ -534,6 +724,16 @@ pub struct Panels {
     pub ambient: bool,
     /// The theme takes the playing cover's colour (`appearance.artworkAccent`).
     pub artwork: bool,
+    /// Starting a song, album or playlist opens the view (`appearance.openPlayerOnPlay`, #64).
+    pub open_on_play: bool,
+    /// The cover, blurred, lights the view and theater (`appearance.artworkBackground`).
+    pub artwork_bg: bool,
+    /// A playlist's header shows its cover blurred (`appearance.blurPlaylistHeader`, #461). Not the
+    /// player's, but read where the rest are: the page reads it in render.
+    pub blur_header: bool,
+    /// The way back to a playing row that scrolled away, on a page and in the queue
+    /// (`appearance.nowPlayingPill`).
+    pub now_pill: bool,
 }
 
 impl Default for Panels {
@@ -552,9 +752,14 @@ impl Default for Panels {
             theater_lyrics: false,
             theater_queue: false,
             album: true,
+            cover: true,
             empty_click: true,
             ambient: false,
             artwork: false,
+            open_on_play: true,
+            artwork_bg: true,
+            blur_header: false,
+            now_pill: true,
         }
     }
 }
@@ -568,10 +773,15 @@ impl Panels {
             theater_lyrics: db.get_setting(theater::LYRICS_KEY).as_deref() != Some("0"),
             theater_queue: db.get_setting(theater::QUEUE_KEY).as_deref() == Some("1"),
             album: db.get_setting(now::ALBUM_KEY).as_deref() != Some("0"),
+            cover: db.get_setting(now::COVER_KEY).as_deref() != Some("0"),
             empty_click: db.get_setting(now::EMPTY_CLICK_KEY).as_deref() != Some("0"),
             // The Tauri app's own key: "true" or "false" (Settings ▸ Playback ▸ Ambient light).
             ambient: db.get_setting(AMBIENT_KEY).as_deref() == Some("true"),
             artwork: db.get_setting(crate::theme::ARTWORK_KEY).as_deref() == Some("1"),
+            open_on_play: db.get_setting(now::OPEN_ON_PLAY_KEY).as_deref() != Some("0"),
+            artwork_bg: db.get_setting(now::ARTWORK_BG_KEY).as_deref() != Some("0"),
+            blur_header: db.get_setting(detail::BLUR_HEADER_KEY).as_deref() == Some("1"),
+            now_pill: db.get_setting(detail::NOW_PILL_KEY).as_deref() != Some("0"),
             ..Default::default()
         }
     }
@@ -659,7 +869,9 @@ impl Panels {
     }
     /// Something on screen reads the playing song's lyrics: only then are they fetched.
     pub fn wants_lyrics(&self) -> bool {
-        self.player || self.show_lyrics() || (self.theater && self.theater_lyrics)
+        // The open view reads them in its lyrics tab, or in the line under the stage's cover.
+        let view = self.player && (self.tab == Tab::Lyrics || self.cover && !self.classic);
+        view || self.show_lyrics() || (self.theater && self.theater_lyrics)
     }
 }
 
@@ -679,6 +891,8 @@ pub struct Shell {
     detail: Option<Entity<DetailPage>>,
     /// The browse grid on screen, or the last one shown.
     grid: Option<Entity<GridPage>>,
+    /// The folder page on screen, or the last one shown.
+    folder: Option<Entity<folders::FolderPage>>,
     /// The lyric editor while it is the page; dropped (its draft saved) when it is left.
     editor: Option<Entity<editor::Editor>>,
     /// The lyrics team, made the first time it is opened.
@@ -833,7 +1047,8 @@ impl Shell {
         });
         let me = cx.entity().downgrade();
         let sidebar = cx.new(|cx| sidebar::Sidebar::new(models.clone(), me, cx));
-        let mut subs = vec![cx.observe(&panels, |this, _, cx| {
+        let mut subs = vec![cx.observe_in(&panels, window, |this, _, window, cx| {
+            covers::moved(window, cx);
             this.want_lyrics(cx);
             cx.notify();
         })];
@@ -847,6 +1062,7 @@ impl Shell {
             if this.panels.read(cx).theater {
                 theater::set_open(false, window, cx);
             }
+            covers::moved(window, cx);
             this.show_page(window, cx)
         }));
         subs.push(cx.observe(&videos, |_, _, cx| cx.notify()));
@@ -872,6 +1088,12 @@ impl Shell {
         subs.push(cx.observe(&models.library, |_, _, cx| cx.notify()));
         // Discord coming and going, Last.fm connected or not: the titlebar's status buttons.
         subs.push(cx.observe_global::<topbar::Status>(|_, cx| cx.notify()));
+        // What plays, for every card's mark: a new song, or a play from another playlist.
+        mark_now(&models.playback, &models.queue, cx);
+        let q = models.queue.clone();
+        subs.push(cx.observe(&models.playback, move |_, pb, cx| mark_now(&pb, &q, cx)));
+        let pb = models.playback.clone();
+        subs.push(cx.observe(&models.queue, move |_, q, cx| mark_now(&pb, &q, cx)));
         subs.push(cx.observe(&models.playback, |this, pb, cx| {
             let id = pb.read(cx).now.as_ref().map(|s| s.video_id.clone());
             if id != this.showing {
@@ -915,6 +1137,7 @@ impl Shell {
             history,
             stats,
             grid: None,
+            folder: None,
             editor: None,
             team: None,
             review: None,
@@ -1038,7 +1261,13 @@ impl Shell {
             Page::Grid { .. } => {
                 if self.grid.as_ref().is_none_or(|g| *g.read(cx).page() != page) {
                     let state = self.state.clone();
-                    self.grid = Some(cx.new(|cx| GridPage::new(state, page, cx)));
+                    self.grid = Some(cx.new(|cx| GridPage::new(state, page, window, cx)));
+                }
+            }
+            Page::Folder(id) => {
+                if self.folder.as_ref().is_none_or(|f| f.read(cx).id() != id) {
+                    let id = id.clone();
+                    self.folder = Some(cx.new(|cx| folders::FolderPage::new(id, window, cx)));
                 }
             }
             Page::Review => match &self.review {
@@ -1105,6 +1334,14 @@ impl Shell {
         let focus = self.focus.clone();
         *self = Shell::new(self.models.clone(), window, cx);
         self.focus = focus;
+        // The library's cards outlive the Shell: read again, they come back in the new words,
+        // YouTube's and ours (On Repeat, this machine's playlists).
+        let (library, st) = (cx.global::<nav::Ui>().library.clone(), self.state.clone());
+        library.update(cx, |l, cx| {
+            if l.loaded {
+                l.load(&st, cx);
+            }
+        });
         cx.notify();
     }
 
@@ -1250,6 +1487,8 @@ impl Shell {
     ) -> gpui::Div {
         let theme = cx.theme();
         let fill = StyleRefinement::default().flex_1().min_h_0().flex().flex_col();
+        // Material You's panel is a solid sheet rounded on its open side, with no rule.
+        let material = crate::theme::extra(cx).material;
         div()
             // The page goes on under a panel: without this, the cards and rows the panel covers
             // still take the pointer's hovers, and the hover layer draws them unseen.
@@ -1257,8 +1496,9 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .bg(crate::theme::extra(cx).card.opacity(0.95))
-            .border_l_1()
+            .bg(crate::theme::extra(cx).card.opacity(if material { 1. } else { 0.95 }))
+            .when(material, |d| d.rounded_l(px(SHEET_R)))
+            .when(!material, |d| d.border_l_1())
             .border_color(theme.border)
             .shadow_2xl()
             .child(
@@ -1270,7 +1510,7 @@ impl Shell {
                     .px_4()
                     .py_3()
                     .border_b_1()
-                    .border_color(theme.border)
+                    .border_color(theme.border.opacity(if material { 0.45 } else { 1. }))
                     .child(
                         div()
                             .font_family(crate::theme::heading())
@@ -1291,6 +1531,9 @@ impl Render for Shell {
         let theme = cx.theme();
         let (bg, fg) = (theme.background, theme.foreground);
         let muted = theme.muted_foreground;
+        // Material You sets the page in a frame of the sidebar's colour (`.theme-material`).
+        let material = crate::theme::extra(cx).material;
+        let frame = if material { theme.sidebar } else { bg };
         let fill = || StyleRefinement::default().flex_1().min_w_0().min_h_0().flex().flex_col();
         let playing = self.showing.is_some();
         let p = self.panels.read(cx);
@@ -1365,9 +1608,18 @@ impl Render for Shell {
         let np_view = (np > 0.)
             .then(|| now::view(&self.now, &self.np_column, &self.room, &self.panels, window, cx));
         self.video(np, false, window, cx);
-        // An album's or playlist's selection bar, above the hover layer like Home's way up.
-        let select_bar = match (&page, &self.detail) {
-            (Page::Album(_) | Page::Playlist(_), Some(d)) => Some(d.read(cx).select_bar.clone()),
+        // An album's or playlist's selection bar and its way back to the playing row, above the hover
+        // layer like Home's way up.
+        let (select_bar, now_pill) = match (&page, &self.detail) {
+            (Page::Album(_) | Page::Playlist(_), Some(d)) => {
+                let d = d.read(cx);
+                (Some(d.select_bar.clone()), Some(d.now_pill.clone()))
+            }
+            _ => (None, None),
+        };
+        // A playlist's suggestions dock, above the hover layer as well.
+        let dock = match (&page, &self.detail) {
+            (Page::Playlist(_), Some(d)) => Some(d.read(cx).dock.clone()),
             _ => None,
         };
         let page_view = match (&page, &self.detail) {
@@ -1380,6 +1632,9 @@ impl Render for Shell {
             }
             (Page::Grid { .. }, _) => {
                 self.grid.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
+            }
+            (Page::Folder(_), _) => {
+                self.folder.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
             }
             (Page::Editor(_), _) => {
                 self.editor.clone().map_or_else(|| AnyView::from(self.home.clone()), AnyView::from)
@@ -1480,11 +1735,18 @@ impl Render for Shell {
             .relative()
             .flex()
             .flex_col()
+            .when(material, |d| d.bg(bg).rounded_tl(px(SHEET_R)))
             .child({
                 let origin = cx.global::<Ui>().hover.read(cx).origin.clone();
-                gpui::canvas(move |b, _, _| origin.set(b.origin), |_, _, _, _| {})
-                    .absolute()
-                    .size_full()
+                gpui::canvas(
+                    move |b, _, _| {
+                        origin.set(b.origin);
+                        keys::PAGE.set(b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
             })
             // Under a view that covers it all, the page is not drawn at all.
             .when(np < 1., |d| {
@@ -1520,6 +1782,8 @@ impl Render for Shell {
                 d.child(div().absolute().size_0().child(AnyView::from(self.playhead.clone())))
             })
             .when_some(select_bar.filter(|_| np < 1.), |d, bar| d.child(AnyView::from(bar)))
+            .when_some(now_pill.filter(|_| np < 1.), |d, pill| d.child(AnyView::from(pill)))
+            .when_some(dock.filter(|_| np < 1.), |d, dock| d.child(AnyView::from(dock)))
             .when(np > 0., |d| {
                 d.child(
                     div()
@@ -1568,9 +1832,10 @@ impl Render for Shell {
                         .children(lyrics_panel)
                         .children(queue_panel),
                 )
-            });
+            })
+            .when(material, |d| d.child(sheet_corner(frame)));
 
-        self.root(bg, fg, cx)
+        self.root(frame, fg, cx)
             .child(crate::probe::mark())
             .child(titlebar)
             .child(
@@ -1616,6 +1881,38 @@ impl Render for Shell {
     }
 }
 
+/// The corner of Material You's page sheet.
+const SHEET_R: f32 = 24.;
+
+/// Material You's page sheet: its top-left corner cut round in the frame's colour, over whatever
+/// the page paints there (a header's wash, Home's light). The sheet's own rounding clips nothing.
+fn sheet_corner(frame: gpui::Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let at = |x: f32, y: f32| gpui::point(b.origin.x + px(x), b.origin.y + px(y));
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(at(0., 0.));
+            path.line_to(at(SHEET_R, 0.));
+            path.arc_to(
+                gpui::point(px(SHEET_R), px(SHEET_R)),
+                px(0.),
+                false,
+                false,
+                at(0., SHEET_R),
+            );
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, frame);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size(px(SHEET_R))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Panels, Tab};
@@ -1642,6 +1939,20 @@ mod tests {
         assert!(!p.wants_lyrics());
         p.toggle_lyrics();
         assert!(p.show_lyrics() && p.wants_lyrics());
+    }
+
+    #[test]
+    fn the_view_fetches_lyrics_only_where_it_shows_them() {
+        let mut p = Panels { cover: false, ..Default::default() };
+        p.set_player(true);
+        assert!(!p.wants_lyrics(), "the queue tab and no line under the cover");
+        p.set_tab(Tab::Lyrics);
+        assert!(p.wants_lyrics());
+        p.set_tab(Tab::Queue);
+        p.cover = true;
+        assert!(p.wants_lyrics(), "the line under the cover");
+        p.classic = true;
+        assert!(!p.wants_lyrics(), "the classic layout has no line under its cover");
     }
 
     #[test]

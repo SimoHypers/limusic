@@ -211,6 +211,8 @@ pub(crate) struct DialogProps {
     overlay: bool,
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
+    // LIMUSIC: see `Dialog::overlay_dim`.
+    overlay_dim: f32,
     keyboard: bool,
     entrance: DialogEntrance,
 }
@@ -225,6 +227,7 @@ impl Default for DialogProps {
             overlay: true,
             keyboard: true,
             overlay_visible: false,
+            overlay_dim: 1.,
             close_button: true,
             overlay_closable: true,
             entrance: DialogEntrance::default(),
@@ -527,6 +530,13 @@ impl Dialog {
         self
     }
 
+    /// LIMUSIC: how much of the theme's overlay dims what is behind, defaults to `1.`: a dialog
+    /// whose changes show in the window behind it lets it be seen.
+    pub fn overlay_dim(mut self, dim: f32) -> Self {
+        self.props.overlay_dim = dim;
+        self
+    }
+
     /// Set the overlay closable of the dialog, defaults to `true`.
     ///
     /// When the overlay is clicked, the dialog will be closed.
@@ -680,6 +690,7 @@ impl RenderOnce for Dialog {
             .motion
             .map_or(1.0, |motion| motion.visibility.clamp(0., 1.));
         let fade_overlay = closing && self.props.overlay_visible;
+        let dim = overlay_color(true, cx).opacity(self.props.overlay_dim);
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
@@ -726,7 +737,7 @@ impl RenderOnce for Dialog {
                     .w(view_size.width)
                     .h(view_size.height)
                     .when(fade_overlay, |this| {
-                        this.child(div().absolute().inset_0().bg(overlay_color(true, cx)))
+                        this.child(div().absolute().inset_0().bg(dim))
                     })
                     .child(
                         self.base
@@ -744,7 +755,7 @@ impl RenderOnce for Dialog {
                                         .size_full()
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
-                                            overlay.bg(overlay_color(true, cx))
+                                            overlay.bg(dim)
                                         }),
                                 )
                             })
@@ -785,6 +796,11 @@ impl RenderOnce for Dialog {
                                         .pb(paddings.bottom)
                                         .gap(paddings.top.max(px(8.)))
                                         .refine_style(&self.style)
+                                        // LIMUSIC: Material You's dialogs are 28px round (the
+                                        // app's D130).
+                                        .when(cx.theme().material.is_some(), |this| {
+                                            this.rounded(px(28.))
+                                        })
                                         .px_0()
                                         .occlude()
                                         .w(width)
@@ -1505,6 +1521,44 @@ pub(crate) mod tests {
             cx.simulate_input("after");
             assert_eq!(input.read_with(cx, |input, _| input.value()), "before");
         }
+    }
+
+    /// LIMUSIC: a toast shows over an open dialog, however many were opened before it.
+    #[gpui::test]
+    fn a_toast_is_above_the_dialog(cx: &mut TestAppContext) {
+        use crate::notification::Notification;
+        let cx = window(cx, size(px(1000.), px(800.)));
+        for _ in 0..100 {
+            open(cx, |dialog, _, _| dialog.title("Earlier"));
+            cx.update(|window, cx| window.close_dialog(cx));
+            frame(cx);
+        }
+        open(cx, |dialog, _, _| dialog.title("Settings").child("body"));
+        let toast_clicks = Rc::new(Cell::new(0));
+        let counter = toast_clicks.clone();
+        cx.update(|window, cx| {
+            let note = Notification::new()
+                .content(|_, _, _| {
+                    div()
+                        .h(px(40.))
+                        .debug_selector(|| "toast".into())
+                        .into_any_element()
+                })
+                .on_click(move |_, _, _| counter.set(counter.get() + 1));
+            window.push_notification(note, cx)
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(1));
+        frame(cx);
+
+        let toast = cx.debug_bounds("toast").unwrap().center();
+        cx.simulate_click(toast, gpui::Modifiers::default());
+        assert_eq!(toast_clicks.get(), 1, "the dialog covers the toast");
+        assert!(
+            cx.update(|window, cx| window.has_active_dialog(cx)),
+            "the click went through the toast to the dialog's backdrop"
+        );
     }
 
     /// The most opaque background painted at the surface's current bounds.

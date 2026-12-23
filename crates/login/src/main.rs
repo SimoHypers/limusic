@@ -363,7 +363,7 @@ fn centre(window: &Window) {
 }
 
 fn icon() -> Option<tao::window::Icon> {
-    let png = png::Decoder::new(&include_bytes!("../../../src-tauri/icons/64x64.png")[..]);
+    let png = png::Decoder::new(&include_bytes!("../../../assets/icons/64x64.png")[..]);
     let mut reader = png.read_info().ok()?;
     let mut rgba = vec![0; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut rgba).ok()?;

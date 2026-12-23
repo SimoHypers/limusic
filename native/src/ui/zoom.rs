@@ -24,7 +24,7 @@ use crate::i18n::t;
 /// Every size there is, the web's set (`LEVELS`) and three more past it for screens that have the
 /// room. Keys, the wheel, the pinch, the bubble and Settings all walk this list.
 pub const LEVELS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3.];
-const KEY: &str = "native_zoom";
+pub(super) const KEY: &str = "native_zoom";
 /// The main window's floor in its own pixels (#703); on screen it grows with the zoom.
 pub const FLOOR: Size<Pixels> = Size { width: px(640.), height: px(620.) };
 /// How long the bubble stays after the last change, while the pointer is not on it.

@@ -8,7 +8,7 @@ use rusqlite::Connection;
 
 use crate::db::Db;
 
-const KEY: &str = "native_shortcuts";
+pub const KEY: &str = "native_shortcuts";
 /// How many the grid holds (the web's `MAX_PICKS`). Past it an add is refused, never made room for:
 /// every tile is one the listener chose, so none goes without them saying so.
 pub const MOST: usize = 18;

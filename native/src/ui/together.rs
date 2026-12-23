@@ -38,6 +38,10 @@ impl Lt {
     pub fn is_guest(&self) -> bool {
         self.role() == "guest"
     }
+    /// This desktop may move and remove rows: anywhere but in a room whose host keeps the controls.
+    pub fn edits_queue(&self) -> bool {
+        !self.is_guest() || self.0["guestControl"].as_bool() == Some(true)
+    }
     pub fn in_room(&self) -> bool {
         self.role() != "none"
     }
@@ -166,9 +170,9 @@ fn open_with(invite: Option<String>, window: &mut Window, cx: &mut App) {
 }
 
 /// The name a guest or host goes by, remembered for the next room (the web's `lt_name`).
-const NAME_KEY: &str = "native_lt_name";
+pub(super) const NAME_KEY: &str = "native_lt_name";
 /// The web's `maxlength` on the name.
-const NAME_MAX: usize = 24;
+pub(super) const NAME_MAX: usize = 24;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Copied {
@@ -980,6 +984,7 @@ impl Together {
                                         run(cx, move |st| async move { st.lt.kick(id).await })
                                     },
                                 )
+                                .custom(super::widgets::danger_icon(muted, cx))
                                 .xsmall(),
                             ),
                     );

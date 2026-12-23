@@ -98,10 +98,17 @@ pub(crate) struct GammaParams {
     pub(crate) _pad: u32,
 }
 
+/// LIMUSIC: the path textures grow in steps of this many pixels.
+const PATH_TEXTURE_STEP: u32 = 64;
+/// LIMUSIC: how long the path textures outlive the last path drawn.
+const PATH_TEXTURE_KEEP: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[derive(Clone, Debug)]
 #[repr(C)]
 pub(crate) struct PathSprite {
     pub(crate) bounds: Bounds<ScaledPixels>,
+    /// LIMUSIC: from where the path shows to where it is in the intermediate texture.
+    pub(crate) shift: Point<ScaledPixels>,
 }
 
 #[derive(Clone, Debug)]
@@ -197,8 +204,8 @@ pub(crate) struct WgpuResources {
     pub(crate) path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
     pub(crate) path_msaa_view: Option<wgpu::TextureView>,
-    /// LIMUSIC: frames drawn since the last one with a path, to free the path textures.
-    frames_without_paths: u32,
+    /// LIMUSIC: when a frame last drew a path, to free the path textures.
+    paths_at: Option<std::time::Instant>,
 }
 
 struct CachedTextureBindGroup {
@@ -497,7 +504,9 @@ impl WgpuRenderer {
                 .preferred_present_mode
                 .filter(|mode| surface_caps.present_modes.contains(mode))
                 .unwrap_or(wgpu::PresentMode::Fifo),
-            desired_maximum_frame_latency: 2,
+            // LIMUSIC: two window buffers where the driver allows it, not three: one is 6 MiB
+            // at 1254x774 and 10 at 1080p, and scrolling at 75 Hz keeps its pace (D136).
+            desired_maximum_frame_latency: 1,
             alpha_mode,
             view_formats: vec![],
         };
@@ -522,6 +531,7 @@ impl WgpuRenderer {
             surface.configure(&context.device, &surface_config);
         }
 
+        crate::fast::dynamic_textures::upload_to(context);
         let surface_format = surface_config.format;
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
@@ -1409,7 +1419,7 @@ impl WgpuRendererCore {
                 path_intermediate_view: None,
                 path_msaa_texture: None,
                 path_msaa_view: None,
-                frames_without_paths: 0,
+                paths_at: None,
             },
             atlas,
             path_globals_offset,
@@ -1439,37 +1449,27 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    /// Path rendering goes through an intermediate texture that must match the frame
-    /// target's dimensions, so the textures are keyed by size and rebuilt on mismatch.
-    ///
-    /// LIMUSIC: only while the scene draws paths. Most frames have none (paths are karaoke,
-    /// charts and loaders), and the pair costs a window-sized texture plus a 4x MSAA one, about
-    /// 40 MB of video memory at 1080p. They go after 120 frames without a path, so a path that
-    /// comes and goes does not reallocate them every frame.
-    fn ensure_intermediate_textures(&mut self, size: Size<DevicePixels>, paths: bool) {
-        if !paths {
-            let resources = &mut self.resources;
-            resources.frames_without_paths = resources.frames_without_paths.saturating_add(1);
-            if resources.frames_without_paths > 120 {
-                resources.invalidate_intermediate_textures();
-            }
+    /// LIMUSIC: the paths of a frame are rasterized packed side by side (`frame::plan_paths`), into
+    /// an intermediate texture and its 4x MSAA twin that hold them and no more. Sized like the
+    /// window, as published, the pair is 20 bytes a pixel, about 40 MB of video memory at 1080p, for
+    /// a spinner or a popover's arrow.
+    fn ensure_intermediate_textures(&mut self, width: u32, height: u32) {
+        self.resources.paths_at = Some(std::time::Instant::now());
+        // Steps, so a path that grows a little each frame does not make new textures each frame.
+        let step = |need: u32| {
+            need.next_multiple_of(PATH_TEXTURE_STEP)
+                .min(self.max_texture_size)
+        };
+        let have = self.path_texture_size();
+        if have.0 >= width && have.1 >= height {
             return;
         }
-        self.resources.frames_without_paths = 0;
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
-        if self
-            .resources
-            .path_intermediate_texture
-            .as_ref()
-            .is_some_and(|texture| texture.width() == width && texture.height() == height)
-        {
-            return;
-        }
+        let (width, height) = (step(width).max(have.0), step(height).max(have.1));
 
         let format = self.target_format;
         let path_sample_count = self.rendering_params.path_sample_count;
         let resources = &mut self.resources;
+        resources.invalidate_intermediate_textures();
 
         let (texture, view) =
             Self::create_path_intermediate(&resources.device, format, width, height);
@@ -1487,6 +1487,27 @@ impl WgpuRendererCore {
         .unwrap_or((None, None));
         resources.path_msaa_texture = path_msaa_texture;
         resources.path_msaa_view = path_msaa_view;
+    }
+
+    fn path_texture_size(&self) -> (u32, u32) {
+        (self.resources.path_intermediate_texture.as_ref()).map_or((0, 0), |t| (t.width(), t.height()))
+    }
+
+    /// LIMUSIC: makes the path textures hold `width` by `height`, and the globals the paths are
+    /// rasterized with match them.
+    pub(crate) fn reserve_paths(&mut self, width: u32, height: u32) {
+        self.ensure_intermediate_textures(width, height);
+        let (width, height) = self.path_texture_size();
+        crate::fast::globals::write_path_viewport(self, [width as f32, height as f32]);
+    }
+
+    /// LIMUSIC: gives the path textures up once no frame has drawn a path for a second.
+    fn release_path_textures(&mut self) {
+        let resources = &mut self.resources;
+        if (resources.paths_at).is_some_and(|at| at.elapsed() >= PATH_TEXTURE_KEEP) {
+            resources.paths_at = None;
+            resources.invalidate_intermediate_textures();
+        }
     }
 
     pub(crate) fn render_frame(
@@ -1509,7 +1530,7 @@ impl WgpuRendererCore {
         );
 
         self.atlas.before_frame();
-        self.ensure_intermediate_textures(size, !scene.paths.is_empty());
+        self.release_path_textures();
 
         let gamma_params = GammaParams {
             gamma_ratios: self.rendering_params.gamma_ratios,
@@ -1523,13 +1544,16 @@ impl WgpuRendererCore {
             premultiplied_alpha: premultiplied_alpha as u32,
             pad: 0,
         };
+        // LIMUSIC: the paths' viewport is their texture, which `reserve_paths` sizes.
+        let (width, height) = self.path_texture_size();
         let path_globals = GlobalParams {
+            viewport_size: [width as f32, height as f32],
             premultiplied_alpha: 0,
             ..globals
         };
         crate::fast::globals::write_globals(self, &globals, &path_globals, &gamma_params);
 
-        self.record_frame(scene, target_view, clear_color)
+        self.record_frame(scene, target_view, size, clear_color)
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1540,10 +1564,11 @@ impl WgpuRendererCore {
         &mut self,
         scene: &Scene,
         frame_view: &wgpu::TextureView,
+        size: Size<DevicePixels>,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
         if let Some(submission) =
-            crate::fast::frame::record_frame(self, scene, frame_view, clear_color)?
+            crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)?
         {
             return Ok(submission);
         }
@@ -1870,6 +1895,7 @@ impl WgpuRendererCore {
                 .iter()
                 .map(|p| PathSprite {
                     bounds: p.clipped_bounds(),
+                    shift: Point::default(),
                 })
                 .collect()
         } else {
@@ -1877,7 +1903,10 @@ impl WgpuRendererCore {
             for path in paths.iter().skip(1) {
                 bounds = bounds.union(&path.clipped_bounds());
             }
-            vec![PathSprite { bounds }]
+            vec![PathSprite {
+                bounds,
+                shift: Point::default(),
+            }]
         };
 
         let Some(path_intermediate_view) = self.resources().path_intermediate_view.clone() else {
@@ -2880,7 +2909,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
         assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
         assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 26 * 4);
-        assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
+        assert_eq!(std::mem::size_of::<PathSprite>(), 6 * 4);
         assert_eq!(std::mem::size_of::<Underline>(), 16 * 4);
         assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
         assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);

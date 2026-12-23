@@ -3,6 +3,7 @@
 //! the app that follows every drag before the app does (`ThemeMock.svelte`).
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,12 +22,18 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{oklch, ActiveTheme as _, Disableable as _, Icon};
 use limusic_core::state::AppState;
 
-use super::super::now::{ALBUM_KEY, CLASSIC_KEY, EMPTY_CLICK_KEY, TABBED_KEY};
+use super::super::detail::{BLUR_HEADER_KEY, NOW_PILL_KEY};
+use super::super::now::{
+    ALBUM_KEY, ARTWORK_BG_KEY, CLASSIC_KEY, COVER_KEY, EMPTY_CLICK_KEY, OPEN_ON_PLAY_KEY,
+    TABBED_KEY,
+};
 use super::super::tracks::Hi;
 use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
+use crate::appicon;
 use crate::i18n::{t, tf};
+use crate::model::{HIDE_LIKED_KEY, HIDE_REPEAT_KEY};
 use crate::theme::{self, hsv_rgb, rgb_hsv, Custom};
 
 const MODES: [(&str, &str, &str); 3] = [
@@ -52,6 +59,13 @@ const FONT_ROWS: [(&str, &str, &str); 2] = [
         "settings.themes.heading_font_short_hint",
     ),
 ];
+
+/// Where a picked app icon shows is not the same on a Mac.
+pub(super) const APP_ICON_HINT: &str = if cfg!(target_os = "macos") {
+    "settings.themes.app_icon_hint_mac"
+} else {
+    "settings.themes.app_icon_hint_native"
+};
 
 /// The system's face in the font lists, kept under this name (`theme::family` reads it).
 const SYSTEM: &str = "System";
@@ -298,9 +312,9 @@ impl Settings {
                         .child(t("settings.themes.accent_artwork_note")),
                 )
             }));
-        // The tint shades the default palette's greys; every other preset brings its own.
+        // The tint shades the greys of the default palette and Material You; the others bring theirs.
         let tint = Row::new("settings.themes.background_color").wide_desc();
-        let tint = if preset == "default" {
+        let tint = if matches!(preset.as_str(), "default" | "material") {
             let h = self.look.draft.hue.unwrap_or_else(|| self.look.tint.read(cx).value().start());
             let fill = oklch(0.72, 0.1, h);
             tint.hint("settings.themes.tint_hint")
@@ -345,7 +359,7 @@ impl Settings {
                         cx,
                     )),
             )
-            .below(div().flex().child(widgets::range(
+            .below(div().flex().child(widgets::slider(
                 "radius",
                 &self.look.radius,
                 false,
@@ -368,7 +382,17 @@ impl Settings {
                 |p, on| p.untabbed = !on,
                 cx,
             ),
+        ];
+        player.extend(self.cover_lyric(cx));
+        player.extend([
             self.layout_switch(ALBUM_KEY, "player_album", |p| p.album, |p, on| p.album = on, cx),
+            self.layout_switch(
+                OPEN_ON_PLAY_KEY,
+                "open_player",
+                |p| p.open_on_play,
+                |p, on| p.open_on_play = on,
+                cx,
+            ),
             self.layout_switch(
                 EMPTY_CLICK_KEY,
                 "empty_click_player",
@@ -376,17 +400,52 @@ impl Settings {
                 |p, on| p.empty_click = on,
                 cx,
             ),
-        ];
+            self.layout_switch(
+                ARTWORK_BG_KEY,
+                "artwork_background",
+                |p| p.artwork_bg,
+                |p, on| p.artwork_bg = on,
+                cx,
+            ),
+        ]);
         player.extend(self.clock(cx));
-        // shortcut: no matugen, app icon, header blur or now-playing pill rows: each waits on its
-        // feature in native. Add the row with it.
+        // shortcut: no matugen row: it waits on its feature in native. Add the row with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
+        let interface = vec![
+            radius,
+            zoom_row(window, cx),
+            self.app_icon(window, cx),
+            self.layout_switch(
+                BLUR_HEADER_KEY,
+                "blur_playlist_header",
+                |p| p.blur_header,
+                |p, on| p.blur_header = on,
+                cx,
+            ),
+            self.layout_switch(
+                NOW_PILL_KEY,
+                "now_playing_pill",
+                |p| p.now_pill,
+                |p, on| p.now_pill = on,
+                cx,
+            ),
+            Row::new("settings.themes.sidebar")
+                .hint("settings.themes.sidebar_hint")
+                .wide_desc()
+                .control(rows::outline(
+                    "sidebar-customize",
+                    t("settings.themes.sidebar_customize"),
+                    |_, window, cx| crate::ui::customize_sidebar(window, cx),
+                )),
+            self.hide_switch(HIDE_LIKED_KEY, "hide_liked", cx),
+            self.hide_switch(HIDE_REPEAT_KEY, "hide_on_repeat", cx),
+        ];
         vec![
             Section::new("settings.sections.theme", theme_rows),
             Section::new("settings.sections.colors", vec![accent, tint, artwork]),
-            Section::new("settings.sections.interface", vec![radius, zoom_row(window, cx)]),
+            Section::new("settings.sections.interface", interface),
             Section::new("settings.sections.typography", typography),
             Section::new("settings.sections.player_view", player),
         ]
@@ -410,8 +469,63 @@ impl Settings {
         self.look.radius.update(cx, |s, cx| s.set_value(p.radius / 16., window, cx));
     }
 
-    /// The small reset beside a control moved off the theme's value. It holds its place when there
-    /// is nothing to reset, so the row does not shift as it comes and goes.
+    /// The icon the app wears (#173): Limusic's, or a picture of the user's.
+    fn app_icon(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
+        let on = appicon::picked().is_some();
+        let undo =
+            self.undo("app-icon-reset", on, window, cx, |this, _, cx| this.set_icon(None, cx));
+        let pick = rows::outline(
+            "app-icon-pick",
+            t("settings.themes.app_icon_pick"),
+            cx.listener(|_, _, _, cx| {
+                let picked = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t("settings.themes.app_icon_dialog").into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = picked.await else { return };
+                    let Some(path) = paths.into_iter().next() else { return };
+                    let _ = this.update(cx, |this, cx| this.set_icon(Some(path), cx));
+                })
+                .detach();
+            }),
+        );
+        Row::new("settings.themes.app_icon").hint(APP_ICON_HINT).wide_desc().control(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(undo)
+                .child(img(appicon::logo()).size_7().flex_none())
+                .child(pick),
+        )
+    }
+
+    /// Wear the picture at `path`, or with `None` Limusic's own icon again, or say why not.
+    fn set_icon(&self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let done = cx.background_spawn(async move { appicon::choose(path.as_deref(), &st.db) });
+        // Off this view: the choice holds when Settings closes before the picture is read.
+        cx.spawn(async move |_, cx| {
+            let done = done.await;
+            cx.update(|cx| match done {
+                Ok(()) => {
+                    appicon::apply(cx);
+                    toast::success(cx, t("toasts.app_icon_set"));
+                }
+                Err(appicon::Refused::Kind) => toast::error(cx, t("folders.image_kind")),
+                Err(appicon::Refused::Failed(e)) => {
+                    toast::error(cx, tf("folders.image_failed", &[("error", &e)]))
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The small reset beside a control moved off the theme's value.
     fn reset(
         &self,
         id: &'static str,
@@ -419,6 +533,22 @@ impl Settings {
         key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.undo(id, on, window, cx, move |this, window, cx| {
+            this.save(key, "", cx);
+            this.reseat(window, cx);
+        })
+    }
+
+    /// The button that takes a row back to its default. It holds its place when there is nothing to
+    /// reset, so the row does not shift as it comes and goes.
+    fn undo(
+        &self,
+        id: &'static str,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let shown = motion::follow(id, on, motion::fast(cx), motion::enter(cx), false, window, cx);
         if shown <= 0. {
@@ -434,8 +564,7 @@ impl Settings {
             cx,
             move |_, window, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.save(key, "", cx);
-                    this.reseat(window, cx);
+                    act(this, window, cx);
                     cx.notify();
                 });
             },
@@ -1111,8 +1240,11 @@ impl Settings {
             .flex_col()
             .gap_3()
             .border_l_1()
-            .border_color(border)
-            .bg(theme.muted.opacity(0.3))
+            // Material You's aside is in the sidebar's colour with no rule (D130).
+            .map(|d| match crate::theme::extra(cx).material {
+                true => d.border_color(theme.transparent).bg(theme.sidebar),
+                false => d.border_color(border).bg(theme.muted.opacity(0.3)),
+            })
             .px_5()
             .py_5()
             .child(rows::label(t("settings.themes.preview"), cx).mb_0())
@@ -1172,12 +1304,74 @@ impl Settings {
                 set(p, on);
                 cx.notify();
             });
+            // Pages that read a switch in render without observing `Panels` (a playlist's header
+            // blur) draw again too.
+            cx.refresh_windows();
             redraw(&view, cx);
         });
         Row::new(format!("settings.themes.{name}"))
             .hint(&format!("settings.themes.{name}_hint"))
             .wide_desc()
             .control(switch)
+    }
+
+    /// Liked Music or On Repeat kept out of sight. The library notifies, so every list drawn from it
+    /// (sidebar, Library, Home) lays out again.
+    fn hide_switch(&self, key: &'static str, name: &str, cx: &mut Context<Self>) -> Row {
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let (liked, repeat) = crate::model::hiding();
+        let on = if key == HIDE_LIKED_KEY { liked } else { repeat };
+        let switch = rows::switch(format!("hide-{name}"), on, move |on, _, cx| {
+            st.db.set_setting(key, if on { "1" } else { "0" });
+            crate::model::set_hidden(key, on);
+            cx.global::<Ui>().library.clone().update(cx, |_, cx| cx.notify());
+            redraw(&view, cx);
+        });
+        Row::new(format!("settings.themes.{name}"))
+            .hint(&format!("settings.themes.{name}_hint"))
+            .wide_desc()
+            .control(switch)
+    }
+
+    /// The line being sung under the stage's cover, and its romanized reading while it is on.
+    /// Both belong to the new layout, so the classic one greys them out (the web leaves the first
+    /// live there, a switch that does nothing).
+    fn cover_lyric(&self, cx: &mut Context<Self>) -> Vec<Row> {
+        use super::super::lyrics::{Prefs, COVER_ROMAN_KEY};
+        let p = cx.global::<Ui>().panels.read(cx);
+        let (on, classic) = (p.cover, p.classic);
+        let (st, view) = (self.state.clone(), cx.entity().downgrade());
+        let cover = rows::switch("layout-cover_lyric", on, move |on, _, cx| {
+            st.db.set_setting(COVER_KEY, if on { "1" } else { "0" });
+            cx.global::<Ui>().panels.clone().update(cx, |p, cx| {
+                p.cover = on;
+                cx.notify();
+            });
+            redraw(&view, cx);
+        })
+        .disabled(classic);
+        let mut out = vec![Row::new("settings.themes.cover_lyric")
+            .hint("settings.themes.cover_lyric_hint")
+            .wide_desc()
+            .control(cover)];
+        if on {
+            let roman = Prefs::current(&self.state.db, cx).cover_romanized;
+            let (st, view) = (self.state.clone(), cx.entity().downgrade());
+            let switch = rows::switch("layout-cover_lyric_romanized", roman, move |on, _, cx| {
+                st.db.set_setting(COVER_ROMAN_KEY, if on { "1" } else { "0" });
+                let prefs = Prefs { cover_romanized: on, ..Prefs::current(&st.db, cx) };
+                cx.set_global(prefs);
+                redraw(&view, cx);
+            })
+            .disabled(classic);
+            out.push(
+                Row::new("settings.themes.cover_lyric_romanized")
+                    .hint("settings.themes.cover_lyric_romanized_hint")
+                    .wide_desc()
+                    .control(switch),
+            );
+        }
+        out
     }
 
     /// Theater mode's clock (`theaterClock`), and its corner and format while it is on.
@@ -1342,12 +1536,16 @@ fn strip_slider(
     cx: &App,
 ) -> impl IntoElement {
     let pct = state.read(cx).percentage().end;
+    // Material You's thumb is its 6x22 pill bordered in the card's colour (D130), still filled with
+    // the colour it sits on, and its track 12px tall.
+    let material = crate::theme::extra(cx).material;
+    let card = Hsla { a: 1., ..crate::theme::extra(cx).card };
     BaseSlider::new(state).flex().w_full().items_center().child(
         SliderTrack::new(state).flex().items_center().h_6().w_full().child(
             SliderIndicator::new(state)
                 .relative()
                 .w_full()
-                .h(px(10.))
+                .h(px(if material { 12. } else { 10. }))
                 .child(
                     img(ImageSource::Render(track))
                         .absolute()
@@ -1357,7 +1555,20 @@ fn strip_slider(
                         .rounded_full()
                         .object_fit(ObjectFit::Fill),
                 )
-                .child(
+                .child(if material {
+                    SliderThumb::new(state)
+                        .absolute()
+                        .top(px(-5.))
+                        .left(relative(pct))
+                        .ml(px(-3.))
+                        .w(px(6.))
+                        .h(px(22.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(card)
+                        .cursor_pointer()
+                        .bg(fill)
+                } else {
                     SliderThumb::new(state)
                         .absolute()
                         .top(px(-4.))
@@ -1375,8 +1586,8 @@ fn strip_slider(
                                 .border_2()
                                 .border_color(gpui::white())
                                 .bg(fill),
-                        ),
-                ),
+                        )
+                }),
         ),
     )
 }

@@ -54,6 +54,11 @@ pub fn card_curve() -> Easing {
     curve(0.25, 0.1, 0.25, 1.)
 }
 
+/// Material You's `cubic-bezier(0.2, 0, 0, 1)`: its corners squeezing, its thumbs growing (D130).
+pub fn material_curve() -> Easing {
+    curve(0.2, 0., 0., 1.)
+}
+
 /// A lyric line lighting up under the pointer (`LyricsView.svelte`: 500 ms on [`line_curve`]).
 pub const LINE_HOVER: Duration = Duration::from_millis(500);
 
@@ -249,7 +254,10 @@ pub fn resolve(
     let got = match src {
         None => return Some(None),
         Some(ImageSource::Resource(gpui::Resource::Uri(u))) => {
-            super::covers::load(&super::covers::Key::Net(u.clone()), window, cx)
+            match super::covers::net(u.clone()) {
+                ImageSource::Custom(f) => f(window, cx),
+                _ => None,
+            }
         }
         Some(ImageSource::Resource(r)) => window.use_asset::<ImgResourceLoader>(r, cx),
         Some(ImageSource::Custom(f)) => f(window, cx),
@@ -469,13 +477,14 @@ fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
     (b.0 - a.0).hypot(b.1 - a.1)
 }
 
-/// The logo's note (LogoMark.svelte's `NOTE`) as a closed polyline in the loader's 200 box, where
+/// The note in the logo's 200x200 viewport.
+const NOTE_PATH: &str = "M116.513 114.139C115.69 118.653 113.869 122.903 111.196 126.545C108.522 130.187 105.071 133.121 101.12 135.109C97.1688 137.098 92.8279 138.086 88.4464 137.994C84.0648 137.902 79.7649 136.734 75.8926 134.581C72.0202 132.429 68.6834 129.354 66.1507 125.603C63.6179 121.851 61.9598 117.529 61.3098 112.983C60.6598 108.438 61.0359 103.795 62.408 99.4298C63.7801 95.0643 66.1099 91.0975 69.2099 87.8484C74.4593 82.3408 81.5795 79.2458 89.0045 79.2441C94.2541 79.2441 98.1038 80.4187 103.003 83.1351C103.003 83.1351 104.053 83.7959 104.753 84.3832C104.053 81.8136 103.157 74.8685 103.003 71.9025C102.863 66.9239 102.805 61.9432 102.828 56.9625V34.9011C102.828 31.0835 105.852 28 109.583 28C110.304 28 111.025 28.1175 111.718 28.3524L143.72 40.7523C146.841 41.8168 147.898 42.4409 148.934 43.3439C149.97 44.2395 150.74 45.3261 151.244 46.6182C151.755 47.9103 152 49.129 152 52.4988V61.015C152 64.8179 148.899 67.9161 145.175 67.9161C144.45 67.9144 143.73 67.793 143.041 67.5563L133.388 64.2747L132.331 63.9076C129.273 62.8798 128.006 62.4393 126.816 61.9988C125.594 61.5537 124.393 61.0465 123.218 60.4791C122.713 60.2349 122.216 59.9729 121.727 59.6935C121.041 59.3264 120.068 58.7832 118.08 57.7627L117.002 57.2194L117.079 108.61C117.079 110.482 116.883 112.333 116.506 114.139H116.513Z";
+
+/// The logo's note as a closed polyline in the loader's 200 box, where
 /// it sits at two thirds of its size on the centre, and that polyline's length.
 fn note() -> &'static (Vec<(f32, f32)>, f32) {
     static NOTE: LazyLock<(Vec<(f32, f32)>, f32)> = LazyLock::new(|| {
-        let src = include_str!("../../../ui/src/lib/components/LogoMark.svelte");
-        let d = src.split("NOTE =").nth(1).and_then(|s| s.split('\'').nth(1));
-        let pts: Vec<_> = flatten(d.expect("LogoMark.svelte's NOTE"))
+        let pts: Vec<_> = flatten(NOTE_PATH)
             .into_iter()
             .map(|(x, y)| (100. + 0.66 * (x - 106.5), 100. + 0.66 * (y - 83.)))
             .collect();
@@ -555,19 +564,7 @@ pub fn smooth_wheel() -> impl IntoElement {
                 }
                 cx.stop_propagation();
                 let dy = ev.delta.pixel_delta(window.line_height()).y;
-                let start = GLIDE.with_borrow_mut(|g| {
-                    // A turn of the wheel the other way drops what was still to come.
-                    if g.left.signum() != dy.signum() {
-                        g.left = px(0.);
-                    }
-                    g.left += dy;
-                    g.at = ev.position;
-                    g.modifiers = ev.modifiers;
-                    !std::mem::replace(&mut g.running, true)
-                });
-                if start {
-                    glide(window.window_handle(), cx);
-                }
+                push(dy, ev.position, ev.modifiers, window, cx);
             });
         },
     )
@@ -575,11 +572,45 @@ pub fn smooth_wheel() -> impl IntoElement {
     .size_0()
 }
 
+/// Page Up, Page Down, Home and End (`keys`): `dy` pixels, a wheel's sign (up is positive), for
+/// whatever scrolls at `at`, eased as the wheel is, or in one step under reduced motion. Keyboard
+/// input hides hovers, so the pointer GPUI moves to `at` lights nothing there.
+pub fn scroll_at(at: gpui::Point<Pixels>, dy: Pixels, window: &Window, cx: &mut App) {
+    push(dy, at, gpui::Modifiers::default(), window, cx);
+}
+
+/// Adds `dy` to what the glide still has to scroll, stepped out at `at`.
+fn push(
+    dy: Pixels,
+    at: gpui::Point<Pixels>,
+    modifiers: gpui::Modifiers,
+    window: &Window,
+    cx: &mut App,
+) {
+    let snap = still(cx);
+    let start = GLIDE.with_borrow_mut(|g| {
+        // A turn of the wheel the other way drops what was still to come.
+        if g.left.signum() != dy.signum() {
+            g.left = px(0.);
+        }
+        g.left += dy;
+        g.at = at;
+        g.modifiers = modifiers;
+        g.snap = snap;
+        !std::mem::replace(&mut g.running, true)
+    });
+    if start {
+        glide(window.window_handle(), cx);
+    }
+}
+
 #[derive(Default)]
 struct Glide {
     left: Pixels,
     at: gpui::Point<Pixels>,
     modifiers: gpui::Modifiers,
+    /// All of it in the next step (reduced motion).
+    snap: bool,
     running: bool,
 }
 
@@ -601,7 +632,7 @@ fn glide(win: AnyWindowHandle, cx: &mut App) {
             last = Instant::now();
             let step = GLIDE.with_borrow_mut(|g| {
                 let mut take = g.left * (1. - (-dt / GLIDE_TAU).exp());
-                if (g.left - take).abs() < px(0.5) {
+                if g.snap || (g.left - take).abs() < px(0.5) {
                     take = g.left;
                 }
                 g.left -= take;

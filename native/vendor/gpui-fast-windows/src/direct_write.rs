@@ -518,10 +518,20 @@ impl DirectWriteState {
                     format.SetFontFallback(fallbacks)?;
                 }
 
+                // LIMUSIC: a line that opens in Arabic or Hebrew is a right-to-left paragraph, as
+                // it is on Linux and macOS (`gpui::reads_right_to_left`). DirectWrite measures
+                // such a line from the right edge of its box, which has to be a finite one.
+                let max_width = if gpui::reads_right_to_left(text) {
+                    format.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                    0.0
+                } else {
+                    f32::INFINITY
+                };
                 let layout = components.factory.CreateTextLayout(
                     text_wide,
                     &format,
-                    f32::INFINITY,
+                    max_width,
                     f32::INFINITY,
                 )?;
                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
@@ -1422,6 +1432,15 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                 )?
             };
 
+            // LIMUSIC: a right-to-left run (an odd bidi level: Arabic, Hebrew) is drawn from its
+            // right edge, each glyph left of the one before; GPUI wants every glyph's left edge
+            // (#1018). The runs still follow each other in the order they are drawn in: `gpui`
+            // puts them in the order they are read in (its `text_system/bidi.rs`).
+            let right_to_left = glyphrun.bidiLevel % 2 == 1;
+            let mut pen = context.width;
+            if right_to_left {
+                pen += glyph_advances.iter().sum::<f32>();
+            }
             let cluster_analyzer = ClusterAnalyzer::new(cluster_map, glyph_count);
             let mut utf16_idx = desc.textPosition as usize;
             let mut glyph_idx = 0;
@@ -1438,16 +1457,24 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     let is_emoji =
                         color_font && is_color_glyph(font_face, id, &context.components.factory);
                     let this_glyph_idx = glyph_idx + cluster_glyph_idx;
+                    let advance = glyph_advances[this_glyph_idx];
+                    let offset = glyph_offsets[this_glyph_idx];
+                    // The advance offset points along the run, so leftwards in a right-to-left one.
+                    let x = if right_to_left {
+                        pen -= advance;
+                        pen - offset.advanceOffset
+                    } else {
+                        let x = pen + offset.advanceOffset;
+                        pen += advance;
+                        x
+                    };
                     glyphs.push(ShapedGlyph {
                         id,
-                        position: point(
-                            px(context.width + glyph_offsets[this_glyph_idx].advanceOffset),
-                            px(-glyph_offsets[this_glyph_idx].ascenderOffset),
-                        ),
+                        position: point(px(x), px(-offset.ascenderOffset)),
                         index: context.index_converter.utf8_ix,
                         is_emoji,
                     });
-                    context.width += glyph_advances[this_glyph_idx];
+                    context.width += advance;
                 }
                 glyph_idx += cluster_glyph_count;
             }
@@ -1552,6 +1579,12 @@ impl<'a> StringIndexConverter<'a> {
     }
 
     fn advance_to_utf16_ix(&mut self, utf16_target: usize) {
+        // LIMUSIC: in a line with right-to-left text DirectWrite can draw a run that comes
+        // before one it already drew (#1018).
+        if utf16_target < self.utf16_ix {
+            self.utf8_ix = 0;
+            self.utf16_ix = 0;
+        }
         for (ix, c) in self.text[self.utf8_ix..].char_indices() {
             if self.utf16_ix >= utf16_target {
                 self.utf8_ix += ix;
@@ -1899,17 +1932,20 @@ mod tests {
                                         )
                                         .width
                             };
-                            assert!(
-                                (shaped.x_for_index(index) - expected_x).abs() < px(0.001),
-                                "{family}, {font_size:?}, {text:?}, {split_runs}, index={index}: \
-                                 expected {expected_x:?}, got {:?}",
-                                shaped.x_for_index(index)
-                            );
-                            assert_eq!(
-                                shaped.index_for_x(expected_x + px(0.01)),
-                                Some(index),
-                                "{family}, {text:?}, index={index}"
-                            );
+                            // LIMUSIC: right-to-left text is not where it is in the string.
+                            if !shaped.has_right_to_left() {
+                                assert!(
+                                    (shaped.x_for_index(index) - expected_x).abs() < px(0.001),
+                                    "{family}, {font_size:?}, {text:?}, {split_runs}, \
+                                     index={index}: expected {expected_x:?}, got {:?}",
+                                    shaped.x_for_index(index)
+                                );
+                                assert_eq!(
+                                    shaped.index_for_x(expected_x + px(0.01)),
+                                    Some(index),
+                                    "{family}, {text:?}, index={index}"
+                                );
+                            }
                             let piece = cursor.take_until(end);
                             assert_eq!(piece.text.as_ref(), character.to_string());
                             assert!(
@@ -1924,7 +1960,9 @@ mod tests {
                                 .abs()
                                 < px(0.001)
                         );
-                        assert_eq!(shaped.x_for_index(text.len()), shaped.width);
+                        if !shaped.right_to_left() {
+                            assert_eq!(shaped.x_for_index(text.len()), shaped.width);
+                        }
                     }
                 }
             }

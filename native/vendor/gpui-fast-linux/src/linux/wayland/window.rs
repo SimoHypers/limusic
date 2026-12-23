@@ -17,7 +17,7 @@ use wayland_backend::client::ObjectId;
 use wayland_client::WEnum;
 use wayland_client::{
     Proxy,
-    protocol::{wl_callback, wl_output, wl_seat, wl_surface},
+    protocol::{wl_buffer, wl_callback, wl_output, wl_seat, wl_shm, wl_surface},
 };
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
@@ -147,6 +147,39 @@ pub struct WaylandWindowState {
     accesskit_adapter: Option<accesskit_unix::Adapter>,
     /// LIMUSIC: `WindowParams::is_resizable`; false is a fixed size (`fix_size`).
     is_resizable: bool,
+}
+
+/// LIMUSIC: a square picture in shared memory, as `xdg-toplevel-icon` takes one: premultiplied, blue
+/// first.
+fn icon_buffer(globals: &Globals, side: u32, rgba: &[u8]) -> std::io::Result<wl_buffer::WlBuffer> {
+    use std::io::Write as _;
+    use std::os::fd::{AsFd as _, FromRawFd as _};
+
+    let pixels: Vec<u8> = rgba
+        .chunks_exact(4)
+        .flat_map(|px| {
+            let pm = |c: u8| (u16::from(c) * u16::from(px[3]) / 255) as u8;
+            [pm(px[2]), pm(px[1]), pm(px[0]), px[3]]
+        })
+        .collect();
+    let side = side as i32;
+    // The compositor kills a client whose buffer runs past its memory.
+    if pixels.len() != (side * side * 4) as usize {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let fd = unsafe { libc::memfd_create(c"limusic-icon".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.write_all(&pixels)?;
+    let pool = globals
+        .shm
+        .create_pool(file.as_fd(), pixels.len() as i32, &globals.qh, ());
+    let format = wl_shm::Format::Argb8888;
+    let buffer = pool.create_buffer(0, side, side, side * 4, format, &globals.qh, ());
+    pool.destroy();
+    Ok(buffer)
 }
 
 /// LIMUSIC: ask for `size` as both the window's minimum and maximum size.
@@ -1962,6 +1995,34 @@ impl PlatformWindow for WaylandWindow {
             toplevel.set_app_id(app_id.to_owned());
         }
         state.app_id = Some(app_id.to_owned());
+    }
+
+    // LIMUSIC: `xdg-toplevel-icon`, where the compositor has it. The compositor keeps its own copy,
+    // so nothing made here outlives the call.
+    fn set_icon(&self, icon: Option<(u32, &[u8])>) {
+        let state = self.borrow();
+        let globals = &state.globals;
+        let (Some(manager), Some(toplevel)) =
+            (&globals.toplevel_icon, state.surface_state.toplevel())
+        else {
+            return;
+        };
+        let Some((side, rgba)) = icon else {
+            manager.set_icon(toplevel, None);
+            return;
+        };
+        let buffer = match icon_buffer(globals, side, rgba) {
+            Ok(buffer) => buffer,
+            Err(err) => {
+                log::error!("no shared memory for the window's icon: {err}");
+                return;
+            }
+        };
+        let icon = manager.create_icon(&globals.qh, ());
+        icon.add_buffer(&buffer, 1);
+        manager.set_icon(toplevel, Some(&icon));
+        icon.destroy();
+        buffer.destroy();
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {

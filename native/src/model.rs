@@ -2,6 +2,7 @@
 //! the web UI listens to. Each is its own entity, so a position tick re-renders the player bar and
 //! leaves the queue alone.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,6 +10,8 @@ use innertube::SongItem;
 use limusic_core::lyrics::Lyrics;
 use limusic_core::state::{is_local_playlist as is_local, ON_REPEAT_ID};
 use serde_json::Value;
+
+use crate::i18n::{t, tf};
 
 pub struct Playback {
     pub now: Option<SongItem>,
@@ -143,6 +146,8 @@ fn now_playing(v: &Value) -> Option<SongItem> {
         duration: text("duration"),
         rating: serde_json::from_value(v["rating"].clone()).ok(),
         is_video: v["isVideo"].as_bool() == Some(true),
+        // The player trades shuffle for the speed and adds the skips round play (`episode.rs`).
+        is_episode: v["isEpisode"].as_bool() == Some(true),
         ..Default::default()
     })
 }
@@ -351,6 +356,35 @@ impl NowLyrics {
     }
 }
 
+/// Liked Music and On Repeat kept out of the sidebar, Library and Home (Settings › Appearance).
+pub const HIDE_LIKED_KEY: &str = "native_hide_liked";
+pub const HIDE_REPEAT_KEY: &str = "native_hide_on_repeat";
+static HIDE_LIKED: AtomicBool = AtomicBool::new(false);
+static HIDE_REPEAT: AtomicBool = AtomicBool::new(false);
+
+/// Read once at launch; Settings changes them through [`set_hidden`].
+pub fn load_hidden(db: &limusic_core::db::Db) {
+    HIDE_LIKED.store(db.get_setting(HIDE_LIKED_KEY).as_deref() == Some("1"), Relaxed);
+    HIDE_REPEAT.store(db.get_setting(HIDE_REPEAT_KEY).as_deref() == Some("1"), Relaxed);
+}
+
+/// Settings' switch for `key`. The caller notifies the library: every list of it lays out again.
+pub fn set_hidden(key: &str, on: bool) {
+    let flag = if key == HIDE_LIKED_KEY { &HIDE_LIKED } else { &HIDE_REPEAT };
+    flag.store(on, Relaxed);
+}
+
+/// Both switches, for a view that keeps a list read under them.
+pub fn hiding() -> (bool, bool) {
+    (HIDE_LIKED.load(Relaxed), HIDE_REPEAT.load(Relaxed))
+}
+
+/// A card the switches keep out of sight. Liked Music by its bare id: a feed card may say `LM`.
+pub fn hidden(id: &str) -> bool {
+    let (liked, repeat) = hiding();
+    (liked && id.strip_prefix("VL").unwrap_or(id) == "LM") || (repeat && id == ON_REPEAT_ID)
+}
+
 /// The account's library, shared by the sidebar's playlists and the Library page
 /// (`library` in player.svelte.ts). The playlists and the albums-and-artists are two loads with
 /// their own errors, so one failing never wipes the other.
@@ -373,6 +407,9 @@ pub struct Library {
     /// Why the albums and artists aren't fresh (`library.extrasError`). The last lists that
     /// arrived stay on screen.
     pub extras_error: Option<String>,
+    /// What was saved on this machine (`limusic_core::saved`), newest first: kept in the lists
+    /// above by [`Library::merge_saved`], so every list of the library draws it.
+    pub saved: Vec<innertube::BrowseItem>,
 }
 
 impl Library {
@@ -413,7 +450,7 @@ impl Library {
             .and_then(|n| n.parse::<i64>().ok())
         {
             if let Some(p) = state.db.local_playlist(n) {
-                *item = limusic_core::pages::local_playlist_card(state, &p);
+                *item = relabel(limusic_core::pages::local_playlist_card(state, &p));
             }
             return true;
         }
@@ -453,6 +490,22 @@ impl Library {
         .detach();
     }
 
+    /// The cards saved on this machine in their lists, each once (`mergeSaved`): ahead of the
+    /// account's, the playlists after On Repeat and the ones made here.
+    pub fn merge_saved(&mut self) {
+        let saved = self.saved.clone();
+        for kind in ["playlist", "album", "artist"] {
+            let list = self.list_mut(kind);
+            let fresh: Vec<_> = saved
+                .iter()
+                .filter(|s| s.kind == kind && !list.iter().any(|i| i.id == s.id))
+                .cloned()
+                .collect();
+            let at = list.iter().take_while(|p| p.id == ON_REPEAT_ID || is_local(&p.id)).count();
+            list.splice(at..at, fresh);
+        }
+    }
+
     /// A playlist made on the account, before a reload says so: YouTube's library list takes a
     /// few seconds to include a new one. It goes where the account's playlists start.
     pub fn add_made(&mut self, item: innertube::BrowseItem) {
@@ -465,7 +518,7 @@ impl Library {
     pub fn set_local(&mut self, fresh: Vec<innertube::BrowseItem>) {
         self.playlists.retain(|p| !is_local(&p.id));
         let at = usize::from(self.playlists.first().is_some_and(|p| p.id == ON_REPEAT_ID));
-        self.playlists.splice(at..at, fresh);
+        self.playlists.splice(at..at, fresh.into_iter().map(relabel));
     }
     /// Saved albums and artists, a load of their own so a failure here leaves the playlists (and
     /// the other way round) alone (`loadLibraryExtras`).
@@ -516,15 +569,17 @@ impl Library {
     ) {
         match got {
             Ok(playlists) => {
-                self.playlists = playlists;
+                self.playlists = playlists.into_iter().map(relabel).collect();
                 self.loaded = true;
                 self.error = None;
             }
             Err((e, local)) => {
+                let local = local.into_iter().map(relabel).collect();
                 self.playlists = with_local(local, std::mem::take(&mut self.playlists));
                 self.error = Some(e);
             }
         }
+        self.merge_saved();
     }
 
     /// What an albums-and-artists refresh leaves: a success replaces both, a failure keeps the
@@ -544,18 +599,45 @@ impl Library {
             }
             Err(e) => self.extras_error = Some(e),
         }
+        self.merge_saved();
     }
 }
 
 /// The playlists kept on this machine, straight from SQLite: no network, so a library load that
 /// failed still has something real to show (`refreshLocalPlaylists`).
-fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innertube::BrowseItem> {
+pub fn local_playlists(state: &Arc<limusic_core::state::AppState>) -> Vec<innertube::BrowseItem> {
     state
         .db
         .local_playlists()
         .iter()
         .map(|p| limusic_core::pages::local_playlist_card(state, p))
         .collect()
+}
+
+/// On Repeat and this machine's playlists in the UI's words. The engine never learns the language,
+/// so it names them in English ("On Repeat", "12 songs"); reworded as they come in (`api.ts`'s
+/// `relabelLocal`), every list that draws them (sidebar, Library, the pickers) reads them right.
+/// Only the engine's own "<n> songs" is reworded, so a card already in the UI's words stays.
+pub fn relabel(mut item: innertube::BrowseItem) -> innertube::BrowseItem {
+    let local = is_local(&item.id);
+    if !local && item.id != ON_REPEAT_ID {
+        return item;
+    }
+    if !local {
+        item.title = t("library.on_repeat");
+    }
+    let count =
+        item.subtitle.as_deref().and_then(|s| s.strip_suffix(" songs")?.parse::<u64>().ok());
+    if let Some(n) = count {
+        let n = n.to_string();
+        item.subtitle = Some(match (local, n.as_str()) {
+            (true, "1") => t("library.local_playlist_subtitle_one"),
+            (true, _) => tf("library.local_playlist_subtitle", &[("count", &n)]),
+            (false, "1") => t("library.songs_count_one"),
+            (false, _) => tf("library.songs_count", &[("count", &n)]),
+        });
+    }
+    item
 }
 
 /// A failed refresh's playlists: the ones on this machine where they belong (after On Repeat,
@@ -647,6 +729,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn hidden_takes_liked_music_by_its_bare_id() {
+        set_hidden(HIDE_LIKED_KEY, true);
+        let (vl, bare, repeat) = (hidden("VLLM"), hidden("LM"), hidden(ON_REPEAT_ID));
+        set_hidden(HIDE_LIKED_KEY, false);
+        assert!(vl && bare && !repeat);
+        assert!(!hidden("VLLM") && !hidden("VLPLx"));
+    }
+
+    #[test]
     fn made_playlists_land_where_their_kind_starts() {
         let item = |id: &str| innertube::BrowseItem {
             kind: "playlist",
@@ -674,6 +765,39 @@ mod tests {
         let mut l = Library::default();
         l.set_local(vec![item("LOCALPLAYLIST:1")]);
         assert_eq!(ids(&l), ["LOCALPLAYLIST:1"]);
+    }
+
+    #[test]
+    fn the_engines_english_labels_read_in_the_ui_words() {
+        let card = |id: &str, title: &str, sub: &str| innertube::BrowseItem {
+            kind: "playlist",
+            id: id.into(),
+            title: title.into(),
+            subtitle: Some(sub.into()),
+            thumbnail: None,
+            duration: None,
+            album_id: None,
+            artist_runs: Vec::new(),
+            play_count: None,
+            is_video: false,
+            explicit: false,
+            is_upload: false,
+            avatar: None,
+        };
+        let sub = |i: innertube::BrowseItem| (i.title, i.subtitle.unwrap_or_default());
+        let local = format!("{}3", limusic_core::state::LOCAL_PLAYLIST_PREFIX);
+        assert_eq!(sub(relabel(card(&local, "Mine", "12 songs"))).1, "On this device • 12 songs");
+        assert_eq!(sub(relabel(card(&local, "Mine", "1 songs"))).1, "On this device • 1 song");
+        assert_eq!(
+            sub(relabel(card(ON_REPEAT_ID, "x", "1 songs"))),
+            ("On Repeat".into(), "1 song".into())
+        );
+        // A YouTube card and a label already reworded are left as they are.
+        assert_eq!(sub(relabel(card("VLx", "Mix", "5 songs"))).1, "5 songs");
+        assert_eq!(
+            sub(relabel(card(&local, "Mine", "On this device • 2 songs"))).1,
+            "On this device • 2 songs"
+        );
     }
 
     #[test]

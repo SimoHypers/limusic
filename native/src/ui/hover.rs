@@ -362,6 +362,13 @@ pub fn held(cx: &App, key: &ElementId) -> bool {
     cx.global::<Ui>().hover.read(cx).lit.iter().any(|x| x.key == *key && x.held.is_some())
 }
 
+/// The pointer has been on `key`'s surface long enough for its controls to show, so a press there is
+/// meant for them. A tap by pen or finger lands with no hover before it.
+pub fn settled(cx: &App, key: &ElementId) -> bool {
+    let on = |l: &Lit| l.on && l.since.is_some_and(|s| s.elapsed() >= Duration::from_millis(100));
+    cx.global::<Ui>().hover.read(cx).lit.iter().any(|l| l.key == *key && on(l))
+}
+
 impl Render for HoverLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         FRAME.set(FRAME.get() + 1);

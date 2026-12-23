@@ -5,31 +5,40 @@
 //! One view of its own inside the tab: it keeps the account and the lists between draws, and asks
 //! the service again each time the tab opens.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{div, img, prelude::*, px, AnyElement, App, Context, Div, Entity, FontWeight, Window};
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
 use limusic_core::limusic::{self, Account, MyLyric};
 use limusic_core::state::AppState;
 
 use super::super::editor::{self, DraftInfo};
+use super::super::stats::Dates;
 use super::super::tracks::Hi;
-use super::super::{covers, nav, toast, widgets};
+use super::super::{bell, covers, motion, nav, skeleton, toast, widgets};
 use crate::i18n::{t, tf};
 use crate::theme;
 
 pub(in crate::ui) struct Contributing {
     state: Arc<AppState>,
     account: Option<Account>,
+    /// Signed in, and the service has not said as whom yet: the tab draws the shape of what is
+    /// coming, never the signed-out page.
+    loading: bool,
     /// The service could not be asked.
     unreachable: bool,
     lyrics: Option<Vec<MyLyric>>,
     next: Option<i64>,
     more_loading: bool,
     drafts: Vec<DraftInfo>,
+    /// Each draft's song as the service has it now: its live revision, `None` when nothing is
+    /// live. A song missing here was not asked about or could not be.
+    live: HashMap<String, Option<i64>>,
     /// A sign-in under way: the provider and the code its page shows.
     waiting: Option<(String, String)>,
     providers: Vec<String>,
@@ -61,8 +70,10 @@ impl Contributing {
         })];
         let mut c = Contributing {
             drafts: editor::drafts(&state),
+            live: HashMap::new(),
             state,
             account: None,
+            loading: false,
             unreachable: false,
             lyrics: None,
             next: None,
@@ -78,29 +89,76 @@ impl Contributing {
             _subs: subs,
         };
         c.refresh(cx);
+        c.name_drafts(cx);
         c
+    }
+
+    /// Drafts saved without their song get it, once (`editor::find_songs`).
+    fn name_drafts(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = (self.drafts.iter())
+            .filter(|d| d.song.title.is_empty())
+            .map(|d| d.song.video_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        nav::fetch(cx, editor::find_songs(self.state.clone(), ids), |this, found, cx| {
+            for (id, song) in &found {
+                editor::name_draft(&this.state, id, song);
+            }
+            this.drafts = editor::drafts(&this.state);
+            cx.notify();
+        });
     }
 
     /// The account, its lyrics and the drafts, asked again.
     pub(in crate::ui) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.drafts = editor::drafts(&self.state);
+        self.check_live(cx);
+        self.loading = self.account.is_none() && limusic::status(&self.state)["signed_in"] == true;
+        nav::fetch(cx, limusic::providers(), |this, p, cx| {
+            this.providers = p.providers;
+            cx.notify();
+        });
         let st = self.state.clone();
-        nav::fetch(
-            cx,
-            async move { (limusic::me(&st).await, limusic::providers().await) },
-            |this, (me, p), cx| {
-                this.unreachable = me.is_err();
-                this.account = me.ok().flatten();
-                this.providers = p.providers;
-                if this.account.is_some() {
-                    this.load_lyrics(None, cx);
-                    this.count_waiting(cx);
-                } else {
-                    this.lyrics = None;
-                }
-                cx.notify();
-            },
-        );
+        nav::fetch(cx, async move { limusic::me(&st).await }, |this, me, cx| {
+            this.loading = false;
+            this.unreachable = me.is_err();
+            this.account = me.ok().flatten();
+            if this.account.is_some() {
+                this.load_lyrics(None, cx);
+                this.count_waiting(cx);
+            } else {
+                this.lyrics = None;
+            }
+            cx.notify();
+        });
+    }
+
+    /// Whether someone else's lyric went live on a draft's song since it began: one `/state` a
+    /// draft, one at a time, given up at the first the service does not answer.
+    fn check_live(&mut self, cx: &mut Context<Self>) {
+        // shortcut: the 20 newest drafts only; a batch endpoint if people keep more than that.
+        let ids: Vec<String> = (self.drafts.iter())
+            .map(|d| d.song.video_id.clone())
+            .filter(|id| limusic::plausible_id(id))
+            .take(20)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let ask = async move {
+            let mut out = HashMap::new();
+            for id in ids {
+                let Ok(rev) = limusic::live_revision(&id).await else { break };
+                out.insert(id, rev);
+            }
+            out
+        };
+        nav::fetch(cx, ask, |this, live, cx| {
+            this.live = live;
+            cx.notify();
+        });
     }
 
     /// How many wait for review, for a reviewer's card.
@@ -362,19 +420,25 @@ fn pill(text: String, tone: gpui::Hsla) -> Div {
 }
 
 impl Render for Contributing {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // What the service answers fades in over its skeleton.
+        let (dur, easing) = (motion::normal(cx), motion::enter(cx));
+        let known = motion::arrive("contrib-account", self.loading, dur, &easing, window, cx);
+        let listed =
+            motion::arrive("contrib-lyrics", self.lyrics.is_some(), dur, &easing, window, cx);
+        let faded = |el: AnyElement| div().w_full().opacity(known).child(el);
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_6()
-            .child(self.profile(cx))
-            .children(self.link_card(cx))
+            .child(faded(self.profile(cx)))
+            .children(self.link_card(cx).map(faded))
             .child(self.start_card(cx))
-            .children(self.review_card(cx))
-            .children(self.team_card(cx))
-            .child(self.my_lyrics(cx))
-            .child(self.drafts_card(cx))
+            .children(self.review_card(cx).map(faded))
+            .children(self.team_card(cx).map(faded))
+            .child(div().w_full().opacity(listed).child(self.my_lyrics(cx)))
+            .child(self.drafts_card(window, cx))
     }
 }
 
@@ -383,6 +447,21 @@ impl Contributing {
     fn profile(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (muted, primary) = (theme.muted_foreground, theme.primary);
+        if self.loading {
+            let line =
+                |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
+            let head = div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(Skeleton::new().size(px(52.)).flex_none().rounded_full())
+                .child(
+                    div().flex().flex_col().gap_2().child(line(18., 140.)).child(line(14., 200.)),
+                );
+            let stats = Skeleton::new().w_full().h(px(80.)).rounded(theme::radius_lg());
+            let body = card(cx).p_5().flex().flex_col().gap_5().child(head).child(stats);
+            return section(t("limusic.account"), None, body, cx).into_any_element();
+        }
         let Some(a) = self.account.clone() else {
             let (title, hint) = if self.unreachable {
                 (t("limusic.unreachable"), None)
@@ -603,7 +682,9 @@ impl Contributing {
 
     /// For an anonymous account or none: link one, for a name on the lyrics.
     fn link_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.account.as_ref().is_some_and(|a| !a.anonymous) {
+        // Unreachable is only ever said of someone signed in: linking is not what they need.
+        let signed_in = self.account.as_ref().is_some_and(|a| !a.anonymous);
+        if self.loading || self.unreachable || signed_in {
             return None;
         }
         let theme = cx.theme().clone();
@@ -836,7 +917,12 @@ impl Contributing {
         let theme = cx.theme().clone();
         let (muted, fg) = (theme.muted_foreground, theme.foreground);
         let Some(list) = self.lyrics.clone() else {
-            return div().into_any_element();
+            if !self.loading && self.account.is_none() {
+                return div().into_any_element();
+            }
+            let rows = card(cx).px_2().children((0..3).map(|_| skeleton::row(false)));
+            let (title, hint) = (t("limusic.my_lyrics_title"), t("limusic.my_lyrics_hint"));
+            return section(title, Some(hint), rows, cx).into_any_element();
         };
         let hover = theme.accent;
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -999,7 +1085,7 @@ impl Contributing {
             .into_any_element()
     }
 
-    fn drafts_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn drafts_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let body = if self.drafts.is_empty() {
@@ -1025,9 +1111,57 @@ impl Contributing {
                 )
                 .into_any_element()
         } else {
+            let dates =
+                Dates::new(crate::i18n::current(self.state.db.get_setting("locale").as_deref()));
+            let now = chrono::Utc::now().timestamp();
+            let mine = self.lyrics.as_deref().unwrap_or(&[]);
+            let (dur, easing) = (motion::normal(cx), motion::enter(cx));
             let rows = self.drafts.clone().into_iter().enumerate().map(|(i, d)| {
                 let id = d.song.video_id.clone();
                 let armed = self.armed.as_deref() == Some(id.as_str());
+                let stage = stage(&d, mine, self.live.get(&id).copied());
+                let (label, tip, tone) = match stage {
+                    Stage::TurnedDown => (
+                        t("limusic.status_rejected"),
+                        t("limusic.drafts.turned_down_tip"),
+                        theme.danger,
+                    ),
+                    Stage::Overtaken if d.improving => (
+                        t("limusic.drafts.changed"),
+                        t("limusic.drafts.changed_tip"),
+                        theme.warning,
+                    ),
+                    Stage::Overtaken => (
+                        t("limusic.drafts.has_lyrics"),
+                        t("limusic.drafts.has_lyrics_tip"),
+                        theme.warning,
+                    ),
+                    Stage::InReview => (
+                        t("limusic.status_pending"),
+                        t("limusic.drafts.in_review_tip"),
+                        theme.warning,
+                    ),
+                    Stage::Ready => {
+                        (t("limusic.drafts.ready"), t("limusic.drafts.ready_tip"), theme.success)
+                    }
+                    Stage::InProgress => (
+                        t("limusic.drafts.in_progress"),
+                        t("limusic.drafts.in_progress_tip"),
+                        theme.primary,
+                    ),
+                };
+                // A status the service's answer changed fades in over the one it replaces.
+                let key = gpui::SharedString::from(format!("draft-stage-{id}"));
+                let shown = motion::arrive(key, stage, dur, &easing, window, cx);
+                let kind = t(if d.improving { "limusic.kind_edit" } else { "limusic.kind_new" });
+                // A draft from before `savedAt` has 0: no date rather than 1970.
+                let saved = (d.saved_at > 0).then(|| bell::ago(d.saved_at / 1000, now, &dates));
+                let meta = [d.song.artists.clone(), kind, saved.unwrap_or_default()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let share = if d.total == 0 { 0. } else { d.done as f32 / d.total as f32 };
                 let song = d.song.clone();
                 let item = innertube::SongItem {
                     video_id: d.song.video_id.clone(),
@@ -1048,24 +1182,78 @@ impl Contributing {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(d.song.title.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            // Until its song is found, as the Tauri app shows it.
+                                            .child(if d.song.title.is_empty() {
+                                                d.song.video_id.clone()
+                                            } else {
+                                                d.song.title.clone()
+                                            }),
+                                    )
+                                    .child(
+                                        pill(label, tone)
+                                            .id(("draft-stage", i))
+                                            .opacity(shown)
+                                            .tooltip(move |window, cx| {
+                                                gpui_component::tooltip::Tooltip::new(tip.clone())
+                                                    .build(window, cx)
+                                            }),
+                                    ),
                             )
-                            .child(div().truncate().text_xs().text_color(muted).child(format!(
-                                "{} · {}",
-                                d.song.artists,
-                                tf(
-                                    "limusic.drafts.progress",
-                                    &[
-                                        ("timed", &d.done.to_string()),
-                                        ("total", &d.total.to_string())
-                                    ]
-                                )
-                            ))),
+                            .child(div().truncate().text_xs().text_color(muted).child(meta))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .pt(px(2.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .max_w(px(160.))
+                                            .h(px(4.))
+                                            .rounded_full()
+                                            .bg(theme.muted)
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(gpui::relative(share))
+                                                    .rounded_full()
+                                                    .bg(if d.ready {
+                                                        theme.success
+                                                    } else {
+                                                        theme.primary
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(tf(
+                                                "limusic.drafts.progress",
+                                                &[
+                                                    ("timed", &d.done.to_string()),
+                                                    ("total", &d.total.to_string()),
+                                                ],
+                                            )),
+                                    ),
+                            ),
                     )
                     .child(
                         widgets::button(("draft-open", i))
@@ -1095,9 +1283,102 @@ impl Contributing {
                             ),
                     )
             });
+            let rows: Vec<_> = rows.collect();
             card(cx).overflow_hidden().children(rows).into_any_element()
         };
         section(t("limusic.drafts.title"), Some(t("limusic.drafts.hint")), body, cx)
             .into_any_element()
+    }
+}
+
+/// Where a draft stands, the most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Stage {
+    /// A reviewer turned down this account's last lyric for the song.
+    TurnedDown,
+    /// Someone else's lyric went live on the song after the draft began.
+    Overtaken,
+    /// This account's last lyric for the song waits for a reviewer.
+    InReview,
+    /// Nothing stands between it and Send.
+    Ready,
+    InProgress,
+}
+
+/// `mine`: this account's lyrics, newest first; `live`: the song's live revision now, `None` when
+/// the service was not asked or did not answer.
+fn stage(d: &DraftInfo, mine: &[MyLyric], live: Option<Option<i64>>) -> Stage {
+    let mut ours = mine.iter().filter(|m| m.video_id == d.song.video_id);
+    let newest = ours.clone().next();
+    let ours_live = ours.find(|m| m.live).map(|m| m.revision);
+    if newest.is_some_and(|m| m.status == "rejected") {
+        return Stage::TurnedDown;
+    }
+    // An edit that never kept what it began from can't tell: it says nothing rather than warn.
+    let knows_base = d.base_revision.is_some() || !d.improving;
+    if let Some(Some(now)) = live {
+        if knows_base && Some(now) != d.base_revision && Some(now) != ours_live {
+            return Stage::Overtaken;
+        }
+    }
+    match newest {
+        Some(m) if m.status == "pending" => Stage::InReview,
+        _ if d.ready => Stage::Ready,
+        _ => Stage::InProgress,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(improving: bool, base: Option<i64>, ready: bool) -> DraftInfo {
+        DraftInfo {
+            song: editor::Song {
+                video_id: "aaaaaaaaaaa".into(),
+                title: String::new(),
+                artists: String::new(),
+                album: None,
+                duration: None,
+                thumbnail: None,
+            },
+            done: 0,
+            total: 0,
+            saved_at: 0,
+            improving,
+            base_revision: base,
+            ready,
+        }
+    }
+
+    fn mine(revision: i64, status: &str, live: bool) -> MyLyric {
+        serde_json::from_value(serde_json::json!({
+            "revision": revision, "video_id": "aaaaaaaaaaa", "status": status, "live": live,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_draft_says_the_most_pressing_thing_about_it() {
+        let new = draft(false, None, false);
+        assert_eq!(stage(&new, &[], None), Stage::InProgress);
+        assert_eq!(stage(&draft(false, None, true), &[], Some(None)), Stage::Ready);
+        // Someone's lyric went live on a song that had none.
+        assert_eq!(stage(&new, &[], Some(Some(4))), Stage::Overtaken);
+        // An edit of revision 4: still 4 is fine, 5 is someone else's.
+        let edit = draft(true, Some(4), true);
+        assert_eq!(stage(&edit, &[], Some(Some(4))), Stage::Ready);
+        assert_eq!(stage(&edit, &[], Some(Some(5))), Stage::Overtaken);
+        // 5 is this account's own, gone live: nothing to warn about.
+        assert_eq!(stage(&edit, &[mine(5, "published", true)], Some(Some(5))), Stage::Ready);
+        // Its own send waits for review; its older lyric being the live one is no warning.
+        let sent = [mine(6, "pending", false), mine(5, "published", true)];
+        assert_eq!(stage(&edit, &sent, Some(Some(5))), Stage::InReview);
+        // Turned down outranks everything; an older refusal under a newer send does not.
+        assert_eq!(stage(&edit, &[mine(6, "rejected", false)], Some(Some(9))), Stage::TurnedDown);
+        let resent = [mine(7, "pending", false), mine(6, "rejected", false)];
+        assert_eq!(stage(&edit, &resent, None), Stage::InReview);
+        // An edit saved before drafts kept their base never claims the lyric moved.
+        assert_eq!(stage(&draft(true, None, false), &[], Some(Some(3))), Stage::InProgress);
     }
 }

@@ -4,13 +4,13 @@
 //! and Last.fm, each only once it is switched on), the views (Listen Together, theater, mini
 //! player), then the account beside the window's buttons.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Focusable as _;
 use gpui::{
-    anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, App, Context, Entity,
-    EventEmitter, FontWeight, Global, Hsla, ImageSource, MouseButton, Window,
+    anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, Context,
+    Entity, EventEmitter, FontWeight, Global, Hsla, MouseButton, StyleRefinement, Window,
 };
 use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -129,6 +129,8 @@ fn plain(
             .items_center()
             .justify_center()
             .bg(theme.accent.opacity(t))
+            // Material You's titlebar buttons are pills (D130).
+            .when(crate::theme::extra(cx).material, |d| d.rounded_full())
             .when(!on, |d| d.opacity(0.25))
             .when(on, |d| d.cursor_pointer())
             .tooltip(move |window, cx| {
@@ -730,12 +732,6 @@ fn lastfm_card(_: &mut Window, cx: &mut App) -> AnyElement {
 
 impl Shell {
     pub(super) fn titlebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
-            Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
-            ))
-        });
         let nav = self.nav.read(cx);
         let (can_back, can_forward) = (nav.can_back(), nav.can_forward());
         // Where there is no room for the field, a search button that opens the palette.
@@ -780,14 +776,22 @@ impl Shell {
 
         let models = self.models.clone();
         let playing = self.showing.is_some();
-        TitleBar::new().h(px(36.)).on_close_window(|_, window, cx| close_main(window, cx)).child(
+        // Under Windows' own caption (Use system title bar) its buttons are the window's. Linux
+        // needs nothing: the kit reads what the compositor granted, and keeps them where it
+        // refused (GNOME).
+        let own_buttons = !(cfg!(windows) && super::system_frame(&nav::state(cx).db));
+        let bar = TitleBar::new()
+            .h(px(36.))
+            .window_controls(own_buttons)
+            .on_close_window(|_, window, cx| close_main(window, cx));
+        bar.child(
             div()
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .flex()
                 .items_center()
-                .child(img(ImageSource::Image(ICON.clone())).size_4().ml_1().mr_1().flex_none())
+                .child(img(crate::appicon::logo()).size_4().ml_1().mr_1().flex_none())
                 .child(plain(
                     "title-back",
                     "ArrowLeft01Icon",
@@ -849,7 +853,15 @@ impl Shell {
                                 palette::toggle,
                             ))
                         })
-                        .when(!folded, |d| d.child(search)),
+                        // Cached: a text field writes to its own state as it draws, which counts as a
+                        // change for a view that is not, and built the field again on every frame
+                        // anything in the window moved.
+                        .when(!folded, |d| {
+                            d.child(
+                                AnyView::from(search)
+                                    .cached(StyleRefinement::default().size_full()),
+                            )
+                        }),
                 )
                 .children(discord)
                 .children(lastfm)

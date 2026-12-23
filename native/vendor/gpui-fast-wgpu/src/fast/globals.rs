@@ -25,6 +25,25 @@ impl UploadedGlobals {
     }
 }
 
+/// LIMUSIC: the viewport the paths are rasterized with, once their texture has changed size.
+pub(crate) fn write_path_viewport(renderer: &mut WgpuRendererCore, size: [f32; 2]) {
+    let Some(bytes) = renderer.fast_frame.globals.0.as_mut() else {
+        return;
+    };
+    let mut path_globals: GlobalParams = bytemuck::pod_read_unaligned(&bytes[GLOBALS..2 * GLOBALS]);
+    if path_globals.viewport_size == size {
+        return;
+    }
+    path_globals.viewport_size = size;
+    bytes[GLOBALS..2 * GLOBALS].copy_from_slice(bytemuck::bytes_of(&path_globals));
+    let resources = renderer.resources();
+    resources.queue.write_buffer(
+        &resources.globals_buffer,
+        renderer.path_globals_offset,
+        bytemuck::bytes_of(&path_globals),
+    );
+}
+
 /// Forwarded to by `WgpuRendererCore::render_frame` in place of its three
 /// globals writes.
 pub(crate) fn write_globals(

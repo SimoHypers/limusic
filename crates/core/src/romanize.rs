@@ -13,14 +13,17 @@
 //!   `좋아해` reads "joahae" and `한국말` "hangungmal" rather than letter by letter.
 //! - **Chinese:** Hanyu Pinyin with tone marks, one syllable per character.
 //! - **Cyrillic, Greek, Georgian, Armenian:** `any_ascii`, whose tables are good for alphabets.
+//! - **Hindi, Tamil and the other scripts of India:** `indic.rs`, our own (`any_ascii` drops vowels
+//!   that are pronounced, "zindagi" comes out "imdgi").
 //!
-//! Deliberately not covered: the Indic scripts (`any_ascii` drops vowels that are pronounced,
-//! "zindagi" comes out "imdgi"), Thai (no spaces between words, so one unreadable run per line) and
+//! Deliberately not covered: Thai (no spaces between words, so one unreadable run per line) and
 //! the abjads (Arabic, Hebrew), where a transliteration without the unwritten vowels reads nothing
 //! like the song. A wrong reading is worse than none.
 //!
 //! Runs on every `get_lyrics` answer and is never cached, so a better engine applies to songs that
 //! were cached before it.
+
+mod indic;
 
 use std::sync::LazyLock;
 
@@ -33,6 +36,13 @@ use crate::lyrics::{LyricWord, Lyrics};
 /// Fill `romanized` on every line that needs one. Lines already in Latin script get nothing, so an
 /// English chorus in a K-pop song is not printed twice.
 pub fn fill(lyrics: &mut Lyrics) {
+    if misplaced(lyrics) {
+        tracing::info!("romanize: the readings that came with the lyrics sit under other lines");
+        for line in &mut lyrics.lines {
+            line.romanized = None;
+            line.romanized_words = None;
+        }
+    }
     // Apple's reading or ours, never both in one song: they spell differently, and the mix reads
     // as a bug. Apple leaves its Latin lines out, which is also what this does.
     if !lyrics.lines.iter().any(|l| l.romanized.is_some()) {
@@ -43,6 +53,51 @@ pub fn fill(lyrics: &mut Lyrics) {
         }
     }
     time_readings(lyrics);
+}
+
+/// Whether the readings that came with the lyrics are other lines': some copies count a backing voice
+/// as a line in one list and not in the other, and every reading after it sits a line too low (#973).
+/// A reading counts when it is not the engine's for its own line but is for another. One that spells
+/// differently everywhere (Jyutping, where the engine reads Mandarin) is left alone.
+fn misplaced(lyrics: &Lyrics) -> bool {
+    if !lyrics.lines.iter().any(|l| l.romanized.is_some()) {
+        return false;
+    }
+    let texts: Vec<&str> = lyrics.lines.iter().map(|l| l.text.as_str()).collect();
+    let ours: Vec<Vec<[char; 2]>> =
+        readings(&texts).iter().map(|r| pairs(r.as_deref().unwrap_or_default())).collect();
+    let moved = lyrics.lines.iter().zip(&ours).filter(|(line, own)| {
+        let theirs = pairs(line.romanized.as_deref().unwrap_or_default());
+        !own.is_empty()
+            && alike(&theirs, own) < 0.4
+            && ours.iter().any(|other| alike(&theirs, other) > 0.7)
+    });
+    moved.count() >= 3
+}
+
+/// The letter pairs of a reading, sorted, for [`alike`].
+fn pairs(reading: &str) -> Vec<[char; 2]> {
+    let letters: Vec<char> = any_ascii::any_ascii(reading)
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let mut pairs: Vec<[char; 2]> = letters.windows(2).map(|w| [w[0], w[1]]).collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+/// How much of two readings is the same, 0 to 1: the letter pairs they share (Dice).
+fn alike(a: &[[char; 2]], b: &[[char; 2]]) -> f32 {
+    let (mut i, mut j, mut shared) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => (i, j, shared) = (i + 1, j + 1, shared + 1),
+        }
+    }
+    2. * shared as f32 / (a.len() + b.len()).max(1) as f32
 }
 
 /// A word-synced line's reading, timed by its words so it sweeps with them the way Apple's does.
@@ -94,7 +149,13 @@ fn time_reading(
     let mut out = Vec::new();
     for (w, part) in words.iter().zip(parts) {
         let from = at;
-        for c in part.as_deref().unwrap_or(w.text.trim()).chars().filter(|c| c.is_alphanumeric()) {
+        let said = match part {
+            Some(p) => p,
+            // Letters the word next to it already says: the த் of பார்|த்|தேன்.
+            None if indic::has(&w.text) => "",
+            None => w.text.trim(),
+        };
+        for c in said.chars().filter(|c| c.is_alphanumeric()) {
             at = skip(at);
             if at == r.len() || !r[at].to_lowercase().eq(c.to_lowercase()) {
                 return None;
@@ -138,7 +199,7 @@ fn readings<S: AsRef<str>>(texts: &[S]) -> Vec<Option<String>> {
 /// look-alike letter inside a Latin word (see `classes`), so an English line stays unread.
 fn has_reading(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
-    classes(&chars).iter().any(|c| !matches!(c, Class::Keep | Class::Punct))
+    indic::has(text) || classes(&chars).iter().any(|c| !matches!(c, Class::Keep | Class::Punct))
 }
 
 /// Each char's class, with an alphabet run that touches a Latin letter kept as it is: that is a
@@ -205,6 +266,7 @@ fn class(c: char) -> Class {
 fn romanize_line(line: &str, japanese: bool) -> String {
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
+    let chars: Vec<char> = indic::read(&chars).concat().chars().collect();
     let classes = classes(&chars);
     let mut i = 0;
     while i < chars.len() {
@@ -377,7 +439,9 @@ fn word_readings_in(lines: &[Vec<String>], song_japanese: bool) -> Vec<Vec<Optio
             } else {
                 let read =
                     |w: &String| if has_reading(w) { romanize_line(w, false) } else { w.clone() };
-                words.iter().map(|w| vec![Piece::Text(read(w))]).collect()
+                // Over the whole line first: these letters sound by their neighbours, and a word
+                // here can be a syllable.
+                indic::read_words(words).iter().map(|w| vec![Piece::Text(read(w))]).collect()
             };
             // The kana a word opens with, for the っ that ends the word before it.
             let opens: Vec<Option<String>> = pieces
@@ -730,6 +794,34 @@ mod tests {
         }
     }
 
+    /// Readings that slid a line down are the engine's to redo (#973); ones that are only spelled
+    /// another way, or in place, are kept. Invented lines.
+    #[test]
+    fn readings_under_the_wrong_line_are_dropped() {
+        let lines =
+            ["朝の駅で待つ", "青い傘を買った", "猫が二匹いる", "窓を開けて", "海まで歩こう"];
+        let own = readings(&lines);
+        let song = |given: &[&str]| {
+            let mut l = Lyrics::default();
+            for (text, r) in lines.iter().zip(given) {
+                l.lines.push(crate::lyrics::LyricLine {
+                    text: (*text).into(),
+                    romanized: Some((*r).into()),
+                    ..Default::default()
+                });
+            }
+            l
+        };
+        let own: Vec<&str> = own.iter().map(|r| r.as_deref().unwrap()).collect();
+        let mut slid = song(&["oh", own[0], own[1], own[2], own[3]]);
+        fill(&mut slid);
+        let after: Vec<&str> = slid.lines.iter().map(|l| l.romanized.as_deref().unwrap()).collect();
+        assert_eq!(after, own);
+
+        assert!(!misplaced(&song(&own)));
+        assert!(!misplaced(&song(&["zi1 hou2", "ce1 zaam6", "maau1 zai2", "coeng1", "hoi2 bin1"])));
+    }
+
     #[test]
     fn korean_line_keeps_the_english() {
         assert_eq!(romanize_line("말해 줘 Say it back", false), "malhae jwo Say it back");
@@ -836,6 +928,39 @@ mod tests {
         };
         fill(&mut l);
         assert_eq!(l.lines[0].romanized_words, None);
+    }
+
+    /// A line cut into `ws`, 100 ms each: its reading, and the reading's own timed words.
+    fn swept(ws: &[&str]) -> (String, Vec<(String, u64)>) {
+        let words = (0..).step_by(100).zip(ws).map(|(ms, w)| LyricWord {
+            text: w.to_string(),
+            start_ms: ms,
+            end_ms: ms + 100,
+            bg: false,
+        });
+        let line = crate::lyrics::LyricLine {
+            time_ms: Some(0),
+            text: ws.concat(),
+            words: Some(words.collect()),
+            ..Default::default()
+        };
+        let mut l = Lyrics { lines: vec![line], synced: true, ..Default::default() };
+        fill(&mut l);
+        let line = l.lines.remove(0);
+        let timed = line.romanized_words.unwrap_or_default();
+        (line.romanized.unwrap(), timed.into_iter().map(|w| (w.text, w.start_ms)).collect())
+    }
+
+    #[test]
+    fn an_indian_line_sweeps_by_its_syllables() {
+        let (line, timed) = swept(&["Oh ", "धड़", "कन ", "ज़िं", "दगी"]);
+        assert_eq!(line, "Oh dhadkan zindagi");
+        let want = [("Oh ", 0), ("dhad", 100), ("kan ", 200), ("zin", 300), ("dagi", 400)];
+        assert_eq!(timed, want.map(|(w, ms)| (w.to_string(), ms)));
+        // The one in the middle is not said, and the rest keep their times.
+        let (line, timed) = swept(&["பார்", "த்", "தேன்"]);
+        assert_eq!(line, "paarthen");
+        assert_eq!(timed, [("paar", 0), ("then", 200)].map(|(w, ms)| (w.to_string(), ms)));
     }
 
     #[test]

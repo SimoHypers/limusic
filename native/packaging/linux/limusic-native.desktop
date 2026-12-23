@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Limusic Native
+Name=Limusic
 GenericName=Music Player
-Comment=Preview of Limusic's native app
+Comment=Desktop YouTube Music client
 Exec=limusic-native
 Icon=limusic-native
 Terminal=false

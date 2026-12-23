@@ -221,6 +221,37 @@ fn param(type_: sys::mpv_render_param_type, data: *const c_void) -> sys::mpv_ren
 
 const END: sys::mpv_render_param = sys::mpv_render_param { type_: 0, data: std::ptr::null_mut() };
 
+/// Whether what mpv wants drawn is its last picture again, not a new one. If so it is taken without
+/// being drawn: left there, mpv's video thread would wait 200 ms for it.
+fn take_redraw(ctx: *mut sys::mpv_render_context) -> bool {
+    let mut info = sys::mpv_render_frame_info { flags: 0, target_time: 0 };
+    let ask = param(
+        sys::mpv_render_param_type_MPV_RENDER_PARAM_NEXT_FRAME_INFO,
+        &mut info as *mut _ as *const c_void,
+    );
+    // SAFETY: a live context, on its thread; `info` is what this parameter fills in.
+    let known = unsafe { sys::mpv_render_context_get_info(ctx, ask) } >= 0;
+    let redraw = sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_REDRAW as u64;
+    if !known || info.flags & redraw == 0 {
+        return false;
+    }
+    let (skip, block): (i32, i32) = (1, 0);
+    let mut params = [
+        param(
+            sys::mpv_render_param_type_MPV_RENDER_PARAM_SKIP_RENDERING,
+            &skip as *const i32 as *const c_void,
+        ),
+        param(
+            sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+            &block as *const i32 as *const c_void,
+        ),
+        END,
+    ];
+    // SAFETY: as above; nothing is drawn, so no target is needed.
+    unsafe { sys::mpv_render_context_render(ctx, params.as_mut_ptr()) };
+    true
+}
+
 /// A video's size and the deck it was read on.
 type VideoSize = ((u32, u32), usize);
 
@@ -319,7 +350,7 @@ impl Out {
     /// screen for [`IDLE_GRACE`].
     fn pump(&mut self, s: &Arc<Shared>) {
         let mut drawn: Option<(u32, u32)> = None;
-        // A frame has gone out since the picture last came on screen.
+        // mpv has drawn a frame since the picture last came on screen.
         let mut have = false;
         loop {
             let (size, glow) = {
@@ -357,6 +388,10 @@ impl Out {
             let Some(size) = size.filter(|_| fresh || (resized && have)) else {
                 continue;
             };
+            // Nor is a redraw a frame while mpv has drawn none: it has nothing to draw again yet.
+            if !have && take_redraw(ctx) {
+                continue;
+            }
             let target = target(size, self.video_size(s, deck));
             let glow = glow && self.last_glow.is_none_or(|t| t.elapsed() >= GLOW_EVERY);
             if glow {
@@ -368,8 +403,9 @@ impl Out {
             };
             // No `report_swap`: once reported, mpv waits for a report after every frame, and a
             // readback that fails would stall it to its timeout.
+            // Drawn even if the readback failed: a redraw then brings the picture.
+            have = true;
             if let Some(frame) = frame {
-                have = true;
                 (s.on_frame)(frame);
             }
         }
@@ -786,7 +822,8 @@ mod platform {
     //! EGL without a window: Mesa's surfaceless platform first, the default display otherwise.
     //! Loaded at run time, so a machine without libEGL still plays videos (in software).
     use std::ffi::{c_char, c_void, CStr};
-    use std::sync::OnceLock;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Once, OnceLock};
 
     type Display = *mut c_void;
     type Ptr = *mut c_void;
@@ -861,6 +898,13 @@ mod platform {
 
     impl Context {
         pub fn new() -> Result<Self, String> {
+            static VENDORS: Once = Once::new();
+            let mut first = None;
+            VENDORS.call_once(|| first = Some(with_vendors(Self::make)));
+            first.unwrap_or_else(Self::make)
+        }
+
+        fn make() -> Result<Self, String> {
             let egl = egl().ok_or("no libEGL")?;
             type PlatformDisplay = unsafe extern "C" fn(u32, Ptr, *const i32) -> Display;
             // SAFETY: EGL calls with their documented arguments, on this thread.
@@ -907,6 +951,37 @@ mod platform {
                 Ok(Context { display: d, context })
             }
         }
+    }
+
+    /// The NVIDIA driver's own EGL vendor file, when that driver is running and nobody chose the
+    /// vendors already.
+    fn nvidia_vendor() -> Option<PathBuf> {
+        let chosen = ["__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS"];
+        if chosen.iter().any(|v| std::env::var_os(v).is_some())
+            || !Path::new("/proc/driver/nvidia/version").exists()
+        {
+            return None;
+        }
+        ["/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d"]
+            .iter()
+            .map(|d| Path::new(d).join("10_nvidia.json"))
+            .find(|p| p.exists())
+    }
+
+    /// Runs the first EGL calls with only NVIDIA's vendor offered when its driver runs. glvnd
+    /// loads every vendor it is offered on the first call and keeps them until the process exits
+    /// (libmpv links libEGL, so it is never unloaded). Mesa's brings its gallium driver and LLVM,
+    /// about 25 MB resident for good, LLVM marked never to unload, and under NVIDIA's driver it
+    /// never draws: NVIDIA's vendor is asked first and serves the surfaceless display (measured,
+    /// native/DECISIONS.md D133). The variable is read once, in this call, and taken away after.
+    fn with_vendors<T>(make: impl FnOnce() -> T) -> T {
+        let Some(file) = nvidia_vendor() else { return make() };
+        // shortcut: C code reading the environment on another thread in this instant could see
+        // it change (glibc before 2.40 frees the old array). It happens once, on the first video.
+        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", &file);
+        let made = make();
+        std::env::remove_var("__EGL_VENDOR_LIBRARY_FILENAMES");
+        made
     }
 
     impl Drop for Context {

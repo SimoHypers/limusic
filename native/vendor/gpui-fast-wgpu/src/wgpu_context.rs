@@ -465,7 +465,13 @@ impl WgpuContext {
                 label: Some("gpui_device"),
                 required_features,
                 required_limits,
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                // LIMUSIC: blocks of 4 MiB, the smallest there are and one full atlas texture each
+                // (`MemoryUsage` starts at 8 and grows them to 64). The allocator keeps a block
+                // while anything lives in it, so bigger ones stayed after browsing for the one
+                // texture left in them (D133, D136).
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: (4 << 20)..(4 << 20),
+                },
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })

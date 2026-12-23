@@ -9,6 +9,7 @@ use serde::Serialize;
 use sha1::{Digest, Sha1};
 use tokio::sync::{watch, Notify};
 
+use crate::ailist::{Ai, AiList};
 use crate::blocklist::BlockList;
 use crate::clients::YouTubeClient;
 use crate::models::context::Locale;
@@ -240,6 +241,8 @@ pub struct InnerTube {
     /// change reaches every clone. A `RwLock` rather than an atomic because it is a set, and the
     /// same reasoning as `session` applies: reads are quick and never held across an `.await`.
     blocked: Arc<RwLock<BlockList>>,
+    /// "Hide AI-generated music" (`ailist`). Empty, so off, until the app pushes one in.
+    ai: Arc<RwLock<AiList>>,
     /// Pinged whenever a signed-in request comes back rejected (401/403, or a 200 carrying the
     /// logged-out browse state). The app listens and re-mints the cookie; this crate stays pure,
     /// so it only raises the flag. `notify_one` stores a permit, so a single listener that is
@@ -283,6 +286,7 @@ impl InnerTube {
             session: Arc::new(RwLock::new(session)),
             hide_videos: Arc::new(AtomicBool::new(false)),
             blocked: Arc::new(RwLock::new(BlockList::default())),
+            ai: Arc::new(RwLock::new(AiList::default())),
             session_rejected: Arc::new(Notify::new()),
             heal: Arc::new(watch::Sender::new(HealState::default())),
             cookie_changed: Arc::new(Notify::new()),
@@ -363,6 +367,35 @@ impl InnerTube {
 
     pub(crate) fn blocked(&self) -> std::sync::RwLockReadGuard<'_, BlockList> {
         self.blocked.read().unwrap()
+    }
+
+    /// Replace the AI filter: the downloaded lists plus the user's own marks, or an empty list
+    /// when the setting is off.
+    pub fn set_ai(&self, list: AiList) {
+        *self.ai.write().unwrap() = list;
+    }
+
+    pub(crate) fn ai(&self) -> std::sync::RwLockReadGuard<'_, AiList> {
+        self.ai.read().unwrap()
+    }
+
+    /// The AI filter's verdict on a row, for the screens that badge or fold rows themselves
+    /// (search, playlists, the library) rather than losing them at the fetch.
+    pub fn ai_song(&self, s: &crate::SongItem) -> Ai {
+        self.ai().song(s)
+    }
+
+    pub fn ai_card(&self, c: &crate::BrowseItem) -> Ai {
+        self.ai().card(c)
+    }
+
+    pub fn ai_artist(&self, id: Option<&str>, name: &str) -> Ai {
+        self.ai().artist(id, name)
+    }
+
+    /// Entries in the downloaded lists and their newest build time.
+    pub fn ai_stats(&self) -> (usize, u64) {
+        self.ai().stats()
     }
 
     // --- session accessors (context/15) -----------------------------------------------------

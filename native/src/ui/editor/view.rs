@@ -1301,6 +1301,8 @@ impl Editor {
         let (muted, fg, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
         let next = self.next_word();
         let readings = self.readings_of(line).cloned();
+        // Mid-take, the words still to tap read as untimed: their old timings are about to go.
+        let redo = self.pass.as_deref().filter(|_| self.retaking()).map(|p| &p[self.tap_count()..]);
         let mut row = div()
             .w_full()
             .flex()
@@ -1311,11 +1313,11 @@ impl Editor {
             .gap_y_2()
             .font_family(theme::heading());
         for (k, w) in line.words.iter().enumerate() {
-            let lit = self.lit == Some(k);
+            let lit = self.lit.contains(&Some(k));
             let up_next = next == Some(k) && self.active(cx);
             let color = if lit {
                 primary
-            } else if w.timed() {
+            } else if w.timed() && !redo.is_some_and(|r| r.contains(&k)) {
                 fg
             } else {
                 muted.opacity(0.75)
@@ -1413,7 +1415,7 @@ impl Editor {
                                 this.commit_field(cx);
                                 this.text_open = false;
                                 this.field_for = None;
-                                window.blur(cx);
+                                super::super::focus_shell(window, cx);
                                 cx.notify();
                             })),
                     ),
@@ -1660,7 +1662,7 @@ impl Editor {
                     .gap_3()
                     .w(px(220.))
                     .child(small_label(t("lyrics_editor.speed")))
-                    .child(widgets::range("editor-speed", &self.speed_state, false, false, cx))
+                    .child(widgets::slider("editor-speed", &self.speed_state, false, false, cx))
                     .child(
                         div()
                             .flex_none()
@@ -2017,12 +2019,15 @@ fn line_menu(
             |e, _, _, cx| e.paste_timing(cx),
             !has_copy,
         ))
-        .item(item(
-            "lyrics_editor.clear_timing",
-            "Eraser01Icon",
-            |e, _, _, cx| e.clear_line(cx),
-            false,
-        ))
+        .item(
+            item(
+                "lyrics_editor.clear_timing",
+                "Eraser01Icon",
+                |e, _, _, cx| e.clear_line(cx),
+                false,
+            )
+            .danger(true),
+        )
         .item(item("lyrics_editor.resplit", "TextFontIcon", |e, _, _, cx| e.resplit(cx), false))
         .item(item(
             "lyrics_editor.join",
@@ -2031,11 +2036,14 @@ fn line_menu(
             i + 1 >= n,
         ))
         .separator()
-        .item(item(
-            "lyrics_editor.delete_line",
-            "Delete02Icon",
-            |e, _, _, cx| e.remove_line(cx),
-            n < 2,
-        ));
+        .item(
+            item(
+                "lyrics_editor.delete_line",
+                "Delete02Icon",
+                |e, _, _, cx| e.remove_line(cx),
+                n < 2,
+            )
+            .danger(true),
+        );
     m
 }

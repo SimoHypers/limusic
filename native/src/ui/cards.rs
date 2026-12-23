@@ -19,16 +19,17 @@ use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem, StripB
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
 use image::imageops::FilterType;
 use innertube::{BrowseItem, SongItem};
-use limusic_core::state::ON_REPEAT_ID;
+use limusic_core::state::{AppState, ON_REPEAT_ID};
 use limusic_core::writes::LIKED_MUSIC_ID;
 
 use crate::model::Library;
 
+use super::detail::Source;
 use super::hover::{self, Draw, Look};
 use super::nav::{self, Page};
 use super::tracks::{self, Hi};
 use super::widgets::*;
-use super::{motion, room};
+use super::{covers, motion, room};
 use crate::i18n::{t, tf};
 use crate::theme;
 
@@ -197,20 +198,37 @@ fn enqueue_item(item: &BrowseItem, next: bool, cx: &mut App) {
             tracing::warn!("could not queue {id}: {e}");
             t("toasts.could_not_queue")
         })?;
-        // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
-        // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
-        if st.playback_snapshot().await["now"].is_null() && !st.lt.is_guest().await {
-            st.play_tracks(items, None, source, Some(title), false, more, None).await;
-            return Ok(None);
-        }
-        let (n, from) = (items.len(), Some(title));
-        if next {
-            st.play_next(items, from).await;
-        } else {
-            st.add_to_queue(items, from, more).await;
-        }
-        Ok((!st.lt.is_guest().await).then(|| nav::queued_toast(n, next)))
+        Ok(enqueue(&st, (items, source, title, more), next).await)
     });
+}
+
+/// A page's own list in the queue, next or at the end, as a card's is.
+pub(super) fn enqueue_list(src: Source, next: bool, cx: &App) {
+    if !src.0.is_empty() {
+        nav::try_run(cx, move |st| async move { Ok(enqueue(&st, src, next).await) });
+    }
+}
+
+/// A whole list into the queue as one block. Answers the toast to show, if any.
+async fn enqueue(
+    st: &Arc<AppState>,
+    (items, source, title, more): Source,
+    next: bool,
+) -> Option<String> {
+    let guest = st.lt.is_guest().await;
+    // Into an empty queue (after Clear entire queue) it plays as the queue, as Play would:
+    // queued, it would have no playlist behind it for autoplay's radio or dynamic shuffle.
+    if st.playback_snapshot().await["now"].is_null() && !guest {
+        st.play_tracks(items, None, source, Some(title), false, more, None).await;
+        return None;
+    }
+    let (n, from) = (items.len(), Some(title));
+    if next {
+        st.play_next(items, from).await;
+    } else {
+        st.add_to_queue(items, from, more).await;
+    }
+    (!guest).then(|| nav::queued_toast(n, next))
 }
 
 /// A card's menu (`ItemMenu.svelte`): a song's is the track menu; an album's or playlist's plays,
@@ -234,30 +252,46 @@ pub fn item_menu_and(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let library = library_button(item, cx);
-    item_menu_with(menu, item, library, more, window, cx)
+    item_menu_with(menu, item, library, None, more, window, cx)
 }
 
-/// A card's library button (`PlaylistMenu.svelte`): save it to the account or take it back out.
-/// Signed in only: this app keeps no library of its own while signed out. Your own playlists,
-/// uploads and Liked Music are in the library by being what they are, and so is an artist in
-/// Library > Artists, which is built from your songs: those offer none.
+/// What a page's own menu asks for the whole list: Play (true: shuffled), or the queue (true: next).
+#[derive(Clone, Copy)]
+pub enum Whole {
+    Play(bool),
+    Queue(bool),
+}
+
+/// Runs a [`Whole`] on the page, in the sort on screen, instead of fetching the list anew.
+pub type OnPage = Rc<dyn Fn(Whole, &mut App)>;
+
+/// A card's library button (`PlaylistMenu.svelte`): save it or take it back out. Signed in, that
+/// is the account's library; signed out, this machine's (`limusic_core::saved`), and a card saved
+/// here can always leave it. Your own playlists, uploads and Liked Music are in the library by being
+/// what they are, and so is an artist in Library > Artists, which is built from your songs: those
+/// offer none.
 fn library_button(item: &BrowseItem, cx: &App) -> Option<StripButton> {
     let st = nav::state(cx);
     let onyt = !item.id.starts_with("LOCAL") && item.id != ON_REPEAT_ID;
-    if !st.it.is_logged_in() || !onyt || !matches!(item.kind, "album" | "artist" | "playlist") {
+    if !onyt || !limusic_core::saved::savable(item.kind) {
         return None;
     }
     let library = cx.global::<nav::Ui>().library.clone();
     let lib = library.read(cx);
-    let owned = item.id == LIKED_MUSIC_ID
-        || item.is_upload
-        || item.kind == "artist"
-        || (item.kind == "playlist" && {
-            let me = st.account_snapshot()["name"].as_str().map(str::trim).unwrap_or("").to_owned();
-            // The library's own row wins: a card from a home shelf carries a different subtitle.
-            let row = lib.playlists.iter().find(|p| p.id == item.id).unwrap_or(item);
-            !me.is_empty() && super::playlists::owned_by(row.subtitle.as_deref().unwrap_or(""), &me)
-        });
+    let here = lib.saved.iter().any(|s| s.id == item.id);
+    let owned = !here
+        && st.it.is_logged_in()
+        && (item.id == LIKED_MUSIC_ID
+            || item.is_upload
+            || item.kind == "artist"
+            || (item.kind == "playlist" && {
+                let me =
+                    st.account_snapshot()["name"].as_str().map(str::trim).unwrap_or("").to_owned();
+                // The library's own row wins: a card from a home shelf carries a different subtitle.
+                let row = lib.playlists.iter().find(|p| p.id == item.id).unwrap_or(item);
+                !me.is_empty()
+                    && super::playlists::owned_by(row.subtitle.as_deref().unwrap_or(""), &me)
+            }));
     let saved = lib.has(item);
     if saved && owned {
         return None;
@@ -272,23 +306,41 @@ fn library_button(item: &BrowseItem, cx: &App) -> Option<StripButton> {
     }))
 }
 
-/// Save a card to the account's library or take it out (`addToLibrary`, `removeFromLibrary`):
-/// the library's lists change at once and go back if YouTube says no.
-fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
+/// Save a card to the library or take it out (`addToLibrary`, `removeFromLibrary`): the library's
+/// lists change at once. Signed out it is this machine's library, and done. Signed in it is the
+/// account's, a row saved on this machine going with it, and all of it goes back if YouTube says
+/// no.
+pub(super) fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &mut App) {
+    let st = nav::state(cx);
+    let account = st.it.is_logged_in();
+    let here = library.read(cx).saved.iter().any(|s| s.id == card.id);
+    let local = !account || (here && !save);
+    if local {
+        limusic_core::saved::set(&st.db, &card, save);
+    }
     // What changed, to undo: the card added, or the library's own row taken out and where it was
     // (a home card can carry another subtitle).
     let (added, removed) = library.update(cx, |l, cx| {
-        let list = l.list_mut(card.kind);
-        let at = list.iter().position(|i| i.id == card.id);
-        let added = save && at.is_none();
-        if added {
-            list.push(card.clone());
+        if local {
+            l.saved = limusic_core::saved::list(&st.db);
         }
-        let removed = at.filter(|_| !save).map(|at| (at, list.remove(at)));
+        let at = l.list_mut(card.kind).iter().position(|i| i.id == card.id);
+        let added = save && at.is_none();
+        if added && local {
+            l.merge_saved();
+        } else if added {
+            l.list_mut(card.kind).push(card.clone());
+        }
+        let removed = at.filter(|_| !save).map(|at| (at, l.list_mut(card.kind).remove(at)));
         cx.notify();
         (added, removed)
     });
-    let st = nav::state(cx);
+    let done =
+        |save| t(if save { "library.saved_to_library" } else { "toasts.removed_from_library" });
+    if !account {
+        super::toast::success(cx, done(save));
+        return;
+    }
     let (kind, id) = (card.kind, card.id.clone());
     let job = limusic_core::rt::spawn(async move {
         limusic_core::writes::set_in_library(&st, kind, &id, save).await
@@ -296,16 +348,18 @@ fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &m
     cx.spawn(async move |cx| {
         let answer = job.await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = cx.update(|cx| match answer {
-            Ok(sent) => {
-                let key = match (save, sent) {
-                    (true, true) => "library.saved_to_library",
-                    (true, false) => "toasts.already_in_library",
-                    (false, _) => "toasts.removed_from_library",
-                };
-                super::toast::success(cx, t(key));
-            }
+            Ok(_) if !save => super::toast::success(cx, done(false)),
+            Ok(true) => super::toast::success(cx, done(true)),
+            Ok(false) => super::toast::success(cx, t("toasts.already_in_library")),
             Err(e) => {
+                let db = nav::state(cx).db.clone();
+                if local {
+                    limusic_core::saved::set(&db, &card, true);
+                }
                 library.update(cx, |l, cx| {
+                    if local {
+                        l.saved = limusic_core::saved::list(&db);
+                    }
                     let list = l.list_mut(card.kind);
                     if added {
                         list.retain(|i| i.id != card.id);
@@ -325,16 +379,17 @@ fn set_in_library(card: BrowseItem, save: bool, library: Entity<Library>, cx: &m
     .detach();
 }
 
-/// A page's ⋮: the item's own entries, then what only the page can act on (`page`): "Save to
+/// A page's ⋮: the item's own entries, played and queued by the page itself, then what only the page can act on (`page`): "Save to
 /// playlist" for a whole album or list, the library row for a playlist.
 pub fn item_menu_then(
     menu: PopupMenu,
     item: &BrowseItem,
+    on_page: OnPage,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    item_menu_with(menu, item, None, page, window, cx)
+    item_menu_with(menu, item, None, Some(on_page), page, window, cx)
 }
 
 /// The menu of `item`, with `library` beside Share in the strip.
@@ -342,6 +397,7 @@ fn item_menu_with(
     menu: PopupMenu,
     item: &BrowseItem,
     library: Option<StripButton>,
+    on_page: Option<OnPage>,
     page: impl FnOnce(PopupMenu) -> PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -377,8 +433,11 @@ fn item_menu_with(
             (named("player.play_named"), "PlayIcon", false),
             (named("player.shuffle_named"), "ShuffleIcon", true),
         ] {
-            let it = item.clone();
-            let play = Rc::new(move |cx: &mut App| play_item(&it, shuffle, None, cx));
+            let (it, page) = (item.clone(), on_page.clone());
+            let play = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Play(shuffle), cx),
+                None => play_item(&it, shuffle, None, cx),
+            });
             menu = menu.item(entry(label, icon, play));
         }
         menu = menu.separator();
@@ -386,8 +445,12 @@ fn item_menu_with(
             (t("player.play_next"), "ArrowUpNarrowWideIcon", true),
             (t("player.add_to_queue"), "ArrowDownWideNarrowIcon", false),
         ] {
-            let it = item.clone();
-            menu = menu.item(entry(label, icon, Rc::new(move |cx| enqueue_item(&it, next, cx))));
+            let (it, page) = (item.clone(), on_page.clone());
+            let add = Rc::new(move |cx: &mut App| match &page {
+                Some(page) => page(Whole::Queue(next), cx),
+                None => enqueue_item(&it, next, cx),
+            });
+            menu = menu.item(entry(label, icon, add));
         }
     }
     if !local && item.id != ON_REPEAT_ID {
@@ -402,6 +465,15 @@ fn item_menu_with(
     // is a composed subtitle, and there is no reliable identity in it to block by.
     if !local && item.kind == "artist" {
         let (id, name) = (Some(item.id.clone()), item.title.clone());
+        // One the lists missed, while the filter is on (D128).
+        if super::ai::on(cx) && !super::ai::card_is(item, cx) {
+            let (id, name) = (id.clone(), name.clone());
+            menu = menu.item(entry(
+                t("ai.mark"),
+                "AiAudioIcon",
+                Rc::new(move |cx| super::ai::mark(cx, id.clone(), name.clone())),
+            ));
+        }
         menu = menu.item(entry(
             t("player.block_artist"),
             "UserBlock01Icon",
@@ -409,6 +481,7 @@ fn item_menu_with(
         ));
     }
     menu = super::shortcuts::menu_entry(menu, item, cx);
+    menu = super::folders::menu_entry(menu, item, window, cx);
     // An album's artist, where a card or a page names one with a page of its own.
     menu = menu.separator();
     let artist = item.artist_runs.iter().find_map(|r| r.id.clone());
@@ -483,8 +556,8 @@ fn tag_on(tag: Tag, item: &BrowseItem, fade: f32, cx: &App) -> Option<Div> {
 }
 
 /// A card surface whose face, at rest and as the hover layer's lit copy, is one function:
-/// `face(item, id, look, live, on, cx)` (D24). `on` is read here, while the page builds its row:
-/// the copy is drawn later, when `NOW` is unset.
+/// `face(item, id, look, live, on, cx)` (D24). `on` is read here, while the page builds its row,
+/// so the lit copy marks what its card marked.
 fn surface<F>(item: &BrowseItem, id: ElementId, cx: &App, face: F) -> AnyElement
 where
     F: Fn(&BrowseItem, &ElementId, Look, bool, bool, &App) -> Stateful<Div> + 'static,
@@ -879,7 +952,7 @@ fn face(
 /// The line round a cover: the ink at a tenth over the picture's edge, so it takes the
 /// cover's own colour and sets it off the page. Drawn over the picture: GPUI paints a box's own
 /// border under its children.
-fn hairline(radius: Pixels, ink: Hsla) -> Div {
+pub(super) fn hairline(radius: Pixels, ink: Hsla) -> Div {
     div().absolute().inset_0().rounded(radius).border_1().border_color(ink.opacity(0.1))
 }
 
@@ -906,28 +979,47 @@ fn now_badge(cx: &App) -> Div {
 }
 
 thread_local! {
-    /// What is playing, as Home hands it to the cards it builds: the song's id and its album's.
-    /// Unset elsewhere: a page with its own playing mark (a track row's) draws none on its cards.
-    pub static NOW: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+    /// What plays, as the shell last saw it (`set_now`): every card on every page reads it for
+    /// its mark.
+    static NOW: RefCell<Now> = RefCell::new(Now::default());
     /// Set by Home around its rows: a row that falls short of the page's right edge grows its cards
     /// until it reaches it (D68). Read where the row is built: a lit copy keeps the size it was
     /// given.
     pub static FILL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether `item` is what plays: the song, or the album it is from.
+/// What plays: the song, the album it is from, and the playlist the queue plays from until
+/// autoplay has moved past its end (`sidebar::playing_from`).
+#[derive(Clone, Default, PartialEq)]
+pub struct Now {
+    pub song: Option<String>,
+    pub album: Option<String>,
+    pub from: Option<String>,
+}
+
+/// Keeps what plays for the cards, and redraws every window when it changed: a song change, or a
+/// play started from another playlist (rare enough that one full redraw costs nothing).
+pub(super) fn set_now(now: Now, cx: &mut App) {
+    if NOW.with_borrow(|n| *n != now) {
+        NOW.set(now);
+        cx.refresh_windows();
+    }
+}
+
+/// Whether `item` is what plays: the song, the album it is from, or the playlist the queue
+/// plays from (a playlist card's id may carry YouTube's `VL` where the queue's does not).
 pub(super) fn playing(item: &BrowseItem) -> bool {
-    NOW.with_borrow(|now| {
-        now.as_ref().is_some_and(|(song, album)| match item.kind {
-            "song" => item.id == *song,
-            "album" => album.as_deref() == Some(item.id.as_str()),
-            _ => false,
-        })
+    let bare = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
+    NOW.with_borrow(|now| match item.kind {
+        "song" => now.song.as_deref() == Some(item.id.as_str()),
+        "album" => now.album.as_deref() == Some(item.id.as_str()),
+        "playlist" => now.from.as_deref().is_some_and(|f| bare(f) == bare(&item.id)),
+        _ => false,
     })
 }
 
 /// The shade a lit card's picture takes, `t` of the way in.
-fn dim(radius: Pixels, t: f32) -> Div {
+pub(super) fn dim(radius: Pixels, t: f32) -> Div {
     div().absolute().inset_0().rounded(radius).bg(gpui::black().opacity(0.25 * t))
 }
 
@@ -1169,7 +1261,7 @@ pub fn lead_card(
     cx: &mut App,
 ) -> AnyElement {
     let tint = tint_of(item, window, cx);
-    let lit = lit_of(item.thumbnail.as_deref(), w / LEAD_H, window, cx);
+    let lit = lit_of(item.thumbnail.as_deref(), w, LEAD_H, window, cx);
     lead(item, tint, lit, w, id.into(), cx)
 }
 
@@ -1199,12 +1291,22 @@ fn lead_face(
     let (bg, fg) = (theme.background, theme.foreground);
     let (radius, white, big) = (theme::radius_xl(), gpui::white(), h >= LEAD_H);
     let inner = if big { theme::radius_lg() } else { theme::radius_md() };
-    let pad = (h * 0.08).round();
-    let side = h - 2. * pad;
+    let side = lead_side(h);
+    let pad = (h - side) / 2.;
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
     let (art, aura) = lit.map_or((None, None), |(art, aura)| (Some(art), Some(aura)));
     // The same canvas at rest and lit, so the picture never jumps as the hover comes (D25).
     let picture = match art {
+        // On Repeat has no cover: its mark, as every other list draws it.
+        _ if item.id == ON_REPEAT_ID => div()
+            .size(px(side))
+            .rounded(inner)
+            .bg(bg.blend(theme.primary.opacity(0.1)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("ListRestartIcon").size(px(side * 0.4)).text_color(theme.primary))
+            .into_any_element(),
         Some(art) => zoomed_cover(art, side, inner, 1. + 0.06 * look.zoom),
         None => cover(&song, side, inner, 400, cx),
     };
@@ -1404,13 +1506,15 @@ fn mix_face(
 /// A subtitle over a cover's colour, after YouTube's explicit mark when the item has one, as a
 /// card's caption shows it; the line shows for the mark alone.
 fn sub_line(item: &BrowseItem, sub: Option<String>, ink: Hsla, cx: &App) -> Option<Div> {
-    (item.explicit || sub.is_some()).then(|| {
+    let ai = super::ai::card_is(item, cx);
+    (item.explicit || ai || sub.is_some()).then(|| {
         div()
             .flex()
             .items_center()
             .gap_1()
             .text_color(ink)
             .when(item.explicit, |d| d.child(explicit_mark(12., ink)))
+            .when(ai, |d| d.child(super::ai::badge(cx)))
             .children(owner(item, cx))
             .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub)))
     })
@@ -1457,7 +1561,9 @@ pub(super) fn tint_of(item: &BrowseItem, window: &mut Window, cx: &mut App) -> H
         return c;
     }
     let song = SongItem { thumbnail: Some(url.clone()), ..Default::default() };
-    let Some(Some(art)) = motion::resolve(&cover_src(&song, 400), window, cx) else { return none };
+    let Some(Some(art)) = motion::resolve(&cover_for(&song, 400, 64., 64.), window, cx) else {
+        return none;
+    };
     let c = tint(&art).unwrap_or(none);
     TINTS.with_borrow_mut(|t| {
         // shortcut: starts over past a few thousand covers, not least-recently-used; a long
@@ -1492,31 +1598,28 @@ fn shade(c: Hsla) -> Hsla {
     Hsla { s: c.s.min(0.6), l: c.l.min(0.28), a: 1., ..c }
 }
 
-thread_local! {
-    /// Aura cards' lights by cover and card shape (`aspect` in quarters), worked out once: a
-    /// cover's colours never change.
-    static AURAS: RefCell<HashMap<(String, u32), Arc<RenderImage>>> = RefCell::default();
+/// The side of the cover on an aura card `h` tall.
+fn lead_side(h: f32) -> f32 {
+    h - 2. * (h * 0.08).round()
 }
 
-/// The cover at `url` decoded, and its aura for a card `aspect` times as wide as tall, once it has
-/// loaded (read in the render that draws it, D51).
-fn lit_of(url: Option<&str>, aspect: f32, window: &mut Window, cx: &mut App) -> Option<Lit> {
+/// The cover at `url` decoded for a card `w` by `h`, and its aura, once it has loaded (read in the
+/// render that draws it, D51). Twice the pixels it is drawn at: it zooms on hover (`zoomed_cover`).
+pub(super) fn lit_of(
+    url: Option<&str>,
+    w: f32,
+    h: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Lit> {
     let url = url?;
     let song = SongItem { thumbnail: Some(url.to_owned()), ..Default::default() };
-    let art = motion::resolve(&cover_src(&song, 400), window, cx)??;
+    let side = 2. * lead_side(h);
+    let art = motion::resolve(&cover_for(&song, 400, side, side), window, cx)??;
     // Shapes a quarter apart share a light: the stretch between them does not show.
-    let key = (url.to_owned(), (aspect * 4.).round().max(1.) as u32);
-    if let Some(aura) = AURAS.with_borrow(|a| a.get(&key).cloned()) {
-        return Some((art, aura));
-    }
-    let aura = aura(&art, key.1 as f32 / 4.)?;
-    AURAS.with_borrow_mut(|a| {
-        // shortcut: starts over past a few hundred covers, as `TINTS` does; one costs a 64px blur.
-        if a.len() >= 512 {
-            a.clear();
-        }
-        a.insert(key, aura.clone())
-    });
+    let shape = (w / h * 4.).round().max(1.) as u32;
+    let key = covers::Key::Baked(url.to_owned().into(), shape);
+    let aura = covers::bake(&key, window, cx, || aura(&art, shape as f32 / 4.))?;
     Some((art, aura))
 }
 
@@ -1564,6 +1667,7 @@ fn aura_pixel(c: [f32; 3], u: f32) -> [f32; 3] {
 fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Div {
     let (muted, primary) = (cx.theme().muted_foreground, cx.theme().primary);
     let sub = item.subtitle.clone().filter(|s| !s.is_empty());
+    let ai = super::ai::card_is(item, cx);
     div()
         .min_w_0()
         .when(round, |d| d.text_center())
@@ -1575,7 +1679,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
                 .when(on, |d| d.text_color(primary))
                 .child(item.title.clone()),
         )
-        .when((mark && item.explicit) || sub.is_some(), |d| {
+        .when((mark && item.explicit) || ai || sub.is_some(), |d| {
             d.child(
                 div()
                     .flex()
@@ -1584,6 +1688,7 @@ fn caption(item: &BrowseItem, round: bool, mark: bool, on: bool, cx: &App) -> Di
                     .text_xs()
                     .text_color(muted)
                     .when(mark && item.explicit, |d| d.child(explicit_mark(12., muted)))
+                    .when(ai, |d| d.child(super::ai::badge(cx)))
                     .children(owner(item, cx))
                     .when_some(sub, |d, sub| d.child(div().min_w_0().truncate().child(sub))),
             )
@@ -1652,14 +1757,20 @@ fn play_spot(item: &BrowseItem, id: &ElementId, live: bool, look: Look, cx: &App
             })
             .into_any_element();
     }
-    let (primary, on_primary) = (cx.theme().primary, cx.theme().primary_foreground);
+    let material = theme::extra(cx).material;
+    let (primary, on_primary) = if material {
+        // `[data-card-play]`: a secondary squircle (D130).
+        (cx.theme().secondary, cx.theme().secondary_foreground)
+    } else {
+        (cx.theme().primary, cx.theme().primary_foreground)
+    };
     motion::reveal(
         div()
             .absolute()
             .bottom_2()
             .left_2()
             .size_8()
-            .rounded_full()
+            .map(|d| if material { d.rounded(px(14.)) } else { d.rounded_full() })
             .bg(primary)
             .shadow_lg()
             .flex()
@@ -1700,7 +1811,7 @@ fn photo(
             .into_any_element()
     };
     let song = SongItem { thumbnail: item.thumbnail.clone(), ..Default::default() };
-    let Some(src) = cover_src(&song, 400) else { return none() };
+    let Some(src) = cover_for(&song, 400, w, h) else { return none() };
     img(src)
         .w(px(w))
         .h(px(h))
@@ -2061,10 +2172,10 @@ pub fn seeded_shelf(
     // Aura cards' covers and lights, and editorial cards' photographs, read in the same render.
     let lits: Vec<Option<Lit>> = match shape {
         Shape::Lead | Shape::Tiles => {
-            let aspect = w / if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
+            let h = if matches!(shape, Shape::Lead) { LEAD_H } else { TILE_H };
             items[shown.clone()]
                 .iter()
-                .map(|i| lit_of(i.thumbnail.as_deref(), aspect, window, cx))
+                .map(|i| lit_of(i.thumbnail.as_deref(), w, h, window, cx))
                 .collect()
         }
         _ => Vec::new(),
@@ -2211,7 +2322,7 @@ pub fn shelf_scroll(handles: &mut Vec<ScrollHandle>, i: usize) -> ScrollHandle {
 /// The room between a row's cards.
 const GAP: f32 = 16.;
 /// `.card-grid`'s gap, both ways.
-const GRID_GAP: f32 = 16.;
+pub(super) const GRID_GAP: f32 = 16.;
 
 /// Which of `n` slots `slot` px wide a sideways scroller shows, one more each side so a scroll step
 /// never uncovers an empty slot. `at` is where their run starts in the row: a shelf of songs leads
@@ -2235,6 +2346,12 @@ pub fn columns(width: f32) -> usize {
 pub fn fill(width: f32, cols: usize) -> f32 {
     let cols = cols.max(1) as f32;
     (width - GRID_GAP * (cols - 1.)) / cols
+}
+
+/// One card of a grid, `w` wide, as [`grid_row`] draws it: for a page that wraps its cards (a
+/// folder's, which drag).
+pub fn grid_card(item: &BrowseItem, id: ElementId, w: f32, cx: &App) -> AnyElement {
+    sized(item, id, w, w, Tag::None, cx)
 }
 
 /// Row `r` of a grid `cols` cards wide (`.card-grid`) across `width`, drawn as its own list

@@ -41,6 +41,7 @@ conflict: keep both and renumber the later one.
 ## Decisions
 
 ### D1. A second app on GPUI over a shared engine, not a piece-by-piece swap (2026-11-21, maintainer 2026-12-01)
+The Tauri app ended with 1.6.0 and this is the only app (D139, 2026-12-23).
 **Decision:** build a native GPUI front-end next to the Tauri app, on one engine crate. It ships as
 an opt-in beta and grows until the Tauri window can go.
 **Why:** measured against the Tauri app: about 2.5x less memory (the WebKit web process is most of
@@ -99,6 +100,7 @@ cost 55% of a core. A cached view lays out as its own root, so 100% heights need
 probe: frame gap p50/p95 and render time).
 
 ### D7. Look and strings come from the web UI's own files (2026-12-02)
+The files moved into this app's own folders: `theme.css`, `locales/` (D139, 2026-12-23).
 Its last "Binds" sentence (theme change rebuilds every view) is superseded by D13 (2026-12-02).
 **Decision:** colors, radius and fonts are read out of `ui/src/routes/layout.css` at build time
 (presets in cascade order: `:root`, `.dark`, `.theme-X`, `.dark.theme-X`); fonts are static TTFs
@@ -133,7 +135,7 @@ lyric line scale) live in one module every view uses. The aim is to look better 
 app: effects cut there for WebKitGTK's cost (hover fades, cover crossfades, smooth scrolling,
 lyric scaling, a blurred-cover room, artwork palettes) are back on the table here.
 **Why:** GPUI draws on the GPU; WebKitGTK spends about 6x Chromium's time on style and layout
-(`docs/UI-PERFORMANCE.md`). The maintainer wants the freedom used.
+(`docs/UI-PERFORMANCE.md` in the history). The maintainer wants the freedom used.
 **Binds:** D6 still holds for each effect: its own small view, measured before it stays. Order of
 work proposed (maintainer to confirm): swap hand-built controls for the kit's, fill M3's gaps, add the
 motion module and do a motion pass, then the effects the Tauri app cannot afford.
@@ -539,6 +541,7 @@ the probe on. A new timer loop in native gets the same scrutiny: idle CPU is whe
 
 ### D36. No beta yet: feature parity first, then a second comparison, then the beta (2026-12-03, maintainer)
 Its ban on release, updater and packaging work is superseded by D86 (2026-12-15).
+Its gate (full parity, then a second comparison) is superseded by D105 (2026-12-18).
 Settles the Phase 4 exit question.
 **Decision:** the maintainer read the Phase 4 numbers (2026-12-03: native about half the memory,
 a third of the CPU on scroll and hover at a steady 70 fps, a third while playing; only idle is
@@ -718,6 +721,13 @@ the same in D44's build and later ones: 295 M user instructions/s (62 M on the S
 thread 93 M, mpv-frames 28 M. Per frame the window's draw is about 3M cycles (0.8 ms then, 2.7 ms
 at 1.1 GHz). Not a regression. CPU costs are compared in instructions (`perf stat -e
 instructions:u`), not in percent of a core.
+**Correction (2026-12-23):** the picture went black after a seek in a video paused for over a second,
+and on coming back to the player with one paused, until playback went on. "Nothing painted for a
+second" is every pause, so the frame a seek brought turned the decoding off and on again, and a video
+track selected while paused brings no frame: mpv only asks for its last picture again, which it does
+not have. The second is counted from the first frame nobody painted now (`video::overdue`), a deck
+shown while paused seeks to where it stands (`set_visible`), and a redraw is no frame while none has
+gone out (`take_redraw`).
 **Binds:** anything over the picture is drawn by `Picture` (the wheel's level, the classic corner's
 buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame update never
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
@@ -818,6 +828,7 @@ notifications, autostart, system titlebar, updater, Contributing, Hotkeys, Devic
 karaoke, ambient light, lyric sources, matugen, artwork accent, app icon, zoom, diagnostics.
 
 ### D50. The port is open for testing and contributions; its test builds are not a beta (2026-12-04, maintainer)
+The branch was merged into `dev`, where pull requests go now (D139, 2026-12-23).
 "No signing, updater, `latest.json` or release" is superseded by D86 (2026-12-15).
 **Decision:** `feat/gpui-native` is public, with a draft PR into `dev` that tracks it and carries
 PARITY.md as its body. It is never merged piece by piece. Contributions are PRs into the branch,
@@ -905,6 +916,8 @@ small window (picture-in-picture) takes the same split per platform and draws it
 rem size and font.
 
 ### D55. The tray is ksni on async-io, and closing to it closes the window (2026-12-09)
+Refined by D118 (2026-12-19): Windows and macOS have a tray too, and start minimized came with
+autostart (D117).
 **Decision:** on Linux the tray is a StatusNotifierItem through `ksni` 0.3.6, the crate the Tauri
 app's Linux tray uses, with `default-features = false, features = ["async-io"]`. Its menu is the
 Tauri tray's (Show, play or pause, next, previous, restart, quit), translated; a click on the icon
@@ -1203,6 +1216,7 @@ text, and earns its place against the ones there. An artist or mood header that 
 is a question first.
 
 ### D67. Album and playlist rows: marks after the title, links, the length and ⋯ always shown (2026-12-11, from the maintainer)
+"The like is a mark, not a button" is amended by D137 (2026-12-22).
 
 **Decision:** a row under the column header (`RowOpts.columns`) sets its title bold and follows it
 with the saved mark (CheckmarkCircle03 in `primary`: your playlists holding the song, the
@@ -1461,6 +1475,9 @@ the player bar's card, or 12 px from the window's foot when nothing plays, at 40
 `bottom-40` carried over from a bar that no longer exists (D72), leaving a gap under it.
 **Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
 with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
+**Later (2026-12-23):** a toast shows over an open dialog and its dimmed backdrop, as the web's does
+(it was drawn under both, unreadable while Settings was open), and under menus. Patched in the
+vendored kit's `root.rs` and gpui-base's `dialog.rs` (`LIMUSIC`): a kit bump carries both over.
 
 ### D77. The titlebar: a search field in the middle, status only for what is on (2026-12-13, from the maintainer)
 The bar keeps back, forward and refresh at the left. The middle, where the web prints the app's
@@ -1518,6 +1535,7 @@ kit (D34). Measure memory with resident and anonymous memory both, swap off, and
 number is: btop shows resident memory, Mission Center leaves file pages out.
 
 ### D79. Comments are a tab of the player view, and nowhere else (2026-12-13, from the maintainer)
+Its open question (comments with the player's tabs turned off) is settled by D106 (2026-12-18).
 **Decision:** the playing track's comments are the player view's third tab, after Queue and
 Lyrics, in the new and classic layouts. The player bar has no comments button and there is no
 comments side panel, unlike the Tauri app. The requests and the session that remembers who each
@@ -1861,6 +1879,7 @@ client from the lines alone; the service still decides.
   rows tall before it scrolls.
 
 ### D94. A pen or a finger on Windows is a GPUI touch, through a vendored GPUI Windows backend (2026-12-16, tester report)
+Its "until then" (drags that pan by pen or finger) is closed by D107 (2026-12-18).
 **Decision:** GPUI's Windows backend is vendored (`vendor/gpui-fast-windows`, edits marked
 `LIMUSIC`) so that a pen tip or a finger on a resizable window reaches GPUI as
 `PlatformInput::Touch`, the events the web platform sends for a finger. GPUI's recognizer does the
@@ -2089,3 +2108,1067 @@ every binding, so the shared key cannot grow.
 action is a `ui::hotkeys::Action` with its key in `native_hotkeys`. A new action runs through the
 in-app shortcut's code, and says what it did on the card. Anything that must not steal the keyboard
 from another app opens with `focus: false` and, on Wayland, `KeyboardInteractivity::None`.
+
+### D105. The beta ships once the beta work and the platform checks are done, not at full parity (2026-12-18, maintainer)
+Keyboard focus moved from stable's gate to 2.1 (D139, 2026-12-23).
+Supersedes D36's gate.
+**Decision:** what was left of the parity list on 2026-12-18 was split into a beta part and a later
+part. The beta part: Home's own sections, See all and Edit Home; the detail pages' Suggestions,
+Appears on and explicit mark; local playlists; the output device picker and skips; the lyric
+settings; the changelog and song notifications; autostart, start minimized, the system titlebar and
+the tray on Windows and macOS; memory that comes back down after videos and long lists. The beta
+ships once all of it has merged and the app passes a full check on Windows and on macOS. Everything
+else in `PARITY.md` keeps landing during the beta.
+**Why:** the maintainer wants beta users on the native app soon. The later part is polish most
+users never reach (theater and mini player extras, row actions, keyboard focus, imports), and the
+beta's testers find more than a checklist does.
+**Binds:** a newly found gap goes into the beta part only if a user who moves over from the Tauri
+app would lose something they had (data, a setting they rely on, a screen they use daily). Keyboard
+focus is not needed for the beta but is for the stable release.
+
+### D106. With the player's tabs turned off, comments show nowhere (2026-12-18, maintainer)
+Settles D79's open question.
+**Decision:** turning the player's tabs off (Settings, Appearance) also hides comments. No side
+panel, no other way in.
+**Why:** the maintainer: someone who turns the panels off does not need comments.
+**Binds:** do not add a comments entry point outside the player view's tab.
+
+### D107. Drags work by pen and by finger (2026-12-18, maintainer)
+Closes D94's "until then".
+**Decision:** every drag in the app works by pen and by finger, as on the web: the queue's reorder,
+a track dragged onto a playlist, the colour square, the lyric editor's grips, and any reorder built
+later.
+**Why:** the maintainer wants it; a tablet user who can scroll but not reorder is left halfway.
+**Binds:** as D94 says: a drag claims `TouchDragEvent` at `Started` with `window.prevent_default()`,
+as gpui-base's slider does. A new drag is not done until it works by pen or finger as well.
+
+### D108. A playlist on this machine travels as a playlist file, read without the network (2026-12-18, packet C1: local playlists past the Tauri app)
+**Decision:** a playlist kept on this machine exports as M3U8 (its ⋮, Export as file) and any
+playlist file imports as a new one here (New playlist's Import a file, an empty Playlists tab, or a
+file dropped on the window). Each entry carries `#EXTINF` (length, "Artists - Title"), so any
+player lists it; a YouTube entry is `https://music.youtube.com/watch?v=<id>` with a
+`#EXTLIMUSIC:<row JSON>` line before it, so another Limusic gets the cover, album and artist links
+back; a file on this disk is its path. The engine half is `limusic_core::m3u`. The engine's own
+English labels for these playlists and On Repeat ("12 songs") are reworded in `model::relabel` as
+they enter the library, as the web's `api.ts` does.
+**Why:** the Tauri app left export and import out (#251), so a playlist made on one computer stayed
+there unless the whole profile moved with a backup. M3U is what every player reads, and the
+`#EXTLIMUSIC` line costs other players nothing.
+**Binds:** an import sends nothing to YouTube: an entry is a video id, a row, or a file the Local
+tab's scan already knows (its title and cover come from the scan, never the file). A row from a
+file is trusted only as far as it must be: it is taken only when it names the same video as its
+link, only the song's own fields are kept (never a place in a playlist, a queue mark, a rating, a
+library token or a collaborator), and a picture only from Google's image hosts, so a passed-around
+file cannot make the app fetch from anywhere else. Anything that later writes or reads playlist
+files (a YouTube playlist's export, the phone app) keeps this format.
+
+### D109. This computer's sound outputs live in the devices picker; an episode's controls are shared (2026-12-18, maintainer's brief: better than the Tauri app, not a copy)
+**Decision:** the player bar's devices picker (D99) lists this computer's sound outputs under its
+"This computer" row: the system's default first, then each output of the sound system in use, with
+a glyph for its kind (`ui/output.rs`). A pick plays through that output and is remembered; while it
+is unplugged the sound goes to the system's default and comes back when it is plugged in again, and
+the picker lists it greyed as not connected. Picking an output while another device plays brings the
+music here. The engine's player does the listing and the following (`Player::audio_devices`,
+`set_audio_device`): it lists the outputs of the driver mpv plays through, and touches mpv's output
+only once a front-end has picked one, so the Tauri app, which never does, plays as before. A podcast
+episode's speed chip and skips are one module the bar, theater and the mini player draw
+(`ui/episode.rs`): each speed in the chip's panel says how long the rest takes at it, and the skips'
+lengths (5 to 60 seconds, back and forward each on its own) are set in that panel or from a
+right-click on a skip. While the bar controls another device the chip stays shuffle, since tempo
+is this computer's player's.
+**Why:** the Tauri app has no output choice, so moving to headphones or a USB DAC meant the
+system's settings, and a pick that named a missing output would leave mpv with nothing to play
+through. One place for "where it plays" beats a second button in a full bar. Podcast apps let the
+listener set the skips; the icon set draws 5, 10, 15, 30 and 60.
+**Binds:** the output pick is `native_audio_device`, in `NATIVE_INTERNAL_KEYS`: it names this
+computer's hardware, so a backup does not carry it. The skip lengths are `native_skip_back` and
+`native_skip_forward` (backed up). Anything that seeks an episode by a step reads
+`episode::skip_now`; nothing hardcodes 15 seconds. A new player surface that shows an episode draws
+`episode::speed_chip` and the skips from there.
+
+### D110. Edit Home folds Home into its sections, and a moved shelf holds its place from a kept copy (2026-12-18, maintainer's brief: far beyond the Tauri app)
+Settles D34's Edit home.
+**Decision:** Edit Home is a mode of the page, not a side panel. Home folds into one strip per
+section (a fan of its own covers, its name, where it comes from, a switch), about one screen for
+all of it. A drag parts the strips and every change of order glides (D100's mechanics), a held
+strip near the page's edge scrolls the page, and a pen or a finger drags too (D107). A switched-off
+strip stays in its place, dimmed. Every change is kept at once; the bar at the page's foot counts
+what shows, turns all on or off, undoes one step at a time, resets, and Done unfolds the page on the
+section last touched. The look switches are the mood chips and the cover's light behind the
+greeting; the web's card size is dropped, since Home picks each shelf's shape itself (D60 to D63).
+Edit Home opens from an icon in Home's header beside the bell (filled while editing, a click there
+finishes too); History moved out of that spot to Library's header, a labelled button beside Import
+(maintainer's call). On the page, a right-click on a section (not on a card) moves it up or down,
+switches it off with a toast, or opens Edit Home. Home's own rows are sections like YouTube's (`@shortcuts`, `@picks`,
+`@recent`, `@familiar`, `@rotation`, `@latest`, `@hour`); a YouTube shelf is keyed by its kind,
+else its title. The arrangement is `limusic_core::home_layout` (setting `native_home`, carried by
+backups). Every shelf a feed sends is kept for seven days, per account and language: a shelf the
+listener ranked that today's feed has not sent yet stands in from its kept copy, and while one
+ranked above the shelves that came is missing, the feed is read up to three pages ahead. A shelf
+only kept from an earlier feed is ranked once the listener moves it, never because a strip moved
+past it. A mood's feed keeps YouTube's order and none of Home's own rows.
+**Why:** the web's panel listed names beside a page too long to see, so each name had to be matched
+to a shelf somewhere below. And a section moved up showed nothing in its new place until the reader
+had scrolled to wherever YouTube sent it, which read as a move that failed; the maintainer asked
+for that never to happen.
+**Binds:** a new Home row is an `Own` with its key, and a strip (title, about line, mark) in
+`home/edit.rs`; empty, it draws nothing but stays in the list. Home's rows change through
+`relayout`, which measures again only the rows that differ, never a list reset unless the page
+starts over. Keyboard reordering waits for the keyboard focus work (packet I1).
+
+### D111. The web's remaining Home sections are not ported (2026-12-18, maintainer's scope call)
+**Decision:** From your library, Forgotten favourites and the web's other Home sections not already
+rebuilt (D110's own rows) are not ported to the native app.
+**Why:** the maintainer's scope call; no further reason recorded.
+**Binds:** do not add them back to PARITY or build them without a new decision. See all list pages
+and the playing mark on cards stay.
+
+### D112. See all is a page of its own tools, and every card marks what plays (2026-12-18, packet A1: better than the Tauri app)
+**Decision:** See all (`ui/grid.rs`) says how many cards it holds, plays or shuffles a grid of
+songs from its header (in the order on screen), and carries a filter, a sort and the grid or list
+view. The sort offers YouTube's order and A to Z, plus newest and oldest first only where most
+cards name a year (`artists::year`), so a discography sorts by year and a mood's playlists never
+offer a sort that does nothing. The view and the sort are See all's own settings
+(`native_see_all_view`, `native_see_all_sort`), not Library's. The last eight grids are kept in
+memory: a grid opened again (Back, F5, the same See all twice) shows at once and is read again
+underneath, and a failed refresh keeps what shows; F5 keeps the filter, the sort and the place.
+Cards rise in over the skeleton with Home's timing. The playing mark is one value the shell
+keeps (`cards::set_now`: the song, its album, the playlist the queue plays from until autoplay
+passes its end), read by every card on every page; it replaces Home's and Library's own copies.
+**Why:** the web's grid was a title over cards: a discography of forty releases could not be put
+in order or searched, a grid of songs could not be played, and every reopen showed the skeleton
+again. The mark only showed on Home and Library, and never on a playlist being played.
+**Binds:** a new card face reads `cards::playing` and sets nothing; a page never sets `NOW`. A new
+browse grid opens `Page::Grid` (D45) and gets these tools with it.
+
+### D113. Recent dates read in words, and a suggestion's place passes to the next one (2026-12-18, packet B1: better than the Tauri app)
+**Decision:** a list's Date added reads "Today", "Yesterday", then the weekday for the rest of the
+week, then the date ("Aug 17, 2025"); pointing at it gives the full date and time
+(`tracks::added_label`, `columns.added_at`). The suggestions under a playlist you own
+(`detail/picks.rs`) keep ten rows: a picked row shows Added for 450 ms, then the next suggestion
+already fetched takes its place, and YouTube is asked again only when that supply runs out or on
+Refresh; the song lands in the list above, lit for a moment. A refused pick goes back to its own
+place. The dock for a long playlist is a view the shell draws above the hover layer, gone while
+selecting. An artist's "Appears on" sits with the releases, ahead of the related artists, and is
+kept for the session per artist. Rows' explicit mark says "Explicit" on hover; "Added by" names who.
+**Why:** the web wrote every date the same way, so what went in this week did not stand out; its
+shelf shrank under the pointer with each pick until it refetched; its Appears on came after the
+related artists, and cost a second browse on every visit.
+**Binds:** a new date column in a list follows `added_label` and puts the full date and time in its
+tooltip. A row with a trailing action of its own uses `RowOpts.add` with `tracks::pick_row` (or
+`row_face_with` in a panel drawn in place), and a row on a tinted card sets `RowOpts.card` so its lit
+copy is painted on the card's tint.
+
+### D114. Enhanced Lyrics is redesigned, not ported; the lyric switches live with the lyrics' own (2026-12-18, maintainer's scope call, packet E1)
+**Decision:** The Tauri app's Enhanced Lyrics card (#591: its on/off, Word animation, Highlight
+style, Animation intensity, Glow intensity, Also animate synced lyrics) is not ported. Its switch
+swaps the normal sweep for a different drawing, so even the on/off alone would carry that look
+over. How sung lyrics look, and what a listener can change about it, gets a design of its own
+later, starting from the native sweep. Meanwhile the lyric switches that are ported keep to two
+places: whole-line highlighting and the cover line's romanized reading sit in `lyrics::Prefs`
+beside the footer's switches (`native_lyrics_whole_line`, `native_cover_lyric_romanized`); the
+cover line's own on/off is a player layout switch in `Panels` (`native_cover_lyric`), since the
+stage's layout and the lyrics fetch follow it.
+**Why:** the maintainer's call: the card came from a rushed outside PR. `Prefs` is the one global
+every lyrics view already observes, so a switch there reaches the tab, the panel, theater and the
+cover line at once.
+**Binds:** do not port `EnhancedLyricsSettings.svelte` or its keys (`lyrics_anim*`,
+`lyrics_style*`, `lyrics_glow*`, `enhanced_lyrics*`); the redesign is its own PARITY item. A new
+switch for how lyrics draw goes in `Prefs`; one that changes the player's layout goes in `Panels`.
+
+### D115. Lyric styling is the footer's display popover: a Highlight of three, the accent, guessed timing (2026-12-19, maintainer's pick of three directions, packet E3)
+**Decision:** How the line being sung looks is set in the lyrics footer's display popover (the text
+size popover grown), not in Settings. Text size; Highlight, one of Sweep (the sweep, held notes
+cresting and glowing), Word (each word lights whole over `fast` from when it is reached, no crest
+or halo) and Line (the whole line at once: #825's switch, which leaves Settings › Playback); Accent
+color (the line being sung and its lit words take the theme's primary a fifth of the way to the
+foreground, fading over `normal` when switched); Guess word timing (a lyric timed only by line
+lights word by word, about 80 ms a letter from the cue, never past 7/8 of the gap to the next line,
+kana and Han a character at a time, always as whole words over `slow`, never swept). No word moves
+per frame, no glow or intensity slider. Keys `native_lyrics_fill` (`sweep`, `word`, `line`),
+`native_lyrics_accent`, `native_lyrics_guess`, all in `lyrics::Prefs`.
+**Why:** the Tauri card's flaws, listed before building: its Enhanced switch dropped the held
+notes; it brought back the per-word lift and glow the web had measured and cut (UI-PERFORMANCE.md);
+its six animations differed by a few pixels; its highlight styles overlapped the whole-line switch
+on another card; its glow ignored light themes; it was tuned blind in Settings; and its guessed
+timing sat behind its look and swept as if it were real. The lyrics behind the popover are the
+preview. The maintainer chose this over three named looks and over two switches in Settings.
+**Binds:** a new way for lyrics to draw is a field of `Prefs` with its control in the display
+popover, never a Settings row; a guessed timing always draws as whole words; a word that moves per
+frame is measured under the frame probe before it ships. Overturns D114's whole-line switch in
+Settings.
+
+### D116. Release notes open in the app, and system notifications go through notify-rust (2026-12-19, packet F1: better than the Tauri app)
+**Decision:** The changelog is one dialog (`ui/changelog.rs`), every native release's GitHub
+description newest first, the asked-for version unfolded. It opens from Settings › About's What's
+new, the bell's "Updated" notice and the update banner's What's new (all three opened the release
+page in the browser before), and once by itself on the first launch after an update, once that
+version's notes are read. Its markdown is the kit's `TextView`, after pictures and raw HTML are
+taken out. Song notifications use notify-rust, as the Tauri app does, not GPUI's
+`show_system_notification`; on Windows the app registers its own AppUserModelID
+(`com.limusic.native`) under HKCU instead of setting the process's.
+**Why:** the web shows its changelog only folded away in About, so a tester who updates never sees
+what changed unless they go looking. GPUI's Linux notifications are never closed or replaced (a
+run of skips stacks them, the bug #94 fixed in the Tauri app), and its Windows path calls
+`SetCurrentProcessExplicitAppUserModelID`, which splits the running window from a pinned taskbar
+button whose shortcut names no id. A picture in the notes would load around the cover cache (D51).
+**Binds:** anything that names a release opens `changelog::open` or `changelog::show`, never the
+browser; the release page stays only for the manual download. A new system notification goes
+through notify-rust with the same app id and Linux icon (`notify.rs`), never through GPUI's.
+
+### D117. One login entry for both apps, and a login start waits in the tray (2026-12-19, packet F2: better than the Tauri app)
+**Decision:** Settings › General › Launch on startup writes the login entry through `auto-launch`
+0.6.1 (`autostart.rs`): an XDG autostart file, an HKCU `Run` value, a LaunchAgent. It carries the
+Tauri app's name, `limusic`, and `--autostart`, so the two apps own one entry. Only an installed
+copy (the AppImage, the setup's folder, the `.app`, as `update::installed`) can have one; any other
+build greys the switch out and says why. At launch an installed copy repoints an existing entry at
+itself and sets the switch to what the system holds. A launch is a login start only when it
+carries `--autostart`, was not started by an update and is not a restart; then, with Launch to tray
+on startup on, no window opens: `Main` starts as if ✕ had closed the window into the tray, keeping
+the first window's setup (the video output) for the first `show_main`. Without a tray icon 10 s
+later the window opens anyway; macOS needs none, the Dock brings it back.
+**Why:** two entries for one profile start both apps at login, and the second hands its launch to
+the first, which then shows its window. The Tauri app's pinned 0.5.0 writes the path unquoted, so a
+folder with a space breaks the entry on Linux and leans on CreateProcess guessing on Windows. The
+Tauri app reads its switch from the database alone, so a login item turned off in Task Manager
+still reads on; it refuses only its dev build, and only after the click; it decides about the tray
+once, which on Linux can come before the bar's watcher is up at login.
+**Binds:** anything that starts the app at login uses `autostart::ARG` and the name `limusic`; a
+new launch path that replays argv sets `LIMUSIC_RELAUNCH` or passes no arguments, or it reads as a
+login start. The path in the entry is `current_exe` as it comes, never canonicalized (Windows'
+`\\?\` form does not start at login). Code that runs once on the first main window goes in its
+`First` setup, not after `ui::open`, since the window may not exist then.
+
+### D118. The tray off Linux is tray-icon on the main thread; the system title bar is a per-platform switch (2026-12-19, packet F2)
+Refines D55.
+**Decision:** Windows and macOS get the tray through `tray-icon` 0.28 without default features
+(the crate under the Tauri app's tray; Linux keeps ksni). It is made inside `app.run`, on the main
+thread, and kept there in a thread local; a change from another thread (the play state) reaches
+its menu as `Msg::TrayMenu`. A left click shows the window and the menu opens on a right click, on
+both systems; the Windows icon is resampled to `SM_CXSMICON`, macOS draws it at 16 pt. Closing goes
+into the tray on Windows as on Linux; macOS keeps closing into the Dock and shows no Close to tray
+row. Use system title bar (not on macOS, where the traffic lights are the frame) opens the main
+window with server decorations and, on Windows, `appears_transparent: false`. Linux switches in
+place through `request_decorations`; Windows fixes its caption at creation, so the window closes
+and opens again where it was, Settings back on General. The kit's `TitleBar::window_controls(false)`
+(a vendored edit) leaves out the bar's own buttons under Windows' caption; on Linux the kit reads
+what the compositor granted, and where it refuses (GNOME) the app keeps its own frame and the row
+says so.
+**Why:** tray-icon needs a turning event loop on the creating thread on Windows and the main
+thread on macOS, and its menus are not `Send`. 0.25.1 and later fix the macOS 27 left-click bug the
+Tauri app patches by hand. GPUI on Windows reports server decorations whatever the caption, so the
+bar cannot tell for itself. The Tauri app restores on a double click on Windows; a single click is
+what the notification area's other players do.
+**Binds:** never call tray-icon off the main thread. A new tray item goes in both backends'
+menus, labelled through `tray::sync`. A window drawing the kit's `TitleBar` under a system caption
+passes `window_controls(false)` on Windows.
+
+### D119. The beta reaches classic users as a switch inside the classic app, undone from this one (2026-12-19, maintainer)
+**Decision:** the beta is offered, never pushed. The classic (Tauri) app gets a Try the new Limusic
+row in Settings › About and a one-time banner; one click has its own updater install the native
+build from the `native` channel, which it accepts as is: the same signing key, and the
+installer keys (`linux-x86_64-appimage`, `windows-x86_64-nsis`, `darwin-aarch64-app`) are the
+ones that updater tries first. On Linux (AppImage) and macOS the native build takes the classic
+app's place, the same file and the same `.app` path, so every launcher, Dock icon and login item
+keeps working; on Windows its setup installs beside the classic app. Settings › About here has
+Back to the classic app: where the classic app is installed apart from this copy (its Windows
+uninstall entry, `limusic.app` in an Applications folder, a Linux package's binary) it opens once
+this app has quit; otherwise the classic app's newest release is downloaded from its own
+channel, checked with the same key, put in this copy's place (on Windows its setup runs, passive)
+and started. Users see the beta as Limusic Beta; the ids stay. The pieces share a contract:
+- `limusic-native --self-check` prints the version and exits before the profile, the
+  single-instance claim or any window. The classic app runs a download with it before replacing
+  anything: a missing library stops the binary before `main`.
+- `native_front`, a shared row: written `native` by the classic app's switch, deleted by Back.
+  `native_exe`: what starts this copy (the AppImage, the `.app`, the exe), written at every launch
+  of an installed copy. Both are internal rows, never in a backup.
+- `LIMUSIC_SWITCH=<pid>`: set by the classic app on the copy it starts on its way out. This copy
+  waits for that pid to exit, up to 20 s, before claiming the single-instance name and the
+  profile, then drops the variable.
+- The classic app, at its start and before its window and single-instance guard, hands the launch
+  to `native_exe` when `native_front` says `native`, and starts as usual if that copy exits with an
+  error within a few seconds. Old taskbar pins and package launchers then open the native app.
+- Back starts the classic app through a waiter that outlives this process: `/bin/sh` on Linux and
+  macOS (outside the mount or bundle the swap replaced, and deleting the `.limusic-old` bundle),
+  this exe with `--start-after <pid>` on Windows (no shell, no console).
+**Why:** pushing a beta to every install has no rollback, the classic Beta versions switch is for
+classic release candidates, and a separate download is the friction the alphas had. In place keeps
+whatever the user launches Limusic from. The waiter exists because the classic app has no wait of
+its own: started while this copy still held the single-instance name, it would hand its launch
+back to a process on its way out. The self-check exists because the classic AppImage bundles libmpv
+and WebKitGTK and this one bundles neither: swapped onto a system without them, it would leave the
+user with no working app. The Svelte UI takes the classic half as an exception to bug fixes only.
+**Binds:** the contract changes in both apps at once. `--self-check` and `--start-after` stay the
+first thing `main` reads. Anything that starts the classic app from here goes through
+`update::start_after_exit`. At 2.0 the same switch becomes the default; the Windows setup then has
+to take the classic install over, which this beta does not do.
+
+### D120. The Tauri app's look, pins and saved library come over once; the saved library is a row of the engine (2026-12-19, packet S1)
+**Decision:** the first start that finds the Tauri app's copy of its webview preferences
+(`auto_backup_web_prefs`, written at every start since 1.6) writes each value this app
+understands into its own `native_` row, never over one already set here, logs what it leaves out
+and marks the profile (`native_classic_carried`, internal); with no copy yet it looks again at the
+next start. `ui/carry.rs` holds the mapping, checked against a scrubbed 1.6 copy. Material You
+becomes Default; a loaded font file is copied into the fonts folder and named by its own family;
+the whole-line switch becomes Highlight's Line (D115); Duration is left out of the track columns
+(always shown here); Edit Home's `backdrop` is the header's light, and this app's own rows go
+where Home puts them; pins (playlist ids there) take their card from the saved library or the
+Shortcuts, else wait hidden until the library names them. Not carried: light or dark (the Tauri
+app does not copy `mode-watcher-mode`; read once it does), recents and recent searches, the
+enhanced lyrics' animation, style and glow, and switches with no counterpart. The saved library
+is `limusic_core::saved` (`native_saved`, a card each, newest first, in backups), kept in the
+Library's lists by `Library::merge_saved`. Save while signed out keeps a card there; signed in,
+Save goes to the account as before; taking out a card saved here removes its row as well (and the
+account's copy, signed in), and leaving an artist removes theirs. No `synced` flag and no sync
+button: a card saved here stays here.
+**Why:** the Tauri app keeps all of this in its webview, out of this app's reach, and someone moving
+over through the switch (D119) would otherwise land in a default-looking app, and signed out, an
+empty library. Never over a row set here: a tester's choices win. Once: after that the two apps
+keep their own settings (D5). A row of cards like the Shortcuts rather than a table: small, read
+whole, drawn offline.
+**Binds:** a new `native_` preference with a Tauri counterpart gets its mapping in `ui/carry.rs`
+with a test. Nothing flows back: Back to the classic app finds its own storage as it left it. A
+library list is read through `Library`, which holds the saved cards; a write that changes
+`native_saved` refreshes `Library::saved`. `native_shortcuts` was missing from backups and now is
+in `NATIVE_KEYS`; the backup key test reads the engine's sources as well.
+
+### D121. Limusic Beta is a display name over the alphas' ids; the AppImage explains a refused start (2026-12-19, packet S3)
+The names went back to Limusic with D141 (2026-12-23).
+Refines D87 and D119.
+**Decision:** what a user reads says Limusic Beta: `APP_NAME` in `main.rs` for the window title,
+About, the tray, notifications and the macOS app menu; in packaging the `.desktop` Name, the Start
+menu entry, the uninstall entry's DisplayName, the exe's FileDescription (Task Manager, the volume
+mixer, the startup list), `CFBundleName`, `CFBundleDisplayName` and the DMG's volume. The ids keep
+the alphas' names: the binaries, the Windows folder and uninstall key, the bundle id,
+`Limusic Native.app`, the `.desktop` file, the Wayland app id. The setup deletes the alphas' Start
+menu entry when it makes the new one. The sidebar's wordmark is the brand and stays Limusic.
+The AppImage's AppRun is a script. It starts the app with its arguments and, only when the loader
+refused it (exit 127, which the app never returns: its own codes are 0, 1 and 101), runs
+`--self-check` to read the loader's message and says what to do: a glibc older than the newest
+symbol version the binary asks for (appimage.sh reads it from the binary when packing), else the
+missing library and the install line for the system's package manager, read from `os-release`
+(apt; dnf, or `rpm-ostree` on an ostree system; pacman; zypper; RPM managers take any library by
+its soname; a plain sentence otherwise). It shows that through kdialog in a KDE session, else
+zenity, kdialog or notify-send, left open in the background, and exits 127 at once.
+`--self-check` as the first argument goes straight to the binary: no dialog, so the classic app's
+test of a download stays quiet.
+**Why:** the packet asked for the self-check before every start. Measured on the dev machine, the
+app loads 209 libraries (libmpv's tree), about 250 million cycles in the loader, about 70 ms;
+checking first pays that twice on every launch, for a failure that happens once per broken system.
+Starting first costs nothing when it works; an idle shell stays as the app's parent. The dialog in
+the background lets the classic app's hand-over, which waits 3 s for an error exit, start the
+classic app while the user still reads why. Display names can change; the folder, the key and the
+bundle are what an installed alpha's updater and the classic app's hand-over look for.
+**Binds:** the app never exits 127 itself. A new place that shows the app's name uses `APP_NAME`
+(packaging writes Limusic Beta); an id never changes with it. At 2.0 `APP_NAME` and the packaging
+names go back to Limusic in one change. The AppRun's text is English: it cannot read the app's
+catalogs.
+
+### D122. The beta ships without the Windows and macOS check; its users are the check (2026-12-20, maintainer)
+Refines D105.
+**Decision:** 2.0.0-beta.1 went to the `native` channel, and the classic 1.6.0-rc.5 offers it,
+without the full Windows and macOS pass D105 asked for. The switch both ways was checked on Linux
+(an AppImage, through AppImageLauncher); everything else off Linux is reported by beta users and
+fixed in the next beta.
+**Why:** the maintainer wants it in users' hands. The exposure is small and has a way out: the
+switch is opt-in and reaches only the classic beta channel, a native build that fails to start
+leaves classic starting as usual (D119's three seconds), and uninstalling Limusic Beta on Windows
+removes the program `native_exe` names, so classic stops handing launches over.
+**Binds:** D105's Windows and macOS list stays the stable release's gate, not the beta's. A report
+from a beta user off Linux is fixed in a beta before anything else on that platform.
+
+### D123. Liked Music and On Repeat can be hidden everywhere the library is listed (2026-12-20, maintainer)
+
+**Decision:** Settings › Appearance › Interface has Hide Liked Music and Hide On Repeat
+(`native_hide_liked`, `native_hide_on_repeat`, off by default, kept in backups). On, the list
+leaves the sidebar (pins included), the Library page (Quick access, Playlists, Recently played) and
+Home (Shortcuts and their suggestions, Jump back in, the feed's cards). The flags are read once at
+launch into `model::hidden`, and a switch notifies the library entity so every list drawn from it
+lays out again. The playlist itself stays: liking a song still adds to Liked Music, and its page
+opens from a link.
+**Why:** an unused Liked Music sat on top of the sidebar and the Library with nothing in it. A
+check in the sidebar's sort menu came first; the maintainer moved it to Settings so one switch
+covers every screen.
+**Binds:** a new surface that lists the library's playlists, Jump back in or Home's feed filters
+its cards through `model::hidden` (SCREENS.md rule 22).
+
+### D124. Folders group the library's lists in the sidebar and on a page, kept on this machine (2026-12-20, maintainer's brief, picks from three choices)
+**Decision:** the listener files playlists, albums and artists into folders, and folders into
+folders; songs stay in playlists (overturned by D127: songs go in too). The engine keeps them (`limusic_core::folders`, `native_folders`,
+a card each, in backups); YouTube has no folders, so they never leave this machine. A card sits in
+one folder at most and still shows in its kind's part of the sidebar (maintainer: a folder
+groups, it does not take the card away). Deleting a folder
+deletes nothing in it: what it held moves up to where it was, and it asks first only when it holds
+something. The sidebar shows them as a part of their own between Recently played and Playlists:
+folders first, A to Z, then cards in the playlists' sort, each level stepped in 14 px with a line
+down its gutter. A folder's row opens and shuts it (remembered, `native_sidebar_folders_open`): its
+rows grow in one after another, 18 ms apart, as a drawer unfolds, and fold away together at the
+fast duration as it shuts; the chevron turns and the glyph opens with it. A folder made inside a
+shut one opens the way to it and grows in. The tile's arrow, a double click or the menu opens the
+folder's page: a mosaic of four covers (its first cover with fewer, the glyph when empty), the
+folders it sits in as links, the name, its size, Rename and the ⋯, the folders inside as chips, its
+cards as a grid. A card or a folder dragged onto a folder goes in, its cover flying into the tile
+as a song does onto a playlist (D73); a drag resting on a shut folder lifts the lid, then springs
+it open after 650 ms, songs too, so a playlist inside stays a drop target. A heading takes a drag
+back out. Every card's menu has Move to folder (a new folder, the tree, out of folders); a folder's
+has Open, New folder inside, Rename, Move to folder and Delete. The rail shows the top folders as
+tiles that open their page. No Play on a folder: it would ask YouTube for every list in it at once.
+**Why:** the maintainer asked for folders like Spotify's or Apple Music's, perfect to use, with
+motion as they open and close; and picked lists plus folders over loose songs (a folder of songs
+is a playlist with no order and no play), the sidebar and a page over folder cards in the Library
+page too, and no folder Play for now.
+**Binds:** a tree row that changes height does it through `Sidebar::reveal`, which the list measures
+again each frame it moves. These drags do not work by pen or finger yet (D107): a finger drag in
+the sidebar scrolls it, and the menus do the job until a long press starts a drag.
+
+### D125. What deletes, removes or clears is red, quietly (2026-12-20, maintainer)
+An action that deletes something, takes it out of the list it sits in, or clears what the listener
+made or kept reads as one before it is pressed. A menu entry (`PopupMenuItem::danger(true)`, a kit
+patch) has its text and icon in `danger`, and its wash under the pointer is a faint red instead of
+the accent. A labelled button (`widgets::danger`) has red text and icon on no fill and the same
+faint wash; one among outline buttons is the kit's outline danger. An icon alone
+(`widgets::danger_icon`), such as the bin on every row of a list, stays muted at rest and turns red
+under the pointer, so a column of them is not a column of red. The step that commits (a dialog's
+OK, an armed second click) is the kit's filled `danger()`, and the dialog's icon is red. Red: Delete
+playlist, folder, comment, preset, voice model, lyric line; Remove from playlist, queue, library
+(where the library lists it), folder; Clear the queue, a line's timing, listening stats; Remove
+cover; kick a listener. Not red: the off half of a toggle that sits in the same place (Remove from
+library on a card or page, unlike, Remove from shortcuts, unpin, unblock), sign out, leave, and
+clearing what is only a field, the selection, the cache, notifications or recent searches.
+Removing an account from the switcher keeps its muted dialog: red there reads as "delete your
+Google account".
+**Why:** the maintainer noticed Delete and Remove looked like every other entry and asked for
+something subtle that still says deletion. Red text is what people know from every menu; a filled
+red button anywhere but the confirm step shouts.
+**Binds:** every new destructive entry or button takes one of these three, never a red element
+built by hand.
+
+### D126. A folder wears a picture of its own, and its page is an album's header over its parts (2026-12-20, maintainer's brief)
+**Decision:** a folder may wear a picture the listener chose, as a playlist does: picked from its
+header's picture or the Edit folder dialog, or dropped on the header from the file manager, it
+applies at once. The engine copies it into the covers folder (`covers/folders`,
+`folders::set_cover`), JPEG, PNG or WebP up to 8 MB (it is only drawn here, so WebP is fine), and
+keeps the path on the folder. A backup carries the path; a path the machine no longer has draws
+the glyph again. Replacing the picture or deleting the folder deletes the copy. The picture
+stands in for the glyph wherever a folder is drawn: its page, its card on its parent's page, the
+Edit folder dialog, the sidebar's tree and rail. (Revised by D127: no mosaic of covers from inside
+any more.)
+The page takes D66's header: the picture at `art_side` in `art_frame` over a wash of its colours
+(`detail::wash`), the folders it sits in as links over the name sized to fit, what it holds as
+badges (folders, playlists, albums, artists), then Add from library (filled), New folder, Edit
+folder and the ⋮. Under it, once it holds two things: a chip per kind it holds with its count, a
+filter (Escape empties it), the sort (Recently added, Recently played, Title, Creator; its folders
+stay A to Z) and grid or list, both kept for every folder's page (`native_folder_sort`,
+`native_folder_view`). Below, one part per kind, folders first, each under its name and count when
+more than one shows; a filter that leaves nothing offers Clear filters, an empty folder its two
+ways to fill it. A folder inside is a card of its own (its picture with a folder mark on it, its
+size) that opens its page, takes drops and drags; the library's cards drag into any folder, on the
+page or in the sidebar. Add from library lists what the library holds that is not in the folder,
+by kind, with a filter and Select all, and puts the ticked ones in with one write; one already in
+another folder says which, since adding moves it. F5 on a folder's page reads the library again.
+Still no folder Play (D124).
+**Why:** the maintainer asked for a folder picture like a playlist's, filters for big folders and a
+redesign of the page. Filling a big folder one card menu at a time was the slowest part of using
+folders, hence the picker.
+**Binds:** a page listing cards a folder can hold drags them as `sidebar::Moved`; how a folder is
+drawn is D127's.
+
+### D127. Folders hold songs too, anything can be filed, and a folder without a picture shows its glyph (2026-12-20, maintainer, overturns part of D124 and D126)
+**Decision:** a folder holds songs and videos as well as playlists, albums and artists
+(`folders::holds` takes `song`). Move to folder is in every menu of something a folder can hold,
+saved in the library or not: cards, a song's menu (not a selection's, which would file only one
+row), the album, playlist and artist pages' ⋮. Songs dragged onto a folder in the sidebar or onto
+a folder's card on a page go in, the first one's cover flying into the tile. A folder keeps its
+own copy of each card: one the library has is drawn as the library has it now, one it lacks (a
+song, a list never saved, or one saved and then removed) as it was filed. A playlist deleted for
+good leaves its folder (the engine's `forget_playlist`). On a folder's page the songs are the last
+part, always as track rows under a heading with Play all and Shuffle all; a row plays the folder's
+songs in the page's order from it, the filter aside, as Library's Songs. Lists still have no
+folder Play (D124). A folder without a picture of its own draws its glyph everywhere: page,
+parent's card and row, Edit folder dialog, sidebar, never a cover from inside it, and its header
+gets no wash.
+**Why:** the maintainer found a folder without a picture wearing its first playlist's cover, which
+read as that playlist, and asked for songs and videos in folders and for Move to folder on the
+artist page's ⋮ and every other page. A folder of songs was turned down in D124 as a playlist with
+no order; next to the lists it groups it is a shelf of favourites the listener can still play.
+**Binds:** a folder is drawn by `folders::art` (its own picture, else `folders::glyph`); a new menu
+for something a folder can hold carries `folders::menu_entry`, which decides for itself what it
+shows.
+
+### D128. Hide AI-generated music: native only, off by default, lists from our server (2026-12-20, maintainer)
+
+The most requested idea in Discussions (#875). One switch, off by default (the maintainer's call),
+and only in the native app: its settings are `native_` keys and the native app starts it itself
+(`limusic_core::aifilter::apply` and `spawn` in `main.rs`), because the classic app shares the
+engine's startup and must not filter with no switch to turn it off.
+
+- **What counts as AI:** two community lists, rebuilt daily by the Limusic lyrics server
+  (`/v1/ai/channels.bin`, `/v1/ai/names.bin`; format in that server's README). AiSList's channel
+  ids (about 88,000) match by id, so a renamed channel still matches and a real artist with the
+  same name never does. SoundProof's verified AI artists (about 1,400) match by name; names of 5
+  characters or fewer are only marked, never hidden, and a name SoundProof verified as human is
+  never listed. The apps never read the upstream files: a renamed file or a bad batch is fixed on
+  the server the same day, and the server refuses a day that moves a list by more than a
+  twentieth. No guessing from upload volume: it needs a YouTube request per artist and catches
+  prolific real artists.
+- **Where it hides:** what YouTube picks (Home, radio, autoplay, mixes, Explore, moods, an
+  artist's related shelves) loses AI rows at the fetch, beside blocked artists. Search and other
+  people's playlists fold them on screen behind a "N songs from AI artists hidden, show" line.
+  The listener's own library, playlists, liked songs, history and local files never hide a row:
+  they badge it. A song the listener picked (a radio's seed, the one playing) is never removed.
+- **Corrections:** "Not AI" on an artist beats every list for that artist; "Mark as AI" hides one
+  the lists missed. Both are the listener's, kept in `native_ai_allowed` and `native_ai_marked`.
+- **Licences:** the two lists stay two files (CC BY-NC 4.0 and ODbL 1.0 must not be merged), and
+  Settings credits both, and Soul Over AI (CC BY 4.0), whose artists make up part of SoundProof's:
+  each licence on its list's link, so the switch keeps one line under it.
+- **Screens:** an AI row or card that still shows carries a 10 px "AI" chip in the strongest ink
+  beside the explicit mark (rows, cards, the player bar, Now Playing, theater, the mini player's
+  card). A folded list ends with one line, "N songs from AI artists hidden" and Show, which shows
+  them badged until the next search or visit. Play on a folded playlist plays what is on screen:
+  it waits for every page first, shuffled or not, since the engine would walk later pages in
+  unfolded. The listener's own playlists, Liked Music, On Repeat, those on this machine and
+  albums never fold. An AI artist's page opens on a banner with Not AI and the list's own form
+  for a mistake (AiSList's for a channel, SoundProof's for a name). Mark as AI sits beside Block
+  artist while the filter is on and takes the artist out of the queue the way a block does,
+  skipping the song playing if it is theirs (the listener asked), but by channel id only: a name
+  would take a different artist of the same name with it, so a row that links no channel leaves
+  the queue alone. A change of the filter folds
+  open pages again without fetching them; the switch and Mark as AI fetch the page on screen
+  again, as a block does.
+
+### D129. Every beta also ships a .deb and an .rpm, which do not update themselves (2026-12-21, maintainer)
+Refines D87.
+**Decision:** each native release carries `limusic-native-<version>-linux-x86_64.deb` and `.rpm`
+beside the AppImage, packed by `native/packaging/linux/packages.sh` from the same two binaries in
+the Linux leg of `native.yml`, so every push proves them. Package `limusic-native`, version with
+semver's hyphen as a tilde (`2.0.0~beta.1`, which both formats sort before `2.0.0`). The binaries
+go in `/usr/lib/limusic-native/`, where the app finds `limusic-login` beside itself through
+`/proc/self/exe`, with `/usr/bin/limusic-native` linked to it; the .desktop file and the hicolor
+icons keep the AppImage's ids. Dependencies are read from the binaries, never written by hand:
+`dpkg-shlibdeps` on the Ubuntu 24.04 runner for the .deb (so `libc6 (>= 2.39)` and the t64 names
+Debian 13 shares), sonames for the .rpm (`libmpv.so.2()(64bit)`, `libc.so.6(GLIBC_2.39)(64bit)`),
+plus the Vulkan loader as a recommendation, which wgpu opens at run time and falls back to GL
+without. A package copy is not `update::installed`: the bell and banner offer the release page and
+`native_exe` is never written, so the classic app's hand-over (D119) skips it. Back to the classic
+app finds a classic package through `classic_beside`, else opens the classic downloads.
+**Why:** the classic app's .deb has been downloaded about 22,500 times against 31,700 for its
+AppImage, and those users were offered only an AppImage, which needs FUSE, a writable folder and
+libraries it does not bring. A package brings libmpv and WebKitGTK through the package manager.
+Checked from bare Ubuntu 24.04, Debian 13 and Fedora 44 containers: each installs every library,
+`limusic-native --self-check` passes, and removal leaves nothing.
+**Binds:**
+- A file a build gains goes into `packages.sh` too (with D87's three).
+- Packages do not update themselves until there is an apt/dnf repository or a polkit install; the
+  AppImage stays the Linux download that does.
+- Not signed and not in `latest.json`: no updater takes them. Nothing reads a
+  `linux-x86_64-deb` or `-rpm` key until one does.
+- At 2.0 the package name moves with the ids: taking over the classic `limusic` package is part of
+  that change.
+
+### D130. Material You is a preset like the others; its shapes are the shell's, behind `Extra::material` (2026-12-21, maintainer)
+Overturns D120's "Material You becomes Default".
+**Decision:** `material` joins `theme::PRESETS`, read out of layout.css like every preset. Its
+values use `var()` with fallbacks and `calc()`, so `theme.rs` evaluates them (`Vars`: a number,
+`var(--x)` and its fallback, `calc(a op b)`, a colour token that names another). The custom
+accent, or the cover's colour while Adapt colors to artwork is on, seeds it as the web's `m3Seed`
+does (the OKLCH hue and a chroma scale); it never replaces the primary, and the artwork lays no
+tint fills over it. The tint row shows for it as for Default. Its shapes (the `.theme-material`
+rules in layout.css) are drawn where the shell already draws each thing, behind
+`theme::extra(cx).material`: the titlebar and sidebar in the sidebar's colour with no rule
+between them and the page; the page a sheet whose top-left corner is rounded off (24 px,
+`sheet_corner`: a path in the frame's colour over the page, because a GPUI corner radius clips
+nothing under it); the side panels solid and rounded on their open side; the sidebar's page item a
+secondary pill with no bar; the play button a circle that squares off while playing. The Tauri
+app's choice now comes over (D120).
+**Why:** the maintainer asked for the Tauri app's Material theme. Its palette is a fixed violet
+the accent or the cover reseeds; only the separate Matugen switch follows the wallpaper, so the
+preset never needed the watcher the old note in theme.rs assumed.
+**Binds:** a preset's own shape is a branch on `Extra` in the shell or the control that draws it,
+never a check of the preset's name in a page. The kit's controls (switch, button, input, dialog,
+popover) read the same switch as `Theme::material`, the M3 outline colour when it is on, so a
+kit patch never asks the app. The seek line is `ui::wave`, a cached view of its own on a 24 fps
+clock (D102); the sliders are `widgets::range` (seek, volume) and `widgets::slider` (the web's
+shadcn `<Slider>`); a button's press morph is `Button::squeeze`, which a button that keeps its
+own shape turns off. Not built yet: Matugen (listed in PARITY.md).
+
+### D131. Right-to-left text on Windows is laid out from the right, in the vendored Windows backend (2026-12-21, #1018)
+Where its runs go, its "Still wrong" and its test are superseded by D132 (2026-12-22).
+**Decision:** the vendored `gpui-fast-windows` (D94) places each glyph run DirectWrite draws at
+the origin DirectWrite gives it. A run with an odd bidi level (Arabic, Hebrew) starts at its right
+edge and its glyphs, which DirectWrite hands in text order, go leftwards from there; they are then
+stored left to right, and a line holding such a run has its runs sorted by position, as
+cosmic-text and CoreText already hand them. Left-to-right runs land where they did before.
+**Why:** GPUI laid every run left to right from a running width and ignored the bidi level, so on
+Windows an Arabic title showed its letters joined but in reverse order, and a number or a Latin
+tag beside it could land on the wrong side. Linux and macOS were
+never affected.
+**Still wrong:** right-to-left text that wraps. GPUI (`compute_wrap_boundaries`) breaks lines by
+walking glyphs left to right, so a wrapped Arabic paragraph starts with its last words on its first
+line, and on Linux a line that opens in Arabic does not wrap at all. It needs breaks in text order
+and each line reordered on its own (UAX #9, L2).
+**Binds:** a GPUI bump carries these `LIMUSIC` edits over with D94's. The test
+`right_to_left_text_reads_from_the_right` in `theme.rs` runs on Windows CI and fails if they are
+lost.
+
+### D132. Text with Arabic or Hebrew in it is placed by us, on every platform, in the direction of its first letter (2026-12-22, #1018)
+**Decision:** GPUI treats the order of glyphs on screen as the order of the text. A line with a
+right-to-left character in it now goes through `vendor/gpui-fast/src/text_system/bidi.rs`
+(`PlacedLine`, marked `LIMUSIC`): it takes the glyphs the platform shaped, in whatever order they
+come, breaks the text into rows in the order it is read, and puts each row in reading order by
+itself (UAX #9, L1 and L2, from the `unicode-bidi` crate the Linux backend already had). Carets,
+clicks, selections, link areas, underlines and "..." read their places from there. A line without
+such a character is found out once, as it is shaped, and keeps GPUI's own path untouched.
+- **A paragraph reads in the direction of its first strong letter, left to right without one**
+  (UAX #9 P2 and P3), on all three platforms. `gpui::reads_right_to_left` is the rule. It was
+  Linux's already and is CoreText's documented default; DirectWrite is told (`SetReadingDirection`).
+- Text fields: `gpui-base` 0.9.1 is vendored too (`vendor/gpui-base`). A selection is one piece per
+  stretch of text that reads one way, every row of a wrapped line keeps the line's direction, and
+  the Left and Right keys go the way they point in a right-to-left line, words and Shift included.
+  Home is where the line starts, its right edge.
+- Linux: the dots and vowel marks some fonts draw as glyphs of their own go where the font puts
+  them (they sat at the letter's left edge), and a number that opens a right-to-left line is drawn
+  (cosmic-text 0.19 left it out: "3 دقات" showed "دقات").
+**Why:** titles, comments and lyrics are data, in another language than the interface as often as
+not, so the interface's language says nothing about them; the first letter does, and it is what
+Android and the web's `dir="auto"` go by. Forcing left to right, as Windows did, put the "(Remix)"
+of an Arabic title at the wrong end. Placing the glyphs in one shared step, instead of patching each
+backend's order, is what makes the three agree.
+**Cost:** nothing that can be measured for left-to-right text (release build, i5-8400, best of 12
+runs, before and after): shaping a 60-letter English label for the first time 47.7 and 47.0 µs,
+one already shaped 0.76 and 0.75 µs, wrapping a 700-letter paragraph at a new width 39.5 and
+39.3 µs, a frame that lays out and paints 500 labels 1.23 and 1.23 ms (0.6% more instructions).
+An Arabic label costs 118 µs the first time (it was 81) and a 600-letter Arabic paragraph 226 µs
+per new width (48, for rows that were wrong).
+**Not done:** which edge rows and fields sit against is D134. Selecting right-to-left text in the
+kit's `TextView` (release notes only) still follows GPUI's order. Looked at on Linux only: Windows
+and macOS have the tests.
+**Binds:**
+- Never read a line's glyphs as text order, and never take "the next glyph" as the next letter:
+  ask `x_for_index`, `stretches`, `index_for_x`, or go by each glyph's `index`.
+- A translated string that opens with a Latin word or a name reads left to right in an Arabic
+  interface; `i18n::init` puts U+200F in front of those (D134).
+- A GPUI bump carries `bidi.rs` and the edits in `line.rs`, `line_layout.rs`, `elements/text.rs`,
+  `fast/text.rs`, `fast/truncation.rs`, the Linux and the Windows shaper; a kit bump re-vendors
+  `gpui-base` with `gpui-component`. `native/src/bidi_tests.rs` runs on all three in CI and fails
+  if any of it is lost; the tests of fields, "..." and link styles sit in the vendored crates and
+  run only when those are tested by themselves.
+
+### D133. A sweep follows every page, GPU blocks stay small, and only the running driver's EGL loads (2026-12-22, memory)
+Refines D51 and D78 (which swept every 8 MB of new covers).
+**Decision:** four changes. The cover cache sweeps once the covers of any page settle, not after
+8 MB of new ones. A picture made for a view that is gone (a header's wash) goes to
+`covers::release`, and a light baked from a cover is a `Key::Baked` in the same cache, so both
+leave GPUI's atlas with the next sweep. The vendored wgpu layer asks its allocator for GPU blocks of
+8 to 16 MiB instead of up to 64. The first music video's EGL loads NVIDIA's vendor alone when its
+driver runs, not Mesa's next to it.
+**Why:** measured on a GTX 1060, release builds, swap off, offline library of 1346 songs, resident
+memory without file pages (what Mission Center shows):
+- Home, an artist and six album pages, Home again 30 s later: 126 MB before, 108 now. The new build
+  with the old sweep rule read 124, and 107 after a forced sweep, so the sweep is the difference.
+- GPU after the same pages: 48 MiB at start, 80 before, 64 now. The allocator had 64 MiB reserved for
+  32 in use. Drawing every cover again to pack them closer was tried and freed nothing more.
+- A video costs the same: 145 and 210 M instructions/s with the small blocks, 167 and 201 with the
+  old ones, two runs each. Fixed blocks of 8 and 4 MiB did cost more (a texture per frame).
+- 90 s after a video, Mesa's and LLVM's 28 MB of resident pages are gone. Without file pages it stays
+  25 MB above the song before it (28 before): NVIDIA's GL keeps 12 to 18 MB in a bare C program too,
+  after its context and display are destroyed.
+**Still open:** 15 MB stays after a long list; `malloc_trim` gives 13 of it back, and a sweep only
+trims when a cover left the cache. The lights have not been counted in a live session.
+**Binds:** a picture baked by a view goes through the cover cache or `covers::release`, never a
+table of its own: GPUI keeps an image in its atlas until `drop_image`. A GPUI bump carries the
+`LIMUSIC` block sizes over with D78's edits.
+
+### D134. Arabic is a language of the app, the layout is not mirrored, and Arabic text goes to the right edge by itself (2026-12-22, maintainer)
+**Decision:** Arabic is in the language picker, half translated as it is (English fills the rest).
+Hebrew is not. The layout stays as it is in every other language: sidebar, sliders, arrows and
+paddings do not swap sides. What goes to the right is text, by its own direction
+(`gpui::reads_right_to_left`, D132), whatever the interface's language:
+- **Text over several rows sits against the right edge** when its paragraph reads right to left:
+  descriptions, comments, lyrics. **Text on one row stays where the layout put it**, a title beside
+  its cover, a one-line comment under its name. GPUI's text element does it
+  (`TextLayoutInner::align_of`), only where no alignment is given; the links in the text move with
+  it. Lyric lines ask for the right edge themselves, one row or more.
+- **A text field goes by what is in it, one row or many**, placeholder included. A line longer than a
+  one-line field shows its start and scrolls to the caret; an empty line follows the text above it.
+- **An Arabic string that opens with a Latin word or a `{placeholder}` gets U+200F in front**, once,
+  as `i18n::init` loads the catalog ("Last.fm غير متصل"). English the catalog falls back to is left
+  alone: its full stop would jump to the left.
+- Dates are day first with whole names, glibc's `ar_EG` ("22 نوفمبر 2026"), digits as in English.
+**Why:** a mirrored layout is a second layout to build and look at on every screen, for one language
+that is half done. Without the mirror a title on the right edge would sit away from its cover, and a
+paragraph on the left has its ragged side where the reader starts each row. One rule in the text
+element covers both, where a rule on each screen would be forgotten on the next one.
+**Cost:** none that shows for left-to-right text (release build, i5-8400, before and after, best of
+12 on a busy machine): a frame of 500 one-line labels 1.89 and 1.91 ms, of 500 twelve-row paragraphs
+8.24 and 7.78 ms, of the same with an underlined link in each 11.71 and 11.64 ms. In instructions,
+0.1%, 0.4% and 1% more.
+**Not done:** the Tauri app shares the list and the setting, so it offers Arabic too, and picks it by
+itself on an Arabic system. It keeps its paragraphs on the left, and a sentence that opens with a
+Latin word in the order of an English one. YouTube's Home sections are told apart by their titles
+(`home_shelves.rs` in `crates/innertube`): ten kinds are known in Arabic, the ones the feed carried
+on 2026-12-22 (albums for you, featured playlists, fresh finds and music videos were not in it). Not
+looked at on Windows and macOS.
+**Binds:**
+- No `text_right()` because a text is Arabic, and none because the app is: the text element knows.
+  Painting text by hand, take the alignment from `TextLayout::line_aligns`.
+- What `t()` returns can open with U+200F: trim it before comparing or sorting.
+- Right-aligned or centred text over several rows has its underline, strikethrough and background
+  under every row now (`line.rs`; upstream drew them from the left edge from the second row on).
+- A GPUI bump carries, beside D132's files, `fast/interactive_text.rs`; a kit bump the edits in
+  `gpui-base`'s `input/base` and `text_wrapper.rs`. Their tests run only with those crates.
+
+### D135. A job that needs a Mac is a workflow of its own (2026-12-22, maintainer)
+**Decision:** the macOS build leaves `native.yml` for `native-macos.yml`. `mac-retry.yml`, on
+`master` with the Tauri app's workflows, re-runs a Mac job that GitHub dropped, up to seven times,
+by the workflow's name, and never one that ran and failed. The repository variable `MAC_RUNNER`
+picks the machine for every Mac job; unset, it is GitHub's `macos-15`.
+**Why:** from 2026-12-10 to 12-22 GitHub had no Mac for 22 of the 76 macOS builds of this app and the
+Tauri app's releases, and dropped each after 15 min. A run can be re-run only once all of it has finished, so inside
+`native.yml` a dropped Mac waited for Windows, and marked green Linux and Windows builds as failed.
+**Binds:**
+- A new job on a Mac goes in its own workflow, takes `runs-on` the way `native-macos.yml` does, and
+  its workflow's name goes in `mac-retry.yml`'s list. Renaming one renames it there.
+- A change to how the app is built goes in both `native.yml` and `native-macos.yml`.
+- `native-release.yml` takes its files from two runs, one for each workflow.
+
+### D136. GPU memory follows what is on screen: covers decoded for their box, textures packed, two window buffers (2026-12-22, memory)
+Refines D51, D78, D90 and D133 (whose 8 to 16 MiB blocks are now 4). Its commits say D135, the number
+it had before the merge.
+**Decision:** a cover is decoded no bigger than the box it is drawn in needs on that screen
+(`covers::net_at`, `cover_for`), on a ladder of 19 sizes that tile a 1024 texture without a rest.
+A sweep also gives up the textures of the covers on screen, so the next frame packs them side by
+side; it follows every page and player view change, not only new covers, and ends with a
+`malloc_trim` off the main thread (Linux) and the two frames the GPU layer frees textures in. In the
+vendored wgpu layer (`LIMUSIC` edits): memory blocks of 4 MiB, the smallest the allocator makes; the
+first atlas texture of a kind is 512, the rest 1024; paths are rasterized packed side by side into
+textures of their size, not the window's, and those go a second after the last path; the window has
+two buffers where the driver allows it, not three; one emptied atlas texture waits a second for the
+next of its size.
+**Why:** measured on a GTX 1060, release builds, swap off, offline, two runs each, against the
+integration branch without D133 or this. GPU MiB from the driver, RAM without file pages in MB:
+
+| | GPU 1254x774 | GPU 1080p | RAM 1254x774 |
+|---|---|---|---|
+| Home at rest | 54 to 32 | 98-106 to 44 | 132-137 to 94 |
+| Home, 7 s after a scroll | 86 to 32 | 162-170 to 44 | 130-136 to 103 |
+| Home again after a list of 1346 songs and albums | 86 to 32 | 162-170 to 44 | 132-139 to 114 |
+| A music video | 305 to 259 | | 217-233 to 205 |
+| Home, 10 s after it | 86 to 40 | | 171-184 to 163 |
+
+- Scrolling Home costs the same at 1254x774 (495 and 502 M instructions a second) and 41% less at
+  1080p (1181 and 697), where the old cache decoded covers again on every pass. The first pass after a
+  start decodes and shrinks each cover once: 534 to 795 before, 618 to 677 now, six and four runs, so
+  no difference that shows. Frame pace and draw times are the same (about 13.4 and 26.7 ms, 4.2 and 7.5,
+  median and p95), and a video costs the same (138 and 136).
+- One change off at a time in one build, one or two runs, 7 s after the scroll, GPU: whole covers +12
+  (and +20 MB of RAM), blocks of 8 to 16 MiB +16, no packing +12 to 16, a third window buffer +6 (+10
+  at 1080p). No trim: +25 MB of RAM. Window-sized path textures: +21 while a path is on screen
+  (Material You's wave), nothing without one.
+- After a sweep the last textures wait for two more frames, which an idle window does not draw: 12 MiB
+  at 1080p until the pointer moved. The sweep draws them now, then nothing.
+- `load` is the one place that makes a sweep due, a cover standing in at another size included: a
+  sweep marked due that nobody starts blocks every later one until a restart (caught in review).
+**Dropped, measured:**
+- Scroll layer tiles (64 MiB budget): no screen makes one. `list` replays its rows, and Home,
+  Library, album, artist, player, lyrics and Settings draw none.
+- 512 textures for the whole atlas, and a cover cache of 4 or 8 MB: no change past the noise. The
+  16 MB cache now holds about 140 cards' covers instead of 14.
+- `gpu-dumb-mode` in mpv (40 MiB): thin lines break up when the video is drawn small.
+  `hwdec-extra-frames` at 1 or 2 (28 MiB): it is the slack some codecs need not to stall.
+- Handing the decoder's texture to wgpu without a copy: it could save our three copies of a frame,
+  under 10 MiB of a video's 220.
+**Still there, and why:** an empty window of this app takes 23 MiB at 1254x774 and 31 at 1080p: the
+driver's own, the two buffers and 8 of ours. Home adds the glyphs and the 16 covers it shows. Glyph
+textures never shrink, and 5300 Chinese characters at list size take 4 MiB: left alone. About 20 MB
+of RAM stays after a long list, most likely GPUI's layout table, which keeps the size of the longest
+page. A music video adds about 220 on NVIDIA: 64 for the CUDA context mpv's decoder makes, about 155
+for its surfaces and mpv's textures, 4 of ours. Only decoding on the processor avoids those; that is
+a choice between memory and power, not made here.
+**Windows:** the covers, the packing and the sweeps reach it. Its GPUI layer (`gpui-fast-windows`)
+still holds the two window-sized path textures all the time, 20 bytes a pixel (40 MB at 1080p), and
+three window buffers: the same edits apply, unmeasured. macOS gets the covers and the sweeps.
+**Binds:**
+- A new picture asks for its box: `cover_for` or `net_at`, never `net` unless it is drawn at its own
+  size. One that zooms asks for twice its box, a zoom moves by whole texels (`zoomed_cover`).
+- A GPUI bump carries these edits over with D78's: `wgpu_context.rs`, `wgpu_atlas.rs`,
+  `wgpu_renderer.rs`, `fast/frame.rs` and `fast/globals.rs` with both shader files. The pixel tests
+  in that crate cover the paths and the atlas and run only there.
+
+### D137. Rows act where they are: thumbs under the pointer, moves that never wait, bulk unlikes at a walking pace (2026-12-22, packet B2: row actions and the pill)
+Amends D67's "the like is a mark, not a button"; builds D47's pill and D107's drag for the playlist page.
+**Decision:**
+- An album's or playlist's row shows like and dislike at the end of its title while the pointer is on
+  it. The hover copy draws them over a fade into the row's own colour; the page's row under it holds
+  bare hit spots that act only once the row has been lit for 100 ms (`hover::settled`), so a tap by
+  finger or a click on the way past still plays the song. The liked mark after the title stays.
+- Songs move within a playlist of yours in its own order: dragged, or with Move to the top and Move to
+  the bottom in the row's menu. Ticked rows move together. Every move shows at once and none waits:
+  moves made while a request is out go as one request after it (`writes::move_in_playlist` takes a
+  list, all or nothing), and a refusal puts back the order YouTube last took. The page closing does
+  not stop them. A pen or a finger holds a row by its number; anywhere else on it the list scrolls.
+- Remove on Liked Music takes likes back one request a song through the import's gate
+  (`writes::unlike_many`): seconds apart, none during a cooldown, fifty at most, stopping at the first
+  refusal, or when the account changes, with the rest back in the list. Several songs dropped on
+  Liked Music at once are refused.
+- What needs a whole long playlist (Scroll to bottom, Play next, Move to the bottom, a sorted queue)
+  waits in one list, `DetailPage::then`, and runs when the last page is in. That walk asks for four
+  pages at a time (`InnerTube::playlist_pages`), as the Tauri app's does.
+**Why:** rating from the list was two clicks through a menu, where the web has it on the row. The web
+locks its rows while a move is saved, moves one row at a time, and not under a filter: putting forty
+songs in order was forty waits. Liked Music has no bulk edit, and fifty ratings in a second is what
+gets an account or an address flagged.
+**Dropped:** an Undo on the toast (toasts carry only links), and a separate grip on every row for touch:
+the number is one without another column.
+**Binds:** a control that shows on a row's hover checks `hover::settled` before it acts. A bulk write
+YouTube takes one item at a time goes through `import::paced_write`, never a loop of its own. A page
+that waits for the rest of a playlist adds a `Then`. `Dragged::songs` is every song a drag carries.
+
+### D138. Customize sidebar: links, sections and buttons switched and ordered in a dialog the sidebar previews (2026-12-22, maintainer's ask, discussion #1017)
+**Decision:** Customize sidebar is a dialog with two lists, the links (Home, Search, Library, History,
+Stats, Settings) and the library's sections (D73's parts and Folders). A row is dragged into place, by
+mouse anywhere on it and by pen or finger from its grip, or moved from its right-click menu, and has a
+switch. Under them, a switch for each button (Customize itself, Discord, light or dark, Find, New
+folder, New playlist, the kind chips), and the cards hidden one by one, each with Show. Every change is
+kept and drawn at once: the dialog dims the window to about a third of the usual
+(`Dialog::overlay_dim`, a kit patch), so the sidebar behind it is the preview. It opens from the
+sidebar's header, a right-click anywhere on the sidebar, and Settings › Appearance › Interface. A
+right-click on a link or a section's heading also hides it at once, and a card's menu in the sidebar
+has Hide from sidebar; each says in a toast where it went.
+- History is new as a link and comes switched off: Library's header has it already.
+- Settings can be moved but not hidden, and the fold button is not on the list: each is a way back.
+- A hidden card leaves the whole sidebar (its pin too), and nothing else: Library and Home still list
+  it. Hiding Liked Music and On Repeat everywhere stays in Settings (D123).
+- Find still reaches everything in the library that is switched off or hidden, and a card found that
+  way offers Show in sidebar. A hidden card that was only in Recently played comes back from the
+  dialog: the library does not hold it, and it may be a playlist deleted since. A chip whose section is off goes, and one kind left has no chips. With every section off
+  the library's header goes too.
+- Reset puts the order and the switches back and leaves the hidden cards alone: they were picked one
+  by one.
+**Why:** people asked to hide the artists, On Repeat and playlists they never play (#1017, #851, #511,
+#224), and each of those as its own Settings switch would have been a page of switches with no order.
+Artists and albums switched off are not asked of YouTube either.
+**Binds:** the arrangement is `sidebar/layout.rs` (`native_sidebar_order`, `native_sidebar_shown`,
+only what was changed from how it comes) and the hidden cards `native_sidebar_hidden`. A new link is a
+`Link`, a new section a `Part`, a new button a row of `TOOLS` drawn behind `arranged.shows(key)`.
+
+### D139. One app: the Tauri app ends, this is Limusic (2026-12-23, maintainer)
+Refines D105 and D122 (what stable waits for) and D119 (the switch); D1's "the Tauri app behaves the
+same at every commit" ends with it, and so does D50's branch.
+**Decision:** the Tauri app's code (`ui/`, `src-tauri/`) leaves `dev`, and this app lives there. The
+Tauri app's last release is 1.6.0, cut from the `classic` branch. 2.0.0 is that app's next normal
+update, offered to a growing share of its users, and support for the Tauri app ends two weeks after
+the last of them is offered it.
+- What 2.0 waits for is short: it starts, plays, signs in, and a moved profile keeps its library,
+  settings and look. Keyboard focus, which D105 asked of a stable release, is the first item of 2.1;
+  the rest of PARITY.md follows.
+- What the app read out of the Tauri app's folders is its own now: `locales/` (the languages, listed
+  once in `i18n.rs`), `native/src/theme.css` (only the rules `theme.rs` reads), `assets/icons/`,
+  `crates/core/cipher_configs.json` and `crates/core/lastfm.keys`.
+- `src-tauri/icons/128x128.png` stays, alone. Every released copy, the phone app's included, loads it
+  from `master` for Discord.
+- The root `Cargo.toml`'s version is the app's: the engine tells it to lyrics and scrobbling services
+  and writes it into backups. `native-release.yml` refuses to release when the two files differ.
+- The three Tauri release workflows stay until support ends: they build the tag they are given, so a
+  fix to the last 1.6 can still ship.
+**Why:** two apps meant every bug, pull request and translation twice, and most of the reports were
+about web engines this app does not have. Beta users on all three systems report good performance and
+stable playback.
+**Dropped:** a second installer offered from a banner as the way to move people (D119's Try row stays
+for who wants it now): people who just waited for an update do not want another one.
+**Binds:** a change to the engine answers to this app only. The profile's format still has to open what
+1.6.0 wrote. Nobody may go from 1.5.0 straight here: only 1.6.0 writes `auto_backup_web_prefs`, where
+the theme, pins and signed-out library come from (D120).
+
+### D140. On Windows the new app uninstalls the classic one, on its second good start (2026-12-23)
+`takeover.rs`. The setup installs beside the classic app, so people would keep two Limusics.
+- The app does it, not the setup, and only once an earlier start kept its window up for 20 s
+  (`native_ran`). A copy that cannot start leaves the classic app working. Back to the classic app
+  clears the mark.
+- A beta does it only where the classic app already hands its launches over (`native_front`, D119): a
+  beta installed by hand beside a classic app still in use is somebody trying it. A stable build
+  always does.
+- Every shortcut to the classic exe on the desktop and the taskbar is written anew, found by where it
+  points, before the uninstaller runs. That one gets `/S /UPDATE`: without `/UPDATE` it deletes the
+  shortcuts, the taskbar pin and the login entry.
+- An install for all users (needs admin) and an `.msi` stay. Their launches still come to us.
+- `limusic-native --take-over` does it with no window, for the test in `native.yml`
+  (`packaging/windows/test-takeover.ps1`), which installs the real 1.5.0 first.
+**Why:** nobody on the project can sit at Windows for this, and a silent uninstall has to be proved on
+every push rather than once by hand.
+**Binds:** the profile is one folder for both apps, so nothing here may delete it.
+
+### D141. Limusic again, and the packages upgrade the classic ones (2026-12-23)
+Ends D121's Limusic Beta; refines D129.
+- What a user reads says Limusic everywhere: `APP_NAME`, the `.desktop` file, the Windows setup, the
+  exe's description, the `.app` and the DMG. The ids still keep the alphas' names (D121).
+- Two of those names are the classic app's own on purpose. The Start menu entry `Limusic.lnk` replaces
+  its `limusic.lnk`, so a pinned tile opens this app; `Limusic.app` replaces its `limusic.app` when
+  dragged to Applications. So "is this the classic app?" is never asked of a path alone:
+  `classic_beside` reads the bundle's binary, and the uninstaller gives a classic app that is still
+  there its Start menu entry back.
+- The `.deb` and `.rpm` are package `limusic`: installing one upgrades the classic package in place
+  and takes the place of the betas' `limusic-native`. They keep `limusic.desktop` (pinned launchers)
+  and `/usr/bin/limusic-app` (the classic login entry) as ways into this app, plus a hidden
+  `limusic-native.desktop` for what looks an app up by its window's id.
+- A package copy can start at login now: its binary under `/usr` is what the entry names.
+- `--self-check` in an AppImage that cannot start answers with the same words as the dialog, on one
+  line. The classic app shows that line when a switch fails.
+**Why:** 2.0 is the classic app's next version, not a second app beside it.
+**Binds:** a file the classic package installed under a name users point at stays in ours.
+
+### D142. A stable release is GitHub's Latest and still hands the classic app its own manifest (2026-12-23)
+Refines D86.
+- One workflow for both kinds (`native-release.yml`), told apart by the version: `2.0.0-beta.4` is a
+  prerelease tagged `native-v…`, `2.0.0` is tagged `v2.0.0` and becomes Latest. `update.rs` builds
+  release links the same way, and What's new lists this app's versions, 2.0 and up.
+- The channel stays the `native` prerelease, for both. Its manifest is attached to a release as
+  `native.json`. Every stable release also carries the last classic release's `latest.json`: that is
+  the address every classic install asks, and one from before 1.6.0 has to be offered 1.6.0 (D139).
+  The workflow and `channel.sh` both refuse a stable release without it.
+- `scripts/channel.sh` publishes a draft and moves the channel, and sets the rollout: the percent of
+  classic installs, per system, that are offered this app. It carries the rollout over to each new
+  version, so publishing 2.0.1 at 25% does not put it back to nobody or open it to everybody.
+- Files are named as the classic releases named theirs (`limusic_2.0.0_amd64.deb`): the AUR package
+  and AppImage managers build their links from those names, so 2.0 reaches them like any update.
+- The builds carry the player-cipher registry of the day (`scripts/bake-cipher.sh`), as the classic
+  ones did: a first start on a network that blocks GitHub's raw files still plays.
+**Binds:** Latest's `latest.json` is never this app's manifest.
+
+### D143. A profile that never saw 1.6 is read from WebKit's own file (2026-12-23)
+Refines D120 and D139.
+The updater takes everyone through 1.6.0, which copies the web app's theme, pins and signed-out
+library into the database. A `.deb`, an `.rpm`, the AUR package or a download from the website does
+not: 1.5.0 is replaced by 2.0 directly. When the copy is missing, `ui/carry.rs` reads the same keys
+from the webview's localStorage file, read only: one SQLite table on Linux and macOS.
+Windows' webview keeps a LevelDB, which is not read, so someone there who downloads the setup over
+1.5.0 gets the default look, no pins, and signed out not the albums and playlists they saved. Their
+files stay, and the carry is not marked done. Accounts, listening history, local playlists and the
+engine's settings are in the database and always come over. So what we tell people on 1.x is to
+update inside the app, which goes through 1.6.0.
+**Binds:** the key list is the Tauri app's last (`WEB_PREF_KEYS`), and 1.6.0 was its last release.
+
+### D144. Nothing runs that nobody sees: media keys wait, the search box and the themes are built once, no scroll layers (2026-12-23, performance)
+Refines D78 and D133. Numbers D139 to D143 belong to the move to one codebase.
+**Decision:**
+- souvlaki is vendored (`native/vendor/souvlaki`, 0.8.3) for one edit: its MPRIS thread sleeps until
+  there is something to say, where it woke every 10 ms.
+- The title bar's search box is drawn as a cached view.
+- theme.css is parsed once (`theme::RULES`), not once per rule each time a palette is asked for.
+- gpui-fast's scroll layers are off (`GPUI_SCROLL_LAYERS=1` turns them on). Holding hover still while
+  the wheel turns is a part of its own and stays.
+**Why:** measured offline at 1080p, release builds, and in one process switching back and forth where
+the two ways could live side by side:
+
+| | Before | After |
+|---|---|---|
+| Wakeups a second at rest | 267 | 169, the NVIDIA driver's and the probe's own |
+| Playing on Home, main thread, M instructions a second | 43.9 | 36.9 |
+| Player view with word-synced lyrics, the same | 240 | 205 |
+| Scrolling Settings › Appearance, M cycles a frame | 47.3 | 16.1 |
+| The same, frames a second on a 75 Hz screen | 66 | 75 |
+| Scrolling Home, M cycles a frame | 21.3 | 16.8 |
+| Scrolling a list of songs, the same | 11.6 | 9.5 |
+| Scrolling an album, the same | 17.5 | 14.4 |
+| Scrolling the queue, the same | 18.5 | 16.1 |
+
+- A text field writes to its own state as it draws. A view that is not cached counts any change to what
+  it read as a reason to draw again, so the search box was built anew on every frame anything moved.
+- The Appearance page asks for eight palettes a frame, for its chips. Each read the whole stylesheet
+  four times over and made a new string for every line of it: more than half the page's time.
+- D136 found that no screen of ours is ever drawn from the layers' tiles. Keeping track of them was
+  the 13 to 21% above. Lyrics and Settings cost the same either way.
+**Dropped, measured:**
+- wgpu's check of indirect draws, which we never make: 0.4 MB and 1 to 2 ms at start, not worth
+  another vendored edit.
+- Drawing with the window hidden: nothing to win, 0 frames and 1.2% of one core while playing.
+- 14 MB of the RAM read at start in the tables of D133 and D136 is the NVIDIA driver's shader
+  compiler, loaded only while its cache on disk is empty. An installed app has it for its first
+  launch, a probe with a new profile had it every time. Home at rest reads 86 to 88 MB without it.
+**Binds:**
+- A text field that stays on screen outside a page goes in a cached view.
+- What a view asks for on every frame is parsed or read once, not in `render`.
+- A GPUI bump carries `fast/layers/mod.rs` over. Try the layers again when a page turns out to use
+  them. souvlaki 0.9 still polls and brings new Windows and macOS code, so it is a change of its own.
+
+### D145. The sleep timer lives in the ⋮ menu and shows in the bar only while it runs (2026-12-23, #1023)
+Refines D72.
+- **Where:** Sleep timer is an entry of the player's ⋮ menus (the bar, the player view, theater),
+  ticked while one runs, as the tempo dialog is. A moon always in the bar was the first version: a
+  button used once a night, taking its room from the volume all day. Running, a pill with the
+  minutes left sits at the end of the transport's row, over the song's length, out of the flow so
+  nothing moves as it comes and goes. Its fill drains with the time. A card too narrow for its words
+  shows the moon alone, then a dot on the ⋮ button (`bar::pill_words`): a timer that will stop the
+  music is never out of sight, and the menu ticks it and opens it.
+- **The panel** (`sleep::Panel`) is one view, in a dialog from a menu and in a popover from the pill:
+  the time left in big type over the playing cover's light (`cards::lit_of`), the hour the music
+  stops, a slider to two hours in steps of five minutes, four lengths a click each, and the end of
+  the song with its cover. A choice takes at once: there is no Start. Running, the lengths give
+  way to ten minutes more and Turn off.
+- **The end is a fade.** The engine brings the sound down over the timer's last ten seconds
+  (`Player::duck`, which holds the sound under the listener's level without changing it), then
+  pauses and lets go. Put off or turned off meanwhile, the sound comes back up at once.
+**Binds:** what scales the sound for a while goes through `Player::duck`, never `set_volume`, which
+is the listener's own level and is saved.
+
+### D146. A video's frames go into one GPU texture (2026-12-23, performance, from #1026)
+Refines D44, which made a new picture of every frame. D145 belongs to the sleep timer (#1023).
+**Decision:** `Picture` keeps one of gpui-fast's dynamic textures per video and writes each frame into
+it: a new one when the size changes, on a new song (the last one fades out over it) and after a lost GPU
+device; none while nobody sees the picture. gpui-fast had this for DirectX and Metal, its wgpu layer has it
+now (`fast/dynamic_textures.rs`, marked `LIMUSIC`).
+**Why:** measured offline, 720p on the stage at 1080p, GTX 1060; the cycles in one process, switching back and
+forth, the memory in two launches each:
+
+| | A picture a frame | One texture |
+|---|---|---|
+| H.264 at 30 fps, main thread, M cycles a second | 249 | 227 |
+| The same, whole app | 334 | 313 |
+| VP9 at 24 fps, main thread | 229 | 208 |
+| The same, whole app | 301 | 277 |
+| RAM while it plays, MB | 143 to 147 | 133 to 136 |
+| GPU memory while it plays, MB | 291 | 281 |
+
+What is on screen is the same picture, paused on one frame and compared.
+- wgpu's uploads follow the device of the last window made or recovered (`upload_to`), not the first
+  device made: where Vulkan is only software, that first one is thrown away for GL, and a texture on it
+  ended the app at the first frame. A window still on another device skips the sprite. Compare devices
+  by address: wgpu's `==` takes the first ones of two instances for the same.
+- `paint_dynamic_texture_rounded` cuts the outermost texels off, as `room::stretch_round` does. The
+  DirectX sampler wraps around, so without that each edge blends in the opposite one: seen with
+  gpui-fast's own Windows backend under Wine.
+**Dropped, measured:**
+- A second pack buffer for the readback: every picture a frame late (33 ms at 30 fps), and the frame
+  thread costs the same.
+- Reusing the frames' buffers: no page faults and the same cycles without it, on Linux. Windows was not
+  measured.
+**Binds:** a picture that changes many times a second goes in a dynamic texture, not in a new
+`RenderImage` each time. A GPUI bump carries both `dynamic_textures.rs` over. A new renderer calls
+`upload_to` for each window.
+
+### D147. A picked app icon is worn everywhere the system shows one, and what starts the app wears it too (2026-12-23, maintainer's ask, #173)
+**Decision:** the icon is the Tauri app's file, `<data dir>/app-icon.png`, and its being there is the
+whole setting: a picture picked in either app is worn by both, with nothing to import. The first
+launch here gives it to the places below. `appicon.rs` owns all of it:
+- **In the app and the tray**, everywhere, at once.
+- **Every window** (`appicon::dress`): the taskbar and Alt-Tab on Windows, `_NET_WM_ICON` on X11,
+  `xdg-toplevel-icon-v1` on Wayland where the compositor has it. GPUI had no call for a window's
+  icon: `Window::set_icon` is ours, in the vendored `gpui-fast` and `gpui-fast-linux`.
+- **What starts the app** (`appicon::sync`, at launch and on a change), so the icon stays once it
+  quits. Windows 11 draws a taskbar button, Start and the desktop from the shortcut and not from
+  the window, which is why the Tauri app's icon never reached that taskbar (#299): the listener's
+  shortcuts to this exe get an `.ico`. On Linux the icon goes in the user's own icon theme folder,
+  over the package's, and an AppImage's launcher entry gets its `Icon=` line pointed at it, the old
+  one kept in `X-Limusic-Icon=`.
+- **macOS:** the Dock while the app runs, inset as the Dock's own icons are. The bundle on disk is
+  not touched: its signature covers the icon, and a broken one stops the app from opening.
+
+Reset puts every one of them back. A shortcut the listener gave an icon of its own in Windows, and a
+launcher entry that is a link, are left alone. Any format the app can read is taken (the Tauri app:
+PNG only), of any shape, kept at 512 px at the most; a file that is no picture changes nothing.
+**Why:** the icon was one of the most loved settings of the Tauri app and is among the most asked for
+here. A window's icon alone is half the feature: most people see the app through its launcher.
+**Dropped:** an icon for the exe itself, which every update replaces, and for the `.app` on disk; the
+Discord card and the installers keep Limusic's own.
+**Binds:** a new window calls `appicon::dress(window)` as it opens and sets `crate::APP_ID`. The app's
+logo in the app is `appicon::logo()`, never the bundled file. The systems cache an icon by its path,
+so a file one of them points at has the picture's stamp in its name.

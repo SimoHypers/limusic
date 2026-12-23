@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FocusHandle, Focusable,
-    FontWeight, Subscription, Window,
+    FontWeight, Global, Subscription, Window,
 };
 use gpui_base::actions::{Cancel, Confirm};
 use gpui_component::button::ButtonVariants as _;
@@ -386,7 +386,7 @@ impl Picker {
 const ROW: f32 = 56.;
 
 /// The web's 16px box: the primary with a tick once it is in, a plain outline before that.
-fn tick(on: bool, cx: &App) -> AnyElement {
+pub(super) fn tick(on: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let border = if on { theme.primary } else { theme.border };
     div()
@@ -406,7 +406,7 @@ fn tick(on: bool, cx: &App) -> AnyElement {
 }
 
 /// A playlist's name over its subtitle, with the computer mark on one kept on this machine.
-fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
+pub(super) fn name_over_subtitle(p: &BrowseItem, muted: gpui::Hsla) -> AnyElement {
     let Some(sub) = p.subtitle.clone() else {
         return div().flex_1().min_w_0().flex().flex_col().child(name(p)).into_any_element();
     };
@@ -725,9 +725,9 @@ fn held_by(songs: &[SongItem], cx: &App) -> HashMap<String, usize> {
 }
 
 /// The library's playlists `songs` can go in: not On Repeat (built from plays), not Liked Music
-/// (likes, not edits), not a playlist saved from someone else (only its owner adds), and for a
-/// batch holding a file on this machine, only playlists on this machine. The track menu's playlist
-/// rows offer the same.
+/// (likes, not edits), not a playlist saved from someone else (only its owner adds; one saved on
+/// this machine is always someone else's), and for a batch holding a file on this machine, only
+/// playlists on this machine. The track menu's playlist rows offer the same.
 pub(super) fn targets(songs: &[SongItem], cx: &App) -> Vec<BrowseItem> {
     let state = nav::state(cx);
     let read_only: Vec<String> = state
@@ -736,12 +736,11 @@ pub(super) fn targets(songs: &[SongItem], cx: &App) -> Vec<BrowseItem> {
         .and_then(|ids| serde_json::from_str(&ids).ok())
         .unwrap_or_default();
     let local_song = songs.iter().any(|s| is_local_song(&s.video_id));
-    cx.global::<nav::Ui>()
-        .library
-        .read(cx)
-        .playlists
+    let lib = cx.global::<nav::Ui>().library.read(cx);
+    lib.playlists
         .iter()
         .filter(|p| p.id != ON_REPEAT_ID && p.id != LIKED_MUSIC_ID && !read_only.contains(&p.id))
+        .filter(|p| !lib.saved.iter().any(|s| s.id == p.id))
         .filter(|p| !local_song || is_local_playlist(&p.id))
         .cloned()
         .collect()
@@ -765,6 +764,16 @@ struct Outcome {
     error: Option<String>,
 }
 
+/// The songs last sent to a playlist, whichever dialog, menu or drop sent them, as [`sent_id`]: the
+/// selection they came from is done with.
+pub(super) struct Sent(pub u64);
+
+impl Global for Sent {}
+
+pub(super) fn sent_id(songs: &[SongItem]) -> u64 {
+    motion::hash(songs.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>())
+}
+
 /// Add them and say what happened (`addSongsToPlaylists`): every ticked playlist, one after the
 /// other, and one toast for the batch. What went in moves the playlist's count where the sidebar
 /// and the cards read it.
@@ -778,6 +787,7 @@ pub(super) fn add(
     if let Some(last) = targets.last() {
         nav::state(cx).db.set_setting(LAST_PLAYLIST, &last.id);
     }
+    cx.set_global(Sent(sent_id(&songs)));
     let total = targets.len();
     let count = songs.len();
     let name = if total == 1 { targets[0].title.clone() } else { String::new() };

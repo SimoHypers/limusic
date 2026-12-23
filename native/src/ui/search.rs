@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -119,6 +119,8 @@ enum Row {
     Recent,
     MoodsLoading,
     Moods(usize, usize),
+    /// After the results: how many songs from AI artists were folded away, and Show (D128).
+    AiFold,
     End,
 }
 
@@ -191,6 +193,13 @@ pub struct SearchPage {
     searched: String,
     found: Option<Found>,
     song_rows: Vec<SongItem>,
+    /// The videos shown: the search's less what the AI filter folds away.
+    video_rows: Vec<SongItem>,
+    /// Songs and videos from AI artists folded away, behind a line that shows them (D128).
+    ai_hidden: (usize, usize),
+    show_ai: bool,
+    /// The AI filter's generation the fold was made for.
+    ai_seen: u64,
     searching: bool,
     error: Option<String>,
     cat: Cat,
@@ -275,6 +284,10 @@ impl SearchPage {
             searched: String::new(),
             found: None,
             song_rows: Vec::new(),
+            video_rows: Vec::new(),
+            ai_hidden: (0, 0),
+            show_ai: false,
+            ai_seen: 0,
             searching: false,
             error: None,
             cat: Cat::All,
@@ -369,8 +382,9 @@ impl SearchPage {
     }
 
     fn land(&mut self, query: String, found: Found) {
-        self.song_rows = found.song_rows();
         self.found = Some(found);
+        self.show_ai = false;
+        self.fold();
         self.searched = query;
         self.shelf_scroll.clear();
         self.cards_for = None;
@@ -394,6 +408,8 @@ impl SearchPage {
         self.searched.clear();
         self.found = None;
         self.song_rows.clear();
+        self.video_rows.clear();
+        self.ai_hidden = (0, 0);
         self.searching = false;
         self.error = None;
         self.cat = Cat::All;
@@ -588,7 +604,25 @@ impl SearchPage {
 
     fn video_list(&self) -> &[SongItem] {
         let n = if self.cat == Cat::Videos { usize::MAX } else { 4 };
-        &self.videos()[..self.videos().len().min(n)]
+        &self.video_rows[..self.video_rows.len().min(n)]
+    }
+
+    /// The songs and videos to show, songs from AI artists folded away unless shown (D128).
+    fn fold(&mut self) {
+        let Some(f) = &self.found else { return };
+        let (songs, a) = super::ai::fold(f.song_rows(), self.show_ai, &self.state.it);
+        let (videos, b) = super::ai::fold(f.videos.clone(), self.show_ai, &self.state.it);
+        (self.song_rows, self.video_rows, self.ai_hidden) = (songs, videos, (a, b));
+    }
+
+    /// How many the tab on screen folded away.
+    fn hidden_here(&self) -> usize {
+        match self.cat {
+            Cat::All => self.ai_hidden.0 + self.ai_hidden.1,
+            Cat::Songs => self.ai_hidden.0,
+            Cat::Videos => self.ai_hidden.1,
+            _ => 0,
+        }
     }
 
     fn shelf_items(&self, cat: Cat) -> &[BrowseItem] {
@@ -608,7 +642,8 @@ impl SearchPage {
             let r = &f.res;
             r.top.is_empty()
                 && self.song_rows.is_empty()
-                && f.videos.is_empty()
+                && self.video_rows.is_empty()
+                && self.ai_hidden == (0, 0)
                 && r.albums.is_empty()
                 && r.artists.is_empty()
                 && r.playlists.is_empty()
@@ -624,7 +659,7 @@ impl SearchPage {
                             rows.push(Row::Shelf(cat));
                         }
                     }
-                    if !f.videos.is_empty() {
+                    if !self.video_rows.is_empty() {
                         rows.push(Row::Videos);
                     }
                     if !f.res.playlists.is_empty() {
@@ -667,6 +702,9 @@ impl SearchPage {
                 }
             }
             _ => rows.push(Row::Body),
+        }
+        if found.is_some_and(|_| !nothing) && self.hidden_here() > 0 {
+            rows.push(Row::AiFold);
         }
         rows.push(Row::End);
         if rows != self.rows {
@@ -1359,6 +1397,22 @@ impl SearchPage {
                     })))
             }
             Row::Moods(s, r) => self.mood_row(s, r, window, cx).into_any_element(),
+            Row::AiFold => {
+                let view = cx.entity().downgrade();
+                pad(div().pt_2().child(super::ai::fold_line(
+                    "search-ai-show",
+                    self.hidden_here(),
+                    cx,
+                    move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.show_ai = true;
+                            this.fold();
+                            this.layout();
+                            cx.notify();
+                        });
+                    },
+                )))
+            }
             Row::End => div().h_10().into_any_element(),
         }
     }
@@ -1379,12 +1433,6 @@ fn tile(
     cover: Option<(Arc<RenderImage>, f32)>,
     cx: &App,
 ) -> Div {
-    static ICON: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
-        Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Png,
-            include_bytes!("../../../src-tauri/icons/64x64.png").to_vec(),
-        ))
-    });
     let theme = cx.theme();
     let (fg, back) = (theme.foreground, theme.background);
     let mood: gpui::Hsla = hex(&m.color).map(Into::into).unwrap_or(theme.primary);
@@ -1422,7 +1470,7 @@ fn tile(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(ImageSource::Image(ICON.clone())).size(px(18.))),
+                .child(img(crate::appicon::logo()).size(px(18.))),
         ),
         Kind::Moods => Some(div().w(px(28.)).h(px(5.)).rounded_full().bg(mood)),
         Kind::Genres => None,
@@ -1789,6 +1837,11 @@ impl Render for SearchPage {
         // The pinned field says what it covers of the list.
         hover::uncover();
         let cols = cards::columns(width);
+        // The AI filter changed (the switch, a correction): fold again, no new search.
+        if super::ai::stale(&mut self.ai_seen, cx) {
+            self.fold();
+            self.layout();
+        }
         self.wide = window.viewport_size().width >= px(1024.);
         let tiles = |w: f32| [Kind::ForYou, Kind::Moods, Kind::Genres].map(|k| tile_grid(k, w).0);
         if cols != self.cols || tiles(width) != tiles(self.width) {

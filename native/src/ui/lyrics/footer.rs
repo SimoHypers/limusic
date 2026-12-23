@@ -1,7 +1,7 @@
 //! The lyrics footer (the bottom of `LyricsView.svelte`) and its source picker
 //! (`LyricsSourcePicker.svelte`): who the lyrics are from, every provider's answer for this song
-//! side by side, a timing nudge, a search by title, and the Translation, Romanized and text size
-//! switches. Its own view, so the lyrics redrawing every frame of a sweep never rebuilds it, and
+//! side by side, a timing nudge, a search by title, the Translation and Romanized switches, and the
+//! display popover (text size, how the sung line lights up, its colour, guessed timing). Its own view, so the lyrics redrawing every frame of a sweep never rebuilds it, and
 //! its popovers never redraw the lyrics.
 
 use std::collections::HashMap;
@@ -17,13 +17,15 @@ use gpui_base::ElementExt as _;
 use gpui_component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::popover::Popover;
+use gpui_component::switch::Switch;
+use gpui_component::tab::{Tab, TabBar};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, Disableable as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use innertube::SongItem;
 use limusic_core::lyrics::{self as core_lyrics, Lyrics, LyricsRequest, ProviderInfo};
 use limusic_core::state::AppState;
 
-use super::Prefs;
+use super::{Fill, Prefs};
 use crate::i18n::{t, tf};
 use crate::model::{NowLyrics, Playback, Queue};
 use crate::theme;
@@ -95,7 +97,7 @@ pub struct Footer {
     state: Arc<AppState>,
     playback: Entity<Playback>,
     lyrics: Entity<NowLyrics>,
-    /// The source picker and the text size popover.
+    /// The source picker and the display popover.
     open: bool,
     size_open: bool,
     providers: Vec<ProviderInfo>,
@@ -1047,6 +1049,7 @@ impl Footer {
             l.lines.iter().any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
         });
         let (glyph, title, hint) = match &draft {
+            Some(d) if d.ready => ("PencilEdit02Icon", t("lyrics.draft"), t("lyrics.draft_ready")),
             Some(d) => (
                 "PencilEdit02Icon",
                 t("lyrics.draft"),
@@ -1103,10 +1106,14 @@ impl Footer {
         )
     }
 
-    /// The text size popover's content: the `− 115% +` stepper.
-    fn sizer(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let size = cx.global::<Prefs>().size;
+    /// The display popover's content (the web's text size popover, grown, D115): the `− 115% +`
+    /// stepper, how the line being sung lights up, the accent colour, and guessed word timing.
+    /// Every change shows at once on the lyrics behind it, which are the preview.
+    fn display(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = *cx.global::<Prefs>();
+        let size = prefs.size;
         let this = cx.entity().downgrade();
+        let step = this.clone();
         // shortcut: "115%" in every language; the web formats it as a percent for the locale.
         let label = format!("{}%", (size * 100.).round());
         let control = stepper(
@@ -1117,12 +1124,118 @@ impl Footer {
             (t("lyrics.text_size_larger"), size_step(size, 1).is_some()),
             move |dir, _, cx| {
                 let Some(next) = size_step(cx.global::<Prefs>().size, dir) else { return };
-                let _ = this.update(cx, |f, cx| f.set_prefs(|p| p.size = next, cx));
+                let _ = step.update(cx, |f, cx| f.set_prefs(|p| p.size = next, cx));
             },
             cx,
         )
         .into_any_element();
-        setting_row("TextFontIcon", t("lyrics.text_size"), t("lyrics.text_size_hint"), control, cx)
+        let sizer = setting_row(
+            "TextFontIcon",
+            t("lyrics.text_size"),
+            t("lyrics.text_size_hint"),
+            control,
+            cx,
+        );
+
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        let set = |change: fn(&mut Prefs, bool)| {
+            let this = this.clone();
+            move |on: &bool, _: &mut Window, cx: &mut App| {
+                let on = *on;
+                let _ = this.update(cx, |f, cx| f.set_prefs(|p| change(p, on), cx));
+            }
+        };
+        let picked = Fill::ALL.iter().position(|f| *f == prefs.fill).unwrap_or(0);
+        let tabs = TabBar::new("lyrics-fill")
+            .segmented()
+            .small()
+            .w_full()
+            .selected_index(picked)
+            .on_click({
+                let this = this.clone();
+                move |ix: &usize, _, cx| {
+                    let fill = Fill::ALL[*ix];
+                    let _ = this.update(cx, |f, cx| f.set_prefs(|p| p.fill = fill, cx));
+                }
+            })
+            .children(Fill::ALL.map(|f| Tab::new().cursor_pointer().flex_1().label(t(f.label()))));
+        // The hint says what the pick does, and comes in with it.
+        let hint_in = motion::arrive(
+            "lyrics-fill-hint",
+            picked,
+            motion::fast(cx),
+            &motion::enter(cx),
+            window,
+            cx,
+        );
+        let highlight = div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .child(icon("HighlighterIcon").size_4().flex_none().mt(px(2.)).text_color(muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t("lyrics.highlight")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(relative(1.375))
+                            .text_color(muted)
+                            .opacity(hint_in)
+                            .child(t(prefs.fill.hint())),
+                    )
+                    .child(div().mt(px(10.)).child(tabs)),
+            );
+        let accent = setting_row(
+            "PaintBoardIcon",
+            t("lyrics.accent"),
+            t("lyrics.accent_hint"),
+            Switch::new("lyrics-accent")
+                .checked(prefs.accent)
+                .on_change(set(|p, on| p.accent = on))
+                .flex_none()
+                .into_any_element(),
+            cx,
+        );
+        // Whole lines light no word, guessed or not: the switch keeps its place, dimmed.
+        let line = prefs.fill == Fill::Line;
+        let dim = motion::follow(
+            "lyrics-guess-dim",
+            line,
+            motion::fast(cx),
+            motion::enter(cx),
+            false,
+            window,
+            cx,
+        );
+        let guess = setting_row(
+            "MagicWand01Icon",
+            t("lyrics.guess_timing"),
+            t("lyrics.guess_timing_hint"),
+            Switch::new("lyrics-guess")
+                .checked(prefs.guess)
+                .disabled(line)
+                .on_change(set(|p, on| p.guess = on))
+                .flex_none()
+                .into_any_element(),
+            cx,
+        )
+        .opacity(motion::lerp(1., 0.5, dim));
+        div()
+            .w(px(352.))
+            .flex()
+            .flex_col()
+            .child(sizer)
+            .children([highlight, accent, guess].map(|row| row.border_t_1().border_color(border)))
             .into_any_element()
     }
 }
@@ -1255,39 +1368,40 @@ impl Render for Footer {
                 cx.listener(|this, _, _, cx| this.set_prefs(|p| p.romanized = !p.romanized, cx)),
             )
         });
-        // Nothing to resize on an instrumental or a song with no lyrics at all.
-        let sizer =
-            lyrics.as_ref().filter(|l| !l.instrumental).map(|_| {
-                let size_open = self.size_open;
-                let weak = cx.entity().downgrade();
-                let content = weak.clone();
-                Popover::new("lyrics-size")
-                    .anchor(Anchor::BottomRight)
-                    .offset(px(8.))
-                    .open(size_open)
-                    .on_open_change(move |open, _, cx| {
-                        let _ = weak.update(cx, |f, cx| {
-                            f.size_open = *open;
-                            cx.notify();
-                        });
-                    })
-                    .trigger(
-                        pill("lyrics-size-btn", prefs.size != 1., size_open, cx)
-                            .tooltip(t("lyrics.text_size_hint"))
-                            .child(
-                                icon("TextFontIcon")
-                                    .size(px(14.))
-                                    .text_color(if prefs.size != 1. { primary } else { muted }),
-                            ),
-                    )
-                    .p_0()
-                    .rounded(theme::radius_xl())
-                    .content(move |_, _, cx| {
-                        content
-                            .update(cx, |f, cx| f.sizer(cx))
-                            .unwrap_or_else(|_| div().into_any_element())
-                    })
-            });
+        // Nothing to show on an instrumental or a song with no lyrics at all. Lit while anything in
+        // it is off its default.
+        let changed = prefs.size != 1. || prefs.fill != Fill::Sweep || prefs.accent || prefs.guess;
+        let sizer = lyrics.as_ref().filter(|l| !l.instrumental).map(|_| {
+            let size_open = self.size_open;
+            let weak = cx.entity().downgrade();
+            let content = weak.clone();
+            Popover::new("lyrics-size")
+                .anchor(Anchor::BottomRight)
+                .offset(px(8.))
+                .open(size_open)
+                .on_open_change(move |open, _, cx| {
+                    let _ = weak.update(cx, |f, cx| {
+                        f.size_open = *open;
+                        cx.notify();
+                    });
+                })
+                .trigger(
+                    pill("lyrics-size-btn", changed, size_open, cx)
+                        .tooltip(t("lyrics.display"))
+                        .child(icon("TextFontIcon").size(px(14.)).text_color(if changed {
+                            primary
+                        } else {
+                            muted
+                        })),
+                )
+                .p_0()
+                .rounded(theme::radius_xl())
+                .content(move |_, window, cx| {
+                    content
+                        .update(cx, |f, cx| f.display(window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+        });
 
         div()
             .size_full()

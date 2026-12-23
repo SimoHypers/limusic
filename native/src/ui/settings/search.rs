@@ -164,6 +164,27 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.general.close_to_tray", Some("settings.general.close_to_tray_hint"), None),
             ("settings.general.play_on_start", Some("settings.general.play_on_start_hint"), None),
+            (
+                "settings.general.track_notifications",
+                Some("settings.general.track_notifications_hint"),
+                None,
+            ),
+            (
+                "settings.general.track_notifications_focused",
+                Some("settings.general.track_notifications_focused_hint"),
+                Some("settings.general.track_notifications"),
+            ),
+            ("settings.general.autostart", Some("settings.general.autostart_hint"), None),
+            (
+                "settings.general.start_minimized",
+                Some("settings.general.start_minimized_hint"),
+                Some("settings.general.autostart"),
+            ),
+            (
+                "settings.general.system_titlebar",
+                Some("settings.general.system_titlebar_hint"),
+                None,
+            ),
         ],
     ),
     (
@@ -189,6 +210,20 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         &[
             ("settings.themes.roundness", Some("settings.themes.roundness_hint"), None),
             ("settings.themes.zoom", Some("settings.themes.zoom_hint"), None),
+            ("settings.themes.app_icon", Some(super::appearance::APP_ICON_HINT), None),
+            (
+                "settings.themes.blur_playlist_header",
+                Some("settings.themes.blur_playlist_header_hint"),
+                None,
+            ),
+            (
+                "settings.themes.now_playing_pill",
+                Some("settings.themes.now_playing_pill_hint"),
+                None,
+            ),
+            ("settings.themes.sidebar", Some("settings.themes.sidebar_hint"), None),
+            ("settings.themes.hide_liked", Some("settings.themes.hide_liked_hint"), None),
+            ("settings.themes.hide_on_repeat", Some("settings.themes.hide_on_repeat_hint"), None),
         ],
     ),
     (
@@ -217,10 +252,22 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
         Some("settings.sections.player_view"),
         &[
             ("settings.themes.classic_player", Some("settings.themes.classic_player_hint"), None),
+            ("settings.themes.cover_lyric", Some("settings.themes.cover_lyric_hint"), None),
+            (
+                "settings.themes.cover_lyric_romanized",
+                Some("settings.themes.cover_lyric_romanized_hint"),
+                Some("settings.themes.cover_lyric"),
+            ),
             ("settings.themes.player_album", Some("settings.themes.player_album_hint"), None),
+            ("settings.themes.open_player", Some("settings.themes.open_player_hint"), None),
             (
                 "settings.themes.empty_click_player",
                 Some("settings.themes.empty_click_player_hint"),
+                None,
+            ),
+            (
+                "settings.themes.artwork_background",
+                Some("settings.themes.artwork_background_hint"),
                 None,
             ),
             ("settings.themes.tabbed_player", Some("settings.themes.tabbed_player_hint"), None),
@@ -288,6 +335,11 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
     (
         Tab::Playback,
+        Some("settings.sections.ai_music"),
+        &[("settings.playback.hide_ai", Some("settings.playback.hide_ai_hint"), None)],
+    ),
+    (
+        Tab::Playback,
         Some("settings.sections.blocked"),
         &[(
             "settings.playback.blocked_artists",
@@ -298,11 +350,18 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     (
         Tab::Playback,
         Some("settings.sections.lyrics"),
-        &[(
-            "settings.playback.lyrics_prefer_words",
-            Some("settings.playback.lyrics_prefer_words_hint"),
-            None,
-        )],
+        &[
+            (
+                "settings.playback.lyrics_sources",
+                Some("settings.playback.lyrics_sources_hint"),
+                None,
+            ),
+            (
+                "settings.playback.lyrics_prefer_words",
+                Some("settings.playback.lyrics_prefer_words_hint"),
+                None,
+            ),
+        ],
     ),
     (
         Tab::Playback,
@@ -472,18 +531,32 @@ const TABLE: &[(Tab, Option<&str>, &[R])] = &[
     ),
     (
         Tab::About,
+        Some("settings.sections.whats_new"),
+        &[("settings.about.changelog", Some("settings.about.changelog_hint"), None)],
+    ),
+    (
+        Tab::About,
         Some("settings.sections.updates"),
         &[
             ("settings.about.check_updates", None, None),
             ("settings.general.update_banner", Some("settings.general.update_banner_hint"), None),
+            ("settings.about.back_classic", Some("settings.about.back_classic_hint"), None),
         ],
     ),
     (
         Tab::About,
         Some("settings.sections.report"),
-        &[("settings.about.report_issue", Some("settings.about.report_issue_hint"), None)],
+        &[
+            ("settings.about.diagnostics", Some("settings.about.diagnostics_hint"), None),
+            ("settings.about.diagnostics_save", Some("settings.about.diagnostics_save_hint"), None),
+            ("settings.about.report_issue", Some("settings.about.report_issue_hint"), None),
+        ],
     ),
 ];
+
+/// Rows General leaves out on macOS.
+const NOT_ON_MAC: [&str; 2] =
+    ["settings.general.close_to_tray", "settings.general.system_titlebar"];
 
 fn entries() -> impl Iterator<Item = Entry> {
     TABLE
@@ -501,8 +574,9 @@ fn entries() -> impl Iterator<Item = Entry> {
         .filter(|e| {
             !(cfg!(target_os = "macos") && e.title == "settings.playback.auto_pause_other_audio")
         })
-        // Nor a tray off Linux (tray.rs).
-        .filter(|e| cfg!(target_os = "linux") || e.title != "settings.general.close_to_tray")
+        // Nor a close-to-tray or frame choice on macOS (✕ closes into the Dock, the traffic
+        // lights are the frame).
+        .filter(|e| !cfg!(target_os = "macos") || !NOT_ON_MAC.contains(&e.title))
         // Karaoke's processor row only where there is a graphics card path to pick.
         .filter(|e| {
             e.title != "karaoke.settings.device"
@@ -531,7 +605,8 @@ fn matches(query: &str) -> Vec<Entry> {
             if !terms.iter().all(|w| hay.contains(w)) {
                 return None;
             }
-            let name = t(e.title).to_lowercase();
+            // Without the mark that keeps an Arabic title opening in Latin right to left.
+            let name = t(e.title).trim_start_matches('\u{200F}').to_lowercase();
             let rank = if name == q {
                 0
             } else if name.starts_with(&q) {
@@ -579,6 +654,9 @@ impl Settings {
             "settings.playback.music_videos" => self.on("music_videos", false),
             "settings.themes.theater_clock" => {
                 self.state.db.get_setting(CLOCK_KEY).as_deref() == Some("1")
+            }
+            "settings.themes.cover_lyric" => {
+                self.state.db.get_setting(super::super::now::COVER_KEY).as_deref() != Some("0")
             }
             "settings.discord.cover" => self.rpc["cover"].as_bool().unwrap_or(true),
             "settings.playback.lastfm_primary_artist" => self.on("lastfm_primary_artist", false),
@@ -721,7 +799,7 @@ mod tests {
     #[test]
     fn every_key_is_in_en_json() {
         let en: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../ui/src/lib/locales/en.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../locales/en.json")).unwrap();
         let has =
             |k: &str| k.split('.').try_fold(&en, |v, p| v.get(p)).is_some_and(|v| v.is_string());
         for e in entries() {
@@ -748,8 +826,8 @@ mod tests {
         // `Row::new("…")` with a literal key; the rows built from a name are listed by hand above.
         for part in src.split("Row::new(\"").skip(1) {
             let key = part.split('"').next().unwrap();
-            // The tray's row is built on Linux only, and `entries` leaves it out elsewhere to match.
-            if !cfg!(target_os = "linux") && key == "settings.general.close_to_tray"
+            // Rows built everywhere but macOS, which `entries` leaves out there to match.
+            if cfg!(target_os = "macos") && NOT_ON_MAC.contains(&key)
                 || key == "karaoke.settings.device"
                     && !limusic_core::karaoke_ctl::DevicePref::gpu_supported()
             {

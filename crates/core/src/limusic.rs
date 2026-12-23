@@ -1449,7 +1449,7 @@ mod tests {
 
     /// Against a fresh local copy of the service with hand-inserted sessions, never the live one:
     ///   LIMUSIC_LYRICS_URL=http://127.0.0.1:8099 LIMUSIC_TEST_USER=<token of a user>
-    ///   LIMUSIC_TEST_ADMIN=<token of an admin> cargo test -p limusic-app --lib \
+    ///   LIMUSIC_TEST_ADMIN=<token of an admin> cargo test -p limusic-core --lib \
     ///   local_service -- --ignored --test-threads=1
     /// One at a time: each test has its own tokio runtime but they share the app's HTTP client, and
     /// a connection pooled by a test that has finished fails the next one ("unavailable").

@@ -118,6 +118,25 @@ fn slider_w(card_w: f32) -> Option<f32> {
     (w >= 48.).then_some(w)
 }
 
+/// How the sleep timer's pill (`sleep.rs`) shows at the end of the transport's row, over the
+/// song's length: with its words (`true`), as its moon alone, or not at all where the transport
+/// (six buttons in an episode's 280 px, five in 192) leaves no room beside it. The ⋮ button wears
+/// a dot then, and its menu ticks the timer and opens it.
+fn pill_words(card_w: f32, episode: bool) -> Option<bool> {
+    let center = (card_w - 24. - 32.) * 1.25 / 3.25;
+    let side = (center - if episode { 280. } else { 192. }) / 2. - 12.;
+    (side >= 26.).then_some(side >= 84.)
+}
+
+/// What an episode's transport keeps in a card `card_w` wide: repeat, then previous and next. The
+/// transport gets its share of the card (the web's `flex-[1.5]`, [`slider_w`]'s sums); the whole
+/// row (the speed chip, play and six buttons) takes 280 px of it, without repeat 240. The speed
+/// and the skips either side of play stay, a podcast app's row.
+fn episode_keeps(card_w: f32) -> (bool, bool) {
+    let room = (card_w - 24. - 32.) * 1.25 / 3.25;
+    (room >= 280., room >= 240.)
+}
+
 /// The room a panel or column from `x0` to `x1` leaves at its foot so nothing in it ends under
 /// the card: [`super::BAR_H`] where the card is over it, else none. Its background still runs to
 /// the window's foot, under the card.
@@ -191,7 +210,7 @@ pub(super) fn toggle_mute(st: &Arc<AppState>) {
 
 /// Where the song is, in song seconds: mpv's last position, run on at the tempo for at most
 /// [`HOLD`] while it plays.
-fn coasted(pb: &Playback) -> f64 {
+pub(super) fn coasted(pb: &Playback) -> f64 {
     if !pb.playing {
         return pb.position;
     }
@@ -261,6 +280,7 @@ impl PlayerBar {
         cx.observe(&panels, |_, _, cx| cx.notify()).detach();
         // The devices button names the device the bar controls.
         cx.observe(&super::devices::model(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&super::sleep::model(cx), |_, _, cx| cx.notify()).detach();
         // Karaoke's dot: redrawn only when it changes, not on each progress step.
         cx.observe(&super::karaoke::model(cx), |this, _, cx| {
             let now = this.playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
@@ -347,6 +367,8 @@ fn bare(
         .icon(Icon::new(Hi(name)))
         .with_size(px(icon_px / 0.75))
         .size(px(32.))
+        // Material You's player bar: 16px corners squeezing to 9 (D130).
+        .squeeze(Some((px(16.), px(9.))))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
@@ -395,6 +417,21 @@ fn mode(
         cx,
     );
     let primary = cx.theme().primary;
+    // Material You's pressed mode (`aria-pressed`): a secondary 10px pill in place of the dot.
+    if theme::extra(cx).material {
+        let theme = cx.theme();
+        let (fill, ink) = (theme.secondary, theme.secondary_foreground);
+        let wash = if theme.is_dark() { theme.muted.opacity(0.5) } else { theme.muted };
+        let b = bare(id, name, icon_px, motion::mix(rest, ink, t), cx, on_click)
+            .custom(
+                ghost(motion::mix(rest, ink, t), cx)
+                    .hover(motion::mix(wash, fill, t))
+                    .active(motion::mix(theme.muted, fill, t)),
+            )
+            .squeeze(Some((px(motion::lerp(16., 10., t)), px(9.))))
+            .when(t > 0., |b| b.bg(fill.opacity(t)));
+        return hint(id, label, keys, b);
+    }
     let face = div()
         .relative()
         .child(bare(id, name, icon_px, motion::mix(rest, primary, t), cx, on_click))
@@ -461,6 +498,8 @@ pub struct SeekRow {
     /// The seek fill's clock while the song plays (D72): mpv's position comes about four times a
     /// second, and a fill that waited for it moved in visible hops.
     coast: Option<Task<()>>,
+    /// Material You's line (D130), which runs its own clock in place of the fill's.
+    wave: Entity<super::wave::Wave>,
 }
 
 impl SeekRow {
@@ -506,14 +545,17 @@ impl SeekRow {
             }
         })
         .detach();
-        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None }
+        let wave = cx.new(|cx| {
+            super::wave::Wave::new(playback.clone(), seek.clone(), super::wave::BAR, false, cx)
+        });
+        SeekRow { state, playback, seek, seeking: false, hovered: false, coast: None, wave }
     }
 
     /// Runs the fill's clock while the song plays and has a length, and stops it otherwise: a
     /// paused bar asks for no frames.
     fn steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pb = self.playback.read(cx);
-        if !(pb.playing && pb.duration > 0. && !pb.live) {
+        if !(pb.playing && pb.duration > 0. && !pb.live) || theme::extra(cx).material {
             self.coast = None;
         } else if self.coast.is_none() {
             self.coast = Some(cx.spawn_in(window, async move |this, cx| loop {
@@ -574,16 +616,13 @@ impl Render for SeekRow {
             }))
             // Fixed slots for the times, or the bar twitches as the position ticks.
             .child(div().flex_none().min_w(px(40.)).text_right().child(clock(shown)))
-            .child(range_in(
-                "seek",
-                &self.seek,
-                !can_seek,
-                self.seeking,
-                thumb,
-                cx.theme().primary,
-                cx.theme().muted,
-                cx,
-            ))
+            .child(if theme::extra(cx).material {
+                AnyView::from(self.wave.clone())
+                    .cached(gpui::StyleRefinement::default().flex_1().min_w_0().h(px(16.)))
+                    .into_any_element()
+            } else {
+                range_in("seek", &self.seek, !can_seek, self.seeking, thumb, None, cx)
+            })
             .child(div().flex_none().min_w(px(40.)).child(clock(duration)))
     }
 }
@@ -612,6 +651,8 @@ impl Render for PlayerBar {
         let volume =
             if self.volume_held { self.volume.read(cx).value().start() as i64 } else { pb.volume };
         let live = pb.live;
+        let episode = super::episode::playing(pb);
+        let speed_chip = super::episode::speed_here(pb, cx);
         let now = pb.now.clone();
         let error = pb.error.clone();
         let (shuffle, repeat) = (q.shuffle, q.repeat.clone());
@@ -625,6 +666,7 @@ impl Render for PlayerBar {
         let autoplayed = row.is_some_and(|r| r.autoplay);
         // Or dynamic shuffle's star: it lined this track up between the playlist's own.
         let suggested = !autoplayed && row.is_some_and(|r| r.suggested);
+        let ai = now.as_ref().is_some_and(|s| super::ai::song_is(s, cx));
         // The queue's row when it is there: it carries the album and the artist links that a
         // playlist on this machine keeps, and the now-playing event does not.
         let song = now.as_ref().map(|s| {
@@ -639,8 +681,17 @@ impl Render for PlayerBar {
         let (heart_room, slider, save_room) =
             (card_w >= HEART_W, slider_w(card_w), card_w >= SAVE_W);
 
+        // The sleep timer pauses this computer, so nothing of it while the bar is another device's.
+        let remote = super::devices::model(cx).read(cx).remote();
+        let sleep_words = pill_words(card_w, episode).filter(|_| !remote);
+        let sleep_dot = match sleep_words.is_none() && !remote && super::sleep::running(cx) {
+            true => super::karaoke::Dot::On,
+            false => super::karaoke::Dot::Off,
+        };
+
         // The old cover stays until the new one has loaded, then fades over it.
-        let r = theme::radius_lg();
+        // Material You's `[data-player-art]` is 14px round (D130).
+        let r = if theme::extra(cx).material { px(14.) } else { theme::radius_lg() };
         let easing = motion::hover_curve();
         let art = match &now {
             Some(s) => motion::crossfade(
@@ -717,6 +768,19 @@ impl Render for PlayerBar {
             window,
             cx,
         );
+        // Material You's play button: a circle that squares off while playing (`.theme-material`).
+        let round = theme::extra(cx).material.then(|| {
+            let t = motion::follow(
+                "bar-shape",
+                playing,
+                motion::slow(cx),
+                motion::moving(cx),
+                false,
+                window,
+                cx,
+            );
+            px(motion::lerp(PLAY / 2., PLAY / 3., t))
+        });
 
         let saved = song
             .as_ref()
@@ -800,7 +864,8 @@ impl Render for PlayerBar {
                             })
                             .when(suggested, |d| {
                                 d.child(tracks::suggested_mark(&gpui::ElementId::from("bar"), cx))
-                            }),
+                            })
+                            .when(ai, |d| d.child(super::ai::badge(cx))),
                     )
                     .child(match &error {
                         Some(e) => div().text_xs().text_color(danger).truncate().child(e.clone()),
@@ -887,7 +952,12 @@ impl Render for PlayerBar {
                                 .size(px(NEAR)),
                             ))
                         })
-                        .child(more),
+                        .child(
+                            div()
+                                .relative()
+                                .child(more)
+                                .children(super::karaoke::dot_el(sleep_dot, cx)),
+                        ),
                 )
             });
 
@@ -920,12 +990,11 @@ impl Render for PlayerBar {
                 .opacity(o)
                 .child(icon(name).size(px(20.)).text_color(on_primary))
         };
-        let transport = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .child(mode(
+        // A podcast episode trades shuffle for its speed and gets the skips round play (#500).
+        let first = if speed_chip {
+            super::episode::speed_chip("speed", 32., 12., muted, window, cx)
+        } else {
+            mode(
                 "shuffle",
                 if dynamic { "DynamicShuffleIcon" } else { "ShuffleIcon" },
                 18.,
@@ -936,71 +1005,101 @@ impl Render for PlayerBar {
                 window,
                 cx,
                 call(|st| Box::pin(async move { st.toggle_shuffle().await })),
-            ))
-            .child(hint(
+            )
+            .into_any_element()
+        };
+        let (keep_repeat, keep_steps) = if episode { episode_keeps(card_w) } else { (true, true) };
+        let skip = |back: bool, cx: &gpui::App| {
+            let (by, name, label) = super::episode::skip_now(back, cx);
+            let id = if back { "skip-back" } else { "skip-forward" };
+            let pb = self.playback.clone();
+            hint(
+                id,
+                label,
+                None,
+                bare(id, name, 20., fg, cx, move |_, _, cx| super::episode::skip(&pb, by, cx)),
+            )
+            .context_menu(move |m, _, cx| super::episode::length_menu(m, back, cx))
+        };
+        let (back, forward) = (episode.then(|| skip(true, cx)), episode.then(|| skip(false, cx)));
+        let prev = hint(
+            "prev",
+            t("player.previous"),
+            Some("secondary-d"),
+            bare(
                 "prev",
-                t("player.previous"),
-                Some("secondary-d"),
-                bare(
-                    "prev",
-                    "PreviousIcon",
-                    20.,
-                    fg,
-                    cx,
-                    call(|st| Box::pin(async move { st.prev_in_queue().await })),
-                ),
-            ))
-            .child(hint(
-                "toggle",
-                t(if playing { "player.pause" } else { "player.play" }),
-                Some("space"),
-                button("toggle")
-                    .primary()
-                    .size(px(PLAY))
-                    // The kit pads a button with children as a labelled one (10 px a side), which
-                    // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
-                    .p_0()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |ev, window, cx| {
-                        cx.stop_propagation();
-                        play(ev, window, cx)
-                    })
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .size(px(20.))
-                            .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
-                            .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
-                    ),
-            ))
-            .child(hint(
-                "next",
-                t("player.next"),
-                Some("secondary-f"),
-                bare(
-                    "next",
-                    "NextIcon",
-                    20.,
-                    fg,
-                    cx,
-                    call(|st| Box::pin(async move { st.next_in_queue().await })),
-                ),
-            ))
-            .child(mode(
-                "repeat",
-                repeat_icon,
-                18.,
-                repeat_label,
-                Some("secondary-r"),
-                !(repeat == "off" || repeat.is_empty()),
-                muted,
-                window,
+                "PreviousIcon",
+                20.,
+                fg,
                 cx,
-                move |_, _, _| {
-                    engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
-                },
-            ));
+                call(|st| Box::pin(async move { st.prev_in_queue().await })),
+            ),
+        );
+        let toggle = hint(
+            "toggle",
+            t(if playing { "player.pause" } else { "player.play" }),
+            Some("space"),
+            button("toggle")
+                .primary()
+                .size(px(PLAY))
+                .when_some(round, |b, r| b.rounded(r))
+                .squeeze(round.map(|r| (r, px(PLAY * 10. / 42.))))
+                // The kit pads a button with children as a labelled one (10 px a side), which
+                // squeezed the 20 px glyphs into 12 and drew the pause bars squashed.
+                .p_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |ev, window, cx| {
+                    cx.stop_propagation();
+                    play(ev, window, cx)
+                })
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .size(px(20.))
+                        .when(playing_t < 1., |d| d.child(glyph("PlayIcon", 1. - playing_t)))
+                        .when(playing_t > 0., |d| d.child(glyph("PauseIcon", playing_t))),
+                ),
+        );
+        let next = hint(
+            "next",
+            t("player.next"),
+            Some("secondary-f"),
+            bare(
+                "next",
+                "NextIcon",
+                20.,
+                fg,
+                cx,
+                call(|st| Box::pin(async move { st.next_in_queue().await })),
+            ),
+        );
+        let repeat = mode(
+            "repeat",
+            repeat_icon,
+            18.,
+            repeat_label,
+            Some("secondary-r"),
+            !(repeat == "off" || repeat.is_empty()),
+            muted,
+            window,
+            cx,
+            move |_, _, _| {
+                engine(&st, move |st| Box::pin(async move { st.set_repeat(next_mode).await }))
+            },
+        );
+        let transport = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(first)
+            .when(keep_steps, |d| d.child(prev))
+            .children(back)
+            .child(toggle)
+            .children(forward)
+            .when(keep_steps, |d| d.child(next))
+            .when(keep_repeat, |d| d.child(repeat));
 
         // A broadcast has no length to show and no seek: the row is the LIVE pill, in the same
         // 16 px (`PlayerBar.svelte`).
@@ -1127,7 +1226,6 @@ impl Render for PlayerBar {
                 self.panels(|p| p.set_player(!p.player)),
             ));
         // While the bar shows another device, this computer's level is not the one heard there.
-        let remote = super::devices::model(cx).read(cx).remote();
         let right = div()
             .flex_1()
             .flex()
@@ -1139,7 +1237,10 @@ impl Render for PlayerBar {
             .child(super::devices::bar_button(cx))
             .child(views);
 
+        let sleep =
+            sleep_words.and_then(|words| super::sleep::pill("bar-sleep", words, fg, window, cx));
         let mut center = div()
+            .relative()
             .min_w_0()
             .flex()
             .flex_col()
@@ -1150,7 +1251,20 @@ impl Render for PlayerBar {
             // riding up against the card's top edge.
             .pt(px(6.))
             .child(transport)
-            .child(seek_row);
+            .child(seek_row)
+            // Out of the flow, so the transport stays centred as it comes and goes: over the
+            // song's length, level with the play button.
+            .children(sleep.map(|pill| {
+                // Its words end where the length does.
+                div()
+                    .absolute()
+                    .right(px(7.))
+                    .top(px(6.))
+                    .h(px(PLAY))
+                    .flex()
+                    .items_center()
+                    .child(pill)
+            }));
         // The transport takes a quarter again what each side does: in a card narrower than the
         // window the title needs the room more than the seek row (the web's `flex-[1.5]`).
         center.style().flex_grow = Some(1.25);
@@ -1167,9 +1281,13 @@ impl Render for PlayerBar {
             .items_center()
             .gap_4()
             .px_3()
-            .rounded(theme::radius_2xl())
-            .border_1()
-            .border_color(primary.opacity(EDGE))
+            // Material You's bar (`[data-player-bar]`, D130): 24px round, no edge.
+            .map(|d| match theme::extra(cx).material {
+                true => d.rounded(px(24.)).border_1().border_color(gpui::transparent_black()),
+                false => {
+                    d.rounded(theme::radius_2xl()).border_1().border_color(primary.opacity(EDGE))
+                }
+            })
             .bg(card)
             .shadow(vec![
                 gpui::BoxShadow {
@@ -1234,11 +1352,35 @@ mod tests {
     }
 
     #[test]
+    fn an_episode_keeps_its_speed_and_skips_as_the_card_narrows() {
+        use super::episode_keeps;
+        // The widest card: everything.
+        assert_eq!(episode_keeps(1120.), (true, true));
+        // A middling card: repeat goes first.
+        assert_eq!(episode_keeps(760.), (false, true));
+        // The 640 px window's card: previous and next go too.
+        assert_eq!(episode_keeps(616.), (false, false));
+    }
+
+    #[test]
     fn the_volume_slider_shrinks_before_it_leaves() {
         use super::slider_w;
         assert_eq!(slider_w(1120.), Some(100.));
         assert_eq!(slider_w(753.), Some(62.));
         assert_eq!(slider_w(640.), None);
+    }
+
+    #[test]
+    fn the_sleep_timers_pill_drops_its_words_before_it_leaves() {
+        use super::pill_words;
+        assert_eq!(pill_words(1120., false), Some(true));
+        assert_eq!(pill_words(854., false), Some(false));
+        // A 1270 px window's, beside the sidebar.
+        assert_eq!(pill_words(757., false), Some(false));
+        // An episode's transport is wider.
+        assert_eq!(pill_words(1120., true), Some(false));
+        // The 640 px window's card.
+        assert_eq!(pill_words(616., false), None);
     }
 
     #[test]

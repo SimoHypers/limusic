@@ -89,7 +89,7 @@ fn options(cx: &App) -> WindowOptions {
         display_id: display.map(|d| d.id()),
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("limusic-native".into()),
+        app_id: Some(crate::APP_ID.into()),
         // Never the focused window: no 30 fps cap on its fades (D101).
         inactive_frame_interval: None,
         ..Default::default()

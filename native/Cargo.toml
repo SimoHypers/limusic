@@ -1,15 +1,14 @@
 [package]
 name = "limusic-native"
-version = "2.0.0-alpha.6"
+version = "2.0.0-beta.3"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Limusic's native front-end, on GPUI, over the same engine as the Tauri app"
+description = "Limusic: the app's window, on GPUI, over the engine in crates/core"
 publish = false
 
-# Its own workspace and lockfile: in the app's workspace, GPUI's dependencies move about 35 packages
-# the Tauri app also builds (futures, icu, wasm-bindgen, toml). The lockfile started as a copy of the
-# app's, so the engine here builds on the same versions where GPUI allows. Same target dir as the
-# app (.cargo/config.toml), so one `cargo clean` covers both.
+# Its own workspace and lockfile, from when the Tauri app shared the engine and GPUI's dependencies
+# would have moved about 35 of its packages. Same target dir as the engine (.cargo/config.toml), so
+# one `cargo clean` covers both. The version here and the root Cargo.toml's are bumped together.
 [workspace]
 
 [dependencies]
@@ -52,6 +51,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # Global hotkeys on Windows, macOS and X11 (hotkeys.rs, D104): the crate under the Tauri app's
 # global-shortcut plugin, so a combination one app registers the other reads the same way.
 global-hotkey = "0.8"
+# Song notifications (notify.rs): the Tauri app's notifier. On Linux GPUI's backend already builds
+# it; Windows and macOS add its toast and NSUserNotification halves, as the Tauri app ships them.
+notify-rust = "4"
+# The login entry (autostart.rs): the crate under the Tauri app's autostart plugin, in a version that
+# quotes the path. Both apps write the one entry, named `limusic`.
+auto-launch = "0.6.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without wayland/x11 Linux gets a headless platform: the process runs and no window appears.
@@ -63,12 +68,15 @@ zbus = "5"
 # async-io, never ksni's default tokio: that turns on zbus's tokio feature for the whole app, and
 # GPUI's own portal calls, made off any tokio runtime, then panic.
 ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
-# close_range for the restarted copy after an update (update.rs). Already in the tree.
-libc = "0.2"
 # Global hotkeys on Wayland (hotkeys.rs, D104): the desktop's GlobalShortcuts portal, on the ashpd
 # GPUI's Linux backend already builds. async-io, never its default tokio (the tray's reason above).
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-util = { version = "0.3", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# close_range for the restarted copy after an update (Linux) and the hand-over's wait on a pid
+# (Linux and macOS), both in update.rs. Already in the tree.
+libc = "0.2"
 
 # The Tauri app's single-instance mutex and window on Windows (main.rs), as its plugin claims them.
 [target.'cfg(windows)'.dependencies]
@@ -81,20 +89,35 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    # The AppUserModelID song notifications are filed under (notify.rs).
+    "Win32_System_Registry",
     "Win32_System_Threading",
     # ReleaseCapture, for the mini player's window move (ui/mini.rs).
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# The taskbar thumbnail toolbar (taskbar.rs): ITaskbarList3 is COM, which windows-sys lacks. The
-# version GPUI's Windows backend already pulls in, as the Tauri app uses.
+# The taskbar thumbnail toolbar (taskbar.rs) and shortcuts (takeover.rs): COM, which windows-sys
+# lacks. The version GPUI's Windows backend already pulls in.
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    # IShellLinkW::GetPath, for the shortcuts takeover.rs and appicon.rs change.
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# The tray off Linux (tray.rs): the crate under the Tauri app's Windows and macOS tray. Linux keeps
+# ksni (D55); without default features this pulls no GTK.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+# The Dock's icon while the app runs (appicon.rs). Already built for GPUI's macOS backend.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 # The exe's icon (build.rs). Already built for GPUI's own manifest, so nothing new.
 [target.'cfg(windows)'.build-dependencies]
@@ -104,6 +127,12 @@ embed-resource = "3"
 # `font-kit` is what lays out and rasterises text on macOS. Without it the platform compiles and
 # draws, but logs "no text will be rendered" and every label comes out blank.
 gpui_platform = { package = "gpui-fast-platform", version = "=0.1.15", features = ["font-kit"] }
+
+# The text systems by themselves, for bidi_tests.rs: GPUI's own copies, nothing new.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_windows = { package = "gpui-fast-windows", version = "=0.1.15" }
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { package = "gpui-fast-apple", version = "=0.1.15", features = ["font-kit"] }
 
 # GPUI unoptimized is too slow to judge by hand; the app's own code stays quick to rebuild.
 [profile.dev]
@@ -132,19 +161,27 @@ strip = "symbols"
 # them over.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# The kit's text fields with right-to-left text (DECISIONS.md D132): the selection is painted where
+# the characters are, and the Left and Right keys follow the text. Marked `LIMUSIC`; a kit bump
+# re-vendors it along with gpui-component.
+gpui-base = { path = "vendor/gpui-base" }
 # GPUI's wgpu layer with Vulkan alone at start, GL only as the fallback (DECISIONS.md D78): GL's EGL
 # probe loaded Mesa and LLVM for nothing, about 50 MB. Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 # GPUI's Linux backend with fixed-size windows on Wayland (DECISIONS.md D92): a window that is not
-# resizable sends its size as its min and max, so tiling compositors float the mini player. Marked
-# `LIMUSIC`; a GPUI bump re-vendors it.
+# resizable sends its size as its min and max, so tiling compositors float the mini player. Also a
+# window's own icon, on X11 and Wayland (D147). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast-linux = { path = "vendor/gpui-fast-linux" }
 # GPUI's Windows backend with a pen or a finger fed to GPUI's touch recognizer (DECISIONS.md D94):
-# left as mouse messages, a pen or finger drag scrolled nothing. Marked `LIMUSIC`; a GPUI bump
+# left as mouse messages, a pen or finger drag scrolled nothing. Also right-to-left text laid out
+# from the right (D131): Arabic and Hebrew were drawn backwards. Marked `LIMUSIC`; a GPUI bump
 # re-vendors it.
 gpui-fast-windows = { path = "vendor/gpui-fast-windows" }
 # GPUI itself with a zoom (DECISIONS.md D103): `Window::set_zoom` multiplies the platform's scale
 # factor, so the whole window draws larger at the screen's resolution, and turns the platform's
-# pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Marked
-# `LIMUSIC`; a GPUI bump re-vendors it.
+# pointer positions, window sizes and IME boxes into and out of the zoomed pixels. Also
+# `Window::set_icon` (D147). Marked `LIMUSIC`; a GPUI bump re-vendors it.
 gpui-fast = { path = "vendor/gpui-fast" }
+# The media keys' crate on Linux (MPRIS) without its 10 ms poll: 100 wakeups a second for as long as the
+# app ran, playing or not (DECISIONS.md D144). Marked `LIMUSIC`.
+souvlaki = { path = "vendor/souvlaki" }

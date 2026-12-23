@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{now_secs, Db};
@@ -31,6 +31,24 @@ pub const FORMAT: &str = "limusic-backup";
 /// empty map and wipe the webview's look with, so it refuses it as too new instead.
 pub const VERSION: u32 = 2;
 pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
+
+/// `keys` out of a WebKit localStorage file, as the web app read them back: one SQLite table, its
+/// values UTF-16. Read only, so the webview's own copy is never touched.
+pub fn webkit_storage(file: &Path, keys: &[&str]) -> rusqlite::Result<BTreeMap<String, String>> {
+    let conn = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT value FROM ItemTable WHERE key = ?1")?;
+    let mut out = BTreeMap::new();
+    for key in keys {
+        let value = stmt.query_row([key], |r| r.get::<_, Vec<u8>>(0)).optional()?;
+        let Some(value) = value else { continue };
+        let units: Vec<u16> =
+            value.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        if let Ok(value) = String::from_utf16(&units) {
+            out.insert((*key).to_owned(), value);
+        }
+    }
+    Ok(out)
+}
 
 /// Settings the Tauri app's webview is allowed to read *and write*. Session/auth material
 /// (`session_cookie`, `selected_identity_json`, `data_sync_id`, `account_json`,
@@ -79,7 +97,10 @@ pub const UI_SETTINGS: [&str; 34] = [
 /// carried as `SettingsPart::native`. An allow list like the rest, so a row it adds later is
 /// neither carried nor deleted until it is named here; `native/` has a test that fails on any
 /// `native_` key named in neither this list nor `NATIVE_INTERNAL_KEYS`.
-pub const NATIVE_KEYS: [&str; 42] = [
+pub const NATIVE_KEYS: [&str; 71] = [
+    "native_ai_filter",
+    "native_ai_marked",
+    "native_ai_allowed",
     "native_theme",
     "native_mode",
     "native_accent",
@@ -91,10 +112,19 @@ pub const NATIVE_KEYS: [&str; 42] = [
     "native_tabbed_player",
     "native_classic_player",
     "native_player_album",
+    "native_cover_lyric",
+    "native_cover_lyric_romanized",
     "native_empty_click_player",
+    "native_open_player_on_play",
+    "native_artwork_background",
+    "native_blur_playlist_header",
+    "native_now_playing_pill",
     "native_lyrics_size",
     "native_lyrics_romanized",
     "native_lyrics_translated",
+    "native_lyrics_fill",
+    "native_lyrics_accent",
+    "native_lyrics_guess",
     "native_lyrics_editor_speed",
     "native_lyrics_editor_offset",
     "native_lyrics_editor_readings",
@@ -107,12 +137,22 @@ pub const NATIVE_KEYS: [&str; 42] = [
     "native_sidebar_pins",
     "native_sidebar_sort",
     "native_sidebar_shut",
+    "native_hide_liked",
+    "native_hide_on_repeat",
+    "native_sidebar_folders_open",
+    "native_sidebar_order",
+    "native_sidebar_shown",
+    "native_sidebar_hidden",
     "native_theater_lyrics",
     "native_theater_queue",
     "native_theater_clock",
     "native_theater_clock_side",
     "native_theater_clock_format",
     "native_library_view",
+    "native_see_all_view",
+    "native_see_all_sort",
+    "native_folder_view",
+    "native_folder_sort",
     "native_library_sort_albums",
     "native_library_sort_artists",
     "native_library_sort_playlists",
@@ -122,18 +162,36 @@ pub const NATIVE_KEYS: [&str; 42] = [
     "native_hotkeys",
     "native_hotkey_osd",
     "native_zoom",
+    "native_home",
+    "native_skip_back",
+    "native_skip_forward",
+    "native_playlist_suggestions_hidden",
+    "native_saved",
+    "native_shortcuts",
+    "native_folders",
 ];
 
 /// The native app's rows that are where it got to or a cache, never carried: recent searches and
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
-/// the version it last ran as.
-pub const NATIVE_INTERNAL_KEYS: [&str; 6] = [
+/// the version it last ran as, the sound output picked, which names this computer's hardware,
+/// which app takes the classic app's launches and from where (D119), a path on this computer,
+/// whether it ran well enough here to retire the classic app (Windows), when it took over the
+/// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
+/// picked app icon this computer's shortcuts were given.
+pub const NATIVE_INTERNAL_KEYS: [&str; 13] = [
+    "native_ai_checked_at",
+    "native_front",
+    "native_exe",
+    "native_ran",
     "native_recents",
     "native_recent_searches",
     "native_last_playlist",
     "native_queue_art",
     "native_mood_art",
     "native_last_version",
+    "native_audio_device",
+    "native_classic_carried",
+    "native_app_icon_worn",
 ];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the
@@ -189,12 +247,14 @@ const CONNECTION_KEYS: [&str; 7] = [
     "lt_server_url",
 ];
 
-/// Settings rows that are a way back into an account. `device_link` holds a pairing secret, and
-/// `active_account` is the pointer into the `accounts` rows, which are cookies themselves.
+/// Settings rows that are a way back into an account. `active_account` is the pointer into the
+/// `accounts` rows, which are cookies themselves.
 /// `account_selection_pending` goes with them because it belongs to the identity: the app clears
 /// it together with the others (`Db::clear_auth_identity`), and a stale one would hold back the
-/// restored account's channel.
-const CREDENTIAL_KEYS: [&str; 11] = [
+/// restored account's channel. `device_link` is in no section: its device id names this computer
+/// to the others, and a second computer restored from the file joined as this one, so neither
+/// listed the other (#1010).
+const CREDENTIAL_KEYS: [&str; 10] = [
     "session_cookie",
     "selected_identity_json",
     "data_sync_id",
@@ -204,7 +264,6 @@ const CREDENTIAL_KEYS: [&str; 11] = [
     "lastfm_session_key",
     "listenbrainz_token",
     "limusic_token",
-    "device_link",
     "account_selection_pending",
 ];
 
@@ -596,11 +655,12 @@ pub fn restore(db: &Db, b: &Backup, kinds: &[String]) -> Result<Restored, String
             conn.execute("DELETE FROM listens", [])?;
             conn.execute("DELETE FROM listen_songs", [])?;
             for l in &h.listens {
-                // A file from before `listens_play` can hold the same play twice: keep the longest.
+                // A file from before `listens_play` or `listens_received` can hold the same play
+                // twice: keep the longest.
                 conn.execute(
                     "INSERT INTO listens(id, video_id, played_at, secs, origin)
                      VALUES(?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(origin, video_id, played_at) DO UPDATE SET secs = max(secs, excluded.secs)",
+                     ON CONFLICT DO UPDATE SET secs = max(secs, excluded.secs)",
                     params![l.id, l.video_id, l.played_at, l.secs, l.origin],
                 )?;
             }
@@ -838,6 +898,25 @@ mod tests {
             "a proxy address can hold a password, so it stays behind"
         );
         assert!(text.contains("42"), "an ordinary preference goes along");
+    }
+
+    #[test]
+    fn the_device_link_stays_on_its_computer() {
+        let source = db();
+        source.set_setting("device_link", r#"{"device_id":"theirs"}"#);
+        let text =
+            serde_json::to_string(&export(&source, &kinds(), Some(BTreeMap::new())).unwrap())
+                .unwrap();
+        assert!(!text.contains("theirs"), "the link stays behind");
+
+        let target = db();
+        target.set_setting("device_link", r#"{"device_id":"mine"}"#);
+        let mut b = parse(&text).unwrap();
+        // A file from an older release still carries one.
+        let old = b.credentials.as_mut().unwrap();
+        old.values.insert("device_link".into(), r#"{"device_id":"theirs"}"#.into());
+        restore(&target, &b, &kinds()).unwrap();
+        assert_eq!(target.get_setting("device_link").as_deref(), Some(r#"{"device_id":"mine"}"#));
     }
 
     #[test]

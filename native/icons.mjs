@@ -1,6 +1,5 @@
-// Export HugeIcons as SVG files for the native app, drawn the way the web UI draws them: outline,
-// stroke 2 (layout.css), no fill. Run from `ui/` so the package resolves:
-//   cd ui && node ../native/icons.mjs PlayIcon PauseIcon ...
+// Export HugeIcons as SVG files for the app: outline, stroke 2, no fill.
+//   cd native && pnpm install && node icons.mjs PlayIcon PauseIcon ...
 // Writes native/assets/icons/<Name>.svg. Add a name here, commit the file it writes.
 // `<Name>:fill` writes `<Name>Fill.svg`, filled as well as stroked: the web UI's `fill-current`
 // on a lit icon (a liked heart). `<Name>:flip` writes `<Name>Flip.svg`, turned half a turn (the
@@ -8,8 +7,7 @@
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 
-// Resolved from the working directory (ui/), not from this file.
-const icons = createRequire(process.cwd() + '/')('@hugeicons/core-free-icons');
+const icons = createRequire(import.meta.url)('@hugeicons/core-free-icons');
 
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 for (const arg of process.argv.slice(2)) {
