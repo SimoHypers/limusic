@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use gpui::Focusable as _;
 use gpui::{
-    anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, App, Context, Entity,
-    EventEmitter, FontWeight, Global, Hsla, ImageSource, MouseButton, Window,
+    anchored, deferred, div, img, prelude::*, px, Anchor, AnyElement, AnyView, App, Context,
+    Entity, EventEmitter, FontWeight, Global, Hsla, ImageSource, MouseButton, StyleRefinement,
+    Window,
 };
 use gpui_base::ElementExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -859,7 +860,15 @@ impl Shell {
                                 palette::toggle,
                             ))
                         })
-                        .when(!folded, |d| d.child(search)),
+                        // Cached: a text field writes to its own state as it draws, which counts as a
+                        // change for a view that is not, and built the field again on every frame
+                        // anything in the window moved.
+                        .when(!folded, |d| {
+                            d.child(
+                                AnyView::from(search)
+                                    .cached(StyleRefinement::default().size_full()),
+                            )
+                        }),
                 )
                 .children(discord)
                 .children(lastfm)
