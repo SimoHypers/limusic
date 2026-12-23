@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, App, Context, Entity, FocusHandle, Focusable,
-    FontWeight, Subscription, Window,
+    FontWeight, Global, Subscription, Window,
 };
 use gpui_base::actions::{Cancel, Confirm};
 use gpui_component::button::ButtonVariants as _;
@@ -764,6 +764,16 @@ struct Outcome {
     error: Option<String>,
 }
 
+/// The songs last sent to a playlist, whichever dialog, menu or drop sent them, as [`sent_id`]: the
+/// selection they came from is done with.
+pub(super) struct Sent(pub u64);
+
+impl Global for Sent {}
+
+pub(super) fn sent_id(songs: &[SongItem]) -> u64 {
+    motion::hash(songs.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>())
+}
+
 /// Add them and say what happened (`addSongsToPlaylists`): every ticked playlist, one after the
 /// other, and one toast for the batch. What went in moves the playlist's count where the sidebar
 /// and the cards read it.
@@ -777,6 +787,7 @@ pub(super) fn add(
     if let Some(last) = targets.last() {
         nav::state(cx).db.set_setting(LAST_PLAYLIST, &last.id);
     }
+    cx.set_global(Sent(sent_id(&songs)));
     let total = targets.len();
     let count = songs.len();
     let name = if total == 1 { targets[0].title.clone() } else { String::new() };

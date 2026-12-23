@@ -52,14 +52,14 @@ the pinned crate.
 | `<Input>` | Kit `Input` over an `Entity<InputState>`, one line sized `min_h`, never `h` (D41) |
 | Dialog, dropdown, switch, select, tooltip | `widgets::dialog` (centred fade-slide, every dialog, D49; the Ctrl+K palette alone sits a third of the way down, as the web's, `palette::toggle`), its Cancel and action as `widgets::dialog_footer`, `PopupMenu`, `Switch`, `.tooltip()` (D8). A dropdown or picker in a Settings row is a kit `Popover` (`Settings::select`). Look in the vendored kit before building anything |
 | Settings row | `settings::rows::Row` in a `Section`, plus its entry in `settings/search.rs` (a test enforces it, D49). State that outlives a draw (slider, field) is made in `Settings::new`. A block drawn in place of a card reports its place with `rows::place` so search can land on it; something over a card goes in `Section::above`. A control wider than a toggle (keys and buttons) adds `.wraps()`: it drops under the text once the text would get under 180 px (rule 18) |
-| Range input (seek, volume) | `widgets::range`; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
+| Range input (seek, volume) | `widgets::range`; over a picture `range_in` with the colour it fills with there, white where the accent could match the picture; under Material You the bar, mini player and theater draw the seek as `ui::wave`, a cached view of its own (D130) |
 | shadcn `<Slider>` (Settings, effects, the editor's speed) | `widgets::slider`: the same as `range` until Material You draws its thicker track and pill thumb (D130) |
 | A setting of the native app's own (a `native_` key) | Named in core's `backup::NATIVE_KEYS` when it is a preference a backup should carry, `NATIVE_INTERNAL_KEYS` when it is where the app got to or a cache; a test fails on one in neither (D97) |
 | A lyric setting (`LyricsSourcesSettings`, whole lines, the cover line's reading) | How lyrics draw: a field of `lyrics::Prefs`, set with `cx.set_global` so every lyrics view and the cover line follow, its control in the footer's display popover (`Footer::display`: text size, Highlight `Fill`, accent, guessed timing), never a Settings row (D115); the player's layout (the cover line on or off): `Panels`. The sources list is `settings/sources.rs`. `EnhancedLyricsSettings` is not ported (D114) |
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
-| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
+| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -94,7 +94,7 @@ the pinned crate.
 | A card the engine names in English (On Repeat, a playlist on this machine: "12 songs") | `model::relabel` as it enters `Library` (`apply_playlists`, `set_local`), the way the web's `api.ts` rewords it; never at draw time (D108) |
 | A playlist file (`.m3u`, `.m3u8`) | `playlists::pick_file` / `import_file` (offline, the engine's `m3u`), `is_playlist_file` for a drop; export from the page's ⋮ (`playlists::owner_items`) (D108) |
 | A list's sort (`$lib/sort`) | `ui/sort.rs`: `sort::order` for what is ordered here, `persisted`/`stored_exactly` for what YouTube keeps; rows are `Row::Track(place in the list)` built in `order()`, so ticks and removes keep working under a sort |
-| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages) |
+| Track selection (`trackSelection`, `TrackSelectButton`, `TrackSelectionBar`) | `select::Selection` (by the song's place in the page's list), `select::toggle_button`, `select::bar`; rows draw their box from `RowOpts.select`, and `on_play` gets the `ClickEvent` for Shift (album and playlist pages). In a narrow column (the queue, `QueueList::select_tools`) the actions take the place of the column's own row of buttons, never `select::bar`: at 320 px that one wraps into three rows over the list. A list that changes under its ticks moves them with `Selection::remap`, fades included. A row takes `Selection::tick(row, above, below, shown)`, which joins ticked neighbours into one shape. Remove is `select::remove_button` (the icon grows into its question), a row of buttons that comes and goes is `select::unfold` |
 | Cover `<img>` | `widgets::cover` / `cover_src(song, want_px)` (square art), `thumb(url, px)` for Google sizes, `covers::net_at(url, w, h)` for any other picture off the network (rule 13). Never `img(path)` or `img(url)` (D18, D51) |
 | A cover that changes with the song | `motion::crossfade`, never a bare `img` (D27) |
 | Picture filling a box | `detail::backdrop_img` (private to detail.rs: make it `pub(super)` to reuse) or a `room::wash` bake. Never `img().size_full()` with a percentage height (D40) |
@@ -104,6 +104,7 @@ the pinned crate.
 | `focus-visible:ring-*` (a focus ring) | Nothing to add: the kit's controls tint a field's border and show a 1 px line on keyboard focus; no halo, ever (D74) |
 | A keyboard shortcut | A `Shortcut` variant in `ui/keys.rs` and its row in the list, never another key listener (D46) |
 | A system-wide key (`hotkeys.svelte.ts`, `GlobalHotkeysSettings.svelte`) | A `ui::hotkeys::Action`: `fire` runs it through the in-app shortcut's code and the card (`osd.rs`) says what it did; its key lives in `native_hotkeys` unless core's `HotkeyAction` already names it, which never grows (D104) |
+| The app's own logo in the app, or a new window | `img(crate::appicon::logo())`, never the bundled picture: the listener may have picked their own (D147). A window that opens calls `crate::appicon::dress(window)` and takes `crate::APP_ID` as its `app_id` |
 | `t('key')` | `use crate::i18n::t;` `t("key")` (`tf` for arguments). New keys go in `locales/en.json`; a test holds native to it |
 | The app's name where it says which app this is (a window title, About, the tray, a notification) | `crate::APP_NAME`; never a literal, never `t()`. The sidebar's wordmark is the brand and stays Limusic (D121) |
 | `Intl.DateTimeFormat`, `toLocaleDateString` | `stats::Dates`: chrono's `format_localized` in the app's language, each language's order from a table (D53) |
@@ -124,6 +125,7 @@ the pinned crate.
 | Starting or queueing songs from a page with a picture | `queue::remember_art(name, picture, cx)` beside `play_tracks`, `play_next` or `add_to_queue`, with the name it passes as `source_name` or `from` (D64) |
 | A repeat button | `bar::repeat_step(&repeat)`: icon, next mode, label (D64) |
 | A player bar control | Grouped by kind (D72): a mode that stays on is `bar::mode` (primary + dot), a view it opens is `bar::view_chip` in the views' well, anything with an app-wide key wraps in `bar::hint(id, label, Some(keys), el)` (the kit's key chip in the tooltip) |
+| Something that runs for a while and ends by itself (the sleep timer) | Its entry is in the ⋮ menu, ticked while it runs, and the bar shows a pill only then (`sleep::pill`), over the song's length and out of the flow; its panel is one view (`sleep::Panel`), in a dialog from the menu and in a popover from the pill (D145) |
 | The sidebar's width in a page's sums (240 before D73) | `sidebar::width(window)`, or `sidebar::width_in(w)` from a window width: 64 on the rail (D73) |
 | Something new in the sidebar: a link, a section, a button | A `Link` or a row of `TOOLS` in `sidebar/layout.rs`, or a `Part`, drawn only while `arranged.shows(key)`: Customize sidebar lists it by itself (D138) |
 | A dialog whose changes show in the window behind it | `Dialog::overlay_dim(0.35)` (a kit patch): the usual dim is 80% black (D138) |
@@ -172,7 +174,10 @@ the pinned crate.
    which kills its listeners (D29). `motion::reveal` is for non-interactive things only. An element
    styled by `group_hover` has an `.id()`.
 7. **A view notifies only when what it draws changed** (D27). An observer that notifies on every
-   playback tick redraws its view four times a second.
+   playback tick redraws its view four times a second. A text field that stays on screen outside a
+   page goes in a cached view (`AnyView::cached`): it changes its own state as it draws, so uncached
+   it is built again on every frame anything moves. Nothing `render` calls parses a file or a
+   stylesheet: read it once and keep it (D144).
 8. **No literal colours, strings or other icon sets** (D7). Tokens from the theme, words from
    `t()`, icons from HugeIcons through `icons.mjs`. A kit control that looks off is fixed once in
    `theme::apply`'s config, never per screen (D11).
@@ -219,8 +224,8 @@ the pinned crate.
     engine is gpui-fast: a view whose inputs did not change is drawn from the last frame, and it
     sees an entity change only through `entity.update(..)` with a notify. A `RefCell` or `Cell`
     reached through `read(cx)` and changed in place leaves the screen showing the old state until
-    a hover or scroll redraws it. `GPUI_SCROLL_LAYERS=0` turns gpui-fast's scroll layers off for a
-    run, to tell whether a scroll glitch is theirs.
+    a hover or scroll redraws it. gpui-fast's scroll layers are off (D144); `GPUI_SCROLL_LAYERS=1`
+    turns them on for a run.
 18. **Every translated word has somewhere to go when it runs long.** GPUI takes a text's minimum
     width as its whole line, not the web's longest word (`fast/layout.rs` measures min-content
     unwrapped), so text beside anything in a flex row never shrinks: it runs under the control
@@ -254,7 +259,9 @@ the pinned crate.
     `resize` are already zoomed: never size a layout from `window.bounds().size`, which is the
     window on screen. A new window grows its `WindowOptions` size by `zoom::drawn` and calls
     `set_zoom` when it opens (the mini player does). Check a new screen at a zoom above and below
-    100% too: a fixed `px` height that relied on the window's real size shows it first.
+    100% too: a fixed `px` height that relied on the window's real size shows it first. Things that
+    fill a width exactly go in `grid().grid_cols(n)`, never `flex_wrap()`: at 90% their sizes round to
+    a pixel more than the width and the last one drops to a row of its own (#1025).
 22. **A list of the library's playlists, the recents or Home's feed drops what `model::hidden`
     names** (D123): Liked Music and On Repeat once Settings hides them. `home::recents` already
     does; a list read once and kept compares `model::hiding()` in its library observer and reads
@@ -339,6 +346,9 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   registered inside another one therefore runs after that frame has drawn (the cover sweep, D51).
 - **After freeing big buffers (frames, GL contexts), call `malloc_trim(0)` on glibc.** Without it
   the process grew about 40 MB per video and never shrank (D44).
+- **A menu entry with an icon never draws its tick on the left**, the kit's default side: the icon
+  takes the tick's place. A menu mixing the two calls `menu.check_side(Side::Right)` (the player's ⋮
+  menu, D145).
 - **`.dropdown_menu_with_anchor(..)` returns `DropdownMenuPopover<Button>`**, not `Button`: a
   helper returning it says `impl IntoElement` (2026-12-04).
 - **Settings keys are `native_snake_case`, never `a.b`.** A `"search.recent"` literal looks like a
@@ -390,6 +400,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   client-decorated window with a shadow and resize edges, which eat a small card. Without it the
   window sets its own rem size (`window.set_rem_size(theme.font_size)`) and font, and has no
   `push_notification` or `open_dialog`: toasts go to the main window. Tooltips need no `Root`.
+- **What draws over what is the `deferred` priority**, lowest first: the page (not deferred), a plain
+  `deferred` (0), dialogs (10, the newest last), toasts while a dialog is up (99), menus and popovers
+  (100), tooltips (200). Something not deferred is under every dialog wherever it sits in the tree:
+  toasts were, until 2026-12-23. Defer only while it is needed, a deferred draw makes gpui-fast
+  rebuild the views around it.
 - **On Wayland a GPUI window is fixed-size only when `is_resizable` is false** (the vendored Linux
   backend, D92): the published one sends the GPU's texture limit as every window's max size, so
   Hyprland and sway tile a small window across half the screen. A fixed-size window floats there
@@ -818,6 +833,12 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   view calls `ListState::remeasure_items` over the moving rows each frame, then once more when they
   stop.** The list keeps the height it measured last: a row left at 98% stays 51 px. A row that
   folds away stays in the list until its fold ends (`sidebar/tree.rs`, D124).
+- **Rows of a `uniform_list` that change places: the ones that kept their order glide, the rest fade
+  in where they land** (`queue::in_order`, `Shift`). Every row gliding makes the ones that went past
+  others cross them, text over text. Set the scroll to where the new list ends before measuring how
+  far a row travels, or a shorter list jumps under the glide (queue, 2026-12-23).
+- **Look at a transition ten times slower before calling it done.** At speed, a tint fading on the
+  wrong row and icons cut in half as they slid open both passed for fine (queue, 2026-12-23).
 - **`motion::crossfade` only fades the new layer in, over the old one at full strength.** A
   picture switched off (`None`) drawn as an empty `div` leaves the old one up for the whole fade,
   then gone at once; draw the background colour there instead and it fades out (the player's
@@ -890,3 +911,13 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
 - **A touch drag is offered before the tap is known.** Claiming `TouchDragEvent` at `Started` takes the
   tap too: on `Ended` with no travel, run the row's click yourself (`touch_layer` in
   `detail/reorder.rs`, 2026-12-22).
+- **What a Wayland window sets on its toplevel waits for the next commit.** An icon is
+  double buffered: after `Window::set_icon` outside a draw, call `cx.refresh_windows()`, or nothing
+  shows until something else redraws (D147, 2026-12-23).
+- **A picture scaled with its alpha apart gets a dark outline**: clear pixels are mostly black, and
+  the filter mixes them in. `appicon::fit` multiplies the colour by its alpha first (2026-12-23).
+- **`ListState::reset` is for a list that starts over.** It goes back to the top, so a queue reset for
+  each row that left threw its reader there on every decision. Tell the list what changed with
+  `splice`. When rows leave and come in at several places at once (a poll), splice each one: one
+  splice across all of them moves the reader to its start (`relist` in `review/model.rs`),
+  and a row put in at the very top needs a `scroll_to` back to 0 to be seen (2026-12-23).

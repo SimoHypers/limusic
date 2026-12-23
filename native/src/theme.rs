@@ -3,9 +3,10 @@
 //! next build. Never a color literal in a view.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 use gpui::{px, App, Global, Hsla, Pixels, SharedString};
 use gpui_component::{oklch, Theme, ThemeConfig, ThemeMode};
@@ -98,40 +99,52 @@ fn alpha(c: Hsla, a: f32) -> Hsla {
     Hsla { a: c.a * a, ..c }
 }
 
-/// The `--name: value` lines of the rule whose selector is exactly `selector`, in order. A rule
-/// can be split across two blocks with the same selector (`.dark` is): both count.
-fn rule<'a>(selector: &str, out: &mut Vec<(&'a str, &'a str)>, css: &'a str) {
-    let mut lines = css.lines();
+/// The hover wash of rows, cards and menu items: a tenth of the accent over `bg`. The neutral presets
+/// (AMOLED, Caffeine, Breeze) have one so near their background that a tenth of it cannot be seen;
+/// the text's colour washes there.
+fn hover_wash(accent: Hsla, bg: Hsla, fg: Hsla) -> Hsla {
+    let (a, b) = (accent.to_rgb(), bg.to_rgb());
+    let apart = (a.r - b.r).abs().max((a.g - b.g).abs()).max((a.b - b.b).abs());
+    alpha(if apart < 0.2 { fg } else { accent }, 0.1)
+}
+
+/// A `--name: value` pair of theme.css.
+type Token = (&'static str, &'static str);
+
+/// The `--name: value` lines of every rule in theme.css, in order, by its exact selector. A rule
+/// can be split across two blocks with the same selector (`.dark` is): both count. Read once: the
+/// file is part of the build, and the Appearance page asks for every preset each time it draws.
+static RULES: LazyLock<HashMap<&'static str, Vec<Token>>> = LazyLock::new(|| {
+    let mut rules: HashMap<_, Vec<Token>> = HashMap::new();
+    let mut lines = CSS.lines();
     while let Some(line) = lines.next() {
-        if line.trim_end() != format!("{selector} {{") {
-            continue;
-        }
-        for line in lines.by_ref() {
-            let line = line.trim();
-            if line.starts_with('}') {
-                break;
-            }
-            if let Some((name, value)) =
-                line.strip_prefix("--").and_then(|l| l.trim_end_matches(';').split_once(':'))
-            {
-                out.push((name.trim(), value.trim()));
-            }
-        }
+        let Some(selector) = line.trim_end().strip_suffix(" {") else { continue };
+        // A copy of the iterator, so a rule nested in this one is read too.
+        let block = lines.clone().map(str::trim).take_while(|line| !line.starts_with('}'));
+        rules.entry(selector).or_default().extend(block.filter_map(|line| {
+            let (name, value) = line.strip_prefix("--")?.trim_end_matches(';').split_once(':')?;
+            Some((name.trim(), value.trim()))
+        }));
     }
+    rules
+});
+
+/// The tokens of the rule whose selector is exactly `selector`.
+fn rule(selector: &str) -> &'static [Token] {
+    RULES.get(selector).map_or(&[], Vec::as_slice)
 }
 
 /// Every token of `preset` in `dark` or light, in the order the CSS cascade applies them (a later
 /// one wins): the default palette, `.dark`, the preset, the preset's dark block.
-fn tokens(preset: &str, dark: bool) -> Vec<(&'static str, &'static str)> {
-    let mut out = Vec::new();
-    rule(".theme-default", &mut out, CSS);
+fn tokens(preset: &str, dark: bool) -> Vec<Token> {
+    let mut out = rule(".theme-default").to_vec();
     if dark {
-        rule(".dark", &mut out, CSS);
+        out.extend(rule(".dark"));
     }
     if preset != "default" {
-        rule(&format!(".theme-{preset}"), &mut out, CSS);
+        out.extend(rule(&format!(".theme-{preset}")));
         if dark {
-            rule(&format!(".dark.theme-{preset}"), &mut out, CSS);
+            out.extend(rule(&format!(".dark.theme-{preset}")));
         }
     }
     out
@@ -646,10 +659,9 @@ pub fn split_dot(bg: Hsla, primary: Hsla, side: Pixels, ring: Hsla) -> gpui::Div
 
 /// The storage bar's five kinds (`--storage-N`): fixed hues in every theme, a step apart in dark.
 pub fn storage(dark: bool) -> Vec<Hsla> {
-    let mut out = Vec::new();
-    rule(":root", &mut out, CSS);
+    let mut out = rule(":root").to_vec();
     if dark {
-        rule(".dark", &mut out, CSS);
+        out.extend(rule(".dark"));
     }
     (1..=5)
         .filter_map(|i| {
@@ -756,7 +768,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
     if art.is_some() && !material {
         // The artwork's fills over whichever preset (`.art-tint` in layout.css).
         let light = "html.art-tint:not(.dark):not(.theme-amoled)";
-        rule(if art_dark { "html.art-tint.theme-amoled" } else { light }, &mut all, CSS);
+        all.extend(rule(if art_dark { "html.art-tint.theme-amoled" } else { light }));
     }
     let get = |name: &str| all.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let set = inline(preset, get("hue").and_then(|h| h.parse().ok()), &custom, art);
@@ -785,7 +797,7 @@ pub fn apply(preset: &str, dark: bool, cx: &mut App) {
         (c("background"), c("foreground"), c("secondary"), c("muted"), c("input"));
     let primary = accent.unwrap_or_else(|| c("primary"));
     let primary_fg = accent.map_or_else(|| c("primary-foreground"), on_accent);
-    let wash = alpha(accent.unwrap_or_else(|| c("accent")), 0.1);
+    let wash = hover_wash(accent.unwrap_or_else(|| c("accent")), bg, fg);
     let mut cfg = ThemeConfig::default();
     cfg.name = preset.into();
     cfg.mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
@@ -901,6 +913,26 @@ mod tests {
         assert!((alpha(border, 0.6).a - 0.06).abs() < 1e-6);
     }
 
+    /// Over every preset's page, the hover moves some channel by at least 5 steps of 255: AMOLED's
+    /// moved 3 (#1027).
+    #[test]
+    fn a_hovered_row_can_be_seen_in_every_preset() {
+        for (id, _) in PRESETS {
+            for dark in [false, true] {
+                let all = tokens(id, dark);
+                let vars = Vars { tokens: &all, set: &[] };
+                let c = |name: &str| vars.color(name).unwrap();
+                let bg = c("background");
+                let lit = bg.blend(hover_wash(c("accent"), bg, c("foreground"))).to_rgb();
+                let bg = bg.to_rgb();
+                let moved = [(lit.r, bg.r), (lit.g, bg.g), (lit.b, bg.b)]
+                    .iter()
+                    .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+                assert!(moved * 255. >= 5., "{id} dark={dark}: {}", moved * 255.);
+            }
+        }
+    }
+
     #[test]
     fn presets_read_out_of_layout_css() {
         let get = |preset: &str, dark: bool, name: &str| {
@@ -935,8 +967,7 @@ mod tests {
     #[test]
     fn artwork_fills_read_out_of_layout_css() {
         for sel in ["html.art-tint.theme-amoled", "html.art-tint:not(.dark):not(.theme-amoled)"] {
-            let mut out = Vec::new();
-            rule(sel, &mut out, CSS);
+            let out = rule(sel);
             let get = |name: &str| out.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
             for name in ["background", "card", "popover", "muted", "sidebar"] {
                 let v = get(name).unwrap_or_else(|| panic!("{sel} {name}"));

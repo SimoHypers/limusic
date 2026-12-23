@@ -10,6 +10,8 @@ rustypipe_reports/
 /libmpv/
 # icons.mjs and fonts.py
 /native/node_modules/
+# What the old web app leaves in a checkout from before it went
+/ui/
 # Local tool state
 /.freebuff/
 
@@ -21,7 +23,6 @@ rustypipe_reports/
 # Local design notes & tooling — kept out of the public repo
 /context/
 /progress/
-/ui/perf/
 /spikes/
 /.agents/
 /.claude/

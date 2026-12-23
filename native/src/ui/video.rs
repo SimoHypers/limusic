@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, prelude::*, px, App, Bounds, Context, Corners, Div, Entity, MouseButton, Pixels,
-    RenderImage, Window,
+    canvas, div, prelude::*, px, App, Bounds, Context, Corners, DevicePixels, Div, DynamicTexture,
+    Entity, MouseButton, Pixels, Window,
 };
 use gpui_component::ActiveTheme as _;
 use innertube::SongItem;
@@ -33,8 +33,8 @@ use crate::i18n::t;
 use crate::model::{Playback, Queue};
 use crate::theme;
 
-/// Frames arriving while nothing has painted the picture for this long mean the window is not
-/// drawing (minimized, hidden): mpv stops decoding until it paints again.
+/// Frames arriving for this long with none of them painted mean the window is not drawing (minimized,
+/// hidden): mpv stops decoding until it paints again.
 const UNSEEN: Duration = Duration::from_secs(1);
 
 /// What the player view knows about the video, beside the playback model.
@@ -148,7 +148,7 @@ pub fn init(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let newest: Arc<Mutex<Option<Arc<RenderImage>>>> = Arc::default();
+    let newest: Arc<Mutex<Option<VideoFrame>>> = Arc::default();
     let glow: room::VideoGlow = Arc::default();
     let wake = Arc::new(tokio::sync::Notify::new());
     let (slot, w) = (newest.clone(), wake.clone());
@@ -169,7 +169,7 @@ pub fn init(
         display,
         move |f| {
             // The newest only: one the window had no time to take is never uploaded.
-            *slot.lock().unwrap() = picture(f);
+            *slot.lock().unwrap() = Some(f);
             w.notify_one();
         },
         move |f| {
@@ -226,29 +226,56 @@ pub fn on_event(videos: &Entity<Videos>, name: &str, id: Option<&str>, cx: &mut 
     }
 }
 
-/// A frame as GPUI's picture (GPUI keeps pictures as BGRA, which is what mpv's thread hands over).
-fn picture(f: VideoFrame) -> Option<Arc<RenderImage>> {
-    let img = image::RgbaImage::from_raw(f.width, f.height, f.bgra)?;
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
+/// A frame came: whether frames have come for [`UNSEEN`] with none painted. Counted from the first of
+/// them, not from the last paint: a paused picture is not painted either.
+fn overdue(unseen: &Cell<Option<Instant>>) -> bool {
+    let since = unseen.get().unwrap_or_else(Instant::now);
+    unseen.set(Some(since));
+    since.elapsed() > UNSEEN
+}
+
+/// The GPU texture a song's frames go into, one after the other, and their size.
+type Texture = (DynamicTexture, (u32, u32));
+
+/// `frame` into `texture`, or into a new one when there is none, when the size changed or when the
+/// old one went with a lost GPU device.
+fn upload(frame: &VideoFrame, texture: &mut Option<Texture>, window: &mut Window) {
+    let at = (frame.width, frame.height);
+    let size = gpui::size(DevicePixels(at.0 as i32), DevicePixels(at.1 as i32));
+    let row = frame.width * 4;
+    if let Some((t, _)) = texture.filter(|(_, was)| *was == at) {
+        let all = Bounds { origin: Default::default(), size };
+        if window.update_dynamic_texture(t, all, &frame.bgra, row).is_ok() {
+            return;
+        }
+    }
+    if let Some((old, _)) = texture.take() {
+        old.remove();
+    }
+    match window.create_dynamic_texture(size, &frame.bgra, row) {
+        Ok(t) => *texture = Some((t, at)),
+        Err(e) => tracing::warn!(error = %e, "video: no texture for the picture"),
+    }
 }
 
 /// The picture, drawn by the shell above the now-playing view at the box the stage (or
 /// fullscreen) left for it.
 pub struct Picture {
     frames: VideoFrames,
-    /// The newest frame, and when frames for the playing song started (the fade in).
-    frame: Option<Arc<RenderImage>>,
+    /// The newest frame, until it is drawn.
+    waiting: Option<VideoFrame>,
+    /// What shows, and when frames for the playing song started (the fade in).
+    texture: Option<Texture>,
     came: Instant,
     /// The last song's last frame, fading out over the new song's cover, and since when.
-    leaving: Option<(Arc<RenderImage>, Instant)>,
-    /// Pictures already handed to the GPU, dropped from its atlas once nothing draws them.
-    spent: Vec<Arc<RenderImage>>,
+    leaving: Option<(Texture, Instant)>,
     showing: Option<String>,
     /// Where the stage's box is, and where fullscreen puts the picture (window coordinates), as
     /// last laid out; `None` while there is no box.
     pub stage_at: At,
     pub full_at: At,
-    painted: Rc<Cell<Instant>>,
+    /// When the first of the frames nothing has painted came.
+    unseen: Rc<Cell<Option<Instant>>>,
     /// The room, which bakes its light from the frames while a video plays.
     pub room: gpui::WeakEntity<room::Room>,
     queue: Entity<Queue>,
@@ -277,14 +304,14 @@ impl Picture {
         let showing = playback.read(cx).now.as_ref().map(|s| s.video_id.clone());
         Picture {
             frames,
-            frame: None,
+            waiting: None,
+            texture: None,
             came: Instant::now(),
             leaving: None,
-            spent: Vec::new(),
             showing,
             stage_at: Rc::default(),
             full_at: Rc::default(),
-            painted: Rc::new(Cell::new(Instant::now())),
+            unseen: Rc::default(),
             room: gpui::WeakEntity::new_invalid(),
             queue,
             level: None,
@@ -303,39 +330,42 @@ impl Picture {
         cx.notify();
     }
 
-    /// The song changed or the picture went: what shows fades out, the next frames fade in.
+    /// The song changed: what shows fades out, the next frames fade in.
     fn leave(&mut self) {
-        if let Some(old) = self.frame.take() {
-            if let Some((older, _)) = self.leaving.replace((old, Instant::now())) {
-                self.spent.push(older);
+        self.waiting = None;
+        if let Some(old) = self.texture.take() {
+            if let Some(((older, _), _)) = self.leaving.replace((old, Instant::now())) {
+                older.remove();
             }
         }
     }
 
-    fn arrived(&mut self, frame: Arc<RenderImage>, cx: &mut Context<Self>) {
-        // Nothing has painted the picture for a while: the window is not drawing.
-        if self.painted.get().elapsed() > UNSEEN {
+    fn arrived(&mut self, frame: VideoFrame, cx: &mut Context<Self>) {
+        if overdue(&self.unseen) {
             self.frames.show(None);
         }
-        match self.frame.replace(frame) {
-            Some(old) => self.spent.push(old),
-            None => self.came = Instant::now(),
-        }
+        self.waiting = Some(frame);
         cx.notify();
     }
 
-    /// Nobody can see the picture: mpv stops decoding it, and it fades in again when it is back.
+    /// Nobody can see the picture: mpv stops decoding it, its GPU memory goes, and it fades in again
+    /// when it is back.
     pub fn hide(&mut self) {
         self.frames.show(None);
-        self.leave();
+        self.waiting = None;
+        for (t, _) in self.texture.take().into_iter().chain(self.leaving.take().map(|(t, _)| t)) {
+            t.remove();
+        }
     }
 }
 
 impl Render for Picture {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Drawn last frame at the latest, and replaced since.
-        for old in self.spent.drain(..) {
-            let _ = window.drop_image(old);
+        if let Some(frame) = self.waiting.take() {
+            if self.texture.is_none() {
+                self.came = Instant::now();
+            }
+            upload(&frame, &mut self.texture, window);
         }
         let ease = motion::enter(cx);
         let still = motion::still(cx);
@@ -347,25 +377,26 @@ impl Render for Picture {
                 ease.sample(p)
             }
         };
-        let shown = self.frame.as_ref().map(|f| (f.clone(), part(self.came)));
-        let leaving = self.leaving.as_ref().map(|(f, at)| (f.clone(), 1. - part(*at)));
-        if leaving.as_ref().is_some_and(|(_, a)| *a <= 0.) {
-            self.spent.extend(self.leaving.take().map(|(f, _)| f));
+        let shown = self.texture.map(|(t, _)| (t, part(self.came)));
+        let leaving = self.leaving.map(|((t, _), at)| (t, 1. - part(at)));
+        if let Some((old, _)) = leaving.filter(|(_, a)| *a <= 0.) {
+            self.leaving = None;
+            old.remove();
         }
         if shown.as_ref().is_some_and(|(_, a)| *a < 1.) || self.leaving.is_some() {
             window.request_animation_frame();
         }
         let (stage, full) = (self.stage_at.clone(), self.full_at.clone());
-        let (frames, painted) = (self.frames.clone(), self.painted.clone());
-        let layer = |art: Option<(Arc<RenderImage>, f32)>| {
+        let (frames, unseen) = (self.frames.clone(), self.unseen.clone());
+        let layer = |picture: Option<(DynamicTexture, f32)>| {
             let (stage, full) = (stage.clone(), full.clone());
-            art.filter(|(_, a)| *a > 0.).map(move |(art, a)| {
+            picture.filter(|(_, a)| *a > 0.).map(move |(texture, a)| {
                 div().absolute().size_0().opacity(a).child(
                     canvas(
                         |_, _, _| {},
                         move |_, _, window, _| {
                             if let Some((b, corners)) = place(&stage, &full) {
-                                room::stretch_round(window, b, b, art.clone(), corners);
+                                let _ = window.paint_dynamic_texture_rounded(b, corners, texture);
                             }
                         },
                     )
@@ -411,7 +442,7 @@ impl Render for Picture {
                 canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        painted.set(Instant::now());
+                        unseen.set(None);
                         let sf = window.scale_factor();
                         frames.show(place(&stage, &full).map(|(b, _)| {
                             let s = b.size.scale(sf);
@@ -538,4 +569,23 @@ pub fn plate_button(
                 .text_color(gpui::white().opacity(0.7))
                 .group_hover(id, |s| s.text_color(gpui::white())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_frames_nobody_painted_count_as_unseen() {
+        let unseen = Cell::new(None);
+        // The first frame after a pause of any length, then one painted soon enough.
+        assert!(!overdue(&unseen));
+        assert!(!overdue(&unseen));
+        // Frames for a while, none painted: the window is not drawing.
+        unseen.set(Instant::now().checked_sub(UNSEEN * 2));
+        assert!(overdue(&unseen));
+        // Painted again.
+        unseen.set(None);
+        assert!(!overdue(&unseen));
+    }
 }

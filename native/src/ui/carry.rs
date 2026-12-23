@@ -1,7 +1,10 @@
 //! The Tauri app's look, pins and saved library, carried over once (D120). That app keeps them in
-//! its webview's storage, where this one cannot read, and since 1.6 copies them into the shared
-//! database at every start (`backup::AUTO_WEB_PREFS_KEY`, keyed as localStorage keys them). The
-//! first start that finds that copy writes each value this app understands into its own `native_`
+//! its webview's storage, and since 1.6 copies them into the shared database at every start
+//! (`backup::AUTO_WEB_PREFS_KEY`, keyed as localStorage keys them). Someone who never ran 1.6 (a
+//! package or a download straight to 2.0) has no copy: WebKit's own file is read then, on Linux and
+//! macOS (D143). Windows' webview keeps a LevelDB, which nothing here reads.
+//!
+//! The first start that finds either writes each value this app understands into its own `native_`
 //! row, never over one already set here, and logs what it left out. Nothing is guessed.
 
 use std::collections::{BTreeMap, HashMap};
@@ -20,6 +23,27 @@ use crate::theme;
 /// Set once the carry has run on this profile: it never runs twice.
 pub const DONE_KEY: &str = "native_classic_carried";
 
+/// What the Tauri app 1.6 copies (`WEB_PREF_KEYS` in its webprefs.ts).
+const WEB_KEYS: [&str; 17] = [
+    "mode-watcher-mode",
+    "primary-theme",
+    "custom-theme",
+    "appearance",
+    "zoom",
+    "limusic_locale",
+    "limusic:personal",
+    "sidebar_collapsed",
+    "track_columns",
+    "lyrics_size",
+    "lyrics_romanized",
+    "lyrics_translated",
+    "playlist_sort",
+    "new_playlist_where",
+    "playlist_suggestions_hidden",
+    "limusic:effect-presets",
+    "lt_name",
+];
+
 /// The Tauri app's pin limit (`MAX_PINS` in personal.ts).
 const MAX_PINS: usize = 3;
 /// The Tauri app's interface face "System" (`FONTS` in theme.svelte.ts).
@@ -27,18 +51,23 @@ const SYSTEM_STACK: &str = "ui-sans-serif";
 
 /// Carries the Tauri app's preferences over, if that app has left them here and this profile has
 /// not had them yet. Before anything reads its settings: the theme, the fonts, the zoom.
-pub fn run(db: &Db, fonts_dir: &Path) {
+pub fn run(db: &Db, data_dir: &Path, fonts_dir: &Path) {
     if db.get_setting(DONE_KEY).is_some() {
         return;
     }
-    // No copy yet: the Tauri app before 1.6, or never run on this profile. The next start looks again.
-    let Some(raw) = db.get_setting(backup::AUTO_WEB_PREFS_KEY) else { return };
-    let web: BTreeMap<String, String> = match serde_json::from_str(&raw) {
-        Ok(web) => web,
-        Err(e) => {
-            tracing::warn!("carry: the Tauri app's preferences do not read: {e}");
-            return;
-        }
+    let web: BTreeMap<String, String> = match db.get_setting(backup::AUTO_WEB_PREFS_KEY) {
+        Some(raw) => match serde_json::from_str(&raw) {
+            Ok(web) => web,
+            Err(e) => {
+                tracing::warn!("carry: the Tauri app's preferences do not read: {e}");
+                return;
+            }
+        },
+        // The Tauri app before 1.6, or never run on this profile: then the next start looks again.
+        None => match webview_files(data_dir).iter().find_map(|f| webview_prefs(f)) {
+            Some(web) => web,
+            None => return,
+        },
     };
     let mut plan = Plan::default();
     let fonts = adopt_fonts(&web, fonts_dir, &mut plan);
@@ -57,6 +86,44 @@ pub fn run(db: &Db, fonts_dir: &Path) {
     }
     tracing::info!("carry: {wrote} preferences taken from the Tauri app, {kept} already set here");
     db.set_setting(DONE_KEY, &crate::version());
+}
+
+/// Where the Tauri app's webview keeps localStorage: a file per site it showed.
+fn webview_files(data_dir: &Path) -> Vec<PathBuf> {
+    match std::env::consts::OS {
+        "linux" => vec![data_dir.join("localstorage/tauri_localhost_0.localstorage")],
+        "macos" => {
+            // .../WebsiteData/<store>/<hash>/<hash>/LocalStorage/localstorage.sqlite3, the folders
+            // between changing with the macOS version. Beside Application Support, which holds the
+            // profile, so a test's folder has none.
+            let Some(library) = data_dir.ancestors().nth(2) else { return vec![] };
+            let mut found = vec![];
+            let mut dirs = vec![(library.join("WebKit/com.limusic.desktop"), 0)];
+            while let Some((dir, depth)) = dirs.pop() {
+                for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+                {
+                    if path.ends_with("localstorage.sqlite3") {
+                        found.push(path);
+                    } else if depth < 7 && path.is_dir() {
+                        dirs.push((path, depth + 1));
+                    }
+                }
+            }
+            found
+        }
+        _ => vec![],
+    }
+}
+
+/// The preferences in one of them. `None` for another site's: the sign-in window's have none.
+fn webview_prefs(file: &Path) -> Option<BTreeMap<String, String>> {
+    if !file.is_file() {
+        return None;
+    }
+    let web = backup::webkit_storage(file, &WEB_KEYS)
+        .inspect_err(|e| tracing::warn!("carry: {} does not read: {e}", file.display()))
+        .ok()?;
+    (!web.is_empty()).then_some(web)
 }
 
 /// The rows to write, and what was left out and why.
@@ -574,17 +641,38 @@ mod tests {
     fn it_runs_once_and_never_over_a_setting_made_here() {
         let dir = std::env::temp_dir().join(format!("limusic-carry-{}", std::process::id()));
         let db = Db::open(Path::new(":memory:")).unwrap();
-        run(&db, &dir);
+        run(&db, &dir, &dir);
         assert_eq!(db.get_setting(DONE_KEY), None, "no copy yet: it looks again next start");
         db.set_setting(backup::AUTO_WEB_PREFS_KEY, SNAPSHOT);
         db.set_setting(theme::THEME_KEY, "neon");
-        run(&db, &dir);
+        run(&db, &dir, &dir);
         assert_eq!(db.get_setting(theme::THEME_KEY).as_deref(), Some("neon"));
         assert_eq!(db.get_setting(zoom::KEY).as_deref(), Some("1.25"));
         assert!(db.get_setting(DONE_KEY).is_some());
         db.delete_setting(zoom::KEY);
-        run(&db, &dir);
+        run(&db, &dir, &dir);
         assert_eq!(db.get_setting(zoom::KEY), None, "once only");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file WebKitGTK writes for the Tauri app, as one from 1.5.0 looks (`webview.localstorage`,
+    /// made from `SNAPSHOT` with the same table and encoding).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn someone_who_never_ran_1_6_keeps_their_look() {
+        let dir = std::env::temp_dir().join(format!("limusic-carry-webkit-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("localstorage")).unwrap();
+        let file = dir.join("localstorage/tauri_localhost_0.localstorage");
+        std::fs::write(&file, include_bytes!("carry/webview.localstorage")).unwrap();
+        let here = Db::open(Path::new(":memory:")).unwrap();
+        run(&here, &dir, &dir);
+        let copied = Db::open(Path::new(":memory:")).unwrap();
+        copied.set_setting(backup::AUTO_WEB_PREFS_KEY, SNAPSHOT);
+        run(&copied, &dir, &dir);
+        assert!(here.get_setting(DONE_KEY).is_some());
+        for (key, _) in plan().rows {
+            assert_eq!(here.get_setting(key), copied.get_setting(key), "{key}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3,6 +3,7 @@
 //! the app that follows every drag before the app does (`ThemeMock.svelte`).
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +31,7 @@ use super::super::tracks::Hi;
 use super::super::{motion, nav::Ui, room, toast, widgets, Panels};
 use super::rows::{self, Row, Section};
 use super::{redraw, Settings};
+use crate::appicon;
 use crate::i18n::{t, tf};
 use crate::model::{HIDE_LIKED_KEY, HIDE_REPEAT_KEY};
 use crate::theme::{self, hsv_rgb, rgb_hsv, Custom};
@@ -57,6 +59,13 @@ const FONT_ROWS: [(&str, &str, &str); 2] = [
         "settings.themes.heading_font_short_hint",
     ),
 ];
+
+/// Where a picked app icon shows is not the same on a Mac.
+pub(super) const APP_ICON_HINT: &str = if cfg!(target_os = "macos") {
+    "settings.themes.app_icon_hint_mac"
+} else {
+    "settings.themes.app_icon_hint_native"
+};
 
 /// The system's face in the font lists, kept under this name (`theme::family` reads it).
 const SYSTEM: &str = "System";
@@ -400,14 +409,14 @@ impl Settings {
             ),
         ]);
         player.extend(self.clock(cx));
-        // shortcut: no matugen or app icon rows: each waits on its feature in native. Add the row
-        // with it.
+        // shortcut: no matugen row: it waits on its feature in native. Add the row with it.
         let mut typography: Vec<Row> =
             (0..2).map(|i| self.font_row(&preset, i, window, cx)).collect();
         typography.push(self.font_files(cx));
         let interface = vec![
             radius,
             zoom_row(window, cx),
+            self.app_icon(window, cx),
             self.layout_switch(
                 BLUR_HEADER_KEY,
                 "blur_playlist_header",
@@ -460,8 +469,63 @@ impl Settings {
         self.look.radius.update(cx, |s, cx| s.set_value(p.radius / 16., window, cx));
     }
 
-    /// The small reset beside a control moved off the theme's value. It holds its place when there
-    /// is nothing to reset, so the row does not shift as it comes and goes.
+    /// The icon the app wears (#173): Limusic's, or a picture of the user's.
+    fn app_icon(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
+        let on = appicon::picked().is_some();
+        let undo =
+            self.undo("app-icon-reset", on, window, cx, |this, _, cx| this.set_icon(None, cx));
+        let pick = rows::outline(
+            "app-icon-pick",
+            t("settings.themes.app_icon_pick"),
+            cx.listener(|_, _, _, cx| {
+                let picked = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t("settings.themes.app_icon_dialog").into()),
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = picked.await else { return };
+                    let Some(path) = paths.into_iter().next() else { return };
+                    let _ = this.update(cx, |this, cx| this.set_icon(Some(path), cx));
+                })
+                .detach();
+            }),
+        );
+        Row::new("settings.themes.app_icon").hint(APP_ICON_HINT).wide_desc().control(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .child(undo)
+                .child(img(appicon::logo()).size_7().flex_none())
+                .child(pick),
+        )
+    }
+
+    /// Wear the picture at `path`, or with `None` Limusic's own icon again, or say why not.
+    fn set_icon(&self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        let st = self.state.clone();
+        let done = cx.background_spawn(async move { appicon::choose(path.as_deref(), &st.db) });
+        // Off this view: the choice holds when Settings closes before the picture is read.
+        cx.spawn(async move |_, cx| {
+            let done = done.await;
+            cx.update(|cx| match done {
+                Ok(()) => {
+                    appicon::apply(cx);
+                    toast::success(cx, t("toasts.app_icon_set"));
+                }
+                Err(appicon::Refused::Kind) => toast::error(cx, t("folders.image_kind")),
+                Err(appicon::Refused::Failed(e)) => {
+                    toast::error(cx, tf("folders.image_failed", &[("error", &e)]))
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The small reset beside a control moved off the theme's value.
     fn reset(
         &self,
         id: &'static str,
@@ -469,6 +533,22 @@ impl Settings {
         key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.undo(id, on, window, cx, move |this, window, cx| {
+            this.save(key, "", cx);
+            this.reseat(window, cx);
+        })
+    }
+
+    /// The button that takes a row back to its default. It holds its place when there is nothing to
+    /// reset, so the row does not shift as it comes and goes.
+    fn undo(
+        &self,
+        id: &'static str,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let shown = motion::follow(id, on, motion::fast(cx), motion::enter(cx), false, window, cx);
         if shown <= 0. {
@@ -484,8 +564,7 @@ impl Settings {
             cx,
             move |_, window, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.save(key, "", cx);
-                    this.reseat(window, cx);
+                    act(this, window, cx);
                     cx.notify();
                 });
             },

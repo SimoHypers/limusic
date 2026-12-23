@@ -58,6 +58,7 @@ mod shortcuts;
 mod sidebar;
 mod skeleton;
 mod sky;
+mod sleep;
 mod sort;
 mod stats;
 mod suggest;
@@ -163,6 +164,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     let account = account::init(cx);
     together::init(cx);
     devices::init(cx);
+    sleep::init(cx);
     output::init(&state, cx);
     episode::init(&state, cx);
     karaoke::init(&state, cx);
@@ -287,6 +289,7 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
                     settings::scrobbling_event(&name, &v, cx);
                     together::on_event(&name, &v, cx);
                     devices::on_event(&name, &v, cx);
+                    sleep::on_event(&name, &v, cx);
                     output::on_event(&name, cx);
                     karaoke::on_event(&name, &v, cx);
                     topbar::on_event(&name, &v, cx);
@@ -394,7 +397,7 @@ fn main_window(
         } else {
             gpui::WindowDecorations::Client
         }),
-        app_id: Some("limusic-native".into()),
+        app_id: Some(crate::APP_ID.into()),
         // The app's hard floor (#703), in the window's own pixels: the zoom grows it on screen.
         window_min_size: Some(zoom::FLOOR),
         // GPUI caps an unfocused window at 30 fps; lyrics and video watched beside another app
@@ -411,6 +414,7 @@ fn main_window(
         // Every main window, since the tray and the mini player build it again.
         #[cfg(windows)]
         crate::taskbar::attach(window, nav::state(cx));
+        crate::appicon::dress(window);
         // ✕ from the desktop (a WM shortcut, a compositor's own frame).
         window.on_window_should_close(cx, |window, cx| {
             close_main(window, cx);

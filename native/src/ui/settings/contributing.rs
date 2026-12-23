@@ -12,6 +12,7 @@ use std::time::Duration;
 use gpui::{div, img, prelude::*, px, AnyElement, App, Context, Div, Entity, FontWeight, Window};
 use gpui_component::button::ButtonVariants as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::skeleton::Skeleton;
 use gpui_component::{ActiveTheme as _, Disableable as _, Icon, WindowExt as _};
 use limusic_core::limusic::{self, Account, MyLyric};
 use limusic_core::state::AppState;
@@ -19,13 +20,16 @@ use limusic_core::state::AppState;
 use super::super::editor::{self, DraftInfo};
 use super::super::stats::Dates;
 use super::super::tracks::Hi;
-use super::super::{bell, covers, motion, nav, toast, widgets};
+use super::super::{bell, covers, motion, nav, skeleton, toast, widgets};
 use crate::i18n::{t, tf};
 use crate::theme;
 
 pub(in crate::ui) struct Contributing {
     state: Arc<AppState>,
     account: Option<Account>,
+    /// Signed in, and the service has not said as whom yet: the tab draws the shape of what is
+    /// coming, never the signed-out page.
+    loading: bool,
     /// The service could not be asked.
     unreachable: bool,
     lyrics: Option<Vec<MyLyric>>,
@@ -69,6 +73,7 @@ impl Contributing {
             live: HashMap::new(),
             state,
             account: None,
+            loading: false,
             unreachable: false,
             lyrics: None,
             next: None,
@@ -110,23 +115,24 @@ impl Contributing {
     pub(in crate::ui) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.drafts = editor::drafts(&self.state);
         self.check_live(cx);
+        self.loading = self.account.is_none() && limusic::status(&self.state)["signed_in"] == true;
+        nav::fetch(cx, limusic::providers(), |this, p, cx| {
+            this.providers = p.providers;
+            cx.notify();
+        });
         let st = self.state.clone();
-        nav::fetch(
-            cx,
-            async move { (limusic::me(&st).await, limusic::providers().await) },
-            |this, (me, p), cx| {
-                this.unreachable = me.is_err();
-                this.account = me.ok().flatten();
-                this.providers = p.providers;
-                if this.account.is_some() {
-                    this.load_lyrics(None, cx);
-                    this.count_waiting(cx);
-                } else {
-                    this.lyrics = None;
-                }
-                cx.notify();
-            },
-        );
+        nav::fetch(cx, async move { limusic::me(&st).await }, |this, me, cx| {
+            this.loading = false;
+            this.unreachable = me.is_err();
+            this.account = me.ok().flatten();
+            if this.account.is_some() {
+                this.load_lyrics(None, cx);
+                this.count_waiting(cx);
+            } else {
+                this.lyrics = None;
+            }
+            cx.notify();
+        });
     }
 
     /// Whether someone else's lyric went live on a draft's song since it began: one `/state` a
@@ -415,17 +421,23 @@ fn pill(text: String, tone: gpui::Hsla) -> Div {
 
 impl Render for Contributing {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // What the service answers fades in over its skeleton.
+        let (dur, easing) = (motion::normal(cx), motion::enter(cx));
+        let known = motion::arrive("contrib-account", self.loading, dur, &easing, window, cx);
+        let listed =
+            motion::arrive("contrib-lyrics", self.lyrics.is_some(), dur, &easing, window, cx);
+        let faded = |el: AnyElement| div().w_full().opacity(known).child(el);
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_6()
-            .child(self.profile(cx))
-            .children(self.link_card(cx))
+            .child(faded(self.profile(cx)))
+            .children(self.link_card(cx).map(faded))
             .child(self.start_card(cx))
-            .children(self.review_card(cx))
-            .children(self.team_card(cx))
-            .child(self.my_lyrics(cx))
+            .children(self.review_card(cx).map(faded))
+            .children(self.team_card(cx).map(faded))
+            .child(div().w_full().opacity(listed).child(self.my_lyrics(cx)))
             .child(self.drafts_card(window, cx))
     }
 }
@@ -435,6 +447,21 @@ impl Contributing {
     fn profile(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (muted, primary) = (theme.muted_foreground, theme.primary);
+        if self.loading {
+            let line =
+                |h: f32, w: f32| Skeleton::new().h(px(h)).w(px(w)).rounded(theme::radius_md());
+            let head = div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(Skeleton::new().size(px(52.)).flex_none().rounded_full())
+                .child(
+                    div().flex().flex_col().gap_2().child(line(18., 140.)).child(line(14., 200.)),
+                );
+            let stats = Skeleton::new().w_full().h(px(80.)).rounded(theme::radius_lg());
+            let body = card(cx).p_5().flex().flex_col().gap_5().child(head).child(stats);
+            return section(t("limusic.account"), None, body, cx).into_any_element();
+        }
         let Some(a) = self.account.clone() else {
             let (title, hint) = if self.unreachable {
                 (t("limusic.unreachable"), None)
@@ -655,7 +682,9 @@ impl Contributing {
 
     /// For an anonymous account or none: link one, for a name on the lyrics.
     fn link_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.account.as_ref().is_some_and(|a| !a.anonymous) {
+        // Unreachable is only ever said of someone signed in: linking is not what they need.
+        let signed_in = self.account.as_ref().is_some_and(|a| !a.anonymous);
+        if self.loading || self.unreachable || signed_in {
             return None;
         }
         let theme = cx.theme().clone();
@@ -888,7 +917,12 @@ impl Contributing {
         let theme = cx.theme().clone();
         let (muted, fg) = (theme.muted_foreground, theme.foreground);
         let Some(list) = self.lyrics.clone() else {
-            return div().into_any_element();
+            if !self.loading && self.account.is_none() {
+                return div().into_any_element();
+            }
+            let rows = card(cx).px_2().children((0..3).map(|_| skeleton::row(false)));
+            let (title, hint) = (t("limusic.my_lyrics_title"), t("limusic.my_lyrics_hint"));
+            return section(title, Some(hint), rows, cx).into_any_element();
         };
         let hover = theme.accent;
         let mut rows: Vec<AnyElement> = Vec::new();

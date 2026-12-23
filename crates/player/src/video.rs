@@ -156,6 +156,12 @@ impl Player {
 pub(crate) fn set_visible(decks: &Decks, on: bool) {
     if decks.video_visible.swap(on, Ordering::SeqCst) != on {
         apply_vid(decks);
+        // Paused, mpv decodes nothing for a track just selected, so the picture would stay away
+        // until playback goes on. A seek to where it stands brings the frame.
+        let mpv = decks.mpv(decks.active.load(Ordering::SeqCst));
+        if let Some(m) = mpv.filter(|m| on && m.get_property::<bool>("pause").unwrap_or(false)) {
+            let _ = m.command("seek", &["0", "relative+exact"]);
+        }
     }
 }
 

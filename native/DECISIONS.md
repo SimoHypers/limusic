@@ -721,6 +721,13 @@ the same in D44's build and later ones: 295 M user instructions/s (62 M on the S
 thread 93 M, mpv-frames 28 M. Per frame the window's draw is about 3M cycles (0.8 ms then, 2.7 ms
 at 1.1 GHz). Not a regression. CPU costs are compared in instructions (`perf stat -e
 instructions:u`), not in percent of a core.
+**Correction (2026-12-23):** the picture went black after a seek in a video paused for over a second,
+and on coming back to the player with one paused, until playback went on. "Nothing painted for a
+second" is every pause, so the frame a seek brought turned the decoding off and on again, and a video
+track selected while paused brings no frame: mpv only asks for its last picture again, which it does
+not have. The second is counted from the first frame nobody painted now (`video::overdue`), a deck
+shown while paused seeks to where it stands (`set_visible`), and a redraw is no frame while none has
+gone out (`take_redraw`).
 **Binds:** anything over the picture is drawn by `Picture` (the wheel's level, the classic corner's
 buttons) or by a later sibling (the flash, fullscreen's way out); a per-frame update never
 notifies a view in a page or the stage. A room or glow change during a video rides a video frame.
@@ -1468,6 +1475,9 @@ the player bar's card, or 12 px from the window's foot when nothing plays, at 40
 `bottom-40` carried over from a bar that no longer exists (D72), leaving a gap under it.
 **Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
 with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
+**Later (2026-12-23):** a toast shows over an open dialog and its dimmed backdrop, as the web's does
+(it was drawn under both, unreadable while Settings was open), and under menus. Patched in the
+vendored kit's `root.rs` and gpui-base's `dialog.rs` (`LIMUSIC`): a kit bump carries both over.
 
 ### D77. The titlebar: a search field in the middle, status only for what is on (2026-12-13, from the maintainer)
 The bar keeps back, forward and refresh at the left. The middle, where the web prints the app's
@@ -3023,3 +3033,142 @@ Refines D86.
 - The builds carry the player-cipher registry of the day (`scripts/bake-cipher.sh`), as the classic
   ones did: a first start on a network that blocks GitHub's raw files still plays.
 **Binds:** Latest's `latest.json` is never this app's manifest.
+
+### D143. A profile that never saw 1.6 is read from WebKit's own file (2026-12-23)
+Refines D120 and D139.
+The updater takes everyone through 1.6.0, which copies the web app's theme, pins and signed-out
+library into the database. A `.deb`, an `.rpm`, the AUR package or a download from the website does
+not: 1.5.0 is replaced by 2.0 directly. When the copy is missing, `ui/carry.rs` reads the same keys
+from the webview's localStorage file, read only: one SQLite table on Linux and macOS.
+Windows' webview keeps a LevelDB, which is not read, so someone there who downloads the setup over
+1.5.0 gets the default look, no pins, and signed out not the albums and playlists they saved. Their
+files stay, and the carry is not marked done. Accounts, listening history, local playlists and the
+engine's settings are in the database and always come over. So what we tell people on 1.x is to
+update inside the app, which goes through 1.6.0.
+**Binds:** the key list is the Tauri app's last (`WEB_PREF_KEYS`), and 1.6.0 was its last release.
+
+### D144. Nothing runs that nobody sees: media keys wait, the search box and the themes are built once, no scroll layers (2026-12-23, performance)
+Refines D78 and D133. Numbers D139 to D143 belong to the move to one codebase.
+**Decision:**
+- souvlaki is vendored (`native/vendor/souvlaki`, 0.8.3) for one edit: its MPRIS thread sleeps until
+  there is something to say, where it woke every 10 ms.
+- The title bar's search box is drawn as a cached view.
+- theme.css is parsed once (`theme::RULES`), not once per rule each time a palette is asked for.
+- gpui-fast's scroll layers are off (`GPUI_SCROLL_LAYERS=1` turns them on). Holding hover still while
+  the wheel turns is a part of its own and stays.
+**Why:** measured offline at 1080p, release builds, and in one process switching back and forth where
+the two ways could live side by side:
+
+| | Before | After |
+|---|---|---|
+| Wakeups a second at rest | 267 | 169, the NVIDIA driver's and the probe's own |
+| Playing on Home, main thread, M instructions a second | 43.9 | 36.9 |
+| Player view with word-synced lyrics, the same | 240 | 205 |
+| Scrolling Settings › Appearance, M cycles a frame | 47.3 | 16.1 |
+| The same, frames a second on a 75 Hz screen | 66 | 75 |
+| Scrolling Home, M cycles a frame | 21.3 | 16.8 |
+| Scrolling a list of songs, the same | 11.6 | 9.5 |
+| Scrolling an album, the same | 17.5 | 14.4 |
+| Scrolling the queue, the same | 18.5 | 16.1 |
+
+- A text field writes to its own state as it draws. A view that is not cached counts any change to what
+  it read as a reason to draw again, so the search box was built anew on every frame anything moved.
+- The Appearance page asks for eight palettes a frame, for its chips. Each read the whole stylesheet
+  four times over and made a new string for every line of it: more than half the page's time.
+- D136 found that no screen of ours is ever drawn from the layers' tiles. Keeping track of them was
+  the 13 to 21% above. Lyrics and Settings cost the same either way.
+**Dropped, measured:**
+- wgpu's check of indirect draws, which we never make: 0.4 MB and 1 to 2 ms at start, not worth
+  another vendored edit.
+- Drawing with the window hidden: nothing to win, 0 frames and 1.2% of one core while playing.
+- 14 MB of the RAM read at start in the tables of D133 and D136 is the NVIDIA driver's shader
+  compiler, loaded only while its cache on disk is empty. An installed app has it for its first
+  launch, a probe with a new profile had it every time. Home at rest reads 86 to 88 MB without it.
+**Binds:**
+- A text field that stays on screen outside a page goes in a cached view.
+- What a view asks for on every frame is parsed or read once, not in `render`.
+- A GPUI bump carries `fast/layers/mod.rs` over. Try the layers again when a page turns out to use
+  them. souvlaki 0.9 still polls and brings new Windows and macOS code, so it is a change of its own.
+
+### D145. The sleep timer lives in the ⋮ menu and shows in the bar only while it runs (2026-12-23, #1023)
+Refines D72.
+- **Where:** Sleep timer is an entry of the player's ⋮ menus (the bar, the player view, theater),
+  ticked while one runs, as the tempo dialog is. A moon always in the bar was the first version: a
+  button used once a night, taking its room from the volume all day. Running, a pill with the
+  minutes left sits at the end of the transport's row, over the song's length, out of the flow so
+  nothing moves as it comes and goes. Its fill drains with the time. A card too narrow for its words
+  shows the moon alone, then a dot on the ⋮ button (`bar::pill_words`): a timer that will stop the
+  music is never out of sight, and the menu ticks it and opens it.
+- **The panel** (`sleep::Panel`) is one view, in a dialog from a menu and in a popover from the pill:
+  the time left in big type over the playing cover's light (`cards::lit_of`), the hour the music
+  stops, a slider to two hours in steps of five minutes, four lengths a click each, and the end of
+  the song with its cover. A choice takes at once: there is no Start. Running, the lengths give
+  way to ten minutes more and Turn off.
+- **The end is a fade.** The engine brings the sound down over the timer's last ten seconds
+  (`Player::duck`, which holds the sound under the listener's level without changing it), then
+  pauses and lets go. Put off or turned off meanwhile, the sound comes back up at once.
+**Binds:** what scales the sound for a while goes through `Player::duck`, never `set_volume`, which
+is the listener's own level and is saved.
+
+### D146. A video's frames go into one GPU texture (2026-12-23, performance, from #1026)
+Refines D44, which made a new picture of every frame. D145 belongs to the sleep timer (#1023).
+**Decision:** `Picture` keeps one of gpui-fast's dynamic textures per video and writes each frame into
+it: a new one when the size changes, on a new song (the last one fades out over it) and after a lost GPU
+device; none while nobody sees the picture. gpui-fast had this for DirectX and Metal, its wgpu layer has it
+now (`fast/dynamic_textures.rs`, marked `LIMUSIC`).
+**Why:** measured offline, 720p on the stage at 1080p, GTX 1060; the cycles in one process, switching back and
+forth, the memory in two launches each:
+
+| | A picture a frame | One texture |
+|---|---|---|
+| H.264 at 30 fps, main thread, M cycles a second | 249 | 227 |
+| The same, whole app | 334 | 313 |
+| VP9 at 24 fps, main thread | 229 | 208 |
+| The same, whole app | 301 | 277 |
+| RAM while it plays, MB | 143 to 147 | 133 to 136 |
+| GPU memory while it plays, MB | 291 | 281 |
+
+What is on screen is the same picture, paused on one frame and compared.
+- wgpu's uploads follow the device of the last window made or recovered (`upload_to`), not the first
+  device made: where Vulkan is only software, that first one is thrown away for GL, and a texture on it
+  ended the app at the first frame. A window still on another device skips the sprite. Compare devices
+  by address: wgpu's `==` takes the first ones of two instances for the same.
+- `paint_dynamic_texture_rounded` cuts the outermost texels off, as `room::stretch_round` does. The
+  DirectX sampler wraps around, so without that each edge blends in the opposite one: seen with
+  gpui-fast's own Windows backend under Wine.
+**Dropped, measured:**
+- A second pack buffer for the readback: every picture a frame late (33 ms at 30 fps), and the frame
+  thread costs the same.
+- Reusing the frames' buffers: no page faults and the same cycles without it, on Linux. Windows was not
+  measured.
+**Binds:** a picture that changes many times a second goes in a dynamic texture, not in a new
+`RenderImage` each time. A GPUI bump carries both `dynamic_textures.rs` over. A new renderer calls
+`upload_to` for each window.
+
+### D147. A picked app icon is worn everywhere the system shows one, and what starts the app wears it too (2026-12-23, maintainer's ask, #173)
+**Decision:** the icon is the Tauri app's file, `<data dir>/app-icon.png`, and its being there is the
+whole setting: a picture picked in either app is worn by both, with nothing to import. The first
+launch here gives it to the places below. `appicon.rs` owns all of it:
+- **In the app and the tray**, everywhere, at once.
+- **Every window** (`appicon::dress`): the taskbar and Alt-Tab on Windows, `_NET_WM_ICON` on X11,
+  `xdg-toplevel-icon-v1` on Wayland where the compositor has it. GPUI had no call for a window's
+  icon: `Window::set_icon` is ours, in the vendored `gpui-fast` and `gpui-fast-linux`.
+- **What starts the app** (`appicon::sync`, at launch and on a change), so the icon stays once it
+  quits. Windows 11 draws a taskbar button, Start and the desktop from the shortcut and not from
+  the window, which is why the Tauri app's icon never reached that taskbar (#299): the listener's
+  shortcuts to this exe get an `.ico`. On Linux the icon goes in the user's own icon theme folder,
+  over the package's, and an AppImage's launcher entry gets its `Icon=` line pointed at it, the old
+  one kept in `X-Limusic-Icon=`.
+- **macOS:** the Dock while the app runs, inset as the Dock's own icons are. The bundle on disk is
+  not touched: its signature covers the icon, and a broken one stops the app from opening.
+
+Reset puts every one of them back. A shortcut the listener gave an icon of its own in Windows, and a
+launcher entry that is a link, are left alone. Any format the app can read is taken (the Tauri app:
+PNG only), of any shape, kept at 512 px at the most; a file that is no picture changes nothing.
+**Why:** the icon was one of the most loved settings of the Tauri app and is among the most asked for
+here. A window's icon alone is half the feature: most people see the app through its launcher.
+**Dropped:** an icon for the exe itself, which every update replaces, and for the `.app` on disk; the
+Discord card and the installers keep Limusic's own.
+**Binds:** a new window calls `appicon::dress(window)` as it opens and sets `crate::APP_ID`. The app's
+logo in the app is `appicon::logo()`, never the bundled file. The systems cache an icon by its path,
+so a file one of them points at has the picture's stamp in its name.

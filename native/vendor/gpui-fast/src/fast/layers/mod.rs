@@ -45,8 +45,9 @@ pub(crate) struct WindowLayers {
     pub(crate) layers: FxHashMap<GlobalElementId, Layer>,
     /// The key the next layer gets, so keys stay unique in the window.
     pub(crate) next_key: u32,
-    /// Off in tests that compare against today's path, and where
-    /// `GPUI_SCROLL_LAYERS=0`; on by default where compiled.
+    /// LIMUSIC: off unless `GPUI_SCROLL_LAYERS=1` (upstream: on). None of our
+    /// screens was ever drawn from the tiles, and keeping track of them cost
+    /// 13 to 21% of the UI thread's time in a scroll. On in this crate's tests.
     pub(crate) enabled: bool,
     /// The scrolls and offset reads of the frame being drawn.
     pub(crate) scrolls: invalidate::ScrollLog,
@@ -72,7 +73,7 @@ impl Default for WindowLayers {
             layers: FxHashMap::default(),
             next_key: 0,
             enabled: COMPILED
-                && std::env::var("GPUI_SCROLL_LAYERS").map_or(true, |value| value != "0"),
+                && std::env::var("GPUI_SCROLL_LAYERS").map_or(cfg!(test), |value| value != "0"),
             scrolls: invalidate::ScrollLog::default(),
             painting: None,
             #[cfg(any(test, feature = "test-support"))]

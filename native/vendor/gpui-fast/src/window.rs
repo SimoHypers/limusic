@@ -3397,6 +3397,14 @@ impl Window {
         self.platform_window.set_app_id(app_id);
     }
 
+    /// LIMUSIC: give the open window an icon of its own, the side of a square picture and its RGBA
+    /// bytes, or with `None` the app's again (`WindowOptions::icon` is X11's alone, at open). X11,
+    /// and Wayland compositors with `xdg-toplevel-icon`, KDE's among them; nothing elsewhere.
+    /// Wayland applies it with the window's next frame, so follow a change with a refresh.
+    pub fn set_icon(&self, icon: Option<(u32, &[u8])>) {
+        self.platform_window.set_icon(icon);
+    }
+
     /// Sets the window background appearance.
     pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         self.platform_window

@@ -2,7 +2,7 @@
 # scripts/check-windows-imports.ps1 in native.yml. One DLL per line, compared case-insensitively;
 # '#' starts a comment.
 #
-# Taken from the 2.0.0-beta.3 build. Every DLL here is part of Windows 10 and later, except
+# Taken from the 2.0.0-beta.3 build. Every DLL here is part of Windows 10 1703 and later, except
 # libmpv-2.dll and the two vcruntime140 ones, which the setup installs beside the exe.
 #
 # A new entry means every user's machine must have that DLL for the app to START, karaoke or not:

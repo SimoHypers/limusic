@@ -10,10 +10,10 @@ use crate::{
     window_border,
 };
 use gpui::{
-    App, AppContext, Bounds, Context, DefiniteLength, DispatchPhase, ElementId, Entity,
+    AnyElement, App, AppContext, Bounds, Context, DefiniteLength, DispatchPhase, ElementId, Entity,
     FocusHandle, GlobalElementId, InteractiveElement, IntoElement, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, RenderOnce, Styled, WeakFocusHandle, Window, canvas, div,
-    prelude::FluentBuilder as _,
+    ParentElement as _, Pixels, Render, RenderOnce, Styled, WeakFocusHandle, Window, canvas,
+    deferred, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{TextSelection, TextSelectionScopeId, motion::Presence};
 use std::{any::TypeId, cell::Cell, rc::Rc};
@@ -171,7 +171,7 @@ impl WindowState {
         root: &Entity<WindowState>,
         window: &Window,
         cx: &App,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> AnyElement {
         let active_sheet_placement = root.read(cx).active_sheet.clone().map(|d| d.placement);
 
         let sheet_size = root.read(cx).sheet_size;
@@ -186,24 +186,33 @@ impl WindowState {
         // Keep toasts out from under the system bars and the on-screen keyboard.
         let safe_insets = window_border::window_safe_insets(window);
 
-        Some(
-            div()
-                .absolute()
-                .top(safe_insets.top)
-                .right(safe_insets.right)
-                .bottom(safe_insets.bottom)
-                .left(safe_insets.left)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .when_some(mt, |this, offset| this.mt(offset))
-                        .when_some(mr, |this, offset| this.mr(offset))
-                        .when_some(mb, |this, offset| this.mb(offset))
-                        .when_some(ml, |this, offset| this.ml(offset))
-                        .child(root.read(cx).notification.clone()),
-                ),
-        )
+        let layer = div()
+            .absolute()
+            .top(safe_insets.top)
+            .right(safe_insets.right)
+            .bottom(safe_insets.bottom)
+            .left(safe_insets.left)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when_some(mt, |this, offset| this.mt(offset))
+                    .when_some(mr, |this, offset| this.mr(offset))
+                    .when_some(mb, |this, offset| this.mb(offset))
+                    .when_some(ml, |this, offset| this.ml(offset))
+                    .child(root.read(cx).notification.clone()),
+            );
+
+        // LIMUSIC: a dialog draws in a deferred pass, over everything drawn in the normal one, so
+        // toasts join that pass, above every dialog and under the menus. Only while a dialog is
+        // up: a deferred draw keeps the root from being spliced (gpui-fast's `splice.rs`).
+        if root.read(cx).active_dialogs.is_empty() {
+            layer.into_any_element()
+        } else {
+            deferred(layer)
+                .with_priority(gpui_base::POPUP_PRIORITY - 1)
+                .into_any_element()
+        }
     }
 
     fn sheet_layer(
@@ -774,6 +783,6 @@ impl RenderOnce for WindowStateLayers {
             .debug_selector(|| "root-layers".to_string())
             .children(WindowState::sheet_layer(root.clone(), window, cx))
             .children(WindowState::dialog_layer(&root, window, cx))
-            .children(WindowState::notification_layer(&root, window, cx))
+            .child(WindowState::notification_layer(&root, window, cx))
     }
 }

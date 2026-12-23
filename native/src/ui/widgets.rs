@@ -296,23 +296,33 @@ impl Scroll {
         if cached.0 == key && cached.1 > 0. {
             return cached.1;
         }
-        let line = text.replace('\n', " ");
-        let run = TextRun {
-            len: line.len(),
-            font: Font {
-                family,
-                weight,
-                style: FontStyle::Normal,
-                features: FontFeatures::default(),
-                fallbacks: None,
-            },
-            ..Default::default()
-        };
-        let width = window.text_system().shape_line(line.into(), px(size), &[run], None).width();
-        let width = f32::from(width);
+        let width = text_width(text, size, weight, window, cx);
         *self.shaped.borrow_mut() = (key, width);
         width
     }
+}
+
+/// How wide `text` is on one line, in px, in the app's font.
+pub(super) fn text_width(
+    text: &str,
+    size: f32,
+    weight: FontWeight,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let line = text.replace('\n', " ");
+    let run = TextRun {
+        len: line.len(),
+        font: Font {
+            family: cx.theme().font_family.clone(),
+            weight,
+            style: FontStyle::Normal,
+            features: FontFeatures::default(),
+            fallbacks: None,
+        },
+        ..Default::default()
+    };
+    f32::from(window.text_system().shape_line(line.into(), px(size), &[run], None).width())
 }
 
 /// The app's logo on a muted square, where a song has no art (`LogoMark` in the web UI).
@@ -650,10 +660,11 @@ pub(super) fn range(
     held: bool,
     cx: &App,
 ) -> AnyElement {
-    range_in(id, state, disabled, held, true, false, cx)
+    range_in(id, state, disabled, held, true, None, cx)
 }
 
-/// [`range`] over a picture when `art` (`.range.on-art`): the rest of the track is white at 35%.
+/// [`range`] over a picture with `art` (`.range.on-art`), the colour it fills with there: the rest of
+/// the track is white at 35%.
 /// Without `thumb` there is none to place, so a value that moves on its own (the seek on its clock)
 /// changes no layout, only the fill's paint.
 pub(super) fn range_in(
@@ -662,13 +673,13 @@ pub(super) fn range_in(
     disabled: bool,
     held: bool,
     thumb: bool,
-    art: bool,
+    art: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let material = theme::extra(cx).material;
-    let fill = theme.primary;
-    let rest = if art {
+    let fill = art.unwrap_or(theme.primary);
+    let rest = if art.is_some() {
         gpui::white().opacity(0.35)
     } else if material {
         theme.secondary
@@ -694,7 +705,7 @@ pub(super) fn range_in(
         return body(id, state, disabled, 4., fill, rest, pct, knob).into_any_element();
     }
     // Over a picture the track keeps its 4px (`:not(.on-art)`); the thumb is Material's.
-    let track = if art { 4. } else { 6. };
+    let track = if art.is_some() { 4. } else { 6. };
     let ring = Hsla { a: 1., ..theme::extra(cx).card };
     let state = state.clone();
     motion::hovered(id, move |hover, window, cx| {

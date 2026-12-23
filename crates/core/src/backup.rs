@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{now_secs, Db};
@@ -31,6 +31,24 @@ pub const FORMAT: &str = "limusic-backup";
 /// empty map and wipe the webview's look with, so it refuses it as too new instead.
 pub const VERSION: u32 = 2;
 pub const AUTO_WEB_PREFS_KEY: &str = "auto_backup_web_prefs";
+
+/// `keys` out of a WebKit localStorage file, as the web app read them back: one SQLite table, its
+/// values UTF-16. Read only, so the webview's own copy is never touched.
+pub fn webkit_storage(file: &Path, keys: &[&str]) -> rusqlite::Result<BTreeMap<String, String>> {
+    let conn = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT value FROM ItemTable WHERE key = ?1")?;
+    let mut out = BTreeMap::new();
+    for key in keys {
+        let value = stmt.query_row([key], |r| r.get::<_, Vec<u8>>(0)).optional()?;
+        let Some(value) = value else { continue };
+        let units: Vec<u16> =
+            value.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        if let Ok(value) = String::from_utf16(&units) {
+            out.insert((*key).to_owned(), value);
+        }
+    }
+    Ok(out)
+}
 
 /// Settings the Tauri app's webview is allowed to read *and write*. Session/auth material
 /// (`session_cookie`, `selected_identity_json`, `data_sync_id`, `account_json`,
@@ -157,10 +175,10 @@ pub const NATIVE_KEYS: [&str; 71] = [
 /// plays, the last playlist saved to, the queue's remembered pictures, the mood tiles' pictures,
 /// the version it last ran as, the sound output picked, which names this computer's hardware,
 /// which app takes the classic app's launches and from where (D119), a path on this computer,
-/// whether it ran well enough here to retire the classic app (Windows), and
-/// when it took over the Tauri app's look on this profile (D120), and when the AI filter last
-/// checked its lists.
-pub const NATIVE_INTERNAL_KEYS: [&str; 12] = [
+/// whether it ran well enough here to retire the classic app (Windows), when it took over the
+/// Tauri app's look on this profile (D120), when the AI filter last checked its lists, and which
+/// picked app icon this computer's shortcuts were given.
+pub const NATIVE_INTERNAL_KEYS: [&str; 13] = [
     "native_ai_checked_at",
     "native_front",
     "native_exe",
@@ -173,6 +191,7 @@ pub const NATIVE_INTERNAL_KEYS: [&str; 12] = [
     "native_last_version",
     "native_audio_device",
     "native_classic_carried",
+    "native_app_icon_worn",
 ];
 
 /// The five things the dialog offers, in its order. These strings cross the Tauri boundary, so the

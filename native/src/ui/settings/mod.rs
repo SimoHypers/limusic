@@ -699,9 +699,11 @@ impl Render for Settings {
             window,
             cx,
         );
-        // Appearance's preview stands beside its rows and does not scroll with them.
+        // Appearance's preview stands beside its rows and does not scroll with them. In a window too
+        // narrow for both (the web's `lg`) it goes: it would cover the rows.
+        let narrow = window.viewport_size().width < px(1024.);
         let aside = match self.tab {
-            _ if searching => None,
+            _ if searching || narrow => None,
             Tab::Themes => Some(self.preview(cx)),
             Tab::Discord => Some(self.discord_preview(cx)),
             Tab::Scrobbling => Some(self.scrobble_preview(cx)),

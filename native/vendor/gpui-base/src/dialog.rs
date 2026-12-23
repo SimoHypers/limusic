@@ -650,7 +650,10 @@ impl RenderOnce for Dialog {
                     .refine_style(&self.style),
             ),
         )
-        .with_priority(10 + self.layer)
+        // LIMUSIC: not `10 + self.layer`: the kit's layer is an id that grows with every dialog
+        // opened, so after 90 of them a dialog covered its own menus. Equal priorities draw in
+        // order, which already puts the newest dialog on top.
+        .with_priority(10)
         .into_any_element()
     }
 }

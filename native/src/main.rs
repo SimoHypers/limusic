@@ -5,6 +5,7 @@
 // No console window behind the app in a Windows release build, as the Tauri app and limusic-login.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appicon;
 mod autostart;
 #[cfg(test)]
 mod bidi_tests;
@@ -53,6 +54,10 @@ pub fn uptime() -> Option<std::time::Duration> {
 /// stay `limusic-native` (binary, install folder, bundle id, app id), so an installed alpha updates
 /// in place.
 pub const APP_NAME: &str = "Limusic";
+
+/// The windows' app id, and the name of the package's `.desktop` file and icon, which is how a Linux
+/// desktop finds both from a window.
+pub const APP_ID: &str = "limusic-native";
 
 /// The Tauri app's `app_data_dir()`: `<data dir>/<identifier>` on every platform.
 pub fn data_dir() -> std::path::PathBuf {
@@ -143,7 +148,7 @@ fn main() {
     );
     let db = boot::open_db(&data_dir).unwrap_or_else(|f| fatal(f));
     // The Tauri app's look, once, before anything reads a setting or a font.
-    ui::carry::run(&db, &theme::fonts_dir());
+    ui::carry::run(&db, &data_dir, &theme::fonts_dir());
     // Where the classic app finds this copy when it hands its launches over (D119).
     if let Some(path) = update::launch_path() {
         db.set_setting(update::EXE_KEY, &path.to_string_lossy());
@@ -170,7 +175,10 @@ fn main() {
     limusic_core::aifilter::spawn(state.clone());
     {
         let st = state.clone();
-        std::thread::spawn(move || autostart::sync(&st.db));
+        std::thread::spawn(move || {
+            autostart::sync(&st.db);
+            appicon::sync(&st.db);
+        });
     }
 
     let app = gpui_platform::application().with_assets(front::Assets);
@@ -195,6 +203,11 @@ fn main() {
         theme::load_user_fonts(cx);
         #[cfg(target_os = "macos")]
         macos_quit_menu(cx);
+        // Only over the bundle's own: setting nothing would draw that one twice.
+        #[cfg(target_os = "macos")]
+        if appicon::picked().is_some() {
+            appicon::dock();
+        }
         // Inside the running app: Windows and macOS make the icon on the main thread, whose event
         // loop must already be turning.
         tray::init(state.clone(), tx.clone());
