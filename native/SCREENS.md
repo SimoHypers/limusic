@@ -59,7 +59,7 @@ the pinned crate.
 | Something the listener should learn of later (a release, an update, a reviewer's note) | A notice in the bell (`bell.rs`): an `Item` kept on disk, or an `Entry` drawn from state another module keeps; never a YouTube request of its own (D88) |
 | `Changelog.svelte`, a release's notes | `changelog::open(Some(version), window, cx)`, or `changelog::show` with no window at hand; never the release page in a browser (D116) |
 | A system notification (`notify.rs` in the Tauri app) | `crate::notify`, over notify-rust, never GPUI's `show_system_notification` (D116) |
-| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); an action that can fail runs through `nav::try_run` (D16) |
+| Toast | `toast::error` / `success` / `info`, never a kit `Notification` of its own (D76); it shows over an open dialog, so an action in one can toast; an action that can fail runs through `nav::try_run` (D16) |
 | `<Skeleton>` | A shape in `ui/skeleton.rs` (`card`, `grid`, `shelves`, `detail`, `band`, `row`); a new screen adds its own. Never a spinner (D15) |
 | ErrorState | `widgets::error_state(id, msg, cx, retry)` (D19) |
 | `MediaCard` | `cards::card(item, id, cx)` |
@@ -396,6 +396,11 @@ The PR says what was written down; "nothing new" is a valid answer only when it 
   client-decorated window with a shadow and resize edges, which eat a small card. Without it the
   window sets its own rem size (`window.set_rem_size(theme.font_size)`) and font, and has no
   `push_notification` or `open_dialog`: toasts go to the main window. Tooltips need no `Root`.
+- **What draws over what is the `deferred` priority**, lowest first: the page (not deferred), a plain
+  `deferred` (0), dialogs (10, the newest last), toasts while a dialog is up (99), menus and popovers
+  (100), tooltips (200). Something not deferred is under every dialog wherever it sits in the tree:
+  toasts were, until 2026-12-23. Defer only while it is needed, a deferred draw makes gpui-fast
+  rebuild the views around it.
 - **On Wayland a GPUI window is fixed-size only when `is_resizable` is false** (the vendored Linux
   backend, D92): the published one sends the GPU's texture limit as every window's max size, so
   Hyprland and sway tile a small window across half the screen. A fixed-size window floats there

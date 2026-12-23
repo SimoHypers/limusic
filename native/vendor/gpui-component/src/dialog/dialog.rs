@@ -1523,6 +1523,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// LIMUSIC: a toast shows over an open dialog, however many were opened before it.
+    #[gpui::test]
+    fn a_toast_is_above_the_dialog(cx: &mut TestAppContext) {
+        use crate::notification::Notification;
+        let cx = window(cx, size(px(1000.), px(800.)));
+        for _ in 0..100 {
+            open(cx, |dialog, _, _| dialog.title("Earlier"));
+            cx.update(|window, cx| window.close_dialog(cx));
+            frame(cx);
+        }
+        open(cx, |dialog, _, _| dialog.title("Settings").child("body"));
+        let toast_clicks = Rc::new(Cell::new(0));
+        let counter = toast_clicks.clone();
+        cx.update(|window, cx| {
+            let note = Notification::new()
+                .content(|_, _, _| {
+                    div()
+                        .h(px(40.))
+                        .debug_selector(|| "toast".into())
+                        .into_any_element()
+                })
+                .on_click(move |_, _, _| counter.set(counter.get() + 1));
+            window.push_notification(note, cx)
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(1));
+        frame(cx);
+
+        let toast = cx.debug_bounds("toast").unwrap().center();
+        cx.simulate_click(toast, gpui::Modifiers::default());
+        assert_eq!(toast_clicks.get(), 1, "the dialog covers the toast");
+        assert!(
+            cx.update(|window, cx| window.has_active_dialog(cx)),
+            "the click went through the toast to the dialog's backdrop"
+        );
+    }
+
     /// The most opaque background painted at the surface's current bounds.
     fn surface_alpha(cx: &mut VisualTestContext) -> f32 {
         let bounds = cx.debug_bounds("dialog-0").unwrap();

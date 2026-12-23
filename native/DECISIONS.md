@@ -1465,6 +1465,9 @@ the player bar's card, or 12 px from the window's foot when nothing plays, at 40
 `bottom-40` carried over from a bar that no longer exists (D72), leaving a gap under it.
 **Binds:** every toast goes through `toast::error`, `success` or `info`, never `push_notification`
 with a kit `Notification` of its own; a new kind adds its icon and colour in `toast.rs`.
+**Later (2026-12-23):** a toast shows over an open dialog and its dimmed backdrop, as the web's does
+(it was drawn under both, unreadable while Settings was open), and under menus. Patched in the
+vendored kit's `root.rs` and gpui-base's `dialog.rs` (`LIMUSIC`): a kit bump carries both over.
 
 ### D77. The titlebar: a search field in the middle, status only for what is on (2026-12-13, from the maintainer)
 The bar keeps back, forward and refresh at the left. The middle, where the web prints the app's
