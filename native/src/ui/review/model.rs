@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use gpui::{px, ListState};
 use limusic_core::limusic::{Queue, QueueItem};
 use limusic_core::lyrics::LyricLine;
 
@@ -22,6 +23,30 @@ pub(super) fn restore(items: &mut Vec<QueueItem>, row: QueueItem) {
     items.insert(at, row);
 }
 
+/// `list` told row by row what left and what came in, so it stays where the reviewer scrolled it.
+/// `old` and `new` are the rows in the same order.
+pub(super) fn relist<T: PartialEq + Copy>(list: &ListState, old: &[T], new: &[T]) {
+    let top = list.logical_scroll_top();
+    let mut now = old.to_vec();
+    for at in (0..old.len()).rev().filter(|at| !new.contains(&old[*at])) {
+        now.remove(at);
+        list.splice(at..at + 1, 0);
+    }
+    for (at, row) in new.iter().enumerate() {
+        if now.get(at) != Some(row) {
+            now.insert(at, *row);
+            list.splice(at..at, 1);
+        }
+    }
+    // Only when the two were not in the same order.
+    list.splice(new.len()..now.len(), 0);
+    list.remeasure();
+    // A row put in at the very top would land above what is on screen.
+    if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+        list.scroll_to(top);
+    }
+}
+
 /// "3" or "50+": how many are waiting, when only the first pages are known.
 pub(super) fn waiting_label(count: usize, more: bool) -> String {
     if more {
@@ -37,9 +62,10 @@ pub(super) fn is_gone(code: &str) -> bool {
     matches!(code, "not_found" | "not_reviewable" | "stale")
 }
 
-/// Still one to decide as the service sent it: pending, or for a reported one, still live.
-pub(super) fn reviewable(kind: &str, status: &str) -> bool {
-    status == if kind == "reported" { "published" } else { "pending" }
+/// Still one to decide as the service sent it: pending, or for a reported one, still live. By the
+/// queue's row: the revision itself is never "reported", it keeps the kind it was sent as.
+pub(super) fn reviewable(row: &QueueItem, status: &str) -> bool {
+    status == if row.kind == "reported" { "published" } else { "pending" }
 }
 
 /// The first page no longer lists `revision`, though it reaches where it would be.
@@ -324,6 +350,7 @@ pub(super) fn checks(lines: &[LyricLine], duration_ms: Option<u64>) -> Vec<Check
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{ListAlignment, ListOffset};
     use limusic_core::lyrics::LyricWord;
 
     fn line(t: u64, text: &str) -> LyricLine {
@@ -371,12 +398,37 @@ mod tests {
         assert_eq!(q.iter().map(|i| i.revision).collect::<Vec<_>>(), [1, 5, 9, 12]);
     }
 
+    /// The row at the top of the queue, and how far into it, once `old` became `new`.
+    fn top_after(old: &[i64], top: usize, new: &[i64]) -> (Option<i64>, f32) {
+        let list = ListState::new(old.len(), ListAlignment::Top, px(600.));
+        list.scroll_to(ListOffset {
+            item_ix: top,
+            offset_in_item: px(if top > 0 { 9. } else { 0. }),
+        });
+        relist(&list, old, new);
+        assert_eq!(list.item_count(), new.len());
+        let at = list.logical_scroll_top();
+        (new.get(at.item_ix).copied(), at.offset_in_item.into())
+    }
+
+    #[test]
+    fn the_queue_stays_where_it_was_scrolled() {
+        let q = [1, 2, 3, 4, 5, 6];
+        assert_eq!(top_after(&q, 2, &[1, 2, 3, 4, 6]), (Some(3), 9.), "decided below the top row");
+        assert_eq!(top_after(&q, 2, &[2, 4, 5, 6, 7]), (Some(4), 0.), "the top row itself left");
+        assert_eq!(top_after(&q, 3, &[2, 3, 4, 6, 7, 8]), (Some(4), 9.), "a poll: several at once");
+        assert_eq!(top_after(&[2, 3], 0, &[1, 2, 3]), (Some(1), 0.), "undone, at the very top");
+        assert_eq!(top_after(&[], 0, &[1, 2]), (Some(1), 0.), "the first page");
+        assert_eq!(top_after(&[1, 2, 3], 0, &[3, 1]), (Some(3), 0.), "in another order");
+    }
+
     #[test]
     fn queue_rules() {
         assert_eq!(waiting_label(50, true), "50+");
         assert_eq!(waiting_label(3, false), "3");
-        assert!(reviewable("reported", "published") && !reviewable("reported", "pending"));
-        assert!(reviewable("edit", "pending") && !reviewable("new", "published"));
+        let reported = QueueItem { kind: "reported".into(), ..item(1) };
+        assert!(reviewable(&reported, "published") && !reviewable(&reported, "reverted"));
+        assert!(reviewable(&item(1), "pending") && !reviewable(&item(1), "published"));
         let q = Queue { items: vec![item(3)], next: Some(10) };
         assert!(left_queue(&q, 4), "within the first page and not listed");
         assert!(!left_queue(&q, 3), "still listed");

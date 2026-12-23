@@ -157,7 +157,7 @@ fn options(
         // The card rounds its own corners.
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("limusic-native".into()),
+        app_id: Some(crate::APP_ID.into()),
         // The widget is almost never the focused window: no 30 fps cap (D101).
         inactive_frame_interval: None,
         ..Default::default()
@@ -208,6 +208,7 @@ fn build(models: Models, zoom: f32) -> impl FnOnce(&mut Window, &mut App) -> Ent
         });
         #[cfg(windows)]
         no_border(window);
+        crate::appicon::dress(window);
         cx.new(|cx| MiniPlayer::new(models, window, cx))
     }
 }

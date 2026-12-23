@@ -1,7 +1,7 @@
 //! App state: transport, player, db, and the queue/playback manager. context/11.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -579,6 +579,10 @@ impl QueueState {
         self.shuffle_orig.is_some() || self.room_shuffle
     }
 
+    fn knows_album(&self) -> bool {
+        self.items.get(self.current).is_some_and(|i| i.album.is_some())
+    }
+
     /// Take one row out of the queue, and its copy out of the pre-shuffle snapshot, or turning
     /// shuffle off rebuilds the queue with it back in. Matched whole, so of two copies of a song
     /// (two playlist rows, different `set_video_id`) the right one goes. Never by video id alone:
@@ -586,12 +590,76 @@ impl QueueState {
     /// the playlist would take the playlist's row with it. `current` is the caller's to fix.
     fn remove_row(&mut self, index: usize) -> SongItem {
         let item = self.items.remove(index);
-        if let Some(orig) = self.shuffle_orig.as_mut() {
-            if let Some(at) = orig.iter().position(|s| *s == item) {
-                orig.remove(at);
-            }
-        }
+        self.forget_rows(std::slice::from_ref(&item));
         item
+    }
+
+    /// [`Self::remove_row`]'s half on the snapshot: one row of it for each one `gone`.
+    fn forget_rows(&mut self, gone: &[SongItem]) {
+        let Some(orig) = self.shuffle_orig.as_mut() else { return };
+        let mut left: HashMap<&str, Vec<&SongItem>> = HashMap::new();
+        for item in gone {
+            left.entry(&item.video_id).or_default().push(item);
+        }
+        orig.retain(|s| {
+            let Some(same) = left.get_mut(s.video_id.as_str()) else { return true };
+            let at = same.iter().position(|g| *g == s);
+            at.map(|at| same.swap_remove(at)).is_none()
+        });
+    }
+
+    /// Take out every row `pick` names but the playing one, which stays where it is, and move
+    /// `current` and the primed index with the rows. None when nothing went, else whether the
+    /// primed next track did.
+    fn remove_rows(&mut self, pick: impl Fn(usize, &SongItem) -> bool) -> Option<bool> {
+        let (current, primed) = (self.current, self.lookahead_loaded);
+        let mut gone = Vec::new();
+        let mut kept = Vec::with_capacity(self.items.len());
+        for (i, item) in std::mem::take(&mut self.items).into_iter().enumerate() {
+            if i == current || !pick(i, &item) {
+                kept.push(item);
+                continue;
+            }
+            if i < current {
+                self.current -= 1;
+            }
+            // Compared against the recorded index, not `current + 1`, so a primed repeat-all wrap
+            // target is caught. Past the removed row, it is the same song one place up.
+            match primed {
+                Some(p) if p == i => self.lookahead_loaded = None,
+                Some(p) if p > i => self.lookahead_loaded = self.lookahead_loaded.map(|l| l - 1),
+                _ => {}
+            }
+            gone.push(item);
+        }
+        self.items = kept;
+        self.forget_rows(&gone);
+        (!gone.is_empty()).then(|| primed.is_some() && self.lookahead_loaded.is_none())
+    }
+
+    /// [`move_steps`] for the rows still to play. Playback may have moved on since they were
+    /// picked: the slot is never before the next song, or the first of them stays behind the rest.
+    fn steps_to(&self, mut rows: Vec<usize>, slot: usize) -> Vec<(usize, usize)> {
+        rows.retain(|&r| r > self.current);
+        move_steps(rows, slot.max(self.current + 1))
+    }
+
+    /// Move upcoming rows one at a time (`from`, then `to`); one that names the playing row, the
+    /// history or no row is left out. Whether anything moved.
+    fn move_rows(&mut self, steps: &[(usize, usize)]) -> bool {
+        let upcoming = self.current + 1..self.items.len();
+        let mut moved = false;
+        for &(from, to) in
+            steps.iter().filter(|(f, t)| upcoming.contains(f) && upcoming.contains(t))
+        {
+            let mut item = self.items.remove(from);
+            // A track you put somewhere yourself is yours: switching Autoplay off no longer takes
+            // it, and the panel stops drawing it under the Autoplay divider.
+            item.autoplay = false;
+            self.items.insert(to, item);
+            moved |= from != to;
+        }
+        moved
     }
 
     /// `on_starving` wants another fresh link for `vid`: which one this is (from 1), or `None` once
@@ -1793,7 +1861,7 @@ impl AppState {
                 // be in the radio page too, and it should stay where the user put it.
                 let mut seen: HashSet<String> =
                     q.items.iter().map(|i| i.video_id.clone()).collect();
-                let had_album = q.items.get(q.current).is_some_and(|i| i.album.is_some());
+                let had_album = q.knows_album();
                 for item in next.items {
                     if seen.insert(item.video_id.clone()) {
                         q.items.push(item);
@@ -1805,29 +1873,12 @@ impl AppState {
                         // "Save to library" toggle: a search row comes from an anonymous request
                         // and has no account to carry one for (#680).
                         adopt_twin(have, &item);
-                        adopt_year(have, &item);
-                        have.album = have.album.take().or(item.album);
-                        // The album name without its id shows as text, not a link to the album.
-                        have.album_id = have.album_id.take().or(item.album_id);
+                        adopt_details(have, &item);
                         have.library = have.library.take().or(item.library);
                     }
                 }
-                // The seed is already playing and Last.fm, Discord and the OS media widget were
-                // told it has no album. Sent under the queue lock, so it can't overtake the next
-                // track's `set_track` / `set_metadata`.
-                if let Some(album) = q
-                    .items
-                    .get(q.current)
-                    .filter(|i| !had_album && i.video_id == video_id)
-                    .and_then(|i| i.album.as_deref())
-                {
-                    if let Some(m) = &self.media {
-                        m.set_album(album);
-                    }
-                    if let Some(d) = &self.discord {
-                        d.set_album(&video_id, album);
-                    }
-                    self.lastfm.set_album(&video_id, album);
+                if !had_album {
+                    self.announce_album(&q);
                 }
                 // Shuffle on → the radio hydration is part of the queue: snapshot it as the
                 // "original" order, then shuffle the upcoming tracks. (Runs before the lookahead
@@ -3002,6 +3053,8 @@ impl AppState {
                         data.is_episode,
                         data.thumbnail.as_deref(),
                     );
+                    // The other way: a `/next` reply may have filled in the row during the resolve.
+                    adopt_details(&mut item, qi);
                 }
             }
         }
@@ -3951,8 +4004,10 @@ impl AppState {
     /// answer (`generation`), and so does a rating the user set meanwhile (`rate_epoch`).
     ///
     /// The same reply carries the track's Song/Video twin on accounts YouTube pairs them for, so
-    /// it fills that in too, at no extra request (#520). A queue played from a playlist also asks
-    /// the playlist, which can pair the track differently ([`Self::refresh_playlist_twins`]).
+    /// it fills that in too, at no extra request (#520), and the album and artist links a song
+    /// started from a linked phone comes without ([`adopt_details`]). A queue played from a
+    /// playlist also asks the playlist, which can pair the track differently
+    /// ([`Self::refresh_playlist_twins`]).
     fn refresh_from_next(self: &std::sync::Arc<Self>, video_id: &str, gen: u64) {
         // Signed out there is no rating to be wrong about and no twin to learn (signed-out `/next`
         // never wraps a row), and a local file is not a videoId YouTube has ever heard of.
@@ -3982,10 +4037,14 @@ impl AppState {
                     let mut q = me.queue.lock().await;
                     let q = &mut *q;
                     let mut learned = false;
+                    let had_album = q.knows_album();
                     let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                     for item in rows.filter(|i| i.video_id == video_id) {
                         learned |= adopt_twin(item, seed);
-                        learned |= adopt_year(item, seed);
+                        learned |= adopt_details(item, seed);
+                    }
+                    if !had_album {
+                        me.announce_album(q);
                     }
                     learned
                 };
@@ -4065,7 +4124,7 @@ impl AppState {
                 let rows = q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten());
                 let twins = adopt_playlist_twins(rows, &next.items);
                 // Playlist rows carry no year; this reply's rows do, for the window it covers (#664).
-                // A row holding the video twin takes its song's year; its own id still wins.
+                // A row holding the video twin takes its song's details; its own id still wins.
                 let mut by_id: std::collections::HashMap<&str, &SongItem> =
                     next.items.iter().map(|i| (i.video_id.as_str(), i)).collect();
                 for i in &next.items {
@@ -4073,16 +4132,20 @@ impl AppState {
                         by_id.entry(twin.as_str()).or_insert(i);
                     }
                 }
-                let mut years = false;
+                let mut details = false;
+                let had_album = q.knows_album();
                 for row in q.items.iter_mut().chain(q.shuffle_orig.iter_mut().flatten()) {
                     if let Some(from) = by_id.get(row.video_id.as_str()) {
-                        years |= adopt_year(row, from);
+                        details |= adopt_details(row, from);
                     }
                 }
-                (twins, years)
+                if !had_album {
+                    me.announce_album(q);
+                }
+                (twins, details)
             };
-            let (learned, years) = learned;
-            if !learned && !years {
+            let (learned, details) = learned;
+            if !learned && !details {
                 return;
             }
             // Rows still to come take the version "Play the video first" picks, as album rows do.
@@ -4094,6 +4157,26 @@ impl AppState {
                 me.emit_queue().await;
             }
         });
+    }
+
+    /// The playing track learned its album after Last.fm, Discord and the OS media widget were
+    /// told it has none. Takes the locked queue, so it can't overtake the next track's `set_track`
+    /// / `set_metadata`. Not while the track loads: they still show the one before it, and
+    /// `start_current` announces it with what its row learned meanwhile.
+    fn announce_album(&self, q: &QueueState) {
+        if self.current_loading() {
+            return;
+        }
+        let Some(playing) = q.items.get(q.current) else { return };
+        let Some(album) = playing.album.as_deref() else { return };
+        // The widget keeps a linked device's song while the windows show it, as `emit_now_playing`.
+        if let Some(m) = self.media.as_ref().filter(|_| !self.showing_remote()) {
+            m.set_album(album);
+        }
+        if let Some(d) = &self.discord {
+            d.set_album(&playing.video_id, album);
+        }
+        self.lastfm.set_album(&playing.video_id, album);
     }
 
     fn emit_now_playing(&self, item: &SongItem, stream_client: &str, live: bool) {
@@ -6266,37 +6349,57 @@ impl AppState {
         self.remove_from_queue_local(index).await;
     }
 
+    /// Take several rows out at once (the queue panel's selection), each named by its place and its
+    /// song: a row the queue moved under the click stays rather than another one going. The playing
+    /// row stays too. A linked phone or a room's host gets one [`RemoteAction::Remove`] a row.
+    pub async fn remove_many_from_queue(self: &std::sync::Arc<Self>, rows: Vec<(usize, String)>) {
+        let rows: BTreeMap<usize, String> = rows.into_iter().collect();
+        // The last first: a row taken out leaves the places before it as they were.
+        if self.link_route(|v| {
+            for (&i, id) in rows.iter().rev() {
+                if let Some((index, id)) = remote_row(v, i).filter(|(_, now)| now == id) {
+                    self.link.remote(RemoteAction::Remove { index, id }, None);
+                }
+            }
+            None
+        }) {
+            return;
+        }
+        if self.lt.is_guest().await {
+            for (&i, id) in rows.iter().rev() {
+                let row = self.lt_wire_row(i).await.filter(|(n, now)| *n > 0 && now == id);
+                if let Some((index, id)) = row {
+                    self.lt.guest_control(RemoteAction::Remove { index, id }).await;
+                }
+            }
+            return;
+        }
+        self.remove_rows_local(|i, song| rows.get(&i) == Some(&song.video_id)).await;
+    }
+
     /// [`Self::remove_from_queue`] on this desktop's own queue, never sent to a linked device. A
     /// failed lookahead and a blocked artist name a row here; routed, the index would land on
     /// whatever row of the phone's queue has it.
     async fn remove_from_queue_local(self: &std::sync::Arc<Self>, index: usize) {
+        self.remove_rows_local(|i, _| i == index).await;
+    }
+
+    /// The rows `pick` names leave this desktop's own queue, in one change. Guests own no queue.
+    async fn remove_rows_local(
+        self: &std::sync::Arc<Self>,
+        pick: impl Fn(usize, &SongItem) -> bool,
+    ) {
         if self.lt.is_guest().await {
             return;
         }
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
-            if index >= q.items.len() || index == q.current {
-                return;
+            let Some(stale) = q.remove_rows(pick) else { return };
+            if stale {
+                // mpv holds a removed song as the gapless next: drop it.
+                let _ = self.player.clear_playlist();
             }
-            q.remove_row(index);
-            if index < q.current {
-                q.current -= 1;
-            }
-            match q.lookahead_loaded {
-                // mpv holds the removed song as the gapless next — drop it. (Compared against the
-                // recorded index, not `current + 1`, so a primed repeat-all wrap target is caught.)
-                Some(i) if i == index => {
-                    q.lookahead_loaded = None;
-                    let _ = self.player.clear_playlist();
-                    true
-                }
-                // The primed entry is the same song at a shifted index.
-                Some(i) if i > index => {
-                    q.lookahead_loaded = Some(i - 1);
-                    false
-                }
-                _ => false,
-            }
+            stale
         };
         self.emit_queue().await;
         self.persist_queue().await;
@@ -6309,12 +6412,6 @@ impl AppState {
     /// Drop a freshly blocked artist out of the live queue, and skip off them if they are what is
     /// playing. Only upcoming tracks: history stays, because rewriting what you already heard is a
     /// lie, and `remove_from_queue` refuses `current` anyway.
-    ///
-    /// ponytail: reuses `remove_from_queue` per index instead of one bulk retain, so it emits and
-    /// persists once per removed track. Blocking is a once-in-a-while click on a queue of tens, and
-    /// that function is the only place the index rebase (`current`,
-    /// `lookahead_loaded`, the mpv gapless entry, the LT broadcast) is written correctly. Write a
-    /// bulk version only if a real queue makes this visibly slow.
     pub async fn purge_blocked(self: &std::sync::Arc<Self>, bl: &BlockList) -> usize {
         if bl.is_empty() {
             return 0;
@@ -6329,10 +6426,7 @@ impl AppState {
                 .collect();
             (upcoming, q.items.get(q.current).is_some_and(|i| bl.blocks_song(i)))
         };
-        // Descending: every removal shifts everything after it.
-        for i in upcoming.iter().rev() {
-            self.remove_from_queue_local(*i).await;
-        }
+        self.remove_rows_local(|i, song| upcoming.contains(&i) && bl.blocks_song(song)).await;
         // After the purge, so the skip cannot land on another blocked track.
         if playing_blocked && !self.player.is_idle() {
             // A guest's skip would be the whole room's (#603); theirs only stops here.
@@ -6384,21 +6478,38 @@ impl AppState {
             }
             return;
         }
+        self.move_rows_local(|_| vec![(from, to)]).await;
+    }
+
+    /// Take several upcoming rows and put them, in their order, in front of the row at `slot` (the
+    /// queue panel's selection: a ticked row dragged, or Play next). A linked phone or a room's
+    /// host gets them as one [`RemoteAction::Move`] each.
+    pub async fn move_many_in_queue(self: &std::sync::Arc<Self>, rows: Vec<usize>, slot: usize) {
+        if self.showing_remote() || self.lt.is_guest().await {
+            for (from, to) in move_steps(rows, slot).into_iter().filter(|(from, to)| from != to) {
+                self.move_in_queue(from, to).await;
+            }
+            return;
+        }
+        self.move_rows_local(|q| q.steps_to(rows, slot)).await;
+    }
+
+    /// Move rows of this desktop's own queue ([`QueueState::move_rows`]), in one change.
+    async fn move_rows_local(
+        self: &std::sync::Arc<Self>,
+        steps: impl FnOnce(&QueueState) -> Vec<(usize, usize)>,
+    ) {
         let stale_lookahead = {
             let mut q = self.queue.lock().await;
+            let steps = steps(&q);
+            if steps.iter().all(|(from, to)| from == to) {
+                return;
+            }
             let first = q.current + 1;
-            if from < first || from >= q.items.len() || to < first || to >= q.items.len() {
-                return;
-            }
-            if from == to {
-                return;
-            }
             let before = q.items.get(first).map(|i| i.video_id.clone());
-            let mut item = q.items.remove(from);
-            // A track you put somewhere yourself is yours: switching Autoplay off no longer takes
-            // it, and the panel stops drawing it under the Autoplay divider.
-            item.autoplay = false;
-            q.items.insert(to, item);
+            if !q.move_rows(&steps) {
+                return;
+            }
             // Only what plays *next* can invalidate the primed gapless slot; a move deeper in the
             // queue leaves it alone rather than paying for a re-resolve on every drag.
             let expected = next_index(q.items.len(), q.current, q.repeat);
@@ -7170,6 +7281,18 @@ fn retain_upcoming(q: &mut QueueState, keep: impl Fn(&SongItem) -> bool) -> bool
     true
 }
 
+/// The single moves (`from`, then `to`) that bring `rows` together in front of `slot`, in their
+/// order. The ones above it go last row first and the ones below it first row first, so no move
+/// renumbers a row still to come.
+fn move_steps(mut rows: Vec<usize>, slot: usize) -> Vec<(usize, usize)> {
+    rows.sort_unstable();
+    rows.dedup();
+    let above = rows.partition_point(|&r| r < slot);
+    let up = rows[..above].iter().rev().zip(1..).map(|(&r, n)| (r, slot - n));
+    let down = rows[above..].iter().zip(slot..).map(|(&r, to)| (r, to));
+    up.chain(down).collect()
+}
+
 /// Where a "Play next" track goes: right after the current song, behind any earlier "Play next"
 /// adds (`queued`, FIFO — includes solo adds, guest suggestions, and host adds), ahead of anything
 /// added with "Add to queue" (`queued_end`) and of the upcoming playlist.
@@ -7695,14 +7818,28 @@ fn adopt_playlist_twins<'a>(
     changed
 }
 
-/// Take `from`'s release year when `into` has none: search, Home and playlist rows carry no year,
-/// a `/next` row for the same track does (#664). True when it changed.
-fn adopt_year(into: &mut SongItem, from: &SongItem) -> bool {
-    if into.year.is_some() || from.year.is_none() {
-        return false;
+/// Fill in the release year, the album and the artist links `into` lacks from `from`, a `/next`
+/// row for the same track: search, Home and playlist rows carry no year (#664), and a song started
+/// from a linked phone comes with none of them ([`track_to_song`]). True when anything changed.
+fn adopt_details(into: &mut SongItem, from: &SongItem) -> bool {
+    let mut learned = false;
+    for (have, new) in [
+        (&mut into.year, &from.year),
+        (&mut into.album, &from.album),
+        // The album name without its id shows as text, not a link to the album.
+        (&mut into.album_id, &from.album_id),
+        (&mut into.artist_id, &from.artist_id),
+    ] {
+        if have.is_none() && new.is_some() {
+            have.clone_from(new);
+            learned = true;
+        }
     }
-    into.year = from.year.clone();
-    true
+    if into.artist_runs.is_empty() && !from.artist_runs.is_empty() {
+        into.artist_runs.clone_from(&from.artist_runs);
+        learned = true;
+    }
+    learned
 }
 
 /// Take `from`'s twin, with its art and segments, when `into` has none, or fill in what `into`
@@ -8036,15 +8173,15 @@ fn unix_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        adopt_playlist_twins, adopt_twin, append_page, backfill_metadata, cache_horizon,
-        drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen, get_url,
-        guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
+        adopt_details, adopt_playlist_twins, adopt_twin, append_page, backfill_metadata,
+        cache_horizon, drop_duplicates, drop_manual_copies, enqueue_at, format_duration, freshen,
+        get_url, guest_insert_index, guest_row, history_threshold, interleave_suggestions, is_mix,
         karaoke_prepare_request, link_status, loading_current, loudness_gain, merge_radio,
         next_index, parse_duration_ms, persist_fingerprint, playlist_context, prefer_version,
         prev_track_title, put_url, queue_fingerprint, radio_seed_for, remote_list,
         remote_queue_json, retain_upcoming, shuffle_new_queue, shuffle_upcoming, splice_radio_into,
-        suggestion_anchor, swap_version, trim_played, twin_position, unshuffled, upcoming_queued,
-        LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
+        suggestion_anchor, swap_version, track_to_song, trim_played, twin_position, unshuffled,
+        upcoming_queued, LoadInFlight, QueueState, RepeatMode, Shuffle, VideoUrls, KEEP_PLAYED,
         LOCAL_PLAYLIST_PREFIX, MAX_BOOST_DB, MAX_STARVE_RELOADS,
     };
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -8151,6 +8288,46 @@ mod tests {
         assert_eq!(twin_position(10.0, &video), 0.0); // the intro: the song's start
         assert_eq!(twin_position(115.0, &video), 86.439); // the break: where the song picks up
         assert_eq!(twin_position(265.5, &video), 227.5); // the outro: the song's end
+    }
+
+    // A song a linked phone starts crosses as id, title, artist and cover (`listen_protocol::Track`),
+    // so the player had no album line and nothing to click. The `/next` row gives them back.
+    #[test]
+    fn a_song_from_a_linked_phone_gets_its_album_and_links() {
+        let text = |s: &str| Some(s.to_owned());
+        let from = innertube::SongItem {
+            video_id: "wTR_tymnbac".into(),
+            artists: "R. City".into(),
+            artist_id: text("UC6Ilv4j2Gbnz5LXmn3QgzGA"),
+            artist_runs: vec![innertube::models::metadata::ArtistRun {
+                text: "R. City".into(),
+                id: text("UC6Ilv4j2Gbnz5LXmn3QgzGA"),
+            }],
+            album: text("What Dreams Are Made Of"),
+            album_id: text("MPREb_ZXGTJbnoFA2"),
+            year: text("2015"),
+            ..Default::default()
+        };
+        let mut row = track_to_song(&listen_protocol::Track {
+            id: "wTR_tymnbac".into(),
+            title: "Locked Away".into(),
+            artist: "R. City".into(),
+            thumbnail: None,
+            duration_ms: 0,
+            queued_by: None,
+        });
+        assert!(adopt_details(&mut row, &from));
+        assert_eq!(
+            (&row.album, &row.album_id, &row.year),
+            (&from.album, &from.album_id, &from.year)
+        );
+        assert_eq!(row.artist_id, from.artist_id);
+        assert_eq!(row.artist_runs, from.artist_runs);
+        assert!(!adopt_details(&mut row, &from), "nothing left to learn");
+        // What a row already knows stays: a re-release answers with another album.
+        let other = innertube::SongItem { album: text("Other"), ..Default::default() };
+        assert!(!adopt_details(&mut row, &other));
+        assert_eq!(row.album, from.album);
     }
 
     #[test]
@@ -9027,6 +9204,67 @@ mod tests {
         };
         q.remove_row(1);
         assert_eq!(q.shuffle_orig.unwrap().len(), 2, "the playlist's own copy stays");
+    }
+
+    /// The queue panel's selection taken out in one go: the playing row stays, `current` and the
+    /// primed index follow their songs, and the snapshot loses the same rows.
+    #[test]
+    fn removing_several_rows_keeps_the_pointer_and_the_primed_song() {
+        let queue = |primed| QueueState {
+            items: ["a", "b", "c", "d", "e", "f"].map(|id| song(id, None)).to_vec(),
+            shuffle_orig: Some(["f", "e", "d", "c", "b", "a"].map(|id| song(id, None)).to_vec()),
+            current: 2,
+            lookahead_loaded: primed,
+            ..Default::default()
+        };
+        let ids = |items: &[innertube::SongItem]| {
+            items.iter().map(|i| i.video_id.as_str()).collect::<String>()
+        };
+        // One before the playing row, the playing row itself and one after the primed one.
+        let mut q = queue(Some(3));
+        assert_eq!(q.remove_rows(|i, _| [0, 2, 4].contains(&i)), Some(false));
+        assert_eq!((ids(&q.items).as_str(), q.current, q.lookahead_loaded), ("bcdf", 1, Some(2)));
+        assert_eq!(ids(q.shuffle_orig.as_ref().unwrap()), "fdcb");
+        // The primed song goes: mpv has to drop it.
+        let mut q = queue(Some(3));
+        assert_eq!(q.remove_rows(|i, _| i >= 3), Some(true));
+        assert_eq!((ids(&q.items).as_str(), q.current, q.lookahead_loaded), ("abc", 2, None));
+        // Nothing primed is nothing to drop, and only the playing row picked is nothing gone.
+        assert_eq!(queue(None).remove_rows(|i, _| i == 5), Some(false));
+        let mut q = queue(Some(3));
+        assert_eq!(q.remove_rows(|i, _| i == 2 || i == 9), None);
+        assert_eq!((q.items.len(), q.lookahead_loaded), (6, Some(3)));
+    }
+
+    /// Ticked rows land together in front of the slot, in their order, whichever side of it they
+    /// come from; the playing row and what played before it never move.
+    #[test]
+    fn moving_several_rows_brings_them_together_in_order() {
+        let moved_at = |current, rows: &[usize], slot| {
+            let mut q = QueueState {
+                items: (b'a'..=b'h').map(|c| song(&(c as char).to_string(), None)).collect(),
+                current,
+                ..Default::default()
+            };
+            q.items[7].autoplay = true;
+            let any = q.move_rows(&q.steps_to(rows.to_vec(), slot));
+            let ids = q.items.iter().map(|i| i.video_id.as_str()).collect::<String>();
+            (ids, any, q.items.iter().any(|i| i.autoplay))
+        };
+        let moved = |rows: &[usize], slot| moved_at(1, rows, slot);
+        // From both sides of the slot, autoplay's own row adopted on the way.
+        assert_eq!(moved(&[7, 4, 3], 6), ("abcfdehg".into(), true, false));
+        assert_eq!(moved(&[5, 3, 6], 2), ("abdfgceh".into(), true, true));
+        // Side by side already, and dropped on its own edge: the queue stays as it is.
+        assert_eq!(moved(&[3, 4], 3), ("abcdefgh".into(), false, true));
+        assert_eq!(moved(&[3], 4), ("abcdefgh".into(), false, true));
+        // To the end, and rows that may not move left out.
+        assert_eq!(moved(&[2, 3], 8), ("abefghcd".into(), true, true));
+        assert_eq!(moved(&[0, 1], 5), ("abcdefgh".into(), false, true));
+        // Play next, and the next song came on before it ran: right behind that one, still in order.
+        assert_eq!(moved_at(2, &[4, 5], 2), ("abcefdgh".into(), true, true));
+        assert_eq!(moved_at(2, &[3, 4], 2), ("abcdefgh".into(), false, true));
+        assert_eq!(moved_at(2, &[2, 4], 2), ("abcedfgh".into(), true, true));
     }
 
     #[test]

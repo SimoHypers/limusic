@@ -1643,6 +1643,30 @@ impl PlatformWindow for X11Window {
         .log_err();
     }
 
+    // LIMUSIC: as `params.icon` at open, any time.
+    fn set_icon(&self, icon: Option<(u32, &[u8])>) {
+        let atom = self.0.state.borrow().atoms._NET_WM_ICON;
+        let sent = match icon {
+            Some((side, rgba)) => {
+                let mut data = vec![side, side];
+                data.extend(
+                    rgba.chunks_exact(4)
+                        .map(|px| u32::from_be_bytes([px[3], px[0], px[1], px[2]])),
+                );
+                self.0.xcb.change_property32(
+                    xproto::PropMode::REPLACE,
+                    self.0.x_window,
+                    atom,
+                    xproto::AtomEnum::CARDINAL,
+                    &data,
+                )
+            }
+            None => self.0.xcb.delete_property(self.0.x_window, atom),
+        };
+        check_reply(|| "X11 change of _NET_WM_ICON failed.", sent).log_err();
+        xcb_flush(&self.0.xcb);
+    }
+
     fn map_window(&mut self) -> anyhow::Result<()> {
         check_reply(
             || "X11 MapWindow failed.",

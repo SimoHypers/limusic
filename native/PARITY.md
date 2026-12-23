@@ -8,8 +8,9 @@ same screen. One item per PR, opened into `dev`. Tick it in your PR with the com
 touches this list needs no issue.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
-the Customize sidebar merge, 2026-12-22; the album, playlist and
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Lyrics editor and Limusic Lyrics at
+the review fixes merge, 2026-12-23; Shell and Settings › Appearance at
+the app icon merge, 2026-12-23; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
 right-to-left merge, 2026-12-22; Settings › Appearance, the Player bar,
@@ -410,6 +411,11 @@ Theater mode opens from the titlebar, as in the Tauri app.
       playlist, Clear queue as an icon, the playing row on a card, "until 5:00 PM" (ebea0a59)
 - [x] Past the Tauri app (D64): block headings, "Playing from" follows an added album, Clear
       added songs or the entire queue with Back to as its undo (9b5c4a62)
+- [x] Past the Tauri app: multi-select, in the side panel, the player's tab and theater: Shift
+      ranges, Select all, Play next, Add to playlist and Remove on the ticked rows, dragging one
+      moves them all, and the ticks follow their songs as the queue plays on or changes (bb9cee1e);
+      ticked neighbours are one shape, there and on album and playlist pages, an action ends the
+      selection, and rows glide to their new places (87940051)
 - [x] Pin to top (the sidebar's playlist pin, in the Tauri app): six, any kind (653883bb)
 - [x] Duplicate prevention (ab807289: `insert_queued` moves a copy waiting in the manual block;
       `prevent_duplicates` also drops copies elsewhere)
@@ -597,6 +603,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
       edit's changes marked in place, "Worth a look" checks, five seconds to undo a decision,
       combinable reject reasons, keys; opened from Contributing (D93; 4ea6d3cc)
+- [x] Review page: the queue stays where it was scrolled through decisions, polls and a fix; a
+      reported lyric opens again instead of saying another reviewer decided it (26f33117)
+- [x] Hindi, Marathi, Nepali, Punjabi, Gujarati, Bengali, Odia, Tamil, Telugu, Kannada and Malayalam
+      lyrics get a romanized line, for reviewers and in the player (`romanize/indic.rs`, 32139f8e)
+- [x] Contributing draws a skeleton until the service says who is signed in, never the signed-out
+      page (26f33117)
 - [ ] Review page: the blurred cover behind the header the web page has
 
 ### Discord and scrobbling
@@ -667,7 +679,12 @@ Windows and macOS are under [Platforms](#platforms).
       search and other people's playlists (Play leaves them out too), badged everywhere else; an
       AI artist's page offers Not AI and a report form; Mark as AI in track and artist menus
 - [x] Appearance: the Now playing button's switch, for the queue and the playlist page (766952a0)
-- [ ] Appearance: matugen, app icon (lyric styling: see Lyrics, D114)
+- [x] Appearance: app icon (D147, 276f33b4): one picked in the Tauri app is worn from the first launch.
+      Beyond the Tauri app: any picture format and shape, the Start menu, desktop and pinned taskbar
+      shortcuts on Windows, the launcher on Linux, Wayland windows, the logo in the app, and all of
+      it kept after the app quits; found by Settings' search. Windows and macOS waiting on a
+      tester
+- [ ] Appearance: matugen (lyric styling: see Lyrics, D114)
 - [ ] Playback: lyric sources, ambient light, Experimental badges
 - [ ] Keyboard focus through rows, presets and dropdowns (the native app is pointer only so far;
       select mode's Space, Escape and Ctrl+A come with it)
@@ -688,6 +705,9 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] New in the native app: a sleep timer in the player's ⋮ menus, up to two hours or to the end of
       the song, fading out before it pauses, with a pill counting down in the bar and theater while
       it runs (D145, #1023; macOS waiting on a tester)
+- [ ] While the bar shows another device, its song has no album, year or artist links: the link
+      sends an id, a title, the artist line, a cover and a length. A song a phone starts on this
+      computer has them, from YouTube's own row
 - [ ] Recent searches and the look shared with linked devices (`link-sync-searches`,
       `link-sync-theme`, Appearance's Match switch)
 - [x] Updater: preview releases on a channel of their own, signed, swapped in beside the binary

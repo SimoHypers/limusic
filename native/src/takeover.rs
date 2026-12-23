@@ -45,6 +45,8 @@ pub fn after_start(state: std::sync::Arc<limusic_core::state::AppState>) {
             if let Err(e) = run() {
                 tracing::warn!("the classic app stays: {e}");
             }
+            // The shortcuts it wrote anew wear no picked icon yet.
+            crate::appicon::sync(db);
         }
     });
 }

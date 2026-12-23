@@ -38,6 +38,10 @@ impl Lt {
     pub fn is_guest(&self) -> bool {
         self.role() == "guest"
     }
+    /// This desktop may move and remove rows: anywhere but in a room whose host keeps the controls.
+    pub fn edits_queue(&self) -> bool {
+        !self.is_guest() || self.0["guestControl"].as_bool() == Some(true)
+    }
     pub fn in_room(&self) -> bool {
         self.role() != "none"
     }
