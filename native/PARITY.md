@@ -8,7 +8,8 @@ app; once that is reached, the resource comparison runs again and we decide what
 same screen. One item per PR, opened into `feat/gpui-native`. Tick it in your PR with the commit.
 Ticked items carry the commit that built them; a bare tick predates the list.
 
-Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Shell and Settings › Appearance at
+Last full check: 2026-12-15, `feat/gpui-native` at the packaging merge (Lyrics editor and Limusic Lyrics at
+the review fixes merge, 2026-12-23; Shell and Settings › Appearance at
 the Customize sidebar merge, 2026-12-22; the album, playlist and
 artist pages and the Now playing button's setting, at the row actions merge, 2026-12-22; memory under Engine, at the GPU memory merge, 2026-12-22; Arabic in the picker and right-aligned paragraphs, at the
 Arabic merge, 2026-12-22; text that reads from the right, everywhere, at the
@@ -591,6 +592,12 @@ Windows and macOS are under [Platforms](#platforms).
 - [x] Review page: queue and submission side by side, filters with counts, numbered lines with an
       edit's changes marked in place, "Worth a look" checks, five seconds to undo a decision,
       combinable reject reasons, keys; opened from Contributing (D93; 4ea6d3cc)
+- [x] Review page: the queue stays where it was scrolled through decisions, polls and a fix; a
+      reported lyric opens again instead of saying another reviewer decided it (26f33117)
+- [x] Hindi, Marathi, Nepali, Punjabi, Gujarati, Bengali, Odia, Tamil, Telugu, Kannada and Malayalam
+      lyrics get a romanized line, for reviewers and in the player (`romanize/indic.rs`, 32139f8e)
+- [x] Contributing draws a skeleton until the service says who is signed in, never the signed-out
+      page (26f33117)
 - [ ] Review page: the blurred cover behind the header the web page has
 
 ### Discord and scrobbling
