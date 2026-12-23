@@ -811,10 +811,10 @@
 			"lb_open_profile": "Abre tu perfil de ListenBrainz",
 			"lb_disconnected": "Conecta tu cuenta de ListenBrainz para enviarle lo que escuchas.",
 			"lb_validating": "Verificando ese token con ListenBrainz.",
-			"lb_token_hint": "Pega tu token de usuario aquí. Puedes copiarlo desde la pagina de configuración de ListenBrainz.",
-			"lb_open_settings": "Abrir la configuración de ListenBrainz",
+			"lb_token_hint": "Pega tu token de usuario aquí. Puedes copiarlo desde la pagina de ajustes de ListenBrainz.",
+			"lb_open_settings": "Abrir los ajustes de ListenBrainz",
 			"lb_token_placeholder": "Token de usuario de ListenBrainz",
-			"lb_problem_email": "Verifica tu correo de MetaBrainz para que ListenBrainz acepte lo que escuchas.",
+			"lb_problem_email": "Verifica tu correo de MetaBrainz para que ListenBrainz acepte tus escuchadas.",
 			"lb_problem_rejected": "ListenBrainz ya no acepta este token. Conéctate otra vez con uno nuevo.",
 			"lb_verify_email": "Verificar email",
 			"lb_custom_instance": "Instancia personalizada de ListenBrainz",
@@ -1086,7 +1086,7 @@
 		"lastfm_scrobble_to": "Registrar en Last.fm",
 		"disconnect": "Desconectar",
 		"lastfm_settings": "Configuración de Scrobbleo",
-		"listenbrainz_connected_as": "Enviando escuchados como {user}",
+		"listenbrainz_connected_as": "Enviando escuchadas como {user}",
 		"listenbrainz_disconnected": "ListenBrainz desconectado"
 	},
 	"a11y": {
